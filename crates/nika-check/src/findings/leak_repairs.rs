@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! Every SECRETS repair, judged on its whole text. The match over the leak
+//! reasons has no wildcard arm: a new reason does not compile until its
+//! repair is written and judged here.
+
+use super::{SecretLeak, carried_fix, leak_fix};
+use crate::declass::LeakReason;
+
+/// What would widen a secret's reach if an author or a repair loop applied
+/// it: the grant idiom, a new `egress:` sink, a new `host:` rule.
+const WIDENINGS: [&str; 3] = ["add \"", "to: \"", "host: \""];
+
+fn leak(reason: LeakReason) -> SecretLeak {
+    SecretLeak {
+        task: "push".to_owned(),
+        secret: "token".to_owned(),
+        sink: "invoke",
+        sink_id: "nika:fetch".to_owned(),
+        trace: "secrets.token → with.t → push".to_owned(),
+        reason,
+        carrier: None,
+    }
+}
+
+/// The repair each reason prints for task `push` and `secrets.token`.
+fn judged(reason: &LeakReason) -> &'static str {
+    match reason {
+        LeakReason::NoEgress => {
+            "fix: `secrets.token` declares no `egress:`, so it may reach no effect — remove the \
+             reference from `push`, or restructure; clearing a sink is a decision made on the \
+             secret itself (`nika explain NIKA-SEC-006`)"
+        }
+        LeakReason::SinkNotCleared { .. } => {
+            "fix: keep the `egress:` of `secrets.token` as it is — it does not clear \
+             `nika:write`; remove the reference from `push`, or restructure so the secret \
+             reaches only the sinks it is cleared for"
+        }
+        LeakReason::HostMismatch { .. } => {
+            "fix: `push` sends to other.example.com, but `secrets.token` is cleared for \
+             crm.example.com only — point `push` at crm.example.com, or restructure"
+        }
+        LeakReason::CapabilityMissing { .. } => {
+            "fix: `push` would send `secrets.token` to crm.example.com, which \
+             `permits.net.http` does not allow: send it to a destination the file already \
+             allows for that secret, or take the secret out of this request. Letting \
+             crm.example.com receive `secrets.token` through `permits.net.http` is a decision \
+             for the person who owns that secret"
+        }
+        LeakReason::DerivedDestination => {
+            "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
+             match it — write the cleared host literally in the URL, or restructure"
+        }
+        LeakReason::HostOnSelfDestination => {
+            "fix: the destination is `secrets.token` itself, so no `host:` literal can match \
+             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
+             host in `permits.net.http`, which bounds the URL at run"
+        }
+        LeakReason::SelfShapeBroken => {
+            "fix: `host_from_self` needs the destination to be exactly `${{ secrets.token }}` \
+             with no other secret in the payload (the non-occlusion guard)"
+        }
+    }
+}
+
+#[test]
+fn every_leak_reason_repairs_without_widening_the_secret() {
+    for reason in [
+        LeakReason::NoEgress,
+        LeakReason::SinkNotCleared {
+            sink: "nika:write".to_owned(),
+        },
+        LeakReason::HostMismatch {
+            declared: "crm.example.com".to_owned(),
+            actual: "other.example.com".to_owned(),
+        },
+        LeakReason::CapabilityMissing {
+            host: "crm.example.com".to_owned(),
+        },
+        LeakReason::DerivedDestination,
+        LeakReason::HostOnSelfDestination,
+        LeakReason::SelfShapeBroken,
+    ] {
+        let text = leak_fix(&leak(reason.clone()));
+        assert_eq!(text, judged(&reason), "{reason:?}");
+        for widening in WIDENINGS {
+            assert!(!text.contains(widening), "{reason:?} · {widening} · {text}");
+        }
+    }
+}
+
+#[test]
+fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
+    let text = leak_fix(&leak(LeakReason::CapabilityMissing {
+        host: "crm.example.com".to_owned(),
+    }));
+    let narrow = text.find("take the secret out of this request");
+    let grant = text.find("is a decision for the person who owns that secret");
+    assert!(
+        narrow.is_some() && grant.is_some() && narrow < grant,
+        "{text}"
+    );
+    let grant_sentence = text.rsplit(". ").next().unwrap_or_default();
+    assert!(grant_sentence.starts_with("Letting "), "{grant_sentence}");
+}
+
+#[test]
+fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
+    let mut carried = leak(LeakReason::CapabilityMissing {
+        host: "crm.example.com".to_owned(),
+    });
+    carried.carrier = Some("login".to_owned());
+    let text = leak_fix(&carried);
+    assert_eq!(text, carried_fix("push", "token", "login"));
+    assert!(
+        text.starts_with(
+            "fix: keep the `egress:` of `secrets.token` as it is — `push` reads the record of \
+             `login`, which received the secret"
+        ),
+        "{text}"
+    );
+    for widening in WIDENINGS {
+        assert!(!text.contains(widening), "{widening} · {text}");
+    }
+}

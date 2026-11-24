@@ -135,8 +135,10 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 ///   order and no value.
 /// - **named** — the task names the secret in its own arguments. The repair
 ///   names the layer that failed: remove the reference, point the task at the
-///   host the rule clears, use the `host_from_self` shape on a URL that IS
-///   the secret, or grant the capability for a host the rule already clears.
+///   host the rule clears, or use the `host_from_self` shape on a URL that IS
+///   the secret. When only `permits.net.http` refuses the host, the repair
+///   states that the secret would reach it and leaves that grant to the
+///   person who owns the secret ([`secret_host_repair`]).
 fn leak_fix(l: &SecretLeak) -> String {
     use super::declass::LeakReason as R;
     let secret = &l.secret;
@@ -159,9 +161,7 @@ fn leak_fix(l: &SecretLeak) -> String {
             "fix: `{task}` sends to {actual}, but `secrets.{secret}` is cleared for {declared} \
              only — point `{task}` at {declared}, or restructure"
         ),
-        R::CapabilityMissing { host } => format!(
-            "fix: the `egress:` exists — the missing layer is capability: add \"{host}\" to `permits.net.http` (the sanction narrows, never widens, permits)"
-        ),
+        R::CapabilityMissing { host } => format!("fix: {}", secret_host_repair(task, secret, host)),
         R::DerivedDestination => {
             "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
              match it — write the cleared host literally in the URL, or restructure"
@@ -176,6 +176,20 @@ fn leak_fix(l: &SecretLeak) -> String {
             "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"
         ),
     }
+}
+
+/// The repair for a request that would carry `secrets.<secret>` to a host
+/// `permits.net.http` does not allow. It states that fact, gives the narrow
+/// ways first, and leaves the grant to the person who owns the secret, in
+/// second position and never as an instruction: it is not the grant idiom
+/// (`add "<host>" to permits.net.http`), so no repair loop applies it.
+pub(crate) fn secret_host_repair(task: &str, secret: &str, host: &str) -> String {
+    format!(
+        "`{task}` would send `secrets.{secret}` to {host}, which `permits.net.http` does not \
+         allow: send it to a destination the file already allows for that secret, or take the \
+         secret out of this request. Letting {host} receive `secrets.{secret}` through \
+         `permits.net.http` is a decision for the person who owns that secret"
+    )
 }
 
 /// The repair for a secret that reaches `task` through `carrier`'s record:
@@ -718,6 +732,9 @@ pub fn typed_renames(report: &crate::CheckReport) -> Vec<(String, String, &'stat
     renames.dedup();
     renames
 }
+
+#[cfg(test)]
+mod leak_repairs;
 
 #[cfg(test)]
 mod tests {

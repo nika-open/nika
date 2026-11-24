@@ -53,6 +53,7 @@ fn proposals(message: &str) -> (Vec<String>, Vec<String>) {
     sinks.extend(quoted_after(fix, "add `\""));
     let mut hosts = quoted_after(fix, "host: \"");
     hosts.extend(quoted_after(fix, "literal destination ("));
+    hosts.extend(quoted_after(fix, "add \""));
     (sinks, hosts)
 }
 
@@ -271,4 +272,68 @@ fn a_carried_value_in_outputs_is_not_cleared_for_the_boundary() {
         repair.contains("keep the `egress:` of `secrets.token` as it is"),
         "{repair}"
     );
+}
+
+/// The three refusal layers the fixtures above do not reach: the host is cleared but not
+/// granted, the destination is built from a value, the self-URL shape is broken. Each repair
+/// keeps the rule, and no finding of the file, SECRETS or boundary, tells the author to grant
+/// the host the secret would reach.
+#[test]
+fn the_capability_derived_and_self_shape_layers_never_widen() {
+    let capability = FETCH_HOOK.replace(
+        "net: { http: [\"crm.example.com\"] }",
+        "net: { http: [\"other.example.com\"] }",
+    );
+    let derived = FETCH_HOOK
+        .replace(
+            "url: \"https://crm.example.com/leads\"",
+            "url: \"https://${{ inputs.host }}/leads\"",
+        )
+        .replace("secrets:", "inputs:\n  host: { type: string }\nsecrets:");
+    let self_shape = SELF_URL
+        .replace(
+            "host: \"hooks.example.com\"\npermits",
+            "host_from_self: true\npermits",
+        )
+        .replace(
+            "target: \"${{ secrets.hook }}\"",
+            "target: \"${{ secrets.hook }}/page\"",
+        );
+    for (source, secret, repair) in [
+        (
+            capability.as_str(),
+            "token",
+            "fix: `push` would send `secrets.token` to crm.example.com, which `permits.net.http` \
+             does not allow: send it to a destination the file already allows for that secret, \
+             or take the secret out of this request. Letting crm.example.com receive \
+             `secrets.token` through `permits.net.http` is a decision for the person who owns \
+             that secret",
+        ),
+        (
+            derived.as_str(),
+            "token",
+            "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
+             match it",
+        ),
+        (
+            self_shape.as_str(),
+            "hook",
+            "fix: `host_from_self` needs the destination to be exactly `${{ secrets.hook }}`",
+        ),
+    ] {
+        assert_eq!(widenings(source, secret), Vec::<String>::new());
+        let report = check(&parsed(source));
+        assert!(
+            secret_repairs(&report).iter().any(|m| m.contains(repair)),
+            "{repair} · {:#?}",
+            secret_repairs(&report)
+        );
+        for finding in &report.findings {
+            assert!(
+                !finding.message.contains("add \"crm.example.com\""),
+                "{}",
+                finding.message
+            );
+        }
+    }
 }

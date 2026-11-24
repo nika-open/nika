@@ -23,6 +23,9 @@
 //!   unlisted host). A path/host built from a `${{ }}` value is dynamic and
 //!   stays the runtime `NIKA-SEC-004` check.
 
+use std::collections::BTreeMap;
+
+use nika_schema::expression::NamespaceRef;
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawInvokeAction, RawWorkflow};
 use nika_schema::types::{ExecPermit, Permits};
 // The `*.`-subdomain allowlist glob lives in `nika_types::net` — the SINGLE
@@ -46,7 +49,10 @@ pub struct CapabilityEscape {
     /// means: ensure the list at that path exists (creating the block,
     /// or replacing a denying `exec: false` scalar with a list) and
     /// contains the entry. One idiom = the agent repair loop
-    /// pattern-matches once and converges (e2e-tested).
+    /// pattern-matches once and converges (e2e-tested). On a request that
+    /// carries a secret, a host grant would let the secret reach that host:
+    /// there the repair names the narrow ways and leaves the grant to the
+    /// person who owns the secret, in words no repair loop applies.
     pub fix: Option<String>,
     /// True when the escape is the SSRF floor (`NIKA-SEC-005`), not the
     /// declared boundary (`NIKA-SEC-004`). Exact loopback literals may
@@ -99,6 +105,17 @@ pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
             &mut escapes,
         );
     }
+    let carriers = secret_carriers(wf);
+    for escape in &mut escapes {
+        let host = escape.fix.as_deref().and_then(net_grant_host);
+        if let (Some(host), Some(secret)) = (host, carriers.get(escape.task.as_str())) {
+            escape.fix = Some(crate::findings::secret_host_repair(
+                &escape.task,
+                secret,
+                &host,
+            ));
+        }
+    }
     // Dead grants: a literal `permits.net.http` entry the floor always
     // refuses can never take effect — the runtime blocks the target
     // before the allowlist is even consulted. Flagged at the ENTRY (its
@@ -142,6 +159,47 @@ pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
         }
     }
     escapes
+}
+
+/// The host a net grant repair names (`add "<host>" to permits.net.http`).
+fn net_grant_host(fix: &str) -> Option<String> {
+    fix.strip_prefix("add \"")?
+        .strip_suffix("\" to permits.net.http")
+        .map(str::to_owned)
+}
+
+/// The secret each task's request carries: one its arguments or `with:`
+/// name, or one carried by a task whose record it reads (every field of a
+/// record that received a secret carries it). Read to a fixed point.
+fn secret_carriers(wf: &RawWorkflow) -> BTreeMap<&str, String> {
+    let mut carried: BTreeMap<&str, String> = BTreeMap::new();
+    loop {
+        let before = carried.len();
+        for task in &wf.tasks {
+            let t = &task.value;
+            if carried.contains_key(t.id.value.as_str()) {
+                continue;
+            }
+            let mut texts = crate::flow::action_effect_fields(&t.action);
+            for (_, value) in &t.with {
+                texts.extend(crate::flow::collect_json_strings(&value.value));
+            }
+            let secret = texts
+                .into_iter()
+                .flat_map(crate::flow::refs_in_str)
+                .find_map(|r| match r {
+                    NamespaceRef::Secrets(name) => Some(name),
+                    NamespaceRef::Tasks { id, .. } => carried.get(id.as_str()).cloned(),
+                    _ => None,
+                });
+            if let Some(secret) = secret {
+                carried.insert(t.id.value.as_str(), secret);
+            }
+        }
+        if carried.len() == before {
+            return carried;
+        }
+    }
 }
 
 /// The declared `permits.net.http` entries — empty when no `permits:`

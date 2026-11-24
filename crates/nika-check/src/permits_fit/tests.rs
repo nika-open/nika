@@ -859,6 +859,54 @@ tasks:
         assert!(e[0].detail.contains("evil.example.com"));
     }
 
+    /// A host grant would let what the request carries reach that host. A
+    /// request with no secret keeps the grant idiom; one that carries a
+    /// secret, named in its arguments, bound in `with:` or read from the
+    /// record of a task that received it, gets the narrow repair and no
+    /// idiom a repair loop could apply.
+    #[test]
+    fn a_host_grant_on_a_request_that_carries_a_secret_is_left_to_its_owner() {
+        let file = |task: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN }}\npermits:\n  net: {{ \
+                 http: [\"crm.example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  push:\n    \
+                 invoke:\n      tool: \"nika:fetch\"\n      args: {{ url: \
+                 \"https://crm.example.com/leads\", headers: {{ authorization: \"Bearer ${{{{ \
+                 secrets.token }}}}\" }} }}\n{task}"
+            )
+        };
+        let call = "    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/v1\"ARGS } }\n";
+        let fix_of = |task: &str| {
+            let found = escapes(&file(task));
+            assert_eq!(found.len(), 1, "{found:#?}");
+            found[0].fix.clone().unwrap_or_default()
+        };
+        let plain = format!("  t:\n{}", call.replace("ARGS", ""));
+        assert_eq!(
+            fix_of(&plain),
+            "add \"api.example.com\" to permits.net.http"
+        );
+        let narrow = crate::findings::secret_host_repair("t", "token", "api.example.com");
+        for task in [
+            format!(
+                "  t:\n{}",
+                call.replace("ARGS", ", headers: { x-key: \"${{ secrets.token }}\" }")
+            ),
+            format!(
+                "  t:\n    with: {{ k: \"${{{{ secrets.token }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.k }}\"")
+            ),
+            format!(
+                "  t:\n    with: {{ r: \"${{{{ tasks.push.status }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.r }}\"")
+            ),
+        ] {
+            let fix = fix_of(&task);
+            assert_eq!(fix, narrow, "{task}");
+            assert!(!fix.contains("add \""), "{fix}");
+        }
+    }
+
     #[test]
     fn fetch_to_listed_host_is_clean() {
         // F-P5: the listed form is the EXACT host — the `*.` wildcard is

@@ -180,3 +180,21 @@ fn without_an_observation_of_the_records_nothing_is_judged() {
     let elsewhere = observed("./data/other.csv", &["reading_id"]);
     assert_eq!(scope_findings(&doc, Some(&elsewhere)), Vec::<String>::new());
 }
+
+/// A candidate's program past the jq bound is never read by the law: check and the run refuse
+/// it, and the law returns with nothing to say.
+#[test]
+fn a_program_past_the_jq_bound_is_not_read() {
+    let world = observed(READINGS, &["reading_id", "taken_at", "celsius"]);
+    let parens = "(".repeat(60_000);
+    for expression in [
+        format!("\"\\(]\"{parens}"),
+        format!(
+            "[ .rows[] | select(.taken_at >= .since) ] | length{}",
+            " | .".repeat(300)
+        ),
+    ] {
+        let doc = candidate(READINGS, &windowed("since", "until"), &expression);
+        assert_eq!(scope_findings(&doc, Some(&world)), Vec::<String>::new());
+    }
+}

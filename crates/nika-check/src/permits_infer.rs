@@ -504,8 +504,9 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
     collect_secondary_reads(c, id, a);
 }
 
-/// The READ slots the single `path_arg` leaves out (`nika:image_compose`'s
-/// `inputs[]`): every judgeable path is a read the boundary grants — the
+/// The READ slots the single `path_arg` leaves out ([`nika_cap::secondary_read_slots`]: an
+/// `image_fx` `input`, a `chart` `data.path`, each `image_compose` input…): every judgeable
+/// path is a read the boundary grants — the
 /// same seam the escape scan judges, so the printed block never refuses the
 /// file it came from — and a hidden one names the fs face partial.
 fn collect_secondary_reads(c: &mut Collector, id: &str, a: &nika_schema::raw::RawInvokeAction) {

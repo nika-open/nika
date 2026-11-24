@@ -23,6 +23,48 @@ mod fit {
         scan_escapes(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
     }
 
+    /// The 0.125.0 report: an `image_fx` call with no read grant for its
+    /// input photo checked clean, then the run refused the read with
+    /// NIKA-SEC-004. Every read the run gates outside the primary slot is
+    /// judged here, and the finding names the slot.
+    #[test]
+    fn a_secondary_read_outside_fs_read_escapes_before_the_run() {
+        for (tool, args, slot) in [
+            (
+                "nika:image_fx",
+                "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
+                "input",
+            ),
+            (
+                "nika:chart",
+                "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.png\" }",
+                "data.path",
+            ),
+            (
+                "nika:image_generate",
+                "{ prompt: p, mode: edit, image: \"./in/a.png\", output_dir: \"./out/b.png\" }",
+                "image",
+            ),
+        ] {
+            let yaml = |read: &str| {
+                format!(
+                    "nika: w\npermits:\n  tools: [\"{tool}\"]\n  fs:\n{read}    write: [\"./out/b.png\"]\ntasks:\n  a:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n"
+                )
+            };
+            let missing = escapes_of(&yaml(""));
+            assert_eq!(missing.len(), 1, "{tool}: {missing:?}");
+            assert!(
+                missing[0].detail.contains(&format!("`{tool}` `{slot}`")),
+                "{tool}: {missing:?}"
+            );
+            assert_eq!(
+                escapes_of(&yaml("    read: [\"./in/a.png\"]\n")),
+                Vec::new(),
+                "{tool}"
+            );
+        }
+    }
+
     // ── the fs arm of the exec fit (2026-08-20 · the gauntlet's D2) ──
 
     /// MEASURED 2026-08-20 on nika 0.111.0, both directions, before the

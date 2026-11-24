@@ -1048,6 +1048,26 @@ tasks:
         );
     }
 
+    /// A project file is read under `permits.fs.read`: the legal-zero advice
+    /// (`permits: {}`) would refuse it, so the hint stays silent (the replay
+    /// sweep of 0.125.0 measured `NIKA-SEC-004` after the advice).
+    #[test]
+    fn the_legal_zero_hint_is_silent_when_a_project_file_is_read() {
+        for body in [
+            "prompt: { file: \"prompts/a.md\" }",
+            "prompt: \"hi\", system: { file: \"prompts/a.md\" }",
+        ] {
+            let r = check_yaml(&format!(
+                "nika: w\nmodel: mock/echo\ntasks:\n  a:\n    infer: {{ {body}, max_tokens: 5 }}\n"
+            ));
+            assert!(
+                !r.hints.iter().any(|h| h.kind == "permits"),
+                "{body}: {:?}",
+                r.hints
+            );
+        }
+    }
+
     /// …and the hint is SILENT when conformance failed — it asserts a property
     /// of a body nobody analysed.
     ///

@@ -913,7 +913,8 @@ fn check_builtin_effect(
 }
 
 /// The READ slots the single `path_arg` leaves out ([`nika_cap::secondary_read_slots`] ·
-/// `nika:image_compose`'s `inputs[]`): each literal or whole bare-const path
+/// `image_fx` `input`, `image_compose` `inputs[]`, `chart` `data.path`, `image_generate`
+/// `image`/`mask`/`images[]`, `fetch` `multipart[].path`): each literal or whole bare-const path
 /// is judged as a read against `permits.fs.read`, BEFORE anything runs —
 /// the gauntlet's C-D1 gap (a read the check never modelled, refused only
 /// at run) is not repeated. A templated element is the run's

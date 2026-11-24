@@ -260,14 +260,13 @@ pub fn builtin_effect(tool: &str, args: Option<&serde_json::Value>) -> Option<Bu
             recursive: true,
             walk_root: false,
         }),
-        // Single-artifact writers: the WRITE side (`out:`) is the
-        // statically-checkable effect. image_fx's `input:` read is
-        // runtime-gated inside the builtin (the image edit-mode precedent
-        // · one path_arg per effect); chart was INVISIBLE here until
+        // Single-artifact writers: the WRITE side (`out:`) is the primary
+        // slot (one path_arg per effect). chart was INVISIBLE here until
         // 2026-07-11 — the inference wrote a boundary the run then
         // refused (the self-refusing class); its `compile_to` vega
-        // sibling rides `chart_vl_sibling`; image_compose's `inputs[]` ride
-        // [`secondary_read_slots`] (judged statically, never left to the run).
+        // sibling rides `chart_vl_sibling`. Their reads (image_fx's
+        // `input:`, image_compose's `inputs[]`, chart's `data.path`) ride
+        // [`secondary_read_slots`]: judged statically, never left to the run.
         "nika:image_fx" | "nika:chart" | "nika:image_compose" => Some(BuiltinEffect::Fs {
             path_arg: "out",
             reads: false,
@@ -384,29 +383,46 @@ fn notify_webhook_channel(args: Option<&serde_json::Value>) -> bool {
 }
 
 /// The READ slots of one call that [`builtin_effect`]'s single `path_arg`
-/// leaves out, each as `(slot name, raw value)`: `nika:image_compose`'s
-/// ordered `inputs[k]`. A present `inputs` that is not a list (a templated
-/// `${{ }}` list, or a malformed value) is ONE slot named `inputs`, so a
-/// consumer can never mistake a hidden read set for an empty one: it reads
-/// a templated string as dynamic, never as a path. Every other tool has
-/// none — their extra reads stay where their owners put them.
+/// leaves out, each as `(slot name, raw value)`: `nika:image_fx`'s `input`,
+/// `nika:image_compose`'s ordered `inputs[k]`, `nika:chart`'s `data.path`,
+/// `nika:image_generate`'s `image`, `mask` and `images[k]`, each `nika:fetch`
+/// `multipart[k].path`. The read side of the ONE slot list [`unbound_fs_args`]
+/// binds and [`read_slot_paths`] reports, minus the primary slot.
+///
+/// A container of the wrong shape (a templated `${{ }}` list of inputs) is ONE
+/// slot whose value is `null`, so a consumer can never mistake a hidden read
+/// set for an empty one: it reads it as dynamic, never as a path. Two
+/// templated values are no claim, since they most often carry the data
+/// itself: a chart `data:` (the rows) and a `nika:decide` `bundle`
+/// (`${{ const.bundle }}`, an inline object). A literal path bundle stays the
+/// table's primary slot.
 #[must_use]
 pub fn secondary_read_slots<'a>(
     tool: &str,
     args: Option<&'a serde_json::Value>,
 ) -> Vec<(String, &'a serde_json::Value)> {
-    if tool != "nika:image_compose" {
+    if tool == "nika:decide" {
         return Vec::new();
     }
-    match args.and_then(|a| a.get("inputs")) {
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(k, value)| (format!("inputs[{k}]"), value))
-            .collect(),
-        Some(other) => vec![("inputs".to_owned(), other)],
-        None => Vec::new(),
-    }
+    let primary = match builtin_effect(tool, args) {
+        Some(BuiltinEffect::Fs { path_arg, .. }) => Some(path_arg),
+        _ => None,
+    };
+    fs_slots(tool, args)
+        .into_iter()
+        .filter_map(|slot| match slot {
+            FsSlot::Arg {
+                name,
+                value,
+                read: true,
+                ..
+            } if primary != Some(name.as_str()) => Some((name, value)),
+            FsSlot::Arg { .. } => None,
+            // A templated chart `data:` most often carries the rows themselves: no claim.
+            FsSlot::Malformed { name, .. } if tool == "nika:chart" && name == "data" => None,
+            FsSlot::Malformed { name, .. } => Some((name, &NO_PATH)),
+        })
+        .collect()
 }
 
 /// Every filesystem argument of one call of `tool` with `args` that is not bound to the calling
@@ -632,10 +648,11 @@ fn fs_slots<'a>(tool: &str, args: Option<&'a serde_json::Value>) -> Vec<FsSlot<'
         // Each `inputs[k]` is a read (the owner lists them); a templated or malformed list
         // hides its reads, so it is refused whatever it holds.
         "nika:image_compose" => match get("inputs") {
-            Some(serde_json::Value::Array(_)) => slots.extend(
-                secondary_read_slots(tool, args)
-                    .into_iter()
-                    .map(|(name, value)| read(name, value)),
+            Some(serde_json::Value::Array(items)) => slots.extend(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(k, value)| read(format!("inputs[{k}]"), value)),
             ),
             Some(_) => slots.push(malformed("inputs".to_owned(), "an array of literal paths")),
             None => {}
@@ -1074,7 +1091,7 @@ mod tests {
         let one = secondary_read_slots("nika:image_compose", Some(&templated));
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].0, "inputs");
-        // Every other tool keeps its reads where its owner put them.
+        // These args name no slot another tool reads.
         for tool in [
             "nika:image_fx",
             "nika:chart",
@@ -1083,6 +1100,75 @@ mod tests {
         ] {
             assert!(secondary_read_slots(tool, Some(&args)).is_empty(), "{tool}");
         }
+    }
+
+    /// Every read the run gates on `permits.fs.read` outside the primary
+    /// slot is a secondary read: the escape scan, the inference and the drift
+    /// scan read this list, so none of them can advise dropping a read the run
+    /// needs (the 0.125.0 report: drift told an `image_fx` author to remove
+    /// the read of the input photo, and the run then refused it).
+    #[test]
+    fn every_read_outside_the_primary_slot_is_a_secondary_read() {
+        let named = |tool: &str, args: serde_json::Value| -> Vec<(String, serde_json::Value)> {
+            secondary_read_slots(tool, Some(&args))
+                .into_iter()
+                .map(|(name, v)| (name, v.clone()))
+                .collect()
+        };
+        assert_eq!(
+            named(
+                "nika:image_fx",
+                json!({"input": "in/a.png", "out": "out/b.png"})
+            ),
+            vec![("input".to_owned(), json!("in/a.png"))]
+        );
+        assert_eq!(
+            named(
+                "nika:chart",
+                json!({"data": {"path": "in/rows.json"}, "out": "o.svg"})
+            ),
+            vec![("data.path".to_owned(), json!("in/rows.json"))]
+        );
+        assert_eq!(
+            named(
+                "nika:image_generate",
+                json!({"mode": "edit", "image": "a.png", "mask": "m.png", "output_dir": "out"})
+            ),
+            vec![
+                ("image".to_owned(), json!("a.png")),
+                ("mask".to_owned(), json!("m.png"))
+            ]
+        );
+        assert_eq!(
+            named(
+                "nika:fetch",
+                json!({"url": "https://x.example", "multipart": [{"name": "f", "path": "a.bin"}, {"name": "t", "value": "v"}]})
+            ),
+            vec![("multipart[0].path".to_owned(), json!("a.bin"))]
+        );
+        // Inline rows read no file, and a templated `data` most often carries
+        // the rows: neither is a claim here.
+        assert_eq!(named("nika:chart", json!({"data": [{"a": 1}]})), vec![]);
+        assert_eq!(
+            named("nika:chart", json!({"data": "${{ with.rows }}"})),
+            vec![]
+        );
+        // A templated list of inputs hides its reads: one dynamic slot.
+        assert_eq!(
+            named(
+                "nika:image_compose",
+                json!({"inputs": "${{ with.frames }}"})
+            ),
+            vec![("inputs".to_owned(), serde_json::Value::Null)]
+        );
+        // A literal `decide` bundle is the table's primary slot; a templated
+        // one most often names an inline const object, so it is no claim here.
+        assert_eq!(named("nika:decide", json!({"bundle": "b.json"})), vec![]);
+        assert_eq!(
+            named("nika:decide", json!({"bundle": "${{ const.bundle }}"})),
+            vec![]
+        );
+        assert_eq!(named("nika:read", json!({"path": "a.txt"})), vec![]);
     }
 
     #[test]

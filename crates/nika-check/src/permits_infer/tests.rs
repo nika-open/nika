@@ -340,6 +340,31 @@ fn image_compose_infers_each_input_as_a_read_and_out_as_a_write() {
     assert_round_trips_clean(yaml);
 }
 
+/// The 0.125.0 report: the inference left out the photo `image_fx` reads,
+/// so the printed block ran into NIKA-SEC-004. Every read the run gates
+/// outside the primary slot is granted, and the block re-checks clean.
+#[test]
+fn every_secondary_read_the_run_gates_is_inferred() {
+    for (tool, args) in [
+        (
+            "nika:image_fx",
+            "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
+        ),
+        (
+            "nika:chart",
+            "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.svg\" }",
+        ),
+    ] {
+        let yaml =
+            format!("nika: w\ntasks:\n  s:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n");
+        let r = infer_of(&yaml);
+        let fs = r.permits.fs.as_ref().expect("fs");
+        assert_eq!(fs.read, vec!["./in/a.png"], "{tool}");
+        assert!(r.notes.is_empty(), "{tool}: {:?}", r.notes);
+        assert_round_trips_clean(&yaml);
+    }
+}
+
 /// A templated list hides the read set: the fs face is named partial,
 /// never inferred empty.
 #[test]

@@ -77,7 +77,10 @@ pub(super) fn lane(
     // path) is the run's to judge, so the body is not pure compute whatever the
     // escape scan saw (spec 02 §Vision inputs): no legal-zero claim then. The
     // check card's PERMITS rung reads the same predicate.
-    let pure = effective.is_pure_compute(escapes_empty);
+    // A project file (`prompt` / `system` / `schema` `{ file: }`) is read under
+    // `permits.fs.read` (spec 02 §Project files): `permits: {}` would refuse it.
+    let pure =
+        effective.is_pure_compute(escapes_empty) && nika_schema::project_file_refs(wf).is_empty();
     crate::hints::legal_zero_hint(wf, pure, judged, hints);
     if judged && escapes_empty {
         offer_tightest(&effective, hints);

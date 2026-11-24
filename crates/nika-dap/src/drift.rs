@@ -403,6 +403,11 @@ impl BodyUsage {
         for task in &wf.tasks {
             u.eat_action(&task.value.action);
         }
+        // A `prompt` / `system` / `schema` `{ file: }` is read under `permits.fs.read`
+        // (spec 02 §Project files): the grant covering it is a USE.
+        for (_, _, reference) in nika_schema::project_file_refs(wf) {
+            offer(&mut u.reads, Some(reference.path.value.clone()));
+        }
         u
     }
 
@@ -477,7 +482,6 @@ impl BodyUsage {
                     }
                     None => {}
                 }
-                self.eat_multipart_parts(a);
                 self.eat_secondary_reads(a);
             }
             RawAction::Agent(a) => {
@@ -486,6 +490,7 @@ impl BodyUsage {
                 } else {
                     self.has_agent_whitelist = true;
                 }
+                self.eat_images_save(a);
             }
             RawAction::Infer(a) => self.eat_vision_reads(a),
             // A future verb joins deliberately (the forward-compat
@@ -530,9 +535,28 @@ impl BodyUsage {
         }
     }
 
+    /// `images: { save: }` (spec 02 §Harness images): the engine writes each
+    /// received image at the literal path and its `-n` siblings, so the grant
+    /// covering them is a USE, never `declared-but-unused` advice that orders
+    /// the removal of the write the save needs. A templated path poisons the
+    /// set: no claim.
+    fn eat_images_save(&mut self, a: &nika_schema::raw::RawAgentAction) {
+        let Some(save) = a.images.as_ref().and_then(|i| i.value.save.as_ref()) else {
+            return;
+        };
+        if save.value.contains("${{") {
+            offer(&mut self.writes, None);
+            return;
+        }
+        for path in nika_types::access::harness_image_paths(&save.value) {
+            offer(&mut self.writes, Some(path));
+        }
+    }
+
     /// The read slots the single `path_arg` leaves out
-    /// ([`nika_cap::secondary_read_slots`] · `nika:image_compose`'s
-    /// `inputs[]`): each literal input is a read the run needs, so the grant
+    /// ([`nika_cap::secondary_read_slots`] · an `image_fx` `input`, a `chart`
+    /// `data.path`, each `image_compose` input, each `fetch` `multipart:` file
+    /// part…): each literal input is a read the run needs, so the grant
     /// covering it is a USE — never `declared-but-unused` advice that would
     /// order the removal of a read the run requires (the gauntlet's C-D1
     /// class). A templated list or element poisons the set: no claim.
@@ -545,28 +569,6 @@ impl BodyUsage {
                     offer(&mut self.reads, Some(p.to_owned()));
                 }
                 _ => offer(&mut self.reads, None),
-            }
-        }
-    }
-
-    /// A `nika:fetch` `multipart:` file part's `path` is fs.read-gated at
-    /// run (the defs contract: "path is permits.fs.read-gated") — each
-    /// literal part path is a read; a `${{ }}` one poisons the set; a text
-    /// part (`{name, value}`) touches no fs.
-    fn eat_multipart_parts(&mut self, a: &RawInvokeAction) {
-        let Some(parts) = a
-            .args
-            .as_ref()
-            .and_then(|s| s.value.get("multipart"))
-            .and_then(serde_json::Value::as_array)
-        else {
-            return;
-        };
-        for part in parts {
-            match part.get("path").and_then(serde_json::Value::as_str) {
-                Some(p) if !p.contains("${{") => offer(&mut self.reads, Some(p.to_owned())),
-                Some(_) => offer(&mut self.reads, None),
-                None => {}
             }
         }
     }
@@ -1452,6 +1454,71 @@ mod tests {
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
             "{advice:?}"
         );
+    }
+
+    /// The 0.125.0 report: an `image_fx` author was told to remove the read
+    /// of the input photo, and the run then refused it with NIKA-SEC-004.
+    /// Every read the run gates outside the primary slot (`image_fx`
+    /// `input`, `chart` `data.path`, `image_generate` `image` and `mask`) is
+    /// a use of the read grant.
+    #[test]
+    fn every_secondary_read_the_run_gates_is_a_use() {
+        for (tool, args) in [
+            (
+                "nika:image_fx",
+                "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
+            ),
+            (
+                "nika:chart",
+                "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.png\" }",
+            ),
+            (
+                "nika:image_generate",
+                "{ prompt: p, mode: edit, image: \"./in/a.png\", output_dir: \"./out/b.png\" }",
+            ),
+        ] {
+            let advice = drifted(&format!(
+                "nika: w\npermits:\n  tools: [\"{tool}\"]\n  fs:\n    read: [\"./in/a.png\", \"./spare/**\"]\n    write: [\"./out/b.png\"]\ntasks:\n  a:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n"
+            ));
+            let reads: Vec<&String> = advice
+                .iter()
+                .filter(|a| a.contains("`permits.fs.read` entry"))
+                .collect();
+            assert_eq!(reads.len(), 1, "{tool}: {advice:?}");
+            assert!(reads[0].contains("`./spare/**`"), "{tool}: {advice:?}");
+        }
+    }
+
+    /// An agent's `images.save` writes the received images: the drift scan
+    /// told the author to remove the write grant the save needs, beside the
+    /// permits hint that derived that very path.
+    #[test]
+    fn an_images_save_is_a_use_of_the_write_grant() {
+        let advice = drifted(
+            "nika: w\nmodel: mock/echo\npermits:\n  fs: { write: [\"out/img/*\", \"spare/**\"] }\ntasks:\n  draw:\n    agent: { prompt: p, max_turns: 2, images: { save: \"out/img/cat.png\" } }\n",
+        );
+        let writes: Vec<&String> = advice
+            .iter()
+            .filter(|a| a.contains("`permits.fs.write` entry"))
+            .collect();
+        assert_eq!(writes.len(), 1, "{advice:?}");
+        assert!(writes[0].contains("`spare/**`"), "{advice:?}");
+    }
+
+    /// A `prompt: { file: }` is read under `permits.fs.read`: the drift scan
+    /// told the author to remove that grant, and the check then refused the
+    /// file (NIKA-SEC-004).
+    #[test]
+    fn a_project_file_is_a_use_of_the_read_grant() {
+        let advice = drifted(
+            "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"prompts/brief.md\", \"spare/**\"] }\ntasks:\n  brief:\n    infer: { prompt: { file: \"prompts/brief.md\" }, max_tokens: 10 }\noutputs:\n  b: ${{ tasks.brief.output }}\n",
+        );
+        let reads: Vec<&String> = advice
+            .iter()
+            .filter(|a| a.contains("`permits.fs.read` entry"))
+            .collect();
+        assert_eq!(reads.len(), 1, "{advice:?}");
+        assert!(reads[0].contains("`spare/**`"), "{advice:?}");
     }
 
     // ─── the composition bridge (NIK-273) ────────────────────────────

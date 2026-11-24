@@ -729,7 +729,7 @@ mod tests {
         scan_unknown_tools(&wf)
     }
 
-    /// The 0.125.0 report: `nika:date` given a bare date checked clean and the run refused it
+    /// On the 0.125.0 release, `nika:date` given a bare date checked clean and the run refused it
     /// (`NIKA-BUILTIN-DATE-001 · unparseable`), because an instant is an RFC 3339 timestamp with
     /// `Z` or an offset. A civil date or date-time is refused at check with the shape to write;
     /// an instant with an offset, `parse`'s free-text input and a templated value pass.

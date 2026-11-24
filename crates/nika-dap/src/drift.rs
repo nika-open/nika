@@ -1456,7 +1456,7 @@ mod tests {
         );
     }
 
-    /// The 0.125.0 report: an `image_fx` author was told to remove the read
+    /// On the 0.125.0 release, an `image_fx` author was told to remove the read
     /// of the input photo, and the run then refused it with NIKA-SEC-004.
     /// Every read the run gates outside the primary slot (`image_fx`
     /// `input`, `chart` `data.path`, `image_generate` `image` and `mask`) is

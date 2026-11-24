@@ -730,7 +730,7 @@ tasks:
         assert_eq!(unicode_class(r#"test("\\d+")"#), None);
     }
 
-    /// The 0.125.0 report: `(label)` was refused as « expected variable near `)` », which never
+    /// On the 0.125.0 release, `(label)` was refused as « expected variable near `)` », which never
     /// names `label` as the keyword. The refusal now says so; a real `label $x` form and a field
     /// read stay as they were.
     #[test]

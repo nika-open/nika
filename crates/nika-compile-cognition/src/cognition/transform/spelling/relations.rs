@@ -65,9 +65,11 @@ const ORDERINGS: &[(&str, &str)] = &[
 const BY: &[&str] = &["sort_by", "group_by", "unique_by", "min_by", "max_by"];
 
 /// The identity copy and the relation-canonical copy of `program`, both printed from the
-/// execution parser's own tree; `None` when it does not parse, when a construct has no faithful
-/// print here, or when the program defines a function under a relation's name.
+/// execution parser's own tree; `None` when it is past the jq bound or does not parse, when a
+/// construct has no faithful print here, or when the program defines a function under a
+/// relation's name.
 pub(super) fn copies(program: &str) -> Option<(String, String)> {
+    nika_cap::jq_program_bound(program).ok()?;
     let term = jaq_core::load::parse(program, |p| p.term())?;
     let identity = Printer { canonical: false }.term(&term)?;
     let canonical = Printer { canonical: true }.term(&term)?;
@@ -404,6 +406,14 @@ mod tests {
         }
         let canonical = run("\"livre\u{301}\" | __nika_canon", &row());
         assert_eq!(canonical.unwrap(), json!("livr\u{e9}"));
+    }
+
+    /// A seat's program past the jq bound has no copy: the printer never reads it.
+    #[test]
+    fn a_program_past_the_jq_bound_has_no_copy() {
+        let parens = "(".repeat(60_000);
+        assert_eq!(copies(&format!("\"\\(]\"{parens}")), None);
+        assert_eq!(copies(&("-".repeat(1_000) + "1")), None);
     }
 
     /// Every construct the printer knows round-trips: the identity copy answers exactly as the

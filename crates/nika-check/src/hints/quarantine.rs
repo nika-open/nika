@@ -18,17 +18,26 @@
 //! the assert to it requires the assert to pass (a value read, `after:
 //! success`) and every later hop requires its producer to have run (the gate
 //! algebra · [`EdgeKind::admits`]). A writer on the failure path is spared.
-//! A writer the assert waits for (it reads what that writer wrote) has
-//! settled before the assert runs: no gate on the assert can apply to it, so
-//! it is not listed. When no writer is left, the assert already runs before
-//! every write it can stop and the hint is silent.
+//! A writer the assert waits for (it reads what that writer wrote, directly,
+//! through other tasks or through a `group.<name>` fold) has settled before
+//! the assert runs: no gate on the assert can apply to it, so it is not
+//! listed. When no writer is left, the assert already runs before every
+//! write it can stop and the hint is silent.
+//!
+//! The gate each listed writer is told to take must clear the hint and raise
+//! no other. A writer that reads the assert's `.error` writes the record of
+//! its failure: `after: success` would leave it no state to run on (the read
+//! passes {failure, skipped}), and `after: terminal` restates that read
+//! (`redundant-gate`). `after: failure` keeps its file and runs it only when
+//! the assert fails.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::types::AfterPredicate;
 
-use crate::analyzer::edges::{EdgeKind, SettledState, incoming_of};
+use crate::analyzer::edges::{EdgeKind, SettledState, derive_edges};
 
 use super::{Hint, hint};
 
@@ -44,15 +53,15 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
     if writers.is_empty() {
         return;
     }
-    let forward = forward_edges(wf);
+    let graph = Graph::of(wf);
     for task in &wf.tasks {
         let t = &task.value;
         if !invokes(t, "nika:assert") {
             continue;
         }
         let id = t.id.value.as_str();
-        let gated = cancelled_when_failed(&forward, id);
-        let upstream = upstream_of(wf, id);
+        let gated = graph.cancelled_when_failed(id);
+        let upstream = graph.upstream_of(id);
         let open: Vec<&str> = writers
             .iter()
             .copied()
@@ -61,26 +70,48 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
         if open.is_empty() {
             continue;
         }
-        let list = open
+        let (reports, others): (Vec<&str>, Vec<&str>) = open
             .iter()
-            .map(|w| format!("`{w}`"))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        hints.push(hint(
-            "assert-quarantine",
-            id,
-            format!(
-                "`nika:assert` on `{id}` does not gate {list}: they can still write when it \
-                 fails, and a failed run (this assert or any task) moves each file a \
-                 `nika:write`/`nika:edit` task created into `.nika/quarantine/<run>/`. A file \
-                 that existed before the run stays in place, its prior bytes kept under \
-                 `originals/`; a writer admitted by `after:` on `failure`, `terminal` or \
-                 `unwind` keeps its file. Gate each writer on the assert (`after: {{ {id}: \
-                 success }}`) so a red assert stops it before it writes, or admit it with \
-                 `after: {{ {id}: terminal }}` to keep its file from a red run"
-            ),
-        ));
+            .copied()
+            .partition(|w| graph.reads_the_error_of(w, id));
+        let mut advice = format!(
+            "`nika:assert` on `{id}` does not gate {}: they can still write when it fails, and a \
+             failed run (this assert or any task) moves each file a `nika:write`/`nika:edit` \
+             task created into `.nika/quarantine/<run>/`. A file that existed before the run \
+             stays in place, its prior bytes kept under `originals/`; a writer admitted by \
+             `after:` on `failure`, `terminal` or `unwind` keeps its file.",
+            ticked(&open)
+        );
+        if !others.is_empty() {
+            let _ = write!(
+                advice,
+                " Gate {} on the assert (`after: {{ {id}: success }}`) so a red assert stops it \
+                 before it writes, or admit it with `after: {{ {id}: terminal }}` to keep its \
+                 file from a red run.",
+                ticked(&others)
+            );
+        }
+        if !reports.is_empty() {
+            let _ = write!(
+                advice,
+                " {} reads `tasks.{id}.error`, so it writes the record of the failure: admit it \
+                 with `after: {{ {id}: failure }}` to keep its file; it then runs only when \
+                 `{id}` fails (`success` would leave that read no state to run on, and \
+                 `terminal` restates it).",
+                ticked(&reports)
+            );
+        }
+        advice.pop();
+        hints.push(hint("assert-quarantine", id, advice));
     }
+}
+
+/// `a` · `b`, each in backticks.
+fn ticked(ids: &[&str]) -> String {
+    ids.iter()
+        .map(|w| format!("`{w}`"))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// A writer whose created file the teardown moves when the run fails.
@@ -98,64 +129,81 @@ fn invokes(t: &RawTask, tool: &str) -> bool {
     matches!(&t.action, RawAction::Invoke(a) if a.tool().is_some_and(|x| x.value == tool))
 }
 
-/// Producer id → every `(consumer id, edge kind)` a task declares on it.
-fn forward_edges(wf: &RawWorkflow) -> BTreeMap<String, Vec<(&str, EdgeKind)>> {
-    let mut out: BTreeMap<String, Vec<(&str, EdgeKind)>> = BTreeMap::new();
-    for task in &wf.tasks {
-        let t = &task.value;
-        for (producer, kind) in incoming_of(t) {
-            out.entry(producer)
-                .or_default()
-                .push((t.id.value.as_str(), kind));
-        }
-    }
-    out
+/// The workflow's derived edges ([`derive_edges`]: `with:` reads, `group.<name>` folds, one
+/// edge per member, and `after:` entries), by task id.
+struct Graph<'w> {
+    /// Producer → every `(consumer, edge kind)` on it.
+    forward: BTreeMap<&'w str, Vec<(&'w str, EdgeKind)>>,
+    /// Consumer → every `(producer, edge kind)` it declares.
+    backward: BTreeMap<&'w str, Vec<(&'w str, EdgeKind)>>,
 }
 
-/// Every task `target` waits for, directly or through others: each has settled before `target`
-/// runs, so no gate on `target` can apply to it (one would make a cycle).
-fn upstream_of(wf: &RawWorkflow, target: &str) -> BTreeSet<String> {
-    let producers: BTreeMap<&str, Vec<String>> = wf
-        .tasks
-        .iter()
-        .map(|task| {
-            let t = &task.value;
-            let of = incoming_of(t).into_iter().map(|(producer, _)| producer);
-            (t.id.value.as_str(), of.collect())
-        })
-        .collect();
-    let mut seen = BTreeSet::new();
-    let mut stack = vec![target.to_owned()];
-    while let Some(task) = stack.pop() {
-        for producer in producers.get(task.as_str()).into_iter().flatten() {
-            if seen.insert(producer.clone()) {
-                stack.push(producer.clone());
+impl<'w> Graph<'w> {
+    fn of(wf: &'w RawWorkflow) -> Self {
+        let id: Vec<&str> = wf.tasks.iter().map(|t| t.value.id.value.as_str()).collect();
+        let ids: BTreeMap<String, usize> = id
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((*name).to_owned(), i))
+            .collect();
+        let mut graph = Self {
+            forward: BTreeMap::new(),
+            backward: BTreeMap::new(),
+        };
+        for edge in derive_edges(&wf.tasks, &ids) {
+            let (from, to) = (id[edge.from], id[edge.to]);
+            graph.forward.entry(from).or_default().push((to, edge.kind));
+            graph
+                .backward
+                .entry(to)
+                .or_default()
+                .push((from, edge.kind));
+        }
+        graph
+    }
+
+    /// Whether `writer` reads `assert`'s `.error` (a failure-observation edge on it).
+    fn reads_the_error_of(&self, writer: &str, assert: &str) -> bool {
+        self.backward
+            .get(writer)
+            .into_iter()
+            .flatten()
+            .any(|&(from, kind)| from == assert && kind == EdgeKind::FailureObservation)
+    }
+
+    /// Every task `target` waits for, directly or through others: each has settled before
+    /// `target` runs, so no gate on `target` can apply to it (one would make a cycle).
+    fn upstream_of(&self, target: &str) -> BTreeSet<&'w str> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![target];
+        while let Some(task) = stack.pop() {
+            for &(producer, _) in self.backward.get(task).into_iter().flatten() {
+                if seen.insert(producer) {
+                    stack.push(producer);
+                }
             }
         }
+        seen
     }
-    seen
-}
 
-/// The tasks a failed `source` cancels: a consumer whose edge from it admits
-/// no failure, then every consumer of a cancelled task whose edge admits no
-/// cancellation. Edges compose by intersection, so one such edge suffices.
-fn cancelled_when_failed<'a>(
-    forward: &BTreeMap<String, Vec<(&'a str, EdgeKind)>>,
-    source: &str,
-) -> BTreeSet<&'a str> {
-    let mut dead = BTreeSet::new();
-    let mut stack = Vec::new();
-    for &(consumer, kind) in forward.get(source).into_iter().flatten() {
-        if !kind.admits(SettledState::Failure) && dead.insert(consumer) {
-            stack.push(consumer);
-        }
-    }
-    while let Some(task) = stack.pop() {
-        for &(consumer, kind) in forward.get(task).into_iter().flatten() {
-            if !kind.admits(SettledState::Cancelled) && dead.insert(consumer) {
+    /// The tasks a failed `source` cancels: a consumer whose edge from it admits no failure,
+    /// then every consumer of a cancelled task whose edge admits no cancellation. Edges compose
+    /// by intersection, so one such edge suffices.
+    fn cancelled_when_failed(&self, source: &str) -> BTreeSet<&'w str> {
+        let mut dead = BTreeSet::new();
+        let mut stack = Vec::new();
+        for &(consumer, kind) in self.forward.get(source).into_iter().flatten() {
+            if !kind.admits(SettledState::Failure) && dead.insert(consumer) {
                 stack.push(consumer);
             }
         }
+        while let Some(task) = stack.pop() {
+            for &(consumer, kind) in self.forward.get(task).into_iter().flatten() {
+                if !kind.admits(SettledState::Cancelled) && dead.insert(consumer) {
+                    stack.push(consumer);
+                }
+            }
+        }
+        dead
     }
-    dead
 }

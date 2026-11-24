@@ -66,7 +66,7 @@ GATE    invoke:
 
 #[test]
 fn a_proven_law_before_every_write_reaches_zero_hints() {
-    // The 0.125.0 report: the law proof cleared `unproven-law`, and the
+    // On the 0.125.0 release, the law proof cleared `unproven-law`, and the
     // assert next to a write kept `assert-quarantine` whatever the author
     // did. Gated, the file has nothing left to improve.
     let gated = LAW_THEN_WRITE.replace("GATE", "    after: { proven: success }\n");
@@ -223,7 +223,7 @@ fn an_error_read_beside_after_terminal_says_the_report_skips_on_success() {
 }
 
 /// An armed trifecta (private read · untrusted page · egress) where `send`
-/// steps into a value `pick` may skip. The 0.125.0 report: the skipped-read
+/// steps into a value `pick` may skip. On the 0.125.0 release, the skipped-read
 /// repair (`when: ${{ with.out != null }}`) let the page's content choose the
 /// branch, so `branch-steering` fired on the very guard the first hint asked
 /// for. The status test the skipped-read advice also names clears both.
@@ -281,4 +281,94 @@ fn the_skipped_read_repair_that_keeps_content_off_the_branch_clears_both_hints()
         "    with: { ran: \"${{ tasks.pick.status }}\", out: \"${{ tasks.pick.output }}\", brief: \"${{ tasks.brief.output }}\" }\n    when: \"${{ with.ran == 'success' }}\"\n",
     );
     assert_eq!(hints(&status), Vec::<(String, String)>::new());
+}
+
+/// Two writes in `group: reports`, and an assert that folds the group: the writes settle
+/// before the assert runs, so no gate on the assert can apply to them (one would make a cycle).
+const GROUP_THEN_VERIFY: &str = r#"
+nika: group-then-verify
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/a.txt", "out/b.txt"] }
+tasks:
+  write_a:
+    group: reports
+    invoke: { tool: "nika:write", args: { path: out/a.txt, content: "a" } }
+  write_b:
+    group: reports
+    invoke: { tool: "nika:write", args: { path: out/b.txt, content: "b" } }
+  verify:
+    with: { written: "${{ group.reports }}" }
+    invoke:
+      tool: "nika:assert"
+      args: { condition: "${{ with.written != null }}", message: "both reports were written" }
+"#;
+
+#[test]
+fn writers_an_assert_folds_through_its_group_are_not_asked_to_wait_for_it() {
+    assert_eq!(hints(GROUP_THEN_VERIFY), Vec::<(String, String)>::new());
+    let wf = parse(GROUP_THEN_VERIFY, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    assert!(crate::check(&wf).is_clean());
+}
+
+/// A write that records why the assert failed: it reads `tasks.verify.error`. `GATE` is its
+/// `after:` line.
+const FAILURE_REPORT: &str = r#"
+nika: failure-report
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/failure.txt"] }
+tasks:
+  verify:
+    invoke:
+      tool: "nika:assert"
+      args: { condition: "${{ 1 == 1 }}", message: "holds" }
+  report:
+    with: { why: "${{ tasks.verify.error }}" }
+GATE    invoke:
+      tool: "nika:write"
+      args: { path: out/failure.txt, content: "${{ with.why }}" }
+"#;
+
+#[test]
+fn a_writer_that_records_the_failure_is_admitted_on_failure_and_that_clears() {
+    let open = FAILURE_REPORT.replace("GATE", "");
+    assert_eq!(
+        hints(&open),
+        vec![("assert-quarantine".to_owned(), "verify".to_owned())]
+    );
+    let text = advice(&open, "assert-quarantine");
+    assert!(
+        text.contains("`report` reads `tasks.verify.error`")
+            && text.contains("admit it with `after: { verify: failure }` to keep its file"),
+        "{text}"
+    );
+    // Neither gate the general advice names is offered to it: `success` leaves the `.error`
+    // read no state to run on, `terminal` restates it.
+    for gate in ["success", "terminal"] {
+        assert!(
+            !text.contains(&format!("`after: {{ verify: {gate} }}`")),
+            "{gate} · {text}"
+        );
+    }
+    let applied = FAILURE_REPORT.replace("GATE", "    after: { verify: failure }\n");
+    assert_eq!(hints(&applied), Vec::<(String, String)>::new());
+    let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    assert!(crate::check(&wf).is_clean());
+}
+
+#[test]
+fn each_writer_beside_an_assert_is_offered_the_gate_that_clears_it() {
+    // `save` reads nothing of the assert, `report` reads its error: one hint, both repairs.
+    let both = FAILURE_REPORT.replace("GATE", "").replace(
+        "  report:\n",
+        "  save:\n    invoke: { tool: \"nika:write\", args: { path: out/failure.txt, content: \"x\" } }\n  report:\n",
+    );
+    let text = advice(&both, "assert-quarantine");
+    assert!(
+        text.contains("does not gate `save` · `report`")
+            && text.contains("Gate `save` on the assert (`after: { verify: success }`)")
+            && text.contains("`report` reads `tasks.verify.error`"),
+        "{text}"
+    );
 }

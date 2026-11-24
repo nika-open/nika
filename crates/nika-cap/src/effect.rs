@@ -604,14 +604,7 @@ static NO_PATH: serde_json::Value = serde_json::Value::Null;
 /// [`builtin_effect`]; the secondary slots it leaves out (one `path_arg` per effect) are listed
 /// here, at the same owner, all of them reads.
 fn fs_slots<'a>(tool: &str, args: Option<&'a serde_json::Value>) -> Vec<FsSlot<'a>> {
-    let read = |name: String, value| FsSlot::Arg {
-        name,
-        value,
-        read: true,
-        write: false,
-        descends: false,
-        pattern: false,
-    };
+    let read = read_slot;
     let malformed = |name: String, shape| FsSlot::Malformed { name, shape };
     let object = args.and_then(serde_json::Value::as_object);
     let get = |key: &str| object.and_then(|map| map.get(key));
@@ -645,18 +638,7 @@ fn fs_slots<'a>(tool: &str, args: Option<&'a serde_json::Value>) -> Vec<FsSlot<'
             Some(_) => {}
         },
         "nika:image_fx" => slots.extend(get("input").map(|value| read("input".to_owned(), value))),
-        // Each `inputs[k]` is a read (the owner lists them); a templated or malformed list
-        // hides its reads, so it is refused whatever it holds.
-        "nika:image_compose" => match get("inputs") {
-            Some(serde_json::Value::Array(items)) => slots.extend(
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(k, value)| read(format!("inputs[{k}]"), value)),
-            ),
-            Some(_) => slots.push(malformed("inputs".to_owned(), "an array of literal paths")),
-            None => {}
-        },
+        "nika:image_compose" => listed_reads(&mut slots, "inputs", get("inputs")),
         "nika:chart" => match get("data") {
             Some(serde_json::Value::Object(data)) => {
                 slots.push(read(
@@ -674,16 +656,7 @@ fn fs_slots<'a>(tool: &str, args: Option<&'a serde_json::Value>) -> Vec<FsSlot<'
             for key in ["image", "mask"] {
                 slots.extend(get(key).map(|value| read(key.to_owned(), value)));
             }
-            match get("images") {
-                Some(serde_json::Value::Array(items)) => slots.extend(
-                    items
-                        .iter()
-                        .enumerate()
-                        .map(|(k, value)| read(format!("images[{k}]"), value)),
-                ),
-                Some(_) => slots.push(malformed("images".to_owned(), "an array of literal paths")),
-                None => {}
-            }
+            listed_reads(&mut slots, "images", get("images"));
         }
         "nika:fetch" => match get("multipart") {
             Some(serde_json::Value::Array(parts)) => {
@@ -703,6 +676,36 @@ fn fs_slots<'a>(tool: &str, args: Option<&'a serde_json::Value>) -> Vec<FsSlot<'
         _ => {}
     }
     slots
+}
+
+/// A secondary slot: a read, of one path.
+fn read_slot(name: String, value: &serde_json::Value) -> FsSlot<'_> {
+    FsSlot::Arg {
+        name,
+        value,
+        read: true,
+        write: false,
+        descends: false,
+        pattern: false,
+    }
+}
+
+/// Each `<key>[k]` of a literal list is a read (the owner lists them); a templated or malformed
+/// list hides its reads, so it is refused whatever it holds.
+fn listed_reads<'a>(slots: &mut Vec<FsSlot<'a>>, key: &str, list: Option<&'a serde_json::Value>) {
+    match list {
+        Some(serde_json::Value::Array(items)) => slots.extend(
+            items
+                .iter()
+                .enumerate()
+                .map(|(k, value)| read_slot(format!("{key}[{k}]"), value)),
+        ),
+        Some(_) => slots.push(FsSlot::Malformed {
+            name: key.to_owned(),
+            shape: "an array of literal paths",
+        }),
+        None => {}
+    }
 }
 
 /// Why one present filesystem slot is not bound: not a literal path, or a literal the task does
@@ -1105,7 +1108,7 @@ mod tests {
     /// Every read the run gates on `permits.fs.read` outside the primary
     /// slot is a secondary read: the escape scan, the inference and the drift
     /// scan read this list, so none of them can advise dropping a read the run
-    /// needs (the 0.125.0 report: drift told an `image_fx` author to remove
+    /// needs (on the 0.125.0 release, drift told an `image_fx` author to remove
     /// the read of the input photo, and the run then refused it).
     #[test]
     fn every_read_outside_the_primary_slot_is_a_secondary_read() {

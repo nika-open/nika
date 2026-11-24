@@ -1439,4 +1439,5 @@ fn check_of(yaml: &str) -> crate::CheckReport {
     crate::check(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
 }
 
+mod advice_clears;
 mod credit_gates;

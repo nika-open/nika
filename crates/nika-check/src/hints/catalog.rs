@@ -280,8 +280,12 @@ const ROWS: &[(&str, &str)] = &[
     ),
     (
         "assert-quarantine",
-        "a red `nika:assert` quarantines writes to \
-         `.nika/quarantine/<trace>/` — authors hunt an empty `out/` otherwise",
+        "a `nika:write`/`nika:edit` that a `nika:assert` does not gate can \
+         still write when the assert fails, and a failed run (any failed task) \
+         moves each file such a writer created into `.nika/quarantine/<run>/`; \
+         a file that existed before stays in place and a writer admitted by \
+         `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
+         writer with `after: { <assert>: success }` and the hint clears",
     ),
     (
         "silent-literal",

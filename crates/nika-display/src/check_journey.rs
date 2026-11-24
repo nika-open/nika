@@ -160,7 +160,10 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
 /// form it offers is one the SECRETS lane accepts on this secret's sinks
 /// (`SecretUse::pins`), and it only narrows the rule: a `host:` pin when the
 /// destination is that literal host, `host_from_self` when the destination
-/// IS the secret. A destination computed at run has no pin to offer.
+/// IS the secret. A destination computed at run has no pin to offer. The
+/// form replaces the secret's whole `egress:` list, so it is printed only
+/// when that list is one rule and one task reaches one pinnable destination:
+/// with a second rule or a second task, one rule cannot hold every flow.
 fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> String {
     let journey = &report.data_journey;
     let self_bound = journey
@@ -172,11 +175,17 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
             "egress.to {via} · host_from_self (the URL is the secret) · permits.net.http bounds it at run"
         );
     }
-    let pins: &[String] = journey
-        .secrets_used
-        .iter()
-        .find(|s| s.name == name)
-        .map_or(&[], |s| s.pins.as_slice());
+    let used = journey.secrets_used.iter().find(|s| s.name == name);
+    let pins: &[String] = used.map_or(&[], |s| s.pins.as_slice());
+    let rules = journey.consents.iter().filter(|c| c.secret == name).count();
+    if !pins.is_empty()
+        && (rules != 1 || pins.len() != 1 || used.is_some_and(|s| s.tasks.len() != 1))
+    {
+        return format!(
+            "egress.to {via} pins no host (any host the tool reaches) · `{name}` has more than one \
+             rule or more than one task, so no single form replaces its `egress:` list"
+        );
+    }
     let literal = format!("host: \"{dest}\"");
     let pin = if pins.contains(&literal) {
         Some(literal)

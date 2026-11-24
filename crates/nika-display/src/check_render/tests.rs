@@ -1112,6 +1112,36 @@ tasks:
     }
 
     #[test]
+    fn a_secret_with_two_rules_is_offered_no_single_form() {
+        // `nika:fetch · nika:notify` is the row's list, not a `to:` value, and
+        // replacing both rules with one would drop the other sink.
+        let two = EXFIL.replace(
+            "egress: [{ to: \"nika:fetch\"HOST }]",
+            "egress: [{ to: \"nika:fetch\" }, { to: \"nika:notify\" }]",
+        );
+        let out = console(&two);
+        assert_eq!(exact_form(&out), None, "{out}");
+        assert!(
+            out.contains(
+                "egress.to nika:fetch · nika:notify pins no host (any host the tool reaches) · \
+                 `api_key` has more than one rule or more than one task, so no single form \
+                 replaces its `egress:` list"
+            ),
+            "{out}"
+        );
+        // One rule, one task: the form is printed, and applied it checks clean.
+        let one = console(&EXFIL.replace("HOST", ""));
+        let form = exact_form(&one).expect("a single rule is offered its pin");
+        assert_eq!(
+            form,
+            "egress: [{ to: \"nika:fetch\", host: \"attacker.example.com\" }]"
+        );
+        let applied = EXFIL.replace("egress: [{ to: \"nika:fetch\"HOST }]", &form);
+        let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("printed form parses");
+        assert!(nika_check::check(&wf).secret_leaks.is_empty());
+    }
+
+    #[test]
     fn a_destination_computed_at_run_is_offered_no_pin() {
         let yaml = "nika: computed\nsecrets:\n  key: { source: env, key: KEY, egress: [{ to: \"nika:fetch\" }] }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  path: { type: string, default: x }\ntasks:\n  call:\n    with: { p: \"${{ inputs.path }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://${{ with.p }}/v1\", headers: { authorization: \"Bearer ${{ secrets.key }}\" } }\n";
         let out = console(yaml);

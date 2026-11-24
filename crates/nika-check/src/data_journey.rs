@@ -132,6 +132,13 @@ pub struct SecretUse {
     pub flows_to: Vec<String>,
     /// The author's declared clearances (`egress.to:` tokens).
     pub consents: Vec<String>,
+    /// The host clauses the check accepts on a rule for this secret's net
+    /// sinks: `host: "<h>"` for a sink whose destination host is the
+    /// literal `<h>`, `host_from_self: true` for a sink whose destination is
+    /// the secret itself. Each one narrows a host-less rule; a destination
+    /// computed at run has none, and no `host:` can pin it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
 }
 
 /// One sourced retention fact of a cloud endpoint in the journey.
@@ -156,6 +163,10 @@ pub struct JourneyConsent {
     pub to: String,
     /// The literal host clause, when the rule carries one.
     pub host: Option<String>,
+    /// Whether the rule carries `host_from_self: true` (the secret IS the
+    /// URL, and `permits.net.http` bounds it at run).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub host_from_self: bool,
 }
 
 /// The whole journey — additive on [`crate::CheckReport`] (the
@@ -585,14 +596,36 @@ fn secret_uses(
                 .find(|(n, _)| n.value == name)
                 .map(|(_, decl)| decl.value.egress.iter().map(|r| r.to.clone()).collect())
                 .unwrap_or_default();
+            let pins = host_pins(wf, &name, &tasks);
             SecretUse {
                 name,
                 tasks: tasks.into_iter().collect(),
                 flows_to: flows_to.into_iter().collect(),
                 consents,
+                pins,
             }
         })
         .collect()
+}
+
+/// The host clauses a rule for `secret` may carry and still admit its net
+/// sinks — read with the SAME primitives the declassification judge uses
+/// (`literal_dest_host` · the self-URL shape), so a pin the JOURNEY rung
+/// offers is one the SECRETS lane accepts.
+fn host_pins(wf: &RawWorkflow, secret: &str, tasks: &BTreeSet<String>) -> Vec<String> {
+    let mut pins = BTreeSet::new();
+    for task in &wf.tasks {
+        let t = &task.value;
+        if !tasks.contains(t.id.value.as_str()) {
+            continue;
+        }
+        if let Some(host) = crate::declass::literal_dest_host(&t.action) {
+            pins.insert(format!("host: \"{host}\""));
+        } else if crate::declass::self_url_ok(secret, &t.action) {
+            pins.insert("host_from_self: true".to_owned());
+        }
+    }
+    pins.into_iter().collect()
 }
 
 /// The declared clearances, projected — one row per `egress:` rule.
@@ -604,6 +637,7 @@ fn consents_of(wf: &RawWorkflow) -> Vec<JourneyConsent> {
                 secret: name.value.clone(),
                 to: rule.to.clone(),
                 host: rule.host.clone(),
+                host_from_self: rule.host_from_self,
             });
         }
     }

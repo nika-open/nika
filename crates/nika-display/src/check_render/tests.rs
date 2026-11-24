@@ -958,7 +958,7 @@ mod a_sanctioned_egress_is_stated_never_erased {
     }
 
     #[test]
-    fn output_secret_repair_names_both_choices_and_preserves_effect_sanctions() {
+    fn output_secret_repair_keeps_the_rule_and_preserves_effect_sanctions() {
         let yaml = "nika: output-repair\npermits: { exec: [echo] }\nsecrets:\n  api_key: { source: env, key: API_KEY, egress: [{ to: exec }] }\ntasks:\n  send:\n    exec: { command: [echo, '${{ secrets.api_key }}'] }\noutputs:\n  leaked: ${{ tasks.send.output }}\n";
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture");
         let report = nika_check::check(&wf);
@@ -971,9 +971,8 @@ mod a_sanctioned_egress_is_stated_never_erased {
         assert_eq!(finding.code.as_deref(), Some("NIKA-SEC-007"));
         for sentence in [
             "remove `outputs.leaked`",
-            "{ to: \"outputs\" }",
-            "secrets.api_key.egress",
-            "keep existing rules",
+            "keep the `egress:` of `secrets.api_key` as it is",
+            "the record of `send`",
         ] {
             assert!(finding.message.contains(sentence), "{}", finding.message);
             assert!(
@@ -981,6 +980,12 @@ mod a_sanctioned_egress_is_stated_never_erased {
                 "human output must teach the same repair"
             );
         }
+        // The repair never proposes clearing the workflow boundary for the secret.
+        assert!(
+            !finding.message.contains("to: \"outputs\""),
+            "{}",
+            finding.message
+        );
         for repaired in [
             yaml.replace("outputs:\n  leaked: ${{ tasks.send.output }}\n", ""),
             yaml.replace(
@@ -1005,8 +1010,8 @@ mod a_sanctioned_egress_is_stated_never_erased {
         let message = &egress.expect("the own value stands").message;
         assert!(message.contains("remove `outputs.leaked`"), "{message}");
         assert!(
-            !message.contains("keep existing rules")
-                && !console(&own).contains("keep existing rules")
+            !message.contains("keep the `egress:`")
+                && !console(&own).contains("keep the `egress:`")
         );
     }
 
@@ -1059,6 +1064,61 @@ tasks:
         assert!(
             !out.contains("✔ audited"),
             "never green over a leaving secret: {out}"
+        );
+    }
+
+    const SELF_URL: &str = "\
+nika: self-url
+secrets:
+  hook: { source: env, key: HOOK, egress: [{ to: \"nika:notify\"RULE }] }
+permits:
+  net: { http: [\"hooks.example.com\"] }
+  tools: [\"nika:notify\"]
+tasks:
+  page:
+    invoke:
+      tool: \"nika:notify\"
+      args: { channel: webhook, target: \"${{ secrets.hook }}\", message: down }
+";
+
+    /// The exact form printed on a SECRETS row, when there is one.
+    fn exact_form(out: &str) -> Option<String> {
+        out.lines()
+            .find_map(|l| l.split("exact form: ").nth(1))
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn a_url_that_is_the_secret_is_never_offered_a_host_literal() {
+        // A host-less rule: the offered pin is the self shape, and it clears.
+        let out = console(&SELF_URL.replace("RULE", ""));
+        let form = exact_form(&out).expect("a pin is offered");
+        assert_eq!(
+            form, "egress: [{ to: \"nika:notify\", host_from_self: true }]",
+            "{out}"
+        );
+        let pinned = SELF_URL.replace("RULE", ", host_from_self: true");
+        let wf = parse(&pinned, FileId::new(0), ParseMode::Strict).expect("printed form parses");
+        assert!(nika_check::check(&wf).secret_leaks.is_empty());
+        // The self rule is stated as bound, with no further form to apply.
+        let out = console(&pinned);
+        assert_eq!(exact_form(&out), None, "{out}");
+        assert!(
+            out.contains(
+                "host_from_self (the URL is the secret) · permits.net.http bounds it at run"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_destination_computed_at_run_is_offered_no_pin() {
+        let yaml = "nika: computed\nsecrets:\n  key: { source: env, key: KEY, egress: [{ to: \"nika:fetch\" }] }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  path: { type: string, default: x }\ntasks:\n  call:\n    with: { p: \"${{ inputs.path }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://${{ with.p }}/v1\", headers: { authorization: \"Bearer ${{ secrets.key }}\" } }\n";
+        let out = console(yaml);
+        assert_eq!(exact_form(&out), None, "{out}");
+        assert!(
+            out.contains("the destination is computed at run, so no `host:` can pin it"),
+            "{out}"
         );
     }
 

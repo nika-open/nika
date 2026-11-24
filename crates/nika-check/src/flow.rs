@@ -66,6 +66,12 @@ pub struct TaintTrace {
     pub secret: String,
     /// The most-recent hop; walk `prev` to reach the source.
     head: Arc<Hop>,
+    /// The nearest task whose captured OUTPUT carried the secret here —
+    /// `None` while the chain names the secret itself (a direct reference or
+    /// a task-local `with:`/`item` alias of one). A repair reads this: a sink
+    /// the secret reaches only through another task's record is not a place
+    /// the author sent the secret, so no `egress:` rule may be proposed for it.
+    carrier: Option<Arc<str>>,
 }
 
 impl TaintTrace {
@@ -77,6 +83,7 @@ impl TaintTrace {
                 label: format!("secrets.{secret}").into(),
                 prev: None,
             }),
+            carrier: None,
         }
     }
 
@@ -89,7 +96,21 @@ impl TaintTrace {
                 label: hop.into(),
                 prev: Some(Arc::clone(&self.head)),
             }),
+            carrier: self.carrier.clone(),
         }
+    }
+
+    /// Extend the chain through `task`'s captured output: from here on the
+    /// secret rides that task's record, not a reference the reader wrote.
+    fn carried_by(&self, task: &str) -> Self {
+        let mut next = self.via(format!("tasks.{task}.output"));
+        next.carrier = Some(task.into());
+        next
+    }
+
+    /// The nearest task whose output carried the secret, if any.
+    pub(crate) fn carrier(&self) -> Option<&str> {
+        self.carrier.as_deref()
     }
 
     /// The chain rendered for a diagnostic (`secrets.x → with.t → ...`),
@@ -340,7 +361,7 @@ fn propagate_task(
     if taints_output && let Some(trace) = &effect {
         facts
             .output_taint
-            .insert(idx, trace.via(format!("tasks.{}.output", task.id.value)));
+            .insert(idx, trace.carried_by(&task.id.value));
     }
 
     // 5. `on_finally` cleanup effects are sinks too (extracted for the
@@ -579,8 +600,7 @@ fn all_taints_of_refs(
     for r in refs {
         match r {
             NamespaceRef::Secrets(name) if declared.contains(name.as_str()) => {
-                out.entry(name.clone())
-                    .or_insert_with(|| TaintTrace::source(&name));
+                keep_most_direct(&mut out, TaintTrace::source(&name));
             }
             NamespaceRef::With(key) if seen_with.insert(key.clone()) => {
                 if let Some(taints) = with_taints.get(key.as_str()) {
@@ -597,8 +617,7 @@ fn all_taints_of_refs(
                 if let Some(&upstream) = id_of.get(id.as_str())
                     && let Some(trace) = facts.output_taint.get(&upstream)
                 {
-                    out.entry(trace.secret.clone())
-                        .or_insert_with(|| trace.clone());
+                    keep_most_direct(&mut out, trace.clone());
                 }
             }
             _ => {}
@@ -609,7 +628,23 @@ fn all_taints_of_refs(
 
 fn extend_first(target: &mut Taints, traces: impl Iterator<Item = TaintTrace>) {
     for trace in traces {
-        target.entry(trace.secret.clone()).or_insert(trace);
+        keep_most_direct(target, trace);
+    }
+}
+
+/// One trace per secret, first seen wins — except that a chain naming the
+/// secret itself replaces one that only rides another task's output: when the
+/// surface names the secret directly, that is the flow its repair is about.
+fn keep_most_direct(target: &mut Taints, trace: TaintTrace) {
+    match target.entry(trace.secret.clone()) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(trace);
+        }
+        std::collections::btree_map::Entry::Occupied(mut slot) => {
+            if slot.get().carrier.is_some() && trace.carrier.is_none() {
+                slot.insert(trace);
+            }
+        }
     }
 }
 

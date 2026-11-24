@@ -45,6 +45,12 @@ pub struct SecretLeak {
     /// the layer that actually failed: no egress · sink · host ·
     /// capability · derived destination · broken self-URL shape).
     pub reason: super::declass::LeakReason,
+    /// The task whose captured output brought the secret here, when this
+    /// task does not name the secret itself (it reads that task's record).
+    /// Such a sink was never a destination the author chose for the
+    /// secret, so its repair never proposes an `egress:` rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<String>,
 }
 
 /// The secret's declared egress rules by name (the scan's own lookup —
@@ -87,6 +93,9 @@ pub struct SecretEgress {
     pub secret: String,
     /// The full taint chain for diagnostics.
     pub trace: String,
+    /// The task whose captured output carries the secret into this entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<String>,
 }
 
 /// Report every effect-leak from the precomputed flow facts — main verbs
@@ -120,10 +129,12 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                 sink_id: sink_id_of(&task.value.action),
                 trace: trace.render(),
                 reason: super::declass::leak_reason(
+                    &trace.secret,
                     egress_of(wf, &trace.secret),
                     &task.value.action,
                     permits,
                 ),
+                carrier: trace.carrier().map(str::to_owned),
             });
         }
     }
@@ -139,6 +150,7 @@ pub(super) fn scan_egresses(flow: &FlowFacts) -> Vec<SecretEgress> {
             output: output.to_owned(),
             secret: trace.secret.clone(),
             trace: trace.render(),
+            carrier: trace.carrier().map(str::to_owned),
         })
         .collect()
 }

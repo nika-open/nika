@@ -124,36 +124,70 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 }
 
 /// The fix text for one refused edge — names the LAYER that failed (the
-/// 2026-07-29 audit · run 4): a full sanction teach only when no
-/// `egress:` exists; an author who already declassified gets the missing
-/// rung — the sink to add, the host to align, or the capability layer
-/// (`permits.net.http`) the sanction narrows against, never widens.
+/// 2026-07-29 audit · run 4) and never proposes a wider `egress:`: no new
+/// `to:` sink, no new host. A secret reaches a sink in two ways, and the
+/// repair differs:
+///
+/// - **carried** — the task reads another task's record and the secret rides
+///   it (`carrier`). The author never sent the secret there; clearing the
+///   sink would let the secret itself reach it. The repair keeps the rule and
+///   moves the read: a guard is not an argument, an `after:` edge carries
+///   order and no value.
+/// - **named** — the task names the secret in its own arguments. The repair
+///   names the layer that failed: remove the reference, point the task at the
+///   host the rule clears, use the `host_from_self` shape on a URL that IS
+///   the secret, or grant the capability for a host the rule already clears.
 fn leak_fix(l: &SecretLeak) -> String {
     use super::declass::LeakReason as R;
+    let secret = &l.secret;
+    let task = &l.task;
+    if let Some(carrier) = &l.carrier {
+        return carried_fix(task, secret, carrier);
+    }
     match &l.reason {
         R::NoEgress => format!(
-            "fix: sanction it — `egress: [{{ to: \"{}\" }}]` on `secrets.{}`",
-            l.sink_id, l.secret
+            "fix: `secrets.{secret}` declares no `egress:`, so it may reach no effect — remove \
+             the reference from `{task}`, or restructure; clearing a sink is a decision made \
+             on the secret itself (`nika explain NIKA-SEC-006`)"
         ),
         R::SinkNotCleared { sink } => format!(
-            "fix: add `\"{sink}\"` to the `to:` list of the existing `egress:` on `secrets.{}`",
-            l.secret
+            "fix: keep the `egress:` of `secrets.{secret}` as it is — it does not clear `{sink}`; \
+             remove the reference from `{task}`, or restructure so the secret reaches only the \
+             sinks it is cleared for"
         ),
         R::HostMismatch { declared, actual } => format!(
-            "fix: the `egress:` `host:` ({declared}) must equal the sink's literal destination ({actual}) — a host clears only itself"
+            "fix: `{task}` sends to {actual}, but `secrets.{secret}` is cleared for {declared} \
+             only — point `{task}` at {declared}, or restructure"
         ),
         R::CapabilityMissing { host } => format!(
             "fix: the `egress:` exists — the missing layer is capability: add \"{host}\" to `permits.net.http` (the sanction narrows, never widens, permits)"
         ),
         R::DerivedDestination => {
-            "fix: the destination is derived (`${{ }}`-built) — a sanction needs a static-literal destination host"
+            "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
+             match it — write the cleared host literally in the URL, or restructure"
                 .to_owned()
         }
+        R::HostOnSelfDestination => format!(
+            "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match \
+             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
+             host in `permits.net.http`, which bounds the URL at run"
+        ),
         R::SelfShapeBroken => format!(
-            "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{} }}}}` with no other secret in the payload (the non-occlusion guard)",
-            l.secret
+            "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"
         ),
     }
+}
+
+/// The repair for a secret that reaches `task` through `carrier`'s record:
+/// keep the rule, read the record only where no value crosses.
+fn carried_fix(task: &str, secret: &str, carrier: &str) -> String {
+    format!(
+        "fix: keep the `egress:` of `secrets.{secret}` as it is — `{task}` reads the record of \
+         `{carrier}`, which received the secret, and every field of that record (`.status` \
+         too) carries it. Bind it in `with:` and test it only in `when:` (a guard is not an \
+         argument), or order `{task}` with `after: {{ {carrier}: success }}` and pass a \
+         literal; otherwise restructure so `{task}` does not read `{carrier}`"
+    )
 }
 
 /// The secrets half of the fold (leaks + output egresses) — extracted
@@ -180,13 +214,15 @@ fn push_secret_rows(out: &mut Vec<UnifiedFinding>, report: &CheckReport) {
     }
     for e in &report.secret_egresses {
         // E39 N7: no egress rule exports a secret's own value (its trace says why).
-        let or_declassify = if crate::flow::is_own_value(&e.trace) {
-            String::new()
-        } else {
-            format!(
-                "; if exporting this secret is intended, add `{{ to: \"outputs\" }}` to `secrets.{}.egress` (keep existing rules)",
+        // A carried value keeps the rule too: the repair moves the read.
+        let or_declassify = match &e.carrier {
+            Some(carrier) if !crate::flow::is_own_value(&e.trace) => format!(
+                " and keep the `egress:` of `secrets.{}` as it is — the value is the record of \
+                 `{carrier}`, which received the secret; to report its outcome, return the \
+                 output of a task that tests that record only in `when:`",
                 e.secret
-            )
+            ),
+            _ => String::new(),
         };
         let mut f = UnifiedFinding::new(
             "secret_egress",

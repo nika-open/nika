@@ -132,6 +132,10 @@ pub enum LeakReason {
     /// The destination is derived (`${{ }}`-built) — a sanction needs a
     /// static-literal destination, never an injectable one.
     DerivedDestination,
+    /// A `host:` rule matches the sink, but the destination IS the secret
+    /// (`${{ secrets.<this> }}`, nothing else): no literal can equal it, and
+    /// `host_from_self: true` on that rule is the shape that admits it.
+    HostOnSelfDestination,
     /// A `host_from_self` rule whose shape is broken: the destination is
     /// not exactly the lone secret, or another secret co-occurs in the
     /// payload (the non-occlusion guard).
@@ -145,6 +149,7 @@ pub enum LeakReason {
 /// pins it in dev; production falls back to the full-sanction teach,
 /// the safe default).
 pub(super) fn leak_reason(
+    secret: &str,
     egress: &[EgressRule],
     action: &RawAction,
     permits: Option<&Permits>,
@@ -169,7 +174,11 @@ pub(super) fn leak_reason(
             continue;
         };
         let Some(dest) = literal_dest_host(action) else {
-            return LeakReason::DerivedDestination;
+            return if self_url_ok(secret, action) {
+                LeakReason::HostOnSelfDestination
+            } else {
+                LeakReason::DerivedDestination
+            };
         };
         if dest != host {
             return LeakReason::HostMismatch {
@@ -249,7 +258,7 @@ fn integrity_ok(
 /// L2 for `host_from_self` · the destination arg is EXACTLY
 /// `${{ secrets.<this> }}` (not concatenated with other refs/literals) AND
 /// no OTHER secret co-occurs anywhere in the effect payload (non-occlusion).
-fn self_url_ok(secret: &str, action: &RawAction) -> bool {
+pub(super) fn self_url_ok(secret: &str, action: &RawAction) -> bool {
     let RawAction::Invoke(a) = action else {
         // `host_from_self` is a network-tool notion (the secret is a URL);
         // an exec « self-URL » is not a modeled shape → not sanctioned.

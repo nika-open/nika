@@ -147,14 +147,51 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
         } else if *pinned {
             format!("egress.to {via} · host pinned")
         } else {
-            format!(
-                "egress.to {via} pins no host (any host the tool reaches) · exact form: egress: [{{ to: \"{via}\", host: \"{dest}\" }}]"
-            )
+            unpinned_tail(report, name, dest, &via)
         };
         let _ = writeln!(
             out,
             " {warn} {label} sanctioned · secret `{name}` → {dest} · {tail}"
         );
+    }
+}
+
+/// The tail of a sanctioned flow whose rule pins no `host:` literal. The
+/// form it offers is one the SECRETS lane accepts on this secret's sinks
+/// (`SecretUse::pins`), and it only narrows the rule: a `host:` pin when the
+/// destination is that literal host, `host_from_self` when the destination
+/// IS the secret. A destination computed at run has no pin to offer.
+fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> String {
+    let journey = &report.data_journey;
+    let self_bound = journey
+        .consents
+        .iter()
+        .any(|c| c.secret == name && c.host_from_self);
+    if self_bound {
+        return format!(
+            "egress.to {via} · host_from_self (the URL is the secret) · permits.net.http bounds it at run"
+        );
+    }
+    let pins: &[String] = journey
+        .secrets_used
+        .iter()
+        .find(|s| s.name == name)
+        .map_or(&[], |s| s.pins.as_slice());
+    let literal = format!("host: \"{dest}\"");
+    let pin = if pins.contains(&literal) {
+        Some(literal)
+    } else {
+        pins.iter()
+            .find(|p| p.starts_with("host_from_self"))
+            .cloned()
+    };
+    match pin {
+        Some(pin) => format!(
+            "egress.to {via} pins no host (any host the tool reaches) · exact form: egress: [{{ to: \"{via}\", {pin} }}]"
+        ),
+        None => format!(
+            "egress.to {via} pins no host (any host the tool reaches) · the destination is computed at run, so no `host:` can pin it · permits.net.http bounds it"
+        ),
     }
 }
 

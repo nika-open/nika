@@ -298,6 +298,46 @@ impl<T> core::clone::CloneToUninit for nika_cap::Integrity where T: core::clone:
 pub unsafe fn nika_cap::Integrity::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::Integrity
 pub fn nika_cap::Integrity::from(t: T) -> T
+#[non_exhaustive] pub enum nika_cap::JqBound
+pub nika_cap::JqBound::TooDeep
+pub nika_cap::JqBound::TooDeep::depth: usize
+pub nika_cap::JqBound::TooLong
+pub nika_cap::JqBound::TooLong::bytes: usize
+impl core::clone::Clone for nika_cap::JqBound
+pub fn nika_cap::JqBound::clone(&self) -> nika_cap::JqBound
+impl core::cmp::Eq for nika_cap::JqBound
+impl core::cmp::PartialEq for nika_cap::JqBound
+pub fn nika_cap::JqBound::eq(&self, other: &nika_cap::JqBound) -> bool
+impl core::fmt::Debug for nika_cap::JqBound
+pub fn nika_cap::JqBound::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_cap::JqBound
+pub fn nika_cap::JqBound::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_cap::JqBound
+impl core::marker::StructuralPartialEq for nika_cap::JqBound
+impl<T, U> core::convert::Into<U> for nika_cap::JqBound where U: core::convert::From<T>
+pub fn nika_cap::JqBound::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::JqBound where U: core::convert::Into<T>
+pub type nika_cap::JqBound::Error = core::convert::Infallible
+pub fn nika_cap::JqBound::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::JqBound where U: core::convert::TryFrom<T>
+pub type nika_cap::JqBound::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::JqBound::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::JqBound where T: core::clone::Clone
+pub type nika_cap::JqBound::Owned = T
+pub fn nika_cap::JqBound::clone_into(&self, target: &mut T)
+pub fn nika_cap::JqBound::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_cap::JqBound where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_cap::JqBound::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_cap::JqBound where T: 'static + ?core::marker::Sized
+pub fn nika_cap::JqBound::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::JqBound where T: ?core::marker::Sized
+pub fn nika_cap::JqBound::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::JqBound where T: ?core::marker::Sized
+pub fn nika_cap::JqBound::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::JqBound where T: core::clone::Clone
+pub unsafe fn nika_cap::JqBound::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::JqBound
+pub fn nika_cap::JqBound::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::JqCapability
 pub nika_cap::JqCapability::HostDiagnostics
 pub nika_cap::JqCapability::HostEnvironment
@@ -1053,6 +1093,8 @@ pub const nika_cap::JQ_CLOCK_DEFS: &str
 pub const nika_cap::JQ_RUN_START_VAR: &str
 pub const nika_cap::JQ_STD_SHADOWS: &str
 pub const nika_cap::JQ_STD_SHADOW_PROBES: &str
+pub const nika_cap::MAX_JQ_PROGRAM_BYTES: usize
+pub const nika_cap::MAX_JQ_PROGRAM_DEPTH: usize
 pub const nika_cap::PURE_INTERNAL_TOOLS: &[&str]
 pub const nika_cap::RUNNER_FLOOR_ENV_VARS: &[&str]
 pub const nika_cap::SYSTEM_VOICE_ESPEAK: &str
@@ -1084,6 +1126,7 @@ pub fn nika_cap::is_pure_internal_call(tool: &str, args: core::option::Option<&s
 pub fn nika_cap::is_pure_internal_call_proven(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::is_withheld_jq_native(name: &str) -> bool
 pub fn nika_cap::jq_capability_rule(name: &str, kind: nika_cap::JqSymbolKind) -> core::option::Option<&'static nika_cap::JqCapabilityRule>
+pub fn nika_cap::jq_program_bound(program: &str) -> core::result::Result<(), nika_cap::JqBound>
 pub fn nika_cap::judge_harness_ask(facts: &nika_cap::HarnessAskFacts, permits: core::option::Option<&nika_cap::Permits>) -> nika_cap::HarnessGate
 pub fn nika_cap::lexically_normalize(path: &str) -> alloc::string::String
 pub fn nika_cap::path_leaves_workspace(path: &str) -> bool

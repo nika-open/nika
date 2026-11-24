@@ -530,6 +530,16 @@ fn check_output_bindings(task: &RawTask, errors: &mut Vec<SchemaError>) {
                 span: Some(value.span),
             });
         }
+        // The run bounds a binding's program before it compiles it, as it bounds `nika:jq`.
+        if let Err(bound) = nika_cap::jq_program_bound(&value.value) {
+            errors.push(SchemaError::ExpressionViolation {
+                reason: format!(
+                    "`extract:` binding `{}` in task `{id}` · jq program refused — {bound}",
+                    name.value
+                ),
+                span: Some(value.span),
+            });
+        }
     }
 }
 

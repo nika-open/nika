@@ -1019,3 +1019,119 @@ fn serving_refuses_an_oversized_or_truncated_request_before_answering() {
     assert!(jq_serve(&mut truncated, &mut output, 1024).is_err());
     assert!(output.is_empty(), "nothing answered");
 }
+
+/// jaq recurses once per nesting level with no limit of its own: the program is bounded before
+/// it is parsed, so a long or deep one is a typed refusal that says what to do, never an abort.
+#[test]
+fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
+    for (expression, says) in [
+        ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
+        (
+            "try ".repeat(1_000) + "1",
+            "nesting depth exceeds 256 levels",
+        ),
+    ] {
+        let err = jq(&args(
+            serde_json::json!({ "input": [1], "expression": expression }),
+        ))
+        .expect_err("bounded");
+        assert_eq!(err.code, "NIKA-BUILTIN-JQ-001");
+        assert!(
+            err.message.starts_with("jq program refused — ")
+                && err.message.contains(says)
+                && err
+                    .message
+                    .contains("split it into several `nika:jq` tasks"),
+            "{}",
+            err.message
+        );
+    }
+}
+
+/// The deepest program of each construct the bound admits, compiled and run on a thread no
+/// larger than the runtime's 2 MiB workers. Measured with jaq-core 3.1.1 (24 November 2026),
+/// the deepest needs at most 417 KiB in a release build and 2.7 MiB in a debug one, so a debug
+/// test gets 4 MiB. Should the bound ever admit a program jaq cannot take there, this test does
+/// not fail, it aborts, which is the point.
+#[test]
+fn the_deepest_program_the_bound_admits_runs_on_a_worker_stack() {
+    let stack = if cfg!(debug_assertions) { 4 } else { 2 } * 1024 * 1024;
+    let worker = std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(|| {
+            deepest_admitted_programs()
+                .into_iter()
+                .map(|(name, program)| {
+                    let outcome = jq(&args(
+                        serde_json::json!({ "input": [1], "expression": program }),
+                    ));
+                    (name, outcome.map(|_| ()).map_err(|err| err.message))
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("the worker starts");
+    for (name, outcome) in worker.join().expect("the worker returns") {
+        assert_eq!(outcome, Ok(()), "{name}");
+    }
+}
+
+/// For each construct jaq's parser recurses on, the program repeated as often as the bound
+/// admits.
+fn deepest_admitted_programs() -> Vec<(&'static str, String)> {
+    type Shape = (&'static str, fn(usize) -> String);
+    let shapes: [Shape; 20] = [
+        ("prefix minus", |n| "-".repeat(n) + "1"),
+        ("try", |n| "try ".repeat(n) + "1"),
+        ("try catch", |n| {
+            "try ".repeat(n) + "1" + &" catch 0".repeat(n)
+        }),
+        ("reduce", |n| {
+            "reduce ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n)
+        }),
+        ("foreach", |n| {
+            "foreach ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n)
+        }),
+        ("pipe", |n| ". | ".repeat(n) + "."),
+        ("binding", |n| ". as $x | ".repeat(n) + "1"),
+        ("addition", |n| "1 + ".repeat(n) + "1"),
+        ("comma", |n| {
+            "[".to_owned() + &"1, ".repeat(n) + "1] | length"
+        }),
+        ("and", |n| "true and ".repeat(n) + "true"),
+        ("update", |n| ". |= ".repeat(n) + "1"),
+        ("label", |n| "label $a | ".repeat(n) + "1"),
+        ("def after a term", |n| "1 | def f: 1; ".repeat(n) + "1"),
+        ("def run", |n| "def f: 1; ".repeat(n * 8) + "f"),
+        ("if", |n| {
+            "if true then ".repeat(n) + "1" + &" else 0 end".repeat(n)
+        }),
+        ("paren", |n| "(".repeat(n) + "1" + &")".repeat(n)),
+        ("array", |n| {
+            "[".repeat(n) + "1" + &"]".repeat(n) + " | flatten"
+        }),
+        ("object", |n| {
+            "{a: ".repeat(n) + "1" + &"}".repeat(n) + " | [paths] | length"
+        }),
+        ("interpolation", |n| {
+            "\"\\(".repeat(n) + "1" + &")\"".repeat(n)
+        }),
+        ("prefix before brackets", |n| {
+            "-".repeat(n) + &"(".repeat(n / 2) + "1" + &")".repeat(n / 2)
+        }),
+    ];
+    shapes
+        .into_iter()
+        .map(|(name, shape)| {
+            let (mut lo, mut hi) = (1_usize, 4_096);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if nika_cap::jq_program_bound(&shape(mid)).is_ok() {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            (name, shape(lo))
+        })
+        .collect()
+}

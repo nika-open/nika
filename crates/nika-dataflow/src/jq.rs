@@ -58,6 +58,9 @@ pub fn eval_binding(
     input: &Value,
     clock: JqClock,
 ) -> Result<Value, DataflowError> {
+    // jaq recurses once per nesting level with no limit of its own: bound the program first.
+    nika_cap::jq_program_bound(program)
+        .map_err(|bound| runtime_err(name, &format!("jq program refused — {bound}")))?;
     let bytes = serde_json::to_vec(input).map_err(|e| runtime_err(name, &e.to_string()))?;
     let val = read::parse_single(&bytes)
         .map_err(|e| runtime_err(name, &format!("input not JSON: {e:?}")))?;
@@ -381,6 +384,32 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("undefined filter or variable"), "{msg}");
         assert!(!msg.contains("withheld"), "{msg}");
+    }
+
+    /// The program is bounded before jaq parses it, as `nika:jq` bounds its own: a long or
+    /// deep binding is a `NIKA-VAR-004` refusal that says what to do, never an abort.
+    #[test]
+    fn a_binding_past_the_jq_bound_is_refused_before_it_is_parsed() {
+        let input = serde_json::json!([1]);
+        for (program, says) in [
+            ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
+            (
+                "try ".repeat(1_000) + "1",
+                "nesting depth exceeds 256 levels",
+            ),
+        ] {
+            let err = eval("deep", &program, &input).expect_err("bounded");
+            let DataflowError::OutputBinding { code, message } = &err else {
+                panic!("{err:?}");
+            };
+            assert_eq!(*code, "NIKA-VAR-004");
+            assert!(
+                message.contains("jq program refused — ")
+                    && message.contains(says)
+                    && message.contains("split it into several `nika:jq` tasks"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

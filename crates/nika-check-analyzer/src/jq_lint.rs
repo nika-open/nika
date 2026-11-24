@@ -256,19 +256,14 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
         Some(None) => return,
         None => program,
     };
-    // THE PRE-FLIGHT DEPTH GUARD (Gate-11 security finding F1). jaq's parser
-    // recurses once per nesting level with no limit of its own: 470 nested
-    // brackets — a 1,047-byte paste — overflow a 1 MiB stack (the wasm32
-    // budget), and a trapped wasm instance never recovers. The house already
-    // caps recursion three times over (MAX_VALUE_DEPTH · nika-tmpl MAX_DEPTH ·
-    // the compact-dash cap), all at 128; the jq door gets the same ceiling,
-    // paid with one O(n) byte scan BEFORE the recursive compile.
-    if let Some(depth) = jq_nesting_over(program, MAX_JQ_NESTING) {
+    // THE PRE-FLIGHT BOUND (Gate-11 security finding F1). jaq lexes, parses and compiles by
+    // recursion with no limit of its own, and a trapped wasm instance (a 1 MiB stack) never
+    // recovers. The one bound `nika_cap::jq_program_bound` (the length, then an estimate of
+    // the parse depth, in one linear scan) runs BEFORE the recursive compile, here and at both
+    // runtime jq seams.
+    if let Err(bound) = nika_cap::jq_program_bound(program) {
         errors.push(SchemaError::ExpressionViolation {
-            reason: format!(
-                "jq compile error — nesting depth exceeds {MAX_JQ_NESTING} (measured ≥{depth}); \
-                 the runtime enforces the same ceiling"
-            ),
+            reason: format!("jq program refused — {bound}; the run refuses it the same way"),
             span: Some(span),
         });
         return;
@@ -352,39 +347,6 @@ fn unicode_class(program: &str) -> Option<String> {
             }
         }
         rest = after;
-    }
-    None
-}
-
-/// The nesting ceiling for a jq program at CHECK time — aligned with the
-/// house's other recursion caps (`MAX_VALUE_DEPTH` 128 · `nika-tmpl`
-/// `MAX_DEPTH` 128): deep enough for any real program, an order of magnitude
-/// under the ~470 levels that overflow a 1 MiB stack.
-const MAX_JQ_NESTING: usize = 128;
-
-/// One O(n) scan: the maximum bracket/paren nesting depth, string-aware
-/// (brackets inside jq string literals do not nest). Returns `Some(depth)`
-/// the moment the cap is crossed — the caller refuses without ever handing
-/// the program to a recursive parser.
-fn jq_nesting_over(program: &str, cap: usize) -> Option<usize> {
-    let (mut depth, mut in_str, mut escaped) = (0usize, false, false);
-    for c in program.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' if in_str => escaped = true,
-            '"' => in_str = !in_str,
-            '[' | '(' | '{' if !in_str => {
-                depth += 1;
-                if depth > cap {
-                    return Some(depth);
-                }
-            }
-            ']' | ')' | '}' if !in_str => depth = depth.saturating_sub(1),
-            _ => {}
-        }
     }
     None
 }
@@ -801,6 +763,59 @@ tasks:
             assert_eq!(reasons(fine), Vec::<String>::new(), "{fine}");
         }
         assert!(!bare_label("$label") && !bare_label("labels") && !bare_label(".label"));
+    }
+
+    /// The deepest program of each construct the bound admits compiles on a thread no larger
+    /// than the 1 MiB wasm32 stack of the browser checker. Measured with jaq-core 3.1.1
+    /// (24 November 2026), the deepest needs at most 417 KiB in a release build and 2.7 MiB in
+    /// a debug one, so a debug test gets 4 MiB. Should the bound ever admit a program jaq cannot
+    /// take there, this test does not fail, it aborts, which is the point.
+    #[test]
+    fn the_deepest_program_the_bound_admits_compiles_on_a_wasm_stack() {
+        type Shape = (&'static str, fn(usize) -> String);
+        let shapes: [Shape; 10] = [
+            ("prefix minus", |n| "-".repeat(n) + "1"),
+            ("try catch", |n| {
+                "try ".repeat(n) + "1" + &" catch 0".repeat(n)
+            }),
+            ("reduce", |n| {
+                "reduce ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n)
+            }),
+            ("pipe", |n| ". | ".repeat(n) + "."),
+            ("comma", |n| "1, ".repeat(n) + "1"),
+            ("label", |n| "label $a | ".repeat(n) + "1"),
+            ("def after a term", |n| "1 | def f: 1; ".repeat(n) + "1"),
+            ("if", |n| {
+                "if true then ".repeat(n) + "1" + &" else 0 end".repeat(n)
+            }),
+            ("array", |n| "[".repeat(n) + "1" + &"]".repeat(n)),
+            ("interpolation", |n| {
+                "\"\\(".repeat(n) + "1" + &")\"".repeat(n)
+            }),
+        ];
+        let deepest: Vec<(&'static str, String)> = shapes
+            .into_iter()
+            .map(|(name, shape)| {
+                let n = (1..4_096)
+                    .take_while(|&n| nika_cap::jq_program_bound(&shape(n)).is_ok())
+                    .last()
+                    .unwrap_or(0);
+                (name, shape(n))
+            })
+            .collect();
+        let stack = if cfg!(debug_assertions) { 4 } else { 1 } * 1024 * 1024;
+        let worker = std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(move || {
+                deepest
+                    .into_iter()
+                    .map(|(name, program)| (name, jq_compiles(&program, &[])))
+                    .collect::<Vec<_>>()
+            })
+            .expect("the worker starts");
+        for (name, compiled) in worker.join().expect("the worker returns") {
+            assert_eq!(compiled, Ok(()), "{name}");
+        }
     }
 }
 

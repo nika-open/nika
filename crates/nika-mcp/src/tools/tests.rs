@@ -58,6 +58,27 @@ fn inspect_refuses_findings_with_a_reason() {
     assert_eq!(got["reason"], "findings");
 }
 
+/// A jq program past the bound is a finding on this lane too: `nika_inspect` and `nika_check`
+/// answer, the server keeps serving.
+#[test]
+fn a_jq_program_past_its_bound_is_answered_not_fatal() {
+    for expression in ["-".repeat(100_000) + "1", "try ".repeat(1_000) + "1"] {
+        let yaml = format!(
+            "nika: w\ntasks:\n  t:\n    invoke: {{ tool: \"nika:jq\", args: {{ input: 1, \
+             expression: '{expression}' }} }}\n"
+        );
+        let out = inspect(&serde_json::json!({ "workflow": yaml })).expect("answers");
+        let got: Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(got["reason"], "findings");
+        let checked =
+            execute("nika_check", &json!({ "workflow": yaml })).expect_err("the findings answer");
+        assert!(
+            checked.contains("NIKA-VAR-005") && checked.contains("jq program refused"),
+            "{checked}"
+        );
+    }
+}
+
 /// #320 repro 3, closed: a hallucinated model over the MCP lane was
 /// the LAST surface still auditing green — the rung now reds it with
 /// the same payload keys the CLI --json lane carries.

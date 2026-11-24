@@ -86,6 +86,15 @@ pub enum ExprError {
 impl fmt::Display for ExprError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // Arithmetic is reserved in the v0.1 subset (spec 03 §Expression language): the
+            // author meant an operator, so name where the value can be computed.
+            Self::UnexpectedChar { ch, offset } if matches!(ch, '+' | '-' | '*' | '/' | '%') => {
+                write!(
+                    f,
+                    "unexpected character `{ch}` at offset {offset} — arithmetic is not in the \
+                     expression subset: compute the value in a `nika:jq` task and read its output"
+                )
+            }
             Self::UnexpectedChar { ch, offset } => {
                 write!(f, "unexpected character `{ch}` at offset {offset}")
             }
@@ -150,6 +159,11 @@ mod tests {
             (
                 ExprError::UnexpectedChar { ch: '@', offset: 3 },
                 "unexpected character `@` at offset 3",
+            ),
+            (
+                ExprError::UnexpectedChar { ch: '+', offset: 9 },
+                "unexpected character `+` at offset 9 — arithmetic is not in the expression \
+                 subset: compute the value in a `nika:jq` task and read its output",
             ),
             (
                 ExprError::UnexpectedToken {

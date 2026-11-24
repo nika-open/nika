@@ -634,11 +634,17 @@ fn fold_unknown_arg(a: &crate::UnknownArg) -> UnifiedFinding {
             "NIKA-BUILTIN-{}-001",
             a.tool.trim_start_matches("nika:").to_ascii_uppercase()
         );
+        // A `nika:date` instant is not a member of a set: the run cannot parse it.
+        let verdict = if a.tool == "nika:date" && a.arg != "tz" {
+            "is not an instant the run can parse — write"
+        } else {
+            "is outside the closed set —"
+        };
         let mut f = UnifiedFinding::new(
             "unknown_arg",
             "ARGS",
             format!(
-                "`{}` `{}: {value}` is outside the closed set — {} (task `{}`)",
+                "`{}` `{}: {value}` {verdict} {} (task `{}`)",
                 a.tool,
                 a.arg,
                 a.declared.join(" · "),

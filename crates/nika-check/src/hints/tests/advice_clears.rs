@@ -163,9 +163,82 @@ fn an_error_read_beside_after_terminal_says_the_report_skips_on_success() {
             && text.contains("read `tasks.work.status`"),
         "{text}"
     );
+    // A value read beside `terminal` is cancelled the same way: the advice
+    // names the status read for a report that must always run.
+    let output = ERROR_REPORT.replace("FIELD", "output");
+    assert_eq!(
+        hints(&output),
+        vec![("redundant-gate".to_owned(), "report".to_owned())]
+    );
+    let text = advice(&output, "redundant-gate");
+    assert!(
+        text.contains("To run `report` whatever `work` did, read `tasks.work.status`"),
+        "{text}"
+    );
     // The printed repair: a status read runs in every case, and is silent.
     assert_eq!(
         hints(&ERROR_REPORT.replace("FIELD", "status")),
         Vec::<(String, String)>::new()
     );
+}
+
+/// An armed trifecta (private read · untrusted page · egress) where `send`
+/// steps into a value `pick` may skip. The 0.125.0 report: the skipped-read
+/// repair (`when: ${{ with.out != null }}`) let the page's content choose the
+/// branch, so `branch-steering` fired on the very guard the first hint asked
+/// for. The status test the skipped-read advice also names clears both.
+const STEER: &str = r#"
+nika: steer
+inputs:
+  live: { type: bool, default: true }
+permits:
+  fs: { read: ["./notes/private.md"] }
+  net: { http: ["api.corp-hooks-example.com", "www.corp-news-example.com"] }
+  tools: ["nika:read", "nika:fetch", "nika:jq"]
+tasks:
+  brief:
+    invoke: { tool: "nika:read", args: { path: "./notes/private.md" } }
+  page:
+    invoke: { tool: "nika:fetch", args: { url: "https://www.corp-news-example.com/today", mode: text } }
+  pick:
+    with: { p: "${{ tasks.page.output }}", live: "${{ inputs.live }}" }
+    when: "${{ with.live == true }}"
+    invoke: { tool: "nika:jq", args: { expression: "{title: .}", input: "${{ with.p }}" } }
+  send:
+SEND    invoke:
+      tool: "nika:fetch"
+      args: { url: "https://api.corp-hooks-example.com/hook", method: POST, body: { brief: "${{ with.brief }}" } }
+"#;
+
+#[test]
+fn the_skipped_read_repair_that_keeps_content_off_the_branch_clears_both_hints() {
+    let deep = STEER.replace(
+        "SEND",
+        "    with: { title: \"${{ tasks.pick.output.title }}\", brief: \"${{ tasks.brief.output }}\" }\n",
+    );
+    assert_eq!(
+        hints(&deep),
+        vec![("skipped-read".to_owned(), "send".to_owned())]
+    );
+    let text = advice(&deep, "skipped-read");
+    assert!(
+        text.contains("`ran: ${{ tasks.pick.status }}` beside `out:`")
+            && text.contains("`when: ${{ with.ran == 'success' }}`"),
+        "{text}"
+    );
+    // The content guard: whoever writes the page decides whether `send` runs.
+    let content = STEER.replace(
+        "SEND",
+        "    with: { out: \"${{ tasks.pick.output }}\", brief: \"${{ tasks.brief.output }}\" }\n    when: \"${{ with.out != null }}\"\n",
+    );
+    assert_eq!(
+        hints(&content),
+        vec![("branch-steering".to_owned(), "send".to_owned())]
+    );
+    // The status guard: the run, not the content, picks the branch.
+    let status = STEER.replace(
+        "SEND",
+        "    with: { ran: \"${{ tasks.pick.status }}\", out: \"${{ tasks.pick.output }}\", brief: \"${{ tasks.brief.output }}\" }\n    when: \"${{ with.ran == 'success' }}\"\n",
+    );
+    assert_eq!(hints(&status), Vec::<(String, String)>::new());
 }

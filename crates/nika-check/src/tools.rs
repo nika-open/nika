@@ -147,6 +147,7 @@ pub(super) fn scan_unknown_args(wf: &RawWorkflow) -> Vec<UnknownArg> {
         collect_closed_literals(id, &task.value.action, &mut findings);
         collect_date_op_args(id, &task.value.action, &mut findings);
         collect_date_zones(id, &task.value.action, &mut findings);
+        collect_date_instants(id, &task.value.action, &mut findings);
     }
     findings
 }
@@ -427,6 +428,91 @@ fn collect_date_zones(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>)
     });
 }
 
+/// The `nika:date` args each literal op reads as an instant (`nika-builtin`'s `date.rs` parses
+/// them with `jiff::Timestamp`): `parse` reads its `input` as free text, so only these are judged.
+const DATE_INSTANT_ARGS: &[(&str, &[&str])] = &[
+    ("add", &["base"]),
+    ("subtract", &["base"]),
+    ("format", &["input"]),
+    ("diff", &["start", "end"]),
+];
+
+/// A literal `nika:date` instant with no offset (`2026-11-24`, `2026-11-24T09:00`): the run
+/// parses an instant as an RFC 3339 timestamp, which needs `Z` or an offset, and refuses it at
+/// its task (`NIKA-BUILTIN-DATE-001 · unparseable`). Only a civil date or date-time with nothing
+/// after it is judged, a shape the run cannot accept; any other literal is the run's to parse,
+/// and a templated value or op is never judged.
+fn collect_date_instants(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>) {
+    let RawAction::Invoke(a) = action else {
+        return;
+    };
+    if a.tool().is_none_or(|t| t.value != "nika:date") {
+        return;
+    }
+    let Some(args) = a.args.as_ref().and_then(|a| a.value.as_object()) else {
+        return;
+    };
+    let op = args.get("op").and_then(serde_json::Value::as_str);
+    let Some((_, keys)) = DATE_INSTANT_ARGS.iter().find(|(name, _)| Some(*name) == op) else {
+        return;
+    };
+    for key in *keys {
+        let Some(value) = args.get(*key).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !is_civil_without_offset(value) {
+            continue;
+        }
+        out.push(UnknownArg {
+            task: site.to_owned(),
+            tool: "nika:date".to_owned(),
+            arg: (*key).to_owned(),
+            suggestion: None,
+            declared: vec![format!(
+                "an RFC 3339 instant with `Z` or an offset (`{}T00:00:00Z` · `{}T00:00:00+01:00`)",
+                &value[..10],
+                &value[..10]
+            )],
+            invalid_value: Some(value.to_owned()),
+        });
+    }
+}
+
+/// `YYYY-MM-DD`, optionally followed by `T`/space and `HH`, `HH:MM`, `HH:MM:SS` or a fraction,
+/// and nothing else: a civil date or date-time, which no offset follows.
+fn is_civil_without_offset(value: &str) -> bool {
+    let b = value.as_bytes();
+    let digits = |range: std::ops::Range<usize>| {
+        b.get(range)
+            .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+    };
+    let date = b.len() >= 10
+        && digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10);
+    if !date {
+        return false;
+    }
+    let rest = &value[10..];
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(time) = rest.strip_prefix(['T', 't', ' ']) else {
+        return false;
+    };
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|d| d.is_ascii_digit());
+    let (clock, fraction) = match time.split_once(['.', ',']) {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (time, None),
+    };
+    let fields: Vec<&str> = clock.split(':').collect();
+    (1..=3).contains(&fields.len())
+        && fields.iter().all(|f| f.len() == 2 && all_digits(f))
+        && fraction.is_none_or(|f| fields.len() == 3 && all_digits(f))
+}
+
 /// The one zone a name the tzdb does not hold plainly means: the only zone whose last segment
 /// is that name (`Paris` → `Europe/Paris` · `new york` → `America/New_York`), else the only zone
 /// a word of it names (`L'heure de Paris`). `None` when no zone or several do (`Buenos Aires`
@@ -641,6 +727,63 @@ mod tests {
             return Vec::new();
         };
         scan_unknown_tools(&wf)
+    }
+
+    /// The 0.125.0 report: `nika:date` given a bare date checked clean and the run refused it
+    /// (`NIKA-BUILTIN-DATE-001 · unparseable`), because an instant is an RFC 3339 timestamp with
+    /// `Z` or an offset. A civil date or date-time is refused at check with the shape to write;
+    /// an instant with an offset, `parse`'s free-text input and a templated value pass.
+    #[test]
+    fn a_date_instant_without_an_offset_is_refused_before_the_run() {
+        let rows = |args: &str| -> Vec<crate::UnifiedFinding> {
+            let yaml = format!(
+                "nika: w\ninputs:\n  day: {{ type: string }}\npermits: {{ tools: [\"nika:date\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:date\", args: {{ {args} }} }}\n"
+            );
+            let r = crate::check(&parse(&yaml, FileId::new(0), ParseMode::Strict).expect("parses"));
+            (r.findings.into_iter())
+                .filter(|f| f.code.as_deref() == Some("NIKA-BUILTIN-DATE-001"))
+                .collect()
+        };
+        for (args, arg, value) in [
+            (
+                "op: format, input: \"2026-11-24\", format: \"%A\"",
+                "input",
+                "2026-11-24",
+            ),
+            (
+                "op: add, base: \"2026-11-24T09:00\", duration: \"1d\"",
+                "base",
+                "2026-11-24T09:00",
+            ),
+            (
+                "op: diff, start: \"2026-11-24T09:00:00.5\", end: \"2026-11-25T00:00:00Z\", unit: hours",
+                "start",
+                "2026-11-24T09:00:00.5",
+            ),
+        ] {
+            let found = rows(args);
+            let [row] = found.as_slice() else {
+                panic!("{args}: one row: {found:#?}");
+            };
+            assert_eq!(row.task.as_deref(), Some("t"));
+            assert!(
+                row.message.contains(&format!(
+                    "`{arg}: {value}` is not an instant the run can parse"
+                )) && row.message.contains("`2026-11-24T00:00:00Z`"),
+                "{}",
+                row.message
+            );
+        }
+        for args in [
+            "op: format, input: \"2026-11-24T09:00:00Z\", format: \"%A\"",
+            "op: format, input: \"2026-11-24T09:00:00+01:00\", format: \"%A\"",
+            "op: format, input: \"2026-11-24T09:00:00-05:00\", format: \"%A\"",
+            "op: parse, input: \"2026-11-24\", format: \"%Y-%m-%d\"",
+            "op: format, input: \"${{ inputs.day }}\", format: \"%A\"",
+            "op: \"${{ inputs.day }}\", input: \"2026-11-24\"",
+        ] {
+            assert!(rows(args).is_empty(), "{args}");
+        }
     }
 
     /// An arg its literal op never reads is refused; the same arg under its own op, an

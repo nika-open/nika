@@ -282,8 +282,14 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
         Bindings::AtRun => compiles_but_for_run_variables(program).err(),
     };
     if let Some(reason) = refusal {
+        let teaching = if reason.starts_with("expected variable") && bare_label(program) {
+            " · `label` is a jq keyword that names a `$` variable (`label $out | … break \
+             $out`): to read a field called label, write `.label`"
+        } else {
+            ""
+        };
         errors.push(SchemaError::ExpressionViolation {
-            reason: format!("jq compile error — {reason}"),
+            reason: format!("jq compile error — {reason}{teaching}"),
             span: Some(span),
         });
         return;
@@ -381,6 +387,20 @@ fn jq_nesting_over(program: &str, cap: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// A `label` word the program does not follow with a `$` variable (and does not read as `.label`
+/// or `$label`): jq then reports « expected variable », which never names the keyword.
+fn bare_label(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    program.match_indices("label").any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(at + 5).copied();
+        let starts = before.is_none_or(|b| !word(b) && b != b'.' && b != b'$');
+        let ends = after.is_none_or(|b| !word(b));
+        starts && ends && !program[at + 5..].trim_start().starts_with('$')
+    })
 }
 
 #[cfg(test)]
@@ -746,6 +766,41 @@ tasks:
         assert_eq!(unicode_class(r#""C:\\Program Files""#), None);
         assert_eq!(unicode_class(r#"test("^[a-z]+$")"#), None);
         assert_eq!(unicode_class(r#"test("\\d+")"#), None);
+    }
+
+    /// The 0.125.0 report: `(label)` was refused as « expected variable near `)` », which never
+    /// names `label` as the keyword. The refusal now says so; a real `label $x` form and a field
+    /// read stay as they were.
+    #[test]
+    fn a_bare_label_names_the_keyword() {
+        let reasons = |expression: &str| -> Vec<String> {
+            let wf = wf_of(&format!(
+                "nika: w\ntasks:\n  t:\n    invoke: {{ tool: \"nika:jq\", args: {{ expression: '{expression}', input: {{ x: 1 }} }} }}\n"
+            ));
+            let mut errors = Vec::new();
+            scan_jq(&wf, &mut errors);
+            errors
+                .iter()
+                .map(|e| match e {
+                    SchemaError::ExpressionViolation { reason, .. } => reason.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        for broken in ["(label)", "[.[] | label]"] {
+            let found = reasons(broken);
+            assert_eq!(found.len(), 1, "{broken}: {found:?}");
+            assert!(
+                found[0].contains("expected variable")
+                    && found[0].contains("`label` is a jq keyword")
+                    && found[0].contains("write `.label`"),
+                "{broken}: {found:?}"
+            );
+        }
+        for fine in ["label $out | 1, break $out", ".label", "{label: .x}"] {
+            assert_eq!(reasons(fine), Vec::<String>::new(), "{fine}");
+        }
+        assert!(!bare_label("$label") && !bare_label("labels") && !bare_label(".label"));
     }
 }
 

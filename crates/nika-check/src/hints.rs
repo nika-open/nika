@@ -636,7 +636,7 @@ fn push_redundant_gate_hints(hints: &mut Vec<Hint>, t: &RawTask, id: &str) {
         let t = &target.value;
         let advice = if reads.contains(&EdgeKind::Value) {
             format!(
-                "`after: {{{t}: terminal}}` beside a value edge to `{t}` is a non-tightening restatement \u{2014} the composed gate is the value edge's {{success, skipped}} either way (spec 03 \u{a7}one obvious way /010); drop the entry or tighten to `success`"
+                "`after: {{{t}: terminal}}` beside a value edge to `{t}` is a non-tightening restatement \u{2014} the composed gate is the value edge's {{success, skipped}} either way (spec 03 \u{a7}one obvious way /010); drop the entry or tighten to `success`. To run `{id}` whatever `{t}` did, read `tasks.{t}.status` in place of its output"
             )
         } else if reads.contains(&EdgeKind::FailureObservation) {
             format!(

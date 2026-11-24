@@ -327,6 +327,8 @@ const ROWS: &[(&str, &str)] = &[
          BEFORE the task's own `when:`, so a guard there comes too late: bind \
          the whole `tasks.X.output`, test it (`when: ${{ with.out != null }}` \
          or `has(with.out.field)`), then read `with.out.field` in the verb. \
+         Bind `tasks.X.status` and test `== 'success'` instead when untrusted \
+         content must not choose the branch (`branch-steering`). \
          Advisory (`is_clean` ignores it)",
     ),
     (

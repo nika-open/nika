@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use nika_schema::{FileId, ParseMode, parse};
 
 const WHAT_TO_DO: &str =
-    "split it into several `nika:jq` tasks, and pass literal data through `input:`";
+    "move the literal list into `const:` or an input, or split the expression across tasks";
 
 fn jq_task(expression: &str) -> String {
     format!(
@@ -66,15 +66,55 @@ fn a_jq_program_past_its_bound_is_a_finding_that_says_what_to_do() {
     }
 }
 
+/// The scan reads strings and brackets as jaq's lexer does and stops at the first byte that
+/// lexer refuses, before nesting the lexer would recurse on; a comma the body of a `label` or
+/// `def` reads on through, and levels of left-nested chains, still count. Each is one finding
+/// under the same code, and the check returns.
+#[test]
+fn what_jaqs_lexer_refuses_or_nests_past_the_bound_is_a_finding() {
+    let parens = "(".repeat(60_000);
+    let commas = "1,".repeat(30_000) + "1";
+    let mut nest = String::from("1");
+    for level in (0..60).rev() {
+        nest = format!(
+            "({nest}{})",
+            ",1".repeat(250_usize.saturating_sub(2 * level))
+        );
+    }
+    let deep = "the program's nesting depth exceeds 256 levels";
+    for (program, says) in [
+        (
+            format!("\"\\(]\"{parens}"),
+            "the program cannot be read at byte 3: expected a closing parenthesis, found ']'",
+        ),
+        (
+            format!("\"\\(^\"{parens}"),
+            "the program cannot be read at byte 3: expected a closing parenthesis, found '^'",
+        ),
+        (format!("\"\\(if)\"{parens}"), deep),
+        (format!("{{a: label $x | {commas}}}"), deep),
+        (format!("{{a: def f: {commas}; f}}"), deep),
+        (nest, deep),
+    ] {
+        for source in [jq_task(&program), extract(&program)] {
+            let found = findings(&source);
+            assert_eq!(found.len(), 1, "{says}: {found:?}");
+            let (code, message) = &found[0];
+            assert_eq!(code, "NIKA-VAR-005", "{message}");
+            assert!(message.contains(says), "{says} · {message}");
+        }
+    }
+}
+
 #[test]
 fn a_long_flat_program_just_under_the_bound_checks_clean() {
-    let mut program = String::from("{");
+    let mut program = String::new();
     let mut k = 0;
     while program.len() < nika_cap::MAX_JQ_PROGRAM_BYTES - 64 {
-        write!(program, "k{k}: (.a | tostring), ").expect("a String takes the write");
+        write!(program, "def f{k}: .a | tostring; ").expect("a String takes the write");
         k += 1;
     }
-    program.push_str("last: 1}");
+    program.push_str("f0");
     assert!(program.len() <= nika_cap::MAX_JQ_PROGRAM_BYTES);
     assert_eq!(findings(&jq_task(&program)), Vec::new());
     assert_eq!(findings(&extract(".a // 1")), Vec::new());

@@ -1,35 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The bound on a jq program, checked before any seam hands it to the jq parser.
+//! The bound on a jq program, checked before any seam hands it to the jq lexer.
 //!
-//! jaq lexes, parses, compiles and evaluates a program by recursion, about one call per level of
-//! nesting, with no limit of its own. A seam that compiles a program it did not write bounds it
-//! first, with one linear scan that never recurses: the program's length, and an upper estimate
-//! of how deep the parse goes.
+//! jaq lexes, parses and compiles a program by recursion, with no limit of its own, and
+//! evaluates the tree it builds the same way. A seam that compiles a program it did not write
+//! bounds it first, with one linear scan that never recurses. The scan refuses a program longer
+//! than [`MAX_JQ_PROGRAM_BYTES`]. It then reads the program token by token as jaq's lexer
+//! (`load::lex`) does, and stops at the first byte that lexer refuses: past it, the lexer's
+//! recovery reads the rest in a way the scan does not follow. Last, it estimates from above how
+//! deep the tree jaq builds from the program goes.
 //!
-//! The estimate counts what makes the parser descend (jaq-core's `load::parse`). A bracket, a
+//! The estimate follows jaq-core's parser (`load::parse`) and compiler (`compile`). A bracket, a
 //! string interpolation and an `if` … `end` open a nested construct and cost two levels; `def`
 //! and `label` hold the rest of their term inside them and cost two (a run of `def`s read one
-//! after another costs two once). A prefix `-`, `try`, `catch`, `reduce` and `foreach` each wrap
-//! what follows them and cost one, until the next operator. Every binary operator (`|`, `,`,
-//! `as`, `=` and its update forms, arithmetic, comparison, `and`, `or`, `//`) costs one, since a
-//! chain of them builds a tree as deep as the chain. A term ends at a `;`, at `then`, `elif` and
-//! `else`, at the `,` between two object entries, and at its closing bracket.
+//! after another costs two once). Each of these costs one, because jaq nests it one level into
+//! the tree it compiles and evaluates: a binary operator, a step of a path, an object entry, a
+//! part of a string (a run of text, an escape, an interpolation), an `elif`, a prefix `-`, `try`,
+//! `catch`, `reduce` and `foreach`, and a run of postfix `?`. A term's deepest operand stays
+//! counted while its operators follow, since a left-associative chain puts its first operand at
+//! the bottom of the tree. A term ends at a `;`, at the `then`, `elif` and `else` of an `if`, at
+//! the `,` between two object entries, and at its closing bracket.
 //!
-//! Measured on the 713 literal programs of the examples, the pack and the specification
-//! (24 November 2026, jaq-core 3.1.1): the longest is 3,825 bytes and the deepest estimate 84.
-//! Both bounds leave a wide margin above them, and the deepest program the estimate admits needs
-//! at most 417 KiB of stack in a release build, inside the 1 MiB wasm32 stack of the browser
-//! checker and the 2 MiB runtime workers.
+//! What tests hold, with jaq-core 3.1.1 in a release build: for each construct and for mixes of
+//! them, the deepest program the estimate admits compiles and evaluates on a 1 MiB stack (the
+//! size of wasm32's) and on the 2 MiB stack of a runtime worker; a debug build needs about seven
+//! times the stack. Over generated programs, the scan refuses as malformed exactly what jaq's
+//! lexer refuses. Measured on 24 November 2026 and not held by a test: the 713 literal programs
+//! of the examples, the pack and the specification all pass, the longest at 3,825 bytes and the
+//! deepest estimate at 96. The scan does not bound evaluation that goes through a definition: how
+//! deep a call goes depends on the definitions it reaches and on the data, not on how the
+//! program is written.
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;
 
-/// The deepest jq program a seam compiles, in estimated parse levels.
+/// The deepest jq program a seam compiles, in estimated levels.
 pub const MAX_JQ_PROGRAM_DEPTH: usize = 256;
 
-/// Why a jq program is refused before it is parsed.
+/// Why a jq program is refused before it is lexed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum JqBound {
@@ -43,32 +52,60 @@ pub enum JqBound {
         /// The estimate where the scan stopped: the first level past the bound.
         depth: usize,
     },
+    /// A byte jaq's lexer refuses, where the scan stopped.
+    Malformed {
+        /// The byte offset of the refused byte in the program.
+        offset: usize,
+        /// What jaq's lexer expects there.
+        expected: &'static str,
+        /// The character found there; `None` at the end of the program.
+        found: Option<char>,
+    },
 }
+
+/// What to do with a program too long or too deep.
+const REPAIR: &str =
+    "move the literal list into `const:` or an input, or split the expression across tasks";
 
 impl std::fmt::Display for JqBound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooLong { bytes } => write!(
                 f,
-                "the program is {bytes} bytes, over the {MAX_JQ_PROGRAM_BYTES}-byte bound: split \
-                 it into several `nika:jq` tasks, and pass literal data through `input:`"
+                "the program is {bytes} bytes, over the {MAX_JQ_PROGRAM_BYTES}-byte bound: \
+                 {REPAIR}"
             ),
             Self::TooDeep { depth } => write!(
                 f,
                 "the program's nesting depth exceeds {MAX_JQ_PROGRAM_DEPTH} levels (measured \
-                 ≥{depth}; a bracket, `if`, `def` or `label` counts two, an operator, a prefix \
-                 `-` or a `try` one): split it into several `nika:jq` tasks, and pass literal \
-                 data through `input:`"
+                 ≥{depth}; a bracket, `if`, `def` or `label` counts two, and an operator, a path \
+                 step, an object entry, a string part or an `elif` one): {REPAIR}"
             ),
+            Self::Malformed {
+                offset,
+                expected,
+                found,
+            } => {
+                write!(
+                    f,
+                    "the program cannot be read at byte {offset}: expected {expected}, found "
+                )?;
+                match found {
+                    Some(c) => write!(f, "{c:?}"),
+                    None => f.write_str("the end of the program"),
+                }
+            }
         }
     }
 }
 
-/// Bound a jq program before it is parsed: refuse it when it is too long or nests too deep.
+/// Bound a jq program before it is lexed: refuse it when it is too long, when jaq's lexer would
+/// refuse it, or when it nests too deep.
 ///
 /// # Errors
 ///
-/// [`JqBound::TooLong`] past [`MAX_JQ_PROGRAM_BYTES`], else [`JqBound::TooDeep`] past
+/// [`JqBound::TooLong`] past [`MAX_JQ_PROGRAM_BYTES`]; else, whichever comes first reading left
+/// to right, [`JqBound::Malformed`] at a byte jaq's lexer refuses or [`JqBound::TooDeep`] past
 /// [`MAX_JQ_PROGRAM_DEPTH`].
 pub fn jq_program_bound(program: &str) -> Result<(), JqBound> {
     if program.len() > MAX_JQ_PROGRAM_BYTES {
@@ -76,44 +113,34 @@ pub fn jq_program_bound(program: &str) -> Result<(), JqBound> {
             bytes: program.len(),
         });
     }
-    match first_depth_over(program, MAX_JQ_PROGRAM_DEPTH) {
-        Some(depth) => Err(JqBound::TooDeep { depth }),
-        None => Ok(()),
-    }
+    read(program, MAX_JQ_PROGRAM_DEPTH)
 }
 
-/// The first estimated depth past `cap`, reading `program` left to right; `None` within it.
-fn first_depth_over(program: &str, cap: usize) -> Option<usize> {
-    let bytes = program.as_bytes();
-    let mut scan = Scan::default();
-    let mut at = 0;
-    while at < bytes.len() {
-        let rest = &bytes[at..];
-        let (step, depth) = if scan.in_string() {
-            scan.string_byte(rest)
-        } else if rest[0].is_ascii_whitespace() {
-            (1, 0)
-        } else if rest[0] == b'#' {
-            (comment_len(rest), 0)
+/// Read `program` left to right: the first byte jaq's lexer refuses or the first estimated depth
+/// past `cap`, whichever comes first.
+fn read(program: &str, cap: usize) -> Result<(), JqBound> {
+    let mut scan = Scan::new(program);
+    loop {
+        let depth = if scan.in_string() {
+            scan.string_part()?
         } else {
-            scan.token(rest)
+            scan.space();
+            if scan.at >= scan.bytes.len() {
+                return scan.end();
+            }
+            scan.token()?
         };
         if depth > cap {
-            return Some(depth);
+            return Err(JqBound::TooDeep { depth });
         }
-        at += step.max(1);
     }
-    None
 }
 
 /// The cost of a construct that nests a whole term.
 const HEAVY: usize = 2;
 
-/// The binary operators, longest first so a prefix never shadows a longer spelling.
-const OPERATORS: [&[u8]; 23] = [
-    b"?//", b"//=", b"|=", b"+=", b"-=", b"*=", b"/=", b"%=", b"==", b"!=", b"<=", b">=", b"//",
-    b"|", b",", b"+", b"-", b"*", b"/", b"%", b"=", b"<", b">",
-];
+/// The bytes that continue a symbol jaq's lexer started (its `tl_op`).
+const SYMBOL_TAIL: &[u8] = b"|=!<>+*/%";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -125,170 +152,517 @@ enum Kind {
     Interpolation,
 }
 
+impl Kind {
+    /// The byte that closes it, for the constructs jaq's lexer delimits.
+    const fn closer(self) -> Option<u8> {
+        match self {
+            Self::Paren | Self::Interpolation => Some(b')'),
+            Self::Bracket => Some(b']'),
+            Self::Brace => Some(b'}'),
+            Self::Top | Self::If => None,
+        }
+    }
+
+    /// What jaq's lexer expects where a token cannot start inside it.
+    const fn expected(self) -> &'static str {
+        match self {
+            Self::Paren | Self::Interpolation => "a closing parenthesis",
+            Self::Bracket => "a closing bracket",
+            Self::Brace => "a closing brace",
+            Self::Top | Self::If => "a token",
+        }
+    }
+}
+
 /// One open construct and the term being read inside it.
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     kind: Kind,
-    /// The depth the construct's content starts at.
+    /// The depth of the operand it belongs to.
+    opened_at: usize,
+    /// The depth its content starts at; each object entry and `elif` adds one.
     base: usize,
     /// Levels held until the term ends (a `def` or `label`, and what wrapped it).
     held: usize,
     /// Binary operators of the term so far.
     chain: usize,
-    /// Prefix constructs wrapping the current operand.
-    prefix: usize,
+    /// The operand being read: its prefixes, path steps and the brackets closed inside it.
+    atom: usize,
+    /// The deepest operand of the term already read.
+    peak: usize,
     /// `reduce` / `foreach` whose `as` is still to come.
     folds: usize,
     /// `def` bodies not yet closed by their `;`.
     bodies: usize,
+    /// The deepest depth reached inside it.
+    deepest: usize,
 }
 
 impl Frame {
-    const fn new(kind: Kind, base: usize) -> Self {
+    const fn new(kind: Kind, opened_at: usize, base: usize) -> Self {
         Self {
             kind,
+            opened_at,
             base,
             held: 0,
             chain: 0,
-            prefix: 0,
+            atom: 0,
+            peak: 0,
             folds: 0,
             bodies: 0,
+            deepest: base,
         }
     }
 
-    const fn depth(&self) -> usize {
-        self.base + self.held + self.chain + self.prefix
+    /// The depth the term reaches with every operand read so far.
+    fn depth(&self) -> usize {
+        self.base + self.held + self.chain + self.peak.max(self.atom)
     }
 
-    /// A new term starts after `then`, `elif`, `else` or an object entry: the last one unwound.
-    const fn next_term(&mut self) {
-        *self = Self::new(self.kind, self.base);
+    /// The depth a construct opened inside the current operand starts from.
+    const fn operand_depth(&self) -> usize {
+        self.base + self.held + self.chain + self.atom
+    }
+
+    /// The current operand ends: a sibling follows.
+    fn end_operand(&mut self) {
+        self.peak = self.peak.max(self.atom);
+        self.atom = 0;
+    }
+
+    /// A new term starts, `step` levels deeper: after `then` or `else` (0), after `elif` or the
+    /// `,` between object entries (1).
+    const fn next_term(&mut self, step: usize) {
+        let deepest = self.deepest;
+        *self = Self::new(self.kind, self.opened_at, self.base + step);
+        self.deepest = deepest;
     }
 }
 
-struct Scan {
+/// One open string.
+#[derive(Debug, Clone, Copy)]
+struct Text {
+    /// The frame count when it began: its interpolations are the frames above.
+    frames: usize,
+    /// The depth of the operand it belongs to.
+    opened_at: usize,
+    /// Its parts so far: jaq adds them up right to left, one level each.
+    parts: usize,
+    /// The deepest of its interpolations, above `opened_at`.
+    peak: usize,
+}
+
+impl Text {
+    fn depth(&self) -> usize {
+        self.opened_at + self.parts.max(self.peak)
+    }
+}
+
+struct Scan<'a> {
+    program: &'a str,
+    bytes: &'a [u8],
+    at: usize,
     frames: Vec<Frame>,
-    /// The frame count when each open string began; its interpolations are frames above it.
-    strings: Vec<usize>,
+    strings: Vec<Text>,
     /// The last token ends an operand, so a `-` here is binary.
     after_operand: bool,
     /// The last token is the `;` closing a `def` body: a `def` here continues the same run.
     after_def_body: bool,
+    /// The last token is a `?`: jaq folds a run of them into one.
+    after_question: bool,
 }
 
-impl Default for Scan {
-    fn default() -> Self {
+impl<'a> Scan<'a> {
+    fn new(program: &'a str) -> Self {
         Self {
-            frames: vec![Frame::new(Kind::Top, 0)],
+            program,
+            bytes: program.as_bytes(),
+            at: 0,
+            frames: vec![Frame::new(Kind::Top, 0, 0)],
             strings: Vec::new(),
             after_operand: false,
             after_def_body: false,
+            after_question: false,
         }
     }
-}
 
-impl Scan {
     fn top(&mut self) -> &mut Frame {
         let at = self.frames.len() - 1;
         &mut self.frames[at]
     }
 
     fn in_string(&self) -> bool {
-        self.strings.last() == Some(&self.frames.len())
+        self.strings
+            .last()
+            .is_some_and(|text| text.frames == self.frames.len())
     }
 
-    fn open(&mut self, kind: Kind) -> usize {
-        let base = self.top().depth() + HEAVY;
-        self.frames.push(Frame::new(kind, base));
-        self.after_operand = false;
-        base
+    fn byte(&self, ahead: usize) -> Option<u8> {
+        self.bytes.get(self.at + ahead).copied()
     }
 
-    /// Close the innermost construct when it is of `kind`; an unmatched closer closes nothing.
-    fn close(&mut self, kind: Kind) -> usize {
-        if self.frames.len() > 1 && self.top().kind == kind {
-            self.frames.pop();
+    fn malformed(&self, expected: &'static str) -> JqBound {
+        JqBound::Malformed {
+            offset: self.at,
+            expected,
+            found: self
+                .program
+                .get(self.at..)
+                .and_then(|rest| rest.chars().next()),
         }
-        self.after_operand = true;
-        0
     }
 
-    fn string_byte(&mut self, rest: &[u8]) -> (usize, usize) {
-        match rest {
-            [b'\\', b'(', ..] => (2, self.open(Kind::Interpolation)),
-            [b'\\', ..] => (2, 0),
-            [b'"', ..] => {
-                self.strings.pop();
-                self.after_operand = true;
-                (1, 0)
+    /// The innermost construct jaq's lexer delimits.
+    fn innermost(&self) -> Kind {
+        self.frames
+            .iter()
+            .rev()
+            .map(|frame| frame.kind)
+            .find(|kind| *kind != Kind::If)
+            .unwrap_or(Kind::Top)
+    }
+
+    /// Record the depth the innermost frame reaches now.
+    fn reach(&mut self) -> usize {
+        let frame = self.top();
+        let depth = frame.depth();
+        frame.deepest = frame.deepest.max(depth);
+        depth
+    }
+
+    /// Whitespace (as Rust's `str::trim_start` reads it, which jaq uses) and comments.
+    fn space(&mut self) {
+        while let Some(c) = self.program.get(self.at..).and_then(|r| r.chars().next()) {
+            if c == '#' {
+                self.at += comment_len(&self.bytes[self.at..]);
+            } else if c.is_whitespace() {
+                self.at += c.len_utf8();
+            } else {
+                return;
             }
-            _ => (1, 0),
         }
     }
 
-    /// One token of code: the bytes it spans and the depth it reaches.
-    fn token(&mut self, rest: &[u8]) -> (usize, usize) {
+    /// At the end of the program, every construct jaq's lexer delimits must be closed.
+    fn end(&self) -> Result<(), JqBound> {
+        match self.innermost() {
+            Kind::Top => Ok(()),
+            open => Err(self.malformed(open.expected())),
+        }
+    }
+
+    /// One token of code: the depth it reaches.
+    fn token(&mut self) -> Result<usize, JqBound> {
         let after_def_body = std::mem::take(&mut self.after_def_body);
-        match rest[0] {
+        let after_question = std::mem::take(&mut self.after_question);
+        let start = self.at;
+        let Some(first) = self.byte(0) else {
+            return Ok(self.reach());
+        };
+        Ok(match first {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                self.at += 1;
+                self.module_then_ident()?;
+                self.word(start, after_def_body)
+            }
+            b'$' | b'@' => {
+                self.at += 1;
+                self.ident1()?;
+                self.operand()
+            }
+            b'0'..=b'9' => {
+                self.number()?;
+                self.operand()
+            }
+            b'.' => self.dot(),
+            b'|' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' => {
+                self.at += 1;
+                while self.byte(0).is_some_and(|b| SYMBOL_TAIL.contains(&b)) {
+                    self.at += 1;
+                }
+                if &self.bytes[start..self.at] == b"-" && !self.after_operand {
+                    self.prefix()
+                } else {
+                    self.binary()
+                }
+            }
+            b':' | b';' | b',' | b'?' => {
+                self.at += 1;
+                self.punctuation(first, after_question)
+            }
             b'"' => {
-                self.strings.push(self.frames.len());
-                (1, self.top().depth())
+                self.at += 1;
+                let opened_at = self.top().operand_depth();
+                self.strings.push(Text {
+                    frames: self.frames.len(),
+                    opened_at,
+                    parts: 0,
+                    peak: 0,
+                });
+                opened_at
             }
-            b'(' => (1, self.open(Kind::Paren)),
-            b'[' => (1, self.open(Kind::Bracket)),
-            b'{' => (1, self.open(Kind::Brace)),
-            b')' if self.top().kind == Kind::Interpolation => {
-                self.frames.pop();
-                (1, 0)
+            b'(' => self.open(Kind::Paren),
+            b'[' => self.open(Kind::Bracket),
+            b'{' => self.open(Kind::Brace),
+            b')' | b']' | b'}' => self.close(first)?,
+            _ => return Err(self.malformed(self.innermost().expected())),
+        })
+    }
+
+    /// `:`, `;`, `,` and `?`, one byte each.
+    fn punctuation(&mut self, which: u8, after_question: bool) -> usize {
+        match which {
+            // A key and its value, a slice's two ends: siblings.
+            b':' => {
+                self.after_operand = false;
+                self.top().end_operand();
             }
-            b')' => (1, self.close(Kind::Paren)),
-            b']' => (1, self.close(Kind::Bracket)),
-            b'}' => (1, self.close(Kind::Brace)),
             b';' => {
                 let frame = self.top();
-                (frame.chain, frame.prefix, frame.folds) = (0, 0, 0);
+                (frame.chain, frame.atom, frame.peak, frame.folds) = (0, 0, 0, 0);
                 if frame.bodies > 0 {
                     frame.bodies -= 1;
                     self.after_def_body = true;
                 }
                 self.after_operand = false;
-                (1, 0)
             }
-            b':' => {
+            // Between object entries only while nothing holds the term: the body of a `label`
+            // or `def` reads on through commas.
+            b',' if self.top().kind == Kind::Brace && self.top().held == 0 => {
+                self.top().next_term(1);
                 self.after_operand = false;
-                (1, 0)
             }
-            b',' if self.top().kind == Kind::Brace => {
-                self.top().next_term();
-                self.after_operand = false;
-                (1, 0)
+            b',' => return self.binary(),
+            _ => {
+                self.after_question = true;
+                if !after_question {
+                    self.top().atom += 1;
+                }
             }
-            // A postfix `?` adds no level: jaq folds a run of them into one.
-            b'?' if !rest.starts_with(b"?//") => (1, 0),
-            b'$' | b'@' => (1 + word_len(&rest[1..]), self.operand()),
-            b'.' | b'0'..=b'9' => (number_or_path_len(rest), self.operand()),
-            c if c.is_ascii_alphabetic() || c == b'_' => self.word(rest, after_def_body),
-            _ => match OPERATORS.iter().find(|op| rest.starts_with(op)) {
-                Some(op) if *op == b"-" && !self.after_operand => (1, self.prefix()),
-                Some(op) => (op.len(), self.binary()),
-                None => (1, 0),
-            },
+        }
+        self.reach()
+    }
+
+    /// Open a bracket inside the current operand.
+    fn open(&mut self, kind: Kind) -> usize {
+        self.at += 1;
+        let opened_at = self.top().operand_depth();
+        self.push(kind, opened_at)
+    }
+
+    fn push(&mut self, kind: Kind, opened_at: usize) -> usize {
+        self.frames
+            .push(Frame::new(kind, opened_at, opened_at + HEAVY));
+        self.after_operand = false;
+        self.reach()
+    }
+
+    /// Pop the innermost frame: what it reached joins the operand or the string it belongs to.
+    fn pop(&mut self) {
+        if self.frames.len() <= 1 {
+            return;
+        }
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
+        if frame.kind == Kind::Interpolation {
+            if let Some(text) = self.strings.last_mut() {
+                text.peak = text.peak.max(frame.deepest.saturating_sub(text.opened_at));
+                text.parts += 1;
+            }
+        } else {
+            self.top().atom += frame.deepest.saturating_sub(frame.opened_at);
         }
     }
 
-    /// An identifier or a keyword; a keyword written directly before `:` is an object key.
-    fn word(&mut self, rest: &[u8], after_def_body: bool) -> (usize, usize) {
-        let len = ident_len(rest);
-        let key = rest.get(len) == Some(&b':') && rest.get(len + 1) != Some(&b':');
-        let depth = match &rest[..len] {
-            _ if key => self.operand(),
-            b"if" => self.open(Kind::If),
-            b"end" if self.top().kind == Kind::If => self.close(Kind::If),
-            b"then" | b"elif" | b"else" => {
-                self.top().next_term();
-                self.after_operand = false;
-                0
+    /// A closing bracket: it closes the `if`s left open inside it, then must match the innermost
+    /// bracket, as jaq's lexer requires.
+    fn close(&mut self, closer: u8) -> Result<usize, JqBound> {
+        while self.top().kind == Kind::If {
+            self.pop();
+        }
+        let kind = self.top().kind;
+        if kind.closer() != Some(closer) {
+            return Err(self.malformed(kind.expected()));
+        }
+        self.at += 1;
+        self.pop();
+        if kind == Kind::Interpolation {
+            return Ok(self.strings.last().map_or(0, Text::depth));
+        }
+        self.after_operand = true;
+        Ok(self.reach())
+    }
+
+    /// One part of an open string, or its closing quote.
+    fn string_part(&mut self) -> Result<usize, JqBound> {
+        let rest = &self.bytes[self.at..];
+        match rest {
+            [] => Err(self.malformed("a closing quote")),
+            [b'"', ..] => {
+                self.at += 1;
+                let depth = self.strings.pop().map_or(0, |t| t.parts.max(t.peak));
+                self.top().atom += depth;
+                self.after_operand = true;
+                Ok(self.reach())
             }
+            [b'\\', b'(', ..] => {
+                self.at += 2;
+                let opened_at = self
+                    .strings
+                    .last()
+                    .map_or(0, |text| text.opened_at + text.parts);
+                Ok(self.push(Kind::Interpolation, opened_at))
+            }
+            [
+                b'\\',
+                b'\\' | b'/' | b'"' | b'b' | b'f' | b'n' | b'r' | b't',
+                ..,
+            ] => {
+                self.at += 2;
+                Ok(self.string_part_read())
+            }
+            [b'\\', b'u', ..] => {
+                self.at += 2;
+                self.unicode()?;
+                Ok(self.string_part_read())
+            }
+            [b'\\', ..] => {
+                self.at += 1;
+                Err(self.malformed("a string escape"))
+            }
+            _ => {
+                let run = rest
+                    .iter()
+                    .position(|b| matches!(b, b'\\' | b'"'))
+                    .unwrap_or(rest.len());
+                self.at += run;
+                Ok(self.string_part_read())
+            }
+        }
+    }
+
+    fn string_part_read(&mut self) -> usize {
+        self.strings.last_mut().map_or(0, |text| {
+            text.parts += 1;
+            text.depth()
+        })
+    }
+
+    /// The four hexadecimal digits of a `\u` escape, naming a Unicode scalar value.
+    fn unicode(&mut self) -> Result<(), JqBound> {
+        let digits = self.at;
+        let mut value = 0_u32;
+        for _ in 0..4 {
+            let Some(digit) = self.byte(0).and_then(|b| char::from(b).to_digit(16)) else {
+                return Err(self.malformed("four hexadecimal digits"));
+            };
+            value = value * 16 + digit;
+            self.at += 1;
+        }
+        if char::from_u32(value).is_none() {
+            self.at = digits;
+            return Err(self.malformed("the code of a Unicode scalar value"));
+        }
+        Ok(())
+    }
+
+    /// `[a-zA-Z0-9_]*`.
+    fn ident0(&mut self) {
+        while self
+            .byte(0)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            self.at += 1;
+        }
+    }
+
+    /// `[a-zA-Z_][a-zA-Z0-9_]*`.
+    fn ident1(&mut self) -> Result<(), JqBound> {
+        if !self
+            .byte(0)
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        {
+            return Err(self.malformed("an identifier"));
+        }
+        self.at += 1;
+        self.ident0();
+        Ok(())
+    }
+
+    /// The rest of a word after its first byte, with one `::` module step.
+    fn module_then_ident(&mut self) -> Result<(), JqBound> {
+        self.ident0();
+        if self.bytes[self.at..].starts_with(b"::") {
+            self.at += 2;
+            if matches!(self.byte(0), Some(b'@' | b'$')) {
+                self.at += 1;
+            }
+            self.ident1()?;
+        }
+        Ok(())
+    }
+
+    /// A number: digits, an optional fraction and an optional exponent, each with a digit.
+    fn number(&mut self) -> Result<(), JqBound> {
+        while self.byte(0).is_some_and(|b| b.is_ascii_digit()) {
+            self.at += 1;
+        }
+        if self.byte(0) == Some(b'.') {
+            self.at += 1;
+            self.digits1()?;
+        }
+        if matches!(self.byte(0), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.byte(0), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            self.digits1()?;
+        }
+        Ok(())
+    }
+
+    fn digits1(&mut self) -> Result<(), JqBound> {
+        if !self.byte(0).is_some_and(|b| b.is_ascii_digit()) {
+            return Err(self.malformed("a digit"));
+        }
+        while self.byte(0).is_some_and(|b| b.is_ascii_digit()) {
+            self.at += 1;
+        }
+        Ok(())
+    }
+
+    /// `..`, `.key` or `.`: a step of a path, except the recursion `..`.
+    fn dot(&mut self) -> usize {
+        self.at += 1;
+        match self.byte(0) {
+            Some(b'.') => self.at += 1,
+            Some(b) => {
+                if b.is_ascii_alphabetic() || b == b'_' {
+                    self.at += 1;
+                    self.ident0();
+                }
+                self.top().atom += 1;
+            }
+            None => self.top().atom += 1,
+        }
+        self.operand()
+    }
+
+    /// An identifier or a keyword; a keyword written directly before `:` is an object key.
+    fn word(&mut self, start: usize, after_def_body: bool) -> usize {
+        let key = self.byte(0) == Some(b':') && self.byte(1) != Some(b':');
+        let in_if = self.top().kind == Kind::If;
+        match &self.bytes[start..self.at] {
+            _ if key => self.operand(),
+            b"if" => self.push_if(),
+            b"end" if in_if => {
+                self.pop();
+                self.after_operand = true;
+                self.reach()
+            }
+            b"then" | b"else" if in_if => self.next_branch(0),
+            b"elif" if in_if => self.next_branch(1),
             b"reduce" | b"foreach" => {
                 self.top().folds += 1;
                 self.prefix()
@@ -300,12 +674,23 @@ impl Scan {
             b"as" if self.top().folds > 0 => {
                 self.top().folds -= 1;
                 self.after_operand = false;
-                self.top().depth()
+                self.reach()
             }
             b"and" | b"or" | b"as" => self.binary(),
             _ => self.operand(),
-        };
-        (len, depth)
+        }
+    }
+
+    fn push_if(&mut self) -> usize {
+        let opened_at = self.top().operand_depth();
+        self.push(Kind::If, opened_at)
+    }
+
+    /// The next part of an `if`: jaq nests each `elif` one level inside the one before.
+    fn next_branch(&mut self, step: usize) -> usize {
+        self.top().next_term(step);
+        self.after_operand = false;
+        self.reach()
     }
 
     /// A `def`: its body, then the rest of its term, parse inside it. A `def` right after the
@@ -314,7 +699,7 @@ impl Scan {
         self.top().bodies += 1;
         if after_def_body {
             self.after_operand = false;
-            return self.top().depth();
+            return self.reach();
         }
         self.hold()
     }
@@ -323,29 +708,28 @@ impl Scan {
     fn hold(&mut self) -> usize {
         self.after_operand = false;
         let frame = self.top();
-        frame.held += frame.chain + frame.prefix + HEAVY;
-        (frame.chain, frame.prefix) = (0, 0);
-        frame.depth()
+        frame.held += frame.chain + frame.atom + HEAVY;
+        (frame.chain, frame.atom, frame.peak) = (0, 0, 0);
+        self.reach()
     }
 
     fn operand(&mut self) -> usize {
         self.after_operand = true;
-        self.top().depth()
+        self.reach()
     }
 
     fn prefix(&mut self) -> usize {
         self.after_operand = false;
-        let frame = self.top();
-        frame.prefix += 1;
-        frame.depth()
+        self.top().atom += 1;
+        self.reach()
     }
 
     fn binary(&mut self) -> usize {
         self.after_operand = false;
         let frame = self.top();
+        frame.end_operand();
         frame.chain += 1;
-        frame.prefix = 0;
-        frame.depth()
+        self.reach()
     }
 }
 
@@ -366,210 +750,5 @@ fn comment_len(rest: &[u8]) -> usize {
     }
 }
 
-fn word_len(rest: &[u8]) -> usize {
-    rest.iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-        .count()
-}
-
-/// An identifier, with its `::` module path.
-fn ident_len(rest: &[u8]) -> usize {
-    let mut len = word_len(rest);
-    while rest[len..].starts_with(b"::") && rest.get(len + 2).is_some_and(u8::is_ascii_alphabetic) {
-        len += 2 + word_len(&rest[len + 2..]);
-    }
-    len
-}
-
-/// A number (`1.5e-3`) or a path (`.a.b`, `..`).
-fn number_or_path_len(rest: &[u8]) -> usize {
-    let number = rest[0].is_ascii_digit();
-    let mut len = 1;
-    while let Some(&b) = rest.get(len) {
-        let exponent_sign =
-            number && matches!(b, b'-' | b'+') && matches!(rest[len - 1], b'e' | b'E');
-        if !(b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || exponent_sign) {
-            break;
-        }
-        len += 1;
-    }
-    len
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The estimate itself: the least cap the program stays within.
-    fn depth(program: &str) -> usize {
-        let (mut lo, mut hi) = (0_usize, 1 << 20);
-        while lo < hi {
-            let mid = usize::midpoint(lo, hi);
-            if first_depth_over(program, mid).is_some() {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
-
-    #[test]
-    fn a_program_past_the_length_bound_is_refused_by_its_length() {
-        let dashes = "-".repeat(100_000) + "1";
-        assert_eq!(
-            jq_program_bound(&dashes),
-            Err(JqBound::TooLong { bytes: 100_001 })
-        );
-        let one_over = ".".repeat(MAX_JQ_PROGRAM_BYTES + 1);
-        assert_eq!(
-            jq_program_bound(&one_over),
-            Err(JqBound::TooLong {
-                bytes: MAX_JQ_PROGRAM_BYTES + 1
-            })
-        );
-    }
-
-    /// Each construct jaq's parser recurses on, repeated 300 times: the estimate grows by its
-    /// cost each time, and past the bound the program is refused.
-    #[test]
-    fn every_construct_the_parser_recurses_on_is_counted() {
-        let n = 300;
-        let nested = |open: &str, close: &str| open.repeat(n) + "1" + &close.repeat(n);
-        for (name, program, cost) in [
-            ("prefix minus", "-".repeat(n) + "1", 1),
-            ("try", "try ".repeat(n) + "1", 1),
-            (
-                "try catch",
-                "try ".repeat(n) + "1" + &" catch 0".repeat(n),
-                1,
-            ),
-            (
-                "reduce",
-                "reduce ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n),
-                1,
-            ),
-            (
-                "foreach",
-                "foreach ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n),
-                1,
-            ),
-            ("pipe", ".a | ".repeat(n) + ".", 1),
-            ("binding", ". as $x | ".repeat(n) + "1", 2),
-            ("addition", "1 + ".repeat(n) + "1", 1),
-            ("comma", "1, ".repeat(n) + "1", 1),
-            ("and", "true and ".repeat(n) + "true", 1),
-            ("update", ".a |= ".repeat(n) + "1", 1),
-            ("label", "label $a | ".repeat(n) + "1", 3),
-            ("def after a term", "1 | def f: 1; ".repeat(n) + "1", 3),
-            ("if", nested("if true then ", " else 0 end"), 2),
-            ("paren", nested("(", ")"), 2),
-            ("array", nested("[", "]"), 2),
-            ("object", nested("{a: ", "}"), 2),
-            ("interpolation", nested("\"\\(", ")\""), 2),
-        ] {
-            assert!(depth(&program) >= n * cost, "{name}: {}", depth(&program));
-            assert!(
-                matches!(jq_program_bound(&program), Err(JqBound::TooDeep { .. })),
-                "{name}"
-            );
-        }
-    }
-
-    /// The postfix forms jaq reads in a loop, the entries of one object and a run of `def`s
-    /// stay flat, and text inside strings and comments holds no structure.
-    #[test]
-    fn what_the_parser_reads_in_a_loop_stays_flat() {
-        for (name, program, most) in [
-            (
-                "object entries",
-                entries(2_000, |k| format!("k{k}: .a + 1")),
-                4,
-            ),
-            ("negative values", entries(500, |k| format!("k{k}: -1")), 3),
-            ("path", ".a".to_owned() + &"[0].b?".repeat(2_000), 2),
-            ("postfix try", ".a".to_owned() + &"?".repeat(2_000), 0),
-            ("def run", "def f: 1; ".repeat(1_000) + "f", 3),
-            ("string", format!("\"{}\"", "(([[{{".repeat(2_000)), 0),
-            ("comment", format!("# {}\n.", "(((".repeat(2_000)), 0),
-            (
-                "continued comment",
-                format!("# a \\\n {}\n.", "(((".repeat(2_000)),
-                0,
-            ),
-            ("subtraction", "1 - -1".to_owned(), 2),
-            ("exponent", "1.5e-3 + 1E+2".to_owned(), 1),
-            (
-                "keyword keys",
-                "{if: 1, then: 2, end: 3, def: 4}".to_owned(),
-                2,
-            ),
-            ("module path", "a::b::c(.)".to_owned(), 2),
-        ] {
-            assert!(depth(&program) <= most, "{name}: {}", depth(&program));
-            assert_eq!(jq_program_bound(&program), Ok(()), "{name}");
-        }
-    }
-
-    /// What holds the parse inside it while more follows is still counted when the rest comes:
-    /// prefixes before a `def` or a bracketed postfix, a `try` while its `catch` parses, and a
-    /// `reduce` while its arguments parse.
-    #[test]
-    fn what_stays_open_while_the_rest_parses_is_still_counted() {
-        let n = 100;
-        let deep = "(".repeat(n) + "1" + &")".repeat(n);
-        for (name, program) in [
-            ("prefix before def", "-".repeat(n) + "def f: 1; " + &deep),
-            (
-                "prefix before a postfix",
-                "-".repeat(n) + ".a[" + &deep + "]",
-            ),
-            (
-                "try while catch",
-                "try ".repeat(n) + "1" + &format!(" catch {deep}").repeat(n),
-            ),
-            (
-                "reduce while its arguments",
-                "reduce ".repeat(n) + ".[]" + &format!(" as $x (0; {deep})").repeat(n),
-            ),
-            ("pipe before def", ".a | ".repeat(n) + "def f: 1; " + &deep),
-        ] {
-            assert!(depth(&program) >= n + 2 * n, "{name}: {}", depth(&program));
-        }
-    }
-
-    #[test]
-    fn a_long_flat_program_just_under_the_length_bound_passes() {
-        let mut program = String::from("{");
-        let mut k = 0;
-        while program.len() < MAX_JQ_PROGRAM_BYTES - 64 {
-            program.push('k');
-            program.push_str(&k.to_string());
-            program.push_str(": (.a | tostring), ");
-            k += 1;
-        }
-        program.push_str("last: 1}");
-        assert!(program.len() <= MAX_JQ_PROGRAM_BYTES, "{}", program.len());
-        assert_eq!(jq_program_bound(&program), Ok(()));
-    }
-
-    #[test]
-    fn each_refusal_says_what_to_do() {
-        let deep = jq_program_bound(&("try ".repeat(1_000) + "1")).err();
-        let long = jq_program_bound(&".".repeat(MAX_JQ_PROGRAM_BYTES + 1)).err();
-        assert_eq!(deep, Some(JqBound::TooDeep { depth: 257 }));
-        for text in [deep, long].iter().flatten().map(ToString::to_string) {
-            assert!(
-                text.contains(
-                    "split it into several `nika:jq` tasks, and pass literal data \
-                     through `input:`"
-                ),
-                "{text}"
-            );
-        }
-    }
-
-    fn entries(n: usize, entry: impl Fn(usize) -> String) -> String {
-        format!("{{{}}}", (0..n).map(entry).collect::<Vec<_>>().join(", "))
-    }
-}
+mod tests;

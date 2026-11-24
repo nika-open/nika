@@ -299,6 +299,10 @@ pub unsafe fn nika_cap::Integrity::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::Integrity
 pub fn nika_cap::Integrity::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::JqBound
+pub nika_cap::JqBound::Malformed
+pub nika_cap::JqBound::Malformed::expected: &'static str
+pub nika_cap::JqBound::Malformed::found: core::option::Option<char>
+pub nika_cap::JqBound::Malformed::offset: usize
 pub nika_cap::JqBound::TooDeep
 pub nika_cap::JqBound::TooDeep::depth: usize
 pub nika_cap::JqBound::TooLong

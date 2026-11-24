@@ -260,6 +260,38 @@ fn inspect_draws_the_wave_groups_with_static_facts() {
     );
 }
 
+/// Inspect judges the file through check, so a jq program past the bound is the finding check
+/// gives, never a jaq abort.
+#[test]
+fn inspect_answers_a_jq_program_past_the_bound_with_its_finding() {
+    let parens = "(".repeat(60_000);
+    for (name, expression, says) in [
+        (
+            "deep",
+            "try ".repeat(1_000) + "1",
+            "nesting depth exceeds 256 levels",
+        ),
+        (
+            "malformed",
+            format!("\"\\(]\"{parens}"),
+            "cannot be read at byte 3: expected a closing parenthesis, found ']'",
+        ),
+    ] {
+        let body = format!(
+            "nika: w\npermits: {{ tools: [\"nika:jq\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \
+             \"nika:jq\", args: {{ input: {{ a: 1 }}, expression: '{expression}' }} }}\n"
+        );
+        let path = fixture_path(&format!("inspect-jq-{name}.nika"), &body);
+        let out = inspect::run(&path, PLAIN);
+        assert_ne!(out.code, exit::OK, "{name}: {}", out.text);
+        assert!(
+            out.text.contains("[NIKA-VAR-005]") && out.text.contains(says),
+            "{name}: {}",
+            out.text.chars().take(400).collect::<String>()
+        );
+    }
+}
+
 // ─── check · the rendered ladder ────────────────────────────────────────
 
 #[test]

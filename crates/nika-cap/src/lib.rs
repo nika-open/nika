@@ -70,13 +70,13 @@ pub use expr::{
     WithheldNative, install_jq_definition, install_jq_native, is_withheld_jq_native,
     jq_capability_rule, withheld_jq_native, withheld_jq_policy_reason, withheld_jq_reason,
 };
-// The bound every jq seam checks before the program reaches the recursive jq parser.
 pub use file_plumbing::{
     FILE_PLUMBING_PROGRAMS, file_plumbing_computed_operand, file_plumbing_computed_shell,
     file_plumbing_host_escape, file_plumbing_host_escape_shell, file_plumbing_path_operands,
     path_leaves_workspace,
 };
 pub use fit::{expand_home_grant, glob_admits, lexically_normalize};
+// The bound every jq seam checks before the program reaches jaq's recursive lexer and parser.
 pub use jq_bound::{JqBound, MAX_JQ_PROGRAM_BYTES, MAX_JQ_PROGRAM_DEPTH, jq_program_bound};
 // P3 B5 · the harness permission-bridge judge (the pure half — the
 // wire facts' translation into the declared boundary's verdict).

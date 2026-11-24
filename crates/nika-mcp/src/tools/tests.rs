@@ -62,7 +62,17 @@ fn inspect_refuses_findings_with_a_reason() {
 /// answer, the server keeps serving.
 #[test]
 fn a_jq_program_past_its_bound_is_answered_not_fatal() {
-    for expression in ["-".repeat(100_000) + "1", "try ".repeat(1_000) + "1"] {
+    let parens = "(".repeat(60_000);
+    let commas = "1,".repeat(30_000) + "1";
+    for expression in [
+        "-".repeat(100_000) + "1",
+        "try ".repeat(1_000) + "1",
+        format!("\"\\(]\"{parens}"),
+        format!("\"\\(^\"{parens}"),
+        format!("\"\\(if)\"{parens}"),
+        format!("{{a: label $x | {commas}}}"),
+        format!("{{a: def f: {commas}; f}}"),
+    ] {
         let yaml = format!(
             "nika: w\ntasks:\n  t:\n    invoke: {{ tool: \"nika:jq\", args: {{ input: 1, \
              expression: '{expression}' }} }}\n"

@@ -386,17 +386,33 @@ mod tests {
         assert!(!msg.contains("withheld"), "{msg}");
     }
 
-    /// The program is bounded before jaq parses it, as `nika:jq` bounds its own: a long or
-    /// deep binding is a `NIKA-VAR-004` refusal that says what to do, never an abort.
+    /// The program is bounded before jaq lexes it, as `nika:jq` bounds its own: a long, deep
+    /// or malformed binding is a `NIKA-VAR-004` refusal that says what to do, never an abort.
+    /// The malformed ones cut an interpolation with a byte jaq's lexer refuses, before nesting
+    /// that lexer would recurse on; the deep ones nest through a comma a `label` or `def` body
+    /// reads on, or through levels of left-nested chains.
     #[test]
     fn a_binding_past_the_jq_bound_is_refused_before_it_is_parsed() {
         let input = serde_json::json!([1]);
+        let parens = "(".repeat(60_000);
+        let commas = "1,".repeat(30_000) + "1";
+        let mut nest = String::from("1");
+        for level in (0..60).rev() {
+            nest = format!(
+                "({nest}{})",
+                ",1".repeat(250_usize.saturating_sub(2 * level))
+            );
+        }
+        let deep = "nesting depth exceeds 256 levels";
         for (program, says) in [
             ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
-            (
-                "try ".repeat(1_000) + "1",
-                "nesting depth exceeds 256 levels",
-            ),
+            ("try ".repeat(1_000) + "1", deep),
+            (format!("\"\\(]\"{parens}"), "cannot be read at byte 3"),
+            (format!("\"\\(^\"{parens}"), "cannot be read at byte 3"),
+            (format!("\"\\(if)\"{parens}"), deep),
+            (format!("{{a: label $x | {commas}}}"), deep),
+            (format!("{{a: def f: {commas}; f}}"), deep),
+            (nest, deep),
         ] {
             let err = eval("deep", &program, &input).expect_err("bounded");
             let DataflowError::OutputBinding { code, message } = &err else {
@@ -404,11 +420,18 @@ mod tests {
             };
             assert_eq!(*code, "NIKA-VAR-004");
             assert!(
-                message.contains("jq program refused — ")
-                    && message.contains(says)
-                    && message.contains("split it into several `nika:jq` tasks"),
-                "{message}"
+                message.contains("jq program refused — ") && message.contains(says),
+                "{says} · {message}"
             );
+            if !says.starts_with("cannot be read") {
+                assert!(
+                    message.contains(
+                        "move the literal list into `const:` or an input, or split the \
+                         expression across tasks"
+                    ),
+                    "{message}"
+                );
+            }
         }
     }
 

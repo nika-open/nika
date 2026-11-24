@@ -766,14 +766,14 @@ tasks:
     }
 
     /// The deepest program of each construct the bound admits compiles on a thread no larger
-    /// than the 1 MiB wasm32 stack of the browser checker. Measured with jaq-core 3.1.1
-    /// (24 November 2026), the deepest needs at most 417 KiB in a release build and 2.7 MiB in
-    /// a debug one, so a debug test gets 4 MiB. Should the bound ever admit a program jaq cannot
-    /// take there, this test does not fail, it aborts, which is the point.
+    /// than the 1 MiB wasm32 stack of the browser checker, measured with jaq-core 3.1.1
+    /// (24 November 2026). A debug build needs about seven times the stack of a release one, so
+    /// a debug test gets 4 MiB. Should the bound ever admit a program jaq cannot take there,
+    /// this test does not fail, it aborts, which is the point.
     #[test]
     fn the_deepest_program_the_bound_admits_compiles_on_a_wasm_stack() {
         type Shape = (&'static str, fn(usize) -> String);
-        let shapes: [Shape; 10] = [
+        let shapes: [Shape; 16] = [
             ("prefix minus", |n| "-".repeat(n) + "1"),
             ("try catch", |n| {
                 "try ".repeat(n) + "1" + &" catch 0".repeat(n)
@@ -792,6 +792,24 @@ tasks:
             ("interpolation", |n| {
                 "\"\\(".repeat(n) + "1" + &")\"".repeat(n)
             }),
+            ("left-nested chains", |n| {
+                let mut nest = String::from("1");
+                for _ in 0..n {
+                    nest = format!("({nest}{})", ",1".repeat(8));
+                }
+                nest
+            }),
+            ("a deep operand, then a chain", |n| {
+                "(".repeat(n) + "1" + &")".repeat(n) + &", 1".repeat(n)
+            }),
+            ("path steps", |n| ".a".repeat(n)),
+            ("object shorthand", |n| {
+                format!("{{{}}}", vec!["a"; n].join(", "))
+            }),
+            ("elif", |n| {
+                "if . then 0 ".to_owned() + &"elif . then 0 ".repeat(n) + "else 1 end"
+            }),
+            ("string escapes", |n| format!("\"{}\"", "\\n".repeat(n))),
         ];
         let deepest: Vec<(&'static str, String)> = shapes
             .into_iter()

@@ -18,8 +18,10 @@
 //! the assert to it requires the assert to pass (a value read, `after:
 //! success`) and every later hop requires its producer to have run (the gate
 //! algebra · [`EdgeKind::admits`]). A writer on the failure path is spared.
-//! When no writer is left, the assert already runs before every write and
-//! the hint is silent: nothing of this assert's making can move.
+//! A writer the assert waits for (it reads what that writer wrote) has
+//! settled before the assert runs: no gate on the assert can apply to it, so
+//! it is not listed. When no writer is left, the assert already runs before
+//! every write it can stop and the hint is silent.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,10 +52,11 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
         }
         let id = t.id.value.as_str();
         let gated = cancelled_when_failed(&forward, id);
+        let upstream = upstream_of(wf, id);
         let open: Vec<&str> = writers
             .iter()
             .copied()
-            .filter(|w| !gated.contains(w))
+            .filter(|w| !gated.contains(w) && !upstream.contains(*w))
             .collect();
         if open.is_empty() {
             continue;
@@ -107,6 +110,30 @@ fn forward_edges(wf: &RawWorkflow) -> BTreeMap<String, Vec<(&str, EdgeKind)>> {
         }
     }
     out
+}
+
+/// Every task `target` waits for, directly or through others: each has settled before `target`
+/// runs, so no gate on `target` can apply to it (one would make a cycle).
+fn upstream_of(wf: &RawWorkflow, target: &str) -> BTreeSet<String> {
+    let producers: BTreeMap<&str, Vec<String>> = wf
+        .tasks
+        .iter()
+        .map(|task| {
+            let t = &task.value;
+            let of = incoming_of(t).into_iter().map(|(producer, _)| producer);
+            (t.id.value.as_str(), of.collect())
+        })
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![target.to_owned()];
+    while let Some(task) = stack.pop() {
+        for producer in producers.get(task.as_str()).into_iter().flatten() {
+            if seen.insert(producer.clone()) {
+                stack.push(producer.clone());
+            }
+        }
+    }
+    seen
 }
 
 /// The tasks a failed `source` cancels: a consumer whose edge from it admits

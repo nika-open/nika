@@ -111,6 +111,46 @@ fn a_write_past_a_terminal_hop_still_finishes_on_a_red_assert() {
     assert!(advice(&yaml, "assert-quarantine").contains("does not gate `save`"));
 }
 
+/// A write, then an assert that reads what it wrote: the write settles before the assert runs.
+const WRITE_THEN_VERIFY: &str = r#"
+nika: write-then-verify
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/report.txt"] }
+tasks:
+  save:
+GATE    invoke:
+      tool: "nika:write"
+      args: { path: out/report.txt, content: "done" }
+  verify:
+    with: { written: "${{ tasks.save.output }}" }
+    invoke:
+      tool: "nika:assert"
+      args: { condition: "${{ with.written != null }}", message: "the report was written" }
+"#;
+
+#[test]
+fn a_write_the_assert_reads_is_not_asked_to_wait_for_it() {
+    // Gating `save` on `verify` would make a cycle (`save → verify → save`): a writer upstream
+    // of the assert has settled before the assert runs, so no gate on the assert can apply to
+    // it. Whatever the hint prints for this file must still check clean once applied.
+    let open = WRITE_THEN_VERIFY.replace("GATE", "");
+    for (kind, task) in hints(&open) {
+        let text = advice(&open, &kind);
+        for gate in ["success", "terminal"] {
+            if !text.contains(&format!("`after: {{ {task}: {gate} }}`")) {
+                continue;
+            }
+            let applied =
+                WRITE_THEN_VERIFY.replace("GATE", &format!("    after: {{ {task}: {gate} }}\n"));
+            let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+            let report = crate::check(&wf);
+            assert!(report.is_clean(), "{kind} on {task}, gate {gate}: {text}");
+        }
+    }
+    assert_eq!(hints(&open), Vec::<(String, String)>::new());
+}
+
 #[test]
 fn a_law_over_a_status_scores_no_extract() {
     // A jq that reads `tasks.drafts.status` tests whether the call ran, not

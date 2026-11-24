@@ -23,11 +23,11 @@
 //!   unlisted host). A path/host built from a `${{ }}` value is dynamic and
 //!   stays the runtime `NIKA-SEC-004` check.
 
-use std::collections::BTreeMap;
-
-use nika_schema::expression::NamespaceRef;
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawInvokeAction, RawWorkflow};
 use nika_schema::types::{ExecPermit, Permits};
+
+use crate::destination::{Destinations, HostGrant, host_grant_repair};
+use crate::flow::FlowFacts;
 // The `*.`-subdomain allowlist glob lives in `nika_types::net` — the SINGLE
 // canonical matcher shared with the runtime http effect (`nika-http`) so the
 // check-time and run-time verdicts can't drift. The host EXTRACTION is the
@@ -49,10 +49,11 @@ pub struct CapabilityEscape {
     /// means: ensure the list at that path exists (creating the block,
     /// or replacing a denying `exec: false` scalar with a list) and
     /// contains the entry. One idiom = the agent repair loop
-    /// pattern-matches once and converges (e2e-tested). On a request that
-    /// carries a secret, a host grant would let the secret reach that host:
-    /// there the repair names the narrow ways and leaves the grant to the
-    /// person who owns the secret, in words no repair loop applies.
+    /// pattern-matches once and converges (e2e-tested). A host grant on a
+    /// request that carries a secret no `egress:` rule lets reach that host
+    /// would let the secret reach it: there the repair names the narrow ways
+    /// and leaves the new destination to the person who owns the secret, in
+    /// words no repair loop applies ([`crate::destination`]).
     pub fix: Option<String>,
     /// True when the escape is the SSRF floor (`NIKA-SEC-005`), not the
     /// declared boundary (`NIKA-SEC-004`). Exact loopback literals may
@@ -85,6 +86,34 @@ pub struct CapabilityEscape {
 /// every run, not just the failure path).
 #[must_use]
 pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
+    scan_escapes_with(wf, &crate::flow::facts_of(wf))
+}
+
+/// The escapes found so far, and the destinations a host grant must ask about.
+pub(super) struct Escapes<'a> {
+    found: Vec<CapabilityEscape>,
+    destinations: &'a Destinations<'a>,
+}
+
+impl Escapes<'_> {
+    fn push(&mut self, escape: CapabilityEscape) {
+        self.found.push(escape);
+    }
+
+    /// The repair for `task`'s host grant: plain when the destination is decided for every
+    /// secret the request carries, the narrow wording otherwise.
+    fn host_grant(&self, task: &str, grant: HostGrant<'_>) -> String {
+        let host = match grant {
+            HostGrant::Literal(host) => Some(host),
+            HostGrant::WithTool { host, .. } | HostGrant::Computed { host } => host,
+        };
+        host_grant_repair(task, grant, self.destinations.undecided(task, host))
+    }
+}
+
+/// [`scan_escapes`] over the flow facts `check` already computed for `wf`.
+pub(crate) fn scan_escapes_with(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<CapabilityEscape> {
+    let destinations = Destinations::of(wf, flow);
     let zero = Permits::new();
     let (permits, undeclared) = if let Some(p) = wf.permits.as_ref() {
         (Some(&p.value), false)
@@ -93,7 +122,10 @@ pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
         (Some(&zero), true)
     };
     let consts = ConstStrings::of(wf);
-    let mut escapes = Vec::new();
+    let mut out = Escapes {
+        found: Vec::new(),
+        destinations: &destinations,
+    };
     for task in &wf.tasks {
         let id = &task.value.id.value;
         check_action(
@@ -102,20 +134,10 @@ pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
             permits,
             undeclared,
             &consts,
-            &mut escapes,
+            &mut out,
         );
     }
-    let carriers = secret_carriers(wf);
-    for escape in &mut escapes {
-        let host = escape.fix.as_deref().and_then(net_grant_host);
-        if let (Some(host), Some(secret)) = (host, carriers.get(escape.task.as_str())) {
-            escape.fix = Some(crate::findings::secret_host_repair(
-                &escape.task,
-                secret,
-                &host,
-            ));
-        }
-    }
+    let mut escapes = out.found;
     // Dead grants: a literal `permits.net.http` entry the floor always
     // refuses can never take effect — the runtime blocks the target
     // before the allowlist is even consulted. Flagged at the ENTRY (its
@@ -161,47 +183,6 @@ pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
     escapes
 }
 
-/// The host a net grant repair names (`add "<host>" to permits.net.http`).
-fn net_grant_host(fix: &str) -> Option<String> {
-    fix.strip_prefix("add \"")?
-        .strip_suffix("\" to permits.net.http")
-        .map(str::to_owned)
-}
-
-/// The secret each task's request carries: one its arguments or `with:`
-/// name, or one carried by a task whose record it reads (every field of a
-/// record that received a secret carries it). Read to a fixed point.
-fn secret_carriers(wf: &RawWorkflow) -> BTreeMap<&str, String> {
-    let mut carried: BTreeMap<&str, String> = BTreeMap::new();
-    loop {
-        let before = carried.len();
-        for task in &wf.tasks {
-            let t = &task.value;
-            if carried.contains_key(t.id.value.as_str()) {
-                continue;
-            }
-            let mut texts = crate::flow::action_effect_fields(&t.action);
-            for (_, value) in &t.with {
-                texts.extend(crate::flow::collect_json_strings(&value.value));
-            }
-            let secret = texts
-                .into_iter()
-                .flat_map(crate::flow::refs_in_str)
-                .find_map(|r| match r {
-                    NamespaceRef::Secrets(name) => Some(name),
-                    NamespaceRef::Tasks { id, .. } => carried.get(id.as_str()).cloned(),
-                    _ => None,
-                });
-            if let Some(secret) = secret {
-                carried.insert(t.id.value.as_str(), secret);
-            }
-        }
-        if carried.len() == before {
-            return carried;
-        }
-    }
-}
-
 /// The declared `permits.net.http` entries — empty when no `permits:`
 /// block (or no `net:`) is declared. The slice the floor-parity pass
 /// feeds [`nika_types::net::loopback_declassified`], mirroring what the
@@ -222,7 +203,7 @@ fn check_action(
     permits: Option<&Permits>,
     undeclared: bool,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     if let RawAction::Invoke(a) = action {
         check_net_floor(id, a, permits, consts, out);
@@ -306,7 +287,7 @@ fn check_images_save(
     a: &nika_schema::raw::RawAgentAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let Some(save) = a.images.as_ref().and_then(|i| i.value.save.as_ref()) else {
         return;
@@ -360,7 +341,7 @@ fn check_vision_reads(
     a: &nika_schema::raw::RawInferAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let mut rendered = false;
     for path in vision_files(a) {
@@ -412,7 +393,7 @@ fn computed_path_escape(id: &str, field: &str, side: &'static str) -> Capability
 }
 
 /// A granted tool with an empty required fs side has no possible legal target.
-fn check_agent_fs(id: &str, tool: &str, permits: &Permits, out: &mut Vec<CapabilityEscape>) {
+fn check_agent_fs(id: &str, tool: &str, permits: &Permits, out: &mut Escapes<'_>) {
     let Some((reads, writes)) = nika_cap::required_fs_directions(tool) else {
         return;
     };
@@ -447,7 +428,7 @@ fn check_net_floor(
     a: &RawInvokeAction,
     permits: Option<&Permits>,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let Some(BuiltinEffect::Net { url_arg }) = builtin_effect(a) else {
         return;
@@ -480,7 +461,7 @@ fn check_net_floor(
             task: id.to_owned(),
             category: "net",
             detail,
-            fix: loopback.then(|| format!("add \"{host}\" to permits.net.http")),
+            fix: loopback.then(|| out.host_grant(id, HostGrant::Literal(&host))),
             floor: true,
             undeclared: false,
         });
@@ -494,7 +475,7 @@ fn check_net_floor(
 /// finding's did-you-mean) owns the repair; recommending a grant for a
 /// tool that does not exist would steer the agent loop into a phantom
 /// permits entry.
-fn escapes_tool(id: &str, surface: &str, tool: &str, out: &mut Vec<CapabilityEscape>) {
+fn escapes_tool(id: &str, surface: &str, tool: &str, out: &mut Escapes<'_>) {
     let is_phantom_builtin = tool
         .strip_prefix("nika:")
         .is_some_and(|name| !nika_catalog::all_builtins().iter().any(|b| b.name == name));
@@ -518,7 +499,7 @@ fn absent_effect_escape(
     a: &RawInvokeAction,
     tool: &str,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     // THE RESOURCE defers; THE TOOL AUTHORITY does not.
     //
@@ -546,19 +527,23 @@ fn absent_effect_escape(
     // still does.
     match builtin_effect(a) {
         Some(BuiltinEffect::Net { url_arg }) => {
-            if judgeable_arg(consts, a, url_arg).is_none() {
+            let Some(url) = judgeable_arg(consts, a, url_arg) else {
                 escapes_tool(id, "invoke", tool, out);
                 return;
-            }
+            };
+            let host = url_host(&url);
+            let grant = HostGrant::WithTool {
+                tool,
+                host: host.as_deref(),
+            };
+            let fix = out.host_grant(id, grant);
             out.push(CapabilityEscape {
                 task: id.to_owned(),
                 category: "net",
                 detail: format!(
                     "invoke `{tool}` with a literal URL under an absent `permits:` block"
                 ),
-                fix: Some(format!(
-                    "add \"{tool}\" to permits.tools and the host to permits.net.http"
-                )),
+                fix: Some(fix),
                 floor: false,
                 undeclared: false,
             });
@@ -624,7 +609,7 @@ fn check_exec(
     action: &RawExecAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let command = &action.command;
     if !permits.allows_exec() {
@@ -765,7 +750,7 @@ fn check_exec_fs(
     action: &RawExecAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let cwd = action.cwd.as_ref().map(|c| c.value.as_str());
     let admits_host = permits.jail_admits_read("/etc/passwd");
@@ -832,7 +817,7 @@ fn check_exec_net(
     command: &RawCommand,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     for tok in exec_url_tokens(command, consts) {
         let Some(host) = exec_url_host(tok) else {
@@ -846,7 +831,7 @@ fn check_exec_net(
                 task: id.to_owned(),
                 category: "net",
                 detail: format!("exec URL host `{host}` is outside permits.net.http"),
-                fix: Some(format!("add \"{host}\" to permits.net.http")),
+                fix: Some(out.host_grant(id, HostGrant::Literal(&host))),
                 floor: false,
                 undeclared: false,
             });
@@ -921,7 +906,7 @@ fn check_builtin_effect(
     a: &RawInvokeAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     let Some(tool_ref) = a.tool() else {
         return; // a workflow: call is the composition lane's (COMP-002)
@@ -984,7 +969,7 @@ fn check_secondary_reads(
     a: &RawInvokeAction,
     permits: &Permits,
     consts: &ConstStrings,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     for (slot, value) in nika_cap::secondary_read_slots(tool, a.args.as_ref().map(|s| &s.value)) {
         let Some(path) = judgeable_value(consts, value) else {
@@ -1147,7 +1132,7 @@ fn check_net_effect(
     permits: &Permits,
     consts: &ConstStrings,
     url_arg: &'static str,
-    out: &mut Vec<CapabilityEscape>,
+    out: &mut Escapes<'_>,
 ) {
     // A floor-blocked host never gets a boundary escape: either it
     // is already flagged by `check_net_floor` (and the grant fix
@@ -1164,7 +1149,7 @@ fn check_net_effect(
                 task: id.to_owned(),
                 category: "net",
                 detail: format!("`{tool}` host `{host}` is outside permits.net.http"),
-                fix: Some(format!("add \"{host}\" to permits.net.http")),
+                fix: Some(out.host_grant(id, HostGrant::Literal(&host))),
                 floor: false,
                 undeclared: false,
             });
@@ -1201,13 +1186,12 @@ fn check_net_effect(
                              an empty allowlist, so the run is refused whatever \
                              the value turns out to be"
                 ),
-                fix: Some(
-                    "add the host to permits.net.http (a secret-borne \
-                             webhook still needs its host named: `egress:` \
-                             sanctions the FLOW, permits.net.http grants the \
-                             CAPABILITY · spec 01-envelope §③)"
-                        .to_owned(),
-                ),
+                fix: Some(out.host_grant(
+                    id,
+                    HostGrant::Computed {
+                        host: raw_arg(a, url_arg).and_then(templated_url_host).as_deref(),
+                    },
+                )),
                 floor: false,
                 undeclared: false,
             });

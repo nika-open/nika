@@ -274,16 +274,35 @@ fn a_carried_value_in_outputs_is_not_cleared_for_the_boundary() {
     );
 }
 
-/// The three refusal layers the fixtures above do not reach: the host is cleared but not
-/// granted, the destination is built from a value, the self-URL shape is broken. Each repair
-/// keeps the rule, and no finding of the file, SECRETS or boundary, tells the author to grant
-/// the host the secret would reach.
+/// The capability layer: the rule clears crm.example.com for `nika:fetch`, and
+/// `permits.net.http` does not grant it. The destination is decided by the
+/// rule, so the repair is the plain grant of that host, and once applied the
+/// file checks clean.
 #[test]
-fn the_capability_derived_and_self_shape_layers_never_widen() {
+fn a_host_the_rule_clears_and_the_boundary_refuses_is_granted() {
     let capability = FETCH_HOOK.replace(
         "net: { http: [\"crm.example.com\"] }",
         "net: { http: [\"other.example.com\"] }",
     );
+    assert_eq!(widenings(&capability, "token"), Vec::<String>::new());
+    let report = check(&parsed(&capability));
+    assert_eq!(
+        secret_repairs(&report),
+        [
+            "leak into invoke (task `push`) — secrets.token · fix: add \"crm.example.com\" to \
+          permits.net.http"
+        ]
+    );
+    let granted = capability.replace(
+        "net: { http: [\"other.example.com\"] }",
+        "net: { http: [\"other.example.com\", \"crm.example.com\"] }",
+    );
+    assert!(check(&parsed(&granted)).is_clean());
+}
+
+/// The derived and self-shape layers: each repair keeps the rule.
+#[test]
+fn the_derived_and_self_shape_layers_never_widen() {
     let derived = FETCH_HOOK
         .replace(
             "url: \"https://crm.example.com/leads\"",
@@ -300,15 +319,6 @@ fn the_capability_derived_and_self_shape_layers_never_widen() {
             "target: \"${{ secrets.hook }}/page\"",
         );
     for (source, secret, repair) in [
-        (
-            capability.as_str(),
-            "token",
-            "fix: `push` would send `secrets.token` to crm.example.com, which `permits.net.http` \
-             does not allow: send it to a destination the file already allows for that secret, \
-             or take the secret out of this request. Letting crm.example.com receive \
-             `secrets.token` through `permits.net.http` is a decision for the person who owns \
-             that secret",
-        ),
         (
             derived.as_str(),
             "token",
@@ -328,12 +338,137 @@ fn the_capability_derived_and_self_shape_layers_never_widen() {
             "{repair} · {:#?}",
             secret_repairs(&report)
         );
-        for finding in &report.findings {
+    }
+}
+
+/// The host the sweep sends to, and the narrow sentence a repair must use for it.
+const SENT_TO: &str = "other.example.com";
+
+/// Whether `text` tells the author to grant `host` in `permits.net.http`: the
+/// idiom with the host named, or the unnamed form a site prints for a host it
+/// cannot name.
+fn grants(text: &str, host: &str) -> bool {
+    text.contains(&format!("\"{host}\" to permits.net.http"))
+        || text.contains("the host to permits.net.http")
+}
+
+/// The ways `send` carries `secrets.token` into its request: its own
+/// arguments, a `with:` alias, an `item` of its `for_each:`, and the record of
+/// a task or of a group that received the secret (`push`, in `group:
+/// pushes`). `(with: and for_each: lines, the request's carried argument)`.
+const CARRIERS: [(&str, &str); 6] = [
+    ("", "headers: { x-key: \"${{ secrets.token }}\" }"),
+    (
+        "    with: { k: \"${{ secrets.token }}\" }\n",
+        "headers: { x-key: \"${{ with.k }}\" }",
+    ),
+    (
+        "    for_each: { items: [\"${{ secrets.token }}\"] }\n",
+        "headers: { x-key: \"${{ item }}\" }",
+    ),
+    (
+        "    with: { r: \"${{ tasks.push.output }}\" }\n",
+        "body: \"${{ with.r }}\"",
+    ),
+    (
+        "    with: { r: \"${{ tasks.push.status }}\" }\n",
+        "body: \"${{ with.r }}\"",
+    ),
+    (
+        "    with: { r: \"${{ group.pushes }}\" }\n",
+        "body: \"${{ with.r }}\"",
+    ),
+];
+
+/// The sites that name a host grant for `send`: `(permits:, its URL)`. A
+/// literal host outside a declared `permits.net.http`, the same under an
+/// absent block, a URL computed at run under a `permits.net.http` that grants
+/// none, and a loopback host only an exact grant admits.
+fn sites() -> [(String, String); 4] {
+    let tools = "  tools: [\"nika:jq\", \"nika:fetch\"]\n";
+    [
+        (
+            format!("permits:\n{tools}  net: {{ http: [\"api.example.com\"] }}\n"),
+            format!("https://{SENT_TO}/in"),
+        ),
+        (String::new(), format!("https://{SENT_TO}/in")),
+        (
+            format!("permits:\n{tools}"),
+            format!("https://{SENT_TO}/in?q=${{{{ const.q }}}}"),
+        ),
+        (
+            format!("permits:\n{tools}  net: {{ http: [\"api.example.com\"] }}\n"),
+            "http://127.0.0.1:8080/in".to_owned(),
+        ),
+    ]
+}
+
+fn sweep_file(egress: &str, permits: &str, url: &str, pre: &str, carried: &str) -> String {
+    format!(
+        "nika: sweep\nconst:\n  q: x\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    \
+         egress:\n      - to: \"nika:jq\"\n{egress}{permits}tasks:\n  push:\n    group: pushes\n    \
+         invoke: {{ tool: \"nika:jq\", args: {{ expression: \".\", input: \"${{{{ secrets.token \
+         }}}}\" }} }}\n  send:\n{pre}    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"{url}\", \
+         method: POST, {carried} }} }}\n"
+    )
+}
+
+/// Every text the check prints for a file: each finding and each hint.
+fn printed(source: &str) -> Vec<String> {
+    let report = check(&parsed(source));
+    report
+        .findings
+        .iter()
+        .map(|f| f.message.clone())
+        .chain(report.hints.iter().map(|h| h.advice.clone()))
+        .collect()
+}
+
+/// Over every fixture whose request carries a secret to a host no `egress:`
+/// rule of that secret allows for that tool, no finding or hint tells the
+/// author to grant that host; one of them says where the secret would go.
+/// The same request, once a rule decides that destination, is told the grant.
+#[test]
+fn no_repair_grants_a_host_the_owner_of_the_secret_has_not_decided() {
+    let undecided = [
+        "",
+        "      - to: \"nika:fetch\"\n        host: \"crm.example.com\"\n",
+        "      - to: \"nika:notify\"\n",
+    ];
+    let mut fixtures = 0;
+    for (permits, url) in sites() {
+        let host = if url.contains("127.0.0.1") {
+            "127.0.0.1"
+        } else {
+            SENT_TO
+        };
+        for egress in undecided {
+            for (pre, carried) in CARRIERS {
+                let source = sweep_file(egress, &permits, &url, pre, carried);
+                let texts = printed(&source);
+                for text in &texts {
+                    assert!(!grants(text, host), "{text}\n---\n{source}");
+                }
+                assert!(
+                    texts
+                        .iter()
+                        .any(|t| t.contains(&format!("would send `secrets.token` to {host}"))),
+                    "{texts:#?}\n---\n{source}"
+                );
+                fixtures += 1;
+            }
+        }
+        // A rule for this tool and this host, or for this tool and any host,
+        // decides the destination: the grant is the repair.
+        let pinned = format!("      - to: \"nika:fetch\"\n        host: \"{host}\"\n");
+        for egress in [pinned.as_str(), "      - to: \"nika:fetch\"\n"] {
+            let (pre, carried) = CARRIERS[0];
+            let texts = printed(&sweep_file(egress, &permits, &url, pre, carried));
             assert!(
-                !finding.message.contains("add \"crm.example.com\""),
-                "{}",
-                finding.message
+                texts.iter().any(|t| grants(t, host)),
+                "{egress} · {url} · {texts:#?}"
             );
         }
     }
+    assert_eq!(fixtures, 4 * 3 * CARRIERS.len());
 }

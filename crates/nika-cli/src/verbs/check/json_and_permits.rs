@@ -119,3 +119,52 @@ fn ghost_mcp_tool_uses_the_same_code_on_tty_and_json() {
         json.text
     );
 }
+
+/// `--infer-permits` on a request that sends `secrets.token` to a host: granted when a rule of
+/// the secret allows it, left out with one review line when none does.
+#[test]
+fn infer_permits_grants_only_a_host_the_secret_is_cleared_for() {
+    let dir = std::env::temp_dir().join(format!("nika-infer-secret-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let body = |host: &str| {
+        format!(
+            "nika: carried\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    egress:\n      \
+             - to: \"nika:fetch\"\n        host: \"crm.example.com\"\ntasks:\n  push:\n    invoke:\n      \
+             tool: \"nika:fetch\"\n      args:\n        url: \"https://{host}/leads\"\n        \
+             headers: {{ authorization: \"Bearer ${{{{ secrets.token }}}}\" }}\n"
+        )
+    };
+    let decided = dir.join("decided.nika");
+    std::fs::write(&decided, body("crm.example.com")).expect("fixture");
+    let out = run_infer_permits(decided.to_str().expect("utf8"), false);
+    assert!(
+        out.text.contains("crm.example.com") && !out.text.contains("# review"),
+        "{}",
+        out.text
+    );
+    assert_inferred_boundary_parses(&out.text);
+
+    let undecided = dir.join("undecided.nika");
+    std::fs::write(&undecided, body("other.example.com")).expect("fixture");
+    let out = run_infer_permits(undecided.to_str().expect("utf8"), false);
+    let granted: Vec<&str> = out
+        .text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("other.example.com"))
+        .collect();
+    assert_eq!(granted, Vec::<&str>::new(), "{}", out.text);
+    let review: Vec<&str> = out
+        .text
+        .lines()
+        .filter(|l| l.contains("would send `secrets.token` to other.example.com"))
+        .collect();
+    assert_eq!(review.len(), 1, "{}", out.text);
+    assert!(
+        review[0].starts_with("#   · `push` would send")
+            && review[0].contains("take the secret out of this request")
+            && review[0].ends_with("`other.example.com` is not inferred"),
+        "{}",
+        review[0]
+    );
+    assert_inferred_boundary_parses(&out.text);
+}

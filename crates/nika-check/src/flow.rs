@@ -149,6 +149,8 @@ pub struct FlowFacts {
     output_taint: BTreeMap<usize, TaintTrace>,
     /// Workflow `outputs:` entry name → the taint reaching it (egress).
     egress: BTreeMap<String, TaintTrace>,
+    /// Task index → every secret its effect carries, sanctioned or not.
+    effect_secrets: BTreeMap<usize, BTreeSet<String>>,
 }
 
 impl FlowFacts {
@@ -179,6 +181,16 @@ impl FlowFacts {
             .flat_map(BTreeMap::values)
     }
 
+    /// Every secret `task`'s effect carries, whether its `egress:` sanctions the edge or not:
+    /// the request sends each of them.
+    pub(crate) fn carried_secrets(&self, task: usize) -> impl Iterator<Item = &str> {
+        self.effect_secrets
+            .get(&task)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
     /// The taint reaching one of `task`'s `on_finally` cleanup effects,
     /// with the sink kind (`exec`/`invoke`) and the cleanup's index within
     /// `on_finally` (the declassification check reads that exact action).
@@ -187,6 +199,15 @@ impl FlowFacts {
     pub fn egresses(&self) -> Vec<(&str, &TaintTrace)> {
         self.egress.iter().map(|(k, v)| (k.as_str(), v)).collect()
     }
+}
+
+/// The flow facts of `wf` on its own, in the order `check` reads them: the analyzer's waves
+/// (none for a workflow that does not analyze, as in `check`), then the one IFC pass.
+pub(crate) fn facts_of(wf: &RawWorkflow) -> FlowFacts {
+    let waves = crate::analyzer::analyze(wf)
+        .map(|analyzed| analyzed.topo_waves)
+        .unwrap_or_default();
+    analyze_flow(wf, &waves)
 }
 
 /// Run the IFC analysis over a workflow, in the given topological wave
@@ -206,19 +227,22 @@ pub(super) fn analyze_flow(wf: &RawWorkflow, waves: &[Vec<usize>]) -> FlowFacts 
         .map(|(n, s)| (n.value.as_str(), s.value.egress.as_slice()))
         .collect();
     let permits = wf.permits.as_ref().map(|p| &p.value);
-    let id_of: BTreeMap<&str, usize> = wf
-        .tasks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.value.id.value.as_str(), i))
-        .collect();
+    let names = Names {
+        id_of: wf
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.value.id.value.as_str(), i))
+            .collect(),
+        groups: crate::analyzer::edges::group_members(&wf.tasks),
+    };
 
     // Single topological pass = the least fixpoint (acyclic ⇒ no iteration).
     for wave in waves {
         for &idx in wave {
             let task = &wf.tasks[idx].value;
             propagate_task(
-                idx, task, &declared, &egress_of, permits, &id_of, &mut facts,
+                idx, task, &declared, &egress_of, permits, &names, &mut facts,
             );
         }
     }
@@ -240,7 +264,7 @@ pub(super) fn analyze_flow(wf: &RawWorkflow, waves: &[Vec<usize>]) -> FlowFacts 
         }
         let task = &wf.tasks[idx].value;
         propagate_task(
-            idx, task, &declared, &egress_of, permits, &id_of, &mut facts,
+            idx, task, &declared, &egress_of, permits, &names, &mut facts,
         );
     }
 
@@ -263,7 +287,7 @@ pub(super) fn analyze_flow(wf: &RawWorkflow, waves: &[Vec<usize>]) -> FlowFacts 
         if let Some(secret) = own {
             let trace = TaintTrace::source(&secret).via(OWN_VALUE.to_owned());
             facts.egress.insert(name.value.clone(), trace);
-        } else if let Some(trace) = taint_of_refs(refs, &declared, None, &id_of, &facts) {
+        } else if let Some(trace) = taint_of_refs(refs, &declared, None, &names, &facts) {
             let egress = egress_of.get(trace.secret.as_str()).copied().unwrap_or(&[]);
             if !egress.iter().any(|rule| rule.to == "outputs") {
                 let trace = trace.via("outputs".to_owned());
@@ -273,6 +297,28 @@ pub(super) fn analyze_flow(wf: &RawWorkflow, waves: &[Vec<usize>]) -> FlowFacts 
     }
 
     facts
+}
+
+/// How a reference names the tasks it reads: `tasks.<id>` one task, `group.<name>` every task
+/// that declares `group: <name>` (spec 03 §group · the fold holds each member's record, so it
+/// carries whatever a member's output carries).
+struct Names<'a> {
+    id_of: BTreeMap<&'a str, usize>,
+    groups: BTreeMap<&'a str, Vec<usize>>,
+}
+
+impl Names<'_> {
+    /// The tasks whose records `r` reads; empty for any other reference.
+    fn producers(&self, r: &NamespaceRef) -> &[usize] {
+        match r {
+            NamespaceRef::Tasks { id, .. } => self
+                .id_of
+                .get(id.as_str())
+                .map_or(&[], std::slice::from_ref),
+            NamespaceRef::Group(name) => self.groups.get(name.as_str()).map_or(&[], Vec::as_slice),
+            _ => &[],
+        }
+    }
 }
 
 /// The last hop of an outputs entry that reads a secret's own value (E39 N7).
@@ -293,14 +339,14 @@ fn propagate_task(
     declared: &BTreeSet<&str>,
     egress_of: &BTreeMap<&str, &[EgressRule]>,
     permits: Option<&Permits>,
-    id_of: &BTreeMap<&str, usize>,
+    names: &Names<'_>,
     facts: &mut FlowFacts,
 ) {
     // 1. `with:` slot taints (scoped to this task). A with-value referencing
     //    a secret / a tainted upstream output taints that with-key.
     let mut with_taint: BTreeMap<&str, TaintTrace> = BTreeMap::new();
     for (key, value) in &task.with {
-        if let Some(trace) = taint_of_refs(refs_in_json(&value.value), declared, None, id_of, facts)
+        if let Some(trace) = taint_of_refs(refs_in_json(&value.value), declared, None, names, facts)
         {
             with_taint.insert(
                 key.value.as_str(),
@@ -313,7 +359,7 @@ fn propagate_task(
     //    slot, the loop-local `item` carries that taint within the task.
     let item_taint = task.for_each.as_ref().and_then(|f| match &f.value {
         nika_schema::raw::ForEachValue::Expression(src) => {
-            taint_of_refs(refs_in_str(src), declared, Some(&with_taint), id_of, facts)
+            taint_of_refs(refs_in_str(src), declared, Some(&with_taint), names, facts)
                 .map(|t| t.via(format!("item @ {}", task.id.value)))
         }
         nika_schema::raw::ForEachValue::List(_) => None, // literal list = no taint
@@ -323,7 +369,7 @@ fn propagate_task(
         )]
         _ => unreachable!("unknown for_each form"),
     });
-    let (with_taints, item_taints) = task_local_taints(task, declared, id_of, facts);
+    let (with_taints, item_taints) = task_local_taints(task, declared, names, facts);
 
     // 3. Effect taint: do this task's effect-carrying fields see a secret?
     let effect = action_effect_fields(&task.action)
@@ -334,7 +380,7 @@ fn propagate_task(
                 declared,
                 &with_taint,
                 item_taint.as_ref(),
-                id_of,
+                names,
                 facts,
             )
         });
@@ -346,9 +392,17 @@ fn propagate_task(
         declared,
         &with_taints,
         Some(&item_taints),
-        id_of,
+        names,
         facts,
     );
+    let carried: BTreeSet<String> = effect_taints
+        .keys()
+        .cloned()
+        .chain(effect.as_ref().map(|trace| trace.secret.clone()))
+        .collect();
+    if !carried.is_empty() {
+        facts.effect_secrets.insert(idx, carried);
+    }
     if let Some(trace) = &effect {
         // Propagation fact (always · feeds output taint below).
         facts.effect_taint.insert(idx, trace.clone());
@@ -371,7 +425,7 @@ fn propagate_task(
 fn task_local_taints<'a>(
     task: &'a RawTask,
     declared: &BTreeSet<&str>,
-    id_of: &BTreeMap<&str, usize>,
+    names: &Names<'_>,
     facts: &FlowFacts,
 ) -> (WithTaints<'a>, Taints) {
     let mut with_taints = WithTaints::new();
@@ -381,7 +435,7 @@ fn task_local_taints<'a>(
             declared,
             &WithTaints::new(),
             None,
-            id_of,
+            names,
             facts,
         )
         .into_iter()
@@ -404,7 +458,7 @@ fn task_local_taints<'a>(
         _ => unreachable!("unknown for_each form"),
     });
     let item_taints = item_refs
-        .map(|refs| all_taints_of_refs(refs, declared, &with_taints, None, id_of, facts))
+        .map(|refs| all_taints_of_refs(refs, declared, &with_taints, None, names, facts))
         .unwrap_or_default()
         .into_iter()
         .map(|(secret, trace)| (secret, trace.via(format!("item @ {}", task.id.value))))
@@ -527,7 +581,7 @@ fn taint_of_refs(
     refs: Vec<NamespaceRef>,
     declared: &BTreeSet<&str>,
     with_taint: Option<&BTreeMap<&str, TaintTrace>>,
-    id_of: &BTreeMap<&str, usize>,
+    names: &Names<'_>,
     facts: &FlowFacts,
 ) -> Option<TaintTrace> {
     taint_of_refs_full(
@@ -535,7 +589,7 @@ fn taint_of_refs(
         declared,
         with_taint.unwrap_or(&BTreeMap::new()),
         None,
-        id_of,
+        names,
         facts,
     )
 }
@@ -548,7 +602,7 @@ fn taint_of_refs_full(
     declared: &BTreeSet<&str>,
     with_taint: &BTreeMap<&str, TaintTrace>,
     item_taint: Option<&TaintTrace>,
-    id_of: &BTreeMap<&str, usize>,
+    names: &Names<'_>,
     facts: &FlowFacts,
 ) -> Option<TaintTrace> {
     for r in refs {
@@ -566,10 +620,9 @@ fn taint_of_refs_full(
                     return Some(trace.clone());
                 }
             }
-            NamespaceRef::Tasks { id, .. } => {
-                if let Some(&upstream) = id_of.get(id.as_str())
-                    && let Some(trace) = facts.output_taint.get(&upstream)
-                {
+            r @ (NamespaceRef::Tasks { .. } | NamespaceRef::Group(_)) => {
+                let upstream = names.producers(&r);
+                if let Some(trace) = upstream.iter().find_map(|u| facts.output_taint.get(u)) {
                     return Some(trace.clone());
                 }
             }
@@ -590,7 +643,7 @@ fn all_taints_of_refs(
     declared: &BTreeSet<&str>,
     with_taints: &WithTaints<'_>,
     item_taints: Option<&Taints>,
-    id_of: &BTreeMap<&str, usize>,
+    names: &Names<'_>,
     facts: &FlowFacts,
 ) -> Taints {
     let mut out = BTreeMap::new();
@@ -613,11 +666,13 @@ fn all_taints_of_refs(
                     extend_first(&mut out, taints.values().cloned());
                 }
             }
-            NamespaceRef::Tasks { id, .. } if seen_tasks.insert(id.clone()) => {
-                if let Some(&upstream) = id_of.get(id.as_str())
-                    && let Some(trace) = facts.output_taint.get(&upstream)
-                {
-                    keep_most_direct(&mut out, trace.clone());
+            r @ (NamespaceRef::Tasks { .. } | NamespaceRef::Group(_)) => {
+                for &upstream in names.producers(&r) {
+                    if seen_tasks.insert(upstream)
+                        && let Some(trace) = facts.output_taint.get(&upstream)
+                    {
+                        keep_most_direct(&mut out, trace.clone());
+                    }
                 }
             }
             _ => {}
@@ -973,6 +1028,60 @@ tasks:
         );
     }
 
+    /// Two tasks of `group: calls` send the secret where its rule allows; `relay` folds the group
+    /// (`${{ group.calls }}`) and posts it elsewhere. The fold holds each member's record, so it
+    /// carries the secret exactly as `${{ tasks.call_a.output }}` does.
+    const GROUP_RELAY: &str = "nika: group-relay
+secrets:
+  token: { source: env, key: T, egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }] }
+permits:
+  tools: [\"nika:fetch\"]
+  net: { http: [\"crm.example.com\", \"other.example.com\"] }
+tasks:
+  call_a:
+    group: calls
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/a\", headers: { authorization: \"Bearer ${{ secrets.token }}\" } } }
+  call_b:
+    group: calls
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/b\" } }
+  relay:
+    with: { legs: \"READ\" }
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://other.example.com/in\", method: POST, body: \"${{ with.legs }}\" } }
+";
+
+    #[test]
+    fn a_group_fold_carries_what_a_member_received() {
+        for read in ["${{ group.calls }}", "${{ tasks.call_a.output }}"] {
+            let (wf, f) = facts(&GROUP_RELAY.replace("READ", read));
+            let relay = idx(&wf, "relay");
+            let leak = f
+                .effect_leak(relay)
+                .expect("the read carries the secret to `relay`");
+            assert_eq!(leak.secret, "token", "{read}");
+            assert_eq!(leak.carrier(), Some("call_a"), "{read}");
+            assert_eq!(
+                leak.render(),
+                "secrets.token → tasks.call_a.output → with.legs @ relay",
+                "{read}"
+            );
+            assert_eq!(
+                f.carried_secrets(relay).collect::<Vec<_>>(),
+                ["token"],
+                "{read}"
+            );
+            // The members' own sends are cleared by the rule: no report there.
+            assert!(f.effect_leak(idx(&wf, "call_a")).is_none(), "{read}");
+            assert_eq!(f.carried_secrets(idx(&wf, "call_b")).count(), 0, "{read}");
+        }
+        // A group no member of which received the secret carries nothing.
+        let clean = GROUP_RELAY
+            .replace("READ", "${{ group.calls }}")
+            .replace("    group: calls\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/a\"", "    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/a\"");
+        let (wf, f) = facts(&clean);
+        assert!(f.effect_leak(idx(&wf, "relay")).is_none());
+        assert_eq!(f.carried_secrets(idx(&wf, "relay")).count(), 0);
+    }
+
     #[test]
     fn secret_reaching_outputs_is_an_egress() {
         // a secret leaving the run as the return value — the literal exfil.
@@ -1085,13 +1194,16 @@ tasks:
         // pass ever runs, so the guard cannot be reached end-to-end.)
         let declared: BTreeSet<&str> = BTreeSet::from(["api_key"]);
         let no_facts = FlowFacts::default();
-        let id_of: BTreeMap<&str, usize> = BTreeMap::new();
+        let names = Names {
+            id_of: BTreeMap::new(),
+            groups: BTreeMap::new(),
+        };
         let with_taint: BTreeMap<&str, TaintTrace> = BTreeMap::new();
 
         // Undeclared name → the guard fails → no taint.
         let undeclared = vec![NamespaceRef::Secrets("unknown".to_owned())];
         assert_eq!(
-            taint_of_refs_full(undeclared, &declared, &with_taint, None, &id_of, &no_facts),
+            taint_of_refs_full(undeclared, &declared, &with_taint, None, &names, &no_facts),
             None,
             "an undeclared secret name must NOT be classified as a live secret"
         );
@@ -1104,7 +1216,7 @@ tasks:
             &declared,
             &with_taint,
             None,
-            &id_of,
+            &names,
             &no_facts,
         )
         .expect("a declared secret name is tainted");

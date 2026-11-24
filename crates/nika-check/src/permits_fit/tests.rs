@@ -23,7 +23,7 @@ mod fit {
         scan_escapes(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
     }
 
-    /// The 0.125.0 report: an `image_fx` call with no read grant for its
+    /// On the 0.125.0 release, an `image_fx` call with no read grant for its
     /// input photo checked clean, then the run refused the read with
     /// NIKA-SEC-004. Every read the run gates outside the primary slot is
     /// judged here, and the finding names the slot.
@@ -860,34 +860,44 @@ tasks:
     }
 
     /// A host grant would let what the request carries reach that host. A
-    /// request with no secret keeps the grant idiom; one that carries a
-    /// secret, named in its arguments, bound in `with:` or read from the
-    /// record of a task that received it, gets the narrow repair and no
-    /// idiom a repair loop could apply.
+    /// request with no secret keeps the grant idiom, and so does one whose
+    /// every secret has an `egress:` rule allowing this tool and this host
+    /// (the destination is decided). One that carries a secret no rule lets
+    /// go there, named in its arguments, bound in `with:`, an `item` of its
+    /// `for_each:`, or read from the record of a task or a group that
+    /// received it, gets the narrow repair and no idiom a repair loop could
+    /// apply. A value tested only in `when:` reaches no request.
     #[test]
     fn a_host_grant_on_a_request_that_carries_a_secret_is_left_to_its_owner() {
-        let file = |task: &str| {
+        let file = |egress: &str, task: &str| {
             format!(
-                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN }}\npermits:\n  net: {{ \
-                 http: [\"crm.example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  push:\n    \
-                 invoke:\n      tool: \"nika:fetch\"\n      args: {{ url: \
-                 \"https://crm.example.com/leads\", headers: {{ authorization: \"Bearer ${{{{ \
-                 secrets.token }}}}\" }} }}\n{task}"
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\npermits:\n  \
+                 net: {{ http: [\"crm.example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  \
+                 push:\n    group: pushes\n    invoke:\n      tool: \"nika:fetch\"\n      args: {{ \
+                 url: \"https://crm.example.com/leads\", headers: {{ authorization: \"Bearer \
+                 ${{{{ secrets.token }}}}\" }} }}\n{task}"
             )
         };
         let call = "    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/v1\"ARGS } }\n";
-        let fix_of = |task: &str| {
-            let found = escapes(&file(task));
+        let fix_of = |egress: &str, task: &str| {
+            let found: Vec<_> = escapes(&file(egress, task))
+                .into_iter()
+                .filter(|e| e.task == "t")
+                .collect();
             assert_eq!(found.len(), 1, "{found:#?}");
             found[0].fix.clone().unwrap_or_default()
         };
+        let grant = "add \"api.example.com\" to permits.net.http";
         let plain = format!("  t:\n{}", call.replace("ARGS", ""));
-        assert_eq!(
-            fix_of(&plain),
-            "add \"api.example.com\" to permits.net.http"
+        assert_eq!(fix_of("", &plain), grant);
+        let guard = format!(
+            "  t:\n    with: {{ ok: \"${{{{ tasks.push.status }}}}\" }}\n    when: \"${{{{ \
+             with.ok == 'success' }}}}\"\n{}",
+            call.replace("ARGS", "")
         );
-        let narrow = crate::findings::secret_host_repair("t", "token", "api.example.com");
-        for task in [
+        assert_eq!(fix_of("", &guard), grant, "a guard is not a carrier");
+        let narrow = crate::destination::secret_host_repair("t", "token", Some("api.example.com"));
+        let carriers = [
             format!(
                 "  t:\n{}",
                 call.replace("ARGS", ", headers: { x-key: \"${{ secrets.token }}\" }")
@@ -900,11 +910,82 @@ tasks:
                 "  t:\n    with: {{ r: \"${{{{ tasks.push.status }}}}\" }}\n{}",
                 call.replace("ARGS", ", body: \"${{ with.r }}\"")
             ),
-        ] {
-            let fix = fix_of(&task);
+            format!(
+                "  t:\n    for_each: {{ items: [\"${{{{ secrets.token }}}}\"] }}\n{}",
+                call.replace("ARGS", ", headers: { x-key: \"${{ item }}\" }")
+            ),
+            format!(
+                "  t:\n    with: {{ calls: \"${{{{ group.pushes }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.calls }}\"")
+            ),
+        ];
+        for task in &carriers {
+            let fix = fix_of("", task);
             assert_eq!(fix, narrow, "{task}");
             assert!(!fix.contains("add \""), "{fix}");
         }
+        // A rule for this tool and this host: the destination is decided.
+        let decided = ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }, { to: \
+                       \"nika:fetch\", host: \"api.example.com\" }]";
+        // A rule for another host or another tool decides nothing here.
+        let elsewhere = ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }, { to: \
+                         \"nika:notify\" }]";
+        let direct = &carriers[0];
+        assert_eq!(fix_of(decided, direct), grant);
+        assert_eq!(fix_of(", egress: [{ to: \"nika:fetch\" }]", direct), grant);
+        assert_eq!(fix_of(elsewhere, direct), narrow);
+    }
+
+    /// The two other sites that name a host grant ask the same question: the
+    /// absent block (its tool grant stays plain) and a computed URL under a
+    /// `permits.net.http` that grants none.
+    #[test]
+    fn every_host_grant_site_asks_whether_the_destination_is_decided() {
+        let absent = |egress: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\ntasks:\n  t:\n    \
+                 invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://other.example.com/in\", \
+                 headers: {{ authorization: \"Bearer ${{{{ secrets.token }}}}\" }} }} }}\n"
+            )
+        };
+        let only = |yaml: &str| {
+            let found = escapes(yaml);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            found[0].fix.clone().unwrap_or_default()
+        };
+        let narrow =
+            crate::destination::secret_host_repair("t", "token", Some("other.example.com"));
+        for egress in [
+            "",
+            ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+        ] {
+            assert_eq!(
+                only(&absent(egress)),
+                format!("add \"nika:fetch\" to permits.tools; {narrow}"),
+                "{egress}"
+            );
+        }
+        assert_eq!(
+            only(&absent(
+                ", egress: [{ to: \"nika:fetch\", host: \"other.example.com\" }]"
+            )),
+            "add \"nika:fetch\" to permits.tools and the host to permits.net.http"
+        );
+        let computed = |egress: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\npermits: {{ \
+                 tools: [\"nika:fetch\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:fetch\", \
+                 args: {{ url: \"https://api.example.com/v1?k=${{{{ secrets.token }}}}\" }} }}\n"
+            )
+        };
+        let narrow = crate::destination::secret_host_repair("t", "token", Some("api.example.com"));
+        assert_eq!(only(&computed("")), narrow);
+        assert!(
+            only(&computed(
+                ", egress: [{ to: \"nika:fetch\", host: \"api.example.com\" }]"
+            ))
+            .starts_with("add the host to permits.net.http (")
+        );
     }
 
     #[test]

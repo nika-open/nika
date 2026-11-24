@@ -404,7 +404,8 @@ fn effects_of(wf: &RawWorkflow) -> CertEffects {
     CertEffects::new(
         wf.permits.is_some(),
         super::permits_infer::infer(wf).permits,
-        super::permits_fit::scan_escapes(wf).len(),
+        // The count reads no repair text: no flow facts are needed for it.
+        super::permits_fit::scan_escapes_with(wf, &crate::flow::FlowFacts::default()).len(),
     )
 }
 

@@ -898,7 +898,9 @@ pub fn run_infer_permits(path: &str, json: bool) -> VerbOutput {
         };
     }
     if !inferred.notes.is_empty() {
-        yaml.push_str("\n# review — effects too dynamic to pin statically:\n");
+        // A dynamic effect, a floor-blocked host, a composed child, and a host
+        // the owner of a secret has not cleared for that secret.
+        yaml.push_str("\n# review — effects this block leaves out:\n");
         for note in &inferred.notes {
             let _ = writeln!(yaml, "#   · {note}");
         }

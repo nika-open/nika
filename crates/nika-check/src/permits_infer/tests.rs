@@ -340,7 +340,7 @@ fn image_compose_infers_each_input_as_a_read_and_out_as_a_write() {
     assert_round_trips_clean(yaml);
 }
 
-/// The 0.125.0 report: the inference left out the photo `image_fx` reads,
+/// On the 0.125.0 release, the inference left out the photo `image_fx` reads,
 /// so the printed block ran into NIKA-SEC-004. Every read the run gates
 /// outside the primary slot is granted, and the block re-checks clean.
 #[test]
@@ -910,5 +910,129 @@ fn a_floor_blocked_exec_host_is_noted_never_inferred() {
             .any(|n| n.contains("10.0.0.8") && n.contains("SSRF floor")),
         "{:?}",
         r.notes
+    );
+}
+
+/// A request that sends `secrets.token` to `HOST`; `EGRESS` is the secret's rule list.
+const SECRET_REQUEST: &str = "\
+nika: carried
+secrets:
+  token:
+    source: env
+    key: TOKEN
+    egress: EGRESS
+tasks:
+  push:
+    invoke:
+      tool: \"nika:fetch\"
+      args:
+        url: \"https://HOST/leads\"
+        headers: { authorization: \"Bearer ${{ secrets.token }}\" }
+";
+
+fn secret_source(egress: &str, host: &str) -> String {
+    SECRET_REQUEST
+        .replace("EGRESS", egress)
+        .replace("HOST", host)
+}
+
+fn secret_request(egress: &str, host: &str) -> RawWorkflow {
+    parse(
+        &secret_source(egress, host),
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .expect("fixture parses")
+}
+
+/// A rule of the secret allows `nika:fetch` to reach the host: the destination is decided, the
+/// printed block grants the host, and it re-checks clean.
+#[test]
+fn the_printed_block_grants_a_host_the_secret_is_cleared_for() {
+    let source = secret_source(
+        "[{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+        "crm.example.com",
+    );
+    let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let block = infer_block(&wf);
+    let net = block.permits.net.as_ref().expect("a net block");
+    assert_eq!(net.http, ["crm.example.com"]);
+    assert!(!block.partial.net, "{:?}", block.notes);
+    assert_eq!(block.notes, Vec::<String>::new());
+    let (head, tail) = source.split_once("tasks:").expect("has tasks");
+    let spliced = format!("{head}{}tasks:{tail}", block.to_yaml());
+    let granted = parse(&spliced, FileId::new(0), ParseMode::Strict).expect("the block parses");
+    assert!(crate::check(&granted).is_clean(), "{spliced}");
+}
+
+/// No rule of the secret allows the host: granting it would send the secret there, which is
+/// the owner's decision. The printed block leaves the host out, the net face reads partial, and
+/// one note names the task, the secret, the host and the narrow ways. The other readers keep
+/// the fact: the body reaches that host.
+#[test]
+fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
+    for egress in ["[]", "[{ to: \"nika:fetch\", host: \"crm.example.com\" }]"] {
+        let wf = secret_request(egress, "other.example.com");
+        let block = infer_block(&wf);
+        assert!(
+            block.permits.net.as_ref().is_none_or(|n| n.http.is_empty()),
+            "{egress} · {:?}",
+            block.permits.net
+        );
+        assert!(block.partial.net, "{egress}");
+        assert_eq!(
+            block.notes,
+            [crate::destination::withheld_host_note(
+                "push",
+                "token",
+                Some("other.example.com")
+            )]
+        );
+        let note = &block.notes[0];
+        assert!(
+            note.starts_with("`push` would send `secrets.token` to other.example.com")
+                && note.contains("send it to a destination the file already allows")
+                && note.contains("take the secret out of this request")
+                && note.ends_with("`other.example.com` is not inferred")
+                && !note.contains("\"other.example.com\" to permits.net.http"),
+            "{note}"
+        );
+        let facts = infer(&wf);
+        assert_eq!(
+            facts.permits.net.as_ref().map(|n| n.http.clone()),
+            Some(vec!["other.example.com".to_owned()])
+        );
+    }
+}
+
+/// A host computed at run, in a request that carries a secret no rule lets go there: the note
+/// that would say « add the resolved host(s) » says where the secret would go instead.
+#[test]
+fn a_computed_host_note_is_reworded_when_the_secret_is_not_cleared_for_it() {
+    let source = SECRET_REQUEST
+        .replace("EGRESS", "[]")
+        .replace("https://HOST/leads", "${{ inputs.url }}")
+        .replace("secrets:", "inputs:\n  url: { type: string }\nsecrets:");
+    let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let block = infer_block(&wf);
+    assert!(block.partial.net);
+    assert_eq!(
+        block.notes,
+        [crate::destination::withheld_host_note(
+            "push", "token", None
+        )]
+    );
+    assert!(
+        !block.notes[0].contains("add the resolved host"),
+        "{}",
+        block.notes[0]
+    );
+    // With a host-less rule for the tool, the destination is decided: the plain note stays.
+    let open = source.replace("egress: []", "egress: [{ to: \"nika:fetch\" }]");
+    let wf = parse(&open, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let notes = infer_block(&wf).notes;
+    assert!(
+        notes.len() == 1 && notes[0].contains("add the resolved host(s) before running"),
+        "{notes:?}"
     );
 }

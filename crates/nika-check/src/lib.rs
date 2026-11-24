@@ -131,6 +131,7 @@ mod cost;
 mod data_journey;
 mod data_sink;
 mod declass;
+mod destination;
 mod effective;
 mod energy;
 mod exec_floor;
@@ -784,7 +785,7 @@ pub(crate) fn check_calls(
     hints.extend(std::mem::take(&mut consent_scan.hints));
     hints.extend(skipped_read::hints(wf, conforms, &edges, &topo_waves));
     let mut hints = trifecta::advise(hints, wf, &edges, &topo_waves, &composed_calls, &trifecta);
-    let capability_escapes = permits_fit::scan_escapes(wf);
+    let capability_escapes = permits_fit::scan_escapes_with(wf, &flow);
     let effective = boundary_offer::lane(wf, capability_escapes.is_empty(), conforms, &mut hints);
     let cost = cost::ceiling(wf);
     let (schema_findings, unverifiable_output_refs) = schema_typing::scan_types(wf);
@@ -902,14 +903,17 @@ pub fn check_composed(
 /// capability inference (ADR-092 #2). Walks every task's literal effect
 /// signature and synthesizes the minimal capability set; dynamic effects
 /// (`${{ }}`-built paths/hosts/programs) widen their category and are
-/// reported as honesty notes rather than silently dropped.
+/// reported as honesty notes rather than silently dropped. A host a request
+/// would send a secret to, when no `egress:` rule of that secret allows that
+/// tool and that host, is left out with a note: granting it is a decision for
+/// the person who owns the secret.
 ///
 /// Unlike [`check`], this is pure synthesis — it never fails (a workflow
 /// that does not analyze still has an inferable effect surface), so it
 /// takes the parsed [`RawWorkflow`] and always returns a result.
 #[must_use]
 pub fn infer_permits(wf: &RawWorkflow) -> InferredPermits {
-    permits_infer::infer(wf)
+    permits_infer::infer_block(wf)
 }
 
 /// ONE task's capability attribution as deterministic permit strings —

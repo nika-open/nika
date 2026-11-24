@@ -9,7 +9,10 @@ use super::{SecretLeak, carried_fix, leak_fix};
 use crate::declass::LeakReason;
 
 /// What would widen a secret's reach if an author or a repair loop applied
-/// it: the grant idiom, a new `egress:` sink, a new `host:` rule.
+/// it: the grant idiom, a new `egress:` sink, a new `host:` rule. The grant
+/// idiom widens nothing when every rule it needs is already declared: the
+/// one reason that prints it, a host the rule clears and `permits.net.http`
+/// refuses, is judged on its own below.
 const WIDENINGS: [&str; 3] = ["add \"", "to: \"", "host: \""];
 
 fn leak(reason: LeakReason) -> SecretLeak {
@@ -21,6 +24,7 @@ fn leak(reason: LeakReason) -> SecretLeak {
         trace: "secrets.token → with.t → push".to_owned(),
         reason,
         carrier: None,
+        undecided: None,
     }
 }
 
@@ -41,13 +45,7 @@ fn judged(reason: &LeakReason) -> &'static str {
             "fix: `push` sends to other.example.com, but `secrets.token` is cleared for \
              crm.example.com only — point `push` at crm.example.com, or restructure"
         }
-        LeakReason::CapabilityMissing { .. } => {
-            "fix: `push` would send `secrets.token` to crm.example.com, which \
-             `permits.net.http` does not allow: send it to a destination the file already \
-             allows for that secret, or take the secret out of this request. Letting \
-             crm.example.com receive `secrets.token` through `permits.net.http` is a decision \
-             for the person who owns that secret"
-        }
+        LeakReason::CapabilityMissing { .. } => "fix: add \"crm.example.com\" to permits.net.http",
         LeakReason::DerivedDestination => {
             "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
              match it — write the cleared host literally in the URL, or restructure"
@@ -84,6 +82,11 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
     ] {
         let text = leak_fix(&leak(reason.clone()));
         assert_eq!(text, judged(&reason), "{reason:?}");
+        if matches!(reason, LeakReason::CapabilityMissing { .. }) {
+            // The rule already clears crm.example.com for this tool: granting
+            // that host is the decided destination, not a new one.
+            continue;
+        }
         for widening in WIDENINGS {
             assert!(!text.contains(widening), "{reason:?} · {widening} · {text}");
         }
@@ -92,9 +95,23 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
 
 #[test]
 fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
-    let text = leak_fix(&leak(LeakReason::CapabilityMissing {
+    // `token` is cleared for crm.example.com, and the same request carries
+    // `other`, which no rule lets go there: the grant would send `other`.
+    let mut both = leak(LeakReason::CapabilityMissing {
         host: "crm.example.com".to_owned(),
-    }));
+    });
+    both.undecided = Some("other".to_owned());
+    let text = leak_fix(&both);
+    assert_eq!(
+        text,
+        "fix: `push` would send `secrets.other` to crm.example.com, which no `egress:` rule of \
+         that secret allows: send it to a destination the file already allows for that secret, \
+         or take the secret out of this request. Letting crm.example.com receive \
+         `secrets.other` is a decision for the person who owns that secret"
+    );
+    for widening in WIDENINGS {
+        assert!(!text.contains(widening), "{widening} · {text}");
+    }
     let narrow = text.find("take the secret out of this request");
     let grant = text.find("is a decision for the person who owns that secret");
     assert!(

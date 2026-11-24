@@ -51,6 +51,10 @@ pub struct SecretLeak {
     /// secret, so its repair never proposes an `egress:` rule.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carrier: Option<String>,
+    /// The first secret this request carries that no `egress:` rule lets reach the sink's host
+    /// ([`crate::destination`]): when it is set, a host grant is not the repair.
+    #[serde(skip)]
+    pub(crate) undecided: Option<String>,
 }
 
 /// The secret's declared egress rules by name (the scan's own lookup —
@@ -105,7 +109,10 @@ pub struct SecretEgress {
 pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> {
     let mut leaks = Vec::new();
     let permits = wf.permits.as_ref().map(|s| &s.value);
+    let destinations = crate::destination::Destinations::of(wf, flow);
     for (idx, task) in wf.tasks.iter().enumerate() {
+        let id = task.value.id.value.as_str();
+        let host = crate::declass::literal_dest_host(&task.value.action);
         // The flow facts are already sanction-filtered (declass · ADR-092):
         // `effect_leaks` holds only UNSANCTIONED secret→sink edges. A secret
         // whose `egress:` clears this sink does not appear here.
@@ -135,6 +142,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                     permits,
                 ),
                 carrier: trace.carrier().map(str::to_owned),
+                undecided: destinations.undecided(id, host.as_deref()).map(str::to_owned),
             });
         }
     }

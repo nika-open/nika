@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! Whether a request's destination is already decided, and the one repair that names a host
+//! grant.
+//!
+//! A `permits.net.http` grant lets a request reach a host. When the request carries a secret,
+//! the grant lets that secret reach the host too, and where a secret may go is decided by the
+//! person who owns it, in the secret's `egress:` rules (the owner declassifies · ADR-092). So
+//! the destination of a request to a host is **already decided** when every secret the request
+//! carries has an `egress:` rule that allows this tool and this host. A plain host grant is then
+//! correct advice. Otherwise the repair says where the secret would go, gives the two narrow
+//! ways (a destination the file already allows for that secret, or the secret out of the
+//! request), and leaves the new destination to the owner of the secret: it is never phrased as
+//! the fix, and nothing writes that host on the owner's behalf.
+//!
+//! Every site that names a host grant asks [`Destinations::undecided`] and renders its repair
+//! with [`host_grant_repair`]. The secrets a request carries are the flow analysis's
+//! ([`FlowFacts::carried_secrets`]), the facts the SECRETS laws judge: a value that reaches the
+//! request (its URL, query, headers, body or a multipart part), never a guard in `when:`.
+
+use std::collections::BTreeMap;
+
+use nika_schema::raw::{RawAction, RawWorkflow};
+use nika_schema::types::EgressRule;
+
+use crate::flow::FlowFacts;
+
+/// The requests that carry a secret, and the rules that decide where each secret may go.
+pub(crate) struct Destinations<'w> {
+    /// Task id → its action and every secret its request carries.
+    requests: BTreeMap<&'w str, (&'w RawAction, Vec<&'w str>)>,
+    /// Secret name → its declared `egress:` rules.
+    rules: BTreeMap<&'w str, &'w [EgressRule]>,
+}
+
+impl<'w> Destinations<'w> {
+    /// Read the carried secrets from `flow`, computed over `wf`.
+    pub(crate) fn of(wf: &'w RawWorkflow, flow: &FlowFacts) -> Self {
+        let rules: BTreeMap<&str, &[EgressRule]> = wf
+            .secrets
+            .iter()
+            .map(|(name, decl)| (name.value.as_str(), decl.value.egress.as_slice()))
+            .collect();
+        let mut requests = BTreeMap::new();
+        for (idx, task) in wf.tasks.iter().enumerate() {
+            let carried: Vec<&'w str> = flow
+                .carried_secrets(idx)
+                .filter_map(|secret| rules.get_key_value(secret).map(|(name, _)| *name))
+                .collect();
+            if !carried.is_empty() {
+                requests.insert(task.value.id.value.as_str(), (&task.value.action, carried));
+            }
+        }
+        Self { requests, rules }
+    }
+
+    /// The first secret `task`'s request carries whose `egress:` does not already allow this
+    /// tool and `host` (`None`: a host the request computes at run, which only a host-less rule
+    /// or the secret's own URL allows). `None` when the destination is decided.
+    pub(crate) fn undecided(&self, task: &str, host: Option<&str>) -> Option<&'w str> {
+        let (action, carried) = self.requests.get(task)?;
+        carried.iter().copied().find(|secret| {
+            let rules = self.rules.get(secret).copied().unwrap_or(&[]);
+            !rules.iter().any(|rule| allows(rule, secret, action, host))
+        })
+    }
+}
+
+/// Whether `rule` of `secret` allows `action` to send it to `host`: the rule names this sink,
+/// and its host clause admits the host. A host-less rule admits every host; `host_from_self`
+/// admits the destination that is the secret itself, with the shape the law requires.
+fn allows(rule: &EgressRule, secret: &str, action: &RawAction, host: Option<&str>) -> bool {
+    if rule.to != crate::declass::sink_id(action) {
+        return false;
+    }
+    if rule.host_from_self {
+        return crate::declass::self_url_ok(secret, action);
+    }
+    match rule.host.as_deref() {
+        None => true,
+        Some(pinned) => host == Some(pinned),
+    }
+}
+
+/// The shape of a repair that names a host grant, as each site words it when the destination
+/// is decided.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HostGrant<'a> {
+    /// A literal host outside `permits.net.http`.
+    Literal(&'a str),
+    /// No `permits:` block: the tool grant, then the host of the literal URL.
+    WithTool {
+        /// The tool `permits.tools` must name.
+        tool: &'a str,
+        /// The literal URL's host, when it parses.
+        host: Option<&'a str>,
+    },
+    /// A host computed at run under a `permits.net.http` that grants none; `host` is its
+    /// authority when a literal prefix names it.
+    Computed {
+        /// The literal authority, when the URL's prefix closes it.
+        host: Option<&'a str>,
+    },
+}
+
+/// The grant for a host computed at run, once its destination is decided.
+const COMPUTED_HOST_GRANT: &str = "add the host to permits.net.http (a secret-borne webhook \
+                                   still needs its host named: `egress:` sanctions the FLOW, \
+                                   permits.net.http grants the CAPABILITY · spec 01-envelope §③)";
+
+/// The one repair for a request `permits.net.http` does not let reach its host. Decided
+/// (`undecided` is `None`): the grant, in the idiom a repair loop applies. Undecided: the
+/// narrow wording of [`secret_host_repair`]; a tool grant the site also names stays plain.
+pub(crate) fn host_grant_repair(
+    task: &str,
+    grant: HostGrant<'_>,
+    undecided: Option<&str>,
+) -> String {
+    match (grant, undecided) {
+        (HostGrant::Literal(host), None) => format!("add \"{host}\" to permits.net.http"),
+        (HostGrant::WithTool { tool, .. }, None) => {
+            format!("add \"{tool}\" to permits.tools and the host to permits.net.http")
+        }
+        (HostGrant::Computed { .. }, None) => COMPUTED_HOST_GRANT.to_owned(),
+        (HostGrant::Literal(host), Some(secret)) => secret_host_repair(task, secret, Some(host)),
+        (HostGrant::WithTool { tool, host }, Some(secret)) => format!(
+            "add \"{tool}\" to permits.tools; {}",
+            secret_host_repair(task, secret, host)
+        ),
+        (HostGrant::Computed { host }, Some(secret)) => secret_host_repair(task, secret, host),
+    }
+}
+
+/// Where the secret would go, the narrow ways first, and the new destination left to the
+/// person who owns the secret, in second position and never as an instruction: it is not the
+/// grant idiom (`add "<host>" to permits.net.http`), so no repair loop applies it. `host` is
+/// `None` for a host the request computes at run.
+pub(crate) fn secret_host_repair(task: &str, secret: &str, host: Option<&str>) -> String {
+    let (to, that) = match host {
+        Some(host) => (host.to_owned(), host.to_owned()),
+        None => (
+            "the host it computes at run".to_owned(),
+            "that host".to_owned(),
+        ),
+    };
+    format!(
+        "`{task}` would send `secrets.{secret}` to {to}, which no `egress:` rule of that secret \
+         allows: send it to a destination the file already allows for that secret, or take the \
+         secret out of this request. Letting {that} receive `secrets.{secret}` is a decision for \
+         the person who owns that secret"
+    )
+}
+
+/// The note `--infer-permits` prints for a host it leaves out: the same words, and that the host
+/// was not written (`None`: a host computed at run, which no inference writes).
+pub(crate) fn withheld_host_note(task: &str, secret: &str, host: Option<&str>) -> String {
+    let repair = secret_host_repair(task, secret, host);
+    match host {
+        Some(host) => format!("{repair}; `{host}` is not inferred"),
+        None => format!("{repair}; no host is inferred for it"),
+    }
+}

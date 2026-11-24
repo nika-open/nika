@@ -119,3 +119,17 @@ fn a_long_flat_program_just_under_the_bound_checks_clean() {
     assert_eq!(findings(&jq_task(&program)), Vec::new());
     assert_eq!(findings(&extract(".a // 1")), Vec::new());
 }
+
+/// A binding that holds a template is refused for that, and the bound does not read it again:
+/// the `${{` jaq's lexer would refuse is the same defect, so it stays one finding.
+#[test]
+fn a_binding_that_holds_a_template_is_one_finding() {
+    let source = "nika: w\nconst: { key: name }\npermits: { exec: [\"echo\"] }\ntasks:\n  t:\n    \
+                  exec: { command: [\"echo\", \"1\"] }\n    extract:\n      x: '.items[0].${{ \
+                  const.key }}'\n";
+    let found = findings(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (code, message) = &found[0];
+    assert_eq!(code, "NIKA-VAR-005", "{message}");
+    assert!(message.contains("contains a template"), "{message}");
+}

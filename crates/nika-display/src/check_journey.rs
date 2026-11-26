@@ -214,8 +214,9 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
 /// flow ([`unpinned_tail`]); or they pin other hosts,
 /// which the row names (« pins no host » would contradict the file), each
 /// under the sink of its rule when the rules name more than one, and says
-/// when a rule beside them pins none. A rule whose sink addresses no host
-/// is no pin.
+/// when a rule beside them pins none, with the form that pins `dest` when
+/// that one rule holds every flow of the secret ([`holds_every_flow`]). A
+/// rule whose sink addresses no host is no pin.
 fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: bool) -> String {
     if pinned {
         return format!("egress.to {via} · host pinned");
@@ -249,12 +250,32 @@ fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: 
             .join("; "),
     };
     if rules().any(|c| c.host.is_none()) {
-        format!(
-            "egress.to {via} pins {pins}, not {dest}, and a rule with no host clears any host the tool reaches · {exact}"
-        )
+        let clause = format!(
+            "egress.to {via} pins {pins}, not {dest}, and a rule with no host clears any host the tool reaches"
+        );
+        // The form replaces the whole list: beside another flow, it would drop the rule that
+        // flow needs, and the check would refuse the file it printed.
+        if holds_every_flow(report, name, dest, via) {
+            format!("{clause} · {exact}")
+        } else {
+            clause
+        }
     } else {
         format!("egress.to {via} pins {pins}, not {dest}")
     }
+}
+
+/// Whether the one rule `{ to: <via>, host: <dest> }` holds every flow of `name`: the rules
+/// name one sink, one task uses the secret, and the one destination that task can pin is
+/// `dest`. Only then does the form that replaces the `egress:` list keep every send it allows.
+fn holds_every_flow(report: &CheckReport, name: &str, dest: &str, via: &str) -> bool {
+    let literal = format!("host: \"{dest}\"");
+    !via.contains(" · ")
+        && report.data_journey.secrets_used.iter().any(|s| {
+            s.name == name
+                && s.tasks.len() == 1
+                && matches!(s.pins.as_slice(), [only] if *only == literal)
+        })
 }
 
 /// Whether a rule's sink can address a host: a network builtin, or an

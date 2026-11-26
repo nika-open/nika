@@ -19,6 +19,8 @@
   exact rule form only when the secret has one rule and one task reaches
   one destination it can pin: a `host:` pin for a literal host,
   `host_from_self` for a secret URL, none for a destination computed at
-  run or a secret with several rules or tasks. `check --json` adds
+  run or a secret with several rules or tasks. Beside a rule that pins
+  another host, the form that pins this one is printed only when that
+  one rule keeps every send of the secret. `check --json` adds
   `carrier` on a secret finding, `pins` on a used secret and
   `host_from_self` on a clearance.

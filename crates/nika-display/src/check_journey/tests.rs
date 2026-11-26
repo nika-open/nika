@@ -207,6 +207,77 @@ tasks:
     )
 }
 
+/// `token` may go through `nika:fetch` to a.example.com, and through `nika:fetch` to any host;
+/// `to_a` sends it to a.example.com and `to_b` to b.example.com.
+const PINNED_AND_OPEN: &str = r#"nika: mixed
+secrets:
+  token:
+    source: env
+    key: TOKEN
+    egress:
+      - to: "nika:fetch"
+        host: "a.example.com"
+      - to: "nika:fetch"
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["a.example.com", "b.example.com"] }
+tasks:
+  to_a:
+    invoke: { tool: "nika:fetch", args: { url: "https://a.example.com/x", headers: { authorization: "Bearer ${{ secrets.token }}" } } }
+  to_b:
+    invoke: { tool: "nika:fetch", args: { url: "https://b.example.com/x", headers: { authorization: "Bearer ${{ secrets.token }}" } } }
+"#;
+
+/// The form that pins b.example.com replaces both rules: `to_a` would then send the token to
+/// a host no rule allows, and the check refuses that file. Beside another flow the row names the
+/// pin and the open rule and prints no form; with one flow the form is printed, and applied it
+/// checks clean.
+#[test]
+fn a_pinned_rule_beside_an_open_one_is_offered_a_form_only_when_it_holds_every_flow() {
+    let out = console(PINNED_AND_OPEN);
+    assert_eq!(
+        rung(&out, "SECRETS")[1..],
+        [
+            " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to nika:fetch · host \
+             pinned",
+            " ⚠ SECRETS  sanctioned · secret `token` → b.example.com · egress.to nika:fetch pins \
+             a.example.com, not b.example.com, and a rule with no host clears any host the tool \
+             reaches"
+        ],
+        "{out}"
+    );
+    let rules = "    egress:\n      - to: \"nika:fetch\"\n        host: \"a.example.com\"\n      - to: \
+                 \"nika:fetch\"\n";
+    let dropped = PINNED_AND_OPEN.replace(
+        rules,
+        "    egress: [{ to: \"nika:fetch\", host: \"b.example.com\" }]\n",
+    );
+    let leaks: Vec<String> = nika_check::check(&parsed(&dropped))
+        .secret_leaks
+        .into_iter()
+        .map(|l| l.task)
+        .collect();
+    assert_eq!(leaks, ["to_a"]);
+
+    let yaml = relay("crm.example.com", true).replace(
+        r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }]"#,
+        r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }, { to: "nika:fetch" }]"#,
+    );
+    let out = console(&yaml);
+    let form = out
+        .lines()
+        .find_map(|l| l.split("exact form: ").nth(1))
+        .expect("one flow is offered its form");
+    let applied = yaml.replace(
+        r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }, { to: "nika:fetch" }]"#,
+        form,
+    );
+    assert!(
+        nika_check::check(&parsed(&applied)).secret_leaks.is_empty(),
+        "{applied}"
+    );
+}
+
 /// One rule pins crm.example.com on `nika:notify`, one pins no host on `nika:fetch` and clears
 /// the send to other.example.com: the row names the pin under its own sink, never as a pin of the
 /// fetch. The exact form is not this test's subject.

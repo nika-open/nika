@@ -4,13 +4,21 @@
   than 64 KiB, one that jq's lexer refuses (named at its first such byte,
   with what was expected there), or one nested deeper than 256 estimated
   levels, with one shared bound. `check` reports `NIKA-VAR-005`, the
-  builtins `NIKA-BUILTIN-JQ-001` and a binding `NIKA-VAR-004`. Behaviour
-  change: a working program past the depth bound is now refused, such as
-  one expression chaining more than about 250 operators (an array literal
-  of more than about 250 elements, a pipe of more than about 250 stages),
-  an object literal of more than about 250 entries, a string of more than
-  about 250 parts, a path of more than about 250 steps, or an `if` with
-  more than about 250 `elif`s. The refusal says to move the literal list
-  into `const:` or an input, or to split the expression across tasks. The
-  longest program among the examples and the specification is under 4 KiB,
-  the deepest at 96 levels.
+  builtins `NIKA-BUILTIN-JQ-001` and a binding `NIKA-VAR-004`. The
+  estimate may count more levels than jq builds, never fewer: each
+  operator, keyword, path step, `,`, `;` and string part after the first
+  counts one wherever it stands, and a group in parentheses, brackets or
+  braces counts once, as deep as its deepest part, as does the body of a
+  `def`. Behaviour change: a working program past the bound is now
+  refused, measured at the bound: an array literal of more than 248
+  numbers or strings or of more than 122 objects, an object literal of
+  more than 248 entries with literal values or of more than 82 whose
+  values are two-step paths, a pipe of more than 126 stages, a path of
+  more than 252 steps, a string with more than 126 escapes between runs
+  of text, an `if` with more than 82 `elif`s whose conditions are paths,
+  a run of more than 124 `def`s, or a call with more than 248 arguments.
+  The refusal says to group a long section in parentheses, as
+  `[(1, 2), (3, 4)]`, to move a literal list into `const:` or an input, or
+  to split the step across tasks. The exact decimal laws the compiler
+  emits, and every literal program of the examples, the pack and the
+  specification, pass.

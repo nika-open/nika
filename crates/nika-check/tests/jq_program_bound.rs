@@ -5,12 +5,14 @@
 //! A jq program is bounded before the recursive jq compiler reads it: past the bound, `check`
 //! answers with a finding that says what to do, as the run refuses the same program.
 
-use std::fmt::Write as _;
-
 use nika_schema::{FileId, ParseMode, parse};
 
-const WHAT_TO_DO: &str =
+/// What a refusal by length says to do.
+const SHORTEN: &str =
     "move the literal list into `const:` or an input, or split the expression across tasks";
+
+/// What a refusal by depth says to do.
+const GROUP: &str = "group a long section in parentheses";
 
 fn jq_task(expression: &str) -> String {
     format!(
@@ -38,21 +40,24 @@ fn findings(source: &str) -> Vec<(String, String)> {
 
 #[test]
 fn a_jq_program_past_its_bound_is_a_finding_that_says_what_to_do() {
-    for (name, source, says) in [
+    for (name, source, says, what_to_do) in [
         (
             "100,000 prefix dashes",
             jq_task(&("-".repeat(100_000) + "1")),
             "the program is 100001 bytes, over the 65536-byte bound",
+            SHORTEN,
         ),
         (
             "a deep try",
             jq_task(&("try ".repeat(1_000) + "1")),
             "the program's nesting depth exceeds 256 levels",
+            GROUP,
         ),
         (
             "a deep extract binding",
             extract(&(". | ".repeat(300) + ".")),
             "`extract:` binding `x` in task `t` · jq program refused",
+            GROUP,
         ),
     ] {
         let found = findings(&source);
@@ -60,7 +65,7 @@ fn a_jq_program_past_its_bound_is_a_finding_that_says_what_to_do() {
         let (code, message) = &found[0];
         assert_eq!(code, "NIKA-VAR-005", "{name}: {message}");
         assert!(
-            message.contains(says) && message.contains(WHAT_TO_DO),
+            message.contains(says) && message.contains(what_to_do),
             "{name}: {message}"
         );
     }
@@ -106,16 +111,22 @@ fn what_jaqs_lexer_refuses_or_nests_past_the_bound_is_a_finding() {
     }
 }
 
+/// A long program written in groups stays shallow: each group counts once, as deep as it is.
+/// The check compiles it, so its tree is kept about a hundred levels deep for a debug stack.
 #[test]
-fn a_long_flat_program_just_under_the_bound_checks_clean() {
-    let mut program = String::new();
-    let mut k = 0;
-    while program.len() < nika_cap::MAX_JQ_PROGRAM_BYTES - 64 {
-        write!(program, "def f{k}: .a | tostring; ").expect("a String takes the write");
-        k += 1;
+fn a_long_grouped_program_just_under_the_bound_checks_clean() {
+    let inner = format!("({})", ["1"; 25].join(","));
+    let middle = format!("({})", [inner.as_str(); 25].join(","));
+    let mut program = String::from("[");
+    while program.len() + middle.len() + 16 < nika_cap::MAX_JQ_PROGRAM_BYTES {
+        if program.len() > 1 {
+            program.push(',');
+        }
+        program.push_str(&middle);
     }
-    program.push_str("f0");
+    program.push_str("] | length");
     assert!(program.len() <= nika_cap::MAX_JQ_PROGRAM_BYTES);
+    assert!(program.len() > nika_cap::MAX_JQ_PROGRAM_BYTES - 2 * middle.len());
     assert_eq!(findings(&jq_task(&program)), Vec::new());
     assert_eq!(findings(&extract(".a // 1")), Vec::new());
 }

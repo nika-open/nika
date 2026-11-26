@@ -3,19 +3,14 @@
 
 use super::*;
 
-/// The estimate itself: the least cap the program stays within. The program must read clean.
+mod height;
+
+/// The estimate itself. The program must read clean.
 fn depth(program: &str) -> usize {
-    assert_eq!(read(program, usize::MAX), Ok(()), "{program:.80}");
-    let (mut lo, mut hi) = (0_usize, 1 << 20);
-    while lo < hi {
-        let mid = usize::midpoint(lo, hi);
-        if read(program, mid).is_err() {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
+    match estimate(program, usize::MAX) {
+        Ok(depth) => depth,
+        Err(refused) => panic!("{program:.80} · {refused:?}"),
     }
-    lo
 }
 
 fn too_deep(program: &str) -> bool {
@@ -24,6 +19,27 @@ fn too_deep(program: &str) -> bool {
 
 fn entries(n: usize, entry: impl Fn(usize) -> String) -> String {
     format!("{{{}}}", (0..n).map(entry).collect::<Vec<_>>().join(", "))
+}
+
+/// Programs a scan would under-count if it restarted its count at a keyword that ends a branch
+/// of an `if`, or at a `,` between object entries: these keywords are here a function's name, an
+/// object key and the end of a slice's first term. `n` pipe stages each.
+pub(super) fn under_counted(n: usize) -> [(&'static str, String); 3] {
+    let stages = "|else".repeat(n);
+    [
+        (
+            "a definition named like a keyword",
+            format!("def else: .; if 1 then 1{stages} end"),
+        ),
+        (
+            "a keyword as a shorthand key",
+            format!("{{if,a:1{stages}}}"),
+        ),
+        (
+            "a keyword closing a slice's start",
+            format!(".[if 1 then 2 end:1{stages}]"),
+        ),
+    ]
 }
 
 #[test]
@@ -42,150 +58,189 @@ fn a_program_past_the_length_bound_is_refused_by_its_length() {
     );
 }
 
-/// Each construct jaq nests, repeated 300 times: the estimate grows by its cost each time, and
-/// past the bound the program is refused.
+/// Each construct jaq nests, repeated 300 times: the estimate grows by at least its weight each
+/// time, and past the bound the program is refused.
 #[test]
 fn every_construct_jaq_nests_is_counted() {
     let n = 300;
     let nested = |open: &str, close: &str| open.repeat(n) + "1" + &close.repeat(n);
-    for (name, program, cost) in [
+    for (name, program, weight) in [
         ("prefix minus", "-".repeat(n) + "1", 1),
         ("try", "try ".repeat(n) + "1", 1),
         (
             "try catch",
             "try ".repeat(n) + "1" + &" catch 0".repeat(n),
-            1,
+            2,
         ),
         (
             "reduce",
             "reduce ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n),
-            1,
+            3,
         ),
         (
             "foreach",
             "foreach ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n),
-            1,
+            3,
         ),
-        ("pipe", ".a | ".repeat(n) + ".", 1),
-        ("binding", ". as $x | ".repeat(n) + "1", 2),
+        ("pipe", ".a | ".repeat(n) + ".", 2),
+        ("binding", ". as $x | ".repeat(n) + "1", 3),
         ("addition", "1 + ".repeat(n) + "1", 1),
         ("comma", "1, ".repeat(n) + "1", 1),
+        ("alternative", "1 // ".repeat(n) + "1", 1),
+        ("or", "true or ".repeat(n) + "true", 1),
         ("and", "true and ".repeat(n) + "true", 1),
-        ("update", ".a |= ".repeat(n) + "1", 1),
-        ("label", "label $a | ".repeat(n) + "1", 3),
+        ("comparisons", "1 < ".repeat(n) + "1", 1),
+        ("update", ".a |= ".repeat(n) + "1", 2),
+        ("label", "label $a | ".repeat(n) + "1", 2),
         ("def after a term", "1 | def f: 1; ".repeat(n) + "1", 3),
-        ("if", nested("if true then ", " else 0 end"), 2),
-        ("paren", nested("(", ")"), 2),
-        ("array", nested("[", "]"), 2),
-        ("object", nested("{a: ", "}"), 2),
-        ("interpolation", nested("\"\\(", ")\""), 2),
+        ("nested def bodies", nested("def f: ", "; f"), 2),
+        ("if", nested("if true then ", " else 0 end"), 4),
+        ("paren", nested("(", ")"), 5),
+        ("array", nested("[", "]"), 5),
+        ("object", nested("{a: ", "}"), 5),
+        ("call arguments", nested("f(1; ", ")"), 6),
+        ("interpolation", nested("\"\\(", ")\""), 5),
         ("path steps", ".a".repeat(n), 1),
-        ("index steps", ".".to_owned() + &"[0]".repeat(n), 2),
+        ("index steps", ".".to_owned() + &"[0]".repeat(n), 1),
         ("optional steps", ".a?".repeat(n), 2),
         ("object shorthand", entries(n, |_| "a".to_owned()), 1),
         ("object entries", entries(n, |k| format!("k{k}: 1")), 1),
         (
             "elif",
             "if . then 0 ".to_owned() + &"elif . then 0 ".repeat(n) + "else 1 end",
-            1,
+            3,
         ),
         ("string escapes", format!("\"{}\"", "\\n".repeat(n)), 1),
         (
             "string interpolations",
             format!("\"{}\"", "\\(1)".repeat(n)),
+            2,
+        ),
+        (
+            "array patterns",
+            format!(". as {} | 1", nested("[$a, ", "]")),
+            6,
+        ),
+        (
+            "object patterns",
+            format!(". as {} | 1", nested("{a: ", "}")),
+            5,
+        ),
+        ("a run of def", "def f: 1; ".repeat(n) + "f", 2),
+        (
+            "call arguments in a row",
+            format!("f({}1)", "1; ".repeat(n - 1)),
             1,
         ),
+        ("a run of ?", ".a".to_owned() + &"?".repeat(n), 1),
     ] {
-        assert!(depth(&program) >= n * cost, "{name}: {}", depth(&program));
+        let estimate = depth(&program);
+        assert!(estimate >= n * weight, "{name}: {estimate}");
         assert!(too_deep(&program), "{name}");
     }
 }
 
-/// A left-associative chain puts its first operand at the bottom of the tree jaq compiles, so a
-/// deep operand stays counted while the operators after it follow.
+/// The programs a scan that restarts its count at a keyword would under-count are refused at
+/// 300 stages.
 #[test]
-fn a_term_keeps_its_deepest_operand_counted_while_its_operators_follow() {
-    let deep = "(".repeat(100) + "1" + &")".repeat(100);
-    for (name, program) in [
-        ("comma", deep.clone() + &", 1".repeat(100)),
-        ("addition", deep.clone() + &" + 1".repeat(100)),
-        (
-            "string",
-            format!("\"{}\"", "\\n".repeat(200)) + &" + 1".repeat(100),
-        ),
-        ("path", ".a".repeat(200) + &" , 1".repeat(100)),
+fn a_keyword_in_any_position_counts_and_restarts_nothing() {
+    for (name, program) in under_counted(300) {
+        assert!(depth(&program) >= 600, "{name}: {}", depth(&program));
+        assert!(too_deep(&program), "{name}");
+    }
+    // A keyword between two operands restarts no count.
+    for keyword in ["then", "elif", "else", "end"] {
+        let program = format!("1, {keyword}, ").repeat(1_000) + "1";
+        assert!(program.len() <= MAX_JQ_PROGRAM_BYTES, "{program:.40}");
+        assert!(too_deep(&program), "{keyword}");
+    }
+    // Nor does a comma between object entries, or a `;`.
+    let commas = "1,".repeat(30_000) + "1";
+    for program in [
+        format!("{{a: label $x | {commas}}}"),
+        format!("{{a: def f: {commas}; f}}"),
+        format!("{{a: 1, {}}}", "b: 1, ".repeat(1_000) + "c: 1"),
+        format!("f({})", ["1"; 1_000].join("; ")),
     ] {
-        assert!(depth(&program) >= 300, "{name}: {}", depth(&program));
+        assert!(too_deep(&program), "{program:.40}");
     }
-    // Levels of left-nested chains, each well within the bound on its own.
-    let mut nest = String::from("1");
-    for level in (0..60).rev() {
-        nest = format!(
-            "({nest}{})",
-            ",1".repeat(250_usize.saturating_sub(2 * level))
-        );
-    }
-    assert!(too_deep(&nest));
 }
 
-/// What jaq reads and evaluates in a loop stays flat: a run of `def`s, a run of `?`, text inside
-/// strings and comments.
+/// A block counts its own tokens, then only its deepest child block: a group nested inside the
+/// chain adds to the chain once, as deep as it is.
 #[test]
-fn what_jaq_reads_in_a_loop_stays_flat() {
-    for (name, program, most) in [
-        ("def run", "def f: 1; ".repeat(1_000) + "f", 3),
-        ("postfix try", ".a".to_owned() + &"?".repeat(2_000), 2),
-        ("string", format!("\"{}\"", "(([[{{".repeat(2_000)), 1),
-        ("comment", format!("# {}\n.", "(((".repeat(2_000)), 1),
+fn a_block_counts_its_tokens_and_its_deepest_child_once() {
+    assert_eq!(depth("1"), OPEN);
+    assert_eq!(depth(".a"), OPEN + 1);
+    assert_eq!(depth("(1)"), OPEN + 1 + OPEN);
+    assert_eq!(depth("(1), (1)"), OPEN + 3 + OPEN);
+    assert_eq!(depth("(1), ((1))"), OPEN + 3 + OPEN + 1 + OPEN);
+    assert_eq!(depth("\"a\\nb\\(1)\""), OPEN + 4 + OPEN);
+    assert_eq!(depth("{a, b: 1, $c}"), OPEN + 1 + OPEN + 2);
+    assert_eq!(depth("{if: 1, then}"), OPEN + 1 + OPEN + 3);
+    // What jaq's lexer keeps inside a string or a comment is no token.
+    for (name, program) in [
+        ("string", format!("\"{}\"", "(([[{{".repeat(2_000))),
+        ("comment", format!("# {}\n.", "(((".repeat(2_000))),
         (
             "continued comment",
             format!("# a \\\n {}\n.", "(((".repeat(2_000)),
-            1,
-        ),
-        ("subtraction", "1 - -1".to_owned(), 2),
-        ("exponent", "1.5e-3 + 1E+2".to_owned(), 1),
-        (
-            "keyword keys",
-            "{if: 1, then: 2, end: 3, def: 4}".to_owned(),
-            5,
-        ),
-        ("module path", "a::b::c(.)".to_owned(), 3),
-        (
-            "arguments",
-            format!("f({})", vec!["1"; 2_000].join("; ")),
-            2,
         ),
     ] {
-        assert!(depth(&program) <= most, "{name}: {}", depth(&program));
-        assert_eq!(jq_program_bound(&program), Ok(()), "{name}");
+        assert_eq!(
+            depth(&program),
+            OPEN + usize::from(name != "string"),
+            "{name}"
+        );
+    }
+    for (program, weight) in [
+        ("1 - -1", 2),
+        ("1.5e-3 + 1E+2", 1),
+        ("a::b::c", 0),
+        ("$__loc__ | @base64", 1),
+        (".. | .a?", 4),
+    ] {
+        assert_eq!(depth(program), OPEN + weight, "{program}");
     }
 }
 
-/// What holds the parse inside it while more follows is still counted when the rest comes:
-/// prefixes before a `def` or a bracketed postfix, a `try` while its `catch` parses, and a
-/// `reduce` while its arguments parse.
+/// A definition's body is a block of its own: it counts once, as deep as it is, and the
+/// definition costs its `def` and its body's token; the `;` that ends the body closes it, as a
+/// bracket does. A library of definitions is as deep as its deepest body, never the sum of them.
 #[test]
-fn what_stays_open_while_the_rest_parses_is_still_counted() {
-    let n = 100;
-    let deep = "(".repeat(n) + "1" + &")".repeat(n);
-    for (name, program) in [
-        ("prefix before def", "-".repeat(n) + "def f: 1; " + &deep),
-        (
-            "prefix before a postfix",
-            "-".repeat(n) + ".a[" + &deep + "]",
-        ),
-        (
-            "try while catch",
-            "try ".repeat(n) + "1" + &format!(" catch {deep}").repeat(n),
-        ),
-        (
-            "reduce while its arguments",
-            "reduce ".repeat(n) + ".[]" + &format!(" as $x (0; {deep})").repeat(n),
-        ),
-        ("pipe before def", ".a | ".repeat(n) + "def f: 1; " + &deep),
-    ] {
-        assert!(depth(&program) >= n + 2 * n, "{name}: {}", depth(&program));
-    }
+fn a_definition_body_counts_once_as_deep_as_it_is() {
+    // `def` and the body's token in the whole program, the body's own tokens in its block.
+    assert_eq!(depth("def f: 1; f"), OPEN + 2 + OPEN);
+    assert_eq!(depth("def f: .a | .b; f"), OPEN + 2 + OPEN + 3);
+    assert_eq!(depth("def f(g; $v): g; f(1; 2)"), OPEN + 4 + OPEN + 1);
+    assert_eq!(
+        depth("def f: .a | .b; def g: .c; f | g"),
+        OPEN + 5 + OPEN + 3
+    );
+    // A `;` inside a group of the body counts there, and ends nothing.
+    assert_eq!(depth("def f: g(1; 2); f"), OPEN + 2 + OPEN + 1 + OPEN + 1);
+    // A body inside a body, and a body a bracket or the end of the program leaves open.
+    assert_eq!(
+        depth("def f: def g: .a; g; f"),
+        OPEN + 2 + OPEN + 2 + OPEN + 1
+    );
+    assert_eq!(depth("[def f: .a]"), OPEN + 1 + OPEN + 2 + OPEN + 1);
+    assert_eq!(depth("def f: .a | .b"), OPEN + 2 + OPEN + 3);
+    // A keyword as an object key or a field opens no body.
+    assert_eq!(depth("{def: .a}"), OPEN + 1 + OPEN + 2);
+    assert_eq!(depth(".def | .a"), OPEN + 3);
+    // Forty definitions of fifty-one tokens each: two for each, and one body.
+    let body = vec![".a"; 26].join(" | ");
+    let program = format!("def f: {body}; ").repeat(40) + "f";
+    assert_eq!(depth(&program), OPEN + 2 * 40 + OPEN + 51);
+    assert_eq!(jq_program_bound(&program), Ok(()));
+    // Each body is still bounded on its own, and a run of definitions by its length.
+    assert!(too_deep(&format!(
+        "def f: {}; f",
+        vec![".a"; 200].join(" | ")
+    )));
+    assert!(too_deep(&("def f: 1; ".repeat(125) + "f")));
+    assert_eq!(jq_program_bound(&("def f: 1; ".repeat(124) + "f")), Ok(()));
 }
 
 /// The scan reads strings, escapes and brackets as jaq's lexer does: at the first byte that
@@ -246,7 +301,7 @@ fn a_byte_jaqs_lexer_refuses_stops_the_scan_there() {
             "{program:.40}"
         );
     }
-    // An `if` left open inside an interpolation closes with it: what follows nests for real.
+    // A keyword inside an interpolation closes nothing: what follows nests for real.
     assert!(too_deep(&format!("\"\\(if)\"{parens}")));
     for program in [
         ".a\u{a0}|\u{3000}.b",
@@ -264,38 +319,47 @@ fn a_byte_jaqs_lexer_refuses_stops_the_scan_there() {
     }
 }
 
-/// In an object, a `,` separates two entries only while nothing holds the term: the body of a
-/// `label` or `def` reads on through commas. A keyword outside its construct resets nothing.
+/// A long program can stay shallow: lists grouped in groups, each counted once as its deepest.
 #[test]
-fn a_comma_or_a_keyword_that_does_not_end_the_term_counts() {
-    let commas = "1,".repeat(30_000) + "1";
-    let mut programs = vec![
-        format!("{{a: label $x | {commas}}}"),
-        format!("{{a: def f: {commas}; f}}"),
-    ];
-    for keyword in ["then", "elif", "else", "end"] {
-        programs.push(format!("1, {keyword}, ").repeat(1_000) + "1");
+fn a_long_program_grouped_in_groups_passes_just_under_the_length_bound() {
+    let inner = format!("({})", ["1"; 100].join(","));
+    let middle = format!("({})", [inner.as_str(); 10].join(","));
+    let mut program = String::from("[");
+    while program.len() + middle.len() + 2 < MAX_JQ_PROGRAM_BYTES {
+        if program.len() > 1 {
+            program.push(',');
+        }
+        program.push_str(&middle);
     }
-    for program in programs {
-        assert!(program.len() <= MAX_JQ_PROGRAM_BYTES, "{program:.40}");
-        assert!(too_deep(&program), "{program:.40}");
-    }
-    assert!(depth("{a: 1, b: (label $x | 1), c: 2}") <= 8);
+    program.push(']');
+    assert!(
+        program.len() > MAX_JQ_PROGRAM_BYTES - 2 * middle.len(),
+        "{}",
+        program.len()
+    );
+    assert_eq!(jq_program_bound(&program), Ok(()));
 }
 
+/// What the refusal says to do clears it: a long list or pipe, written in groups.
 #[test]
-fn a_long_flat_program_just_under_the_length_bound_passes() {
-    let mut program = String::new();
-    let mut k = 0;
-    while program.len() < MAX_JQ_PROGRAM_BYTES - 64 {
-        program.push_str("def f");
-        program.push_str(&k.to_string());
-        program.push_str(": .a | tostring; ");
-        k += 1;
+fn grouping_a_long_section_in_parentheses_clears_the_refusal() {
+    let items: Vec<String> = (0..300).map(|k| k.to_string()).collect();
+    let flat = format!("[{}]", items.join(", "));
+    let grouped = format!(
+        "[{}]",
+        items
+            .chunks(100)
+            .map(|chunk| format!("({})", chunk.join(", ")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let pipe = [".a"; 300].join(" | ");
+    let group = format!("({})", [".a"; 100].join(" | "));
+    let piped = [group.as_str(); 3].join(" | ");
+    for (refused, admitted) in [(flat, grouped), (pipe, piped)] {
+        assert!(too_deep(&refused), "{refused:.40}");
+        assert_eq!(jq_program_bound(&admitted), Ok(()), "{admitted:.40}");
     }
-    program.push_str("f0");
-    assert!(program.len() <= MAX_JQ_PROGRAM_BYTES, "{}", program.len());
-    assert_eq!(jq_program_bound(&program), Ok(()));
 }
 
 #[test]
@@ -303,16 +367,25 @@ fn each_refusal_says_what_to_do() {
     let deep = jq_program_bound(&("try ".repeat(1_000) + "1")).err();
     let long = jq_program_bound(&".".repeat(MAX_JQ_PROGRAM_BYTES + 1)).err();
     assert_eq!(deep, Some(JqBound::TooDeep { depth: 257 }));
-    for text in [deep, long].iter().flatten().map(ToString::to_string) {
-        assert!(
-            text.contains(
-                "move the literal list into `const:` or an input, or split the expression \
-                 across tasks"
-            ),
-            "{text}"
-        );
-    }
-    let malformed = jq_program_bound("(1]").err().map(|bound| bound.to_string());
+    let deep = deep.as_ref().map(ToString::to_string).unwrap_or_default();
+    assert!(
+        deep.starts_with("the program's nesting depth exceeds 256 levels (estimated ≥257")
+            && deep.contains("group a long section in parentheses")
+            && deep.contains("or split the step across tasks"),
+        "{deep}"
+    );
+    let long = long.as_ref().map(ToString::to_string).unwrap_or_default();
+    assert!(
+        long.contains(
+            "move the literal list into `const:` or an input, or split the expression across \
+             tasks"
+        ),
+        "{long}"
+    );
+    let malformed = jq_program_bound("(1]")
+        .err()
+        .as_ref()
+        .map(ToString::to_string);
     assert_eq!(
         malformed.as_deref(),
         Some("the program cannot be read at byte 2: expected a closing parenthesis, found ']'")

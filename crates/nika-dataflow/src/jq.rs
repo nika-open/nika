@@ -423,12 +423,17 @@ mod tests {
                 message.contains("jq program refused — ") && message.contains(says),
                 "{says} · {message}"
             );
-            if !says.starts_with("cannot be read") {
+            if says.starts_with("over the") {
                 assert!(
                     message.contains(
                         "move the literal list into `const:` or an input, or split the \
                          expression across tasks"
                     ),
+                    "{message}"
+                );
+            } else if !says.starts_with("cannot be read") {
+                assert!(
+                    message.contains("group a long section in parentheses"),
                     "{message}"
                 );
             }

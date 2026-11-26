@@ -6,14 +6,30 @@
 
 use super::{args, jq};
 
-/// The repair a refusal by length or depth names.
-const REPAIR: &str =
+/// The repair a refusal by length names.
+const LONG_REPAIR: &str =
     "move the literal list into `const:` or an input, or split the expression across tasks";
+
+/// The repair a refusal by depth names.
+const DEEP_REPAIR: &str = "group a long section in parentheses";
+
+/// Programs a scan would under-count if it restarted its count at a keyword that ends a branch
+/// of an `if`, or at a `,` between object entries: a definition named like a keyword, a keyword
+/// as a shorthand key, a keyword closing a slice's start. `n` pipe stages each.
+fn under_counted(n: usize) -> [String; 3] {
+    let stages = "|else".repeat(n);
+    [
+        format!("def else: .; if 1 then 1{stages} end"),
+        format!("{{if,a:1{stages}}}"),
+        format!(".[if 1 then 2 end:1{stages}]"),
+    ]
+}
 
 /// Programs the bound refuses and what the refusal says: one past the length, one past the
 /// depth, a string whose interpolation is cut by a byte jaq's lexer refuses (before deep
-/// nesting that lexer would recurse on), an `if` closed by its interpolation, a comma that the
-/// body of a `label` or `def` reads on through, and levels of left-nested chains.
+/// nesting that lexer would recurse on), a keyword inside an interpolation, a comma that the
+/// body of a `label` or `def` reads on through, levels of left-nested chains, and the programs
+/// a scan that restarts its count at a keyword would under-count.
 fn refused_programs() -> Vec<(String, &'static str)> {
     let parens = "(".repeat(60_000);
     let commas = "1,".repeat(30_000) + "1";
@@ -24,7 +40,7 @@ fn refused_programs() -> Vec<(String, &'static str)> {
             ",1".repeat(250_usize.saturating_sub(2 * level))
         );
     }
-    vec![
+    [
         ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
         (
             "try ".repeat(1_000) + "1",
@@ -52,6 +68,9 @@ fn refused_programs() -> Vec<(String, &'static str)> {
         ),
         (nest, "nesting depth exceeds 256 levels"),
     ]
+    .into_iter()
+    .chain(under_counted(300).map(|p| (p, "nesting depth exceeds 256 levels")))
+    .collect()
 }
 
 /// jaq lexes, parses, compiles and evaluates by recursion with no limit of its own: the program
@@ -69,8 +88,10 @@ fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
             "{says} · {}",
             err.message
         );
-        if !says.starts_with("cannot be read") {
-            assert!(err.message.contains(REPAIR), "{}", err.message);
+        if says.starts_with("over the") {
+            assert!(err.message.contains(LONG_REPAIR), "{}", err.message);
+        } else if !says.starts_with("cannot be read") {
+            assert!(err.message.contains(DEEP_REPAIR), "{}", err.message);
         }
     }
 }
@@ -160,6 +181,69 @@ const SHAPES: &[Shape] = &[
     ("object entries", |n| {
         let entries: Vec<String> = (0..n).map(|k| format!("k{k}: .a")).collect();
         format!("{{{}}}", entries.join(", "))
+    }),
+    ("keyword keys", |n| {
+        format!("{{{}}}", vec!["if, then: 1, else"; n].join(", "))
+    }),
+    ("keyword fields", |n| ".else.end.then".repeat(n)),
+    ("alternative", |n| ".b // ".repeat(n) + "1"),
+    ("or", |n| "false or ".repeat(n) + "true"),
+    ("comparisons", |n| "1 < ".repeat(n) + "2"),
+    ("nested def bodies", |n| {
+        "def f: ".repeat(n) + "1" + &"; f".repeat(n)
+    }),
+    ("nested def bodies with arguments", |n| {
+        "def f(g; $v): ".repeat(n) + "[g, $v]" + &"; f(1; 2)".repeat(n)
+    }),
+    // A body counts once, as deep as it is: the bound admits many deep bodies, and a deep body
+    // beside a deep term.
+    ("a run of deep def bodies", |n| {
+        let body = ". | ".repeat(n) + ".";
+        format!("def f: {body}; ").repeat(n) + "f"
+    }),
+    ("a deep def body beside a deep term", |n| {
+        let pipe = ". | ".repeat(n) + ".";
+        format!("def f: {pipe}; {pipe} | f")
+    }),
+    ("def named like a keyword", |n| {
+        "def else: .; .".to_owned() + &" | else".repeat(n)
+    }),
+    ("call arguments", |n| {
+        "def f(a; b): [a, b]; ".to_owned() + &"f(1; ".repeat(n) + "2" + &")".repeat(n)
+    }),
+    ("call arguments in a row", |n| {
+        let params: Vec<String> = (0..n).map(|k| format!("a{k}")).collect();
+        format!(
+            "def f({}): a0; f({})",
+            params.join("; "),
+            vec!["1"; n].join("; ")
+        )
+    }),
+    ("array patterns", |n| {
+        "null as ".to_owned() + &"[$a, ".repeat(n) + "$b" + &"]".repeat(n) + " | $b"
+    }),
+    ("object patterns", |n| {
+        "null as ".to_owned() + &"{a: ".repeat(n) + "$b" + &"}".repeat(n) + " | $b"
+    }),
+    ("patterns in a row", |n| {
+        let vars: Vec<String> = (0..n).map(|k| format!("$v{k}")).collect();
+        format!("null as [{}] | $v0", vars.join(", "))
+    }),
+    ("interpolation inside interpolation", |n| {
+        "\"\\(\"x\\(".repeat(n) + "1" + &")\")\"".repeat(n)
+    }),
+    ("slices", |n| "[1, 2] | .".to_owned() + &"[1:]".repeat(n)),
+    ("a definition named like a keyword, in an if", |n| {
+        format!("def else: .; if 1 then 1{} end", "|else".repeat(n))
+    }),
+    ("a keyword as a shorthand key", |n| {
+        format!("def else: .; {{if,a:1{}}}", "|else".repeat(n))
+    }),
+    ("a keyword closing a slice's start", |n| {
+        format!(
+            "def else: .; [1, 2, 3] | .[if 1 then 2 end:1{}]",
+            "|else".repeat(n)
+        )
     }),
     ("elif", |n| {
         "if .b then 0 ".to_owned() + &"elif .b then 0 ".repeat(n) + "else 1 end"
@@ -328,4 +412,47 @@ fn the_bound_reads_a_program_as_jaqs_lexer_does() {
         clean > 20_000 && refused > 20_000,
         "{clean} clean, {refused} refused"
     );
+}
+
+/// What a depth refusal says to do clears it and keeps the output: a long list or pipe, written
+/// in groups, is admitted and evaluates to what the long one means.
+#[test]
+fn grouping_a_long_section_in_parentheses_clears_the_refusal_and_keeps_the_output() {
+    let items: Vec<String> = (0..300).map(|k| k.to_string()).collect();
+    let chunked = |size: usize, sep: &str| {
+        items
+            .chunks(size)
+            .map(|chunk| format!("({})", chunk.join(sep)))
+            .collect::<Vec<_>>()
+    };
+    let stages = [".+1"; 300];
+    let groups: Vec<String> = stages
+        .chunks(50)
+        .map(|chunk| format!("({})", chunk.join(" | ")))
+        .collect();
+    for (flat, grouped, input, output) in [
+        (
+            format!("[{}]", items.join(", ")),
+            format!("[{}]", chunked(100, ", ").join(", ")),
+            serde_json::json!(null),
+            serde_json::json!((0..300).collect::<Vec<u32>>()),
+        ),
+        (
+            stages.join(" | "),
+            groups.join(" | "),
+            serde_json::json!(0),
+            serde_json::json!(300),
+        ),
+    ] {
+        let refused = jq(&args(
+            serde_json::json!({ "input": input, "expression": flat }),
+        ))
+        .expect_err("the long section is refused");
+        assert!(refused.message.contains(DEEP_REPAIR), "{}", refused.message);
+        let admitted = jq(&args(
+            serde_json::json!({ "input": input, "expression": grouped }),
+        ))
+        .unwrap_or_else(|err| panic!("{}", err.message));
+        assert_eq!(admitted, output);
+    }
 }

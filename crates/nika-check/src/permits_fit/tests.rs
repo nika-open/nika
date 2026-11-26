@@ -23,46 +23,29 @@ mod fit {
         scan_escapes(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
     }
 
-    /// On the 0.125.0 release, an `image_fx` call with no read grant for its
-    /// input photo checked clean, then the run refused the read with
-    /// NIKA-SEC-004. Every read the run gates outside the primary slot is
-    /// judged here, and the finding names the slot.
+    /// A `nika:fetch` multipart file part is read under `permits.fs.read` at
+    /// run: a part outside the grant is judged here, before the run, and the
+    /// finding names the part.
     #[test]
-    fn a_secondary_read_outside_fs_read_escapes_before_the_run() {
-        for (tool, args, slot) in [
-            (
-                "nika:image_fx",
-                "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
-                "input",
-            ),
-            (
-                "nika:chart",
-                "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.png\" }",
-                "data.path",
-            ),
-            (
-                "nika:image_generate",
-                "{ prompt: p, mode: edit, image: \"./in/a.png\", output_dir: \"./out/b.png\" }",
-                "image",
-            ),
-        ] {
-            let yaml = |read: &str| {
-                format!(
-                    "nika: w\npermits:\n  tools: [\"{tool}\"]\n  fs:\n{read}    write: [\"./out/b.png\"]\ntasks:\n  a:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n"
-                )
-            };
-            let missing = escapes_of(&yaml(""));
-            assert_eq!(missing.len(), 1, "{tool}: {missing:?}");
-            assert!(
-                missing[0].detail.contains(&format!("`{tool}` `{slot}`")),
-                "{tool}: {missing:?}"
-            );
-            assert_eq!(
-                escapes_of(&yaml("    read: [\"./in/a.png\"]\n")),
-                Vec::new(),
-                "{tool}"
-            );
-        }
+    fn a_multipart_file_part_outside_fs_read_escapes_before_the_run() {
+        let yaml = |fs: &str| {
+            format!(
+                "nika: w\npermits:\n  tools: [\"nika:fetch\"]\n  net: {{ http: [\"api.example.com\"] }}\n{fs}tasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://api.example.com/up\", method: POST, multipart: [{{ name: note, value: hi }}, {{ name: file, path: \"./in/a.csv\" }}] }} }}\n"
+            )
+        };
+        let missing = escapes_of(&yaml(""));
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].task, "a");
+        assert!(
+            missing[0]
+                .detail
+                .contains("`nika:fetch` `multipart[1].path`"),
+            "{missing:?}"
+        );
+        assert_eq!(
+            escapes_of(&yaml("  fs: { read: [\"./in/a.csv\"] }\n")),
+            Vec::new()
+        );
     }
 
     // ── the fs arm of the exec fit (2026-08-20 · the gauntlet's D2) ──

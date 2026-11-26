@@ -340,29 +340,18 @@ fn image_compose_infers_each_input_as_a_read_and_out_as_a_write() {
     assert_round_trips_clean(yaml);
 }
 
-/// On the 0.125.0 release, the inference left out the photo `image_fx` reads,
-/// so the printed block ran into NIKA-SEC-004. Every read the run gates
-/// outside the primary slot is granted, and the block re-checks clean.
+/// A `nika:fetch` multipart file part is read under `permits.fs.read` at
+/// run: the inference grants it beside the host, and the printed block
+/// re-checks clean.
 #[test]
-fn every_secondary_read_the_run_gates_is_inferred() {
-    for (tool, args) in [
-        (
-            "nika:image_fx",
-            "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
-        ),
-        (
-            "nika:chart",
-            "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.svg\" }",
-        ),
-    ] {
-        let yaml =
-            format!("nika: w\ntasks:\n  s:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n");
-        let r = infer_of(&yaml);
-        let fs = r.permits.fs.as_ref().expect("fs");
-        assert_eq!(fs.read, vec!["./in/a.png"], "{tool}");
-        assert!(r.notes.is_empty(), "{tool}: {:?}", r.notes);
-        assert_round_trips_clean(&yaml);
-    }
+fn a_multipart_file_part_is_inferred_as_a_read() {
+    let yaml = "nika: w\ntasks:\n  s:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/up\", method: POST, multipart: [{ name: file, path: \"./in/a.csv\" }, { name: note, value: hi }] } }\n";
+    let r = infer_of(yaml);
+    let fs = r.permits.fs.as_ref().expect("fs");
+    assert_eq!(fs.read, vec!["./in/a.csv"]);
+    assert!(fs.write.is_empty(), "{:?}", fs.write);
+    assert!(r.notes.is_empty(), "{:?}", r.notes);
+    assert_round_trips_clean(yaml);
 }
 
 /// A templated list hides the read set: the fs face is named partial,

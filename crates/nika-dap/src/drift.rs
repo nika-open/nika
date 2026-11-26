@@ -561,9 +561,9 @@ impl BodyUsage {
     }
 
     /// The read slots the single `path_arg` leaves out
-    /// ([`nika_cap::secondary_read_slots`] · an `image_fx` `input`, a `chart`
-    /// `data.path`, each `image_compose` input, each `fetch` `multipart:` file
-    /// part…): each literal input is a read the run needs, so the grant
+    /// ([`nika_cap::secondary_read_slots`] · each `image_compose` input, each
+    /// `fetch` `multipart:` file part): each literal input is a read the run
+    /// needs, so the grant
     /// covering it is a USE — never `declared-but-unused` advice that would
     /// order the removal of a read the run requires (the gauntlet's C-D1
     /// class). A templated list or element poisons the set: no claim.
@@ -1538,36 +1538,31 @@ mod tests {
         );
     }
 
-    /// On the 0.125.0 release, an `image_fx` author was told to remove the read
-    /// of the input photo, and the run then refused it with NIKA-SEC-004.
-    /// Every read the run gates outside the primary slot (`image_fx`
-    /// `input`, `chart` `data.path`, `image_generate` `image` and `mask`) is
-    /// a use of the read grant.
+    /// A `multipart:` list the scan cannot read (a `${{ }}` template, or a
+    /// part that is not an object) hides the files it sends: the read grant
+    /// that may cover them is never named for removal.
     #[test]
-    fn every_secondary_read_the_run_gates_is_a_use() {
-        for (tool, args) in [
-            (
-                "nika:image_fx",
-                "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ grayscale: {} }] }",
-            ),
-            (
-                "nika:chart",
-                "{ data: { path: \"./in/a.png\" }, chart: { type: bar, x: a, y: b }, out: \"./out/b.png\" }",
-            ),
-            (
-                "nika:image_generate",
-                "{ prompt: p, mode: edit, image: \"./in/a.png\", output_dir: \"./out/b.png\" }",
-            ),
-        ] {
-            let advice = drifted(&format!(
-                "nika: w\npermits:\n  tools: [\"{tool}\"]\n  fs:\n    read: [\"./in/a.png\", \"./spare/**\"]\n    write: [\"./out/b.png\"]\ntasks:\n  a:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n"
-            ));
-            let reads: Vec<&String> = advice
-                .iter()
-                .filter(|a| a.contains("`permits.fs.read` entry"))
-                .collect();
-            assert_eq!(reads.len(), 1, "{tool}: {advice:?}");
-            assert!(reads[0].contains("`./spare/**`"), "{tool}: {advice:?}");
+    fn a_multipart_list_the_scan_cannot_read_poisons_the_read_set() {
+        let advice = |multipart: &str| {
+            drifted(&format!(
+                "nika: w\nconst:\n  parts: []\n  part: x\npermits:\n  fs: {{ read: [\"./data/**\"] }}\n  tools: [\"nika:fetch\"]\n  net: {{ http: [\"api.example.com\"] }}\ntasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://api.example.com/up\", method: \"POST\", multipart: {multipart} }} }}\n"
+            ))
+        };
+        // A text part alone reads no file: the grant is named as unused.
+        let text = advice("[{ name: note, value: hi }]");
+        assert_eq!(
+            text.iter()
+                .filter(|a| a.contains("`permits.fs.read` entry") && a.contains("`./data/**`"))
+                .count(),
+            1,
+            "{text:?}"
+        );
+        for multipart in ["\"${{ const.parts }}\"", "[\"${{ const.part }}\"]"] {
+            let hidden = advice(multipart);
+            assert!(
+                !hidden.iter().any(|a| a.contains("`permits.fs.read` entry")),
+                "{multipart}: {hidden:?}"
+            );
         }
     }
 

@@ -34,7 +34,7 @@ use std::collections::BTreeSet;
 
 use super::permits_fit::{
     BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, exec_url_host, exec_url_tokens,
-    judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace,
+    judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace, raw_arg,
     resolve_const_argv, templated_url_host, url_host,
 };
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawTask, RawWorkflow};
@@ -558,9 +558,13 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
                 }
                 None => {
                     c.partial.net = true;
+                    // A literal authority the template follows (`https://a.example/x?k=${{ … }}`)
+                    // names the host, as the escape scan and the leak law read it: whether the
+                    // destination is decided is asked of that host.
+                    let host = raw_arg(a, url_arg).and_then(templated_url_host);
                     c.host_note(
                         id,
-                        None,
+                        host.as_deref(),
                         format!(
                             "task `{id}` reaches a dynamic URL — `net.http` cannot express \
                              'any host'; add the resolved host(s) before running"

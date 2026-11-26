@@ -343,6 +343,10 @@ fn a_writer_that_records_the_failure_is_admitted_on_failure_and_that_clears() {
             && text.contains("admit it with `after: { verify: failure }` to keep its file"),
         "{text}"
     );
+    assert_eq!(
+        text,
+        format!("{} {FAILURE_REPAIR}", quarantine_lead("`report`"))
+    );
     // Neither gate the general advice names is offered to it: `success` leaves the `.error`
     // read no state to run on, `terminal` restates it.
     for gate in ["success", "terminal"] {
@@ -371,4 +375,61 @@ fn each_writer_beside_an_assert_is_offered_the_gate_that_clears_it() {
             && text.contains("`report` reads `tasks.verify.error`"),
         "{text}"
     );
+    assert_eq!(
+        text,
+        format!(
+            "{} Gate `save` on the assert (`after: {{ verify: success }}`) so a red assert stops \
+             it before it writes, or admit it with `after: {{ verify: terminal }}` to keep its \
+             file from a red run. {FAILURE_REPAIR}",
+            quarantine_lead("`save` · `report`")
+        )
+    );
+}
+
+/// The first sentences of the `assert-quarantine` hint on `verify`, for the writers it names.
+fn quarantine_lead(writers: &str) -> String {
+    format!(
+        "`nika:assert` on `verify` does not gate {writers}: they can still write when it fails, \
+         and a failed run (this assert or any task) moves each file a `nika:write`/`nika:edit` \
+         task created into `.nika/quarantine/<run>/`. A file that existed before the run stays \
+         in place, its prior bytes kept under `originals/`; a writer admitted by `after:` on \
+         `failure`, `terminal` or `unwind` keeps its file."
+    )
+}
+
+/// The repair the hint names for `report`, which reads `tasks.verify.error`.
+const FAILURE_REPAIR: &str = "`report` reads `tasks.verify.error`, so it writes the record of \
+                              the failure: admit it with `after: { verify: failure }` to keep \
+                              its file; it then runs only when `verify` fails (`success` would \
+                              leave that read no state to run on, and `terminal` restates it)";
+
+/// Three writes, two of them in `group: reports`, and an assert that folds the group: only the
+/// write outside the fold can finish on a red assert, and gating it clears the hint.
+#[test]
+fn an_assert_that_folds_a_group_names_only_the_writer_outside_it() {
+    let outside = GROUP_THEN_VERIFY
+        .replace("\"out/b.txt\"]", "\"out/b.txt\", \"out/c.txt\"]")
+        .replace(
+            "  verify:\n",
+            "  write_c:\nGATE    invoke: { tool: \"nika:write\", args: { path: out/c.txt, content: \
+             \"c\" } }\n  verify:\n",
+        );
+    let open = outside.replace("GATE", "");
+    assert_eq!(
+        hints(&open),
+        vec![("assert-quarantine".to_owned(), "verify".to_owned())]
+    );
+    assert_eq!(
+        advice(&open, "assert-quarantine"),
+        format!(
+            "{} Gate `write_c` on the assert (`after: {{ verify: success }}`) so a red assert \
+             stops it before it writes, or admit it with `after: {{ verify: terminal }}` to keep \
+             its file from a red run",
+            quarantine_lead("`write_c`")
+        )
+    );
+    for gate in ["success", "terminal"] {
+        let applied = outside.replace("GATE", &format!("    after: {{ verify: {gate} }}\n"));
+        assert_eq!(hints(&applied), Vec::<(String, String)>::new(), "{gate}");
+    }
 }

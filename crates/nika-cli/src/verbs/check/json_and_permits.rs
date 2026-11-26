@@ -142,6 +142,11 @@ fn infer_permits_grants_only_a_host_the_secret_is_cleared_for() {
         "{}",
         out.text
     );
+    assert_eq!(
+        out.text,
+        "permits:\n  net: { http: [\"crm.example.com\"] }\n  exec: false\n  tools: \
+         [\"nika:fetch\"]\n"
+    );
     assert_inferred_boundary_parses(&out.text);
 
     let undecided = dir.join("undecided.nika");
@@ -166,5 +171,48 @@ fn infer_permits_grants_only_a_host_the_secret_is_cleared_for() {
         "{}",
         review[0]
     );
+    assert_eq!(out.text, withheld_output("push", "other.example.com"));
+    assert_inferred_boundary_parses(&out.text);
+}
+
+/// The text `--infer-permits` prints for a lone `nika:fetch` whose host it leaves out because
+/// `task` would send `secrets.token` there and no rule of that secret allows it.
+fn withheld_output(task: &str, host: &str) -> String {
+    format!(
+        "permits:\n  exec: false\n  tools: [\"nika:fetch\"]\n\n# review — effects this block leaves \
+         out:\n#   · `{task}` would send `secrets.token` to {host}, which no `egress:` rule of that \
+         secret allows: send it to a destination the file already allows for that secret, or \
+         take the secret out of this request. Letting {host} receive `secrets.token` is a \
+         decision for the person who owns that secret; `{host}` is not inferred\n"
+    )
+}
+
+/// A secret in the query of a URL whose host is written literally: the printed review line
+/// asks the rule about that host, as `check` does, and names it.
+#[test]
+fn infer_permits_names_the_literal_host_of_a_url_that_carries_a_secret() {
+    let dir = std::env::temp_dir().join(format!("nika-infer-query-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let body = |rule: &str| {
+        format!(
+            "nika: query\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    egress:\n      \
+             - to: \"nika:fetch\"\n        host: \"{rule}\"\npermits:\n  tools: [\"nika:fetch\"]\n\
+             tasks:\n  send:\n    invoke:\n      tool: \"nika:fetch\"\n      args: {{ url: \
+             \"https://api.example.com/in?key=${{{{ secrets.token }}}}\" }}\n"
+        )
+    };
+    let allowed = dir.join("allowed.nika");
+    std::fs::write(&allowed, body("api.example.com")).expect("fixture");
+    let out = run_infer_permits(allowed.to_str().expect("utf8"), false);
+    assert_eq!(
+        out.text,
+        "permits:\n  exec: false\n  tools: [\"nika:fetch\"]\n\n# review — effects this block \
+         leaves out:\n#   · task `send` reaches a dynamic URL — `net.http` cannot express 'any \
+         host'; add the resolved host(s) before running\n"
+    );
+    let elsewhere = dir.join("elsewhere.nika");
+    std::fs::write(&elsewhere, body("crm.example.com")).expect("fixture");
+    let out = run_infer_permits(elsewhere.to_str().expect("utf8"), false);
+    assert_eq!(out.text, withheld_output("send", "api.example.com"));
     assert_inferred_boundary_parses(&out.text);
 }

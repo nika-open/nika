@@ -15,11 +15,10 @@
   included; a guard in `when:` carries none. `check --infer-permits` leaves
   out a host the request's secret is not cleared for, marks the net face
   partial and prints one review line naming the task, the secret and the
-  host. A `group.<name>` read now carries what its members received, so a
-  task that sends a member's record on is judged as one that reads it by
-  `tasks.<id>`. The SECRETS row offers an exact rule form only when the
-  secret has one rule and one task reaches one destination it can pin: a
-  `host:` pin for a literal host, `host_from_self` for a secret URL, none
-  for a destination computed at run or a secret with several rules or
-  tasks. `check --json` adds `carrier` on a secret finding, `pins` on a
-  used secret and `host_from_self` on a clearance.
+  host. When no rule of the secret pins a host, the SECRETS row offers an
+  exact rule form only when the secret has one rule and one task reaches
+  one destination it can pin: a `host:` pin for a literal host,
+  `host_from_self` for a secret URL, none for a destination computed at
+  run or a secret with several rules or tasks. `check --json` adds
+  `carrier` on a secret finding, `pins` on a used secret and
+  `host_from_self` on a clearance.

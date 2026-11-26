@@ -38,7 +38,7 @@ use crate::retry::jitter_key;
 pub(crate) use crate::retry::on_error_applies;
 use crate::usage::UsageSplit;
 use crate::witness::PermitWitness;
-pub(crate) use with_map::references_loop_locals;
+pub(crate) use with_map::{folded_groups, references_loop_locals};
 use with_map::{render_boundary_with, render_with};
 
 mod fan_out;
@@ -69,9 +69,11 @@ mod declassify;
 mod failed;
 mod finally;
 mod finish;
+mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
 use finish::assemble_ran_finish;
+pub(crate) use secret_route::SecretRoutes;
 
 pub(crate) use declassify::{DeclassifyEvidence, declassify_evidence};
 pub(crate) use failed::FailedOutcome;
@@ -357,6 +359,11 @@ where
         if let Some(finish) = gate_finish(task, id.clone(), records) {
             return finish;
         }
+        // NIKA-SEC-006 · a secret in a route (`model:`, `cwd:`, `images.save:`, a
+        // media builtin's `args.model`) refuses it before any render.
+        if let Some(finish) = secret_route::refused_finish(&id, task, resume_ctx.secret_routes()) {
+            return finish;
+        }
 
         // ── The boundary (spec 03 §dispatch pipeline) — `with:`
         //    materializes, then `when:` judges over LOCAL names.
@@ -374,7 +381,8 @@ where
         // AUTHORED (an `--answer` binding below is the operator's act,
         // never an ingress) over the wave-frozen records. Carried on the
         // Finish; the settle spine stamps it.
-        let integrity = crate::integrity::task_integrity(task, records);
+        let integrity =
+            crate::integrity::task_integrity(task, records, &folded_groups(task, &wf.tasks));
 
         // ── ADR-099 resume identity + the skip verdict — extracted
         //    (the 100-line fn ratchet · semantics unchanged) ──
@@ -878,15 +886,15 @@ where
             // The `returns:` contract, resolved ONCE (spec 09 · W3) — `None` = gradual.
             let contract = crate::contract::TaskContract::of(task, types);
             // F-O1 PR-2 · the re-gate's per-template oracle — computed ONCE, used per attempt.
-            let value_taint = crate::integrity::ValueTaint::of_task(task, scope.records());
+            let groups = folded_groups(task, &wf.tasks);
+            let value_taint = crate::integrity::ValueTaint::of_task(task, scope.records(), &groups);
             // law 6 · the child budget reads the ledger AT CALL TIME (per attempt).
             let ctx = || {
                 let mut ctx = self.task_ctx((task, wf), budget, ledger, witness, run_start);
                 ctx.stopped = Some(stopped.clone());
                 // B5 · one answer, one ask: a replay never re-arms an answer already spent.
-                if agent_buffer.gate_answer_spent() {
-                    ctx.gate_answer = None;
-                }
+                ctx.gate_answer
+                    .take_if(|_| agent_buffer.gate_answer_spent());
                 ctx
             };
             let attempts = async {

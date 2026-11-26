@@ -13,7 +13,7 @@
     ],
     "provenance": {
       "cognition": "deterministicOnly",
-      "compiler_version": "0.125.0",
+      "compiler_version": "0.125.1",
       "decision": {
         "intent_sha256": "5867022fb30356e348ff06f6f31d9a5538c6bcd9cfe99d6ae36ba6ff779274d4",
         "ledger": [
@@ -183,7 +183,7 @@
         "unknowns": []
       },
       "skeleton": null,
-      "spec_pin": "2edc285a3f376c24990898baf5b37b161e5e638a",
+      "spec_pin": "810bb194a6bdbf3d7e4a5d3c4339a53edf47cac5",
       "strategy": "hot",
       "suggested_file": null
     },

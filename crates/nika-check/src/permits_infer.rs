@@ -176,7 +176,7 @@ pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
 /// `needed`, the certificate, composition) keeps [`infer`]: what the body reaches is a fact.
 pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
     let mut c = collect_workflow(wf);
-    let flow = crate::flow::facts_of(wf);
+    let flow = crate::destination::facts_of(wf);
     let destinations = crate::destination::Destinations::of(wf, &flow);
     for (task, host) in std::mem::take(&mut c.host_requests) {
         if let Some(secret) = destinations.undecided(&task, Some(&host)) {

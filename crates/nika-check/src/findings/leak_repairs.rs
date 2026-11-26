@@ -59,6 +59,21 @@ fn judged(reason: &LeakReason) -> &'static str {
             "fix: `host_from_self` needs the destination to be exactly `${{ secrets.token }}` \
              with no other secret in the payload (the non-occlusion guard)"
         }
+        LeakReason::ModelRoute => {
+            "fix: a model is a route, not a secret, and no `egress:` rule clears \
+             `secrets.token` in `model:` — name the model there, or read it from `inputs:` or \
+             `const:` (`model: \"${{ inputs.model }}\"`)"
+        }
+        LeakReason::WorkingDirectory => {
+            "fix: a working directory is a path, not a secret, and no `egress:` rule clears \
+             `secrets.token` in `cwd:` — name the directory there, or read it from `inputs:` or \
+             `const:` (`cwd: \"${{ inputs.dir }}\"`)"
+        }
+        LeakReason::ImageSavePath => {
+            "fix: an image's path is a path, not a secret, and no `egress:` rule clears \
+             `secrets.token` in `images.save:` — name the path there, or read it from `inputs:` \
+             or `const:` (`save: \"./out/${{ inputs.name }}.png\"`)"
+        }
     }
 }
 
@@ -79,6 +94,9 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
         LeakReason::DerivedDestination,
         LeakReason::HostOnSelfDestination,
         LeakReason::SelfShapeBroken,
+        LeakReason::ModelRoute,
+        LeakReason::WorkingDirectory,
+        LeakReason::ImageSavePath,
     ] {
         let text = leak_fix(&leak(reason.clone()));
         assert_eq!(text, judged(&reason), "{reason:?}");
@@ -139,5 +157,20 @@ fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
     );
     for widening in WIDENINGS {
         assert!(!text.contains(widening), "{widening} · {text}");
+    }
+}
+
+/// A secret in a route is refused whatever its `egress:`, however it got there: the route's
+/// repair wins over the repair for a record that carried the secret.
+#[test]
+fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
+    for reason in [
+        LeakReason::ModelRoute,
+        LeakReason::WorkingDirectory,
+        LeakReason::ImageSavePath,
+    ] {
+        let mut carried = leak(reason.clone());
+        carried.carrier = Some("login".to_owned());
+        assert_eq!(leak_fix(&carried), judged(&reason), "{reason:?}");
     }
 }

@@ -205,7 +205,7 @@ pub use risk::{RiskGrade, risk_grade, wildcard_grants};
 pub use run_decl::RunDeclFinding;
 pub use schema_lint::SchemaLintFinding;
 pub use schema_typing::{SchemaTypeFinding, UnverifiableOutputRef};
-pub use secrets::{SecretEgress, SecretLeak};
+pub use secrets::{SecretEgress, SecretLeak, secret_route_leaks};
 pub use slots::{MARKER_OPEN, SlotFinding};
 pub use tools::{MissingArg, UnknownArg, UnknownTool};
 
@@ -757,13 +757,13 @@ pub(crate) fn check_calls(
     mcp_tool_roles: mcp_roles::McpRoleMap,
 ) -> CheckReport {
     let (conformance, topo_waves, edges) = dag_facts(wf);
-    // One IFC pass over the DAG — the taint fact base both leak reports
-    // read. An empty wave order (conformance failure) taints nothing:
-    // the analysis is simply skipped, never wrong.
+    // One IFC pass over every task — the taint fact base both leak reports
+    // read. The wave order only orders its sweeps: with an empty one (a
+    // conformance failure) the pass still runs, in declaration order.
     let flow = flow::analyze_flow(wf, &topo_waves);
-    // The engineering read shares the same gating: a valid order or no
-    // claim (its write-write conflicts ride the dedicated finding class
-    // — F-P15 · the law, never advisory).
+    // Unlike the IFC pass, the engineering read needs a valid order:
+    // without one it makes no claim (its write-write conflicts ride the
+    // dedicated finding class — F-P15 · the law, never advisory).
     let dag_read = if conformance.is_empty() {
         analysis::read_dag(wf, &topo_waves)
     } else {

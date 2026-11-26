@@ -195,7 +195,14 @@ where
         let cleanup_scope =
             (bags.scope(&records)).with_task_context(None, None, None, scope.permits());
         let mut receipts = Vec::new();
+        // A cleanup is a task: a secret in one of its routes refuses it before
+        // anything renders, journaled like any cleanup failure.
+        let routes = super::SecretRoutes::of(wf);
         for (index, cleanup) in cleanups {
+            if let Some(refused) = routes.refusal(&cleanup.id.value) {
+                Self::journal_cleanup_failure(witness, index, refused);
+                continue;
+            }
             let mut entries = self
                 .run_one_cleanup(cleanup, wf, &cleanup_scope, witness, index, seams)
                 .await;
@@ -248,7 +255,8 @@ where
         // Mini-tasks carry no `returns:` (closed shape) — no contract.
         // The cleanup's bindings retain their provenance through the same
         // re-gate oracle as the main lane (F-O1 PR-2).
-        let value_taint = crate::integrity::ValueTaint::of_task(cleanup, scope.records());
+        let groups = super::folded_groups(cleanup, &wf.tasks);
+        let value_taint = crate::integrity::ValueTaint::of_task(cleanup, scope.records(), &groups);
         // Resolve the receipt at the same boundary as the lift, including
         // the parent's fresh value. A closed gate or failed binding above
         // never exercises the door and therefore produces no receipt.

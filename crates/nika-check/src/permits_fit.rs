@@ -86,7 +86,7 @@ pub struct CapabilityEscape {
 /// every run, not just the failure path).
 #[must_use]
 pub fn scan_escapes(wf: &RawWorkflow) -> Vec<CapabilityEscape> {
-    scan_escapes_with(wf, &crate::flow::facts_of(wf))
+    scan_escapes_with(wf, &crate::destination::facts_of(wf))
 }
 
 /// The escapes found so far, and the destinations a host grant must ask about.

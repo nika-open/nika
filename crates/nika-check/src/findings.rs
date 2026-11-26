@@ -125,8 +125,10 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 
 /// The fix text for one refused edge — names the LAYER that failed (the
 /// 2026-07-29 audit · run 4) and never proposes a wider `egress:`: no new
-/// `to:` sink, no new host. A secret reaches a sink in two ways, and the
-/// repair differs:
+/// `to:` sink, no new host. A secret in a route (a `model:`, a `cwd:`, an
+/// `images.save:`) is refused whatever its `egress:`, however it got there,
+/// and its repair names the value to write in place of the secret. A secret
+/// reaches an effect in two ways, and the repair differs:
 ///
 /// - **carried** — the task reads another task's record and the secret rides
 ///   it (`carrier`). The author never sent the secret there; clearing the
@@ -144,7 +146,11 @@ fn leak_fix(l: &SecretLeak) -> String {
     use super::declass::LeakReason as R;
     let secret = &l.secret;
     let task = &l.task;
-    if let Some(carrier) = &l.carrier {
+    let route = matches!(
+        l.reason,
+        R::ModelRoute | R::WorkingDirectory | R::ImageSavePath
+    );
+    if let Some(carrier) = l.carrier.as_ref().filter(|_| !route) {
         return carried_fix(task, secret, carrier);
     }
     match &l.reason {
@@ -182,6 +188,24 @@ fn leak_fix(l: &SecretLeak) -> String {
         ),
         R::SelfShapeBroken => format!(
             "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"
+        ),
+        R::ModelRoute => format!(
+            "fix: a model is a route, not a secret, and no `egress:` rule clears `secrets.{}` in `{}:` — name the model there, or read it from `inputs:` or `const:` (`model: \"${{{{ inputs.model }}}}\"`)",
+            l.secret,
+            // A media builtin's model is an argument of its call.
+            if l.sink == "invoke.args.model" {
+                "args.model"
+            } else {
+                "model"
+            }
+        ),
+        R::WorkingDirectory => format!(
+            "fix: a working directory is a path, not a secret, and no `egress:` rule clears `secrets.{}` in `cwd:` — name the directory there, or read it from `inputs:` or `const:` (`cwd: \"${{{{ inputs.dir }}}}\"`)",
+            l.secret
+        ),
+        R::ImageSavePath => format!(
+            "fix: an image's path is a path, not a secret, and no `egress:` rule clears `secrets.{}` in `images.save:` — name the path there, or read it from `inputs:` or `const:` (`save: \"./out/${{{{ inputs.name }}}}.png\"`)",
+            l.secret
         ),
     }
 }

@@ -15,16 +15,27 @@
 //! the fix, and nothing writes that host on the owner's behalf.
 //!
 //! Every site that names a host grant asks [`Destinations::undecided`] and renders its repair
-//! with [`host_grant_repair`]. The secrets a request carries are the flow analysis's
-//! ([`FlowFacts::carried_secrets`]), the facts the SECRETS laws judge: a value that reaches the
-//! request (its URL, query, headers, body or a multipart part), never a guard in `when:`.
+//! with [`host_grant_repair`]. The secrets a request carries are the ones the flow analysis finds
+//! reaching its effect, sanctioned or not, the facts the SECRETS laws judge: a value that reaches
+//! the request (its URL, query, headers, body or a multipart part), through a `with:` alias, a
+//! `for_each:` item, a task's record or a `group.<name>` fold, never a guard in `when:`.
 
 use std::collections::BTreeMap;
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::EgressRule;
 
-use crate::flow::FlowFacts;
+use crate::flow::{FlowFacts, analyze_flow};
+
+/// The flow facts of `wf` on its own, for a reader outside `check`: the analyzer's waves order
+/// the sweeps when the file has an order, declaration order otherwise (the order decides how
+/// fast the facts settle, never what they are).
+pub(crate) fn facts_of(wf: &RawWorkflow) -> FlowFacts {
+    let waves = crate::analyzer::analyze(wf)
+        .map(|analyzed| analyzed.topo_waves)
+        .unwrap_or_default();
+    analyze_flow(wf, &waves)
+}
 
 /// The requests that carry a secret, and the rules that decide where each secret may go.
 pub(crate) struct Destinations<'w> {
@@ -45,8 +56,9 @@ impl<'w> Destinations<'w> {
         let mut requests = BTreeMap::new();
         for (idx, task) in wf.tasks.iter().enumerate() {
             let carried: Vec<&'w str> = flow
-                .carried_secrets(idx)
-                .filter_map(|secret| rules.get_key_value(secret).map(|(name, _)| *name))
+                .effect_taints(idx)
+                .filter_map(|trace| rules.get_key_value(trace.secret.as_str()))
+                .map(|(name, _)| *name)
                 .collect();
             if !carried.is_empty() {
                 requests.insert(task.value.id.value.as_str(), (&task.value.action, carried));

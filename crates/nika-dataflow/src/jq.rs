@@ -18,7 +18,7 @@
 //! - `NIKA-VAR-004` · the jq program errored at runtime (incl. a program
 //!   that does not compile · authoring error · single class at v0).
 
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{Compiler, Ctx, Vars, data as jaq_data};
 use jaq_json::{Val, read};
 use nika_cap::JqClock;
@@ -91,7 +91,7 @@ pub fn eval_binding(
                 path: (),
             },
         )
-        .map_err(|errs| runtime_err(name, &format!("jq program error: {errs:?}")))?;
+        .map_err(|errs| runtime_err(name, &format!("jq program error: {}", render_load(&errs))))?;
     let filter = Compiler::default()
         .with_funs(funs)
         .with_global_vars([nika_cap::JQ_RUN_START_VAR])
@@ -177,6 +177,36 @@ fn unwrap_without_exit(name: &str, result: jaq_core::ValX<'_, Val>) -> Result<Va
 ///
 /// The same three-line shape is mirrored at the other two jq seams; the shared
 /// half (the list, the sentence) lives in `nika_cap::expr`.
+/// What jaq expected where it stopped reading the program, and the text there (at most 24
+/// characters): never the program itself, which jaq's error carries whole.
+fn render_load(errs: &[(File<&str, ()>, LoadError<&str>)]) -> String {
+    let Some((_, first)) = errs.first() else {
+        return "does not parse".to_owned();
+    };
+    let near = |expected: &str, at: &str| {
+        let at = at.trim();
+        if at.is_empty() {
+            format!("expected {expected} (unexpected end of input)")
+        } else {
+            let snippet: String = at.chars().take(24).collect();
+            format!("expected {expected} near `{snippet}`")
+        }
+    };
+    match first {
+        LoadError::Io(v) => v
+            .first()
+            .map_or_else(|| "io error".to_owned(), |(_, m)| format!("io: {m}")),
+        LoadError::Lex(v) => v.first().map_or_else(
+            || "lexing error".to_owned(),
+            |(exp, at)| near(exp.as_str(), at),
+        ),
+        LoadError::Parse(v) => v.first().map_or_else(
+            || "parse error".to_owned(),
+            |(exp, at)| near(exp.as_str(), at),
+        ),
+    }
+}
+
 #[allow(clippy::type_complexity)] // the shape is jaq's `compile::Errors`, not ours
 fn render_compile<U>(errs: &[(File<&str, ()>, Vec<(&str, U)>)]) -> String {
     errs.first().and_then(|(_, v)| v.first()).map_or_else(
@@ -240,6 +270,30 @@ mod tests {
                     && message.contains("16777218 bytes")
                     && message.contains("ceiling is 16777216")
         ));
+    }
+
+    /// A program jaq does not parse is told what jaq expected where it stopped; the program itself
+    /// is never echoed back, however long it is.
+    #[test]
+    fn a_program_that_does_not_parse_is_told_where_it_stops_and_never_echoed() {
+        let long = format!(".{} | .a +", "marker".repeat(500));
+        let err = eval("broken", &long, &serde_json::json!({})).expect_err("does not parse");
+        let DataflowError::OutputBinding { code, message } = &err else {
+            panic!("a binding error: {err:?}");
+        };
+        assert_eq!(*code, "NIKA-VAR-004");
+        assert!(
+            message.starts_with("output binding `broken` · jq program error: expected ")
+                && !message.contains("markermarker")
+                && !message.contains("File"),
+            "{message:.300}"
+        );
+        let near = eval("near", ".a | | .b", &serde_json::json!({})).expect_err("a missing term");
+        assert!(
+            near.to_string()
+                .ends_with("jq program error: expected term near `|`"),
+            "{near}"
+        );
     }
 
     #[test]

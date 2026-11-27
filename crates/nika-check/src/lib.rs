@@ -1054,18 +1054,24 @@ tasks:
 
     /// A project file is read under `permits.fs.read`: the legal-zero advice
     /// (`permits: {}`) would refuse it, so the hint stays silent (the replay
-    /// sweep of 0.125.0 measured `NIKA-SEC-004` after the advice).
+    /// sweep of 0.125.0 measured `NIKA-SEC-004` after the advice). The same
+    /// task with its prompt and system written inline is offered the hint.
     #[test]
     fn the_legal_zero_hint_is_silent_when_a_project_file_is_read() {
-        for body in [
-            "prompt: { file: \"prompts/a.md\" }",
-            "prompt: \"hi\", system: { file: \"prompts/a.md\" }",
+        for (body, offered) in [
+            ("prompt: { file: \"prompts/a.md\" }", false),
+            ("prompt: \"hi\", system: { file: \"prompts/a.md\" }", false),
+            ("prompt: \"hi\"", true),
+            ("prompt: \"hi\", system: \"be brief\"", true),
         ] {
             let r = check_yaml(&format!(
                 "nika: w\nmodel: mock/echo\ntasks:\n  a:\n    infer: {{ {body}, max_tokens: 5 }}\n"
             ));
-            assert!(
-                !r.hints.iter().any(|h| h.kind == "permits"),
+            assert_eq!(
+                r.hints
+                    .iter()
+                    .any(|h| h.kind == "permits" && h.advice.contains("permits: {}")),
+                offered,
                 "{body}: {:?}",
                 r.hints
             );

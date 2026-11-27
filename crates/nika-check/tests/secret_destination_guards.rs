@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+#![allow(clippy::expect_used, reason = "required fixture assertions")]
+
+//! Whether a request's destination is decided, at each site that asks: the grant `NIKA-SEC-004`
+//! prints, and the hosts `--infer-permits` leaves out. Each test holds one reading: the self
+//! shape of a rule, every secret one request carries, a URL an `exec:` command names, and a
+//! loopback host.
+
+use nika_check::{check, infer_permits};
+use nika_schema::{FileId, ParseMode, parse};
+
+/// The `NIKA-SEC-004` messages of `source`.
+fn grants(source: &str) -> Vec<String> {
+    let workflow = parse(source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    check(&workflow)
+        .findings
+        .into_iter()
+        .filter(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
+        .map(|f| f.message)
+        .collect()
+}
+
+/// The notes `--infer-permits` prints for `source`.
+fn notes(source: &str) -> Vec<String> {
+    let workflow = parse(source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    infer_permits(&workflow).notes
+}
+
+/// A webhook whose URL is the secret, under a rule that reads its host from the secret: the
+/// destination is decided, so the grant for the host computed at run is plain.
+#[test]
+fn a_self_url_under_its_self_rule_is_given_the_plain_grant() {
+    let source = "nika: self-hook\nsecrets:\n  hook: { source: env, key: HOOK, egress: [{ to: \
+                  \"nika:notify\", host_from_self: true }] }\npermits:\n  tools: \
+                  [\"nika:notify\"]\ntasks:\n  page:\n    invoke: { tool: \"nika:notify\", args: \
+                  { channel: webhook, target: \"${{ secrets.hook }}\", message: down } }\n";
+    let found = grants(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].ends_with(
+            "fix: add the host to permits.net.http (a secret-borne webhook still needs its host \
+             named: `egress:` sanctions the FLOW, permits.net.http grants the CAPABILITY · spec \
+             01-envelope §③)"
+        ),
+        "{}",
+        found[0]
+    );
+}
+
+/// `send` carries `alpha`, which a rule lets reach crm.example.com, and `beta`, which no rule
+/// lets reach it: the grant would send `beta` there, so the repair is the narrow one, and it
+/// names `beta`.
+#[test]
+fn every_secret_a_request_carries_decides_its_destination() {
+    let source = "nika: two-secrets\nsecrets:\n  alpha: { source: env, key: A, egress: [{ to: \
+                  \"nika:fetch\", host: \"crm.example.com\" }] }\n  beta: { source: env, key: B, \
+                  egress: [{ to: \"nika:fetch\", host: \"other.example.com\" }] }\npermits:\n  \
+                  tools: [\"nika:fetch\"]\n  net: { http: [\"other.example.com\"] }\ntasks:\n  \
+                  send:\n    invoke: { tool: \"nika:fetch\", args: { url: \
+                  \"https://crm.example.com/x\", headers: { x-a: \"${{ secrets.alpha }}\", x-b: \
+                  \"${{ secrets.beta }}\" } } }\n";
+    let found = grants(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains(
+            "fix: `send` would send `secrets.beta` to crm.example.com, which no `egress:` rule \
+             of that secret allows"
+        ),
+        "{}",
+        found[0]
+    );
+}
+
+/// `call` runs `curl` with the token to api.example.com, outside `permits.net.http`. A rule with
+/// no host on `exec` decides that destination: the grant is plain, and `--infer-permits` writes
+/// the host. A rule on `nika:jq` alone decides none: the repair is the narrow one, and the host
+/// is left out with its note.
+#[test]
+fn an_exec_url_is_judged_on_the_secret_it_carries() {
+    let curl = |rules: &str| {
+        format!(
+            "nika: curl-call\nsecrets:\n  token: {{ source: env, key: TOKEN, egress: [{rules}] \
+             }}\npermits:\n  exec: [\"curl\"]\n  net: {{ http: [\"other.example.com\"] }}\n\
+             tasks:\n  call:\n    exec: {{ command: [\"curl\", \"-H\", \"x-key: ${{{{ \
+             secrets.token }}}}\", \"https://api.example.com/x\"] }}\n"
+        )
+    };
+    let decided = curl("{ to: exec }");
+    assert_eq!(
+        grants(&decided),
+        [
+            "exec URL host `api.example.com` is outside permits.net.http (task `call`) — fix: add \
+          \"api.example.com\" to permits.net.http"
+        ]
+    );
+    assert!(
+        !notes(&decided)
+            .iter()
+            .any(|n| n.contains("is not inferred")),
+        "{:?}",
+        notes(&decided)
+    );
+    let undecided = curl("{ to: \"nika:jq\" }");
+    let found = grants(&undecided);
+    assert!(
+        found.len() == 1
+            && found[0].contains(
+                "fix: `call` would send `secrets.token` to api.example.com, which no `egress:` \
+                 rule of that secret allows"
+            ),
+        "{found:?}"
+    );
+    assert!(
+        notes(&undecided).iter().any(|n| n
+            .starts_with("`call` would send `secrets.token` to api.example.com")
+            && n.ends_with("`api.example.com` is not inferred")),
+        "{:?}",
+        notes(&undecided)
+    );
+}
+
+/// A loopback host is never inferred, and its note teaches the opt-in. When the request carries a
+/// secret no rule lets reach it, the note says so in place of the opt-in.
+#[test]
+fn a_loopback_host_a_secret_would_reach_is_left_to_the_owner() {
+    let source = "nika: loopback\nsecrets:\n  token: { source: env, key: TOKEN, egress: [{ to: \
+                  \"nika:fetch\", host: \"crm.example.com\" }] }\npermits:\n  tools: \
+                  [\"nika:fetch\"]\ntasks:\n  local:\n    invoke: { tool: \"nika:fetch\", args: { \
+                  url: \"http://127.0.0.1:8080/x\", headers: { x-key: \"${{ secrets.token }}\" } \
+                  } }\n";
+    let found = notes(source);
+    assert!(
+        found.iter().any(|n| n.starts_with(
+            "`local` would send `secrets.token` to 127.0.0.1, which no `egress:` rule"
+        ) && n.ends_with("`127.0.0.1` is not inferred")),
+        "{found:?}"
+    );
+}

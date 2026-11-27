@@ -449,3 +449,70 @@ tasks:
         "{out}"
     );
 }
+
+/// One rule pins crm.example.com on `nika:notify`, one pins no host on `nika:fetch`, and one task
+/// sends to other.example.com: a form that replaces the `egress:` list would name both sinks in
+/// one `to:` and drop the notify rule, so the row prints none.
+#[test]
+fn a_rule_list_over_two_sinks_is_offered_no_single_form() {
+    let yaml = relay("crm.example.com", true).replace(
+        r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }]"#,
+        r#"egress: [{ to: "nika:notify", host: "crm.example.com" }, { to: "nika:fetch" }]"#,
+    );
+    let out = console(&yaml);
+    assert_eq!(
+        rung(&out, "SECRETS")[1..],
+        [
+            " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:notify \
+             · nika:fetch pins crm.example.com on nika:notify, not other.example.com, and a rule \
+             with no host clears any host the tool reaches"
+        ],
+        "{out}"
+    );
+}
+
+/// One rule with no host clears two sends of `token`: `to_a` to a.example.com, and `to_h` to a
+/// host computed at run. The form that pins a.example.com would leave `to_h` no rule, so the row
+/// prints none, and the file it would print refuses `to_h`.
+#[test]
+fn a_rule_that_clears_a_second_send_is_offered_no_single_form() {
+    let yaml = r#"nika: two-sends
+secrets:
+  token: { source: env, key: TOKEN, egress: [{ to: "nika:fetch" }] }
+inputs:
+  h: { type: string, default: "b.example.com" }
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["a.example.com", "b.example.com"] }
+tasks:
+  to_a:
+    invoke: { tool: "nika:fetch", args: { url: "https://a.example.com/x", headers: { authorization: "Bearer ${{ secrets.token }}" } } }
+  to_h:
+    with: { h: "${{ inputs.h }}" }
+    invoke: { tool: "nika:fetch", args: { url: "https://${{ with.h }}/x", headers: { authorization: "Bearer ${{ secrets.token }}" } } }
+"#;
+    let out = console(yaml);
+    let rows: Vec<&str> = rung(&out, "SECRETS")
+        .into_iter()
+        .filter(|row| row.contains("→ a.example.com"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to nika:fetch pins \
+             no host (any host the tool reaches) · `token` has more than one rule or more than one \
+             task, so no single form replaces its `egress:` list"
+        ],
+        "{out}"
+    );
+    let pinned = yaml.replace(
+        r#"egress: [{ to: "nika:fetch" }]"#,
+        r#"egress: [{ to: "nika:fetch", host: "a.example.com" }]"#,
+    );
+    let leaks: Vec<String> = nika_check::check(&parsed(&pinned))
+        .secret_leaks
+        .into_iter()
+        .map(|l| l.task)
+        .collect();
+    assert_eq!(leaks, ["to_h"]);
+}

@@ -1141,15 +1141,34 @@ tasks:
         assert!(nika_check::check(&wf).secret_leaks.is_empty());
     }
 
+    /// The host the row would pin is not written in the URL: computed at run, or taken from
+    /// `const:`, known before the run. Neither is offered a pin, and the row says why without
+    /// calling a `const:` value computed at run.
     #[test]
-    fn a_destination_computed_at_run_is_offered_no_pin() {
-        let yaml = "nika: computed\nsecrets:\n  key: { source: env, key: KEY, egress: [{ to: \"nika:fetch\" }] }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  path: { type: string, default: x }\ntasks:\n  call:\n    with: { p: \"${{ inputs.path }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://${{ with.p }}/v1\", headers: { authorization: \"Bearer ${{ secrets.key }}\" } }\n";
-        let out = console(yaml);
-        assert_eq!(exact_form(&out), None, "{out}");
-        assert!(
-            out.contains("the destination is computed at run, so no `host:` can pin it"),
-            "{out}"
-        );
+    fn a_url_whose_host_is_not_written_in_it_is_offered_no_pin() {
+        let computed = "nika: computed\nsecrets:\n  key: { source: env, key: KEY, egress: [{ to: \"nika:fetch\" }] }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  path: { type: string, default: x }\ntasks:\n  call:\n    with: { p: \"${{ inputs.path }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://${{ with.p }}/v1\", headers: { authorization: \"Bearer ${{ secrets.key }}\" } }\n";
+        let from_const = computed
+            .replace(
+                "inputs:\n  path: { type: string, default: x }\n",
+                "const:\n  url: \"https://api.example.com/v1\"\n",
+            )
+            .replace("    with: { p: \"${{ inputs.path }}\" }\n", "")
+            .replace("https://${{ with.p }}/v1", "${{ const.url }}");
+        for yaml in [computed, from_const.as_str()] {
+            let out = console(yaml);
+            assert_eq!(exact_form(&out), None, "{out}");
+            let row = out
+                .lines()
+                .find(|l| l.contains("sanctioned · secret `key`"))
+                .unwrap_or_default();
+            assert!(
+                row.contains(
+                    "the URL's host is not written in the URL itself (a `${{ }}` value, `const:` \
+                     included), so no `host:` can pin it"
+                ) && !row.contains("computed at run"),
+                "{out}"
+            );
+        }
     }
 
     #[test]

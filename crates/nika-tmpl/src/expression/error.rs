@@ -71,6 +71,12 @@ pub enum ExprError {
         offset: usize,
     },
 
+    /// An integer literal outside the subset's 64-bit range.
+    IntegerOutOfRange {
+        /// Byte offset where the literal starts.
+        offset: usize,
+    },
+
     /// An expression that nests (or chains) deeper than the parser admits —
     /// deep grouping `((((…))))` OR a wide flat `a || a || …` chain. Refused
     /// at parse so a later AST walker cannot overflow the native stack (the
@@ -87,8 +93,15 @@ impl fmt::Display for ExprError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Arithmetic is reserved in the v0.1 subset (spec 03 §Expression language): the
-            // author meant an operator, so name where the value can be computed.
-            Self::UnexpectedChar { ch, offset } if matches!(ch, '+' | '-' | '*' | '/' | '%') => {
+            // author meant an operator, so name where the value can be computed. A `-` that opens
+            // no number may also join the words of a key, which brackets read.
+            Self::UnexpectedChar { ch: '-', offset } => write!(
+                f,
+                "unexpected character `-` at offset {offset} — arithmetic is not in the \
+                 expression subset: compute the value in a `nika:jq` task and read its output; \
+                 a key that holds a `-` is read in brackets, as `output['content-type']`"
+            ),
+            Self::UnexpectedChar { ch, offset } if matches!(ch, '+' | '*' | '/' | '%') => {
                 write!(
                     f,
                     "unexpected character `{ch}` at offset {offset} — arithmetic is not in the \
@@ -123,6 +136,13 @@ impl fmt::Display for ExprError {
             Self::UnterminatedTemplate { offset } => write!(
                 f,
                 "unterminated `${{{{` template island starting at offset {offset}"
+            ),
+            Self::IntegerOutOfRange { offset } => write!(
+                f,
+                "the integer at offset {offset} is out of range: the expression subset reads \
+                 whole numbers from {} to {}",
+                i64::MIN,
+                i64::MAX
             ),
             Self::TooDeep { offset, limit } => write!(
                 f,
@@ -164,6 +184,17 @@ mod tests {
                 ExprError::UnexpectedChar { ch: '+', offset: 9 },
                 "unexpected character `+` at offset 9 — arithmetic is not in the expression \
                  subset: compute the value in a `nika:jq` task and read its output",
+            ),
+            (
+                ExprError::UnexpectedChar { ch: '-', offset: 9 },
+                "unexpected character `-` at offset 9 — arithmetic is not in the expression \
+                 subset: compute the value in a `nika:jq` task and read its output; a key that \
+                 holds a `-` is read in brackets, as `output['content-type']`",
+            ),
+            (
+                ExprError::IntegerOutOfRange { offset: 5 },
+                "the integer at offset 5 is out of range: the expression subset reads whole \
+                 numbers from -9223372036854775808 to 9223372036854775807",
             ),
             (
                 ExprError::UnexpectedToken {
@@ -208,5 +239,39 @@ mod tests {
         for (err, expected) in cases {
             assert_eq!(err.to_string(), expected);
         }
+    }
+
+    /// What an expression too large for an integer and a key holding a `-` are told, read by the
+    /// parser: the integer is out of range, and the key is read in brackets.
+    #[test]
+    fn an_integer_out_of_range_and_a_hyphenated_key_are_told_what_they_are() {
+        let told = |expression: &str| {
+            crate::expression::parse_expression(expression)
+                .err()
+                .map(|err| err.to_string())
+        };
+        assert_eq!(
+            told("with.n == 99999999999999999999"),
+            Some(
+                "the integer at offset 10 is out of range: the expression subset reads whole \
+                 numbers from -9223372036854775808 to 9223372036854775807"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            told("with.n == -9223372036854775808"),
+            None,
+            "the least integer"
+        );
+        let hyphenated = told("tasks.x.output.content-type").unwrap_or_default();
+        assert!(
+            hyphenated.contains("offset 22") && hyphenated.contains("`output['content-type']`"),
+            "{hyphenated}"
+        );
+        assert_eq!(
+            told("tasks.x.output['content-type']"),
+            None,
+            "the key in brackets"
+        );
     }
 }

@@ -473,3 +473,13 @@ fn each_refusal_says_what_to_do() {
         Some("the program cannot be read at byte 2: expected a closing parenthesis, found ']'")
     );
 }
+
+/// A refusal is a standard error: a caller carries it as `dyn Error`, its text is its display,
+/// and it wraps no other error.
+#[test]
+fn a_refusal_is_a_standard_error() {
+    let refusal = JqBound::TooLong { bytes: 70_000 };
+    let carried: Box<dyn std::error::Error> = Box::new(refusal);
+    assert_eq!(carried.to_string(), refusal.to_string());
+    assert!(carried.source().is_none());
+}

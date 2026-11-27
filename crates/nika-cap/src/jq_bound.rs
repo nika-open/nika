@@ -187,6 +187,8 @@ impl std::fmt::Display for JqBound {
     }
 }
 
+impl std::error::Error for JqBound {}
+
 /// Bound a jq program before it is lexed: refuse it when it is too long, when jaq's lexer would
 /// refuse it, or when it nests too deep.
 ///

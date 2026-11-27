@@ -312,6 +312,7 @@ pub fn nika_cap::JqBound::clone(&self) -> nika_cap::JqBound
 impl core::cmp::Eq for nika_cap::JqBound
 impl core::cmp::PartialEq for nika_cap::JqBound
 pub fn nika_cap::JqBound::eq(&self, other: &nika_cap::JqBound) -> bool
+impl core::error::Error for nika_cap::JqBound
 impl core::fmt::Debug for nika_cap::JqBound
 pub fn nika_cap::JqBound::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for nika_cap::JqBound

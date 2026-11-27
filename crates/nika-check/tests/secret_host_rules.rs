@@ -3,7 +3,8 @@
 #![allow(clippy::expect_used, reason = "required fixture assertions")]
 
 //! What `check` says of a request whose host no `egress:` rule of its secret pins: it reads every
-//! rule of that secret on the sink, in whatever order they are written.
+//! rule of that secret on the sink, in whatever order they are written, and it names a host the
+//! author can write, the host as the request's URL reads it.
 
 use nika_check::check;
 use nika_schema::{FileId, ParseMode, parse};
@@ -93,4 +94,59 @@ fn a_destination_no_rule_pins_is_told_every_host_the_rules_clear() {
         first.contains("a.example.com and b.example.com") && !first.contains("only"),
         "{first}"
     );
+}
+
+/// A rule's `host:` is compared with the host as the request's URL reads it: lowercase, no
+/// trailing dot, an international name in its ASCII form. A rule that names the destination in
+/// another form is told the form to write, and written so, nothing is left to repair.
+#[test]
+fn a_rule_host_in_another_form_is_told_the_form_the_url_reads() {
+    for (written, url, form) in [
+        (
+            "CRM.example.com",
+            "https://crm.example.com/x",
+            "crm.example.com",
+        ),
+        (
+            "crm.example.com.",
+            "https://crm.example.com/x",
+            "crm.example.com",
+        ),
+        (
+            "bücher.example.com",
+            "https://bücher.example.com/x",
+            "xn--bcher-kva.example.com",
+        ),
+    ] {
+        let source = fetch(&rule(written), &format!("\"{form}\""), url);
+        let told = leak(&source);
+        assert!(
+            told.contains(&format!("write `host: \"{form}\"`")),
+            "{written}: {told}"
+        );
+        let applied = source.replace(
+            &format!("host: \"{written}\""),
+            &format!("host: \"{form}\""),
+        );
+        assert_eq!(advice(&applied), Vec::<String>::new(), "{written}");
+    }
+}
+
+/// `host:` names one host: a rule written with a wildcard that would cover the destination is
+/// told so, and the destination's own host, written there, clears it.
+#[test]
+fn a_rule_host_with_a_wildcard_is_told_that_host_takes_one_literal_host() {
+    let source = fetch(
+        &rule("*.example.com"),
+        "\"crm.example.com\"",
+        "https://crm.example.com/x",
+    );
+    let told = leak(&source);
+    assert!(
+        told.contains("`host:` names one literal host and takes no wildcard")
+            && told.contains("write `host: \"crm.example.com\"`"),
+        "{told}"
+    );
+    let applied = source.replace("host: \"*.example.com\"", "host: \"crm.example.com\"");
+    assert_eq!(advice(&applied), Vec::<String>::new());
 }

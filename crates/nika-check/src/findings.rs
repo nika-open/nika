@@ -210,9 +210,37 @@ fn leak_fix(l: &SecretLeak) -> String {
 }
 
 /// The repair for a request to a host no rule of the secret on its sink pins: every host those
-/// rules clear, in sorted order, whatever order they are written in.
+/// rules clear, in sorted order, whatever order they are written in. A rule's `host:` is compared
+/// byte for byte with the host as the URL reads it, so a rule that names the destination in
+/// another form (case, a trailing dot, an international name) is told the form to write, and a
+/// rule with a wildcard that covers it is told that `host:` takes one literal host.
 fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
     let (secret, task, sink) = (&l.secret, &l.task, &l.sink_id);
+    let written =
+        |rule: &str| format!("the rule of `secrets.{secret}` on `{sink}` that names `{rule}`");
+    if let Some(rule) = l.hosts.pinned.iter().find(|rule| {
+        super::permits_fit::url_host(&format!("https://{rule}/")).as_deref() == Some(actual)
+    }) {
+        return format!(
+            "fix: a rule's `host:` is compared with the host as the URL reads it (lowercase, no \
+             trailing dot, an international name in its ASCII form), and {} clears no request: \
+             write `host: \"{actual}\"` on that rule",
+            written(rule)
+        );
+    }
+    if let Some(rule) = l
+        .hosts
+        .pinned
+        .iter()
+        .find(|rule| rule.contains('*') && nika_types::net::host_glob_matches(rule, actual))
+    {
+        return format!(
+            "fix: `host:` names one literal host and takes no wildcard, so {} clears no \
+             request: write `host: \"{actual}\"` on that rule for `{task}`, one rule for each \
+             host the secret is sent to",
+            written(rule)
+        );
+    }
     let mut pinned: Vec<&str> = l.hosts.pinned.iter().map(String::as_str).collect();
     if pinned.is_empty() {
         pinned.push(declared);

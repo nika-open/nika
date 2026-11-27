@@ -410,3 +410,42 @@ tasks:
         ]
     );
 }
+
+/// `hook` may go to the URL it holds through `nika:notify`, and through `nika:fetch` to any host;
+/// `ping` sends it in a header to api.example.com. The row of that send says a rule pins no host:
+/// it is the rule with no host that clears it, not the URL in the secret.
+#[test]
+fn a_send_a_rule_with_no_host_clears_is_never_said_to_go_to_the_url_in_the_secret() {
+    let yaml = r#"nika: self-and-open
+secrets:
+  hook:
+    source: env
+    key: HOOK
+    egress:
+      - to: "nika:notify"
+        host_from_self: true
+      - to: "nika:fetch"
+permits:
+  tools: ["nika:notify", "nika:fetch"]
+  net: { http: ["hooks.example.com", "api.example.com"] }
+tasks:
+  page:
+    invoke: { tool: "nika:notify", args: { channel: webhook, target: "${{ secrets.hook }}", message: down } }
+  ping:
+    invoke: { tool: "nika:fetch", args: { url: "https://api.example.com/x", headers: { x-hook: "${{ secrets.hook }}" } } }
+"#;
+    let out = console(yaml);
+    let row: Vec<&str> = rung(&out, "SECRETS")
+        .into_iter()
+        .filter(|row| row.contains("→ api.example.com"))
+        .collect();
+    assert_eq!(
+        row,
+        [
+            " ⚠ SECRETS  sanctioned · secret `hook` → api.example.com · egress.to nika:notify · \
+             nika:fetch pins no host (any host the tool reaches) · `hook` has more than one rule \
+             or more than one task, so no single form replaces its `egress:` list"
+        ],
+        "{out}"
+    );
+}

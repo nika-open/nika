@@ -170,10 +170,14 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
 /// with a second rule or a second task, one rule cannot hold every flow.
 fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> String {
     let journey = &report.data_journey;
-    let self_bound = journey
+    // The URL is the secret only when every rule of the secret on a sink that reaches hosts reads
+    // its host from it: beside a rule with no host, a send elsewhere is cleared by that rule.
+    let mut on_hosts = journey
         .consents
         .iter()
-        .any(|c| c.secret == name && c.host_from_self);
+        .filter(|c| c.secret == name && reaches_hosts(&c.to))
+        .peekable();
+    let self_bound = on_hosts.peek().is_some() && on_hosts.all(|c| c.host_from_self);
     if self_bound {
         return format!(
             "egress.to {via} · host_from_self (the URL is the secret) · permits.net.http bounds it at run"

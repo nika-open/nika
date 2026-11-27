@@ -103,11 +103,7 @@ impl Escapes<'_> {
     /// The repair for `task`'s host grant: plain when the destination is decided for every
     /// secret the request carries, the narrow wording otherwise.
     fn host_grant(&self, task: &str, grant: HostGrant<'_>) -> String {
-        let host = match grant {
-            HostGrant::Literal(host) => Some(host),
-            HostGrant::WithTool { host, .. } | HostGrant::Computed { host } => host,
-        };
-        host_grant_repair(task, grant, self.destinations.undecided(task, host))
+        host_grant_repair(task, grant, self.destinations.undecided(task))
     }
 }
 

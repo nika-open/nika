@@ -178,6 +178,17 @@ fn leak_fix(l: &SecretLeak) -> String {
              match it — write the cleared host literally in the URL, or restructure"
                 .to_owned()
         }
+        R::ExecDestination => format!(
+            "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+             `secrets.{secret}` on `exec` clears no request `{task}` sends — send the request \
+             with `nika:fetch` to its URL and name `nika:fetch` on that rule in place of `exec`, \
+             or restructure"
+        ),
+        R::ConstDestination => format!(
+            "fix: the URL of `{task}` takes its host from `const:`, and a rule's `host:` is \
+             compared only with a host written in the URL — write the URL literally in `{task}`, \
+             or restructure"
+        ),
         R::HostOnSelfDestination => self_destination_fix(l),
         R::SelfShapeBroken => format!(
             "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"

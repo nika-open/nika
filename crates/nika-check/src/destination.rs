@@ -68,21 +68,23 @@ impl<'w> Destinations<'w> {
     }
 
     /// The first secret `task`'s request carries whose `egress:` does not already allow this
-    /// tool and `host` (`None`: a host the request computes at run, which only a host-less rule
-    /// or the secret's own URL allows). `None` when the destination is decided.
-    pub(crate) fn undecided(&self, task: &str, host: Option<&str>) -> Option<&'w str> {
+    /// tool and the request's destination. `None` when the destination is decided.
+    pub(crate) fn undecided(&self, task: &str) -> Option<&'w str> {
         let (action, carried) = self.requests.get(task)?;
         carried.iter().copied().find(|secret| {
             let rules = self.rules.get(secret).copied().unwrap_or(&[]);
-            !rules.iter().any(|rule| allows(rule, secret, action, host))
+            !rules.iter().any(|rule| allows(rule, secret, action))
         })
     }
 }
 
-/// Whether `rule` of `secret` allows `action` to send it to `host`: the rule names this sink,
-/// and its host clause admits the host. A host-less rule admits every host; `host_from_self`
-/// admits the destination that is the secret itself, with the shape the law requires.
-fn allows(rule: &EgressRule, secret: &str, action: &RawAction, host: Option<&str>) -> bool {
+/// Whether `rule` of `secret` allows `action` to send it where it goes: the rule names this
+/// sink, and its host clause admits the destination. A host-less rule admits every host;
+/// `host_from_self` admits the destination that is the secret itself, with the shape the law
+/// requires; a `host:` admits the host written literally in the request's URL, read as the
+/// judge reads it ([`crate::declass::literal_dest_host`]): an `exec:` command and a URL built
+/// from `const:` have none, as a URL computed at run has none.
+fn allows(rule: &EgressRule, secret: &str, action: &RawAction) -> bool {
     if rule.to != crate::declass::sink_id(action) {
         return false;
     }
@@ -91,7 +93,7 @@ fn allows(rule: &EgressRule, secret: &str, action: &RawAction, host: Option<&str
     }
     match rule.host.as_deref() {
         None => true,
-        Some(pinned) => host == Some(pinned),
+        Some(pinned) => crate::declass::literal_dest_host(action).as_deref() == Some(pinned),
     }
 }
 

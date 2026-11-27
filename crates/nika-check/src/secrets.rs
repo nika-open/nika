@@ -122,7 +122,6 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
     let destinations = crate::destination::Destinations::of(wf, flow);
     for (idx, task) in wf.tasks.iter().enumerate() {
         let id = task.value.id.value.as_str();
-        let host = crate::declass::literal_dest_host(&task.value.action);
         // The flow facts are already sanction-filtered (declass · ADR-092):
         // `effect_leaks` holds only UNSANCTIONED secret→sink edges. A secret
         // whose `egress:` clears this sink does not appear here.
@@ -152,7 +151,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                     permits,
                 ),
                 carrier: trace.carrier().map(str::to_owned),
-                undecided: destinations.undecided(id, host.as_deref()).map(str::to_owned),
+                undecided: destinations.undecided(id).map(str::to_owned),
                 hosts: super::declass::SinkHosts::of(
                     egress_of(wf, &trace.secret),
                     &task.value.action,
@@ -995,12 +994,13 @@ tasks:
         );
     }
 
-    /// A derived destination (templated URL) → `DerivedDestination`; a
-    /// broken `host_from_self` shape (a second secret co-occurs) →
+    /// A URL whose host comes from `const:` → `ConstDestination`, one whose
+    /// host comes from an input → `DerivedDestination`; a broken
+    /// `host_from_self` shape (a second secret co-occurs) →
     /// `SelfShapeBroken`. The sanctioned form stays clean throughout.
     #[test]
     fn the_ladder_names_derived_destinations_and_broken_self_shapes() {
-        let derived = "\
+        let from_const = "\
 nika: w
 const:
   host: \"api.stripe.com\"
@@ -1023,7 +1023,22 @@ tasks:
         url: \"https://${{ const.host }}/v1/x\"
         headers: { Authorization: \"Bearer ${{ secrets.k }}\" }
 ";
-        let l = leaks_of(derived);
+        let l = leaks_of(from_const);
+        assert!(
+            matches!(
+                l[0].reason,
+                super::super::declass::LeakReason::ConstDestination
+            ),
+            "{:?}",
+            l[0].reason
+        );
+        let derived = from_const
+            .replace(
+                "const:\n  host: \"api.stripe.com\"\n",
+                "inputs:\n  host: { type: string, default: \"api.stripe.com\" }\n",
+            )
+            .replace("${{ const.host }}", "${{ inputs.host }}");
+        let l = leaks_of(&derived);
         assert!(
             matches!(
                 l[0].reason,

@@ -394,7 +394,9 @@ pub fn nika_check::GateFindingKind::as_out(&mut self) -> outref::Out<'_, T>
 #[non_exhaustive] pub enum nika_check::LeakReason
 pub nika_check::LeakReason::CapabilityMissing
 pub nika_check::LeakReason::CapabilityMissing::host: alloc::string::String
+pub nika_check::LeakReason::ConstDestination
 pub nika_check::LeakReason::DerivedDestination
+pub nika_check::LeakReason::ExecDestination
 pub nika_check::LeakReason::HostMismatch
 pub nika_check::LeakReason::HostMismatch::actual: alloc::string::String
 pub nika_check::LeakReason::HostMismatch::declared: alloc::string::String

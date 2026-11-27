@@ -133,6 +133,13 @@ pub enum LeakReason {
     /// The destination is derived (`${{ }}`-built) — a sanction needs a
     /// static-literal destination, never an injectable one.
     DerivedDestination,
+    /// A `host:` rule names `exec`: check reads no host from a command, so
+    /// the rule clears no request the command sends.
+    ExecDestination,
+    /// A `host:` rule matches the sink, and the URL takes its host from
+    /// `const:`: a rule's host is compared only with a host written in the
+    /// URL itself.
+    ConstDestination,
     /// A `host:` rule matches the sink, but the destination IS the secret
     /// (`${{ secrets.<this> }}`, nothing else): no literal can equal it, and
     /// `host_from_self: true` on that rule is the shape that admits it.
@@ -209,7 +216,9 @@ pub(super) fn leak_reason(
             declared: (*first).to_owned(),
             actual: dest,
         },
+        (None, Some(_)) if matches!(action, RawAction::Exec(_)) => LeakReason::ExecDestination,
         (None, Some(_)) if self_url_ok(secret, action) => LeakReason::HostOnSelfDestination,
+        (None, Some(_)) if url_from_const(action) => LeakReason::ConstDestination,
         (None, Some(_)) => LeakReason::DerivedDestination,
         // Only `host_from_self` rules, and the destination is not the lone secret: the shape
         // is the broken layer (L2/L3 degrade to the runtime arm).
@@ -446,6 +455,25 @@ pub(super) fn literal_dest_host(action: &RawAction) -> Option<String> {
         .as_deref()
         .and_then(url_host)
         .or_else(|| raw_arg(a, url_arg).and_then(templated_url_host))
+}
+
+/// Whether a net sink's URL is built from `const:` alone: every `${{ }}` island in it reads
+/// `const.*` and nothing else, so its host is known before the run, yet not written in the URL.
+fn url_from_const(action: &RawAction) -> bool {
+    let RawAction::Invoke(a) = action else {
+        return false;
+    };
+    let Some(BuiltinEffect::Net { url_arg }) = builtin_effect(a) else {
+        return false;
+    };
+    let Some(Ok(islands)) = raw_arg(a, url_arg).map(scan_templates) else {
+        return false;
+    };
+    !islands.is_empty()
+        && islands.iter().all(|island| {
+            let refs = expr_refs(&island.expr);
+            !refs.is_empty() && refs.iter().all(|r| matches!(r, NamespaceRef::Const(_)))
+        })
 }
 
 /// L3 · whether `host` is within the declared `permits.net.http` (or there

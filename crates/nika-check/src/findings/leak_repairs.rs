@@ -72,6 +72,17 @@ fn judged(reason: &LeakReason) -> &'static str {
             "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
              match it — write the cleared host literally in the URL, or restructure"
         }
+        LeakReason::ExecDestination => {
+            "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+             `secrets.token` on `exec` clears no request `push` sends — send the request with \
+             `nika:fetch` to its URL and name `nika:fetch` on that rule in place of `exec`, or \
+             restructure"
+        }
+        LeakReason::ConstDestination => {
+            "fix: the URL of `push` takes its host from `const:`, and a rule's `host:` is \
+             compared only with a host written in the URL — write the URL literally in `push`, \
+             or restructure"
+        }
         LeakReason::HostOnSelfDestination => {
             "fix: the destination is `secrets.token` itself, so no `host:` literal can match \
              it, and `host_from_self` on that rule would let the URL in the secret reach \
@@ -120,6 +131,8 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
             host: "crm.example.com".to_owned(),
         },
         LeakReason::DerivedDestination,
+        LeakReason::ExecDestination,
+        LeakReason::ConstDestination,
         LeakReason::HostOnSelfDestination,
         LeakReason::SelfShapeBroken,
         LeakReason::ModelRoute,

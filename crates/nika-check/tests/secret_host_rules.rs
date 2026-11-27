@@ -150,3 +150,67 @@ fn a_rule_host_with_a_wildcard_is_told_that_host_takes_one_literal_host() {
     let applied = source.replace("host: \"*.example.com\"", "host: \"crm.example.com\"");
     assert_eq!(advice(&applied), Vec::<String>::new());
 }
+
+/// `call` runs `curl` with the token in a header to a literal URL, under a rule that pins the
+/// host on `exec`. Check reads no host from a command, so the repair says so and names the move
+/// that a rule can pin: once made, the repair left is the grant, and granted, nothing is left.
+#[test]
+fn a_host_rule_on_exec_is_told_why_it_clears_nothing_and_what_does() {
+    let curl = "nika: curl-call\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    egress:\n\
+                \x20     - to: exec\n        host: \"api.example.com\"\npermits:\n  exec: [\"curl\"]\n\
+                \x20 net: { http: [\"other.example.com\"] }\ntasks:\n  call:\n    exec: { command: \
+                [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
+                \"https://api.example.com/x\"] }\n";
+    let told = leak(curl);
+    assert!(
+        told.ends_with(
+            "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+             `secrets.token` on `exec` clears no request `call` sends — send the request with \
+             `nika:fetch` to its URL and name `nika:fetch` on that rule in place of `exec`, or \
+             restructure"
+        ) && !told.contains("derived"),
+        "{told}"
+    );
+    let moved = fetch(
+        &rule("api.example.com"),
+        "\"other.example.com\"",
+        "https://api.example.com/x",
+    );
+    assert!(
+        leak(&moved).ends_with("fix: add \"api.example.com\" to permits.net.http"),
+        "{}",
+        leak(&moved)
+    );
+    let granted = moved.replace(
+        "http: [\"other.example.com\"]",
+        "http: [\"other.example.com\", \"api.example.com\"]",
+    );
+    assert_eq!(advice(&granted), Vec::<String>::new());
+}
+
+/// `send`'s URL takes its host from `const:`. A rule's `host:` is compared with a host written in
+/// the URL, so the repair names that case, never a derived destination, and the URL written
+/// literally clears it.
+#[test]
+fn a_url_built_from_const_is_told_to_be_written_literally() {
+    let source = fetch(
+        &rule("api.example.com"),
+        "\"api.example.com\"",
+        "${{ const.base }}/x",
+    )
+    .replace(
+        "tasks:\n",
+        "const:\n  base: \"https://api.example.com\"\ntasks:\n",
+    );
+    let told = leak(&source);
+    assert!(
+        told.ends_with(
+            "fix: the URL of `send` takes its host from `const:`, and a rule's `host:` is \
+             compared only with a host written in the URL — write the URL literally in `send`, \
+             or restructure"
+        ),
+        "{told}"
+    );
+    let literal = source.replace("${{ const.base }}/x", "https://api.example.com/x");
+    assert_eq!(advice(&literal), Vec::<String>::new());
+}

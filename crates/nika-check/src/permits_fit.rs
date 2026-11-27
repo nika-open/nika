@@ -53,7 +53,7 @@ pub struct CapabilityEscape {
     /// request that carries a secret no `egress:` rule lets reach that host
     /// would let the secret reach it: there the repair names the narrow ways
     /// and leaves the new destination to the person who owns the secret, in
-    /// words no repair loop applies ([`crate::destination`]).
+    /// words no repair loop applies.
     pub fix: Option<String>,
     /// True when the escape is the SSRF floor (`NIKA-SEC-005`), not the
     /// declared boundary (`NIKA-SEC-004`). Exact loopback literals may

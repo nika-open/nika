@@ -181,11 +181,7 @@ fn leak_fix(l: &SecretLeak) -> String {
              match it — write the cleared host literally in the URL, or restructure"
                 .to_owned()
         }
-        R::HostOnSelfDestination => format!(
-            "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match \
-             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
-             host in `permits.net.http`, which bounds the URL at run"
-        ),
+        R::HostOnSelfDestination => self_destination_fix(l),
         R::SelfShapeBroken => format!(
             "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"
         ),
@@ -214,6 +210,39 @@ fn leak_fix(l: &SecretLeak) -> String {
             l.secret
         ),
     }
+}
+
+/// The repair for a `host:` rule on a request whose destination is the secret itself. The self
+/// shape lets the URL in the secret reach whatever `permits.net.http` admits, so it is taught only
+/// when that grant names the hosts the rules pin and nothing else: then it keeps the owner's pin.
+/// Otherwise it would open the other entries, or every host under no `permits:` block, and the
+/// repair names them and leaves that to the person who owns the secret.
+fn self_destination_fix(l: &SecretLeak) -> String {
+    let secret = &l.secret;
+    let reach = match l.hosts.opened_by_self() {
+        Some(opened)
+            if opened.is_empty() && l.hosts.net.as_ref().is_some_and(|n| !n.is_empty()) =>
+        {
+            return format!(
+                "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can \
+                 match it — on that rule, write `host_from_self: true` in place of `host:` and \
+                 keep the host in `permits.net.http`, which bounds the URL at run"
+            );
+        }
+        Some(opened) if opened.is_empty() => {
+            "whatever host `permits.net.http` comes to admit (it admits none)".to_owned()
+        }
+        Some(opened) => crate::destination::listed(&opened),
+        None => "any host (the file declares no `permits:` block)".to_owned(),
+    };
+    let task = &l.task;
+    format!(
+        "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match it, \
+         and `host_from_self` on that rule would let the URL in the secret reach {reach}, which \
+         no rule of that secret pins: keep the rule as it is and take the secret out of \
+         `{task}`, or restructure. Letting the URL in `secrets.{secret}` reach {reach} is a \
+         decision for the person who owns `secrets.{secret}`"
+    )
 }
 
 /// The repair for a secret that reaches `task` through `carrier`'s record:

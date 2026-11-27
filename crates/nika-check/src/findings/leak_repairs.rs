@@ -6,14 +6,30 @@
 //! repair is written and judged here.
 
 use super::{SecretLeak, carried_fix, leak_fix};
-use crate::declass::LeakReason;
+use crate::declass::{LeakReason, SinkHosts};
 
 /// What would widen a secret's reach if an author or a repair loop applied
-/// it: the grant idiom, a new `egress:` sink, a new `host:` rule. The grant
-/// idiom widens nothing when every rule it needs is already declared: the
-/// one reason that prints it, a host the rule clears and `permits.net.http`
-/// refuses, is judged on its own below.
-const WIDENINGS: [&str; 3] = ["add \"", "to: \"", "host: \""];
+/// it: the grant idiom, a new `egress:` sink, a new `host:` rule, a
+/// `host_from_self` that lets the URL in the secret reach what the network
+/// grant admits. The grant idiom widens nothing when every rule it needs is
+/// already declared: the one reason that prints it, a host the rule clears
+/// and `permits.net.http` refuses, is judged on its own below; so is the self
+/// shape under a grant that names only the pinned host.
+const WIDENINGS: [&str; 4] = [
+    "add \"",
+    "to: \"",
+    "host: \"",
+    "write `host_from_self: true`",
+];
+
+/// The rule of `secrets.token` on the sink pins crm.example.com, and `permits.net.http` admits
+/// other.example.com.
+fn hosts() -> SinkHosts {
+    SinkHosts {
+        pinned: vec!["crm.example.com".to_owned()],
+        net: Some(vec!["other.example.com".to_owned()]),
+    }
+}
 
 fn leak(reason: LeakReason) -> SecretLeak {
     SecretLeak {
@@ -30,6 +46,7 @@ fn leak(reason: LeakReason) -> SecretLeak {
         reason,
         carrier: None,
         undecided: None,
+        hosts: hosts(),
     }
 }
 
@@ -57,8 +74,10 @@ fn judged(reason: &LeakReason) -> &'static str {
         }
         LeakReason::HostOnSelfDestination => {
             "fix: the destination is `secrets.token` itself, so no `host:` literal can match \
-             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
-             host in `permits.net.http`, which bounds the URL at run"
+             it, and `host_from_self` on that rule would let the URL in the secret reach \
+             other.example.com, which no rule of that secret pins: keep the rule as it is and \
+             take the secret out of `push`, or restructure. Letting the URL in `secrets.token` \
+             reach other.example.com is a decision for the person who owns `secrets.token`"
         }
         LeakReason::SelfShapeBroken => {
             "fix: `host_from_self` needs the destination to be exactly `${{ secrets.token }}` \
@@ -183,5 +202,47 @@ fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
         let mut carried = leak(reason.clone());
         carried.carrier = Some("login".to_owned());
         assert_eq!(leak_fix(&carried), judged(&reason), "{reason:?}");
+    }
+}
+
+/// The self shape lets the URL in the secret reach what `permits.net.http` admits: it is taught
+/// only when that grant names the pinned host and nothing else, and otherwise the repair names
+/// what it would open.
+#[test]
+fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
+    let mut pinned = leak(LeakReason::HostOnSelfDestination);
+    pinned.hosts.net = Some(vec!["CRM.example.com".to_owned()]);
+    assert_eq!(
+        leak_fix(&pinned),
+        "fix: the destination is `secrets.token` itself, so no `host:` literal can match it — \
+         on that rule, write `host_from_self: true` in place of `host:` and keep the host in \
+         `permits.net.http`, which bounds the URL at run"
+    );
+    for (net, reach) in [
+        (
+            Some(vec!["crm.example.com", "*.example.com"]),
+            "*.example.com",
+        ),
+        (
+            Some(vec!["a.example.com", "b.example.com"]),
+            "a.example.com and b.example.com",
+        ),
+        (
+            Some(vec![]),
+            "whatever host `permits.net.http` comes to admit (it admits none)",
+        ),
+        (None, "any host (the file declares no `permits:` block)"),
+    ] {
+        let mut wider = leak(LeakReason::HostOnSelfDestination);
+        wider.hosts.net = net.map(|n| n.into_iter().map(str::to_owned).collect());
+        let text = leak_fix(&wider);
+        assert!(
+            text.contains(&format!("reach {reach}, which no rule"))
+                && text.ends_with("is a decision for the person who owns `secrets.token`"),
+            "{reach} · {text}"
+        );
+        for widening in WIDENINGS {
+            assert!(!text.contains(widening), "{reach} · {widening} · {text}");
+        }
     }
 }

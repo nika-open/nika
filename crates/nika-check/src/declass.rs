@@ -220,6 +220,48 @@ pub(super) fn leak_reason(
     LeakReason::NoEgress
 }
 
+/// What the repair of a refused edge reads beside its reason: the hosts the secret's rules on the
+/// sink pin, and the entries of `permits.net.http`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SinkHosts {
+    /// The `host:` of every rule of the secret on this sink, in the order they are written.
+    pub(crate) pinned: Vec<String>,
+    /// The entries of `permits.net.http`; `None` when the file declares no `permits:` block.
+    pub(crate) net: Option<Vec<String>>,
+}
+
+impl SinkHosts {
+    /// Read the rules of `egress` on `action`'s sink and the network grant of `permits`.
+    pub(crate) fn of(egress: &[EgressRule], action: &RawAction, permits: Option<&Permits>) -> Self {
+        let sink = sink_id(action);
+        Self {
+            pinned: egress
+                .iter()
+                .filter(|rule| rule.to == sink)
+                .filter_map(|rule| rule.host.clone())
+                .collect(),
+            net: permits.map(|p| p.net.as_ref().map(|n| n.http.clone()).unwrap_or_default()),
+        }
+    }
+
+    /// The entries of `permits.net.http` a URL held in the secret could reach and no rule on the
+    /// sink pins: a wildcard always, a host no `host:` names. `None` when no `permits:` block
+    /// bounds the URL at all. `host_from_self` keeps the owner's pin only when this is empty and
+    /// the grant names a host.
+    pub(crate) fn opened_by_self(&self) -> Option<Vec<&str>> {
+        let net = self.net.as_ref()?;
+        Some(
+            net.iter()
+                .filter(|entry| {
+                    entry.contains('*')
+                        || !self.pinned.iter().any(|p| p.eq_ignore_ascii_case(entry))
+                })
+                .map(String::as_str)
+                .collect(),
+        )
+    }
+}
+
 /// The sink id of an effect-carrying action — the value an `egress.to:`
 /// must equal. `exec` for shells, the tool id for an invoke, and `infer` /
 /// `agent` for the provider-egress sink (BUG#3 · a prompt-only egress

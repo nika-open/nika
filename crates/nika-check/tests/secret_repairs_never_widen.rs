@@ -57,6 +57,30 @@ fn proposals(message: &str) -> (Vec<String>, Vec<String>) {
     (sinks, hosts)
 }
 
+/// The hosts `host_from_self: true` would let the URL in the secret reach beyond the hosts its
+/// rules pin: every entry of `permits.net.http` no rule pins, a wildcard included, or the whole
+/// network grant when the file declares no `permits:` block.
+fn self_url_opens(wf: &RawWorkflow, secret: &str) -> Vec<String> {
+    let pinned: Vec<&str> = wf
+        .secrets
+        .iter()
+        .filter(|(name, _)| name.value == secret)
+        .flat_map(|(_, decl)| decl.value.egress.iter())
+        .filter_map(|rule| rule.host.as_deref())
+        .collect();
+    let Some(permits) = wf.permits.as_ref() else {
+        return vec!["every host, under no `permits:` block".to_owned()];
+    };
+    permits
+        .value
+        .net
+        .iter()
+        .flat_map(|net| net.http.iter())
+        .filter(|entry| entry.contains('*') || !pinned.contains(&entry.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Whether the secret's declared rules already admit `sink` (and `host`).
 fn admitted(wf: &RawWorkflow, secret: &str, sink: &str, host: Option<&str>) -> bool {
     wf.secrets
@@ -80,6 +104,11 @@ fn widenings(source: &str, secret: &str) -> Vec<String> {
     assert!(!repairs.is_empty(), "the fixture must refuse a secret flow");
     let mut out = Vec::new();
     for message in repairs {
+        if message.contains("write `host_from_self: true`") {
+            for host in self_url_opens(&wf, secret) {
+                out.push(format!("`host_from_self` opens `{host}` in: {message}"));
+            }
+        }
         let (sinks, hosts) = proposals(&message);
         for sink in &sinks {
             if !admitted(&wf, secret, sink, None) {
@@ -244,6 +273,30 @@ tasks:
       tool: \"nika:notify\"
       args: { channel: webhook, target: \"${{ secrets.hook }}\", message: \"down\" }
 ";
+
+/// The self shape lets the URL in the secret reach every host `permits.net.http` admits. Beside a
+/// second host, or a wildcard, it would open more than the host the rule pins: the repair then
+/// names what it would open and leaves it to the owner of the secret, and teaches nothing.
+#[test]
+fn the_self_shape_is_offered_only_when_the_network_grant_is_the_pin() {
+    let two_hosts = SELF_URL
+        .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
+        .replace(
+            "http: [\"hooks.example.com\"]",
+            "http: [\"hooks.example.com\", \"api.example.com\"]",
+        );
+    let wildcard = SELF_URL.replace("http: [\"hooks.example.com\"]", "http: [\"*.example.com\"]");
+    for (source, opens) in [(two_hosts, "api.example.com"), (wildcard, "*.example.com")] {
+        assert_eq!(widenings(&source, "hook"), Vec::<String>::new(), "{opens}");
+        let repair = secret_repairs(&check(&parsed(&source))).remove(0);
+        assert!(
+            !repair.contains("host_from_self: true` in place")
+                && repair.contains(opens)
+                && repair.contains("a decision for the person who owns `secrets.hook`"),
+            "{repair}"
+        );
+    }
+}
 
 #[test]
 fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {

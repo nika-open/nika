@@ -164,6 +164,15 @@ pub(crate) fn secret_host_repair(task: &str, secret: &str, host: Option<&str>) -
     )
 }
 
+/// `a`, `a and b`, `a, b and c`: the hosts of a repair, in the order given.
+pub(crate) fn listed(hosts: &[&str]) -> String {
+    match hosts {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
 /// The note `--infer-permits` prints for a host it leaves out: the same words, and that the host
 /// was not written (`None`: a host computed at run, which no inference writes).
 pub(crate) fn withheld_host_note(task: &str, secret: &str, host: Option<&str>) -> String {

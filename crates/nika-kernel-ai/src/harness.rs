@@ -27,6 +27,9 @@ use futures_core::Stream;
 
 pub use nika_error::token_usage::TokenUsage;
 
+mod turn;
+pub use turn::{AdapterReport, HarnessContext, HarnessCostEstimate, HarnessStopReason};
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +70,12 @@ pub struct HarnessRequest {
     /// files). The client sends them only to an agent whose `initialize` advertises image
     /// prompts (`promptCapabilities.image`), and refuses before the session otherwise.
     pub images: Vec<HarnessPromptImage>,
+    /// Room for ONE follow-up prompt on the same session once the turn ends (an `agent:`
+    /// task's schema repair, spec 02 §agent). A backend that can keep its session open then
+    /// ends the turn with [`HarnessEvent::TurnEnded`] before [`HarnessEvent::Completed`]; one
+    /// that cannot ignores it and completes as before, which the caller reads as a closed
+    /// session.
+    pub follow_up: bool,
 }
 
 impl HarnessRequest {
@@ -83,7 +92,15 @@ impl HarnessRequest {
             requested_service_tier: None,
             confinement: None,
             images: Vec::new(),
+            follow_up: false,
         }
+    }
+
+    /// Keep room for one follow-up prompt on the same session (see [`Self::follow_up`]).
+    #[must_use]
+    pub fn with_follow_up(mut self) -> Self {
+        self.follow_up = true;
+        self
     }
 
     /// Ask for a service tier by the language's word (`None` keeps the session's own).
@@ -215,6 +232,32 @@ impl core::fmt::Debug for PermissionReply {
     }
 }
 
+/// The lane of [`HarnessEvent::TurnEnded`]: ONE follow-up prompt sent on the session whose
+/// turn just ended. Dropping the lane unused closes the session.
+pub struct FollowUpReply {
+    send: Box<dyn FnOnce(String) + Send>,
+}
+
+impl FollowUpReply {
+    /// Wrap the backend's follow-up lane (INV-019).
+    #[must_use]
+    pub fn new(send: Box<dyn FnOnce(String) + Send>) -> Self {
+        Self { send }
+    }
+
+    /// Send `prompt` as the session's next turn — consumes the lane (one follow-up, never
+    /// two).
+    pub fn prompt(self, prompt: String) {
+        (self.send)(prompt);
+    }
+}
+
+impl core::fmt::Debug for FollowUpReply {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FollowUpReply(..)")
+    }
+}
+
 /// The engine's verdict on a harness permission request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -308,6 +351,18 @@ pub enum HarnessEvent {
         /// The method the agent called, verbatim.
         method: String,
     },
+    /// The turn ended and the session stays open for the ONE follow-up the request kept room
+    /// for ([`HarnessRequest::follow_up`]): the turn's outcome, and the lane that sends the
+    /// follow-up on the same session. Dropping the lane closes the session, and the same
+    /// outcome then arrives as [`Self::Completed`]: a consumer that does not know this variant
+    /// still receives its terminal beat. After a follow-up the session ends with
+    /// [`Self::Completed`].
+    TurnEnded {
+        /// The outcome of the turn that ended.
+        outcome: Box<HarnessOutcome>,
+        /// The one-shot follow-up lane.
+        follow_up: FollowUpReply,
+    },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy
     /// large-variant law · one allocation at the single terminal beat).
@@ -393,17 +448,32 @@ impl HarnessEscalation {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct HarnessOutcome {
-    /// The agent's final message text.
+    /// Every message of the turn, in arrival order: its whole text, for the record.
     pub output: String,
+    /// The turn's last message when it held more than one (narration, a tool call, then the
+    /// answer); `None` when the whole text is one message. Read it through
+    /// [`Self::last_message`].
+    pub last_message: Option<String>,
+    /// How the turn ended, as the agent said it. `None`: the backend reports no stop reason,
+    /// which its caller reads as a completed turn.
+    pub stop_reason: Option<HarnessStopReason>,
     /// Token usage WHEN the harness reports it — `None` stays none
     /// (`usage_evidence` `harness-reported` or absent · never estimated
     /// here · A-7).
     pub usage: Option<TokenUsage>,
+    /// Which adapter report `usage` came from; `None` with `usage`.
+    pub usage_source: Option<AdapterReport>,
+    /// The session's context occupancy as the adapter last reported it, when it did.
+    pub context: Option<HarnessContext>,
+    /// The adapter's own estimate of the session's cumulative cost, when its last report
+    /// carried one: never billed spend.
+    pub cost_estimate: Option<HarnessCostEstimate>,
     /// The model identity the harness REPORTED, when observable —
     /// recorded beside `requested_model`, never reconciled silently.
     pub observed_model: Option<String>,
-    /// How `observed_model` was learned. `None` = unspecified, which is never
-    /// treated as a response attestation.
+    /// How `observed_model` was learned. `None` = unspecified. Only
+    /// [`ModelProvenance::AdapterUsageUpdate`] is the adapter's report of the model that
+    /// answered; the others name the session's configured model.
     pub observed_model_source: Option<ModelProvenance>,
     /// Images received during this turn; paths are peer claims, never opened here.
     pub images: Vec<HarnessImage>,
@@ -418,7 +488,12 @@ impl HarnessOutcome {
     pub fn new(output: impl Into<String>) -> Self {
         Self {
             output: output.into(),
+            last_message: None,
+            stop_reason: None,
             usage: None,
+            usage_source: None,
+            context: None,
+            cost_estimate: None,
             observed_model: None,
             observed_model_source: None,
             images: Vec::new(),
@@ -426,10 +501,23 @@ impl HarnessOutcome {
         }
     }
 
+    /// The turn's last message: the one a final answer is judged on.
+    #[must_use]
+    pub fn last_message(&self) -> &str {
+        self.last_message.as_deref().unwrap_or(&self.output)
+    }
+
     /// Attach harness-reported usage.
     #[must_use]
     pub fn with_usage(mut self, usage: TokenUsage) -> Self {
         self.usage = Some(usage);
+        self
+    }
+
+    /// Attach the stop reason the agent gave.
+    #[must_use]
+    pub fn with_stop_reason(mut self, stop_reason: HarnessStopReason) -> Self {
+        self.stop_reason = Some(stop_reason);
         self
     }
 
@@ -452,6 +540,17 @@ pub struct HarnessSelection {
     pub model_option: Option<String>,
     /// The model value sent (`session/set_config_option` value · legacy `modelId`).
     pub transmitted_model: Option<String>,
+    /// The session's model as it reported it before the prompt: the read-back of a selection,
+    /// the accepted request, or the session's own configuration when nothing was sent. Kept
+    /// apart from a model the adapter later reports having answered with
+    /// (`HarnessOutcome::observed_model`).
+    pub configured_model: Option<String>,
+    /// How `configured_model` was learned.
+    pub configured_model_source: Option<ModelProvenance>,
+    /// The client selected the model the session itself reported, because the task named
+    /// none (a hold, not a pin): `transmitted_model` is that value, and a move of the model
+    /// during the turn stays a fact of the receipt, never a refusal.
+    pub held_model: bool,
     /// The session's own reasoning option id the effort was sent through (`reasoning_effort` ·
     /// `effort` …), as advertised for the selected model.
     pub effort_option: Option<String>,
@@ -484,14 +583,16 @@ impl HarnessSelection {
     /// The refusal an EXACT selection owes an answer during which the agent moved a model, an
     /// effort or a service tier the client had applied (`fallback: none` — the answer was not
     /// produced under it). `None` when nothing applied moved: a move of a dimension nobody
-    /// set stays a fact of the receipt, never a refusal.
+    /// set, or of a model the client only held, stays a fact of the receipt, never a refusal.
     #[must_use]
     pub fn moved_refusal(&self) -> Option<HarnessError> {
         let moved: Vec<&str> = self
             .changed_mid_turn
             .iter()
             .filter(|change| {
-                (change.starts_with("model=") && self.transmitted_model.is_some())
+                (change.starts_with("model=")
+                    && self.transmitted_model.is_some()
+                    && !self.held_model)
                     || (change.starts_with("effort=") && self.transmitted_effort.is_some())
                     || (change.starts_with("service_tier=")
                         && self.transmitted_service_tier.is_some())
@@ -508,8 +609,9 @@ impl HarnessSelection {
     }
 }
 
-/// Where a harness-reported model identity comes from. None of these is an
-/// attestation that a response was produced by that model.
+/// Where a harness-reported model identity comes from. The first three name the session's
+/// configured model, never the model that answered; only [`Self::AdapterUsageUpdate`] is the
+/// adapter's report of that model, still its word and not the provider's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ModelProvenance {
@@ -519,6 +621,9 @@ pub enum ModelProvenance {
     ConfirmedSelection,
     /// A model id the harness accepted without echoing a current value.
     AcceptedRequest,
+    /// The model the adapter reported for its last answer in a `usage_update`
+    /// (claude-agent-acp: `_meta["_claude/model"]`, the model its provider named).
+    AdapterUsageUpdate,
 }
 
 impl ModelProvenance {
@@ -529,6 +634,7 @@ impl ModelProvenance {
             Self::SessionConfig => "session_config",
             Self::ConfirmedSelection => "confirmed_selection",
             Self::AcceptedRequest => "accepted_request",
+            Self::AdapterUsageUpdate => "adapter_usage_update",
         }
     }
 }
@@ -670,7 +776,8 @@ pub type HarnessEventStream =
 #[trait_variant::make(AgentBackendDyn: Send)]
 pub trait AgentBackend: Send + Sync {
     /// Run ONE delegated agentic turn; events stream until
-    /// [`HarnessEvent::Completed`].
+    /// [`HarnessEvent::Completed`] (a request that keeps room for a follow-up may see
+    /// [`HarnessEvent::TurnEnded`] first).
     async fn run_agent(&self, request: HarnessRequest) -> Result<HarnessEventStream, HarnessError>;
 }
 
@@ -714,6 +821,22 @@ mod tests {
         _assert_send::<HarnessOutcome>();
         _assert_send::<HarnessError>();
         _assert_send::<PermissionReply>();
+        _assert_send::<FollowUpReply>();
+    }
+
+    /// The follow-up lane delivers the one prompt it is given; a request keeps no room for a
+    /// follow-up unless asked.
+    #[test]
+    fn the_follow_up_lane_sends_its_one_prompt() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        FollowUpReply::new(Box::new(move |prompt| {
+            let _ = tx.send(prompt);
+        }))
+        .prompt("repair".to_owned());
+        assert_eq!(rx.try_recv().as_deref(), Ok("repair"));
+        assert!(rx.try_recv().is_err(), "one prompt, never two");
+        assert!(!HarnessRequest::new("p", "/tmp").follow_up);
+        assert!(HarnessRequest::new("p", "/tmp").with_follow_up().follow_up);
     }
 
     /// Under an exact selection only a move of an APPLIED dimension refuses;
@@ -737,6 +860,28 @@ mod tests {
         let both = reason(&selection);
         assert!(both.contains("model=sonnet · effort=low"), "{both}");
         assert!(both.contains("an explicit selection is exact"), "{both}");
+    }
+
+    /// A model the client only held, because the task named none, is not a pin: its move
+    /// stays a receipt fact, and the same move of a model that was asked for refuses.
+    #[test]
+    fn a_move_of_a_held_model_stays_a_fact() {
+        let mut selection = HarnessSelection {
+            transmitted_model: Some("haiku".into()),
+            held_model: true,
+            changed_mid_turn: vec!["model=sonnet".into()],
+            ..HarnessSelection::default()
+        };
+        assert!(selection.moved_refusal().is_none(), "a hold is not a pin");
+        selection.held_model = false;
+        let reason = match selection.moved_refusal() {
+            Some(HarnessError::Selection { reason }) => reason,
+            _ => String::new(),
+        };
+        assert!(
+            reason.contains("model=sonnet"),
+            "a pinned model that moved refuses: {reason:?}"
+        );
     }
 
     /// A service tier is an applied dimension like the others: its move refuses the answer
@@ -825,6 +970,28 @@ mod tests {
         assert_eq!(o.output, "done");
         assert!(o.usage.is_none());
         assert!(o.observed_model.is_none());
+        // No stop reason, no report, no estimate: unknown, never a completion or a zero.
+        assert!(o.stop_reason.is_none() && o.usage_source.is_none());
+        assert!(o.context.is_none() && o.cost_estimate.is_none());
+        assert!(o.selection.configured_model.is_none());
+    }
+
+    /// One message is the whole text; a turn of several is judged on its last one while the
+    /// whole text stays the record's.
+    #[test]
+    fn the_last_message_is_the_whole_text_unless_the_turn_held_several() {
+        let one = HarnessOutcome::new("{\"a\":1}");
+        assert_eq!(one.last_message(), "{\"a\":1}");
+        let mut several = HarnessOutcome::new("I will read it.{\"a\":1}")
+            .with_stop_reason(HarnessStopReason::EndTurn);
+        several.last_message = Some("{\"a\":1}".to_owned());
+        assert_eq!(several.last_message(), "{\"a\":1}");
+        assert_eq!(several.output, "I will read it.{\"a\":1}");
+        assert_eq!(several.stop_reason, Some(HarnessStopReason::EndTurn));
+        assert_eq!(
+            ModelProvenance::AdapterUsageUpdate.as_str(),
+            "adapter_usage_update"
+        );
     }
 
     #[test]

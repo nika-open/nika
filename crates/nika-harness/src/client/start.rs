@@ -14,18 +14,20 @@
 //! identity before dialect, on one process.
 //!
 //! A judged start keeps the standalone probe's failure classes, so a task's
-//! retry policy reads the same facts as before. An adapter that does not
-//! answer within [`START_TIMEOUT`], closes its pipe before answering,
-//! answers as another program or sits outside its pin is
-//! [`HarnessError::Unavailable`], which no retry heals. A transport error
+//! retry policy reads the same facts as before. An adapter that closes its
+//! pipe before answering, answers as another program or sits outside its pin
+//! is [`HarnessError::Unavailable`], which no retry heals. An adapter that
+//! does not answer within the probe deadline ([`crate::probe::deadline`]) is
+//! unanswered, like every probe past it: a transient
+//! [`HarnessError::Session`], as the same silence already is under a shorter
+//! frame deadline. A transport error
 //! stays a session death. Without a judge (a lent transport, a scripted
 //! peer) nothing changes: the answer is awaited under the idle deadline.
-//!
-//! [`START_TIMEOUT`]: crate::client::start::START_TIMEOUT
 
 use std::time::Duration;
 
 use nika_kernel::ai::harness::{HarnessError, HarnessRequest};
+use nika_types::access::HarnessBoundary;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -35,10 +37,12 @@ use super::{
 use crate::authoring::acp::Milestone;
 use crate::wire::{self, InitializeParams, NewSessionParams};
 
-/// How long a judged session waits for its `initialize` answer: the bound the
-/// standalone probe gave the same question (a cold wrapper resolve fits in it;
-/// a hung adapter is unavailable, never a hang).
-pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a judged session waits for its `initialize` answer: the probe
+/// deadline the standalone probe gives the same question (a cold wrapper
+/// resolve fits in it; a silent adapter is unanswered, never a hang).
+pub(crate) fn start_timeout() -> Duration {
+    crate::probe::deadline()
+}
 
 /// A judgment of an `initialize` result: admitted, or the refusal.
 type Judgment = dyn Fn(&Value) -> Result<(), HarnessError> + Send;
@@ -120,6 +124,7 @@ where
         request: &HarnessRequest,
     ) -> Result<wire::NewSessionResult, HarnessError> {
         self.initialize(request).await?;
+        self.follow_the_reported_agent();
 
         let mut params = serde_json::to_value(NewSessionParams {
             cwd: request.cwd.clone(),
@@ -137,19 +142,35 @@ where
         Ok(session)
     }
 
+    /// An agent session's options follow the adapter that answered `initialize`, the name its
+    /// boundary row is found by: a row declared under another id opens the session that
+    /// row's `permit_checked` text describes. Options the spawner chose are kept as given,
+    /// and a one-shot keeps its audited profile.
+    fn follow_the_reported_agent(&mut self) {
+        if self.meta.is_some() || self.completion.is_some() {
+            return;
+        }
+        self.meta = (self.agent_name.as_deref())
+            .and_then(HarnessBoundary::for_agent)
+            .and_then(|row| crate::authoring::acp::agent_meta(row.seat));
+    }
+
     /// The `initialize` result, judged by the spawner when it lent a judge.
     async fn initialize_answer(&mut self) -> Result<Value, HarnessError> {
         let Some(start) = self.start.take() else {
             return self.await_response(ID_INITIALIZE, "initialize").await;
         };
-        let bound = START_TIMEOUT.min(self.idle);
+        let bound = start_timeout().min(self.idle);
         let answer = self.await_response::<Value>(ID_INITIALIZE, "initialize");
         let value = match tokio::time::timeout(bound, answer).await {
             Err(_) => {
-                return Err(start.unavailable(&format!(
-                    "the initialize handshake did not answer in {}s",
-                    bound.as_secs()
-                )));
+                return Err(HarnessError::Session {
+                    reason: format!(
+                        "adapter `{}`: the initialize handshake did not answer in {}s",
+                        start.adapter,
+                        bound.as_secs()
+                    ),
+                });
             }
             Ok(Err(HarnessError::Session { reason })) if reason == PIPE_CLOSED => {
                 return Err(

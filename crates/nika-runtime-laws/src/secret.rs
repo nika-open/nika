@@ -20,6 +20,8 @@ pub use nika_secret::{REDACTED, resolve_secrets};
 
 use crate::stamp::EventSink;
 
+mod received;
+
 /// Below this length a needle scrubs ONLY the payload fields: a
 /// handful of characters rides inside hashes · ids · ordinary words
 /// and a frame-wide scrub would mangle the journal.
@@ -29,8 +31,9 @@ const WIDE_SCRUB_MIN: usize = 8;
 /// terminal frame's outcome/output and the failure detail). `why` rides
 /// the unwind lane's outcome frames — a failed cleanup's error message
 /// can embed a stderr tail, the same class `detail` carries. Task notes
-/// also carry failed or recovered item identities.
-const PAYLOAD_FIELDS: [&str; 7] = [
+/// also carry failed or recovered item identities. `seat_transcript` is
+/// the text a delegated seat's turn produced, the same class as `output`.
+const PAYLOAD_FIELDS: [&str; 8] = [
     "outcome",
     crate::resume_fields::fields::OUTPUT,
     "detail",
@@ -38,6 +41,7 @@ const PAYLOAD_FIELDS: [&str; 7] = [
     "items",
     "note",
     "error_message",
+    "seat_transcript",
 ];
 
 /// The dynamic-flow backstop (S1). The static IFC sanctions every
@@ -49,11 +53,16 @@ const PAYLOAD_FIELDS: [&str; 7] = [
 /// sink seam is wrapped and every event's string fields are scrubbed
 /// (needles under `WIDE_SCRUB_MIN` · the `PAYLOAD_FIELDS` only)
 /// before any lane (journal · `--json` · the live fold) sees them.
+///
+/// The same seat cuts the received text a failure keeps (NIK-402 · the
+/// `received` module) to its first 64 KiB, on every run and only AFTER
+/// the scrub: a cut that split a secret first would leave a prefix the
+/// scrub no longer matches.
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
     /// (raw · json-escaped) needle pairs, deduped — empty on the common
-    /// no-secrets run, where emit is a zero-cost forward. The escaped
+    /// no-secrets run, where emit scrubs nothing. The escaped
     /// form catches the value INSIDE a payload that carries serialized
     /// JSON text (the `outcome`/`output` fields), where it appears
     /// escaped.
@@ -96,6 +105,10 @@ impl<'a> RedactingSink<'a> {
     /// Item tables contain both content and protocol vocabulary. Scrub
     /// identities and messages as values so a short needle cannot rewrite
     /// indexes, statuses, keys or the JSON grammar that closes a page set.
+    /// `child` and `child_attempts` stay as written: they hold trace ids the
+    /// runner issues (a journal's file name, never a rendered value), and the
+    /// trace reader resolves each as a file in the trace directory, so a
+    /// short needle that happens to occur inside one must not rewrite it.
     fn scrub_items<'t>(&self, text: &'t str) -> Cow<'t, str> {
         let Ok(mut rows) = serde_json::from_str::<Vec<Value>>(text) else {
             return Cow::Owned(REDACTED.to_owned());
@@ -292,6 +305,18 @@ impl EventSink for RedactingSink<'_> {
                         *text = scrubbed;
                     }
                 }
+            }
+        }
+        // After the scrub, on every run (NIK-402): a received text is cut
+        // only once each secret in it is masked whole.
+        for kv in &mut event.fields {
+            let bounded = match (kv.key.as_str(), &kv.value) {
+                ("outcome", FieldValue::String(text)) => received::bounded_outcome(text),
+                ("seat_transcript", FieldValue::String(text)) => received::bounded_text(text),
+                _ => None,
+            };
+            if let (Some(bounded), FieldValue::String(text)) = (bounded, &mut kv.value) {
+                *text = bounded;
             }
         }
         self.inner.emit(event);
@@ -527,6 +552,39 @@ mod tests {
         }
     }
 
+    /// An item row's `child` and `child_attempts` are trace ids the runner issues, read back as
+    /// file names in the trace directory: a short secret that also occurs inside one leaves the
+    /// id as written, while the row's `item` and `message` are masked.
+    #[test]
+    fn a_child_trace_id_stays_while_the_item_and_message_are_masked() {
+        let secret = "cbf5";
+        let child = "2026-11-26T06-27-34Z-cbf5.ndjson";
+        let attempt = "2026-11-26T06-27-30Z-cbf5.ndjson";
+        let items = serde_json::json!([{
+            "index": 0, "item": secret, "status": "failed", "code": "NIKA-TEST-001",
+            "message": format!("{secret} refused"), "child": child, "child_attempts": [attempt]
+        }])
+        .to_string();
+        for kind in [EventKind::TaskCompleted, EventKind::TaskItems] {
+            let events = scrubbed(secret, item_event(kind, &items));
+            let rows: Value = serde_json::from_str(field_text(&events[0], "items"))
+                .expect("the table stays JSON");
+            assert!(
+                rows[0]["child"] == child,
+                "the child trace id was rewritten"
+            );
+            assert!(
+                rows[0]["child_attempts"] == serde_json::json!([attempt]),
+                "an attempt's trace id was rewritten"
+            );
+            assert!(rows[0]["item"] == REDACTED, "item content was not masked");
+            assert!(
+                rows[0]["message"] == format!("{REDACTED} refused"),
+                "item message was not masked"
+            );
+        }
+    }
+
     #[test]
     fn item_scrub_preserves_untouched_bytes_and_refuses_malformed_content() {
         let untouched = "[ {\"status\":\"ok\", \"item\":\"safe\", \"index\":0} ]";
@@ -731,6 +789,28 @@ mod tests {
         assert!(
             out.contains(REDACTED),
             "and it is redacted, not dropped: {out}"
+        );
+    }
+
+    /// A delegated seat's turn text rides its own field beside the value:
+    /// a short secret the turn echoed is masked there as in `output`.
+    #[test]
+    fn short_secret_scrubs_the_seat_transcript_field() {
+        let secret = "827351"; // under WIDE_SCRUB_MIN
+        let event = Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(0),
+            EventKind::TaskCompleted,
+        )
+        .with_field(KeyValue::new(
+            "seat_transcript",
+            FieldValue::String(format!("I used the code {secret}. {{\"ok\": true}}")),
+        ));
+        let events = scrubbed(secret, event);
+        let text = field_text(&events[0], "seat_transcript");
+        assert_eq!(
+            text,
+            format!("I used the code {REDACTED}. {{\"ok\": true}}")
         );
     }
 

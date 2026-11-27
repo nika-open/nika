@@ -19,7 +19,12 @@ fn leak(reason: LeakReason) -> SecretLeak {
     SecretLeak {
         task: "push".to_owned(),
         secret: "token".to_owned(),
-        sink: "invoke",
+        // A path argument's leak names its field (`invoke.args.path`).
+        sink: if matches!(reason, LeakReason::ToolPath) {
+            "invoke.args.path"
+        } else {
+            "invoke"
+        },
         sink_id: "nika:fetch".to_owned(),
         trace: "secrets.token → with.t → push".to_owned(),
         reason,
@@ -74,6 +79,10 @@ fn judged(reason: &LeakReason) -> &'static str {
              `secrets.token` in `images.save:` — name the path there, or read it from `inputs:` \
              or `const:` (`save: \"./out/${{ inputs.name }}.png\"`)"
         }
+        LeakReason::ToolPath => {
+            "fix: a path is a route, not a secret, and no `egress:` rule clears `secrets.token` \
+             in `args.path:` — name the path there, or read it from `inputs:` or `const:`"
+        }
     }
 }
 
@@ -97,6 +106,7 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
         LeakReason::ModelRoute,
         LeakReason::WorkingDirectory,
         LeakReason::ImageSavePath,
+        LeakReason::ToolPath,
     ] {
         let text = leak_fix(&leak(reason.clone()));
         assert_eq!(text, judged(&reason), "{reason:?}");
@@ -168,6 +178,7 @@ fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
         LeakReason::ModelRoute,
         LeakReason::WorkingDirectory,
         LeakReason::ImageSavePath,
+        LeakReason::ToolPath,
     ] {
         let mut carried = leak(reason.clone());
         carried.carrier = Some("login".to_owned());

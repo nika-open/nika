@@ -8,9 +8,11 @@
 //! narrow waist (`initialize` → `session/new` → `session/prompt`),
 //! routes incoming beats into the kernel's [`HarnessEvent`] stream, and
 //! bridges `session/request_permission` through the seam's
-//! [`PermissionReply`] under the fail-closed law: a reply DROPPED
-//! unanswered answers the agent `cancelled` (Deny) — never a hang,
-//! never a silent allow (A-5).
+//! [`PermissionReply`] under the fail-closed law: a refusal selects the
+//! agent's first `reject_once` option when offered (the harness then lets
+//! the agent go on without the tool or ends the turn, as that option
+//! does), and a reply DROPPED unanswered answers the agent `cancelled` —
+//! never a hang, never a silent allow (A-5).
 //!
 //! Cancel safety: dropping the returned stream ends the run — every
 //! event send fails once the receiver is gone and the driver task
@@ -23,12 +25,13 @@ use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use nika_kernel::ai::harness::{
-    HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest,
-    HarnessSelection, ModelProvenance, PermissionDecision, PermissionReply,
+    FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest,
+    HarnessSelection, HarnessStopReason, ModelProvenance, PermissionDecision, PermissionReply,
+    TokenUsage,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::wire::{
     self, Incoming, PermissionRequestIn, PermissionResult, PromptResult, SessionUpdateParams,
@@ -60,6 +63,8 @@ const ID_INITIALIZE: u64 = 1;
 const ID_SESSION_NEW: u64 = 2;
 const ID_PROMPT: u64 = 3;
 const ID_SESSION_SEAT: u64 = 4;
+/// The one follow-up prompt a request may keep room for (`HarnessRequest::follow_up`).
+const ID_FOLLOW_UP: u64 = 9;
 
 /// Drive ONE delegated run over `reader`/`writer` — the stream is live
 /// immediately; the handshake and session run inside the driver task.
@@ -95,7 +100,9 @@ where
 
 /// [`drive_with_idle`] under a one-shot `completion` profile, telling `progress`, sending
 /// `meta` with `session/new` (`OneShot::session_meta`, or an agent session's own options), and
-/// judging the `initialize` answer with `start` when the spawner lent its judgment.
+/// judging the `initialize` answer with `start` when the spawner lent its judgment. An agent
+/// session given no `meta` opens with the options of the adapter that answered `initialize`
+/// (`start::follow_the_reported_agent`): [`drive`] sends them to that adapter too.
 pub(crate) fn drive_profile<R, W>(
     reader: R,
     writer: W,
@@ -130,6 +137,7 @@ where
             agent_name: None,
             agent_version: None,
             confined: None,
+            turn: turn::TurnLedger::default(),
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -187,6 +195,9 @@ struct Driver<R, W> {
     /// The mode the session was confined to before the prompt (NIK-266): held for the whole
     /// turn, a reported change away from it ends the session.
     confined: Option<String>,
+    /// The agent path's turn facts beyond its text: message boundaries, usage reports and the
+    /// model the adapter reports having answered with (`turn.rs`).
+    turn: turn::TurnLedger,
 }
 
 impl<R, W> Driver<R, W>
@@ -214,31 +225,76 @@ where
         .await?;
         Milestone::PromptWritten.reached(self.progress.as_ref());
 
-        self.pump(&session.session_id, &request).await
+        let ended = self.pump(&session.session_id, &request, ID_PROMPT).await?;
+        let outcome = self.follow_up(&session.session_id, &request, ended).await?;
+        let _ = self
+            .event_tx
+            .send(Ok(HarnessEvent::Completed {
+                outcome: Box::new(outcome),
+            }))
+            .await;
+        Ok(())
     }
 
-    /// The main pump: route beats until the prompt response closes the
-    /// turn.
+    /// The ONE follow-up the request kept room for (spec 02 §agent · a schema repair): the
+    /// ended turn is handed over with its lane, and a prompt sent on it runs as the session's
+    /// next turn, whose outcome replaces the first. A dropped lane, or a stream no one reads,
+    /// closes the session on the first. The session's configured model and selection were read
+    /// before the first prompt and stay every turn's, with what the route moved during either
+    /// turn; its images are every image of the session.
+    async fn follow_up(
+        &mut self,
+        session_id: &str,
+        request: &HarnessRequest,
+        ended: HarnessOutcome,
+    ) -> Result<HarnessOutcome, HarnessError> {
+        if !request.follow_up {
+            return Ok(ended);
+        }
+        let (tx, rx) = oneshot::channel();
+        let follow_up = FollowUpReply::new(Box::new(move |prompt| {
+            let _ = tx.send(prompt);
+        }));
+        let beat = HarnessEvent::TurnEnded {
+            outcome: Box::new(ended.clone()),
+            follow_up,
+        };
+        if self.event_tx.send(Ok(beat)).await.is_err() {
+            return Ok(ended);
+        }
+        let Ok(prompt) = rx.await else {
+            return Ok(ended);
+        };
+        let params = prompt::params(session_id, &prompt, &[]);
+        self.send_request(ID_FOLLOW_UP, wire::METHOD_SESSION_PROMPT, &params)
+            .await?;
+        self.pump(session_id, request, ID_FOLLOW_UP).await
+    }
+
+    /// The main pump: route beats until the response to the prompt `prompt_id` closes the
+    /// turn, whose outcome it returns.
     async fn pump(
         &mut self,
         session_id: &str,
         request: &HarnessRequest,
-    ) -> Result<(), HarnessError> {
+        prompt_id: u64,
+    ) -> Result<HarnessOutcome, HarnessError> {
         let (ptx, prx) = mpsc::unbounded_channel();
         let mut reply_rx = prx;
         loop {
             tokio::select! {
                 line = read_bounded_line(&mut self.reader, &mut self.pending, self.idle) => {
                     let read = line.map(|line| wire::parse_line(&line));
-                    activity::received(self.progress.as_ref(), &read, session_id, ID_PROMPT);
+                    activity::received(self.progress.as_ref(), &read, session_id, prompt_id);
                     match read?.map_err(|e| HarnessError::Session {
                         reason: e.to_string(),
                     })? {
-                        Incoming::Response { id: ID_PROMPT, result } => {
+                        Incoming::Response { id, result } if id == prompt_id => {
                             // NIK-275: a failed turn the adapter reports is never an answer.
                             if let Some(failure) = wire::turn_failure(&result) {
                                 return Err(failure);
                             }
+                            let usage = wire::prompt_usage(&result);
                             let done: PromptResult = parse_payload(result, "session/prompt")?;
                             self.media.check_stop(&done.stop_reason)?;
                             if let Some(completion) = self.completion
@@ -249,16 +305,14 @@ where
                                     completion.label()
                                 )));
                             }
-                            let outcome = self.close_turn(&done, request);
+                            let outcome = self.close_turn(&done, usage);
                             activity::completed(self.progress.as_ref());
-                            let _ = self
-                                .event_tx
-                                .send(Ok(HarnessEvent::Completed { outcome: Box::new(outcome) }))
-                                .await;
-                            return Ok(());
+                            return Ok(outcome);
                         }
-                        Incoming::ErrorResponse { message, kind, .. } => {
-                            return Err(answered_error(message, kind.as_deref()));
+                        Incoming::ErrorResponse {
+                            code, message, kind, ..
+                        } => {
+                            return Err(answered_error(code, message, kind.as_deref()));
                         }
                         Incoming::Notification { method, params }
                             if method == wire::METHOD_SESSION_UPDATE =>
@@ -331,6 +385,9 @@ where
                 }))
                 .await;
         }
+        if self.completion.is_none() {
+            self.agent_report(&update.update);
+        }
         if let Some(text) = wire::agent_chunk_text(&update.update) {
             if let Some(completion) = self.completion
                 && self.output.len().saturating_add(text.len()) > crate::authoring::acp::MAX_ANSWER
@@ -339,6 +396,9 @@ where
                     "{} answer exceeded its byte limit",
                     completion.label()
                 )));
+            }
+            if self.completion.is_none() {
+                self.agent_text(&update.update, &text)?;
             }
             self.output.push_str(&text);
             let _ = self
@@ -390,8 +450,8 @@ where
         // absolute outside, plus each path's physical identity when a link or `..` moves it.
         let locations = anchor::anchor(locations, root).await;
         // The drop-reads-as-Deny guard: if the engine never answers,
-        // the closure is DROPPED, the guard fires, the agent hears
-        // `cancelled` — fail-closed, never a hang (A-5 twin).
+        // the closure is DROPPED, the guard fires with no options, the
+        // agent hears `cancelled` — fail-closed, never a hang (A-5 twin).
         let reply = {
             let mut guard = ReplyGuard {
                 tx: Some(ptx.clone()),
@@ -437,17 +497,26 @@ where
         Ok(())
     }
 
-    fn close_turn(&mut self, done: &PromptResult, request: &HarnessRequest) -> HarnessOutcome {
-        let mut outcome = HarnessOutcome::new(std::mem::take(&mut self.output));
-        // The requested model is recorded by the CALLER's receipt; the
-        // observed identity is absent on wire v1 (no seat) — absent
-        // stays absent (A-7), never copied from the request.
-        let _ = request;
-        let _ = &done.stop_reason;
-        outcome.observed_model = self.observed_model.take();
-        outcome.observed_model_source = self.observed_source.take();
+    /// The turn's outcome: its whole text, how it ended, the session's images, its selection
+    /// and its configured model, which stay the session's for a follow-up turn. The requested
+    /// model is recorded by the CALLER's receipt, never copied from the request (A-7). On the
+    /// agent path the ledger adds the last message, the reported counts, context, cost and
+    /// model (`turn.rs`); a one-shot profile reads none of them.
+    fn close_turn(&mut self, done: &PromptResult, usage: Option<TokenUsage>) -> HarnessOutcome {
+        let mut outcome = HarnessOutcome::new(std::mem::take(&mut self.output))
+            .with_stop_reason(HarnessStopReason::parse(&done.stop_reason));
+        outcome.observed_model.clone_from(&self.observed_model);
+        outcome.observed_model_source = self.observed_source;
         outcome.images = self.media.images();
-        outcome.selection = std::mem::take(&mut self.selection);
+        outcome.selection = self.selection.clone();
+        outcome
+            .selection
+            .configured_model
+            .clone_from(&self.observed_model);
+        outcome.selection.configured_model_source = self.observed_source;
+        if self.completion.is_none() {
+            self.close_agent_turn(&mut outcome, usage);
+        }
         outcome
     }
 
@@ -460,7 +529,9 @@ where
     /// Between `session/new` and the prompt: the model the workflow names must be one the agent
     /// offers (a pin is a pin: an unoffered model refuses before any prompt), set through the
     /// v1 config option when the agent advertises one, through the legacy `session/set_model`
-    /// when it advertises a `models` list; the current model is observed either way.
+    /// when it advertises a `models` list; the current model is observed either way. A task
+    /// that names no model keeps the session's own, which the client selects and reads back
+    /// itself on an adapter that reports it apart from its program (`hold.rs`).
     /// Model ids and display names must match a live offer; a family match must not
     /// discard an explicit variant. A requested mode (`read-only`) picks an advertised
     /// plan / read-only mode, best effort.
@@ -551,6 +622,8 @@ where
                     ),
                 });
             }
+        } else if let Some(held) = self.hold_reported_model(&sid, model_option).await? {
+            config = Some(held);
         }
         self.seat_after_model(sid, session, config, request).await
     }
@@ -681,13 +754,11 @@ where
                 }
                 Incoming::ErrorResponse {
                     id: got,
+                    code,
                     message,
                     kind,
                 } if got == id => {
-                    return Err(match kind.as_deref() {
-                        Some(SIGN_IN_KIND) => signed_out(),
-                        _ => HarnessError::Refused { reason: message },
-                    });
+                    return Err(request_error(code, message, kind.as_deref()));
                 }
                 Incoming::Notification { method, params }
                     if method == wire::METHOD_SESSION_UPDATE =>
@@ -749,6 +820,10 @@ pub(crate) use offer::read_offer;
 mod start;
 pub(crate) use start::StartJudge;
 
+/// The model of a task that names none, selected and read back on an adapter that reports it
+/// apart from the program it drives.
+mod hold;
+
 /// A completion profile's required session mode, applied and read back before the prompt.
 mod mode;
 
@@ -766,25 +841,27 @@ pub(crate) mod conversation;
 /// prompts receives.
 mod prompt;
 
-/// The engine's verdict → the wire outcome. `AllowOnce` selects the
-/// agent's `allow_once` option; `allow_always` is NEVER selected even
-/// when it is the only allow (A-5 — the ask then cancels, fail-closed).
-/// `Deny` always cancels.
+/// An agent turn's facts beyond its text: where its last message starts, what the adapter
+/// reports about its tokens, context, cost and model.
+mod turn;
+
+/// The engine's verdict → the wire outcome, by the rule the conversation
+/// path answers with (`crate::conversation::answer`): `AllowOnce` selects
+/// the agent's `allow_once` option, and every other verdict (`Deny`, or a
+/// FUTURE variant, refused conservatively) its first `reject_once` option
+/// in the harness's order. What follows is the harness's: an option may
+/// let the agent go on without the tool, or end the turn (codex-acp
+/// 1.13.1's `cancel`, as read in its source). `allow_always` and
+/// `reject_always` are NEVER selected (A-5): a verdict whose one-time
+/// option is not offered answers `cancelled`, fail-closed. A dropped ask
+/// reaches here with no options ([`ReplyGuard`]), so it always answers
+/// `cancelled`.
 fn permission_outcome(
     decision: PermissionDecision,
     options: &[wire::PermissionOptionIn],
 ) -> PermissionResult {
-    match decision {
-        PermissionDecision::AllowOnce => options
-            .iter()
-            .find(|o| o.kind == "allow_once")
-            .map_or_else(PermissionResult::cancelled, |o| {
-                PermissionResult::selected(&o.option_id)
-            }),
-        // Deny cancels — and a FUTURE decision variant refuses
-        // conservatively through the same word (fail-closed).
-        _ => PermissionResult::cancelled(),
-    }
+    let allowed = matches!(decision, PermissionDecision::AllowOnce);
+    crate::conversation::answer(allowed, options)
 }
 
 struct ReplyGuard {
@@ -803,7 +880,10 @@ impl ReplyGuard {
 
 impl Drop for ReplyGuard {
     fn drop(&mut self) {
-        // Unanswered = Deny (fail-closed) — the agent hears `cancelled`.
+        // Unanswered = Deny (fail-closed), and the engine is gone: the
+        // options are cleared first, so no option can be selected and
+        // the agent hears `cancelled`, never a refusal it may go on after.
+        self.options.clear();
         self.answer(PermissionDecision::Deny);
     }
 }
@@ -894,6 +974,11 @@ const PIPE_CLOSED: &str = "transport: the agent closed the pipe mid-run";
 /// The adapter's typed kind of an error that a lost sign-in raises.
 const SIGN_IN_KIND: &str = "authentication_failed";
 
+// codex-acp's kind of an exhausted usage quota, on the `-32603` it fails the prompt with when
+// the client did not advertise `sessionFailure`: final, as its typed failure offers no retry.
+// Its error line carries the adapter's own words for it (`wire::parse_line`).
+use wire::QUOTA_KIND;
+
 /// The reason a harness the app no longer signs in for is unavailable: our own words, never the
 /// adapter's (its prose may carry account details).
 pub(crate) const SIGN_IN_EXPIRED: &str = "the app's sign-in has expired or was revoked";
@@ -906,12 +991,45 @@ pub(crate) fn signed_out() -> HarnessError {
     }
 }
 
-/// The failure an error answer to the prompt is: a lost sign-in by the adapter's typed kind,
-/// else a session that ended before a complete answer.
-fn answered_error(message: String, kind: Option<&str>) -> HarnessError {
-    match kind {
-        Some(SIGN_IN_KIND) => signed_out(),
-        _ => HarnessError::Session { reason: message },
+/// The failure an error answer to the prompt is. The adapter's typed kind it knows keeps its
+/// classification: `authentication_failed` is a lost sign-in, whatever the code, and codex-acp's
+/// `usageLimitExceeded` is a final refusal, never the retried `-32603` it rides. Without one
+/// (no kind, or a kind this client does not know), the code decides, by the same table as an
+/// answer to a request before the prompt ([`request_error`]): `-32000` (authentication
+/// required) is a lost sign-in, final; `-32603` (internal error) is a session that ended before
+/// a complete answer, which a retry may heal; every other code, an undefined one or none
+/// included, is the final refusal it is. An unknown code fails closed: it is never retried.
+fn answered_error(code: i64, message: String, kind: Option<&str>) -> HarnessError {
+    request_error(code, message, kind)
+}
+
+/// ACP's `auth_required` error code: authentication is required before the operation (ACP v1
+/// schema, `ErrorCode`, <https://agentclientprotocol.com/protocol/v1/schema>).
+const AUTH_REQUIRED: i64 = -32000;
+
+/// JSON-RPC 2.0's internal error (§5.1), which the ACP v1 schema keeps as `-32603`.
+const INTERNAL_ERROR: i64 = -32603;
+
+/// The failure an error answer to a request before the prompt is (`initialize`, `session/new`,
+/// a model, effort, tier or mode selection), by the code the ACP v1 schema defines for it
+/// (`ErrorCode`, <https://agentclientprotocol.com/protocol/v1/schema>):
+///
+/// - the adapter's typed `authentication_failed` kind, or `-32000` (authentication required):
+///   a lost sign-in, final until the human signs in again;
+/// - `-32603` (internal error): a session that did not open, which a retry may open (codex-acp
+///   answered `session/new` on a loaded machine with it, « workspace routing discovery timed
+///   out »), unless it carries codex-acp's `usageLimitExceeded` kind, an exhausted quota no
+///   retry heals;
+/// - every other code, the request refusals `-32700`, `-32600`, `-32601` and `-32602`,
+///   `-32002` (resource not found) and any code the schema leaves undefined: the final refusal
+///   it is. An unknown code fails closed: it is never retried.
+fn request_error(code: i64, message: String, kind: Option<&str>) -> HarnessError {
+    if kind == Some(SIGN_IN_KIND) || code == AUTH_REQUIRED {
+        return signed_out();
+    }
+    match code {
+        INTERNAL_ERROR if kind != Some(QUOTA_KIND) => HarnessError::Session { reason: message },
+        _ => HarnessError::Refused { reason: message },
     }
 }
 
@@ -1373,6 +1491,11 @@ mod tests {
         assert!(outcome.is_some());
     }
 
+    /// A reply dropped unanswered, with only an allow option offered,
+    /// answers `cancelled` and never that allow (fail-closed). With no
+    /// `reject_once` offered, a dropped ask and a refusal answer alike;
+    /// `refusal_tests` pins each apart, and the dropped ask with a refusal
+    /// offered.
     #[tokio::test]
     async fn an_unanswered_permission_reads_cancelled_fail_closed() {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
@@ -1462,6 +1585,121 @@ mod tests {
             "EOF mid-handshake is a session death, got {next:?}"
         );
     }
+
+    /// The prompt's answer alone: the turn's text is exactly the chunks sent before it.
+    async fn stop(writer: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, prompt: &Value) {
+        agent_write(
+            writer,
+            &serde_json::json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+        )
+        .await;
+    }
+
+    /// The next beat of `stream`.
+    async fn next_beat(
+        stream: &mut HarnessEventStream,
+    ) -> Option<Result<HarnessEvent, HarnessError>> {
+        std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
+    }
+
+    /// NIK-402 · a request that keeps room for a follow-up ends its turn with the lane: the
+    /// follow-up is the SAME session's next `session/prompt` (one session, no replay), and its
+    /// outcome is the terminal one.
+    #[tokio::test]
+    async fn a_follow_up_is_the_same_sessions_next_turn() {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (client_read, client_write) = tokio::io::split(ours);
+        let (agent_read_half, mut w) = tokio::io::split(theirs);
+        let agent = tokio::spawn(async move {
+            let mut r = TestReader::new(agent_read_half);
+            let prompt = script_handshake(&mut r, &mut w).await;
+            agent_write(&mut w, &chunk(r#"{"a":1}"#)).await;
+            stop(&mut w, &prompt).await;
+            let again = agent_read(&mut r).await;
+            assert_eq!(again["method"], "session/prompt");
+            assert_eq!(again["params"]["sessionId"], "s-test", "the same session");
+            assert_eq!(again["params"]["prompt"][0]["text"], "repair it");
+            assert_ne!(again["id"], prompt["id"]);
+            agent_write(&mut w, &chunk(r#"{"a":1,"b":2}"#)).await;
+            stop(&mut w, &again).await;
+        });
+        let request = HarnessRequest::new("hi", "/tmp").with_follow_up();
+        let mut stream = drive(client_read, client_write, request);
+        let (ended, lane) = loop {
+            match next_beat(&mut stream).await {
+                Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                    break (outcome, follow_up);
+                }
+                Some(Ok(HarnessEvent::Completed { .. })) => panic!("the lane comes first"),
+                Some(Ok(_)) => {}
+                other => panic!("the turn ends with its lane, got {other:?}"),
+            }
+        };
+        assert_eq!(ended.output, r#"{"a":1}"#);
+        lane.prompt("repair it".to_owned());
+        let completed = loop {
+            match next_beat(&mut stream).await {
+                Some(Ok(HarnessEvent::Completed { outcome })) => break outcome,
+                Some(Ok(HarnessEvent::TurnEnded { .. })) => panic!("one follow-up, never two"),
+                Some(Ok(_)) => {}
+                other => panic!("the follow-up completes, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            completed.output, r#"{"a":1,"b":2}"#,
+            "the follow-up's own text"
+        );
+        assert!(
+            next_beat(&mut stream).await.is_none(),
+            "nothing after the terminal beat"
+        );
+        agent.await.expect("scripted agent");
+    }
+
+    /// A dropped lane closes the session on the ended turn: the same outcome completes and no
+    /// second prompt is written. A request without room for a follow-up never sees the lane.
+    #[tokio::test]
+    async fn a_dropped_lane_completes_the_ended_turn_and_prompts_nothing() {
+        for keeps_room in [true, false] {
+            let (ours, theirs) = tokio::io::duplex(64 * 1024);
+            let (client_read, client_write) = tokio::io::split(ours);
+            let (agent_read, mut w) = tokio::io::split(theirs);
+            let agent = tokio::spawn(async move {
+                let mut r = TestReader::new(agent_read);
+                let prompt = script_handshake(&mut r, &mut w).await;
+                agent_write(&mut w, &chunk("only")).await;
+                stop(&mut w, &prompt).await;
+                let mut rest = String::new();
+                let read = r.read_line(&mut rest).await.expect("read");
+                assert_eq!(
+                    (read, rest.as_str()),
+                    (0, ""),
+                    "no second prompt is written"
+                );
+            });
+            let mut request = HarnessRequest::new("hi", "/tmp");
+            if keeps_room {
+                request = request.with_follow_up();
+            }
+            let mut stream = drive(client_read, client_write, request);
+            let mut lanes = 0;
+            let completed = loop {
+                match next_beat(&mut stream).await {
+                    Some(Ok(HarnessEvent::TurnEnded { follow_up, .. })) => {
+                        lanes += 1;
+                        drop(follow_up);
+                    }
+                    Some(Ok(HarnessEvent::Completed { outcome })) => break outcome,
+                    Some(Ok(_)) => {}
+                    other => panic!("the turn completes, got {other:?}"),
+                }
+            };
+            assert_eq!(completed.output, "only");
+            assert_eq!(lanes, usize::from(keeps_room));
+            drop(stream);
+            agent.await.expect("scripted agent");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1475,3 +1713,6 @@ mod media_bound_tests;
 
 #[cfg(test)]
 mod model_selection_tests;
+
+#[cfg(test)]
+pub(crate) mod refusal_tests;

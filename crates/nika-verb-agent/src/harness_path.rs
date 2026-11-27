@@ -13,8 +13,10 @@
 //!
 //! - a task `schema:` is the ENGINE's to enforce: the prompt carries it and
 //!   the final message is validated here (`NIKA-464` · wire
-//!   `NIKA-INFER-002` on a miss). There is no repair turn: a new session
-//!   would replay the agent's work, so a miss fails the task;
+//!   `NIKA-INFER-002` on a miss). A miss gets ONE repair prompt on the
+//!   same session, which still holds the agent's work (`harness_repair`,
+//!   NIK-402); a new session would replay that work, so a retry never
+//!   carries the repair;
 //! - a `tools:` whitelist refuses — the harness runs its OWN tools;
 //!   the enforceable boundary is the permission bridge (B5), and a
 //!   declared whitelist the engine cannot enforce would be a lie;
@@ -34,6 +36,7 @@ use nika_kernel::ai::harness::{
 };
 use nika_kernel::runtime::agent::AgentStopReason;
 
+use crate::harness_images::HarnessRun;
 use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, VerbAgentError};
 
 /// The configured harness seat — the backend plus the session facts
@@ -103,7 +106,7 @@ pub(crate) async fn run_on_harness(
     input: AgentInput,
     observer: &dyn AgentObserver,
     images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
-) -> Result<crate::harness_images::HarnessRun, VerbAgentError> {
+) -> Result<HarnessRun, VerbAgentError> {
     refuse_unenforceable(&input)?;
     let validator = input
         .schema
@@ -114,7 +117,8 @@ pub(crate) async fn run_on_harness(
     let mut reported_only = 0_usize;
 
     let typed = input.requirement.is_some();
-    let request = session_request(seat, &input);
+    let mut repair = crate::harness_repair::SchemaRepair::new(&input, validator.as_ref());
+    let request = repair.request(session_request(seat, &input));
     // B5 · the operator's bound verdict is CONSUMED by the first
     // out-of-grants ask it decides: the human answered ONE question, so
     // a second ask (or a different one on a nondeterministic replay)
@@ -165,35 +169,34 @@ pub(crate) async fn run_on_harness(
                     None => reported_only += 1,
                 }
             }
+            Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                let ended = turn_output(*outcome, &input, typed, &repair)?;
+                if let Some(output) = repair.ended(ended, follow_up, observer)? {
+                    return Ok(HarnessRun::new(output, received, reported_only));
+                }
+            }
             Some(Ok(HarnessEvent::Completed { outcome })) => {
-                // Under a declaration the selection is exact: a model or an
-                // effort the agent moved after it was applied refuses.
-                if typed && let Some(refusal) = outcome.selection.moved_refusal() {
-                    return Err(harness_err(refusal, typed));
-                }
-                let mut output = completed_output(*outcome, &input);
-                if let Some(validator) = &validator {
-                    output.output = crate::harness_images::validated(&output.output, validator)?;
-                }
-                return Ok(crate::harness_images::HarnessRun {
-                    output,
-                    received,
-                    reported_only,
-                });
+                let output = repair.completed(turn_output(*outcome, &input, typed, &repair)?)?;
+                return Ok(HarnessRun::new(output, received, reported_only));
             }
             Some(Ok(_)) => {
                 // Chunks (the outcome carries the accumulated text ·
                 // per-chunk observer taps arrive with B5) and any
                 // future event kind: observed, never fatal.
             }
-            Some(Err(e)) => return Err(harness_err(e, typed)),
+            // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
+            Some(Err(e)) => {
+                return Err(repair
+                    .repair_failed(&e)
+                    .unwrap_or_else(|| harness_err(e, typed)));
+            }
             None => {
-                return Err(harness_err(
-                    HarnessError::Session {
-                        reason: "the harness stream ended without a Completed beat".to_owned(),
-                    },
-                    typed,
-                ));
+                let e = HarnessError::Session {
+                    reason: "the harness stream ended without a Completed beat".to_owned(),
+                };
+                return Err(repair
+                    .repair_failed(&e)
+                    .unwrap_or_else(|| harness_err(e, typed)));
             }
         }
     }
@@ -401,34 +404,63 @@ fn gate_label(facts: &HarnessAskFacts) -> String {
     }
 }
 
-/// The terminal beat → the pre-shaped honest `AgentOutput` (extracted
-/// under the fn-length law): usage stays harness-reported-or-zero ·
-/// `model_resolved` stays None (it is the requested name and a pricing key) ·
-/// the session model the harness REPORTED rides as `model_reported` with its
-/// provenance: ACP attests no response model, so nothing here is "served" (A-2/A-7).
-fn completed_output(
+/// A turn's outcome → its output. Under a declaration the selection is exact: a model or an
+/// effort the agent moved after it was applied refuses; on a repair turn that refusal keeps the
+/// first turn's message ([`crate::harness_repair::SchemaRepair::refused`]).
+fn turn_output(
     outcome: nika_kernel::ai::harness::HarnessOutcome,
     input: &AgentInput,
+    typed: bool,
+    repair: &crate::harness_repair::SchemaRepair<'_>,
+) -> Result<AgentOutput, VerbAgentError> {
+    if typed && let Some(refusal) = outcome.selection.moved_refusal() {
+        return Err(repair.refused(harness_err(refusal, typed)));
+    }
+    if let Some(stopped) = crate::harness_turn::stopped(&outcome) {
+        return Err(repair.refused(stopped));
+    }
+    Ok(completed_output(outcome, input))
+}
+
+/// The terminal beat → the pre-shaped honest `AgentOutput` (extracted
+/// under the fn-length law): the tokens are the counts the adapter reported, weighed like a
+/// native turn's, and unknown when it reported none or their weight overflows a count
+/// (`seat.usage_source`) · `model_resolved`
+/// stays None (it is the requested name and a pricing key) · the model the harness REPORTED
+/// rides as `model_reported` with its provenance, and the selection keeps the configured
+/// model apart from the one the adapter reported for its answer: nothing here is "served"
+/// (A-2/A-7).
+fn completed_output(
+    mut outcome: nika_kernel::ai::harness::HarnessOutcome,
+    input: &AgentInput,
 ) -> AgentOutput {
+    use nika_kernel::ai::harness::ModelProvenance;
     let selection = input.requirement.as_ref().map(|requirement| {
+        let (configured, source) = crate::harness_turn::configured(&outcome);
         crate::selection::harness_evidence(
             requirement,
             input.model.clone(),
-            outcome.observed_model.clone(),
-            outcome
-                .observed_model_source
-                .map(nika_kernel::ai::harness::ModelProvenance::as_str),
+            configured,
+            source.map(ModelProvenance::as_str),
             &outcome.selection,
         )
+        .with_responder(
+            crate::harness_turn::attested(&outcome),
+            ModelProvenance::AdapterUsageUpdate.as_str(),
+        )
     });
+    let weight = crate::harness_turn::weight_of(outcome.usage.as_ref());
+    if weight.is_none() {
+        // Counts that cannot be weighed are no counts: unknown, never a saturated number.
+        outcome.usage = None;
+        outcome.usage_source = None;
+    }
+    let seat = crate::harness_turn::report(&outcome, input);
     let mut out = AgentOutput::new(
-        AgentValue::Text(outcome.output.clone()),
+        AgentValue::Text(outcome.output),
         AgentStopReason::Completed,
         1,
-        outcome
-            .usage
-            .as_ref()
-            .map_or(0, |u| u.input_tokens + u.output_tokens),
+        weight.unwrap_or(0),
     );
     if let Some(usage) = outcome.usage {
         out.usage = usage;
@@ -436,6 +468,7 @@ fn completed_output(
     out.model_reported = outcome.observed_model;
     out.model_reported_source = outcome.observed_model_source;
     out.selection = selection;
+    out.seat = Some(seat);
     out
 }
 

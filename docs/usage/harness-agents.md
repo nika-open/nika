@@ -49,6 +49,16 @@ every such task as a `[harness]` hint (`nika explain harness`).
   session, and your answer decides its first ask outside the grants, once for
   the task: an attempt that `retry:` replays never reuses it, so an ask outside
   the grants there pauses again.
+- An answer of `false` refuses the request: Nika selects the harness's own
+  one-time refusal ("reject once"), the first one it offers, never "reject
+  always". What happens next is the harness's: some refusal options let the
+  agent go on without the action, others end the turn, which then fails
+  `NIKA-INFER-001`. In the codex-acp 1.13.1 source, as read, a command's
+  default options put "No, continue without running it" before "No, and tell
+  Codex what to do differently", which by its label interrupts the turn, and a
+  file change or a command that asks for more permissions offers only the second. A harness
+  that offers no one-time refusal is answered `cancelled`, the protocol's word
+  for calling the turn off, so the turn may end there too.
 - Paths are judged in your project's terms (`./out/**` matches the absolute path
   the harness names) and where the operating system will land: each path is
   walked from the root, component by component, through every symlink (a
@@ -83,7 +93,7 @@ Nika, so `permits:` does not bound it:
 | Seat (measured on) | Its default | Mode Nika holds | Still done without asking |
 |---|---|---|---|
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
-| `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld. |
+| `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
 | `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
 
@@ -95,9 +105,69 @@ On every seat:
   opens by itself: Codex keeps its sandboxed commands offline unless they ask,
   while a command Claude Code or Gemini CLI runs has the network the machine
   has.
-- The harness's own configuration still applies: its permission rules, its
-  hooks and the MCP servers it configures act without Nika's judgment unless
-  they ask.
+- On every seat but `claude-code`, the harness's own configuration still
+  applies: its permission rules, its hooks and the MCP servers it configures
+  act without Nika's judgment unless they ask.
+
+A `claude-code` session starts without your Claude configuration. Nika opens
+it with the user, project and local settings files turned off, with no MCP
+server, and with auto memory and claude.ai connectors off. So the session
+loads none of these:
+
+- what `~/.claude/settings.json`, `.claude/settings.json` and
+  `.claude/settings.local.json` carry: permission rules (allow, ask and deny
+  alike), sandbox settings, hooks and `env` entries;
+- `CLAUDE.md` files, the project's auto memory, and the skills, agents and
+  commands kept in a `.claude/` folder;
+- your plugins, with their skills, agents and MCP servers;
+- the MCP servers of `.mcp.json` and of your user settings, and your
+  claude.ai connectors.
+
+The agent keeps its built-in tools, judged by `permits:` through the asks
+described above, and works from the task's `system:` and prompt. A task that
+needs an instruction file says it in its prompt; a task that needs an MCP tool
+calls it from the workflow (`invoke:` with `tool: "mcp:<server>/<tool>"`).
+
+A rule that narrowed what Claude Code may do goes with the rest. A `deny` or
+`ask` rule, or a sandbox setting, written in one of those three files no
+longer applies to the session: a file such a rule kept Claude Code from
+reading is read like any other file of the project, without an ask. A
+restriction that must hold on this seat belongs in a managed policy, which
+still applies.
+
+Three things stay outside Nika's reach on this seat:
+
+- A managed policy, installed on the machine or set by your organization,
+  still applies, with whatever rules, hooks and servers it carries, and so
+  do the plugins built into Claude Code.
+- The global `~/.claude.json` is still read, and Claude Code still saves the
+  session's transcript in its own configuration folder under your home
+  (both move with `CLAUDE_CONFIG_DIR` when you set it).
+- The adapter reads the settings files itself for four values: the mode a
+  session starts in (Nika replaces it with `default`), the model of a task
+  that names none, the models it offers and its default effort.
+
+A task that names no model (or names `default`) runs on the one your Claude
+settings name, or on Claude Code's default when they name none. Nika selects
+that model itself before the prompt and reads it back, so the trace records
+the model the session started on. A session that rejects that selection, or
+does not keep the model until the prompt, ends before any prompt is sent. A
+model the session moves to afterwards, during the turn, is recorded and
+never refused: only a model the task names refuses the answer, under
+`fallback: none`. Name a model on the task to choose it in the workflow.
+
+A sign-in, a cloud provider switch, a proxy or a certificate bundle that
+exists only in one of those settings files (an `apiKeyHelper`, or `env`
+entries) is among what the session no longer loads. Sign in to Claude Code
+itself, which keeps that sign-in outside those files. For a proxy or a
+certificate bundle, set `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` or
+`NODE_EXTRA_CA_CERTS` in the environment Nika runs in: Nika hands those four
+to the Claude Code seat (the three proxy names in lower case too), beside
+`CLAUDE_CONFIG_DIR` and the few names every seat's process receives (`HOME`,
+`PATH` and the like). It hands over no name shaped like a credential and no
+cloud provider switch, so the seat runs on Claude Code's own sign-in. A
+proxy address that carries a user and a password is handed over as you
+wrote it.
 
 If a task must not write anything, or must not read outside the project, do
 not rely on `permits:` alone on a harness seat: run it on an API or local model
@@ -151,11 +221,78 @@ halftone:
   check` names it as a blocker and the run refuses it (`NIKA-465`): the
   engine's own loop gets its images from `nika:image_generate`.
 
+A turn ends the task only when the application says it finished
+(`end_turn`). A turn cut at the model's output limit (`max_tokens`) fails
+`NIKA-AGENT-006`. A refusal (`refusal`), the application's own limit of model
+requests for the turn (`max_turn_requests`), a cancelled turn (`cancelled`)
+and a stop word Nika does not know fail `NIKA-INFER-001` with the reason
+named. A turn ends `cancelled` when the application called it off, on its own
+or after a refusal whose option ends the turn, or when it stopped on a request
+Nika could only cancel because the application offered no way to refuse it
+and go on; the task does not complete. Either way the text received is kept
+at `partial_output`, masked like every failed record, and the failure records
+no token counts, even when the application reported some. An ACP answer must
+name its stop reason: one that names none is malformed and fails. A seat
+backend that reports no stop reasons at all completes the task as before.
+
+The task records what the application reported about the turn. The token
+counts of its answer to the prompt ride as `tokens`, `tokens_in` and
+`tokens_out`, with `usage_source: adapter_prompt_result`; an answer that
+carries none (Codex sends `usage: null` on a turn that failed) leaves
+`tokens` unknown and says `usage_source: unreported`, never 0. The context occupancy of its latest
+`usage_update` rides as `context_used` and `context_size`. Claude's session
+cost rides as `cost_estimate`: the application's own estimate, cumulative for
+the session, with its currency and `billed: false`. Nika keeps a cost only
+when its currency is three capital letters (`USD`) and its amount a finite
+number of zero or more; any other cost is dropped, and the record shows none.
+It is never `cost_usd`, no cost ceiling reads it, and an update that omits it
+clears it. Counts too large to add up, in one turn or
+across a turn and its repair, are recorded as unknown, never as a capped
+number: the record then says `usage_source: unreported`, although the
+application sent them. The model Claude reports having answered with is the
+task's `model_reported` (source `adapter_usage_update`) and the selection
+receipt's `responder`, beside the model the session confirmed. Under
+`fallback: none`, only a reported model that is demonstrably another one
+(another model line, version or release date) than the model the task named
+refuses the answer (`NIKA-1805`), as a model the application moved during
+the turn does; a spelling Nika cannot place is only recorded, and a task
+that named no model is never refused for a model that moved during the
+turn. The counts are the application's word: Nika does not verify them, and
+a subscription seat stays unpriced.
+
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and
-the validated object becomes the output (`message` under `images:`). There is
-no repair turn on a seat, because a new session would replay the agent's
-work; a final message that does not validate fails `NIKA-INFER-002`.
+the validated object becomes the output (`message` under `images:`). The
+final message is the turn's last one. A tool call always starts a new
+message, and so does a chunk whose `messageId` differs from the current
+message's, or a chunk with an id after chunks without one; a chunk without
+an id stays in the current message. Narration before a tool call is
+therefore not parsed as the answer. When the turn held several messages,
+the trace keeps its whole text beside the value (`seat_transcript`, its
+first 64 KiB, cut after the run's secrets in it are masked); a turn of one
+message keeps no `seat_transcript`. One turn may hold 4 MiB of text. A final
+message that does not validate gets one repair prompt in the same session,
+which still holds the agent's work: the prompt lists every violation and the
+schema and asks for the final message only, and the trace shows it as an
+`agent_nudge` with reason `schema_repair`. The repair is one more prompt on
+your subscription and must fit the task's `max_tokens_total`: counts the
+first turn reported at or over the ceiling refuse it (`NIKA-AGENT-002`), and
+an application that reported no counts leaves the ceiling unjudged, which
+the trace says (`token_ceiling: unjudged`). A repaired
+message that still does not validate, a session the application closed
+with its final message, or a repair turn that never answers (the
+application exits, answers with an error or goes silent), fails
+`NIKA-INFER-002`; the failure's `details` keep
+the rejected message (`partial_output`) and its violations, each worded
+without the value it judged or a key the message holds (an unexpected key
+is counted against the names the schema allows, a path segment the schema
+does not declare reads `*`) and at most 256 bytes long. An `on_error:`
+recovery reads the whole message, its secrets masked as in every failed
+task's record;
+the trace keeps its first 64 KiB, cut after the run's secrets in it are
+masked. A
+new session never replays the work: `on_codes: [NIKA-INFER-002]` in a
+`retry:` block is the way to ask for a fresh attempt.
 
 An `infer:` task over ACP (`run.access.protocol: acp`) runs one tool-free
 turn. It carries:

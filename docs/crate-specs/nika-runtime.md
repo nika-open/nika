@@ -490,6 +490,20 @@ silent).
   unchanged; nothing is drained, and neither word is a billing or
   physical-request verdict (the ledger owns spend, above). Paged
   terminals always carry `items_cancelled`, including 0.
+- Item rows name their child trace (NIK-385 · spec 14 law 8 · spec 17).
+  A row whose iteration ran `invoke: workflow:` carries `child`, the
+  trace file name, whatever its status: the settled result's summary for
+  a kept row (a skip or a recovery included, beside the child's code),
+  else the trace the child named once it opened. `started_on_first_poll`
+  listens for that through `child::ChildAnnounce`, a thread slot set for
+  each poll of the iteration (the core keeps no tokio edge); a child
+  runner calls `child::announce_trace` at its call's depth, so a
+  grandchild is never taken for the item's child. A `task_skipped`
+  frame keeps the `child` row as the completed and failed ones do. A
+  retried child call cites every attempt: `RetryStamp` keeps the failed
+  attempt's child summary and its `task_retrying` frame carries it as
+  `child`; the slot keeps every trace told, and a row names the earlier
+  attempts' traces, oldest first, as `child_attempts` beside `child`.
 - Task output = the array of per-iteration outputs in input order ·
   task status = failure if ANY iteration failed unrecovered.
 - Events: ONE task-level Started/Completed/Failed pair (iterations are
@@ -762,7 +776,15 @@ workflow also binds fan-out collections (the analyzer's
 `rendered_collections`): a `for_each` over an input the invocation binds is
 counted from the bound value, as the run binds it (a bound value replaces the
 declared default and never falls back to it; a bound non-array is an unknown
-count). The MODELS gate applies the
+count). The floor asks `seated_on_harness` whether the run is seated on a
+harness, and the host's preflight asks the same function: a run is seated
+when it names at least one model the launch can resolve and the frozen
+plan's `seat_for` names a seat for each of them, which is the test dispatch
+applies to route a call. A model no seat serves rides the provider path and
+unseats the run; a run with no plan is not seated. Seated,
+an unpriced cloud model is the subscription's to bound and does not refuse
+under a cap; an id this binary cannot resolve, an unpriced paid media call
+and a priced floor above the cap still refuse. The MODELS gate applies the
 checker's own laws (the resolver's refusal, `thinking_findings`,
 `capacity_findings`) to every such seat, literal or rendered, and refuses with
 `ReportMismatch` (NIKA-1707) naming the findings. This also closes the
@@ -909,8 +931,18 @@ so each image keeps one frame whose `storage` is `stored`, `failed` or — when 
 timeout cancelled the put — `unconfirmed`. `model_served` keeps its
 response-attested meaning (`gen_ai.response.model`); a harness's session model
 rides the terminal as `model_reported` plus `model_reported_source`
-(`session_config` · `confirmed_selection` · `accepted_request` · `unspecified`).
-It is never served, never a pricing key, and a subscription seat stays unpriced.
+(`session_config` · `confirmed_selection` · `accepted_request` ·
+`adapter_usage_update` · `unspecified`). It is never served, never a pricing key,
+and a subscription seat stays unpriced. An agent task on a seat adds its seat
+facts to the terminal: `seat_stop_reason`, `usage_source`
+(`adapter_prompt_result`, or `unreported` when the seat gave no counts, and then
+`tokens` is absent, never 0), `token_ceiling: unjudged` when a declared
+`max_tokens_total` met no counts, `context_used` and `context_size`,
+`cost_estimate` (the adapter's unbilled estimate as JSON, never `cost_usd`) and
+`seat_transcript` (the turn's whole text when the value is the last of several
+messages, absent for a turn of one message: a payload field, so every resolved
+secret in it is masked whatever its length, then cut to its first 64 KiB like a
+failure's received text).
 
 ## Operator Stop and stopped-call provenance
 

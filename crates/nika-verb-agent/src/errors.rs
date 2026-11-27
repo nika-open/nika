@@ -16,7 +16,9 @@
 //! — the wire speaks the boundary's own `NIKA-SEC-004`/`NIKA-SEC-005`,
 //! never fed back to the model), and the final message cut at the output
 //! cap (470 · spec `NIKA-AGENT-006`), and a declared `images: { save: }` whose session
-//! delivered no image bytes (471 · spec `NIKA-AGENT-007`).
+//! delivered no image bytes (471 · spec `NIKA-AGENT-007`). A seat that ended its turn on a
+//! refusal, its own request limit or an unknown stop speaks the provider class (463 · wire
+//! `NIKA-INFER-001`).
 
 use nika_error::codes::{
     NIKA_460, NIKA_461, NIKA_462, NIKA_463, NIKA_464, NIKA_465, NIKA_466, NIKA_467, NIKA_468,
@@ -105,6 +107,30 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
+    /// A delegated seat ended its turn without completing it (NIKA-463 · wire
+    /// `NIKA-INFER-001`, the code of a provider that refused or failed the response): the
+    /// agent stopped on a refusal (`refusal`), at its own limit of model requests for the turn
+    /// (`max_turn_requests`), called off (`cancelled`: by the harness, or on a permission
+    /// request Nika could only cancel because the harness offered no way to refuse it and go
+    /// on), or with a word this engine does not know, which is never read as a completion. The
+    /// text received rides `partial_output`, masked like every failed record. A seat stopped at
+    /// its output cap is [`Self::FinalCut`].
+    #[error(
+        "agent harness ended its turn without completing it (stop reason `{stop_reason}`): \
+         {}; recover the text received through on_error:",
+        harness_stop_meaning(.stop_reason)
+    )]
+    #[diagnostic(code(nika::verb::agent_harness_stopped))]
+    HarnessStopped {
+        /// The agent's own word for the stop, as the engine kept it (an unknown word that is
+        /// no protocol word reads `unrecognized`).
+        stop_reason: String,
+        /// Every message the turn received, in order (the spec's `partial_output`).
+        partial_output: String,
+        /// Empty-honest: no billed spend is metered on a seat.
+        spend: Box<SpendOnFailure>,
+    },
+
     /// The provider interrupted a turn's generation on its side (`StopReason::Interrupted` ·
     /// NIKA-463 · wire `NIKA-INFER-001`, the code of every mid-loop provider failure): the
     /// message is incomplete, so none of it is acted on (no call is dispatched) and it carries
@@ -171,8 +197,23 @@ pub enum VerbAgentError {
     #[error("agent final message failed schema validation: {detail}")]
     #[diagnostic(code(nika::verb::agent_schema_validation))]
     SchemaValidation {
-        /// Why validation failed (parse or schema detail).
+        /// Why validation failed (parse or schema detail): the violations below, worded once.
         detail: String,
+        /// The rejected final message (`error.details.partial_output`), whole: what the model
+        /// answered, or every message of the seat's turn (the schema judged its last), kept so
+        /// the work it holds is not lost with the task. The trace
+        /// keeps its first 64 KiB, cut once the run's secrets in it are masked. Empty when no
+        /// message was received (a schema that does not compile).
+        partial_output: String,
+        /// Every way the message missed the schema, in the validator's order
+        /// (`error.details.violations`): the first 32, each led by its JSON pointer below the
+        /// root (a segment the schema does not declare reads `*`), worded without the value it
+        /// judged or a key the message holds (both are in `partial_output`), and at most 256
+        /// bytes. Empty when no message was received.
+        violations: Vec<String>,
+        /// How many more violations the validator found past `violations`
+        /// (`error.details.violations_unlisted` when not zero).
+        unlisted: usize,
         /// The spend of the billed turns + re-ask round-trips.
         spend: Box<SpendOnFailure>,
     },
@@ -326,6 +367,7 @@ impl VerbAgentError {
             | Self::OperatorStopped { spend, .. }
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
+            | Self::HarnessStopped { spend, .. }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -352,6 +394,7 @@ impl VerbAgentError {
             | Self::OperatorStopped { spend, .. }
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
+            | Self::HarnessStopped { spend, .. }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -367,17 +410,47 @@ impl VerbAgentError {
         }
     }
 
-    /// The record's `details` (spec 05) of a cut final message: the text received and the
-    /// provider's stop reason. Every other failure, and any other error, carries none.
+    /// The record's `details` (spec 05) of a failure that holds a received text, at
+    /// `partial_output`: a cut final message beside the provider's stop reason; a final
+    /// message the `schema:` rejected beside every violation it holds; the last assistant
+    /// text of an exhausted budget (spec 02 §agent, termination outcomes). Each text is kept
+    /// whole here: the run's redacting sink cuts it to its first 64 KiB in the trace, after the
+    /// secrets in it are masked (a cut first could split one). Every other failure, and any
+    /// other error, carries none.
     #[must_use]
     pub fn details_of(err: &dyn NikaErrorCode) -> Option<serde_json::Value> {
         match err.as_any().downcast_ref::<Self>()? {
+            Self::SchemaValidation {
+                partial_output,
+                violations,
+                unlisted,
+                ..
+            } if !violations.is_empty() => {
+                let mut details = serde_json::json!({
+                    "partial_output": partial_output,
+                    "violations": violations,
+                });
+                if *unlisted > 0 {
+                    details["violations_unlisted"] = serde_json::json!(unlisted);
+                }
+                Some(details)
+            }
+            Self::MaxTurns { partial_output, .. } | Self::MaxTokens { partial_output, .. }
+                if !partial_output.is_empty() =>
+            {
+                Some(serde_json::json!({ "partial_output": partial_output }))
+            }
             Self::OperatorStopped {
                 call: Some(call), ..
             } => Some(serde_json::json!({
                 "stopped_call": call.to_value(),
             })),
             Self::FinalCut {
+                partial_output,
+                stop_reason,
+                ..
+            }
+            | Self::HarnessStopped {
                 partial_output,
                 stop_reason,
                 ..
@@ -393,6 +466,19 @@ impl VerbAgentError {
     }
 }
 
+/// What a seat's stop word means, for the failure's message.
+fn harness_stop_meaning(stop_reason: &str) -> &'static str {
+    match stop_reason {
+        "refusal" => "the model refused to continue",
+        "max_turn_requests" => "the harness reached its own limit of model requests for the turn",
+        "cancelled" => {
+            "the turn was called off, by the harness or on a permission request it offered no \
+             way to refuse and go on"
+        }
+        _ => "a stop reason this engine does not know is never read as a completion",
+    }
+}
+
 impl NikaErrorCode for VerbAgentError {
     fn nika_code(&self) -> NikaCode {
         match self {
@@ -403,7 +489,9 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => NIKA_471,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
-            Self::Inference { .. } | Self::TurnInterrupted { .. } => NIKA_463,
+            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
+                NIKA_463
+            }
             Self::SchemaValidation { .. } => NIKA_464,
             Self::InvalidParam { .. } => NIKA_465,
             Self::ToolDefs { .. } => NIKA_466,
@@ -444,7 +532,9 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => "NIKA-AGENT-007".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
-            Self::Inference { .. } | Self::TurnInterrupted { .. } => "NIKA-INFER-001".to_owned(),
+            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
+                "NIKA-INFER-001".to_owned()
+            }
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
@@ -465,6 +555,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::OperatorStopped { .. }
             | Self::MaxTokens { .. }
             | Self::FinalCut { .. }
+            | Self::HarnessStopped { .. }
             | Self::NoImage { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }
@@ -522,6 +613,9 @@ mod tests {
             (
                 VerbAgentError::SchemaValidation {
                     detail: "x".to_owned(),
+                    partial_output: String::new(),
+                    violations: Vec::new(),
+                    unlisted: 0,
                     spend: Box::default(),
                 },
                 464,
@@ -647,6 +741,9 @@ mod tests {
         assert_eq!(inference.spec_code(), "NIKA-INFER-001");
         let schema = VerbAgentError::SchemaValidation {
             detail: "missing field".to_owned(),
+            partial_output: String::new(),
+            violations: Vec::new(),
+            unlisted: 0,
             spend: Box::default(),
         };
         assert_eq!(schema.spec_code(), "NIKA-INFER-002");
@@ -656,6 +753,46 @@ mod tests {
             detail: "empty".to_owned(),
         };
         assert_eq!(param.spec_code(), "NIKA-465");
+    }
+
+    /// A seat's unfinished turn speaks the provider class, names its stop and what it means,
+    /// keeps the text received at `partial_output`, and is a verdict.
+    #[test]
+    fn a_stopped_seat_turn_names_its_reason_and_keeps_its_text() {
+        for (word, meaning) in [
+            ("refusal", "the model refused to continue"),
+            (
+                "max_turn_requests",
+                "the harness reached its own limit of model requests for the turn",
+            ),
+            (
+                "unrecognized",
+                "a stop reason this engine does not know is never read as a completion",
+            ),
+        ] {
+            let err = VerbAgentError::HarnessStopped {
+                stop_reason: word.to_owned(),
+                partial_output: "I looked at the file. I can't".to_owned(),
+                spend: Box::default(),
+            };
+            assert_eq!(err.nika_code().num, 463, "{word}");
+            assert_eq!(err.spec_code(), "NIKA-INFER-001", "{word}");
+            assert!(!err.is_transient(), "{word} is a verdict");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "agent harness ended its turn without completing it (stop reason \
+                     `{word}`): {meaning}; recover the text received through on_error:"
+                )
+            );
+            assert_eq!(
+                VerbAgentError::details_of(&err),
+                Some(
+                    serde_json::json!({"partial_output": "I looked at the file. I can't",
+                    "stop_reason": word})
+                )
+            );
+        }
     }
 
     #[test]

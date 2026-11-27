@@ -7,7 +7,7 @@
 | Design | The **harness access class** made real: `agent:` tasks execute on the user's OWN authenticated agent harness (gemini-cli · qwen-code · kimi-code · codex-acp · claude-agent-acp), driven through the official Agent Client Protocol — under nika authority (permits bridge), billed honestly (subscription ≠ free), behind an explicit opt-in. The harness owns auth; nika never holds a credential (A-3). |
 | Name | `nika-acp` (the protocol is the crate's whole surface — the `nika-mcp` naming precedent). |
 | LOC budget | ≤6k src (est. ~3.5k). ≤1500/file, ≤100/fn. |
-| Deps | `agent-client-protocol = "2"` (pinned · see §2) · `nika-kernel` (hub) · `nika-types` · tokio (workspace). dev: the mock agent fixture (§5). |
+| Deps | `agent-client-protocol = "=5.6.1"` (exact pin · see §2), the only normal dependency. dev: `nika-harness` (the client judged here), `nika-kernel`, `nika-types` and the other engine crates the e2e files drive, all by path · tokio `1` with its own feature list (no workspace dependency: the crate is its own workspace) · `futures-core` · `tokio-util` (compat) · `serde_json`. The fake agents live in `tests/` (§5). |
 | Publish | `false` — engine-internal effect crate. |
 
 ## 1 · Why this crate exists (legitimacy is the design constraint)
@@ -23,15 +23,57 @@ The adapter process is engine INFRASTRUCTURE (like an HTTP socket), NOT a user
 `agent:` ↔ harness is the natural pairing; `infer:` on a harness is P4's
 evidence-gated question, refused here with a witness.
 
-## 2 · Protocol pin (re-verified 2026-08-05 · primary sources)
+## 2 · Protocol pin (re-verified 2026-11-26 · primary sources)
 
-- Crate `agent-client-protocol` **2.0.0** (2026-07-23 · 3.5M downloads ·
-  `agentclientprotocol/rust-sdk`). SDK version ≠ wire version: 2.0.0 speaks
-  **stable protocol v1**; a DRAFT `V2SessionBuilder` exists in-tree.
-- Consequence: the **per-version generated-schema diff gate is mandatory** —
-  a wire-v2 stabilization must fail loud at pin-bump time, never drift in.
+- Crate `agent-client-protocol` **5.6.1** (released 2026-11-25 ·
+  `agentclientprotocol/rust-sdk`), resolved in this crate's own lockfile
+  with `agent-client-protocol-derive` 5.6.1 and `agent-client-protocol-schema`
+  1.22.0, which the SDK pins exactly. The judge pins the SDK exactly too
+  (`=5.6.1`): it enables a draft feature, and the SDK's 5.x migration notes
+  say everything behind an `unstable_*` feature may change in a 5.x minor
+  release. SDK version ≠ wire version: the judge
+  speaks **stable protocol v1** through the SDK's `v1` module (`Agent.v1()`,
+  `Client.v1()`, `agent_client_protocol::v1::schema`). Wire v2 sits behind the
+  SDK's `unstable_protocol_v2` feature, which the judge does not enable.
+- Verified on 2026-11-26. The SDK's release tag was read on GitHub: its
+  changelog, the 5.x migration notes, its manifests and the sources of the
+  `v1` module. Then, on the repository's toolchain (Rust 1.91.1):
+  - `cargo update --manifest-path crates/nika-acp/Cargo.toml -p
+    agent-client-protocol` moved three packages (the SDK and its derive crate
+    from 2.0.0, the schema from 1.5.0) and removed 18 others, and `tempfile`
+    now resolves `getrandom` 0.4.3 where it resolved 0.3.4 (both versions
+    were already in the lock);
+  - `NIKA_KEYCHAIN=off cargo test --locked -- --test-threads=1`, run in
+    `crates/nika-acp` as CI runs it: the whole suite passes (34 cases that
+    day);
+  - `cargo clippy --locked --manifest-path crates/nika-acp/Cargo.toml
+    --all-targets -- -D warnings`: no warning;
+  - `cargo metadata --locked` through this manifest, `fuzz/Cargo.toml` and
+    the root manifest: the root and fuzz lockfiles do not change.
+- Features: the SDK has no default features, and the judge enables one,
+  `unstable_end_turn_token_usage`, because the draft `usage` field of a
+  `session/prompt` result exists only behind it and the turn usage cases
+  write it. The SDK itself always turns on the schema's
+  `unstable_proxy_chains`; no case depends on it. Stop reasons,
+  `usage_update`, `session/cancel`, `session/close` and `fs/read_text_file`
+  are stable v1 and need no feature. Neither `process` nor `stdio` is on:
+  the SDK-facing cases connect over in-process pipes (the four e2e files
+  spawn their python3 agents through the engine, not through the SDK).
+- Earlier pin: 2.0.0 (2026-07-23, verified 2026-08-05). The move to 5.x
+  renamed the entry points (`builder()` became `v1()`), the schema path
+  (`schema::v1` became `v1::schema`) and the connection type's path
+  (`ConnectionTo` became `v1::ConnectionTo`). The protocol version stays 1
+  and the messages this judge exchanges keep their shape: the cases that
+  existed before the bump pass on the new pin with only those renames.
+- A per-version generated-schema diff gate, which would make a wire-v2
+  stabilization fail loud at pin-bump time, is not built. This bump was
+  checked by reading the SDK and schema changelogs between the two pins.
 - SDK roles: Client · Agent · Proxy · Conductor. Nika implements the
   **Client** role only.
+- The engine's client stays hand-written on wire v1 (`nika_harness::wire`):
+  the SDK judges it from this workspace and is never linked into the engine.
+  The SDK's own test agent is not a second judge: it is not published on
+  crates.io and pulls in other crates (rmcp, http and more).
 
 ### §2bis · The `preserve_order` wall (found 2026-08-05 · the quarantine)
 
@@ -53,7 +95,7 @@ engine's. The engine-side design is the OPERATOR'S GATE, two lanes:
   small hand-rolled JSON-RPC client (initialize · session/new · prompt ·
   update · cancel · request_permission — the Client role's narrow waist),
   and THIS harness proves conformance from the outside (the official SDK
-  drives the mock agent against our client over a process boundary).
+  plays the agent against our client over in-process pipes).
   Anti-capture by construction; the official SDK stays the judge, never a
   link-time dependency.
 - **Lane B (parallel · upstream)** · PR the SDK to feature-gate
@@ -104,7 +146,12 @@ Lifted from `nika-mcp/src/client.rs:559-604` (the confined-spawn seam):
 **The difference (A-3):** NO `apply_env_scrub` of the harness's own auth
 store — the harness MUST read its own credentials; scrubbing its env would
 break the whole legitimacy model. The child env is: the runner floor ∪ the
-adapter's declared passthrough ∪ nothing of nika's secrets. Documented at the
+adapter's declared passthrough ∪ nothing of nika's secrets. The Claude Code row
+passes its config home and the machine's proxy and certificate bundle
+(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, their lower-case forms and
+`NODE_EXTRA_CA_CERTS`): a session opened without the settings files (§6, 1bis)
+no longer reads them from a settings `env` block. No cloud provider switch
+crosses: a seat runs on the harness's own sign-in. Documented at the
 spawn site; a negative test proves nika's own `NIKA_*_API_KEY` vars never
 cross. Auth readiness reads no credential byte: it checks path metadata, obtains
 a zero-read read-only handle so the OS applies UID/ACL policy, and requires the
@@ -122,9 +169,11 @@ requires an answer (`configured` stays fail-closed).
 
 ## 5 · The mock ACP agent (P3.3 · the load-bearing instrument)
 
-A deterministic fake agent speaking wire v1 (a test helper bin in
-`tests/`): scripted turns · permission requests inside AND outside grants ·
-usage reporting · auth-absent · version-mismatch refusal · cancel. Every e2e
+Deterministic fake agents speaking wire v1, all in `tests/` and none a
+helper bin: an in-process agent on the official SDK's agent role
+(`mock_agent.rs` and the SDK-facing cases) and python3 agents the e2e files
+spawn. Between them they script turns · permission requests inside AND
+outside grants · usage reporting · cancel. Every e2e
 below runs hermetic — zero network, zero real harness in CI. A gate proven
 only against a real harness is not CI-provable (instrument law).
 
@@ -164,9 +213,55 @@ or `current_mode_update` away from the held mode ends the session. The table is
 | Seat (measured on) | Adapter default | Mode Nika holds | What the harness still does without asking |
 |---|---|---|---|
 | codex (codex-acp 1.13.1 · codex 0.156.1) | `agent` (Codex's auto-reviewer approves for the client) | `read-only` (approval `on-request`, reviewed by the client, over a `workspaceWrite` sandbox) | reads any file; writes the project, `/tmp` and `$TMPDIR`; runs any program in that sandbox; network off unless it asks. No mode is a read-only sandbox: without an `fs.write` grant the project stays writable |
-| claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`) |
+| claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
 | qwen-code · kimi-code · opencode · copilot · grok-build | — | none measured: nothing is selected; a current mode that visibly approves on its own (`auto`, `accept`, `full`, `yolo`, `bypass` …) refuses the session | everything it does without asking |
+
+**1bis · A Claude Code agent session loads only what Nika hands it**
+(`nika_harness::authoring::acp::agent_meta`). `session/new` carries, in
+`_meta.claudeCode.options`, the surface the one-shot and conversation profiles already send,
+without the keys that close an agent's own loop and with two environment switches of its
+own. The options follow the registry row (`claude-code`) and, for a row declared under
+another id, the adapter that answers `initialize` as claude-agent-acp, the name the boundary
+row is found by: the session a `permit_checked` row describes is the one that was opened.
+
+The options:
+
+| Option | Value | What it leaves out |
+|---|---|---|
+| `settingSources` | `[]` | the user, project and local settings files: their permission rules (allow, ask and deny), sandbox settings, hooks and `env`; `CLAUDE.md`; the skills, agents and commands of `.claude/`; the plugins those settings enable |
+| `strictMcpConfig`, `mcpServers` | `true`, `{}` | every MCP server but the ones `session/new` names: `.mcp.json`, user settings, plugins |
+| `plugins`, `skills`, `agents` | `[]`, `[]`, `{}` | what a client could hand the SDK itself: none is handed (installed plugins and the skills of `.claude/` are already left out by `settingSources`) |
+| `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `"1"` | the project's auto memory, which `settingSources` does not control |
+| `env.ENABLE_CLAUDEAI_MCP_SERVERS` | `"false"` | claude.ai connectors |
+| `allowDangerouslySkipPermissions` | `false` | the `bypassPermissions` mode |
+
+Never sent to an agent session: `tools` (it keeps its built-in tools, each judged through
+its permission ask), `maxTurns` and `persistSession`. claude-agent-acp 0.81.1 spreads the
+client's options over its own default (`settingSources: ["user", "project", "local"]`), so
+each value replaces it. It then sets `cwd`, `permissionMode` and `canUseTool` itself,
+recomputes `allowDangerouslySkipPermissions` (the client's `false` holds), drops `agent`, and
+merges five keys where it replaces the others: `env` (the client's entries over its own
+environment), `mcpServers` (with the servers of `session/new`), `extraArgs`,
+`disallowedTools` and `hooks`. Outside these options: a managed policy, the plugins built
+into Claude Code and the global `~/.claude.json` are read regardless, Claude Code saves the
+session's transcript, and the adapter's own settings reader still takes four values from the
+settings files: `permissions.defaultMode` (replaced by the held `default`), `model`, the
+model list and the default effort. The CLI no longer reads `model`, and the adapter does not
+send it a model it believes the CLI already read. So when the task names no model (or names
+`default`), the client selects the model the session reports through its model option
+(`session/set_config_option`) and reads it back before the prompt: the recorded model is the
+one the session starts on. A session that does not confirm it is refused before the prompt,
+one that rejects the selection fails there with the adapter's error, and a later answer of
+the session's setup (effort, service tier, mode) that reports another model is refused
+before the prompt too. The task asked for no model, so a model the agent moves during the
+turn stays a recorded fact, where a move of a model the task named refuses the answer under
+`fallback: none`. The hold rides every session this client opens on the adapter that names
+itself claude-agent-acp: an `agent:` task, an `infer:` or authoring one-shot, the compile
+seat. A conversation does not record the adapter's name and holds nothing; a model option
+that states no current value, and a session that states its model only through the legacy
+model list, get no request. The three profiles are built from one function, so their shared
+keys cannot drift.
 
 **2 · Every permission ask, judged against `permits:`** (`nika_cap::judge_harness_ask`):
 
@@ -180,6 +275,16 @@ or `current_mode_update` away from the held mode ends the session. The table is
   the runtime never hands it to an attempt `retry:` replays, whose ask pauses ·
   `permit_checked escalate`, journaled before the `workflow_paused` frame although
   the paused task never settles; the human gate is never answered by the engine;
+- a bound answer `false` refuses its ask → the first `reject_once` the harness
+  offers, in its order (`reject_always` NEVER), else `cancelled`, the protocol's
+  word for a client calling the turn off · `permit_checked deny`. What follows is
+  the harness's: a `reject_once` may let the agent go on without the action or end
+  the turn (codex-acp 1.13.1, as read: a command's default `decline` comes before
+  `cancel`, which by its label interrupts the turn, and a file change or a command
+  asking for more permissions offers only `cancel`); a turn that ends `cancelled` fails
+  `NIKA-INFER-001`. The rule is the conversation path's
+  (`nika_harness::conversation::answer`). An ask left unanswered (the pause, a
+  session torn down) hears `cancelled` whatever it offers;
 - the paths an ask names are anchored on the session root (root-relative inside
   it, the vocabulary `permits.fs` is authored in; absolute outside it), and each
   path's physical identity is judged too (`nika_harness::client::anchor`): the raw
@@ -240,7 +345,7 @@ itself are not asks (Codex keeps sandboxed commands offline; Claude Code and
 Gemini CLI commands have the host's network); what Codex does on its own (its MCP
 tools marked `readOnlyHint`, its hosted web tool, its `~/.codex`, the MCP servers it
 starts and the user's global `AGENTS.md` and plugins it applies, measured on
-2026-10-26); the harness's own permission
+2026-10-26); on every seat but Claude Code (1bis), the harness's own permission
 rules, hooks and configured MCP servers
 act without Nika's judgment unless they ask; an unmeasured seat is judged on its
 asks alone. `NIKA-DRIFT-001` never calls the `permits.exec` or `permits.fs` grants
@@ -273,13 +378,13 @@ So every Claude Code session the engine opens, the audited one-shot profile (aut
 over its defaults, and the SDK maps them to `--thinking adaptive --thinking-display
 summarized`. Adaptive thinking is the SDK's default for the models that support it, so this
 changes what is displayed, never the model, the effort, a budget or a tool; an agent session
-carries no other option, and its own loop, tools and settings stay its own. A thinking option a
-caller already names is kept as given. Codex and every other adapter send no options. Thought
-frames stay counted, never stored as text, and the 600 s silence allowance and the frames that
-re-arm it are unchanged: a thought frame shows the adapter wrote one, not what the model is
-doing. How the option meets a thinking setting of the user's own Claude Code configuration
-(which an `agent:` session reads, and the one-shot profile does not), and whether every offered
-Claude model accepts adaptive thinking, are to be verified live on the integrated binary.
+carries it beside the options of §6 (1bis), and its own loop and tools stay its own. A
+thinking option a caller already names is kept as given. Codex and every other adapter send
+no options. Thought frames stay counted, never stored as text, and the 600 s silence
+allowance and the frames that re-arm it are unchanged: a thought frame shows the adapter
+wrote one, not what the model is doing. A thinking setting of the user's own Claude Code
+configuration reaches neither profile (1bis). Whether every offered Claude model accepts
+adaptive thinking is to be verified live on the integrated binary.
 
 ## 7ter · Persistent conversation profile (2026-10-09)
 
@@ -312,10 +417,11 @@ beside the one-shot profile, which is unchanged.
 - **Permissions.** Nika answers every `session/request_permission` itself: `allow_once` only when
   the call names one of the offered tools on Nika's server (`mcp__<server>__<tool>`, read from
   `_meta.claudeCode.toolName` or the call's `name`, the server Claude Code names beside it
-  agreeing); anything else is rejected with `reject_once`, so the agent goes on without it
-  (`cancelled` when no such option is offered). `allow_always` and remembered rejections are
-  never chosen. Each decision is a turn beat and lands in the turn record (`allowed` count,
-  `denied` tool names, plain words only).
+  agreeing); anything else is rejected with the first `reject_once` offered, after which the
+  agent goes on without it or the harness ends the turn, as that option does (`cancelled` when
+  no such option is offered). `allow_always` and remembered rejections are never chosen. Each
+  decision is a turn beat and lands in the turn record (`allowed` count, `denied` tool names,
+  plain words only).
 - **Turns and Stop.** A turn's beats are its answer and thought text, its tool frames (now
   expected activity) and the permission decisions, ending with its record: the closed end
   (`end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, `other`), the Stops

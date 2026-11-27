@@ -72,8 +72,9 @@
 //! the pack and the specification all pass, the deepest estimate at 202 and nine in ten at 91 or
 //! less, as do the 490 under the engine's crates (the deepest at 202). Counting an update's left
 //! side raised the estimate of two of the 591 and five of the 490, and refused none. The exact
-//! decimal laws the compiler writes in front of a rule estimate at 115, or 175 with arithmetic,
-//! which a test holds leaves room for a rule of forty stages. The bound refuses programs jaq would
+//! decimal laws the compiler writes in front of a rule estimate at 115, or 175 with arithmetic;
+//! the rule after them stands in a group of its own, which tests hold leaves room for a rule of
+//! 109 pipe stages after the first law set and 77 after both. The bound refuses programs jaq would
 //! run, measured at the bound: an array literal of more than 248 numbers or strings, or of more
 //! than 122 objects; an object literal of more than 248 entries with literal values, or of more
 //! than 82 whose values are two-step paths; a pipe of more than 126 stages; a path of more than 252

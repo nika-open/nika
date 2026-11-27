@@ -73,12 +73,15 @@ pub(super) fn guarded_parse(fields: Option<&[String]>) -> String {
     format!("{ORDER}\nfromjson | dguard({scope})")
 }
 
-/// A rule's jq with the decimal laws it calls in front of it (unchanged when it calls none).
+/// A rule's jq with the decimal laws it calls in front of it (unchanged when it calls none). The
+/// rule stands in a group of its own, so the jq bound counts it beside the laws' definitions, as
+/// deep as it is, never on top of them; the group closes on a line of its own, after any comment
+/// that ends the rule.
 pub(super) fn with_decimal(jq: &str) -> String {
     if jq.contains("_out(") {
-        format!("{ORDER}\n{ARITHMETIC}\n{jq}")
+        format!("{ORDER}\n{ARITHMETIC}\n({jq}\n)")
     } else if ["dkey", "dtie("].iter().any(|law| jq.contains(law)) {
-        format!("{ORDER}\n{jq}")
+        format!("{ORDER}\n({jq}\n)")
     } else {
         jq.to_owned()
     }
@@ -210,3 +213,71 @@ pub(super) fn per_item_translation_law() -> String {
 
 /// The fan-in of per-item drafts: one heading per file, named after the file, in item order.
 pub(super) const FOLD_DRAFTS: &str = ". as $r | [range(0; $r.drafts | length) as $i | \"## \\($r.items[$i].path | split(\"/\") | last)\\n\\n\\($r.drafts[$i].body)\"] | join(\"\\n\\n\")";
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::with_decimal;
+
+    /// What the check's analyzer, which bounds and compiles every `nika:jq` expression as the run
+    /// does, says of a task running `expression`.
+    fn refusals(expression: &str) -> Vec<String> {
+        let source = serde_json::json!({
+            "nika": "w",
+            "tasks": {"t": {"invoke": {
+                "tool": "nika:jq",
+                "args": {"input": {"a": 1}, "expression": expression},
+            }}},
+        })
+        .to_string();
+        let workflow = nika_schema::parse(
+            &source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("the workflow parses");
+        nika_check::analyzer::analyze(&workflow)
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// The most pipe stages a rule after `call` can have once the laws stand in front of it.
+    fn room(call: &str) -> usize {
+        (1..400)
+            .take_while(|&n| {
+                refusals(&with_decimal(&format!(
+                    "{call} | {}",
+                    vec![".a"; n].join(" | ")
+                )))
+                .is_empty()
+            })
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// The rule after the laws is a group of its own: its depth stands beside the definitions'
+    /// bodies, never on top of the tokens of their run, so it has the room it has alone, less the
+    /// group and the laws' heads (written in front of the laws' run, the rule had 70 and 40
+    /// stages). A comment that ends the rule ends before the group closes.
+    #[test]
+    fn a_rule_after_the_decimal_laws_is_a_group_of_its_own() {
+        assert_eq!(room("dkey"), 109, "after the order laws");
+        assert_eq!(
+            room("dsum_out(\"a\")"),
+            77,
+            "after the order and arithmetic laws"
+        );
+        assert_eq!(
+            refusals(&with_decimal("dkey # the order key")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            with_decimal(".a"),
+            ".a",
+            "a rule calling no law is unchanged"
+        );
+    }
+}

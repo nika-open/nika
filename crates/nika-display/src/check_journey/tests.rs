@@ -356,3 +356,57 @@ tasks:
         "{out}"
     );
 }
+
+/// `token` may go through `nika:fetch` to any host, `permits.net.http` admits other.example.com,
+/// and `send` posts it to api.example.com (`NIKA-SEC-004`). Pinned, the rule is judged against
+/// that grant: the form says the grant comes first, and applied with it, the file is left with
+/// none of its findings, the row stating the pin.
+#[test]
+fn a_form_whose_host_the_grant_refuses_says_the_grant_comes_first() {
+    let yaml = r#"nika: open-rule
+secrets:
+  token: { source: env, key: TOKEN, egress: [{ to: "nika:fetch" }] }
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["other.example.com"] }
+tasks:
+  send:
+    invoke: { tool: "nika:fetch", args: { url: "https://api.example.com/x", headers: { authorization: "Bearer ${{ secrets.token }}" } } }
+"#;
+    let codes = |yaml: &str| -> Vec<String> {
+        let mut codes: Vec<String> = nika_check::check(&parsed(yaml))
+            .findings
+            .into_iter()
+            .filter_map(|f| f.code)
+            .collect();
+        codes.sort();
+        codes
+    };
+    assert_eq!(codes(yaml), ["NIKA-SEC-004"]);
+    let out = console(yaml);
+    let form = out
+        .lines()
+        .find_map(|l| l.split("exact form: ").nth(1))
+        .expect("one flow is offered its form");
+    assert_eq!(
+        form,
+        "egress: [{ to: \"nika:fetch\", host: \"api.example.com\" }], once you add \
+         \"api.example.com\" to permits.net.http"
+    );
+    let (rule, _) = form.split_once(", once").expect("the grant clause");
+    let pinned = yaml.replace(r#"egress: [{ to: "nika:fetch" }]"#, rule);
+    // The form alone would add a refusal the file did not have.
+    assert_eq!(codes(&pinned), ["NIKA-SEC-004", "NIKA-SEC-006"]);
+    let applied = pinned.replace(
+        r#"http: ["other.example.com"]"#,
+        r#"http: ["other.example.com", "api.example.com"]"#,
+    );
+    assert_eq!(codes(&applied), Vec::<String>::new());
+    assert_eq!(
+        rung(&console(&applied), "SECRETS")[1..],
+        [
+            " ⚠ SECRETS  sanctioned · secret `token` → api.example.com · egress.to nika:fetch · \
+             host pinned"
+        ]
+    );
+}

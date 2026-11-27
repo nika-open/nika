@@ -200,7 +200,8 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
     };
     match pin {
         Some(pin) => format!(
-            "egress.to {via} pins no host (any host the tool reaches) · exact form: egress: [{{ to: \"{via}\", {pin} }}]"
+            "egress.to {via} pins no host (any host the tool reaches) · {}",
+            exact_form(report, via, &pin, dest)
         ),
         None => format!(
             "egress.to {via} pins no host (any host the tool reaches) · the destination is computed at run, so no `host:` can pin it · permits.net.http bounds it"
@@ -222,7 +223,7 @@ fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: 
         return format!("egress.to {via} · host pinned");
     }
     let consents = &report.data_journey.consents;
-    let exact = format!("exact form: egress: [{{ to: \"{via}\", host: \"{dest}\" }}]");
+    let exact = exact_form(report, via, &format!("host: \"{dest}\""), dest);
     // Only a rule whose sink can address a host says anything about one.
     let rules = || {
         consents
@@ -262,6 +263,20 @@ fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: 
         }
     } else {
         format!("egress.to {via} pins {pins}, not {dest}")
+    }
+}
+
+/// The form `egress: [{ to: <via>, <pin> }]`. A rule with no host skips `permits.net.http`, and a
+/// rule that pins a host is judged against it: when a declared `permits.net.http` does not admit
+/// `dest`, the form says the grant comes first, in the words of the `NIKA-SEC-004` repair, so that
+/// applied it raises nothing the file did not already have.
+fn exact_form(report: &CheckReport, via: &str, pin: &str, dest: &str) -> String {
+    let form = format!("exact form: egress: [{{ to: \"{via}\", {pin} }}]");
+    match &report.permits.declared {
+        Some(permits) if pin.starts_with("host:") && !permits.allows_host(dest) => {
+            format!("{form}, once you add \"{dest}\" to permits.net.http")
+        }
+        _ => form,
     }
 }
 

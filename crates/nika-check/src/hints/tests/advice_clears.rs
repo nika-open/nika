@@ -397,6 +397,57 @@ fn quarantine_lead(writers: &str) -> String {
     )
 }
 
+/// `why` reads `tasks.verify.error` and `report` writes what `why` says: a passing `verify`
+/// cancels `why`, and `report` with it. `report` is admitted on the failure, never gated on the
+/// success that would leave it nothing to run on, and the gate applied leaves it a run.
+#[test]
+fn a_writer_that_reads_the_error_through_another_task_is_admitted_on_failure() {
+    let chain = FAILURE_REPORT
+        .replace("[\"nika:write\", \"nika:assert\"]", "[\"nika:write\", \"nika:assert\", \"nika:jq\"]")
+        .replace(
+            "  report:\n    with: { why: \"${{ tasks.verify.error }}\" }\n",
+            "  why:\n    with: { e: \"${{ tasks.verify.error }}\" }\n    invoke: { tool: \"nika:jq\", \
+             args: { expression: \".\", input: \"${{ with.e }}\" } }\n  report:\n    with: { why: \
+             \"${{ tasks.why.output }}\" }\n",
+        );
+    let open = chain.replace("GATE", "");
+    assert_eq!(
+        hints(&open),
+        vec![("assert-quarantine".to_owned(), "verify".to_owned())]
+    );
+    assert_eq!(
+        advice(&open, "assert-quarantine"),
+        format!(
+            "{} `report` runs only when `verify` fails: a passing `verify` cancels a task it \
+             reads, so it writes the record of the failure. Admit it with `after: {{ verify: \
+             failure }}` to keep its file; `success` would leave it no state to run on",
+            quarantine_lead("`report`")
+        )
+    );
+    let applied = chain.replace("GATE", "    after: { verify: failure }\n");
+    assert_eq!(hints(&applied), Vec::<(String, String)>::new());
+    let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let report = crate::check(&wf);
+    assert!(report.is_clean(), "{:?}", report.findings);
+    // On a red `verify`, `why` runs on the failure and `report` on `why`'s output: every edge
+    // into `report` admits the states its producers then settle in.
+    let edges = crate::analyzer::analyze(&wf).expect("analyzes").edges;
+    let into_report: Vec<_> = edges
+        .iter()
+        .filter(|e| wf.tasks[e.to].value.id.value == "report")
+        .collect();
+    assert_eq!(into_report.len(), 2, "{into_report:?}");
+    for edge in into_report {
+        let producer = wf.tasks[edge.from].value.id.value.as_str();
+        let settled = if producer == "verify" {
+            crate::analyzer::edges::SettledState::Failure
+        } else {
+            crate::analyzer::edges::SettledState::Success
+        };
+        assert!(edge.kind.admits(settled), "{producer}: {:?}", edge.kind);
+    }
+}
+
 /// The repair the hint names for `report`, which reads `tasks.verify.error`.
 const FAILURE_REPAIR: &str = "`report` reads `tasks.verify.error`, so it writes the record of \
                               the failure: admit it with `after: { verify: failure }` to keep \

@@ -29,7 +29,9 @@
 //! its failure: `after: success` would leave it no state to run on (the read
 //! passes {failure, skipped}), and `after: terminal` restates that read
 //! (`redundant-gate`). `after: failure` keeps its file and runs it only when
-//! the assert fails.
+//! the assert fails. So does a writer a passing assert cancels through the
+//! tasks it reads (it reads a task that reads that `.error`): it is never
+//! told to wait for the assert's success either.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -60,7 +62,8 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
             continue;
         }
         let id = t.id.value.as_str();
-        let gated = graph.cancelled_when_failed(id);
+        let gated = graph.cancelled_when(id, SettledState::Failure);
+        let on_failure = graph.cancelled_when(id, SettledState::Success);
         let upstream = graph.upstream_of(id);
         let open: Vec<&str> = writers
             .iter()
@@ -70,7 +73,9 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
         if open.is_empty() {
             continue;
         }
-        let (reports, others): (Vec<&str>, Vec<&str>) = open
+        let (reports, others): (Vec<&str>, Vec<&str>) =
+            open.iter().copied().partition(|w| on_failure.contains(w));
+        let (reports, through): (Vec<&str>, Vec<&str>) = reports
             .iter()
             .copied()
             .partition(|w| graph.reads_the_error_of(w, id));
@@ -99,6 +104,15 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
                  `{id}` fails (`success` would leave that read no state to run on, and \
                  `terminal` restates it).",
                 ticked(&reports)
+            );
+        }
+        if !through.is_empty() {
+            let _ = write!(
+                advice,
+                " {} runs only when `{id}` fails: a passing `{id}` cancels a task it reads, so it \
+                 writes the record of the failure. Admit it with `after: {{ {id}: failure }}` to \
+                 keep its file; `success` would leave it no state to run on.",
+                ticked(&through)
             );
         }
         advice.pop();
@@ -186,14 +200,14 @@ impl<'w> Graph<'w> {
         seen
     }
 
-    /// The tasks a failed `source` cancels: a consumer whose edge from it admits no failure,
-    /// then every consumer of a cancelled task whose edge admits no cancellation. Edges compose
-    /// by intersection, so one such edge suffices.
-    fn cancelled_when_failed(&self, source: &str) -> BTreeSet<&'w str> {
+    /// The tasks `source` cancels when it settles in `state`: a consumer whose edge from it
+    /// admits no such state, then every consumer of a cancelled task whose edge admits no
+    /// cancellation. Edges compose by intersection, so one such edge suffices.
+    fn cancelled_when(&self, source: &str, state: SettledState) -> BTreeSet<&'w str> {
         let mut dead = BTreeSet::new();
         let mut stack = Vec::new();
         for &(consumer, kind) in self.forward.get(source).into_iter().flatten() {
-            if !kind.admits(SettledState::Failure) && dead.insert(consumer) {
+            if !kind.admits(state) && dead.insert(consumer) {
                 stack.push(consumer);
             }
         }

@@ -164,10 +164,7 @@ fn leak_fix(l: &SecretLeak) -> String {
              remove the reference from `{task}`, or restructure so the secret reaches only the \
              sinks it is cleared for"
         ),
-        R::HostMismatch { declared, actual } => format!(
-            "fix: `{task}` sends to {actual}, but `secrets.{secret}` is cleared for {declared} \
-             only — point `{task}` at {declared}, or restructure"
-        ),
+        R::HostMismatch { declared, actual } => host_mismatch_fix(l, declared, actual),
         R::CapabilityMissing { host } => format!(
             "fix: {}",
             crate::destination::host_grant_repair(
@@ -210,6 +207,27 @@ fn leak_fix(l: &SecretLeak) -> String {
             l.secret
         ),
     }
+}
+
+/// The repair for a request to a host no rule of the secret on its sink pins: every host those
+/// rules clear, in sorted order, whatever order they are written in.
+fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
+    let (secret, task, sink) = (&l.secret, &l.task, &l.sink_id);
+    let mut pinned: Vec<&str> = l.hosts.pinned.iter().map(String::as_str).collect();
+    if pinned.is_empty() {
+        pinned.push(declared);
+    }
+    pinned.sort_unstable();
+    pinned.dedup();
+    let at = match pinned.as_slice() {
+        [one] => (*one).to_owned(),
+        _ => "one of them".to_owned(),
+    };
+    format!(
+        "fix: `{task}` sends to {actual}, but the rules of `secrets.{secret}` on `{sink}` clear \
+         {} — point `{task}` at {at}, or restructure",
+        crate::destination::listed(&pinned)
+    )
 }
 
 /// The repair for a `host:` rule on a request whose destination is the secret itself. The self

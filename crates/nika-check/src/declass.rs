@@ -117,7 +117,8 @@ pub enum LeakReason {
     /// is not the rule's (robust declassification — a host clears only
     /// itself).
     HostMismatch {
-        /// The host the rule clears.
+        /// The host a rule on this sink clears, the first in sorted order when several do (the
+        /// fix names each).
         declared: String,
         /// The sink's actual literal destination.
         actual: String,
@@ -169,15 +170,19 @@ pub enum LeakReason {
 /// Compute the refusal reason for one refused edge — the caller asks
 /// only on edges `is_sanctioned` already refused, so the analysis
 /// reads the SAME rules with the SAME primitives (one seam, no drift).
-/// A full-clear match under a refused edge is a caller bug (`debug_assert`
-/// pins it in dev; production falls back to the full-sanction teach,
-/// the safe default).
+/// Every rule of the secret on the sink is read, in whatever order they are
+/// written: a rule that pins the destination makes the grant the one missing
+/// layer, and only when none does is the host a mismatch.
 pub(super) fn leak_reason(
     secret: &str,
     egress: &[EgressRule],
     action: &RawAction,
     permits: Option<&Permits>,
 ) -> LeakReason {
+    debug_assert!(
+        !is_sanctioned(secret, egress, action, permits),
+        "leak_reason reached over a sanctioned edge"
+    );
     if egress.is_empty() {
         return LeakReason::NoEgress;
     }
@@ -186,38 +191,30 @@ pub(super) fn leak_reason(
     if matching.is_empty() {
         return LeakReason::SinkNotCleared { sink };
     }
-    for rule in matching {
-        if rule.host_from_self {
-            // A matching self-URL rule that refused can only have failed
-            // the non-occlusion shape (L2/L3 degrade to the runtime arm).
-            return LeakReason::SelfShapeBroken;
+    // A host-less rule on the sink would have cleared the edge, so each rule here pins a host or
+    // reads it from the secret (`host_from_self`).
+    let mut pinned: Vec<&str> = matching
+        .iter()
+        .filter(|rule| !rule.host_from_self)
+        .filter_map(|rule| rule.host.as_deref())
+        .collect();
+    pinned.sort_unstable();
+    pinned.dedup();
+    match (literal_dest_host(action), pinned.first()) {
+        // A rule pins the destination: only `permits.net.http` refuses it.
+        (Some(dest), Some(_)) if pinned.contains(&dest.as_str()) => {
+            LeakReason::CapabilityMissing { host: dest }
         }
-        let Some(host) = rule.host.as_deref() else {
-            // A host-less matching rule clears L2/L3 vacuously — the edge
-            // would be sanctioned, so it cannot be in this path.
-            continue;
-        };
-        let Some(dest) = literal_dest_host(action) else {
-            return if self_url_ok(secret, action) {
-                LeakReason::HostOnSelfDestination
-            } else {
-                LeakReason::DerivedDestination
-            };
-        };
-        if dest != host {
-            return LeakReason::HostMismatch {
-                declared: host.to_owned(),
-                actual: dest,
-            };
-        }
-        if !host_within_permits(permits, host) {
-            return LeakReason::CapabilityMissing {
-                host: host.to_owned(),
-            };
-        }
+        (Some(dest), Some(first)) => LeakReason::HostMismatch {
+            declared: (*first).to_owned(),
+            actual: dest,
+        },
+        (None, Some(_)) if self_url_ok(secret, action) => LeakReason::HostOnSelfDestination,
+        (None, Some(_)) => LeakReason::DerivedDestination,
+        // Only `host_from_self` rules, and the destination is not the lone secret: the shape
+        // is the broken layer (L2/L3 degrade to the runtime arm).
+        (_, None) => LeakReason::SelfShapeBroken,
     }
-    debug_assert!(false, "leak_reason reached over a sanctioned edge");
-    LeakReason::NoEgress
 }
 
 /// What the repair of a refused edge reads beside its reason: the hosts the secret's rules on the

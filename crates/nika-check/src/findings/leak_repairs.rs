@@ -64,8 +64,8 @@ fn judged(reason: &LeakReason) -> &'static str {
              reaches only the sinks it is cleared for"
         }
         LeakReason::HostMismatch { .. } => {
-            "fix: `push` sends to other.example.com, but `secrets.token` is cleared for \
-             crm.example.com only — point `push` at crm.example.com, or restructure"
+            "fix: `push` sends to other.example.com, but the rules of `secrets.token` on \
+             `nika:fetch` clear crm.example.com — point `push` at crm.example.com, or restructure"
         }
         LeakReason::CapabilityMissing { .. } => "fix: add \"crm.example.com\" to permits.net.http",
         LeakReason::DerivedDestination => {

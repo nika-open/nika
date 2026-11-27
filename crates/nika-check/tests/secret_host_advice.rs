@@ -96,8 +96,8 @@ fn the_absent_block_message_grants_only_a_host_the_secret_may_reach() {
         advice(&other),
         [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: `send` sends to \
-             other.example.com, but `secrets.token` is cleared for crm.example.com only — point \
-             `send` at crm.example.com, or restructure"
+             other.example.com, but the rules of `secrets.token` on `nika:fetch` clear \
+             crm.example.com — point `send` at crm.example.com, or restructure"
                 .to_owned(),
             format!(
                 "NIKA-AUTH-006 · invoke `nika:fetch` with a literal URL under an absent \
@@ -197,8 +197,8 @@ fn a_secret_in_the_url_is_judged_on_the_host_written_before_it() {
         advice(&elsewhere),
         [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: `send` sends to \
-             api.example.com, but `secrets.token` is cleared for crm.example.com only — point \
-             `send` at crm.example.com, or restructure"
+             api.example.com, but the rules of `secrets.token` on `nika:fetch` clear \
+             crm.example.com — point `send` at crm.example.com, or restructure"
                 .to_owned(),
             grants_none(&undecided("send", "api.example.com")),
         ]

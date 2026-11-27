@@ -879,7 +879,12 @@ tasks:
             call.replace("ARGS", "")
         );
         assert_eq!(fix_of("", &guard), grant, "a guard is not a carrier");
-        let narrow = crate::destination::secret_host_repair("t", "token", Some("api.example.com"));
+        // `token` declares no rule: the file allows it no other destination.
+        let narrow = crate::destination::secret_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", false),
+            Some("api.example.com"),
+        );
         let carriers = [
             format!(
                 "  t:\n{}",
@@ -916,7 +921,14 @@ tasks:
         let direct = &carriers[0];
         assert_eq!(fix_of(decided, direct), grant);
         assert_eq!(fix_of(", egress: [{ to: \"nika:fetch\" }]", direct), grant);
-        assert_eq!(fix_of(elsewhere, direct), narrow);
+        assert_eq!(
+            fix_of(elsewhere, direct),
+            crate::destination::secret_host_repair(
+                "t",
+                &crate::destination::Undecided::of("token", true),
+                Some("api.example.com"),
+            )
+        );
     }
 
     /// The two other sites that name a host grant ask the same question: the
@@ -936,12 +948,20 @@ tasks:
             assert_eq!(found.len(), 1, "{found:#?}");
             found[0].fix.clone().unwrap_or_default()
         };
-        let narrow =
-            crate::destination::secret_host_repair("t", "token", Some("other.example.com"));
-        for egress in [
-            "",
-            ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+        // With no rule, the file allows `token` no other destination; with a rule on
+        // `nika:fetch`, it does.
+        for (egress, elsewhere) in [
+            ("", false),
+            (
+                ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+                true,
+            ),
         ] {
+            let narrow = crate::destination::secret_host_repair(
+                "t",
+                &crate::destination::Undecided::of("token", elsewhere),
+                Some("other.example.com"),
+            );
             assert_eq!(
                 only(&absent(egress)),
                 format!("add \"nika:fetch\" to permits.tools; {narrow}"),
@@ -961,7 +981,11 @@ tasks:
                  args: {{ url: \"https://api.example.com/v1?k=${{{{ secrets.token }}}}\" }} }}\n"
             )
         };
-        let narrow = crate::destination::secret_host_repair("t", "token", Some("api.example.com"));
+        let narrow = crate::destination::secret_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", false),
+            Some("api.example.com"),
+        );
         assert_eq!(only(&computed("")), narrow);
         assert!(
             only(&computed(

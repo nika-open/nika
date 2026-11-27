@@ -960,7 +960,12 @@ fn the_printed_block_grants_a_host_the_secret_is_cleared_for() {
 /// the fact: the body reaches that host.
 #[test]
 fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
-    for egress in ["[]", "[{ to: \"nika:fetch\", host: \"crm.example.com\" }]"] {
+    // With no rule, the file allows `token` no other destination; with a rule on `nika:fetch`,
+    // it does, and the note offers it.
+    for (egress, elsewhere) in [
+        ("[]", false),
+        ("[{ to: \"nika:fetch\", host: \"crm.example.com\" }]", true),
+    ] {
         let wf = secret_request(egress, "other.example.com");
         let block = infer_block(&wf);
         assert!(
@@ -973,14 +978,14 @@ fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
             block.notes,
             [crate::destination::withheld_host_note(
                 "push",
-                "token",
+                &crate::destination::Undecided::of("token", elsewhere),
                 Some("other.example.com")
             )]
         );
         let note = &block.notes[0];
         assert!(
             note.starts_with("`push` would send `secrets.token` to other.example.com")
-                && note.contains("send it to a destination the file already allows")
+                && note.contains("send it to a destination the file already allows") == elsewhere
                 && note.contains("take the secret out of this request")
                 && note.ends_with("`other.example.com` is not inferred")
                 && !note.contains("\"other.example.com\" to permits.net.http"),
@@ -1008,7 +1013,9 @@ fn a_computed_host_note_is_reworded_when_the_secret_is_not_cleared_for_it() {
     assert_eq!(
         block.notes,
         [crate::destination::withheld_host_note(
-            "push", "token", None
+            "push",
+            &crate::destination::Undecided::of("token", false),
+            None
         )]
     );
     assert!(

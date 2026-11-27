@@ -160,7 +160,7 @@ fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
     let mut both = leak(LeakReason::CapabilityMissing {
         host: "crm.example.com".to_owned(),
     });
-    both.undecided = Some("other".to_owned());
+    both.undecided = Some(crate::destination::Undecided::of("other", true));
     let text = leak_fix(&both);
     assert_eq!(
         text,

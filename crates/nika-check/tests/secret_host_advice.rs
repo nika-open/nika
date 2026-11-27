@@ -64,6 +64,23 @@ fn withheld(task: &str, host: &str) -> String {
     format!("{}; `{host}` is not inferred", undecided(task, host))
 }
 
+/// [`undecided`] for a secret whose rules name no sink that reaches a host: the file allows it
+/// no other destination, so none is offered.
+fn undecided_nowhere(task: &str, host: &str) -> String {
+    undecided(task, host).replace(
+        "send it to a destination the file already allows for that secret, or take",
+        "take",
+    )
+}
+
+/// [`withheld`] for a secret whose rules name no sink that reaches a host.
+fn withheld_nowhere(task: &str, host: &str) -> String {
+    format!(
+        "{}; `{host}` is not inferred",
+        undecided_nowhere(task, host)
+    )
+}
+
 /// The block for a request whose only host is left out: the tool, and no exec.
 const FETCH_ONLY: &str = "permits:\n  exec: false\n  tools: [\"nika:fetch\"]\n";
 
@@ -260,14 +277,14 @@ fn an_item_and_a_group_fold_carry_the_secret_into_the_request() {
              remove the reference from `send`, or restructure so the secret reaches only the \
              sinks it is cleared for"
                 .to_owned(),
-            outside(&undecided("send", "other.example.com")),
+            outside(&undecided_nowhere("send", "other.example.com")),
         ]
     );
     assert_eq!(
         inferred(&item),
         (
             BOTH_TOOLS.to_owned(),
-            vec![withheld("send", "other.example.com")]
+            vec![withheld_nowhere("send", "other.example.com")]
         )
     );
 
@@ -286,14 +303,14 @@ fn an_item_and_a_group_fold_carry_the_secret_into_the_request() {
              is not an argument), or order `send` with `after: { push: success }` and pass a \
              literal; otherwise restructure so `send` does not read `push`"
                 .to_owned(),
-            outside(&undecided("send", "other.example.com")),
+            outside(&undecided_nowhere("send", "other.example.com")),
         ]
     );
     assert_eq!(
         inferred(&fold),
         (
             BOTH_TOOLS.to_owned(),
-            vec![withheld("send", "other.example.com")]
+            vec![withheld_nowhere("send", "other.example.com")]
         )
     );
 }

@@ -60,7 +60,7 @@ pub struct SecretLeak {
     /// The first secret this request carries that no `egress:` rule lets reach the sink's host
     /// ([`crate::destination`]): when it is set, a host grant is not the repair.
     #[serde(skip)]
-    pub(crate) undecided: Option<String>,
+    pub(crate) undecided: Option<crate::destination::Undecided>,
     /// The hosts the secret's rules on this sink pin and the network grant, which the repair
     /// names.
     #[serde(skip)]
@@ -151,7 +151,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                     permits,
                 ),
                 carrier: trace.carrier().map(str::to_owned),
-                undecided: destinations.undecided(id).map(str::to_owned),
+                undecided: destinations.undecided(id),
                 hosts: super::declass::SinkHosts::of(
                     egress_of(wf, &trace.secret),
                     &task.value.action,

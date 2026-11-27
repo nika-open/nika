@@ -170,7 +170,7 @@ fn leak_fix(l: &SecretLeak) -> String {
             crate::destination::host_grant_repair(
                 task,
                 crate::destination::HostGrant::Literal(host),
-                l.undecided.as_deref(),
+                l.undecided.as_ref(),
             )
         ),
         R::DerivedDestination => {

@@ -69,13 +69,49 @@ impl<'w> Destinations<'w> {
 
     /// The first secret `task`'s request carries whose `egress:` does not already allow this
     /// tool and the request's destination. `None` when the destination is decided.
-    pub(crate) fn undecided(&self, task: &str) -> Option<&'w str> {
+    pub(crate) fn undecided(&self, task: &str) -> Option<Undecided> {
         let (action, carried) = self.requests.get(task)?;
-        carried.iter().copied().find(|secret| {
+        let secret = carried.iter().copied().find(|secret| {
             let rules = self.rules.get(secret).copied().unwrap_or(&[]);
             !rules.iter().any(|rule| allows(rule, secret, action))
+        })?;
+        let rules = self.rules.get(secret).copied().unwrap_or(&[]);
+        Some(Undecided {
+            secret: secret.to_owned(),
+            elsewhere: rules.iter().any(|rule| reaches_hosts(&rule.to)),
         })
     }
+}
+
+/// A secret a request carries whose destination no rule of it decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Undecided {
+    /// The secret's name.
+    pub(crate) secret: String,
+    /// Whether a rule of the secret names a sink that reaches a host, so that the file already
+    /// allows it a network destination; without one, the repair offers none.
+    pub(crate) elsewhere: bool,
+}
+
+#[cfg(test)]
+impl Undecided {
+    /// `secret`, whose rules allow it a network destination elsewhere when `elsewhere`.
+    pub(crate) fn of(secret: &str, elsewhere: bool) -> Self {
+        Self {
+            secret: secret.to_owned(),
+            elsewhere,
+        }
+    }
+}
+
+/// Whether a rule's sink can address a host: a network builtin, or an agent (its tools reach the
+/// net grant).
+fn reaches_hosts(to: &str) -> bool {
+    to == "agent"
+        || matches!(
+            nika_cap::builtin_effect(to, None),
+            Some(nika_cap::BuiltinEffect::Net { .. })
+        )
 }
 
 /// Whether `rule` of `secret` allows `action` to send it where it goes: the rule names this
@@ -129,7 +165,7 @@ const COMPUTED_HOST_GRANT: &str = "add the host to permits.net.http (a secret-bo
 pub(crate) fn host_grant_repair(
     task: &str,
     grant: HostGrant<'_>,
-    undecided: Option<&str>,
+    undecided: Option<&Undecided>,
 ) -> String {
     match (grant, undecided) {
         (HostGrant::Literal(host), None) => format!("add \"{host}\" to permits.net.http"),
@@ -148,9 +184,16 @@ pub(crate) fn host_grant_repair(
 
 /// Where the secret would go, the narrow ways first, and the new destination left to the
 /// person who owns the secret, in second position and never as an instruction: it is not the
-/// grant idiom (`add "<host>" to permits.net.http`), so no repair loop applies it. `host` is
+/// grant idiom (`add "<host>" to permits.net.http`), so no repair loop applies it. Another
+/// destination is offered only when a rule of the secret allows it one on the network. `host` is
 /// `None` for a host the request computes at run.
-pub(crate) fn secret_host_repair(task: &str, secret: &str, host: Option<&str>) -> String {
+pub(crate) fn secret_host_repair(task: &str, undecided: &Undecided, host: Option<&str>) -> String {
+    let secret = &undecided.secret;
+    let elsewhere = if undecided.elsewhere {
+        "send it to a destination the file already allows for that secret, or "
+    } else {
+        ""
+    };
     let (to, that) = match host {
         Some(host) => (host.to_owned(), host.to_owned()),
         None => (
@@ -160,9 +203,8 @@ pub(crate) fn secret_host_repair(task: &str, secret: &str, host: Option<&str>) -
     };
     format!(
         "`{task}` would send `secrets.{secret}` to {to}, which no `egress:` rule of that secret \
-         allows: send it to a destination the file already allows for that secret, or take the \
-         secret out of this request. Letting {that} receive `secrets.{secret}` is a decision for \
-         the person who owns that secret"
+         allows: {elsewhere}take the secret out of this request. Letting {that} receive \
+         `secrets.{secret}` is a decision for the person who owns that secret"
     )
 }
 
@@ -177,8 +219,8 @@ pub(crate) fn listed(hosts: &[&str]) -> String {
 
 /// The note `--infer-permits` prints for a host it leaves out: the same words, and that the host
 /// was not written (`None`: a host computed at run, which no inference writes).
-pub(crate) fn withheld_host_note(task: &str, secret: &str, host: Option<&str>) -> String {
-    let repair = secret_host_repair(task, secret, host);
+pub(crate) fn withheld_host_note(task: &str, undecided: &Undecided, host: Option<&str>) -> String {
+    let repair = secret_host_repair(task, undecided, host);
     match host {
         Some(host) => format!("{repair}; `{host}` is not inferred"),
         None => format!("{repair}; no host is inferred for it"),

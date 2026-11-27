@@ -179,19 +179,20 @@ pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
     let flow = crate::destination::facts_of(wf);
     let destinations = crate::destination::Destinations::of(wf, &flow);
     for (task, host) in std::mem::take(&mut c.host_requests) {
-        if let Some(secret) = destinations.undecided(&task) {
+        if let Some(undecided) = destinations.undecided(&task) {
             c.hosts.remove(&host);
             c.partial.net = true;
             c.notes.push(crate::destination::withheld_host_note(
                 &task,
-                secret,
+                &undecided,
                 Some(&host),
             ));
         }
     }
     for (idx, task, host) in std::mem::take(&mut c.host_notes) {
-        if let Some(secret) = destinations.undecided(&task) {
-            c.notes[idx] = crate::destination::withheld_host_note(&task, secret, host.as_deref());
+        if let Some(undecided) = destinations.undecided(&task) {
+            c.notes[idx] =
+                crate::destination::withheld_host_note(&task, &undecided, host.as_deref());
         }
     }
     finish(c)

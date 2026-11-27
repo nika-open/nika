@@ -214,3 +214,38 @@ fn a_url_built_from_const_is_told_to_be_written_literally() {
     let literal = source.replace("${{ const.base }}/x", "https://api.example.com/x");
     assert_eq!(advice(&literal), Vec::<String>::new());
 }
+
+/// `token` may reach only `nika:jq`, and `send` posts it to a host `permits.net.http` refuses.
+/// The file allows it no network destination, so the repair offers none: it says to take the
+/// secret out of the request, and leaves the new host to the owner. Beside a rule on the network,
+/// it offers one.
+#[test]
+fn a_secret_the_file_lets_reach_no_host_is_offered_no_other_destination() {
+    let grant = |rules: &str| -> String {
+        advice(&fetch(
+            rules,
+            "\"other.example.com\"",
+            "https://api.example.com/x",
+        ))
+        .into_iter()
+        .find(|f| f.starts_with("NIKA-SEC-004"))
+        .expect("the grant refuses the host")
+    };
+    let nowhere = grant("      - to: \"nika:jq\"\n");
+    assert!(
+        nowhere.contains(
+            "which no `egress:` rule of that secret allows: take the secret out of this request. \
+             Letting api.example.com receive `secrets.token` is a decision for the person who \
+             owns that secret"
+        ),
+        "{nowhere}"
+    );
+    let elsewhere = grant(&rule("crm.example.com"));
+    assert!(
+        elsewhere.contains(
+            "allows: send it to a destination the file already allows for that secret, or take \
+             the secret out of this request"
+        ),
+        "{elsewhere}"
+    );
+}

@@ -483,3 +483,29 @@ fn a_refusal_is_a_standard_error() {
     assert_eq!(carried.to_string(), refusal.to_string());
     assert!(carried.source().is_none());
 }
+
+/// Only the group right after a definition's name holds its parameters: a `:` after any other
+/// group, an object key in parentheses or a slice's start, opens no definition body, and what
+/// follows counts in the block it stands in.
+#[test]
+fn a_colon_after_a_group_that_holds_no_parameters_opens_no_body() {
+    // The top block: the object's token; the object: the key's group and five tokens; the key's
+    // group: nothing but [`OPEN`].
+    assert_eq!(
+        depth("{(\"a\"): .b | .c | .d}"),
+        OPEN + 1 + (OPEN + 6 + OPEN)
+    );
+    // The bracket: its own token, the group of the start, `:` (no weight) and three tokens.
+    assert_eq!(depth(".[(0): .a | .b]"), OPEN + 2 + (OPEN + 4 + OPEN));
+}
+
+/// jaq continues a comment past a line that ends with an odd number of backslashes, read after
+/// the line's carriage return is dropped: what follows is still the comment.
+#[test]
+fn a_comment_continues_past_a_backslash_before_a_carriage_return() {
+    assert_eq!(jq_program_bound("# continued \\\r\n)"), Ok(()));
+    assert!(matches!(
+        jq_program_bound("# ended \\\\\r\n)"),
+        Err(JqBound::Malformed { offset: 12, .. })
+    ));
+}

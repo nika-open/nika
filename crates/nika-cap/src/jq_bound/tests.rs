@@ -479,7 +479,7 @@ fn each_refusal_says_what_to_do() {
 #[test]
 fn a_refusal_is_a_standard_error() {
     let refusal = JqBound::TooLong { bytes: 70_000 };
-    let carried: Box<dyn std::error::Error> = Box::new(refusal);
+    let carried: &dyn std::error::Error = &refusal;
     assert_eq!(carried.to_string(), refusal.to_string());
     assert!(carried.source().is_none());
 }

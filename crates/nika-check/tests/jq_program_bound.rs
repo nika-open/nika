@@ -68,6 +68,12 @@ fn a_jq_program_past_its_bound_is_a_finding_that_says_what_to_do() {
             message.contains(says) && message.contains(what_to_do),
             "{name}: {message}"
         );
+        // The run refuses the program too, under its own code: the check names no code for it.
+        assert!(
+            message.contains("; the run refuses this program too, before jaq reads it")
+                && !message.contains("the same way"),
+            "{name}: {message}"
+        );
     }
 }
 

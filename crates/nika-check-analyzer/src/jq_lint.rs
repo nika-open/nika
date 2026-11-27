@@ -263,7 +263,10 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
     // runtime jq seams.
     if let Err(bound) = nika_cap::jq_program_bound(program) {
         errors.push(SchemaError::ExpressionViolation {
-            reason: format!("jq program refused — {bound}; the run refuses it the same way"),
+            reason: format!(
+                "jq program refused — {bound}; the run refuses this program too, before jaq \
+                 reads it"
+            ),
             span: Some(span),
         });
         return;

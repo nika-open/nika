@@ -1123,10 +1123,9 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .to_owned();
-            let rule = compute.rsplit('\n').next().unwrap_or_default().to_owned();
             let ran = run(&compute, &later);
             let Err(why) = ran else {
-                panic!("{intent}\n{rule}\nwrote {ran:?} where the stated order stops");
+                panic!("{intent}\n{compute}\nwrote {ran:?} where the stated order stops");
             };
             assert!(
                 why.0.contains("`points` is") && why.0.contains("not a number"),

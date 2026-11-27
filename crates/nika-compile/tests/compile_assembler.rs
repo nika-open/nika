@@ -114,11 +114,8 @@ fn compute_rule(doc: &Value) -> String {
     let jq = tasks(doc)["compute"]["invoke"]["args"]["expression"]
         .as_str()
         .unwrap_or_default();
-    // The laws, then the rule in a group of its own: `(<rule>` and a closing `)` line.
     let rule = if jq.starts_with("# Exact decimal") {
-        let grouped = jq.strip_suffix("\n)").unwrap_or(jq);
-        let last = grouped.rsplit('\n').next().unwrap_or_default();
-        last.strip_prefix('(').unwrap_or(last)
+        common::rule_after_laws(jq)
     } else {
         jq
     };

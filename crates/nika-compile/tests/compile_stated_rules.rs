@@ -43,13 +43,13 @@ fn keys(out: &CompileOutcome) -> Vec<&str> {
 }
 
 /// A task's jq, its number law folded; the exact decimal laws (R4 A8) a task carries in front
-/// are skipped (`compile_numeric_precision` pins them): the rule is their last line.
+/// are skipped (`compile_numeric_precision` pins them), and the rule read in its group.
 fn expression(doc: &Value, task: &str) -> String {
     let jq = doc["tasks"][task]["invoke"]["args"]["expression"].as_str();
     assert!(jq.is_some(), "no jq on `{task}`: {doc:#}");
     let jq = jq.unwrap_or_default();
     let rule = if jq.starts_with("# Exact decimal") {
-        jq.rsplit('\n').next().unwrap_or_default()
+        common::rule_after_laws(jq)
     } else {
         jq
     };

@@ -66,7 +66,7 @@ async fn cold(plan: &Value) -> CompileOutcome {
 /// The rule the candidate's compute runs, after any law in front of it, number law folded.
 fn rule_of(out: &CompileOutcome) -> String {
     let compute = common::compute(out.candidate.as_deref().expect("a candidate"));
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 #[tokio::test]

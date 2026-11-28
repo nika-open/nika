@@ -31,6 +31,16 @@
 //! - nothing for a number, a variable, a format, any other word, a `:`, a closing bracket or the
 //!   `;` that ends a body, which closes it as a bracket does.
 //!
+//! An update operator (`=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=` and `//=`) adds its left side
+//! again, counted in full, to a second count of the block. The left side starts after the last
+//! `|`, `,` or `;` of the block, or after the `if`, `then`, `elif` or `else` of the branch it
+//! stands in; once that `if` reads its `end`, the whole `if` joins the left side it stood in. It
+//! weighs [`UPDATE`] for each of its tokens and each closed child block whole: every token of the
+//! child at [`UPDATE`], every child of the child whole, never less than the child's depth. A
+//! block's depth adds the heaviest left side any of its updates charged, plus [`OPEN`]. jaq reads
+//! a word of `if … end` as a call once a definition has that name: from such a definition on, an
+//! `if` starts no branch, and its block starts no left side again.
+//!
 //! Why that holds: jaq's parser (`load::parse`) and compiler (`compile`) nest one level for an
 //! operator, a prefix, a keyword construct, a path step, a call's arguments and an array, each of
 //! which the block counts at a token of its own. jaq compiles a list (the entries of an object,
@@ -41,19 +51,27 @@
 //! scopes over: a body counts once, as deep as it is, as a group does, and a definition nests two
 //! levels, paid by its `def` and by its body's token. Along one branch of a block, what no token
 //! pays for is at most [`OPEN`] levels: the deepest such run is an object entry written as its
-//! key alone (`{a}` compiles to the entry, the path `.a`, its step and the key). A test parses
-//! generated programs with jaq-core, measures the height of each parsed term, and holds that the
-//! estimate is never below it.
+//! key alone (`{a}` compiles to the entry, the path `.a`, its step and the key). jaq updates a
+//! path as it reads it (`update` in jaq-core's `filter.rs`): a pipe runs its right side's update
+//! inside its left side's, a path updates its base and then each step inside the one before, and
+//! a `,`, an `if` or a `//` updates one part at a time; what updates no path (a literal, an
+//! object, an operator, a nested update, a `try`, a `label`) fails at once. Under an update a
+//! group therefore costs every stage in it, which counting it whole covers, and three levels a
+//! token cover the deepest run of one (a stage, its path, its step). A test parses generated
+//! programs with jaq-core, measures the height of each parsed term, an update's as jaq nests it,
+//! and holds that the estimate is never below it.
 //!
-//! What tests hold, with jaq-core 3.1.1 in a release build: for each construct and for mixes of
-//! them, the deepest program the estimate admits compiles and evaluates on a 1 MiB stack (the
-//! size of wasm32's) and on the 2 MiB stack of a runtime worker; a debug build needs about seven
-//! times the stack. Over generated programs, the scan refuses as malformed exactly what jaq's
-//! lexer refuses.
+//! What tests hold, with jaq-core 3.1.1 in a release build: for each construct, for mixes of
+//! them and for each shape an update nests through, the deepest program the estimate admits
+//! compiles and evaluates on a 1 MiB stack (the size of wasm32's) and on the 2 MiB stack of a
+//! runtime worker; a debug build needs about seven times the stack. Those programs run in a child
+//! process, so one that does not return fails the test. Over generated programs, the scan
+//! refuses as malformed exactly what jaq's lexer refuses.
 //!
-//! Measured on 26 November 2026 and not held by a test: the 341 literal programs of the examples,
-//! the pack, the specification and the docs all pass, the deepest estimate at 83 and nine in ten at
-//! 42 or less, as do the 364 of the engine's own test workflows (the deepest at 152). The exact
+//! Measured on 27 November 2026 and not held by a test: the 591 literal programs of the examples,
+//! the pack and the specification all pass, the deepest estimate at 202 and nine in ten at 91 or
+//! less, as do the 490 under the engine's crates (the deepest at 202). Counting an update's left
+//! side raised the estimate of two of the 591 and five of the 490, and refused none. The exact
 //! decimal laws the compiler writes in front of a rule estimate at 115, or 175 with arithmetic,
 //! which a test holds leaves room for a rule of forty stages. The bound refuses programs jaq would
 //! run, measured at the bound: an array literal of more than 248 numbers or strings, or of more
@@ -61,13 +79,21 @@
 //! than 82 whose values are two-step paths; a pipe of more than 126 stages; a path of more than 252
 //! steps; a string with more than 126 escapes between runs of text; an `if` with more than 82
 //! `elif`s whose conditions are paths; a run of more than 124 `def`s; a call with more than 248
-//! arguments. The refusal says to group a long section in parentheses, which counts once as deep as
-//! its deepest group, or to split the step. Of the shapes the test ran on 25 November, the deepest
-//! program the bound admits needs 369 KiB of stack to compile and run in a release build (a chain
-//! of 252 operators). The scan does not bound evaluation that goes through a definition: how deep a
-//! call goes depends on the definitions it reaches and on the data, not on how the program is
-//! written, so a program within the bound that calls a definition can need more stack than that,
-//! and nothing here limits it.
+//! arguments. A program without an update estimates as it did before updates were counted, so
+//! those limits stand. Since 27 November the bound also refuses updates it admitted before: one
+//! whose left side is a group of more than 29 pipe stages (123 before), a path of more than 61
+//! steps (251), or an `if` with a branch of more than 26 stages (120); a chain of more than 31
+//! updates (126); more than 14 updates, each in the right side of the one before (36); three
+//! updates nested so, of more than 15 stages each (119). The refusal says to group a long section
+//! in parentheses, which counts once as deep as its deepest group, except on the left of an
+//! update, or to split the step. Of the shapes the test ran on 25 November, the deepest program
+//! the bound admits needs 369 KiB of stack to compile and run in a release build (a chain of 252
+//! operators); the update shapes were not measured so.
+//!
+//! The scan does not bound evaluation that goes through a definition: how deep a call goes, and
+//! how deep an update of a call goes (it updates through the definition's body), depends on the
+//! definitions it reaches and on the data, not on how the program is written, so a program within
+//! the bound that calls a definition can need more stack than that, and nothing here limits it.
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;
@@ -78,6 +104,14 @@ pub const MAX_JQ_PROGRAM_DEPTH: usize = 256;
 /// The levels a block can add along one branch that no token of it pays for: an object entry
 /// written as its key alone compiles to the entry, the path `.key`, its step and the key.
 const OPEN: usize = 4;
+
+/// What one token of the left side of an update weighs: jaq updates a path step by step, each
+/// stage of a pipe inside the one before, and one token there (`.key`, `|`) can stand for three
+/// levels (the stage, its path and its step).
+const UPDATE: usize = 3;
+
+/// The operators that update their left side as a path.
+const UPDATES: &[&str] = &["=", "|=", "+=", "-=", "*=", "/=", "%=", "//="];
 
 /// Why a jq program is refused before it is lexed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +144,9 @@ const LONG_REPAIR: &str =
 
 /// What to do with a program too deep.
 const DEEP_REPAIR: &str = "group a long section in parentheses, as `(.a | .b) | (.c | .d)` or \
-                           `[(1, 2), (3, 4)]`, since a group counts once, as deep as it is; or \
+                           `[(1, 2), (3, 4)]`, since a group counts once, as deep as it is, \
+                           except on the left of an update (`|=`, `=`, `+=` and the others), \
+                           where every part counts: shorten what the update changes there; or \
                            move the literal list into `const:` or an input, or split the step \
                            across tasks";
 
@@ -126,7 +162,8 @@ impl std::fmt::Display for JqBound {
                 f,
                 "the program's nesting depth exceeds {MAX_JQ_PROGRAM_DEPTH} levels (estimated \
                  ≥{depth}: each operator, keyword, path step, `,`, `;` and string part after the \
-                 first counts one, and of the groups inside a group only the deepest): \
+                 first counts one, of the groups inside a group only the deepest, and the left \
+                 side of an update again, three times over, every group in it whole): \
                  {DEEP_REPAIR}"
             ),
             Self::Malformed {
@@ -256,6 +293,18 @@ struct Block {
     child: usize,
     /// The head of a definition read in it, up to the `:` that opens its body.
     head: Head,
+    /// What the block weighs as part of the left side of an update: [`UPDATE`] for each token
+    /// read in it so far, and each closed child block in full ([`Block::whole`]).
+    whole: usize,
+    /// The same weight, from where the left side of the next update can start: the last `|`,
+    /// `,` or `;` of the block, the end of a definition's body, or the word that starts the
+    /// branch of an `if` the scan stands in ([`Branch`]).
+    side: usize,
+    /// The heaviest left side an update operator of the block has charged, plus [`OPEN`].
+    lift: usize,
+    /// Whether a `|`, `,` or `;` can still start a left side: once a program names a definition
+    /// like a word of `if … end`, an `if` read in the block stops it ([`Scan::branch`]).
+    splits: bool,
 }
 
 impl Block {
@@ -265,9 +314,42 @@ impl Block {
             own: 0,
             child: 0,
             head: Head::None,
+            whole: 0,
+            side: 0,
+            lift: 0,
+            splits: true,
         }
     }
+
+    /// Its depth once closed: its own tokens, the heaviest update it charged, its deepest child.
+    fn depth(&self, inner: usize) -> usize {
+        (OPEN + self.own)
+            .saturating_add(self.lift)
+            .saturating_add(self.child.max(inner))
+    }
+
+    /// What it weighs inside the left side of an update: every part of it, and never less than
+    /// its depth.
+    fn whole(&self) -> usize {
+        OPEN.saturating_add(self.whole).max(self.depth(0))
+    }
 }
+
+/// An `if` open in a block, up to its `end`: a `|`, `,` or `;` inside it, and its `then`,
+/// `elif` and `else`, start a left side within it; at its `end` the left side is again the one
+/// the `if` stood in, with the whole `if` added.
+#[derive(Debug, Clone, Copy)]
+struct Branch {
+    /// How many blocks were open when the `if` was read: its block is the last of them.
+    blocks: usize,
+    /// The block's left side before the `if`.
+    side: usize,
+    /// The block's [`Block::whole`] count before the `if`.
+    whole: usize,
+}
+
+/// The words of `if … end`.
+const IF_WORDS: &[&str] = &["if", "then", "elif", "else", "end"];
 
 /// One open string: its parts are tokens of the block it stands in.
 #[derive(Debug, Clone, Copy)]
@@ -284,6 +366,10 @@ struct Scan<'a> {
     at: usize,
     blocks: Vec<Block>,
     strings: Vec<Text>,
+    branches: Vec<Branch>,
+    /// Whether a definition is named like a word of `if … end`: from there such a word may be
+    /// a call, and no `if` is read as a branch.
+    if_names: bool,
 }
 
 impl<'a> Scan<'a> {
@@ -294,6 +380,8 @@ impl<'a> Scan<'a> {
             at: 0,
             blocks: vec![Block::new(Kind::Top)],
             strings: Vec::new(),
+            branches: Vec::new(),
+            if_names: false,
         }
     }
 
@@ -304,13 +392,82 @@ impl<'a> Scan<'a> {
         self.blocks
             .iter()
             .rev()
-            .fold(0, |inner, block| OPEN + block.own + block.child.max(inner))
+            .fold(0, |inner, block| block.depth(inner))
     }
 
     /// Add `weight` to the innermost block.
     fn count(&mut self, weight: usize) {
         if let Some(block) = self.blocks.last_mut() {
             block.own += weight;
+            block.whole = block.whole.saturating_add(UPDATE * weight);
+            block.side = block.side.saturating_add(UPDATE * weight);
+        }
+    }
+
+    /// An update operator: it charges its left side, everything read in its block since that side
+    /// can have started.
+    fn charge(&mut self) {
+        if let Some(block) = self.blocks.last_mut() {
+            block.lift = block.lift.max(OPEN.saturating_add(block.side));
+        }
+    }
+
+    /// A `|`, `,` or `;`: the left side of an update after it starts here.
+    fn split(&mut self) {
+        if let Some(block) = self.blocks.last_mut()
+            && block.splits
+        {
+            block.side = 0;
+        }
+    }
+
+    /// A word outside a definition's head: its weight, and where it starts or ends a branch of
+    /// an `if` for the left side of an update.
+    fn branch(&mut self, word: &str) {
+        let open = self.blocks.len();
+        if word == "if"
+            && !self.if_names
+            && let Some(block) = self.blocks.last()
+        {
+            self.branches.push(Branch {
+                blocks: open,
+                side: block.side,
+                whole: block.whole,
+            });
+        }
+        if KEYWORDS.contains(&word) {
+            self.count(1);
+        }
+        let within = !self.if_names && self.branches.last().is_some_and(|b| b.blocks == open);
+        let names = self.if_names;
+        let Some(block) = self.blocks.last_mut() else {
+            return;
+        };
+        match word {
+            "if" if names => block.splits = false,
+            "if" | "then" | "elif" | "else" if within => block.side = 0,
+            "end" if within => {
+                if let Some(branch) = self.branches.pop() {
+                    block.side = branch
+                        .side
+                        .saturating_add(block.whole.saturating_sub(branch.whole));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A definition named like a word of `if … end`: from here every open `if` is read as if it
+    /// ended now and its block starts no left side again.
+    fn name_like_if(&mut self) {
+        self.if_names = true;
+        while let Some(branch) = self.branches.pop() {
+            if let Some(block) = self.blocks.get_mut(branch.blocks.saturating_sub(1)) {
+                block.side = branch
+                    .side
+                    .saturating_add(block.whole.saturating_sub(branch.whole));
+                block.splits = false;
+            }
         }
     }
 
@@ -399,14 +556,20 @@ impl<'a> Scan<'a> {
                 self.at += 1;
                 self.module_then_ident()?;
                 let word = &self.program[start..self.at];
-                if KEYWORDS.contains(&word) {
-                    self.count(1);
-                }
                 // The word after `def` is its name, keyword or not.
                 if head == Head::Name {
+                    if KEYWORDS.contains(&word) {
+                        self.count(1);
+                    }
+                    if IF_WORDS.contains(&word) {
+                        self.name_like_if();
+                    }
                     self.set_head(Head::Params);
-                } else if word == "def" {
-                    self.set_head(Head::Name);
+                } else {
+                    self.branch(word);
+                    if word == "def" {
+                        self.set_head(Head::Name);
+                    }
                 }
             }
             b'$' | b'@' => {
@@ -427,6 +590,12 @@ impl<'a> Scan<'a> {
                     self.at += 1;
                 }
                 self.count(1);
+                let symbol = &self.program[start..self.at];
+                if UPDATES.contains(&symbol) {
+                    self.charge();
+                } else if symbol == "|" {
+                    self.split();
+                }
             }
             b':' => {
                 self.at += 1;
@@ -442,8 +611,14 @@ impl<'a> Scan<'a> {
                 } else {
                     self.count(1);
                 }
+                self.split();
             }
-            b',' | b'?' => {
+            b',' => {
+                self.at += 1;
+                self.count(1);
+                self.split();
+            }
+            b'?' => {
                 self.at += 1;
                 self.count(1);
             }
@@ -480,16 +655,23 @@ impl<'a> Scan<'a> {
         self.blocks.push(Block::new(kind));
     }
 
-    /// Close the innermost block: its depth joins the block it stands in as a child. The whole
-    /// program is never closed.
+    /// Close the innermost block: its depth joins the block it stands in as a child, and all of
+    /// it the left side an update there can charge. The whole program is never closed.
     fn fold(&mut self) {
+        while self
+            .branches
+            .last()
+            .is_some_and(|branch| branch.blocks >= self.blocks.len())
+        {
+            self.branches.pop();
+        }
         if self.blocks.len() > 1
             && let Some(block) = self.blocks.pop()
+            && let Some(parent) = self.blocks.last_mut()
         {
-            let depth = OPEN + block.own + block.child;
-            if let Some(parent) = self.blocks.last_mut() {
-                parent.child = parent.child.max(depth);
-            }
+            parent.child = parent.child.max(block.depth(0));
+            parent.whole = parent.whole.saturating_add(block.whole());
+            parent.side = parent.side.saturating_add(block.whole());
         }
     }
 

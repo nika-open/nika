@@ -96,27 +96,99 @@ fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
     }
 }
 
-/// The deepest program of each construct the bound admits, run on `{"a": null}` on a thread no
-/// larger than the runtime's 2 MiB workers and the 1 MiB wasm32 stack. Measured with jaq-core
-/// 3.1.1 (24 November 2026) in a release build; a debug build needs about seven times the
-/// stack, so a debug test gets 4 MiB. Should the bound ever admit a program jaq cannot take
-/// there, this test does not fail, it aborts, which is the point.
+/// The deepest program of each construct the bound admits, and of each update shape, run on a
+/// thread no larger than the runtime's 2 MiB workers and the 1 MiB wasm32 stack. Measured with
+/// jaq-core 3.1.1 in a release build; a debug build needs about seven times the stack, so a
+/// debug test gets 4 MiB. The programs run in a child process: one that does not return ends
+/// the child and fails this test, never the test runner. The update of a group doubled eight
+/// times is refused.
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test binary reads the one variable it sets on its own child"
+)]
 fn the_deepest_program_the_bound_admits_runs_on_a_worker_and_a_wasm_stack() {
+    let doubled_update = doubled(94, 8) + "|=1";
+    assert_eq!(doubled_update.len(), 49_664);
+    if std::env::var_os(CHILD).is_some() {
+        let null = serde_json::json!({ "a": null });
+        // Seventy objects nested under `a`: every path an update shape writes exists.
+        let nested = (0..70).fold(
+            serde_json::Value::Null,
+            |inner, _| serde_json::json!({ "a": inner }),
+        );
+        let mut programs: Vec<_> = deepest_admitted_programs()
+            .into_iter()
+            .map(|(name, program)| (name, program, null.clone()))
+            .collect();
+        programs.extend(
+            deepest_admitted(UPDATE_SHAPES)
+                .into_iter()
+                .map(|(name, program)| (name, program, nested.clone())),
+        );
+        run_on_worker_stacks(&programs);
+        return;
+    }
+    let child = in_child(concat!(
+        module_path!(),
+        "::the_deepest_program_the_bound_admits_runs_on_a_worker_and_a_wasm_stack"
+    ));
+    let said = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        child.status.success(),
+        "a program the bound admits ended the child ({}): {}",
+        child.status,
+        said.lines().rev().take(4).collect::<Vec<_>>().join(" · ")
+    );
+    assert!(
+        String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+        "the child ran the test"
+    );
+    assert!(
+        matches!(
+            nika_cap::jq_program_bound(&doubled_update),
+            Err(nika_cap::JqBound::TooDeep { .. })
+        ),
+        "the doubled program is refused before it is lexed"
+    );
+}
+
+/// The variable that tells this test binary it runs as a test's child.
+const CHILD: &str = "NIKA_JQ_BOUND_CHILD";
+
+/// This test binary, run again for the one test at `path` (its module path and name) with
+/// [`CHILD`] set: what it printed and how it ended.
+#[allow(
+    clippy::disallowed_types,
+    reason = "a program that does not return ends the child, never the test runner"
+)]
+fn in_child(path: &str) -> std::process::Output {
+    let name = path.split_once("::").map_or(path, |(_, name)| name);
+    std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child starts")
+}
+
+/// Run each program on its input on a thread of each stack size the runtime gives a worker: each
+/// returns a value, or ends the child.
+fn run_on_worker_stacks(programs: &[(&'static str, String, serde_json::Value)]) {
     let stacks: &[usize] = if cfg!(debug_assertions) {
         &[4 << 20]
     } else {
         &[2 << 20, 1 << 20]
     };
     for &stack in stacks {
+        let programs = programs.to_vec();
         let worker = std::thread::Builder::new()
             .stack_size(stack)
-            .spawn(|| {
-                deepest_admitted_programs()
+            .spawn(move || {
+                programs
                     .into_iter()
-                    .map(|(name, program)| {
+                    .map(|(name, program, input)| {
                         let outcome = jq(&args(serde_json::json!({
-                            "input": { "a": null },
+                            "input": input,
                             "expression": program,
                         })));
                         (name, outcome.map(|_| ()).map_err(|err| err.message))
@@ -268,7 +340,12 @@ const SHAPES: &[Shape] = &[
 
 /// For each shape, the program repeated as often as the bound admits.
 fn deepest_admitted_programs() -> Vec<(&'static str, String)> {
-    SHAPES
+    deepest_admitted(SHAPES)
+}
+
+/// For each of `shapes`, the program repeated as often as the bound admits.
+fn deepest_admitted(shapes: &[Shape]) -> Vec<(&'static str, String)> {
+    shapes
         .iter()
         .map(|&(name, shape)| {
             let (mut lo, mut hi) = (1_usize, 4_096);
@@ -284,6 +361,51 @@ fn deepest_admitted_programs() -> Vec<(&'static str, String)> {
         })
         .collect()
 }
+
+/// A group of `pipes` pipe stages of `.`, doubled `doublings` times: `G0 = (.|.|…|.)`,
+/// `G(j+1) = (Gj|Gj)`. jaq updates `(A | B)` by running the update of B inside the innermost
+/// frame of A's, so an update of `Gd` nests as deep as all its stages together.
+fn doubled(pipes: usize, doublings: usize) -> String {
+    let mut group = format!("({}.)", ".|".repeat(pipes));
+    for _ in 0..doublings {
+        group = format!("({group}|{group})");
+    }
+    group
+}
+
+/// The shapes an update nests through: groups of pipes, updates in an update's right side, a
+/// long path, a long pipeline before an update and updates in a pipeline.
+const UPDATE_SHAPES: &[Shape] = &[
+    ("an update of a group, doubled once", |n| {
+        doubled(n, 1) + " |= 1"
+    }),
+    ("an update of a group, doubled twice", |n| {
+        doubled(n, 2) + " |= 1"
+    }),
+    ("an update of a group, doubled three times", |n| {
+        doubled(n, 3) + " |= 1"
+    }),
+    ("updates nested in an update's right side", |n| {
+        let g = ".a | ".repeat(n) + ".a";
+        format!("({g}) |= (({g}) |= ({g} | 1))")
+    }),
+    ("a right-nested chain of updates", |n| {
+        ". |= ".repeat(n) + "1"
+    }),
+    ("an update of a long path", |n| ".a".repeat(n) + " |= 1"),
+    ("a long pipeline, then an update", |n| {
+        ". | ".repeat(n) + ".a |= 1"
+    }),
+    ("updates in a pipeline", |n| ".a |= 1 | ".repeat(n) + "."),
+    ("every update operator", |n| {
+        let ops = ["=", "|=", "+=", "-=", "*=", "/=", "%=", "//="];
+        let g = ".a | ".repeat(n) + ".a";
+        ops.iter()
+            .map(|op| format!("(({g}) {op} 1)"))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }),
+];
 
 /// Every token start, escape, bracket and whitespace jaq's lexer knows, and bytes it refuses.
 const FRAGMENTS: &[&str] = &[

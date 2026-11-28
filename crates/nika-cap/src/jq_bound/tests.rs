@@ -243,6 +243,88 @@ fn a_definition_body_counts_once_as_deep_as_it_is() {
     assert_eq!(jq_program_bound(&("def f: 1; ".repeat(124) + "f")), Ok(()));
 }
 
+/// A group of `pipes` pipe stages of `.`, doubled `doublings` times (`G(j+1) = (Gj|Gj)`).
+fn doubled(pipes: usize, doublings: usize) -> String {
+    let mut group = format!("({}.)", ".|".repeat(pipes));
+    for _ in 0..doublings {
+        group = format!("({group}|{group})");
+    }
+    group
+}
+
+/// jaq updates `A | B` by running the update of B inside the innermost frame of A's: the left
+/// side of an update costs every part of it, a group included. The update of a group doubled
+/// eight times, under the length bound, is refused. Doubling the left side of
+/// an update doubles what the update adds; outside an update a doubled group adds one block.
+#[test]
+fn an_update_counts_every_part_of_its_left_side() {
+    let doubled_update = doubled(94, 8) + "|=1";
+    assert_eq!(doubled_update.len(), 49_664);
+    assert!(too_deep(&doubled_update));
+    for d in 0..2 {
+        let (single, twice) = (doubled(10, d), doubled(10, d + 1));
+        let updated = (
+            depth(&format!("{single} |= 1")),
+            depth(&format!("{twice} |= 1")),
+        );
+        let piped = (
+            depth(&format!("{single} | 1")),
+            depth(&format!("{twice} | 1")),
+        );
+        // What the update adds over the same group in a pipe doubles with the group.
+        assert!(
+            updated.1 - piped.1 >= 2 * (updated.0 - piped.0),
+            "{d}: {updated:?} {piped:?}"
+        );
+        assert!(piped.1 - piped.0 <= OPEN + 3, "{d}: {piped:?}");
+    }
+    // An update in an update's right side runs inside the outer update: both left sides add.
+    let g = vec![".a"; 20].join(" | ");
+    let alone = depth(&format!("({g}) |= ({g} | 1)"));
+    let nested = depth(&format!("({g}) |= (({g}) |= ({g} | 1))"));
+    assert!(
+        nested - alone >= alone - depth(&format!("{g} | 1")),
+        "{alone} {nested}"
+    );
+}
+
+/// The left side of an update starts at the last `|`, `,` or `;` of its block, or at the `if`,
+/// `then`, `elif` or `else` of the branch it stands in: a long pipeline before an update, many
+/// updates in a pipeline, or a long branch before an update in it, is not one left side. After
+/// `end` the whole `if` is part of the left side. Once a definition is named like a word of
+/// `if … end`, such a word may be a call: a block that reads an `if` then charges from its start.
+#[test]
+fn a_pipe_before_an_update_starts_a_new_left_side() {
+    for program in [
+        ".a | ".repeat(100) + ".a |= 1",
+        ".a |= 1 | ".repeat(60) + ".",
+        "f(".to_owned() + &".a | ".repeat(60) + ".a; .b |= 1)",
+        "[".to_owned() + &".a | ".repeat(60) + ".a, .b |= 1]",
+    ] {
+        assert_eq!(jq_program_bound(&program), Ok(()), "{program:.40}");
+    }
+    let branch = ".a | ".repeat(60) + ".a";
+    for program in [
+        format!("if . then {branch} |= 1 else . end"),
+        {
+            let short = ".a | ".repeat(20) + ".a";
+            format!("if {short} |= 1 then . elif . then {short} |= 1 else {short} |= 1 end")
+        },
+        format!("if . then . end | {branch} |= 1"),
+    ] {
+        assert_eq!(jq_program_bound(&program), Ok(()), "{program:.40}");
+    }
+    for program in [
+        format!("if . then {branch} else . end |= 1"),
+        format!("if . then {branch} end | .a, if . then {branch} else . end |= 1"),
+        format!("def else: .; if . then {branch} |= 1 else . end"),
+        format!("if . then def end: .; {branch} |= 1 else . end"),
+    ] {
+        assert!(too_deep(&program), "{program:.40}");
+    }
+    assert!(depth(&format!("{branch} |= 1")) < depth(&format!("({branch}) |= 1")));
+}
+
 /// The scan reads strings, escapes and brackets as jaq's lexer does: at the first byte that
 /// lexer refuses, it stops and names the byte and what was expected there, so nothing past it
 /// reaches jaq.

@@ -13,6 +13,11 @@
 //! branch with no token of its own. An object measured alone shows the constant is needed: the
 //! estimate of `{a}`'s block is exactly the height of `{a}`.
 //!
+//! An update (`=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`) is measured as jaq evaluates it:
+//! it updates its left side as a path, and the update of `A | B` runs the update of B inside the
+//! innermost frame of A's, so a pipe there costs both sides ([`measure`]), each step of a path
+//! one level, and a group nothing of its own. The node then costs that, plus its right side.
+//!
 //! A deep program is only ever parsed here, on a thread whose stack holds it; nothing evaluates.
 
 use jaq_core::load::lex::StrPart;
@@ -37,10 +42,22 @@ fn chain(heights: Vec<usize>) -> usize {
 }
 
 fn height(term: &Term<&str>) -> usize {
+    measure(term).0
+}
+
+/// `(height, update)`: how deep jaq nests `term` as it parses, compiles and runs it, and how deep
+/// it nests updating it as a path (jaq-core's `update`). There a pipe runs its right side's update
+/// inside its left side's, so both add; a `,`, an `if` or a `//` updates one part at a time; a path
+/// updates its base, then each step inside the one before. What updates no path (a number, an
+/// object, a nested update, a `label`, a `try`) errors at once and costs its height; so does a
+/// call, which updates through its definition, beyond any bound on the program. Each node is
+/// measured once.
+fn measure(term: &Term<&str>) -> (usize, usize) {
+    let same = |h: usize| (h, h);
     match term {
-        Term::Id | Term::Recurse | Term::Num(_) | Term::Var(_) | Term::Break(_) => 1,
+        Term::Id | Term::Recurse | Term::Num(_) | Term::Var(_) | Term::Break(_) => same(1),
         // Each interpolation is a pipe into the format.
-        Term::Str(_, parts) => chain(
+        Term::Str(_, parts) => same(chain(
             parts
                 .iter()
                 .map(|part| match part {
@@ -48,9 +65,9 @@ fn height(term: &Term<&str>) -> usize {
                     StrPart::Term(f) => 1 + height(f),
                 })
                 .collect(),
-        ),
-        Term::Arr(inner) => 1 + inner.as_deref().map_or(1, height),
-        Term::Obj(entries) => chain(
+        )),
+        Term::Arr(inner) => same(1 + inner.as_deref().map_or(1, height)),
+        Term::Obj(entries) => same(chain(
             entries
                 .iter()
                 .map(|(key, value)| {
@@ -62,66 +79,116 @@ fn height(term: &Term<&str>) -> usize {
                     }
                 })
                 .collect(),
-        ),
-        Term::Neg(inner) | Term::Label(_, inner) => 1 + height(inner),
+        )),
+        Term::Neg(inner) | Term::Label(_, inner) => same(1 + height(inner)),
         Term::BinOp(left, op, right) => {
+            let ((lh, lu), (rh, ru)) = (measure(left), measure(right));
             let bound = match op {
                 BinaryOp::Pipe(Some(pattern)) => pattern_height(pattern),
                 _ => 0,
             };
-            1 + height(left).max(height(right)).max(bound)
+            let parsed = 1 + lh.max(rh).max(bound);
+            let h = if is_update(op) {
+                parsed.max(1 + lu + rh)
+            } else {
+                parsed
+            };
+            let u = match op {
+                BinaryOp::Pipe(None) => 1 + lu + ru,
+                BinaryOp::Pipe(Some(_)) => 1 + lh.max(bound) + ru,
+                BinaryOp::Comma => 1 + lu.max(ru),
+                BinaryOp::Alt => 1 + lh.max(lu).max(ru),
+                _ => 0,
+            };
+            (h, u.max(h))
         }
-        Term::Fold(_, xs, pattern, args) => {
+        Term::Fold(_, xs, pattern, args) => same(
             1 + args
                 .iter()
                 .map(height)
-                .fold(height(xs).max(pattern_height(pattern)), usize::max)
+                .fold(height(xs).max(pattern_height(pattern)), usize::max),
+        ),
+        Term::TryCatch(body, catch) => {
+            same(1 + height(body).max(catch.as_deref().map_or(1, height)))
         }
-        Term::TryCatch(body, catch) => 1 + height(body).max(catch.as_deref().map_or(1, height)),
         // Branch `i` is the `i`-th nested `Ite`; the `else` (an identity when absent) sits
         // under all of them.
-        Term::IfThenElse(branches, otherwise) => branches
-            .iter()
-            .enumerate()
-            .map(|(i, (cond, then))| i + 1 + height(cond).max(height(then)))
-            .fold(
-                branches.len() + otherwise.as_deref().map_or(1, height),
-                usize::max,
-            ),
+        Term::IfThenElse(branches, otherwise) => measure_if(branches, otherwise.as_deref()),
         Term::Def(defs, rest) => {
-            1 + defs
+            let bodies = defs
                 .iter()
                 .map(|def| 1 + height(&def.body))
-                .fold(height(rest), usize::max)
+                .max()
+                .unwrap_or(0);
+            let (rh, ru) = measure(rest);
+            let h = 1 + bodies.max(rh);
+            (h, (1 + bodies.max(ru)).max(h))
         }
-        Term::Call(_, args) => {
+        Term::Call(_, args) => same(
             1 + args
                 .iter()
                 .enumerate()
                 .map(|(i, arg)| i + height(arg))
                 .max()
-                .unwrap_or(0)
-        }
-        Term::Path(base, path) => {
-            1 + path
-                .0
-                .iter()
-                .enumerate()
-                .map(|(i, (part, _))| {
-                    i + 1
-                        + match part {
-                            Part::Index(key) => height(key),
-                            Part::Range(from, to) => {
-                                1 + from
-                                    .as_ref()
-                                    .map_or(0, height)
-                                    .max(to.as_ref().map_or(0, height))
-                            }
-                        }
-                })
-                .fold(height(base), usize::max)
-        }
+                .unwrap_or(0),
+        ),
+        Term::Path(base, path) => measure_path(base, &path.0),
     }
+}
+
+/// An `if`: branch `i` nests `i` levels under the first, the `else` under all of them.
+fn measure_if(
+    branches: &[(Term<&str>, Term<&str>)],
+    otherwise: Option<&Term<&str>>,
+) -> (usize, usize) {
+    let measured: Vec<(usize, (usize, usize))> = branches
+        .iter()
+        .map(|(cond, then)| (height(cond), measure(then)))
+        .collect();
+    let other = otherwise.map_or((1, 1), measure);
+    let h = measured
+        .iter()
+        .enumerate()
+        .map(|(i, (cond, then))| i + 1 + (*cond).max(then.0))
+        .fold(branches.len() + other.0, usize::max);
+    let u = measured
+        .iter()
+        .enumerate()
+        .map(|(i, (cond, then))| i + 1 + (*cond).max(then.1))
+        .fold(branches.len() + other.1, usize::max);
+    (h, u.max(h))
+}
+
+/// A path: each step one level under the one before; updated, the base and then each step.
+fn measure_path(
+    base: &Term<&str>,
+    steps: &[(Part<Term<&str>>, jaq_core::path::Opt)],
+) -> (usize, usize) {
+    let (bh, bu) = measure(base);
+    let h = 1 + steps
+        .iter()
+        .enumerate()
+        .map(|(i, (part, _))| {
+            i + 1
+                + match part {
+                    Part::Index(key) => height(key),
+                    Part::Range(from, to) => {
+                        1 + from
+                            .as_ref()
+                            .map_or(0, height)
+                            .max(to.as_ref().map_or(0, height))
+                    }
+                }
+        })
+        .fold(bh, usize::max);
+    (h, (1 + bu + steps.len()).max(h))
+}
+
+fn is_update(op: &BinaryOp<&str>) -> bool {
+    matches!(
+        op,
+        BinaryOp::Assign | BinaryOp::Update | BinaryOp::UpdateMath(_) | BinaryOp::UpdateAlt
+    )
 }
 
 fn pattern_height(pattern: &Pattern<&str>) -> usize {
@@ -527,9 +594,32 @@ fn programs() -> Vec<String> {
             "def else: .; if 1 then 1 | else | else end",
             "{if, a: 1 | else}",
             ".[if 1 then 2 end:1 | else]",
+            "(.a | .b) |= 1",
+            "(.a | .b | .c) = (.d | .e)",
+            "((.a | .b) | (.c | .d)) += 1",
+            "(.a, .b | .c) |= 1",
+            "(if . then .a | .b else .c | .d end) |= 1",
+            "(.a // .b | .c) //= 1",
+            "(. as $x | .a | .b) |= $x",
+            "(def f: .a | .b; .c | .d) |= 1",
+            "(label $out | .a | .b) |= 1",
+            "((.a | .b) |= ((.c | .d) |= (.e | 1)))",
+            ".a | .b | .c |= 1 | .d |= 2",
+            "def f: 1; (.a | .b) |= f",
+            "[.[] | (.a | .b) |= 1]",
+            "{a: ((.b | .c) |= 1)}",
         ]
         .map(str::to_owned),
     );
+    // Updates of groups of pipes, each group doubled: the update adds every stage.
+    for (pipes, doublings) in [(1, 1), (3, 2), (10, 3), (20, 4), (94, 2), (40, 5)] {
+        let mut group = format!("({}.)", ".|".repeat(pipes));
+        for _ in 0..doublings {
+            group = format!("({group}|{group})");
+        }
+        out.push(format!("{group} |= 1"));
+        out.push(format!("({group}) |= (({group}) |= ({group} | 1))"));
+    }
     let mut generate = Programs(Draw(0x2545_F491_4F6C_DD1D));
     for k in 0..20_000 {
         out.push(generate.term(1 + k % 6, true));

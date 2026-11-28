@@ -10,14 +10,15 @@
 //!
 //! The shapes it covers: `page` sends to the URL in `secrets.hook`, whose rule on `nika:notify`
 //! reads its host from the secret, pins hooks.example.com or names no host, beside one request of
-//! [`KINDS`] (two of which add a rule of `hook` on `nika:fetch`), under the grant `["hooks.example.com"]`, a grant that names no host,
-//! or no `permits:` block. The URL in `secrets.hook` is taken to be on hooks.example.com, and a
-//! host computed at run on api.example.com. The grants it applies: the grant idiom `add "<host>"
-//! to permits.net.http` anywhere in the console or a finding; a finding's grant of the tool and
-//! the host, and its grant of a host computed at run, each the host of that finding's request;
-//! the hosts of the `--infer-permits` block, and its notes that ask for a host resolved at run,
-//! the host of that note's request. It does not cover a URL built from more than the secret,
-//! two self-URL secrets, an `agent:` request, or a refusal printed at run.
+//! [`KINDS`] (two of which add a rule of `hook` on `nika:fetch`), under the grant
+//! `["hooks.example.com"]`, a grant that names no host, or no `permits:` block. The URL in
+//! `secrets.hook` is taken to be on hooks.example.com, and a host computed at run on
+//! api.example.com. The grants it applies: the grant idiom `add "<host>" to permits.net.http`
+//! anywhere in the console or a finding; a finding's grant of the tool and the host, and its grant
+//! of a host computed at run, each the host of that finding's request; the hosts of the
+//! `--infer-permits` block, and its notes that ask for a host resolved at run, the host of that
+//! note's request. It does not cover a URL built from more than the secret, two self-URL secrets,
+//! an `agent:` request, or a refusal printed at run.
 
 use nika_check::{CheckReport, check};
 use nika_schema::parser::{ParseMode, parse};

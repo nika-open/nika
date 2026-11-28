@@ -50,9 +50,12 @@ pub struct EffectivePermits {
     /// The declared `permits:` block, spec-shaped (`None` on
     /// [`PermitsSource::Absent`]).
     pub declared: Option<Permits>,
-    /// The TIGHTEST boundary the body statically needs — the
-    /// `--infer-permits` derivation (exec programs · net hosts · fs
-    /// paths · tools), independent of what is declared.
+    /// The TIGHTEST boundary the body statically needs (exec programs ·
+    /// net hosts · fs paths · tools), independent of what is declared:
+    /// what the body reaches. The block `--infer-permits` prints may
+    /// leave a host of it out, one whose grant is the decision of the
+    /// person who owns a secret, and [`notes`](Self::notes) names each
+    /// host left out.
     pub needed: Permits,
     /// Effects too dynamic to pin statically (a computed host, a
     /// templated path) — the inference's honesty notes, verbatim, as
@@ -61,9 +64,12 @@ pub struct EffectivePermits {
     /// `net.http`, stated affirmatively so a green check TEACHES that the
     /// SSRF floor is cleared for it.
     pub notes: Vec<String>,
-    /// The machine-readable half of [`notes`](Self::notes) — which faces
-    /// of the derivation are INCOMPLETE. When any is set, `needed` is a
-    /// FLOOR and no consumer may present it as the tightest boundary.
+    /// Which faces of the derivation of `needed` are INCOMPLETE (a host
+    /// computed at run, a templated path), the machine-readable half of
+    /// the honesty notes. When any is set, `needed` is a FLOOR and no
+    /// consumer may present it as the tightest boundary. A host of
+    /// `needed` that `--infer-permits` leaves out sets no face here: it
+    /// is reached, and [`notes`](Self::notes) names it.
     pub partial: crate::permits_infer::PartialFaces,
 }
 

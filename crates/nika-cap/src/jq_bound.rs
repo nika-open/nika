@@ -89,9 +89,10 @@
 //! stands in parentheses; a chain of more than 31 updates (126); more than 14 updates, each in
 //! the right side of the one before (36); three updates nested so, of more than 15 stages each
 //! (119). The refusal says to group a long section in parentheses, which counts once as deep as
-//! its deepest group, except on the left of an update, or to split the step. Of the shapes the test ran on 25 November, the deepest program
-//! the bound admits needs 369 KiB of stack to compile and run in a release build (a chain of 252
-//! operators); the update shapes were not measured so.
+//! its deepest group, except on the left of an update, or to split the step. Of the shapes the
+//! test ran on 25 November, the deepest program the bound admits needs 369 KiB of stack to
+//! compile and run in a release build (a chain of 252 operators); the update shapes were not
+//! measured so.
 //!
 //! The bound judges the program's text, not its evaluation. Its estimate counts an update whose
 //! left side is written in the program. An update that goes through a definition or a filter

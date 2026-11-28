@@ -14,11 +14,11 @@
 //! rule that allows this tool and this host, and every such self-URL secret, carried by the request
 //! or not, has a rule that pins this host on the sink of the rule that reads its host from it, for
 //! any request, one that carries nothing included. A pin is per sink: a rule of the secret on
-//! another sink says nothing of that one. The request that sends to that URL itself on that sink is
-//! the one left out: the host it needs is the URL's own. A plain host grant is then correct advice.
-//! Otherwise the repair says where the secret, or the URL, would go, gives the narrow ways, and
-//! leaves the new destination to the person who owns the secret: it is never phrased as the fix,
-//! and nothing writes that host on the owner's behalf.
+//! another sink says nothing of that one. A request that sends to that URL itself, through any
+//! sink, is the one left out: the host it needs is the URL's own. A plain host grant is then
+//! correct advice. Otherwise the repair says where the secret, or the URL, would go, gives the
+//! narrow ways, and leaves the new destination to the person who owns the secret: it is never
+//! phrased as the fix, and nothing writes that host on the owner's behalf.
 //!
 //! Every site of this crate that names a host grant asks [`Destinations::undecided`] and renders
 //! its repair with [`host_grant_repair`]. The secrets a request carries are the ones the flow
@@ -179,11 +179,11 @@ impl<'w> Destinations<'w> {
         })
     }
 
-    /// The self-URL secrets whose URL a grant for the request would let reach its host, whether
-    /// the request carries them or not: no rule of the secret on the sink of its self rule pins
-    /// the host the request's URL writes. A host the URL does not write (an `exec:` command, a URL
+    /// The self-URL secrets whose URL a grant for the request would let reach its host, whether the
+    /// request carries them or not: no rule of the secret on the sink of its self rule pins the
+    /// host the request's URL writes. A host the URL does not write (an `exec:` command, a URL
     /// built from `const:` or computed at run) is not compared, so it counts as reached. A request
-    /// that sends to the URL itself on that sink, with the shape the self rule reads
+    /// that sends to the URL itself, through any sink, with the shape the self rule reads
     /// ([`crate::declass::self_url_ok`]), is left out: the host it needs is that URL's own. Each
     /// secret is named once, in name order, as a rule of the file when one reads its host from it,
     /// beside the sinks of those reaches and the host the request could go to instead
@@ -194,10 +194,7 @@ impl<'w> Destinations<'w> {
             .self_urls
             .iter()
             .filter(|own| {
-                !action.is_some_and(|action| {
-                    own.sink == crate::declass::sink_id(action)
-                        && crate::declass::self_url_ok(own.secret, action)
-                })
+                !action.is_some_and(|action| crate::declass::self_url_ok(own.secret, action))
             })
             .filter(|own| {
                 let rules = self.rules.get(own.secret).copied().unwrap_or(&[]);

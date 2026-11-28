@@ -278,3 +278,65 @@ fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
         "the note of `--infer-permits`: {found:?}"
     );
 }
+
+/// `page` notifies to the URL in `secrets.hook`, whose rule on `nika:notify` reads its host from
+/// the secret, and `ping` fetches that URL, under the rule of `hook` on `nika:fetch` ending in
+/// `fetch` and under `permits` (`None`: no block).
+fn to_the_url_itself(permits: Option<&str>, fetch: &str) -> String {
+    let permits = permits.map_or(String::new(), |net| {
+        format!(
+            "permits:\n  tools: [\"nika:notify\", \"nika:fetch\"]\n  net: {{ http: [{net}] }}\n"
+        )
+    });
+    format!(
+        "nika: self-hook\nsecrets:\n  hook: {{ source: env, key: HOOK, egress: [{{ to: \
+         \"nika:notify\", host_from_self: true }}, {{ to: \"nika:fetch\"{fetch} }}] \
+         }}\n{permits}tasks:\n  page:\n    invoke: {{ tool: \"nika:notify\", args: {{ channel: \
+         webhook, target: \"${{{{ secrets.hook }}}}\", message: down }} }}\n  ping:\n    invoke: \
+         {{ tool: \"nika:fetch\", args: {{ url: \"${{{{ secrets.hook }}}}\" }} }}\n"
+    )
+}
+
+/// A request whose URL is the secret itself needs the host of that URL, through whichever sink
+/// it sends: with a rule of `hook` that reads its host from the secret on `nika:notify` and on
+/// `nika:fetch`, or an open rule on `nika:fetch`, neither `page` nor `ping` is told to leave the
+/// grant to the owner for the other's sink, under a grant that names no host, under no
+/// `permits:` block, and in the notes of `--infer-permits`.
+#[test]
+fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
+    let owner = "is a decision for the person who owns `secrets.hook`";
+    for fetch in [", host_from_self: true", ""] {
+        let of_requests = |source: &str| -> Vec<String> {
+            let workflow =
+                parse(source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+            check(&workflow)
+                .findings
+                .into_iter()
+                .filter(|f| matches!(f.task.as_deref(), Some("page" | "ping")))
+                .map(|f| f.message)
+                .collect()
+        };
+        let found = of_requests(&to_the_url_itself(Some(""), fetch));
+        assert!(
+            found.len() == 2
+                && found.iter().all(|m| {
+                    m.contains("fix: add the host to permits.net.http") && !m.contains(owner)
+                }),
+            "{fetch:?} under a grant that names no host: {found:?}"
+        );
+        let found = of_requests(&to_the_url_itself(None, fetch));
+        assert!(
+            !found.is_empty() && !found.iter().any(|m| m.contains(owner)),
+            "{fetch:?} under no `permits:` block: {found:?}"
+        );
+        let found = notes(&to_the_url_itself(Some("\"hooks.example.com\""), fetch));
+        assert!(
+            ["page", "ping"].iter().all(|task| {
+                found
+                    .iter()
+                    .any(|n| n.starts_with(&format!("task `{task}` reaches a dynamic URL")))
+            }) && !found.iter().any(|n| n.contains(owner)),
+            "{fetch:?} in the notes of `--infer-permits`: {found:?}"
+        );
+    }
+}

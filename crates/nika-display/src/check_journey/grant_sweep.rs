@@ -8,9 +8,9 @@
 //! that leaves the URL read from the secret adds a host to `permits.net.http` other than the
 //! URL's own, since no rule of it pins one.
 //!
-//! The shapes it covers: `page` sends to the URL in `secrets.hook`, whose one rule on
-//! `nika:notify` reads its host from the secret, pins hooks.example.com or names no host, beside
-//! one request of [`KINDS`], under the grant `["hooks.example.com"]`, a grant that names no host,
+//! The shapes it covers: `page` sends to the URL in `secrets.hook`, whose rule on `nika:notify`
+//! reads its host from the secret, pins hooks.example.com or names no host, beside one request of
+//! [`KINDS`] (two of which add a rule of `hook` on `nika:fetch`), under the grant `["hooks.example.com"]`, a grant that names no host,
 //! or no `permits:` block. The URL in `secrets.hook` is taken to be on hooks.example.com, and a
 //! host computed at run on api.example.com. The grants it applies: the grant idiom `add "<host>"
 //! to permits.net.http` anywhere in the console or a finding; a finding's grant of the tool and
@@ -59,9 +59,12 @@ enum Beside {
     Carrier,
     /// `get` reaches a host computed at run from `inputs.h`.
     Computed,
+    /// `ping` fetches the URL in `secrets.hook` itself, which a second rule of `hook`, on
+    /// `nika:fetch` with the host clause of the first, allows.
+    Ping,
 }
 
-const KINDS: [Beside; 7] = [
+const KINDS: [Beside; 8] = [
     Beside::PinnedRule,
     Beside::OpenRule,
     Beside::Bare,
@@ -69,6 +72,7 @@ const KINDS: [Beside; 7] = [
     Beside::Loopback,
     Beside::Carrier,
     Beside::Computed,
+    Beside::Ping,
 ];
 
 /// A file of the family: `page` sends to the URL in `secrets.hook`, beside one request, under
@@ -92,7 +96,7 @@ impl File {
     /// The host `task`'s request reaches.
     fn host_of(&self, task: &str) -> &'static str {
         match (task, self.beside) {
-            ("page", _) => SELF_HOST,
+            ("page" | "ping", _) => SELF_HOST,
             ("probe", _) => "127.0.0.1",
             ("send", Beside::Carrier) => "api.other.com",
             _ => "api.example.com",
@@ -100,15 +104,15 @@ impl File {
     }
 
     fn yaml(&self) -> String {
-        let rule = match (self.hook, self.beside) {
-            (Hook::FromSelf, Beside::Carrier) => ", host_from_self: true }, { to: \"nika:fetch\"",
-            (Hook::FromSelf, _) => ", host_from_self: true",
-            (Hook::Pinned, Beside::Carrier) => {
-                ", host: \"hooks.example.com\" }, { to: \"nika:fetch\""
-            }
-            (Hook::Pinned, _) => ", host: \"hooks.example.com\"",
-            (Hook::Open, Beside::Carrier) => " }, { to: \"nika:fetch\"",
-            (Hook::Open, _) => "",
+        let clause = match self.hook {
+            Hook::FromSelf => ", host_from_self: true",
+            Hook::Pinned => ", host: \"hooks.example.com\"",
+            Hook::Open => "",
+        };
+        let rule = match self.beside {
+            Beside::Carrier => format!("{clause} }}, {{ to: \"nika:fetch\""),
+            Beside::Ping => format!("{clause} }}, {{ to: \"nika:fetch\"{clause}"),
+            _ => clause.to_owned(),
         };
         let send = "  send:\n    invoke: { tool: \"nika:fetch\", args: { url: \
                     \"https://api.example.com/v1\", headers: { x-token: \"${{ secrets.token }}\" \
@@ -154,6 +158,12 @@ impl File {
                 "",
                 "  get:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://${{ inputs.h \
                  }}/v1\" } }\n",
+            ),
+            Beside::Ping => (
+                "",
+                "",
+                "  ping:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ secrets.hook }}\" \
+                 } }\n",
             ),
         };
         let inputs = if self.beside == Beside::Computed {
@@ -322,7 +332,8 @@ fn no_printed_grant_widens_a_url_read_from_the_secret() {
 /// The family reaches each place that prints a grant: the refusal on the grant alone, the
 /// SECRETS row's form, the request with nothing in it, the `exec:` URL, the loopback host, the
 /// request that carries `hook` itself, the host computed at run and its `--infer-permits` note,
-/// the tool grant under no `permits:` block, and the self shape the check teaches.
+/// the request that sends to the URL itself through a second sink, the tool grant under no
+/// `permits:` block, and the self shape the check teaches.
 #[test]
 fn the_sweep_reaches_every_grant_site() {
     let codes = |file: &File, task: &str| -> Vec<String> {
@@ -368,6 +379,11 @@ fn the_sweep_reaches_every_grant_site() {
             .any(|note| note.contains("`get`")),
         "`--infer-permits` notes the host `get` computes at run"
     );
+    let ping = File {
+        net: Some(Vec::new()),
+        ..from_self(Beside::Ping)
+    };
+    assert_eq!(codes(&ping, "ping"), ["NIKA-SEC-004"]);
     let no_block = File {
         net: None,
         ..from_self(Beside::Bare)

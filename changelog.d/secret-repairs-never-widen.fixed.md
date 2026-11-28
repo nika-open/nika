@@ -34,11 +34,11 @@
   carries has an `egress:` rule allowing that tool and the host written in
   the request's URL, and every such URL, its secret carried by the request
   or not, is pinned to that host by a rule of its secret on the sink that
-  reads the host, unless the request sends to that URL itself there; this
-  holds for a request that carries no secret too. Otherwise it says where
-  the secret would go (with, when a rule of it on `exec` names that host,
-  that check reads no host from a command), gives the narrow ways (a
-  destination the file already allows for that secret, when a rule of it
+  reads the host, unless the request sends to that URL itself, through any
+  sink; this holds for a request that carries no secret too. Otherwise it
+  says where the secret would go (with, when a rule of it on `exec` names
+  that host, that check reads no host from a command), gives the narrow ways
+  (a destination the file already allows for that secret, when a rule of it
   names a network sink, or the secret out of the request), and leaves the
   new destination to the person who owns the secret; beside such a URL, it
   names each secret whose URL the grant would let reach the host and the

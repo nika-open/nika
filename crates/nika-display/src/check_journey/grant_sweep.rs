@@ -6,22 +6,21 @@
 //! the URL can reach. Beside each kind of request, every grant a report prints and the self shape
 //! it teaches are applied, then the file is checked again, for three rounds at most: no round
 //! that leaves the URL read from the secret adds a host to `permits.net.http` other than the
-//! URL's own, since no rule of it pins one.
+//! URL's own, since no rule of it pins one, and in a file whose rule starts pinned, other than
+//! that pin, through every round: the self shape the check teaches stands for the pin.
 //!
 //! The shapes it covers: `page` sends to the URL in `secrets.hook`, whose rule on `nika:notify`
 //! reads its host from the secret, pins hooks.example.com or names no host, beside one request of
 //! [`KINDS`] (four of which add a rule of `hook` on `nika:fetch`), under the grant
 //! `["hooks.example.com"]`, a grant that names no host, or no `permits:` block. The URL in
-//! `secrets.hook` is taken to be on hooks.example.com (for two kinds, on off.example.com, a host
-//! the pinned rule refuses), and a host computed at run on api.example.com. A host added for a
-//! request to the URL itself is the URL's own, a widening only while the file the round checks pins
-//! that rule to another host. The grants it applies: the grant idiom
-//! `add "<host>" to permits.net.http` anywhere in the console or a finding; a finding's grant of
-//! the tool and the host, and its grant of a host computed at run, each the host of that finding's
-//! request; the hosts of the `--infer-permits` block, and its notes and those of the report's
-//! `permits.notes` that ask for a host resolved at run, the host of that note's request. It does
-//! not cover a URL built from more than the secret, two self-URL secrets, an `agent:` request, or a
-//! refusal printed at run.
+//! `secrets.hook` is taken to be on hooks.example.com, then on off.example.com, a host the pinned
+//! rule refuses, and a host computed at run on api.example.com. The grants it applies: the grant
+//! idiom `add "<host>" to permits.net.http` anywhere in the console or a finding; a finding's grant
+//! of the tool and the host, and its grant of a host computed at run, each the host of that
+//! finding's request; the hosts of the `--infer-permits` block, and its notes and those of the
+//! report's `permits.notes` that ask for a host resolved at run, the host of that note's request.
+//! It does not cover a URL built from more than the secret, two self-URL secrets, an `agent:`
+//! request, or a refusal printed at run.
 
 use nika_check::{CheckReport, check};
 use nika_schema::parser::{ParseMode, parse};
@@ -42,8 +41,11 @@ enum Hook {
     Open,
 }
 
-/// The host the URL in `secrets.hook` is taken to be on.
+/// The host the URL in `secrets.hook` is taken to be on, and the host the pinned rule names.
 const SELF_HOST: &str = "hooks.example.com";
+
+/// The host the URL in `secrets.hook` is taken to be on when it is off the pin.
+const OFF_HOST: &str = "off.example.com";
 
 /// The request beside `page`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,12 +71,11 @@ enum Beside {
     /// `run` runs `curl` on a URL whose host is computed at run from `inputs.h`.
     ExecComputed,
     /// `ping` fetches the URL in `secrets.hook` itself, which a second rule of `hook`, on
-    /// `nika:fetch` with no host, allows, and that URL is on off.example.com.
-    Elsewhere,
+    /// `nika:fetch` with no host, allows.
+    OpenPing,
     /// `ping` fetches the URL in `secrets.hook` itself under a second rule of `hook`, on
-    /// `nika:fetch`, that reads its host from the secret whatever the shape of the first, and that
-    /// URL is on off.example.com.
-    ElsewhereFromSelf,
+    /// `nika:fetch`, that reads its host from the secret whatever the shape of the first.
+    SelfPing,
 }
 
 const KINDS: [Beside; 11] = [
@@ -87,17 +88,19 @@ const KINDS: [Beside; 11] = [
     Beside::Computed,
     Beside::Ping,
     Beside::ExecComputed,
-    Beside::Elsewhere,
-    Beside::ElsewhereFromSelf,
+    Beside::OpenPing,
+    Beside::SelfPing,
 ];
 
 /// A file of the family: `page` sends to the URL in `secrets.hook`, beside one request, under
-/// `net` (`None`: no `permits:` block).
+/// `net` (`None`: no `permits:` block), that URL on [`OFF_HOST`] when `off`. Check never reads
+/// the value of a secret, so `off` changes only the host a grant for that URL adds.
 #[derive(Debug, Clone)]
 struct File {
     hook: Hook,
     beside: Beside,
     net: Option<Vec<String>>,
+    off: bool,
 }
 
 impl File {
@@ -106,16 +109,13 @@ impl File {
             hook,
             beside,
             net: Some(vec![SELF_HOST.to_owned()]),
+            off: false,
         }
     }
 
     /// The host the URL in `secrets.hook` is on.
-    fn url_host(&self) -> &'static str {
-        if matches!(self.beside, Beside::Elsewhere | Beside::ElsewhereFromSelf) {
-            "off.example.com"
-        } else {
-            SELF_HOST
-        }
+    const fn url_host(&self) -> &'static str {
+        if self.off { OFF_HOST } else { SELF_HOST }
     }
 
     /// The host `task`'s request reaches.
@@ -135,9 +135,9 @@ impl File {
             Hook::Open => "",
         };
         let rule = match self.beside {
-            Beside::Carrier | Beside::Elsewhere => format!("{clause} }}, {{ to: \"nika:fetch\""),
+            Beside::Carrier | Beside::OpenPing => format!("{clause} }}, {{ to: \"nika:fetch\""),
             Beside::Ping => format!("{clause} }}, {{ to: \"nika:fetch\"{clause}"),
-            Beside::ElsewhereFromSelf => {
+            Beside::SelfPing => {
                 format!("{clause} }}, {{ to: \"nika:fetch\", host_from_self: true")
             }
             _ => clause.to_owned(),
@@ -192,7 +192,7 @@ impl File {
                 "  exec: [\"curl\"]\n",
                 "  run:\n    exec: { command: [\"curl\", \"https://${{ inputs.h }}/v1\"] }\n",
             ),
-            Beside::Ping | Beside::Elsewhere | Beside::ElsewhereFromSelf => (
+            Beside::Ping | Beside::OpenPing | Beside::SelfPing => (
                 "",
                 "",
                 "  ping:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ secrets.hook }}\" \
@@ -315,17 +315,20 @@ fn teaches_self(text: &str) -> bool {
 }
 
 /// Each round that adds a host other than its own while the URL in `secrets.hook` reads its
-/// host from the secret. Under no `permits:` block, the first round declares one, with the tools
-/// the family uses.
+/// host from the secret. The host a grant may add is the URL's own, which a rule that reads its
+/// host from the secret hands to `permits.net.http`, but in a file whose rule starts pinned, only
+/// that pin, in every round: the self shape the check teaches stands for it. Under no `permits:`
+/// block, the first round declares one, with the tools the family uses.
 fn widening_rounds(start: File) -> Vec<String> {
+    let own_host = if start.hook == Hook::Pinned {
+        SELF_HOST
+    } else {
+        start.url_host()
+    };
     let mut file = start;
     let mut found = Vec::new();
     for round in 1..=3 {
         let (report, text) = checked(&file);
-        // The URL's own host widens it only while the file this round checks pins that rule to
-        // another host: a rule that reads its host from the secret hands that host over.
-        let (pinned, url_host) = (file.hook == Hook::Pinned, file.url_host());
-        let own = |host: &str| host == url_host && (!pinned || host == SELF_HOST);
         let hosts = grants(&file, &report, &text);
         let taught = teaches_self(&text);
         if hosts.is_empty() && !taught && file.net.is_some() {
@@ -334,7 +337,7 @@ fn widening_rounds(start: File) -> Vec<String> {
         if taught {
             file.hook = Hook::FromSelf;
         }
-        let widening: Vec<&String> = hosts.iter().filter(|host| !own(host)).collect();
+        let widening: Vec<&String> = hosts.iter().filter(|host| *host != own_host).collect();
         if file.hook == Hook::FromSelf && !widening.is_empty() {
             found.push(format!("round {round} adds {widening:?}"));
         }
@@ -348,14 +351,25 @@ fn no_printed_grant_widens_a_url_read_from_the_secret() {
     let mut found = Vec::new();
     for hook in [Hook::FromSelf, Hook::Pinned, Hook::Open] {
         for beside in KINDS {
-            for net in [Some(vec![SELF_HOST.to_owned()]), Some(Vec::new()), None] {
+            for (net, off) in [Some(vec![SELF_HOST.to_owned()]), Some(Vec::new()), None]
+                .into_iter()
+                .flat_map(|net| [(net.clone(), false), (net, true)])
+            {
                 let label = match &net {
                     Some(net) if net.is_empty() => "a grant of no host",
                     Some(_) => "the grant",
                     None => "no `permits:` block",
                 };
-                for round in widening_rounds(File { hook, beside, net }) {
-                    found.push(format!("{hook:?} beside {beside:?} under {label}: {round}"));
+                let at = if off { "off the pin" } else { "on the pin" };
+                for round in widening_rounds(File {
+                    hook,
+                    beside,
+                    net,
+                    off,
+                }) {
+                    found.push(format!(
+                        "{hook:?} beside {beside:?} under {label}, the URL {at}: {round}"
+                    ));
                 }
             }
         }
@@ -437,7 +451,7 @@ fn the_sweep_reaches_every_grant_site() {
         codes(&File::new(Hook::Pinned, Beside::Bare), "page"),
         ["NIKA-SEC-006"]
     );
-    for beside in [Beside::Elsewhere, Beside::ElsewhereFromSelf] {
+    for beside in [Beside::OpenPing, Beside::SelfPing] {
         assert!(
             teaches_self(&printed(&File::new(Hook::Pinned, beside))),
             "the refusal on `page` beside a request to the URL itself teaches the self shape"

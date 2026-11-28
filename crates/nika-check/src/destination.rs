@@ -18,9 +18,12 @@
 //! sink, is the one left out while the file writes that rule: the host it needs is the URL's own,
 //! the one a written self rule hands to `permits.net.http`. A self shape the report teaches stands
 //! for a `host:` pin the owner wrote, which hands nothing there, so it is never left out. A plain
-//! host grant is then correct advice. Otherwise the repair says where the secret, or the URL, would
-//! go, gives the narrow ways, and leaves the new destination to the person who owns the secret: it
-//! is never phrased as the fix, and nothing writes that host on the owner's behalf.
+//! host grant is then correct advice, for such a request only while `permits.net.http` names no
+//! host: once it names one, the URL reaches only the hosts named there at run, so its note says so
+//! and leaves another host to the person who owns the secret ([`Destinations::bounded_self_url`]).
+//! Otherwise the repair says where the secret, or the URL, would go, gives the narrow ways, and
+//! leaves the new destination to the person who owns the secret: it is never phrased as the fix,
+//! and nothing writes that host on the owner's behalf.
 //!
 //! Every site of this crate that names a host grant asks [`Destinations::undecided`] and renders
 //! its repair with [`host_grant_repair`]. The secrets a request carries are the ones the flow
@@ -58,6 +61,9 @@ pub(crate) struct Destinations<'w> {
     self_urls: Vec<SelfUrl<'w>>,
     /// The literal entries of the declared `permits.net.http`, in the order written.
     net: Vec<&'w str>,
+    /// Whether the declared `permits.net.http` names a host, in any form: it then bounds at run
+    /// every URL a rule reads its host from.
+    bounds: bool,
 }
 
 /// A secret whose URL `permits.net.http` bounds at run, on the sink of the rule that reads its
@@ -129,21 +135,20 @@ impl<'w> Destinations<'w> {
             })
             .collect();
         self_urls.extend(taught);
-        let net = permits
+        let http = permits
             .and_then(|p| p.net.as_ref())
-            .map(|net| {
-                net.http
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|entry| !entry.contains('*'))
-                    .collect()
-            })
+            .map(|net| net.http.as_slice())
             .unwrap_or_default();
         Self {
             requests,
             rules,
             self_urls,
-            net,
+            net: http
+                .iter()
+                .map(String::as_str)
+                .filter(|entry| !entry.contains('*'))
+                .collect(),
+            bounds: !http.is_empty(),
         }
     }
 
@@ -187,7 +192,8 @@ impl<'w> Destinations<'w> {
     /// built from `const:` or computed at run) is not compared, so it counts as reached. A request
     /// that sends to the URL itself, through any sink, with the shape the self rule reads
     /// ([`crate::declass::self_url_ok`]), is left out for a rule the file writes: the host it needs
-    /// is that URL's own. A self shape this report teaches stands for the owner's `host:` pin and
+    /// is that URL's own, until `permits.net.http` names one ([`Self::bounded_self_url`]). A self
+    /// shape this report teaches stands for the owner's `host:` pin and
     /// is never left out. Each secret is named once, in name order, as a rule of the file when one
     /// reads its host from it, beside the sinks of those reaches and the host the request could go
     /// to instead ([`Self::admitted_host`]).
@@ -231,6 +237,24 @@ impl<'w> Destinations<'w> {
                 .collect(),
             point: action.and_then(|action| self.admitted_host(action, carried)),
         })
+    }
+
+    /// The secret whose URL `task`'s request sends to itself, with the shape a rule of the file
+    /// that reads its host from that secret reads ([`crate::declass::self_url_ok`]), through any
+    /// sink, while `permits.net.http` names a host: at run that URL reaches only the hosts named
+    /// there, so a host added for the request is one the URL can reach, whatever host the secret
+    /// holds, and the note leaves it to the owner ([`bounded_self_url_note`]). `None` while no host
+    /// is named, where the plain grant is the URL's own host, and for a self shape this report
+    /// teaches, which [`Self::undecided`] holds.
+    pub(crate) fn bounded_self_url(&self, task: &str) -> Option<&'w str> {
+        if !self.bounds {
+            return None;
+        }
+        let (action, _) = self.requests.get(task)?;
+        self.self_urls
+            .iter()
+            .find(|own| !own.taught && crate::declass::self_url_ok(own.secret, action))
+            .map(|own| own.secret)
     }
 
     /// The first literal entry of `permits.net.http` that a rule of every secret the request
@@ -514,6 +538,18 @@ pub(crate) fn listed(hosts: &[&str]) -> String {
         [one] => (*one).to_owned(),
         [head @ .., last] => format!("{} and {last}", head.join(", ")),
     }
+}
+
+/// The note `--infer-permits` prints for a request that sends to the URL in `secret` itself while
+/// `permits.net.http` bounds it ([`Destinations::bounded_self_url`]): the URL reaches only the
+/// hosts named there, and another is the decision of the person who owns the secret.
+pub(crate) fn bounded_self_url_note(task: &str, secret: &str) -> String {
+    format!(
+        "`{task}` sends to the URL in `secrets.{secret}` itself, whose rule reads its host from \
+         the secret (`host_from_self`): at run that URL reaches only the hosts \
+         `permits.net.http` names. Adding another host there is a decision for the person who \
+         owns `secrets.{secret}`; no host is inferred for it"
+    )
 }
 
 /// The note `--infer-permits` prints for a host it leaves out: the same words, and that the host

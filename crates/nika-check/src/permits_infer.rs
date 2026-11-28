@@ -172,7 +172,10 @@ pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
 /// send a secret to when no `egress:` rule of that secret allows that tool and that host
 /// ([`crate::destination`]). Granting that host is a decision for the person who owns the
 /// secret, so the block leaves it out, the net face reads partial, and one note per request
-/// names the task, the secret, the host and the narrow ways. The report's `permits.notes` are
+/// names the task, the secret, the host and the narrow ways. A request that sends to the URL in a
+/// secret itself, while `permits.net.http` bounds that URL, is noted as bounded
+/// ([`crate::destination::bounded_self_url_note`]) instead of asked for its host. The report's
+/// `permits.notes` are
 /// these notes too; every other reader (the report's `needed` and `partial`, the certificate,
 /// composition) keeps [`infer`]: what the body reaches is a fact.
 pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
@@ -194,6 +197,8 @@ pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
         if let Some(undecided) = destinations.undecided(&task) {
             c.notes[idx] =
                 crate::destination::withheld_host_note(&task, &undecided, host.as_deref());
+        } else if let Some(secret) = destinations.bounded_self_url(&task) {
+            c.notes[idx] = crate::destination::bounded_self_url_note(&task, secret);
         }
     }
     finish(c)

@@ -279,6 +279,17 @@ fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
     );
 }
 
+/// The note for `task`, which sends to the URL in `secrets.hook` itself under a rule that reads its
+/// host from the secret, while `permits.net.http` names a host.
+fn bounded(task: &str) -> String {
+    format!(
+        "`{task}` sends to the URL in `secrets.hook` itself, whose rule reads its host from the \
+         secret (`host_from_self`): at run that URL reaches only the hosts `permits.net.http` \
+         names. Adding another host there is a decision for the person who owns `secrets.hook`; \
+         no host is inferred for it"
+    )
+}
+
 /// `page` notifies to the URL in `secrets.hook`, whose rule on `nika:notify` reads its host from
 /// the secret, and `ping` fetches that URL, under the rule of `hook` on `nika:fetch` ending in
 /// `fetch` and under `permits` (`None`: no block).
@@ -302,7 +313,8 @@ fn to_the_url_itself(permits: Option<&str>, fetch: &str) -> String {
 /// `nika:fetch`, or an open rule on `nika:fetch`, neither `page` nor `ping` is told to leave the
 /// grant to the owner for the other's sink: each is told the plain grant of its host under a
 /// grant that names no host, the plain grant of its tool under no `permits:` block (the host of a
-/// URL that is the secret is the run's to judge), and the plain note of `--infer-permits`.
+/// URL that is the secret is the run's to judge), and, under a grant that names a host, the note
+/// of `--infer-permits` that the URL reaches only the hosts named there.
 #[test]
 fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
     let owner = "is a decision for the person who owns `secrets.hook`";
@@ -337,13 +349,10 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
             "{fetch:?} under no `permits:` block: {found:?}"
         );
         let found = notes(&to_the_url_itself(Some("\"hooks.example.com\""), fetch));
-        assert!(
-            ["page", "ping"].iter().all(|task| {
-                found
-                    .iter()
-                    .any(|n| n.starts_with(&format!("task `{task}` reaches a dynamic URL")))
-            }) && !found.iter().any(|n| n.contains(owner)),
-            "{fetch:?} in the notes of `--infer-permits`: {found:?}"
+        assert_eq!(
+            found,
+            [bounded("page"), bounded("ping")],
+            "{fetch:?} in the notes of `--infer-permits`"
         );
     }
 }
@@ -426,5 +435,63 @@ fn the_report_carries_the_notes_infer_permits_prints() {
         carried,
         notes(&source),
         "the report and `--infer-permits` carry the same notes"
+    );
+}
+
+/// The basic webhook under the owner's pin, over two rounds: `page` notifies to the URL in
+/// `secrets.hook`, whose rule on `nika:notify` pins hooks.example.com, under the grant
+/// `["hooks.example.com"]`. Check refuses it and teaches the self shape, which keeps that pin
+/// because the grant names only the pinned host. Once that shape is applied, `permits.net.http`
+/// bounds the URL at run, so the next report prints no plain grant or note for `page`: it says
+/// the URL reaches only the hosts `permits.net.http` names, and leaves another to the owner.
+#[test]
+fn a_taught_self_shape_once_applied_keeps_the_url_to_the_grant() {
+    let pinned = "nika: hook\nsecrets:\n  hook: { source: env, key: HOOK, egress: [{ to: \
+                  \"nika:notify\", host: \"hooks.example.com\" }] }\npermits:\n  tools: \
+                  [\"nika:notify\"]\n  net: { http: [\"hooks.example.com\"] }\ntasks:\n  \
+                  page:\n    invoke: { tool: \"nika:notify\", args: { channel: webhook, target: \
+                  \"${{ secrets.hook }}\", message: down } }\n";
+    let of_page = |source: &str| -> (Vec<String>, Vec<String>) {
+        let workflow = parse(source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        let report = check(&workflow);
+        let found = report
+            .findings
+            .into_iter()
+            .filter(|f| f.task.as_deref() == Some("page"))
+            .map(|f| f.message)
+            .collect();
+        assert_eq!(
+            report.permits.notes,
+            infer_permits(&workflow).notes,
+            "the report and `--infer-permits` carry the same notes"
+        );
+        (found, report.permits.notes)
+    };
+    let (found, _) = of_page(pinned);
+    assert!(
+        found.len() == 1 && found[0].contains("write `host_from_self: true` in place of `host:`"),
+        "round 1 teaches the self shape: {found:?}"
+    );
+    let applied = pinned.replace("host: \"hooks.example.com\" }]", "host_from_self: true }]");
+    assert!(
+        applied.contains("host_from_self: true }]") && applied.contains("[\"hooks.example.com\"]"),
+        "the self shape is applied and the grant kept"
+    );
+    let (found, notes) = of_page(&applied);
+    assert_eq!(
+        found,
+        Vec::<String>::new(),
+        "round 2 prints no repair for `page`"
+    );
+    assert_eq!(
+        notes,
+        [bounded("page")],
+        "round 2 notes the bound, never the host"
+    );
+    let workflow = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    assert_eq!(
+        infer_permits(&workflow).permits.net,
+        None,
+        "the block of round 2 names no host"
     );
 }

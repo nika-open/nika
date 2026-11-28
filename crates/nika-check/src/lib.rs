@@ -786,7 +786,7 @@ pub(crate) fn check_calls(
     hints.extend(skipped_read::hints(wf, conforms, &edges, &topo_waves));
     let mut hints = trifecta::advise(hints, wf, &edges, &topo_waves, &composed_calls, &trifecta);
     let capability_escapes = permits_fit::scan_escapes_with(wf, &flow);
-    let effective = boundary_offer::lane(wf, capability_escapes.is_empty(), conforms, &mut hints);
+    let effective = boundary_offer::lane(wf, &flow, &capability_escapes, conforms, &mut hints);
     let cost = cost::ceiling(wf);
     let (schema_findings, unverifiable_output_refs) = schema_typing::scan_types(wf);
     let schema_findings = drop_refs_the_coded_walk_refused(schema_findings, &conformance);

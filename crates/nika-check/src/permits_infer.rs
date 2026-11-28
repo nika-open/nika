@@ -37,6 +37,7 @@ use super::permits_fit::{
     judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace, raw_arg,
     resolve_const_argv, templated_url_host, url_host,
 };
+use crate::flow::FlowFacts;
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawTask, RawWorkflow};
 use nika_schema::types::{ExecPermit, FsPermits, NetPermits, Permits};
 
@@ -168,29 +169,53 @@ pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
     finish(collect_workflow(wf))
 }
 
-/// The block `nika check --infer-permits` prints: [`infer`], less every host a request would
-/// send a secret to when no `egress:` rule of that secret allows that tool and that host
-/// ([`crate::destination`]). Granting that host is a decision for the person who owns the
-/// secret, so the block leaves it out, the net face reads partial, and one note per request
-/// names the task, the secret, the host and the narrow ways. A request that sends to the URL in a
-/// secret itself, while `permits.net.http` bounds that URL, is noted as bounded
+/// The block `nika check --infer-permits` prints: [`infer`], less every host a request would send a
+/// secret to when no `egress:` rule of that secret allows that tool and that host
+/// ([`crate::destination`]). Granting that host is a decision for the person who owns the secret,
+/// so the block leaves it out, the net face reads partial, and one note per request names the task,
+/// the secret, the host and the narrow ways. A request that sends to the URL in a secret itself,
+/// while `permits.net.http` bounds that URL, is noted as bounded
 /// ([`crate::destination::bounded_self_url_note`]) instead of asked for its host. The report's
-/// `permits.notes` are
-/// these notes too; every other reader (the report's `needed` and `partial`, the certificate,
-/// composition) keeps [`infer`]: what the body reaches is a fact.
+/// `permits.notes` are these notes too, and its `needed` and `partial` what [`infer`] states, from
+/// the same inference ([`infer_block_with`]); every other reader (the certificate, composition)
+/// keeps [`infer`]: what the body reaches is a fact.
 pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
+    infer_block_with(wf, &crate::destination::facts_of(wf)).block
+}
+
+/// One inference of a workflow: the block `--infer-permits` prints, and what the body reaches as
+/// [`infer`] states it, from one collector.
+pub(super) struct Inference {
+    /// The block `nika check --infer-permits` prints ([`infer_block`]).
+    pub(super) block: InferredPermits,
+    /// The boundary of the block with every host it leaves out, [`infer`]'s `permits`.
+    pub(super) needed: Permits,
+    /// The faces incomplete before any host is left out, [`infer`]'s `partial`.
+    pub(super) partial: PartialFaces,
+}
+
+/// [`infer_block`] over `flow`, the facts a check already computed for `wf`, beside what the body
+/// reaches, so a check infers once: the hosts the block leaves out are kept and restored for
+/// `needed`.
+pub(super) fn infer_block_with(wf: &RawWorkflow, flow: &FlowFacts) -> Inference {
     let mut c = collect_workflow(wf);
-    let flow = crate::destination::facts_of(wf);
-    let destinations = crate::destination::Destinations::of(wf, &flow);
+    let partial = PartialFaces {
+        exec: c.exec_dynamic,
+        ..c.partial
+    };
+    let destinations = crate::destination::Destinations::of(wf, flow);
+    let mut withheld = BTreeSet::new();
     for (task, host) in std::mem::take(&mut c.host_requests) {
         if let Some(undecided) = destinations.undecided(&task) {
-            c.hosts.remove(&host);
             c.partial.net = true;
             c.notes.push(crate::destination::withheld_host_note(
                 &task,
                 &undecided,
                 Some(&host),
             ));
+            if c.hosts.remove(&host) {
+                withheld.insert(host);
+            }
         }
     }
     for (idx, task, host) in std::mem::take(&mut c.host_notes) {
@@ -201,7 +226,17 @@ pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
             c.notes[idx] = crate::destination::bounded_self_url_note(&task, secret);
         }
     }
-    finish(c)
+    let block = finish(c);
+    let mut needed = block.permits.clone();
+    if !withheld.is_empty() {
+        withheld.extend(needed.net.iter().flat_map(|net| net.http.iter().cloned()));
+        needed.net = build_net(withheld);
+    }
+    Inference {
+        block,
+        needed,
+        partial,
+    }
 }
 
 impl Collector {

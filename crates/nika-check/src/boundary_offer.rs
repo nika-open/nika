@@ -65,14 +65,18 @@ fn fold(set: &BTreeSet<String>) -> BTreeSet<String> {
 /// with zero headroom — so this replaces the `legal_zero_hint` line rather
 /// than adding beside it, and hands back the statement the report needs.
 /// Two concerns, one lane: both answer « what does this file's boundary
-/// look like », one when it is absent and one when it is too wide.
+/// look like », one when it is absent and one when it is too wide. It
+/// reads the flow facts and the escapes the check computed, so the
+/// permits inference runs once per check.
 pub(super) fn lane(
     wf: &nika_schema::raw::RawWorkflow,
-    escapes_empty: bool,
+    flow: &crate::flow::FlowFacts,
+    escapes: &[crate::CapabilityEscape],
     judged: bool,
     hints: &mut Vec<Hint>,
 ) -> EffectivePermits {
-    let effective = crate::effective::collect(wf);
+    let escapes_empty = escapes.is_empty();
+    let effective = crate::effective::collect(wf, flow);
     // A read the derivation cannot pin (a rendered `vision:` file or `nika:read`
     // path) is the run's to judge, so the body is not pure compute whatever the
     // escape scan saw (spec 02 §Vision inputs): no legal-zero claim then. The

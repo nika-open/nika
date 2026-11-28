@@ -17,6 +17,7 @@
 use serde::Serialize;
 
 use super::permits_infer;
+use crate::flow::FlowFacts;
 use nika_schema::raw::RawWorkflow;
 use nika_schema::types::{ExecPermit, Permits};
 
@@ -134,11 +135,13 @@ fn format_grants(p: &Permits) -> String {
 /// half-broken workflow still states what it declares and needs).
 /// `needed` and `partial` are what the body reaches, a fact; the
 /// notes are the ones `--infer-permits` prints, so a host whose grant
-/// the owner of a secret decides is left to that owner here too.
-pub(super) fn collect(wf: &RawWorkflow) -> EffectivePermits {
-    let inferred = permits_infer::infer(wf);
+/// the owner of a secret decides is left to that owner here too. One
+/// inference over `flow`, the facts the check computed, states all
+/// three ([`permits_infer::infer_block_with`]).
+pub(super) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> EffectivePermits {
+    let inference = permits_infer::infer_block_with(wf, flow);
     let declared = wf.permits.as_ref().map(|p| p.value.clone());
-    let mut notes = permits_infer::infer_block(wf).notes;
+    let mut notes = inference.block.notes;
     // The loopback declassification, stated (#395 · ADR-092 egress
     // precedent): the exact literal is the author's explicit act — the
     // note is the informational surface that replaces the pre-#395
@@ -161,9 +164,9 @@ pub(super) fn collect(wf: &RawWorkflow) -> EffectivePermits {
             PermitsSource::Absent
         },
         declared,
-        needed: inferred.permits,
+        needed: inference.needed,
         notes,
-        partial: inferred.partial,
+        partial: inference.partial,
     }
 }
 
@@ -177,15 +180,21 @@ mod tests {
         parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses")
     }
 
+    /// The statement of `yaml`, over the flow facts of the workflow alone.
+    fn collected(yaml: &str) -> EffectivePermits {
+        let wf = wf(yaml);
+        collect(&wf, &crate::destination::facts_of(&wf))
+    }
+
     /// No `permits:` block → the F-O8 zero boundary, stated as such:
     /// `declared` is null on the wire and the derived need still names
     /// what the body touches (the renderer's affirmative line — and the
     /// NIKA-AUTH-006 repair surface when the need is non-empty).
     #[test]
     fn absent_states_the_zero_and_still_derives_the_need() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.github.com/repos\" } }\n",
-        ));
+        );
         assert_eq!(report.source, PermitsSource::Absent);
         assert!(report.declared.is_none());
         let json = serde_json::to_value(&report).expect("serializes");
@@ -204,9 +213,9 @@ mod tests {
     /// need stays independent of it (declared wide · needed tight).
     #[test]
     fn declared_boundary_rides_beside_the_derived_need() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\npermits: { exec: false, net: { http: [\"api.github.com\", \"example.com\"] } }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.github.com/repos\" } }\n",
-        ));
+        );
         assert_eq!(report.source, PermitsSource::Declared);
         let json = serde_json::to_value(&report).expect("serializes");
         assert_eq!(json["source"], "declared");
@@ -224,9 +233,9 @@ mod tests {
     /// honesty, never a silently-missing grant.
     #[test]
     fn dynamic_effects_surface_as_notes() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\ninputs:\n  host: { type: string, default: \"https://x.dev\" }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ inputs.host }}\" } }\n",
-        ));
+        );
         assert!(
             !report.notes.is_empty(),
             "the un-pinnable fetch is named: {:?}",
@@ -239,9 +248,9 @@ mod tests {
     /// and an ordinary public grant stays silent.
     #[test]
     fn loopback_declassification_is_stated_as_a_note() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\npermits: { net: { http: [\"127.0.0.1\", \"api.x.com\"] }, tools: [\"nika:fetch\"], exec: false }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"http://127.0.0.1:8971/price.json\" } }\n",
-        ));
+        );
         let loopback: Vec<&String> = report
             .notes
             .iter()

@@ -170,13 +170,6 @@ fn unwrap_without_exit(name: &str, result: jaq_core::ValX<'_, Val>) -> Result<Va
     }
 }
 
-/// Render a jaq COMPILE error set (undefined filters/variables) as ONE clean
-/// line — and, when the undefined name is one this engine WITHHELDS, say so
-/// and name the class it would have read (D-2026-08-11-N26) instead of letting
-/// the author read « undefined filter » about a filter jq really does define.
-///
-/// The same three-line shape is mirrored at the other two jq seams; the shared
-/// half (the list, the sentence) lives in `nika_cap::expr`.
 /// What jaq expected where it stopped reading the program, and the text there (at most 24
 /// characters): never the program itself, which jaq's error carries whole.
 fn render_load(errs: &[(File<&str, ()>, LoadError<&str>)]) -> String {
@@ -207,6 +200,13 @@ fn render_load(errs: &[(File<&str, ()>, LoadError<&str>)]) -> String {
     }
 }
 
+/// Render a jaq COMPILE error set (undefined filters/variables) as ONE clean
+/// line — and, when the undefined name is one this engine WITHHELDS, say so
+/// and name the class it would have read (D-2026-08-11-N26) instead of letting
+/// the author read « undefined filter » about a filter jq really does define.
+///
+/// The same three-line shape is mirrored at the other two jq seams; the shared
+/// half (the list, the sentence) lives in `nika_cap::expr`.
 #[allow(clippy::type_complexity)] // the shape is jaq's `compile::Errors`, not ours
 fn render_compile<U>(errs: &[(File<&str, ()>, Vec<(&str, U)>)]) -> String {
     errs.first().and_then(|(_, v)| v.first()).map_or_else(

@@ -228,6 +228,38 @@ fn an_exec_with_no_url_is_not_told_to_send_it_with_fetch() {
     );
 }
 
+/// A URL whose host the command does not write, one computed at run or one a `const:` operand
+/// holds, has no host the move to `nika:fetch` would clear: the repair names no such move.
+#[test]
+fn an_exec_url_with_no_written_host_is_not_told_to_send_it_with_fetch() {
+    let computed = CURL
+        .replace(
+            "\"https://api.example.com/x\"",
+            "\"https://${{ inputs.h }}/x\"",
+        )
+        .replace("secrets:\n", "inputs:\n  h: { type: string }\nsecrets:\n");
+    let from_const = CURL
+        .replace("\"https://api.example.com/x\"", "\"${{ const.url }}\"")
+        .replace(
+            "secrets:\n",
+            "const:\n  url: \"https://api.example.com/x\"\nsecrets:\n",
+        );
+    for (case, source) in [
+        ("a `const:` operand", from_const),
+        ("a computed host", computed),
+    ] {
+        let told = leak(&source);
+        assert!(
+            told.ends_with(
+                "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+                 `secrets.token` on `exec` clears no request `call` sends — keep the rule as it \
+                 is and take the secret out of `call`, or restructure"
+            ) && !told.contains("nika:fetch"),
+            "{case}: {told}"
+        );
+    }
+}
+
 /// The move the exec repair names, applied to the file as it is written: the request sent with
 /// `nika:fetch` to its URL, `nika:fetch` added to `permits.tools`, and the rule on `exec` put on
 /// `nika:fetch` with its host. The repair left is the grant of the host the rule pins, and

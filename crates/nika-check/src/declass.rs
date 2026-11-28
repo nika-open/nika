@@ -63,12 +63,28 @@
 //! keeps the carve-out (an infer/agent response is not a verbatim echo ·
 //! flow.rs §4).
 
-use nika_schema::raw::{RawAction, RawInvokeAction};
+use nika_schema::raw::{RawAction, RawCommand, RawInvokeAction};
 use nika_schema::types::{EgressRule, Permits};
 
 use super::permits_fit::{
     BuiltinEffect, builtin_effect, literal_arg, raw_arg, templated_url_host, url_host,
 };
+
+/// Whether `command` writes a URL and its host as they are: a token that opens with `http://` or
+/// `https://` and whose host check reads ([`super::permits_fit::exec_url_host`]). A host computed
+/// at run, or a URL that a `const:` operand holds, is not written so: sent with `nika:fetch`, the
+/// request would be refused on that host again.
+fn literal_exec_url(command: &RawCommand) -> bool {
+    let written = |tok: &str| {
+        (tok.starts_with("http://") || tok.starts_with("https://"))
+            && super::permits_fit::exec_url_host(tok).is_some()
+    };
+    match command {
+        RawCommand::Argv(parts) => parts.iter().any(|part| written(&part.value)),
+        RawCommand::Shell(line) => line.value.split_whitespace().any(written),
+        _ => false,
+    }
+}
 
 /// The set of `${{ secrets.X }}` islands referenced inside a string —
 /// reused to enforce the `host_from_self` non-occlusion guard (no OTHER
@@ -239,21 +255,16 @@ pub(crate) struct SinkHosts {
     /// capability escape's grant idiom, and the host a rule clears where only the grant refuses
     /// it. Applied beside the self shape, each is a host the URL in the secret could reach.
     pub(crate) granted: Vec<String>,
-    /// Whether the request is an `exec:` command that writes a URL, read as the fit lane reads
-    /// one ([`crate::permits_fit::exec_url_tokens`]): only such a command has a URL the repair can
-    /// speak of sending with `nika:fetch`.
+    /// Whether the request is an `exec:` command that writes a URL and its host, as is, in one of
+    /// its tokens ([`literal_exec_url`]): only such a command has a URL the repair can speak of
+    /// sending with `nika:fetch`.
     pub(crate) exec_url: bool,
 }
 
 impl SinkHosts {
     /// Read the rules of `egress` on `action`'s sink, the network grant of `permits`, and whether
-    /// an `exec:` command writes a URL (`consts` resolve its `const:` operands).
-    pub(crate) fn of(
-        egress: &[EgressRule],
-        action: &RawAction,
-        permits: Option<&Permits>,
-        consts: &super::permits_fit::ConstStrings,
-    ) -> Self {
+    /// an `exec:` command writes a URL.
+    pub(crate) fn of(egress: &[EgressRule], action: &RawAction, permits: Option<&Permits>) -> Self {
         let sink = sink_id(action);
         Self {
             pinned: egress
@@ -264,9 +275,7 @@ impl SinkHosts {
             net: permits.map(|p| p.net.as_ref().map(|n| n.http.clone()).unwrap_or_default()),
             granted: Vec::new(),
             exec_url: match action {
-                RawAction::Exec(exec) => {
-                    !super::permits_fit::exec_url_tokens(&exec.command, consts).is_empty()
-                }
+                RawAction::Exec(exec) => literal_exec_url(&exec.command),
                 _ => false,
             },
         }

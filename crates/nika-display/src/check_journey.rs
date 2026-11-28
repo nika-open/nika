@@ -166,7 +166,8 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
 /// destination is that literal host, `host_from_self` when the destination
 /// IS the secret. A URL whose host is not written in it (a `${{ }}` value,
 /// `const:` included) has no pin to offer: the judge compares a `host:`
-/// only with a host written in the URL. The
+/// only with a host written in the URL. An agent has no URL: it chooses its
+/// hosts at run among `permits.net.http`, and the row says so. The
 /// form replaces the secret's whole `egress:` list, so it is printed only
 /// when that list is one rule and one task reaches one pinnable destination:
 /// with a second rule or a second task, one rule cannot hold every flow.
@@ -204,10 +205,18 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
             .find(|p| p.starts_with("host_from_self"))
             .cloned()
     };
+    let agent = via.split(" · ").filter(|to| *to == "agent").count();
     match pin {
         Some(pin) => format!(
             "egress.to {via} pins no host (any host the tool reaches) · {}",
             exact_form(report, via, &pin, dest)
+        ),
+        // An agent has no URL: it chooses its hosts at run among the grant.
+        None if agent > 0 && agent == via.split(" · ").count() => format!(
+            "egress.to {via} pins no host (any host the agent reaches) · the agent chooses its hosts at run among permits.net.http, so no `host:` can pin them · permits.net.http bounds them"
+        ),
+        None if agent > 0 => format!(
+            "egress.to {via} pins no host (any host the tool reaches) · an agent chooses its hosts at run among permits.net.http, and a URL whose host is not written in it (a `${{{{ }}}}` value, `const:` included) has none, so no `host:` can pin it · permits.net.http bounds it"
         ),
         None => format!(
             "egress.to {via} pins no host (any host the tool reaches) · the URL's host is not written in the URL itself (a `${{{{ }}}}` value, `const:` included), so no `host:` can pin it · permits.net.http bounds it"

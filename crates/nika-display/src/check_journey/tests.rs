@@ -516,3 +516,63 @@ tasks:
         .collect();
     assert_eq!(leaks, ["to_h"]);
 }
+
+/// `token` may go to the agent, which holds `nika:fetch` under a `permits.net.http` of two hosts:
+/// the agent chooses its hosts at run among that grant, so the row names no URL. Beside a request
+/// whose URL is computed at run, through a rule with no host on `nika:fetch`, the row names both.
+#[test]
+fn an_agent_sink_is_said_to_choose_its_hosts_among_the_grant() {
+    let yaml = r#"nika: agent-hosts
+model: mock/echo
+secrets:
+  token: { source: env, key: T, egress: [{ to: "agent" }] }
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["a.example.com", "b.example.com"] }
+tasks:
+  ask:
+    agent: { prompt: "call with ${{ secrets.token }}", tools: ["nika:fetch"], max_tokens_total: 10 }
+"#;
+    let out = console(yaml);
+    let rows: Vec<&str> = rung(&out, "SECRETS")
+        .into_iter()
+        .filter(|row| row.contains("sanctioned · secret"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to agent pins no \
+             host (any host the agent reaches) · the agent chooses its hosts at run among \
+             permits.net.http, so no `host:` can pin them · permits.net.http bounds them",
+            " ⚠ SECRETS  sanctioned · secret `token` → b.example.com · egress.to agent pins no \
+             host (any host the agent reaches) · the agent chooses its hosts at run among \
+             permits.net.http, so no `host:` can pin them · permits.net.http bounds them"
+        ],
+        "{out}"
+    );
+    let beside = yaml
+        .replace(
+            r#"egress: [{ to: "agent" }]"#,
+            r#"egress: [{ to: "agent" }, { to: "nika:fetch" }]"#,
+        )
+        .replace(
+            "tasks:\n",
+            "inputs:\n  h: { type: string, default: a.example.com }\ntasks:\n",
+        )
+        + "  send:\n    with: { h: \"${{ inputs.h }}\" }\n    invoke: { tool: \"nika:fetch\", args: { \
+           url: \"https://${{ with.h }}/x\", headers: { x-key: \"${{ secrets.token }}\" } } }\n";
+    let out = console(&beside);
+    let row = rung(&out, "SECRETS")
+        .into_iter()
+        .find(|row| row.contains("→ a.example.com"))
+        .unwrap_or_default();
+    assert!(
+        row.ends_with(
+            "egress.to agent · nika:fetch pins no host (any host the tool reaches) · an agent \
+             chooses its hosts at run among permits.net.http, and a URL whose host is not written \
+             in it (a `${{ }}` value, `const:` included) has none, so no `host:` can pin it · \
+             permits.net.http bounds it"
+        ),
+        "{out}"
+    );
+}

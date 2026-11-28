@@ -974,13 +974,14 @@ fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
             block.permits.net
         );
         assert!(block.partial.net, "{egress}");
-        assert_eq!(
-            block.notes,
-            [crate::destination::withheld_host_note(
-                "push",
-                &crate::destination::Undecided::of("token", elsewhere),
-                Some("other.example.com")
-            )]
+        assert!(
+            block.notes
+                == [crate::destination::withheld_host_note(
+                    "push",
+                    &crate::destination::Undecided::of("token", elsewhere),
+                    Some("other.example.com")
+                )],
+            "{egress}: the one note is the withheld host's"
         );
         let note = &block.notes[0];
         assert!(
@@ -1010,13 +1011,14 @@ fn a_computed_host_note_is_reworded_when_the_secret_is_not_cleared_for_it() {
     let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
     let block = infer_block(&wf);
     assert!(block.partial.net);
-    assert_eq!(
-        block.notes,
-        [crate::destination::withheld_host_note(
-            "push",
-            &crate::destination::Undecided::of("token", false),
-            None
-        )]
+    assert!(
+        block.notes
+            == [crate::destination::withheld_host_note(
+                "push",
+                &crate::destination::Undecided::of("token", false),
+                None
+            )],
+        "the one note is the computed host's"
     );
     assert!(
         !block.notes[0].contains("add the resolved host"),

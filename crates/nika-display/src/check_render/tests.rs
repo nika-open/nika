@@ -577,7 +577,7 @@ tasks:
             .expect("the SECRETS rung renders");
         assert!(
             !secrets.contains("no declared secret reaches"),
-            "a sanctioned flow is still a flow: {secrets}"
+            "a sanctioned flow is still a flow:\n{out}"
         );
         assert!(
             out.lines().any(|l| l.contains("JOURNEY")
@@ -732,7 +732,7 @@ tasks:
             .lines()
             .filter(|line| line.contains("SECRETS"))
             .collect();
-        assert_eq!(secret_rows.len(), 1, "one uncleared edge:\n{out}");
+        assert!(secret_rows.len() == 1, "one uncleared edge:\n{out}");
         assert!(
             secret_rows[0].contains("secrets.z_uncleared")
                 && !secret_rows[0].contains("secrets.a_cleared"),

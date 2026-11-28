@@ -966,9 +966,9 @@ tasks:
                 &crate::destination::Undecided::of("token", elsewhere),
                 Some("other.example.com"),
             );
-            let expected = format!("add \"nika:fetch\" to permits.tools; {narrow}");
             assert!(
-                only(&absent(egress)) == expected,
+                only(&absent(egress)).strip_prefix("add \"nika:fetch\" to permits.tools; ")
+                    == Some(narrow.as_str()),
                 "under no permits: block, the tool grant then the narrow repair: {egress}"
             );
         }

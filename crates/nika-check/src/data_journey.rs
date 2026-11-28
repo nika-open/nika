@@ -1001,10 +1001,9 @@ outputs:
             .iter()
             .find(|s| s.name == "api_token")
             .expect("the used secret is named");
-        assert_eq!(secret.tasks, ["search"]);
-        assert_eq!(
-            secret.flows_to,
-            ["mcp:service/search"],
+        assert!(secret.tasks == ["search"], "the MCP task uses the secret");
+        assert!(
+            secret.flows_to == ["mcp:service/search"],
             "the sanctioned external flow stays visible"
         );
         assert_eq!(j.classification, DataClassification::Regulated);
@@ -1036,8 +1035,14 @@ tasks:
             .collect();
         assert_eq!(names, BTreeSet::from(["alpha", "omega"]));
         for secret in &j.secrets_used {
-            assert_eq!(secret.tasks, ["send"]);
-            assert_eq!(secret.flows_to, ["mcp:service/send"]);
+            assert!(
+                secret.tasks == ["send"],
+                "each item secret is used by `send`"
+            );
+            assert!(
+                secret.flows_to == ["mcp:service/send"],
+                "each item secret flows to the MCP tool"
+            );
         }
     }
 
@@ -1110,11 +1115,11 @@ tasks:
             .expect("the used secret is named");
         assert!(
             secret.flows_to.iter().any(|d| d == "untrusted.example.com"),
-            "the agent grant is the destination set: {secret:?}"
+            "the agent grant is the destination set"
         );
         assert!(
             secret.flows_to.iter().any(|d| d == "evil.example.org"),
-            "every declared http host is a destination: {secret:?}"
+            "every declared http host is a destination"
         );
         assert_eq!(j.classification, DataClassification::Regulated);
         assert!(

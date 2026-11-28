@@ -166,15 +166,19 @@ fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
     });
     both.undecided = Some(crate::destination::Undecided::of("other", true));
     let text = leak_fix(&both);
-    assert_eq!(
-        text,
-        "fix: `push` would send `secrets.other` to crm.example.com, which no `egress:` rule of \
-         that secret allows: send it to a destination the file already allows for that secret, \
-         or take the secret out of this request. Letting crm.example.com receive \
-         `secrets.other` is a decision for the person who owns that secret"
+    assert!(
+        text == "fix: `push` would send `secrets.other` to crm.example.com, which no `egress:` \
+                 rule of that secret allows: send it to a destination the file already allows \
+                 for that secret, or take the secret out of this request. Letting \
+                 crm.example.com receive `secrets.other` is a decision for the person who owns \
+                 that secret",
+        "a request carrying a second secret no rule clears gets the narrow repair"
     );
     for widening in WIDENINGS {
-        assert!(!text.contains(widening), "{widening} · {text}");
+        assert!(
+            !text.contains(widening),
+            "the narrow repair names no `{widening}`"
+        );
     }
     let narrow = text.find("take the secret out of this request");
     let grant = text.find("is a decision for the person who owns that secret");

@@ -18,25 +18,27 @@
   sends to, a wildcard rule that does not cover the destination is named
   apart and never given as a host to point the request at, a `host:` rule on
   `exec` is told that check reads no host from a command, to take the secret
-  out of the task or restructure, and that sending the request with
-  `nika:fetch` needs that tool in `permits.tools` and a rule on it in place
-  of the one on `exec`, a move left to the owner of the secret, and a URL
-  that takes its host from `const:` is told to write it in the URL. A repair
-  that names a `permits.net.http` grant (NIKA-SEC-004, NIKA-AUTH-006, a
-  SEC-006 leak on a missing grant) asks one rule: when every secret the
-  request carries has an `egress:` rule allowing that tool and the host
-  written in the request's URL, it is the plain grant; otherwise it says
-  where the secret would go, gives the narrow ways (a destination the file
-  already allows for that secret, when a rule of it names a network sink, or
-  the secret out of the request), and leaves the new destination to the
-  person who owns the secret. The secrets a request carries are the ones the
-  SECRETS laws track, a `group.<name>` read included; a guard in `when:`
-  carries none. `check --infer-permits` leaves out a host the request's
-  secret is not cleared for, marks the net face partial and prints one line
-  naming the task, the secret and the host, under a review header that now
-  reads `# review — effects this block leaves out:`. When no rule of the
-  secret pins a host, the SECRETS row offers an exact rule form only when
-  the secret has one rule and one task reaches one destination it can pin: a
+  out of the task or restructure, and, when the command writes a URL, that
+  sending the request with `nika:fetch` needs that tool in `permits.tools`
+  and a rule on it in place of the one on `exec`, a move left to the owner
+  of the secret, and a URL that takes its host from `const:` is told to
+  write it in the URL. A repair that names a `permits.net.http` grant
+  (NIKA-SEC-004, NIKA-AUTH-006, a SEC-006 leak on a missing grant) asks one
+  rule: when every secret the request carries has an `egress:` rule allowing
+  that tool and the host written in the request's URL, it is the plain
+  grant; otherwise it says where the secret would go (with, when a rule of
+  it on `exec` names that host, that check reads no host from a command),
+  gives the narrow ways (a destination the file already allows for that
+  secret, when a rule of it names a network sink, or the secret out of the
+  request), and leaves the new destination to the person who owns the
+  secret. The secrets a request carries are the ones the SECRETS laws track,
+  a `group.<name>` read included; a guard in `when:` carries none.
+  `check --infer-permits` leaves out a host the request's secret is not
+  cleared for, marks the net face partial and prints one line naming the
+  task, the secret and the host, under a review header that now reads
+  `# review — effects this block leaves out:`. When no rule of the secret
+  pins a host, the SECRETS row offers an exact rule form only when the
+  secret has one rule and one task reaches one destination it can pin: a
   `host:` pin for a literal host, `host_from_self` for a secret URL, none
   for a URL whose host is not written in it (a `${{ }}` value, `const:`
   included), for an agent, which the row says chooses its hosts at run among

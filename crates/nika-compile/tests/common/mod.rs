@@ -257,10 +257,11 @@ pub(crate) fn compute(candidate: &str) -> String {
 }
 
 /// The rule a task's jq runs, after the exact decimal laws (R4 A8) a rule that reads a number
-/// carries in front of it: the rule then stands in a group of its own, `(<rule>` on the last line
-/// of the laws and `)` on a line of its own. A jq with no law in front is its own last line.
+/// carries in front of it: the rule then stands in a group of its own, `(<rule>` on the line
+/// after the laws, an empty line, and `)` on a line of its own. A jq with no law in front is its
+/// own last line.
 pub(crate) fn rule_after_laws(jq: &str) -> &str {
-    match jq.strip_suffix("\n)") {
+    match jq.strip_suffix("\n\n)") {
         Some(grouped) => {
             let last = grouped.rsplit('\n').next().unwrap_or_default();
             last.strip_prefix('(').unwrap_or(last)

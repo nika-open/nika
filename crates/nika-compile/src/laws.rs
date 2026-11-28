@@ -75,13 +75,13 @@ pub(super) fn guarded_parse(fields: Option<&[String]>) -> String {
 
 /// A rule's jq with the decimal laws it calls in front of it (unchanged when it calls none). The
 /// rule stands in a group of its own, so the jq bound counts it beside the laws' definitions, as
-/// deep as it is, never on top of them; the group closes on a line of its own, after any comment
-/// that ends the rule.
+/// deep as it is, never on top of them. The group closes after an empty line, so a comment that
+/// ends the rule ends before it, even one whose last backslash continues it onto the next line.
 pub(super) fn with_decimal(jq: &str) -> String {
     if jq.contains("_out(") {
-        format!("{ORDER}\n{ARITHMETIC}\n({jq}\n)")
+        format!("{ORDER}\n{ARITHMETIC}\n({jq}\n\n)")
     } else if ["dkey", "dtie("].iter().any(|law| jq.contains(law)) {
-        format!("{ORDER}\n({jq}\n)")
+        format!("{ORDER}\n({jq}\n\n)")
     } else {
         jq.to_owned()
     }
@@ -279,5 +279,26 @@ mod tests {
             ".a",
             "a rule calling no law is unchanged"
         );
+    }
+
+    /// A comment whose last backslash is odd continues onto the next line, as jaq's lexer reads
+    /// it: the group still closes after a rule that ends in such a comment, an even run of
+    /// backslashes ends the comment as before, and the room of the rule is unchanged.
+    #[test]
+    fn a_rule_ending_in_a_continued_comment_still_closes_its_group() {
+        for rule in [
+            "dkey # see \\",
+            "dkey # see \\\\\\",
+            "dkey # see \\\\",
+            "dsum_out(\"a\") # see \\",
+        ] {
+            assert_eq!(
+                refusals(&with_decimal(rule)),
+                Vec::<String>::new(),
+                "{rule}"
+            );
+        }
+        assert_eq!(room("dkey"), 109, "after the order laws");
+        assert_eq!(room("dsum_out(\"a\")"), 77, "after both law sets");
     }
 }

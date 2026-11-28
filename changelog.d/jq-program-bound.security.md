@@ -19,12 +19,14 @@
   string with more than 126 escapes between runs of text, an `if` with more
   than 82 `elif`s whose conditions are paths, a run of more than 124 `def`s,
   a call with more than 248 arguments, an update whose left side is a group
-  of more than 29 pipe stages or a path of more than 61 steps, a chain of
-  more than 31 updates, or more than 14 updates each in the right side of
-  the one before. The refusal says to group a long section in parentheses,
-  as `[(1, 2), (3, 4)]` (on the left of an update, to shorten what the
-  update changes), to move a literal list into `const:` or an input, or to
-  split the step across tasks. The `check` finding says the run refuses the
+  of more than 29 pipe stages, a path of more than 61 steps or an `if` with
+  a branch of more than 28 stages (26 when the `if` stands in parentheses),
+  a chain of more than 31 updates, more than 14 updates each in the right
+  side of the one before, or three updates nested so of more than 15 stages
+  each. The refusal says to group a long section in parentheses, as
+  `[(1, 2), (3, 4)]` (on the left of an update, to shorten what the update
+  changes), to move a literal list into `const:` or an input, or to split
+  the step across tasks. The `check` finding says the run refuses the
   program too. The exact decimal laws the compiler emits pass, and the rule
   it writes after them stands in a group of its own, which leaves it room
   for 109 pipe stages after the order laws and 77 after the order and

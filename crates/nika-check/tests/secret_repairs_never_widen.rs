@@ -657,6 +657,49 @@ fn a_request_that_carries_the_self_url_is_not_granted_its_host() {
     );
 }
 
+/// [`CARRIER`] with `hook` pinned to hooks.example.com on `nika:notify`, which the check refuses
+/// on a URL that is the secret and repairs with the self shape, beside `get`, which carries
+/// nothing to api.third.com. A repair that says the URL in `secrets.hook` reads its host from the
+/// secret once the repair the check prints for it is applied comes with that repair, and no
+/// repair grants a host that URL would then reach.
+#[test]
+fn a_repair_names_only_the_steps_the_report_prints() {
+    let source = format!(
+        "{}  get:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \
+         \"https://api.third.com/v1\" }} }}\n",
+        CARRIER.replace("host_from_self: true }", "host: \"hooks.example.com\" }")
+    );
+    assert!(
+        source.contains("host: \"hooks.example.com\" }, { to: \"nika:fetch\" }"),
+        "the pin is written"
+    );
+    let report = check(&parsed(&source));
+    let mut promised: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| {
+            f.message
+                .contains("once the repair this check prints for it is applied")
+        })
+        .filter_map(|f| f.task.clone())
+        .collect();
+    promised.sort();
+    promised.dedup();
+    let taught = refusal_repairs(&report).iter().any(|m| {
+        m.contains("(task `page`)")
+            && m.contains("write `host_from_self: true` in place of `host:`")
+    });
+    assert!(
+        taught && promised == ["get", "send"],
+        "the step the repairs of {promised:?} name is printed: {taught}"
+    );
+    assert_eq!(
+        net_grants(&report),
+        Vec::<String>::new(),
+        "no plain grant is printed"
+    );
+}
+
 #[test]
 fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
     assert_eq!(

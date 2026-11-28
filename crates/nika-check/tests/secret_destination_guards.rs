@@ -48,6 +48,75 @@ fn a_self_url_under_its_self_rule_is_given_the_plain_grant() {
     );
 }
 
+/// The same self rule, on a webhook whose target is a literal URL outside the grant and whose
+/// message carries the secret: the destination is not the secret, so the self rule decides
+/// nothing, the repair is the narrow one, and `--infer-permits` leaves the host out.
+#[test]
+fn a_self_rule_decides_no_literal_target_the_secret_rides_to() {
+    let source = "nika: self-hook\nsecrets:\n  hook: { source: env, key: HOOK, egress: [{ to: \
+                  \"nika:notify\", host_from_self: true }] }\npermits:\n  tools: \
+                  [\"nika:notify\"]\n  net: { http: [\"hooks.example.com\"] }\ntasks:\n  page:\n    \
+                  invoke: { tool: \"nika:notify\", args: { channel: webhook, target: \
+                  \"https://other.example.com/in\", message: \"${{ secrets.hook }}\" } }\n";
+    let found = grants(source);
+    assert!(
+        found.len() == 1
+            && found[0].contains(
+                "fix: `page` would send `secrets.hook` to other.example.com, which no `egress:` \
+                 rule of that secret allows"
+            )
+            && !found[0].contains("\"other.example.com\" to permits.net.http"),
+        "{found:?}"
+    );
+    assert!(
+        notes(source).iter().any(|n| n
+            .starts_with("`page` would send `secrets.hook` to other.example.com")
+            && n.ends_with("`other.example.com` is not inferred")),
+        "{:?}",
+        notes(source)
+    );
+}
+
+/// A rule's `host:` is compared only with a host written in the request's URL: a `host:` rule on
+/// `exec`, whose command check reads no host from, and one on `nika:fetch` beside a URL that takes
+/// its host from `const:`, decide no destination. Where `permits.net.http` refuses that host, the
+/// grant is the narrow repair and `--infer-permits` leaves the host out with its note.
+#[test]
+fn a_host_rule_decides_no_host_the_url_does_not_write() {
+    let exec = "nika: curl-call\nsecrets:\n  token: { source: env, key: TOKEN, egress: [{ to: \
+                exec, host: \"api.example.com\" }] }\npermits:\n  exec: [\"curl\"]\n  net: { http: \
+                [\"other.example.com\"] }\ntasks:\n  call:\n    exec: { command: [\"curl\", \"-H\", \
+                \"x-key: ${{ secrets.token }}\", \"https://api.example.com/x\"] }\n";
+    let from_const = "nika: const-url\nconst:\n  base: \"https://api.example.com\"\nsecrets:\n  \
+                      token: { source: env, key: TOKEN, egress: [{ to: \"nika:fetch\", host: \
+                      \"api.example.com\" }] }\npermits:\n  tools: [\"nika:fetch\"]\n  net: { http: \
+                      [\"other.example.com\"] }\ntasks:\n  call:\n    invoke: { tool: \
+                      \"nika:fetch\", args: { url: \"${{ const.base }}\", headers: { x-key: \
+                      \"${{ secrets.token }}\" } } }\n";
+    for (case, source) in [
+        ("a host rule on exec", exec),
+        ("a URL from const:", from_const),
+    ] {
+        let found = grants(source);
+        assert!(
+            found.len() == 1
+                && found[0].contains(
+                    "fix: `call` would send `secrets.token` to api.example.com, which no \
+                     `egress:` rule of that secret allows"
+                )
+                && !found[0].contains("\"api.example.com\" to permits.net.http"),
+            "{case}: {found:?}"
+        );
+        assert!(
+            notes(source).iter().any(|n| n
+                .starts_with("`call` would send `secrets.token` to api.example.com")
+                && n.ends_with("`api.example.com` is not inferred")),
+            "{case}: {:?}",
+            notes(source)
+        );
+    }
+}
+
 /// `send` carries `alpha`, which a rule lets reach crm.example.com, and `beta`, which no rule
 /// lets reach it: the grant would send `beta` there, so the repair is the narrow one, and it
 /// names `beta`.

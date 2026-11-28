@@ -786,16 +786,18 @@ fn infer_permits_output_cannot_depend_on_the_disk() {
     // The fixture really names the read path — the pin is not vacuous.
     assert_eq!(
         present.code, absent.code,
-        "the exit is filesystem-independent: present={} absent={}",
-        present.text, absent.text
+        "the exit is filesystem-independent"
     );
-    assert!(present.text.contains("news.json"), "{}", present.text);
-    assert_eq!(
-        present.text, absent.text,
+    assert!(
+        present.text.contains("news.json"),
+        "infer permits output cannot depend on the disk"
+    );
+    assert!(
+        present.text == absent.text,
         "the plain bytes are filesystem-independent"
     );
-    assert_eq!(
-        present_json.text, absent_json.text,
+    assert!(
+        present_json.text == absent_json.text,
         "the json bytes are filesystem-independent"
     );
 }

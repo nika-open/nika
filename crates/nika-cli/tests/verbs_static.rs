@@ -168,7 +168,7 @@ fn graph_json_envelope_is_versioned_topo_sorted_and_stable() {
 
     // Byte-stable: the projection is a pure function of the file.
     let again = graph::run(&path, GraphFormat::Json, PLAIN);
-    assert_eq!(out.text, again.text, "two runs, identical bytes");
+    assert!(out.text == again.text, "two runs, identical bytes");
 }
 
 #[test]
@@ -199,7 +199,10 @@ fn graph_refuses_a_dag_broken_file_with_exit_2() {
     let path = fixture_path("graph-broken.nika", &broken);
     let out = graph::run(&path, GraphFormat::Json, PLAIN);
     assert_eq!(out.code, exit::FILE);
-    assert!(out.text.contains("no valid DAG order"), "{}", out.text);
+    assert!(
+        out.text.contains("no valid DAG order"),
+        "graph refuses a dag broken file with exit 2"
+    );
 }
 
 // ─── inspect · the terminal anatomy ─────────────────────────────────────
@@ -208,7 +211,11 @@ fn graph_refuses_a_dag_broken_file_with_exit_2() {
 fn inspect_draws_the_wave_groups_with_static_facts() {
     let path = fixture_path("inspect.nika", WORKFLOW);
     let out = inspect::run(&path, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert_eq!(
+        out.code,
+        exit::OK,
+        "inspect draws the wave groups with static facts"
+    );
 
     // Header: identity + counts + the honest cost bound. The all-mock
     // fixture is a proven zero (A-02), so the header carries the exact
@@ -227,26 +234,28 @@ fn inspect_draws_the_wave_groups_with_static_facts() {
     // Waves as bordered groups: {gather,probe} · {fan,think} · notify.
     assert!(
         out.text.contains("╭ wave 1 ── 2 in parallel "),
-        "{}",
-        out.text
+        "inspect draws the wave groups with static facts"
     );
     assert!(
         out.text.contains("╭ wave 2 ── 2 in parallel "),
-        "{}",
-        out.text
+        "inspect draws the wave groups with static facts"
     );
     assert_eq!(
         out.text.matches("    ↓").count(),
         2,
-        "two flow arrows join three waves: {}",
-        out.text
+        "two flow arrows join three waves"
     );
-    assert!(out.text.contains("invoke · nika:read"), "{}", out.text);
-    assert!(out.text.contains("for_each ×3"), "{}", out.text);
+    assert!(
+        out.text.contains("invoke · nika:read"),
+        "inspect draws the wave groups with static facts"
+    );
+    assert!(
+        out.text.contains("for_each ×3"),
+        "inspect draws the wave groups with static facts"
+    );
     assert!(
         out.text.contains("when: ${{ const.source != '' }}"),
-        "{}",
-        out.text
+        "inspect draws the wave groups with static facts"
     );
     // Every task appears exactly once.
     for id in ["gather", "probe", "fan", "think", "notify"] {
@@ -283,11 +292,14 @@ fn inspect_answers_a_jq_program_past_the_bound_with_its_finding() {
         );
         let path = fixture_path(&format!("inspect-jq-{name}.nika"), &body);
         let out = inspect::run(&path, PLAIN);
-        assert_ne!(out.code, exit::OK, "{name}: {}", out.text);
+        assert_ne!(
+            out.code,
+            exit::OK,
+            "{name}: inspect answers a jq program past the bound with its finding"
+        );
         assert!(
             out.text.contains("[NIKA-VAR-005]") && out.text.contains(says),
-            "{name}: {}",
-            out.text.chars().take(400).collect::<String>()
+            "{name}: inspect answers a jq program past the bound with its finding"
         );
     }
 }
@@ -298,7 +310,11 @@ fn inspect_answers_a_jq_program_past_the_bound_with_its_finding() {
 fn check_clean_file_exits_0_with_grep_stable_sections() {
     let path = fixture_path("check-clean.nika", WORKFLOW);
     let out = check::run(&path, false, false, None, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert_eq!(
+        out.code,
+        exit::OK,
+        "check clean file exits 0 with grep stable sections"
+    );
     for section in [
         "PLAN", "COST", "SECRETS", "TYPES", "TOOLS", "SCHEMA", "PERMITS",
     ] {
@@ -308,16 +324,14 @@ fn check_clean_file_exits_0_with_grep_stable_sections() {
     // glance (tasks · waves · permits state · cost line · hint count).
     assert!(
         out.text.contains("audited ·") && out.text.contains("wave") && out.text.contains("permits"),
-        "the audited card line closes a clean report: {}",
-        out.text
+        "the audited card line closes a clean report"
     );
     // mock/echo is a proven zero (A-02): the whole-mock fixture audits
     // to an exact $0 ceiling — no UNBOUNDED noise on the rehearsal plane
     // (an unpriced SOVEREIGN model still earns it; mock never did).
     assert!(
         out.text.contains("$0.0000") && !out.text.contains("UNBOUNDED"),
-        "{}",
-        out.text
+        "check clean file exits 0 with grep stable sections"
     );
 }
 
@@ -327,11 +341,13 @@ fn check_dirty_file_exits_2_and_names_the_fix() {
     let path = fixture_path("check-dirty.nika", &dirty);
     let out = check::run(&path, false, false, None, PLAIN);
     assert_eq!(out.code, exit::FILE);
-    assert!(out.text.contains("TOOLS"), "{}", out.text);
+    assert!(
+        out.text.contains("TOOLS"),
+        "check dirty file exits 2 and names the fix"
+    );
     assert!(
         out.text.contains("did you mean `nika:read`?"),
-        "the fix-form rides the finding: {}",
-        out.text
+        "the fix-form rides the finding"
     );
     assert!(out.text.contains("findings above"));
 }
@@ -379,19 +395,24 @@ fn check_parse_error_is_a_file_finding_exit_2() {
     let path = fixture_path("check-parse.nika", "nika: broken\ntasks: [broken");
     let out = check::run(&path, false, false, None, PLAIN);
     assert_eq!(out.code, exit::FILE);
-    assert!(out.text.contains("PARSE"), "{}", out.text);
+    assert!(
+        out.text.contains("PARSE"),
+        "check parse error is a file finding exit 2"
+    );
 }
 
 #[test]
 fn a_project_file_is_judged_as_a_project() {
     let path = fixture_path("nika.yaml", "nika: my-project\nceiling: 0.50\n");
     let out = check::run(&path, false, false, None, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
-    assert!(out.text.contains("PROJECT"), "{}", out.text);
+    assert_eq!(out.code, exit::OK, "a project file is judged as a project");
+    assert!(
+        out.text.contains("PROJECT"),
+        "a project file is judged as a project"
+    );
     assert!(
         !out.text.contains("PARSE") && !out.text.contains("missing required"),
-        "a project audit must never demand a workflow envelope: {}",
-        out.text
+        "a project audit must never demand a workflow envelope"
     );
 }
 
@@ -399,16 +420,18 @@ fn a_project_file_is_judged_as_a_project() {
 fn a_program_without_tasks_is_not_sniffed_as_a_project() {
     let path = fixture_path("as-project.nika", "nika: my-project\nceiling: 0.50\n");
     let out = check::run(&path, false, false, None, PLAIN);
-    assert_eq!(out.code, exit::FILE, "{}", out.text);
+    assert_eq!(
+        out.code,
+        exit::FILE,
+        "a program without tasks is not sniffed as a project"
+    );
     assert!(
         out.text.contains("PARSE") || out.text.contains("NIKA-PARSE"),
-        "a `.nika` file is a program, never a project: {}",
-        out.text
+        "a `.nika` file is a program, never a project"
     );
     assert!(
         !out.text.contains("PROJECT"),
-        "must not content-sniff a `.nika` into a project: {}",
-        out.text
+        "must not content-sniff a `.nika` into a project"
     );
 }
 
@@ -424,8 +447,14 @@ fn infer_permits_emits_a_paste_ready_boundary() {
     let path = fixture_path("permits.nika", WORKFLOW);
     let out = check::run_infer_permits(&path, false);
     assert_eq!(out.code, exit::OK);
-    assert!(out.text.contains("permits:"), "{}", out.text);
-    assert!(out.text.contains("nika:read"), "{}", out.text);
+    assert!(
+        out.text.contains("permits:"),
+        "infer permits emits a paste ready boundary"
+    );
+    assert!(
+        out.text.contains("nika:read"),
+        "infer permits emits a paste ready boundary"
+    );
 
     let json = check::run_infer_permits(&path, true);
     let doc: serde_json::Value = serde_json::from_str(&json.text).expect("valid JSON");
@@ -448,8 +477,7 @@ fn explain_teaches_a_registered_code_in_both_wire_forms() {
         assert!(
             out.text
                 .starts_with("NIKA-440 · verb · error · exec-non-zero-exit"),
-            "{}",
-            out.text
+            "explain teaches a registered code in both wire forms"
         );
         assert!(!out.text.trim().is_empty());
     }
@@ -619,7 +647,11 @@ outputs:
 "#;
     let path = fixture_path("priced.nika", priced);
     let out = graph::run(&path, GraphFormat::Json, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert_eq!(
+        out.code,
+        exit::OK,
+        "graph cost interval attributes each priced task to itself"
+    );
     let doc: serde_json::Value = serde_json::from_str(&out.text).expect("valid JSON");
     let interval = |id: &str| -> [f64; 2] {
         let node = doc["nodes"]
@@ -674,7 +706,7 @@ fn graph_dedups_duplicate_reference_edges() {
     );
     let path = fixture_path("dup-edges.nika", &dup);
     let out = graph::run(&path, GraphFormat::Json, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert_eq!(out.code, exit::OK, "graph dedups duplicate reference edges");
     let doc: serde_json::Value = serde_json::from_str(&out.text).expect("valid JSON");
     let gather_think = doc["edges"]
         .as_array()
@@ -718,35 +750,43 @@ fn check_skills_rung_greens_reds_and_teaches() {
 
     // GREEN — the rung names the count, the audit stays clean (exit 0).
     let green = check::run(&wf_with(&good, "green.nika"), false, false, None, PLAIN);
-    assert_eq!(green.code, exit::OK, "{}", green.text);
+    assert_eq!(
+        green.code,
+        exit::OK,
+        "check skills rung greens reds and teaches"
+    );
     assert!(
         green.text.contains("SKILLS") && green.text.contains("1 skill(s) resolve"),
-        "the green rung is visible: {}",
-        green.text
+        "the green rung is visible"
     );
 
     // MISSING — NIKA-AGENT-003 · exit 2 · the row names the task + the fix.
     let missing_path = wf_with(&ghost, "missing.nika");
     let missing = check::run(&missing_path, false, false, None, PLAIN);
-    assert_eq!(missing.code, exit::FILE, "{}", missing.text);
+    assert_eq!(
+        missing.code,
+        exit::FILE,
+        "check skills rung greens reds and teaches"
+    );
     assert!(
         missing.text.contains("[NIKA-AGENT-003 · skills] task `go`"),
-        "the row leads with the code: {}",
-        missing.text
+        "the row leads with the code"
     );
     assert!(
         missing.text.contains("fix: nika explain NIKA-AGENT-003"),
-        "the explain pointer teaches: {}",
-        missing.text
+        "the explain pointer teaches"
     );
 
     // MALFORMED — NIKA-AGENT-004 · exit 2 · the defect names the repair.
     let malformed = check::run(&wf_with(&bad, "bad.nika"), false, false, None, PLAIN);
-    assert_eq!(malformed.code, exit::FILE, "{}", malformed.text);
+    assert_eq!(
+        malformed.code,
+        exit::FILE,
+        "check skills rung greens reds and teaches"
+    );
     assert!(
         malformed.text.contains("NIKA-AGENT-004") && malformed.text.contains("frontmatter"),
-        "the defect teaches the shape: {}",
-        malformed.text
+        "the defect teaches the shape"
     );
 
     // The machine surface: clean=false · skills_resolve=false · the row
@@ -763,15 +803,22 @@ fn check_skills_rung_greens_reds_and_teaches() {
             .as_str()
             .expect("docs_url")
             .ends_with("/NIKA-AGENT-003"),
-        "{payload:#}"
+        "check skills rung greens reds and teaches"
     );
     // …and the green twin: skills_resolve=true · NO skill_findings key.
     let out = check::run(&wf_with(&good, "green.nika"), true, false, None, PLAIN);
-    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert_eq!(
+        out.code,
+        exit::OK,
+        "check skills rung greens reds and teaches"
+    );
     let payload: serde_json::Value = serde_json::from_str(&out.text).expect("json");
     assert_eq!(payload["clean"], true);
     assert_eq!(payload["skills_resolve"], true);
-    assert!(payload.get("skill_findings").is_none(), "{payload:#}");
+    assert!(
+        payload.get("skill_findings").is_none(),
+        "check skills rung greens reds and teaches"
+    );
 }
 
 /// The DAG map rides the accents check verdict (the audit reads as the
@@ -789,11 +836,14 @@ fn accents_check_verdict_carries_the_dag_map() {
     let mut accents = nika_cli::Theme::new(true, false, false);
     accents.accents = true;
     let out = nika_cli::verbs::check::run(&path, false, false, None, accents);
-    assert_eq!(out.code, nika_cli::verbs::exit::OK, "{}", out.text);
+    assert_eq!(
+        out.code,
+        nika_cli::verbs::exit::OK,
+        "accents check verdict carries the dag map"
+    );
     assert!(
         out.text.contains("───▶") || out.text.contains("wave 1"),
-        "the map rides the accents verdict: {}",
-        out.text
+        "the map rides the accents verdict"
     );
 
     let sober = nika_cli::verbs::check::run(
@@ -803,10 +853,6 @@ fn accents_check_verdict_carries_the_dag_map() {
         None,
         nika_cli::Theme::new(false, false, false),
     );
-    assert!(
-        !sober.text.contains("───▶"),
-        "sober keeps its shape: {}",
-        sober.text
-    );
+    assert!(!sober.text.contains("───▶"), "sober keeps its shape");
     let _ = std::fs::remove_dir_all(&dir);
 }

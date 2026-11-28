@@ -771,8 +771,8 @@ tasks:
     /// The deepest program of each construct the bound admits compiles on a thread no larger
     /// than the 1 MiB wasm32 stack of the browser checker, measured with jaq-core 3.1.1
     /// (24 November 2026). A debug build needs about seven times the stack of a release one, so
-    /// a debug test gets 4 MiB. Should the bound ever admit a program jaq cannot take there,
-    /// this test does not fail, it aborts, which is the point.
+    /// a debug test gets 4 MiB. The programs compile in this test's own process, on that
+    /// thread.
     #[test]
     fn the_deepest_program_the_bound_admits_compiles_on_a_wasm_stack() {
         type Shape = (&'static str, fn(usize) -> String);

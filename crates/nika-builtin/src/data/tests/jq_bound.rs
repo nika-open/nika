@@ -76,8 +76,8 @@ fn refused_programs() -> Vec<(String, &'static str)> {
     .collect()
 }
 
-/// jaq lexes, parses, compiles and evaluates by recursion with no limit of its own: the program
-/// is bounded before it is lexed, so each refused program is a typed refusal, never an abort.
+/// jaq lexes, parses and compiles by recursion with no limit of its own: the program is bounded
+/// before it is lexed, so each program past the bound is a typed refusal.
 #[test]
 fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
     for (expression, says) in refused_programs() {

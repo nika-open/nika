@@ -441,7 +441,7 @@ mod tests {
     }
 
     /// The program is bounded before jaq lexes it, as `nika:jq` bounds its own: a long, deep
-    /// or malformed binding is a `NIKA-VAR-004` refusal that says what to do, never an abort.
+    /// or malformed binding is a `NIKA-VAR-004` refusal that says what to do.
     /// The malformed ones cut an interpolation with a byte jaq's lexer refuses, before nesting
     /// that lexer would recurse on; the deep ones nest through a comma a `label` or `def` body
     /// reads on, or through levels of left-nested chains.

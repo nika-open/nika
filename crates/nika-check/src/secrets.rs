@@ -154,6 +154,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
     let mut leaks = Vec::new();
     let permits = wf.permits.as_ref().map(|s| &s.value);
     let destinations = crate::destination::Destinations::of(wf, flow);
+    let consts = crate::permits_fit::ConstStrings::of(wf);
     for (idx, task) in wf.tasks.iter().enumerate() {
         let id = task.value.id.value.as_str();
         // The flow facts are already sanction-filtered (declass · ADR-092):
@@ -190,6 +191,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                     egress_of(wf, &trace.secret),
                     &task.value.action,
                     permits,
+                    &consts,
                 ),
             });
         }

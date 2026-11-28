@@ -29,6 +29,7 @@ fn hosts() -> SinkHosts {
         pinned: vec!["crm.example.com".to_owned()],
         net: Some(vec!["other.example.com".to_owned()]),
         granted: Vec::new(),
+        exec_url: true,
     }
 }
 

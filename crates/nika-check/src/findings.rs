@@ -126,7 +126,8 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 /// The fix text for one refused edge — names the LAYER that failed (the
 /// 2026-07-29 audit · run 4) and never tells the author to widen the
 /// `egress:`: no new `to:` sink and no new host is given as the fix. Where a
-/// way out needs one (a request an `exec:` sends, moved to `nika:fetch`, or
+/// way out needs one (a request an `exec:` sends to the URL its command writes, moved to
+/// `nika:fetch`, or
 /// the URL in the secret beyond the hosts its rules pin), the repair names it
 /// as a decision for the person who owns the secret. A secret in a route (a
 /// `model:`, a `cwd:`, an
@@ -182,14 +183,24 @@ fn leak_fix(l: &SecretLeak) -> String {
              match it — write the cleared host literally in the URL, or restructure"
                 .to_owned()
         }
-        R::ExecDestination => format!(
-            "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
-             `secrets.{secret}` on `exec` clears no request `{task}` sends — keep the rule as it \
-             is and take the secret out of `{task}`, or restructure. Sending the request with \
-             `nika:fetch` to its URL needs `nika:fetch` in `permits.tools` and a rule of that \
-             secret on `nika:fetch` in place of the one on `exec`: moving `secrets.{secret}` to \
-             that sink is a decision for the person who owns it"
-        ),
+        R::ExecDestination => {
+            // Only a command that writes a URL has one to send with `nika:fetch`.
+            let fetch = if l.hosts.exec_url {
+                format!(
+                    ". Sending the request with `nika:fetch` to its URL needs `nika:fetch` in \
+                     `permits.tools` and a rule of that secret on `nika:fetch` in place of the \
+                     one on `exec`: moving `secrets.{secret}` to that sink is a decision for the \
+                     person who owns it"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+                 `secrets.{secret}` on `exec` clears no request `{task}` sends — keep the rule as \
+                 it is and take the secret out of `{task}`, or restructure{fetch}"
+            )
+        }
         R::ConstDestination => format!(
             "fix: the URL of `{task}` takes its host from `const:`, and a rule's `host:` is \
              compared only with a host written in the URL — write the URL literally in `{task}`, \

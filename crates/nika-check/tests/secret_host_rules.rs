@@ -211,6 +211,23 @@ fn a_host_rule_on_exec_is_told_why_it_clears_nothing_and_what_does() {
     );
 }
 
+/// A command that writes no URL has none to send with `nika:fetch`: the repair keeps the rule and
+/// takes the secret out, and names no move to `nika:fetch`.
+#[test]
+fn an_exec_with_no_url_is_not_told_to_send_it_with_fetch() {
+    let source = CURL.replace("\"https://api.example.com/x\"", "\"--silent\"");
+    assert!(!source.contains("https://"), "the command writes no URL");
+    let told = leak(&source);
+    assert!(
+        told.ends_with(
+            "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+             `secrets.token` on `exec` clears no request `call` sends — keep the rule as it is \
+             and take the secret out of `call`, or restructure"
+        ) && !told.contains("nika:fetch"),
+        "an exec with no URL is told no move to nika:fetch: {told}"
+    );
+}
+
 /// The move the exec repair names, applied to the file as it is written: the request sent with
 /// `nika:fetch` to its URL, `nika:fetch` added to `permits.tools`, and the rule on `exec` put on
 /// `nika:fetch` with its host. The repair left is the grant of the host the rule pins, and

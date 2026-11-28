@@ -239,11 +239,21 @@ pub(crate) struct SinkHosts {
     /// capability escape's grant idiom, and the host a rule clears where only the grant refuses
     /// it. Applied beside the self shape, each is a host the URL in the secret could reach.
     pub(crate) granted: Vec<String>,
+    /// Whether the request is an `exec:` command that writes a URL, read as the fit lane reads
+    /// one ([`crate::permits_fit::exec_url_tokens`]): only such a command has a URL the repair can
+    /// speak of sending with `nika:fetch`.
+    pub(crate) exec_url: bool,
 }
 
 impl SinkHosts {
-    /// Read the rules of `egress` on `action`'s sink and the network grant of `permits`.
-    pub(crate) fn of(egress: &[EgressRule], action: &RawAction, permits: Option<&Permits>) -> Self {
+    /// Read the rules of `egress` on `action`'s sink, the network grant of `permits`, and whether
+    /// an `exec:` command writes a URL (`consts` resolve its `const:` operands).
+    pub(crate) fn of(
+        egress: &[EgressRule],
+        action: &RawAction,
+        permits: Option<&Permits>,
+        consts: &super::permits_fit::ConstStrings,
+    ) -> Self {
         let sink = sink_id(action);
         Self {
             pinned: egress
@@ -253,6 +263,12 @@ impl SinkHosts {
                 .collect(),
             net: permits.map(|p| p.net.as_ref().map(|n| n.http.clone()).unwrap_or_default()),
             granted: Vec::new(),
+            exec_url: match action {
+                RawAction::Exec(exec) => {
+                    !super::permits_fit::exec_url_tokens(&exec.command, consts).is_empty()
+                }
+                _ => false,
+            },
         }
     }
 

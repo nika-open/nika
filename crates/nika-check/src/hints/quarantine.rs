@@ -18,8 +18,8 @@
 //! the assert to it requires the assert to pass (a value read, `after:
 //! success`) and every later hop requires its producer to have run (the gate
 //! algebra · [`EdgeKind::admits`]). A writer on the failure path is spared.
-//! A writer the assert waits for (it reads what that writer wrote, directly,
-//! through other tasks or through a `group.<name>` fold) has settled before
+//! A writer the assert waits for (through a `with:` read, an `after:` entry or
+//! a `group.<name>` fold, directly or through other tasks) has settled before
 //! the assert runs: no gate on the assert can apply to it, so it is not
 //! listed. When no writer is left, the assert already runs before every
 //! write it can stop and the hint is silent.

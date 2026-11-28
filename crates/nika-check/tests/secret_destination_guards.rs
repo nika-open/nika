@@ -300,8 +300,9 @@ fn to_the_url_itself(permits: Option<&str>, fetch: &str) -> String {
 /// A request whose URL is the secret itself needs the host of that URL, through whichever sink
 /// it sends: with a rule of `hook` that reads its host from the secret on `nika:notify` and on
 /// `nika:fetch`, or an open rule on `nika:fetch`, neither `page` nor `ping` is told to leave the
-/// grant to the owner for the other's sink, under a grant that names no host, under no
-/// `permits:` block, and in the notes of `--infer-permits`.
+/// grant to the owner for the other's sink: each is told the plain grant of its host under a
+/// grant that names no host, the plain grant of its tool under no `permits:` block (the host of a
+/// URL that is the secret is the run's to judge), and the plain note of `--infer-permits`.
 #[test]
 fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
     let owner = "is a decision for the person who owns `secrets.hook`";
@@ -326,7 +327,13 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
         );
         let found = of_requests(&to_the_url_itself(None, fetch));
         assert!(
-            !found.is_empty() && !found.iter().any(|m| m.contains(owner)),
+            found.len() == 2
+                && ["nika:notify", "nika:fetch"].iter().all(|tool| {
+                    found
+                        .iter()
+                        .any(|m| m.ends_with(&format!("fix: add \"{tool}\" to permits.tools")))
+                })
+                && !found.iter().any(|m| m.contains(owner)),
             "{fetch:?} under no `permits:` block: {found:?}"
         );
         let found = notes(&to_the_url_itself(Some("\"hooks.example.com\""), fetch));

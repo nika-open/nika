@@ -252,12 +252,15 @@ fn a_pinned_rule_beside_an_open_one_is_offered_a_form_only_when_it_holds_every_f
         rules,
         "    egress: [{ to: \"nika:fetch\", host: \"b.example.com\" }]\n",
     );
-    let leaks: Vec<String> = nika_check::check(&parsed(&dropped))
+    let refused: Vec<String> = nika_check::check(&parsed(&dropped))
         .secret_leaks
         .into_iter()
         .map(|l| l.task)
         .collect();
-    assert_eq!(leaks, ["to_a"]);
+    assert!(
+        refused == ["to_a"],
+        "with the pin of b.example.com alone, the send to a.example.com is refused"
+    );
 
     let yaml = relay("crm.example.com", true).replace(
         r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }]"#,
@@ -509,12 +512,15 @@ tasks:
         r#"egress: [{ to: "nika:fetch" }]"#,
         r#"egress: [{ to: "nika:fetch", host: "a.example.com" }]"#,
     );
-    let leaks: Vec<String> = nika_check::check(&parsed(&pinned))
+    let refused: Vec<String> = nika_check::check(&parsed(&pinned))
         .secret_leaks
         .into_iter()
         .map(|l| l.task)
         .collect();
-    assert_eq!(leaks, ["to_h"]);
+    assert!(
+        refused == ["to_h"],
+        "with the pin of a.example.com, the send to the computed host is refused"
+    );
 }
 
 /// `token` may go to the agent, which holds `nika:fetch` under a `permits.net.http` of two hosts:

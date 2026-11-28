@@ -909,7 +909,10 @@ tasks:
         ];
         for task in &carriers {
             let fix = fix_of("", task);
-            assert_eq!(fix, narrow, "{task}");
+            assert!(
+                fix == narrow,
+                "a carried secret gets the narrow repair: {task}"
+            );
             assert!(!fix.contains("add \""), "{fix}");
         }
         // A rule for this tool and this host: the destination is decided.
@@ -921,13 +924,14 @@ tasks:
         let direct = &carriers[0];
         assert_eq!(fix_of(decided, direct), grant);
         assert_eq!(fix_of(", egress: [{ to: \"nika:fetch\" }]", direct), grant);
-        assert_eq!(
-            fix_of(elsewhere, direct),
-            crate::destination::secret_host_repair(
-                "t",
-                &crate::destination::Undecided::of("token", true),
-                Some("api.example.com"),
-            )
+        let narrow_elsewhere = crate::destination::secret_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", true),
+            Some("api.example.com"),
+        );
+        assert!(
+            fix_of(elsewhere, direct) == narrow_elsewhere,
+            "a rule on another network sink offers that destination first"
         );
     }
 
@@ -962,10 +966,10 @@ tasks:
                 &crate::destination::Undecided::of("token", elsewhere),
                 Some("other.example.com"),
             );
-            assert_eq!(
-                only(&absent(egress)),
-                format!("add \"nika:fetch\" to permits.tools; {narrow}"),
-                "{egress}"
+            let expected = format!("add \"nika:fetch\" to permits.tools; {narrow}");
+            assert!(
+                only(&absent(egress)) == expected,
+                "under no permits: block, the tool grant then the narrow repair: {egress}"
             );
         }
         assert_eq!(
@@ -986,7 +990,10 @@ tasks:
             &crate::destination::Undecided::of("token", false),
             Some("api.example.com"),
         );
-        assert_eq!(only(&computed("")), narrow);
+        assert!(
+            only(&computed("")) == narrow,
+            "a host computed at run gets the narrow repair"
+        );
         assert!(
             only(&computed(
                 ", egress: [{ to: \"nika:fetch\", host: \"api.example.com\" }]"

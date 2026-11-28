@@ -353,7 +353,7 @@ report carries `degraded: true` and the run exits 0. Three limits:
 ### The always-run report
 
 A failed run moves every file its writers created during that run to
-`.nika/quarantine/<trace>/`, whatever failed: a red `nika:assert`, a dead
+`.nika/quarantine/<run>/`, whatever failed: a red `nika:assert`, a dead
 source, a refused call. A file that existed before the run never moves. The
 exception is a writer admitted by an `after:` edge on `failure`, `terminal`
 or `unwind`: its file is the point of that path and stays. So the report's

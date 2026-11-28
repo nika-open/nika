@@ -2,8 +2,9 @@
 
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
-Each was measured on 0.125.0 with `nika check`, and with runs where a
-run is named. Design around them; none is a defect of your file.
+Each was measured with `nika check`, and with runs where a run is named:
+on 0.125.0, except "An assert beside a write", measured on this release's
+binary. Design around them; none is a defect of your file.
 
 ## A secret's taint reaches every value of the call
 
@@ -196,7 +197,8 @@ while it fails, and the gate that clears each one:
   task that does) is offered `after: { <assert>: failure }` only: a passing
   assert cancels it, so `success` would leave it nothing to run on.
 
-A writer the assert waits for (it reads what that writer wrote) is not
-listed. When the assert gates every write it can stop, the hint is silent:
-with the law proved and each write gated, the file reaches zero hints. The
-hint is advice and blocks neither `clean` nor `paid_ready`.
+A writer the assert waits for is not listed: one it reads, through `with:`
+or a `group.<name>` read, or one it is ordered after with `after:`, directly
+or through other tasks. When the assert gates every write it can stop, the
+hint is silent: with the law proved and each write gated, the file reaches
+zero hints. The hint is advice and blocks neither `clean` nor `paid_ready`.

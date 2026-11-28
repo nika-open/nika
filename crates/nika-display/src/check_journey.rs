@@ -164,7 +164,9 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
 /// form it offers is one the SECRETS lane accepts on this secret's sinks
 /// (`SecretUse::pins`), and it only narrows the rule: a `host:` pin when the
 /// destination is that literal host, `host_from_self` when the destination
-/// IS the secret. A URL whose host is not written in it (a `${{ }}` value,
+/// IS the secret, and not beside a grant the same check prints, which would
+/// add a host that URL can reach ([`prints_net_grant`]). A URL whose host is
+/// not written in it (a `${{ }}` value,
 /// `const:` included) has no pin to offer: the judge compares a `host:`
 /// only with a host written in the URL. An agent has no URL: it chooses its
 /// hosts at run among `permits.net.http`, and the row says so. The
@@ -201,9 +203,15 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
     let pin = if pins.contains(&literal) {
         Some(literal)
     } else {
-        pins.iter()
-            .find(|p| p.starts_with("host_from_self"))
-            .cloned()
+        let own = pins.iter().find(|p| p.starts_with("host_from_self"));
+        // The self shape bounds the URL by `permits.net.http`: beside a grant the same check
+        // prints, that grant would add a host the URL in the secret can reach.
+        if own.is_some() && prints_net_grant(report) {
+            return format!(
+                "egress.to {via} pins no host (any host the tool reaches) · no `host_from_self` form beside a grant this check prints: the host it adds to permits.net.http would be one the URL in the secret can reach"
+            );
+        }
+        own.cloned()
     };
     // Only a sink that reaches hosts decides whose hosts these are: a rule on `exec` or `outputs`
     // beside the rule on `agent` names no host the row could speak of.
@@ -212,7 +220,7 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
     match pin {
         Some(pin) => format!(
             "egress.to {via} pins no host (any host the tool reaches) · {}",
-            exact_form(report, via, &pin, dest)
+            exact_form(report, name, via, &pin, dest)
         ),
         // An agent has no URL: it chooses its hosts at run among the grant.
         None if agent > 0 && agent == on_hosts => format!(
@@ -241,7 +249,7 @@ fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: 
         return format!("egress.to {via} · host pinned");
     }
     let consents = &report.data_journey.consents;
-    let exact = exact_form(report, via, &format!("host: \"{dest}\""), dest);
+    let exact = exact_form(report, name, via, &format!("host: \"{dest}\""), dest);
     // Only a rule whose sink can address a host says anything about one.
     let rules = || {
         consents
@@ -286,16 +294,86 @@ fn host_clause(report: &CheckReport, name: &str, dest: &str, via: &str, pinned: 
 
 /// The form `egress: [{ to: <via>, <pin> }]`. A rule with no host skips `permits.net.http`, and a
 /// rule that pins a host is judged against it: when a declared `permits.net.http` does not admit
-/// `dest`, the form says the grant comes first, in the words of the `NIKA-SEC-004` repair, so that
-/// applied it raises nothing the file did not already have.
-fn exact_form(report: &CheckReport, via: &str, pin: &str, dest: &str) -> String {
+/// `dest`, the form says the grant comes first. It is worded as the plain grant only when a
+/// repair of the same check is that grant, so that applied it raises nothing the file did not
+/// already have. Otherwise the check leaves the grant to someone: while a rule reads its host from
+/// the secret (`host_from_self`), `permits.net.http` bounds that URL at run, and the form names
+/// each URL the grant would let reach `dest` and leaves that to its owner
+/// ([`self_urls_reaching`]).
+fn exact_form(report: &CheckReport, name: &str, via: &str, pin: &str, dest: &str) -> String {
     let form = format!("exact form: egress: [{{ to: \"{via}\", {pin} }}]");
     match &report.permits.declared {
         Some(permits) if pin.starts_with("host:") && !permits.allows_host(dest) => {
-            format!("{form}, once you add \"{dest}\" to permits.net.http")
+            let grant = format!("add \"{dest}\" to permits.net.http");
+            if report
+                .capability_escapes
+                .iter()
+                .any(|e| e.fix.as_deref() == Some(grant.as_str()))
+            {
+                return format!("{form}, once you {grant}");
+            }
+            let named: Vec<String> = self_urls_reaching(report, name, dest)
+                .iter()
+                .map(|other| format!("`secrets.{other}`"))
+                .collect();
+            match named.as_slice() {
+                [] => format!(
+                    "{form}, once \"{dest}\" is in permits.net.http, a grant the repair of the request leaves to the person who decides it"
+                ),
+                [one] => format!(
+                    "{form}, once \"{dest}\" is in permits.net.http, which also bounds at run the URL in {one}: letting that URL reach {dest} is a decision for the person who owns {one}"
+                ),
+                [head @ .., last] => format!(
+                    "{form}, once \"{dest}\" is in permits.net.http, which also bounds at run the URLs in {} and {last}: letting those URLs reach {dest} is a decision for the people who own those secrets",
+                    head.join(", ")
+                ),
+            }
         }
         _ => form,
     }
+}
+
+/// Whether a repair of the check is a plain grant to `permits.net.http`: the grant of a host,
+/// written or computed, alone or after a tool grant.
+fn prints_net_grant(report: &CheckReport) -> bool {
+    report.capability_escapes.iter().any(|e| {
+        e.fix.as_deref().is_some_and(|fix| {
+            (fix.starts_with("add \"") && fix.ends_with("\" to permits.net.http"))
+                || fix.contains("the host to permits.net.http")
+        })
+    })
+}
+
+/// The secrets other than `name` whose rule reads the host of their URL from the secret
+/// (`host_from_self`) on a sink that reaches hosts, that a task sends, and that no rule on that
+/// sink pins `dest` for, by name: `permits.net.http` bounds each of those URLs at run, so a grant of `dest` would let it
+/// reach `dest`.
+fn self_urls_reaching<'r>(report: &'r CheckReport, name: &str, dest: &str) -> Vec<&'r str> {
+    let journey = &report.data_journey;
+    let mut names: Vec<&str> = journey
+        .consents
+        .iter()
+        .filter(|own| own.secret != name && own.host_from_self && reaches_hosts(&own.to))
+        .filter(|own| {
+            journey
+                .secrets_used
+                .iter()
+                .any(|s| s.name == own.secret && !s.tasks.is_empty())
+        })
+        .filter(|own| {
+            !journey.consents.iter().any(|c| {
+                c.secret == own.secret
+                    && c.to == own.to
+                    && c.host
+                        .as_deref()
+                        .is_some_and(|host| host.eq_ignore_ascii_case(dest))
+            })
+        })
+        .map(|own| own.secret.as_str())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// Whether the one rule `{ to: <via>, host: <dest> }` holds every flow of `name`: the rules
@@ -440,5 +518,7 @@ fn named_flows(j: &nika_check::DataJourney) -> Vec<(&str, String, bool)> {
     flows
 }
 
+#[cfg(test)]
+mod grant_sweep;
 #[cfg(test)]
 mod tests;

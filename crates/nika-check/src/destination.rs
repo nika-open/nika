@@ -6,23 +6,25 @@
 //!
 //! A `permits.net.http` grant lets a request reach a host. When the request carries a secret,
 //! the grant lets that secret reach the host too, and where a secret may go is decided by the
-//! person who owns it, in the secret's `egress:` rules (the owner declassifies · ADR-092). Every
-//! grant also reaches one more URL: while a rule reads its host from the secret
+//! person who owns it, in the secret's `egress:` rules (the owner declassifies · ADR-092). A
+//! grant also widens one more reach: while a rule reads its host from the secret
 //! (`host_from_self`), written in the file or taught by a repair of the same report,
 //! `permits.net.http` bounds the URL in that secret at run, so a host added there is one that URL
 //! can reach. The destination of a request to a host is therefore **already decided** when every
 //! secret the request carries has an `egress:` rule that allows this tool and this host, and
-//! every such self-URL secret it does not carry has a rule on the same sink that pins this host,
-//! for any request, one that carries nothing included. A plain host grant is then correct advice.
-//! Otherwise the repair says where the secret, or the URL, would go, gives the narrow ways, and
-//! leaves the new destination to the person who owns the secret: it is never phrased as the fix,
-//! and nothing writes that host on the owner's behalf.
+//! every such self-URL secret it does not carry has a rule that pins this host on the sink of
+//! the rule that reads its host from it, for any request, one that carries nothing included. A
+//! plain host grant is then correct advice. Otherwise the repair says where the secret, or the
+//! URL, would go, gives the narrow ways, and leaves the new destination to the person who owns
+//! the secret: it is never phrased as the fix, and nothing writes that host on the owner's
+//! behalf.
 //!
-//! Every site that names a host grant asks [`Destinations::undecided`] and renders its repair
-//! with [`host_grant_repair`]. The secrets a request carries are the ones the flow analysis finds
-//! reaching its effect, sanctioned or not, the facts the SECRETS laws judge: a value that reaches
-//! the request (its URL, query, headers, body or a multipart part), through a `with:` alias, a
-//! `for_each:` item, a task's record or a `group.<name>` fold, never a guard in `when:`.
+//! Every site of this crate that names a host grant asks [`Destinations::undecided`] and renders
+//! its repair with [`host_grant_repair`]. The secrets a request carries are the ones the flow
+//! analysis finds reaching its effect, sanctioned or not, the facts the SECRETS laws judge: a
+//! value that reaches the request (its URL, query, headers, body or a multipart part), through a
+//! `with:` alias, a `for_each:` item, a task's record or a `group.<name>` fold, never a guard in
+//! `when:`.
 
 use std::collections::BTreeMap;
 

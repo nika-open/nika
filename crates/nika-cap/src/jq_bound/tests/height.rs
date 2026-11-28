@@ -16,7 +16,8 @@
 //! An update (`=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`) is measured as jaq evaluates it:
 //! it updates its left side as a path, and the update of `A | B` runs the update of B inside the
 //! innermost frame of A's, so a pipe there costs both sides ([`measure`]), each step of a path
-//! one level, and a group nothing of its own. The node then costs that, plus its right side.
+//! one level and its key on top of the base's update ([`measure_path`]), and a group nothing of
+//! its own. The node then costs that, plus its right side.
 //!
 //! A deep program is only ever parsed here, on a thread whose stack holds it; nothing evaluates.
 
@@ -159,13 +160,17 @@ fn measure_if(
     (h, u.max(h))
 }
 
-/// A path: each step one level under the one before; updated, the base and then each step.
+/// A path: each step one level under the one before; updated, the base and then each step. jaq
+/// runs the keys of an updated path (`filter.rs`, `Ast::Path`) once before the update, and again
+/// inside the innermost frame of the base's update when it cannot tell that a key yields one
+/// value (`collect_if_once` keeps a `Delay`, which `explode` reads there): updated, each key
+/// stands on top of the base's update, at its step.
 fn measure_path(
     base: &Term<&str>,
     steps: &[(Part<Term<&str>>, jaq_core::path::Opt)],
 ) -> (usize, usize) {
     let (bh, bu) = measure(base);
-    let h = 1 + steps
+    let keys: Vec<usize> = steps
         .iter()
         .enumerate()
         .map(|(i, (part, _))| {
@@ -180,8 +185,10 @@ fn measure_path(
                     }
                 }
         })
-        .fold(bh, usize::max);
-    (h, (1 + bu + steps.len()).max(h))
+        .collect();
+    let h = 1 + keys.iter().copied().fold(bh, usize::max);
+    let u = 1 + bu + keys.iter().copied().fold(steps.len(), usize::max);
+    (h, u.max(h))
 }
 
 fn is_update(op: &BinaryOp<&str>) -> bool {
@@ -674,6 +681,36 @@ fn the_estimate_is_never_below_the_height_of_jaqs_tree() {
         measured > 20_000,
         "{measured} · tightest margin {margin}: {program}"
     );
+}
+
+/// jaq runs a path's key once before the update (`collect_if_once`), and again inside the
+/// innermost frame of the base's update when it cannot tell that the key yields one value (it
+/// keeps a `Delay`, which `explode` reads in that frame): updated, a key stands on top of the
+/// base's update, and the model measures it there.
+#[test]
+fn a_key_of_an_updated_path_is_measured_inside_the_base_update() {
+    let base = vec![".a"; 30].join(" | ");
+    let key = vec![".k"; 40].join(" | ");
+    let measured =
+        |program: &str| parsed_height(program).unwrap_or_else(|refused| panic!("{refused}"));
+    let alone = measured(&format!("({base}) |= 1"));
+    let keyed = measured(&format!("({base})[{key}] |= 1"));
+    let key_alone = measured(&key);
+    assert!(
+        keyed >= alone + key_alone,
+        "the keyed update measures {keyed}, under {alone} + {key_alone}"
+    );
+    for program in [
+        format!("({base})[{key}] |= 1"),
+        format!("({base})[{key}:{key}] |= 1"),
+        format!(".a[{key}][.b] |= 1"),
+    ] {
+        let tree = measured(&program);
+        assert!(
+            depth(&program) >= tree,
+            "estimate under the height {tree}: {program}"
+        );
+    }
 }
 
 /// An object alone: its block, the whole program less the top block's [`OPEN`] and the object's

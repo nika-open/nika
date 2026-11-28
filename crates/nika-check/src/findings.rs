@@ -271,12 +271,17 @@ fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
 
 /// The repair for a `host:` rule on a request whose destination is the secret itself. The self
 /// shape lets the URL in the secret reach whatever `permits.net.http` admits, so it is taught only
-/// when that grant names the hosts the rules pin and nothing else: then it keeps the owner's pin.
-/// Otherwise it would open the other entries, or every host under no `permits:` block, and the
-/// repair names them and leaves that to the person who owns the secret.
+/// when that grant names the hosts the rules pin and nothing else, and no other repair of the
+/// same report grants a host there: then it keeps the owner's pin. Otherwise it would open the
+/// other entries or the granted hosts, or every host under no `permits:` block, and the repair
+/// names them and leaves that to the person who owns the secret.
 fn self_destination_fix(l: &SecretLeak) -> String {
     let secret = &l.secret;
-    let reach = match l.hosts.opened_by_self() {
+    let opened = l.hosts.opened_by_self();
+    let granted = opened
+        .as_ref()
+        .is_some_and(|hosts| hosts.iter().any(|host| l.hosts.only_granted(host)));
+    let reach = match opened {
         Some(opened)
             if opened.is_empty() && l.hosts.net.as_ref().is_some_and(|n| !n.is_empty()) =>
         {
@@ -293,10 +298,15 @@ fn self_destination_fix(l: &SecretLeak) -> String {
         None => "any host (the file declares no `permits:` block)".to_owned(),
     };
     let task = &l.task;
+    let once = if granted {
+        " once the grants this check prints are added to `permits.net.http`"
+    } else {
+        ""
+    };
     format!(
         "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match it, \
-         and `host_from_self` on that rule would let the URL in the secret reach {reach}, which \
-         no rule of that secret pins: keep the rule as it is and take the secret out of \
+         and `host_from_self` on that rule would let the URL in the secret reach {reach}{once}, \
+         which no rule of that secret pins: keep the rule as it is and take the secret out of \
          `{task}`, or restructure. Letting the URL in `secrets.{secret}` reach {reach} is a \
          decision for the person who owns `secrets.{secret}`"
     )

@@ -799,7 +799,10 @@ pub(crate) fn check_calls(
         requirements: requirements::collect(wf),
         permits: effective,
         data_journey: data_journey::collect(wf, &flow),
-        secret_leaks: secrets::scan_leaks(wf, &flow),
+        secret_leaks: secrets::with_report_grants(
+            secrets::scan_leaks(wf, &flow),
+            &capability_escapes,
+        ),
         secret_egresses: secrets::scan_egresses(&flow),
         // #1618 · a credential no `secrets:` declares, written into an argument
         literal_credentials: literal_credential::scan(wf),

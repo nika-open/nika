@@ -154,6 +154,17 @@ pub(crate) enum HostGrant<'a> {
     },
 }
 
+/// The tail of the grant idiom for a host, `add "<host>" to permits.net.http`.
+const NET_GRANT: &str = " to permits.net.http";
+
+/// The host a repair adds to `permits.net.http` when it is the grant idiom [`host_grant_repair`]
+/// prints for a literal host, the one wording a repair loop applies by itself.
+pub(crate) fn granted_host(fix: &str) -> Option<&str> {
+    fix.strip_prefix("add \"")?
+        .strip_suffix(NET_GRANT)?
+        .strip_suffix('"')
+}
+
 /// The grant for a host computed at run, once its destination is decided.
 const COMPUTED_HOST_GRANT: &str = "add the host to permits.net.http (a secret-borne webhook \
                                    still needs its host named: `egress:` sanctions the FLOW, \
@@ -168,7 +179,7 @@ pub(crate) fn host_grant_repair(
     undecided: Option<&Undecided>,
 ) -> String {
     match (grant, undecided) {
-        (HostGrant::Literal(host), None) => format!("add \"{host}\" to permits.net.http"),
+        (HostGrant::Literal(host), None) => format!("add \"{host}\"{NET_GRANT}"),
         (HostGrant::WithTool { tool, .. }, None) => {
             format!("add \"{tool}\" to permits.tools and the host to permits.net.http")
         }

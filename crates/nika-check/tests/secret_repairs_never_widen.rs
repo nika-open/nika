@@ -57,10 +57,28 @@ fn proposals(message: &str) -> (Vec<String>, Vec<String>) {
     (sinks, hosts)
 }
 
+/// The hosts the printed findings of `report` add to `permits.net.http` in the grant idiom
+/// (`add "<host>" to permits.net.http`), the one wording a repair loop applies by itself.
+fn net_grants(report: &CheckReport) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for finding in &report.findings {
+        let text = finding.message.as_str();
+        for (at, marker) in text.match_indices("add \"") {
+            if let Some((host, rest)) = text[at + marker.len()..].split_once('"')
+                && rest.starts_with(" to permits.net.http")
+            {
+                hosts.push(host.to_owned());
+            }
+        }
+    }
+    hosts
+}
+
 /// The hosts `host_from_self: true` would let the URL in the secret reach beyond the hosts its
-/// rules pin: every entry of `permits.net.http` no rule pins, a wildcard included, or the whole
-/// network grant when the file declares no `permits:` block.
-fn self_url_opens(wf: &RawWorkflow, secret: &str) -> Vec<String> {
+/// rules pin, once every grant the same report prints is applied too: every entry of
+/// `permits.net.http` and every host a finding grants there that no rule pins, a wildcard
+/// included, or the whole network grant when the file declares no `permits:` block.
+fn self_url_opens(wf: &RawWorkflow, report: &CheckReport, secret: &str) -> Vec<String> {
     let pinned: Vec<&str> = wf
         .secrets
         .iter()
@@ -75,9 +93,9 @@ fn self_url_opens(wf: &RawWorkflow, secret: &str) -> Vec<String> {
         .value
         .net
         .iter()
-        .flat_map(|net| net.http.iter())
+        .flat_map(|net| net.http.iter().cloned())
+        .chain(net_grants(report))
         .filter(|entry| entry.contains('*') || !pinned.contains(&entry.as_str()))
-        .cloned()
         .collect()
 }
 
@@ -105,7 +123,7 @@ fn widenings(source: &str, secret: &str) -> Vec<String> {
     let mut out = Vec::new();
     for message in repairs {
         if message.contains("write `host_from_self: true`") {
-            for host in self_url_opens(&wf, secret) {
+            for host in self_url_opens(&wf, &report, secret) {
                 out.push(format!("`host_from_self` opens `{host}` in: {message}"));
             }
         }
@@ -296,6 +314,59 @@ fn the_self_shape_is_offered_only_when_the_network_grant_is_the_pin() {
             "{repair}"
         );
     }
+}
+
+/// The same self shape beside a request with no secret to a host the grant refuses: that request
+/// is told the plain grant, which would widen `permits.net.http` past the pin, so the self shape
+/// is not taught beside it. Applying every printed repair together never lets the URL in the
+/// secret reach a host its owner did not pin.
+#[test]
+fn the_self_shape_is_not_taught_beside_a_grant_the_same_report_prints() {
+    let source = SELF_URL
+        .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
+        .replace(
+            "\ntasks:\n",
+            "\ntasks:\n  get:\n    invoke:\n      tool: \"nika:fetch\"\n      \
+                  args: { url: \"https://api.example.com/v1\" }\n",
+        );
+    let report = check(&parsed(&source));
+    assert_eq!(
+        net_grants(&report),
+        ["api.example.com"],
+        "the request with no secret is told the plain grant"
+    );
+    assert_eq!(
+        widenings(&source, "hook"),
+        Vec::<String>::new(),
+        "beside a printed grant"
+    );
+    let repairs = secret_repairs(&report);
+    assert!(
+        repairs.len() == 1
+            && !repairs[0].contains("host_from_self: true` in place")
+            && repairs[0].contains("api.example.com")
+            && repairs[0].contains("a decision for the person who owns `secrets.hook`"),
+        "the self-URL refusal beside a printed grant names the host it would open"
+    );
+    let mut applied = source.replace(
+        "http: [\"hooks.example.com\"]",
+        "http: [\"hooks.example.com\", \"api.example.com\"]",
+    );
+    if repairs
+        .iter()
+        .any(|m| m.contains("write `host_from_self: true`"))
+    {
+        applied = applied.replace(
+            "host: \"hooks.example.com\"\npermits",
+            "host_from_self: true\npermits",
+        );
+    }
+    let after = check(&parsed(&applied));
+    assert!(
+        !secret_repairs(&after).is_empty()
+            || self_url_opens(&parsed(&applied), &after, "hook").is_empty(),
+        "every printed repair applied together keeps the URL in the secret on its pinned host"
+    );
 }
 
 #[test]

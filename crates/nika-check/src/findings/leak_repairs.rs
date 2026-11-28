@@ -28,6 +28,7 @@ fn hosts() -> SinkHosts {
     SinkHosts {
         pinned: vec!["crm.example.com".to_owned()],
         net: Some(vec!["other.example.com".to_owned()]),
+        granted: Vec::new(),
     }
 }
 
@@ -257,5 +258,37 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
         for widening in WIDENINGS {
             assert!(!text.contains(widening), "{reach} · {widening} · {text}");
         }
+    }
+    // The grant names only the pin, and another repair of the same report grants a second host:
+    // applied together, the self shape would open it.
+    let mut beside = pinned.clone();
+    beside.hosts.granted = vec!["api.example.com".to_owned()];
+    let text = leak_fix(&beside);
+    assert!(
+        text.contains(
+            "reach api.example.com once the grants this check prints are added to \
+             `permits.net.http`, which no rule"
+        ) && text.ends_with("is a decision for the person who owns `secrets.token`"),
+        "{text}"
+    );
+    for widening in WIDENINGS {
+        assert!(!text.contains(widening), "{widening} · {text}");
+    }
+}
+
+/// The host a repair grants is read back from the one idiom the grant prints, and from nothing
+/// else.
+#[test]
+fn the_granted_host_is_read_from_the_grant_idiom_only() {
+    use crate::destination::{HostGrant, granted_host, host_grant_repair};
+    let plain = host_grant_repair("push", HostGrant::Literal("api.example.com"), None);
+    assert_eq!(granted_host(&plain), Some("api.example.com"));
+    for other in [
+        "add \"nika:fetch\" to permits.tools",
+        "add \"nika:fetch\" to permits.tools and the host to permits.net.http",
+        "add the host to permits.net.http",
+        "add \"api.example.com\" to permits.net.http, or restructure",
+    ] {
+        assert_eq!(granted_host(other), None, "{other}");
     }
 }

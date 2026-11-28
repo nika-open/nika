@@ -116,6 +116,32 @@ pub struct SecretEgress {
 /// (task, secret): every task's verb, an `unwind` cleanup task's included
 /// (cleanup is a task, spec 03 §unwind).
 #[must_use]
+/// The leaks, each told the hosts the repairs of the same report grant in `permits.net.http`
+/// (`escapes` are that report's capability escapes): the grant idiom of an escape, and the host of
+/// every leak whose rule clears a host only the grant refuses. Counted before a self-URL refusal
+/// is worded, they keep it from teaching a shape that, applied beside one of those grants, would
+/// let the URL in the secret reach a host no rule pins.
+pub(super) fn with_report_grants(
+    mut leaks: Vec<SecretLeak>,
+    escapes: &[crate::permits_fit::CapabilityEscape],
+) -> Vec<SecretLeak> {
+    let mut granted: Vec<String> = escapes
+        .iter()
+        .filter_map(|e| e.fix.as_deref().and_then(crate::destination::granted_host))
+        .map(str::to_owned)
+        .chain(leaks.iter().filter_map(|l| match &l.reason {
+            super::declass::LeakReason::CapabilityMissing { host } => Some(host.clone()),
+            _ => None,
+        }))
+        .collect();
+    granted.sort_unstable();
+    granted.dedup();
+    for leak in &mut leaks {
+        leak.hosts.granted.clone_from(&granted);
+    }
+    leaks
+}
+
 pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> {
     let mut leaks = Vec::new();
     let permits = wf.permits.as_ref().map(|s| &s.value);

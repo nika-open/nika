@@ -227,13 +227,18 @@ pub(super) fn leak_reason(
 }
 
 /// What the repair of a refused edge reads beside its reason: the hosts the secret's rules on the
-/// sink pin, and the entries of `permits.net.http`.
+/// sink pin, the entries of `permits.net.http`, and the hosts the other repairs of the same report
+/// add there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SinkHosts {
     /// The `host:` of every rule of the secret on this sink, in the order they are written.
     pub(crate) pinned: Vec<String>,
     /// The entries of `permits.net.http`; `None` when the file declares no `permits:` block.
     pub(crate) net: Option<Vec<String>>,
+    /// The hosts the repairs of the same report grant in `permits.net.http`, in sorted order: a
+    /// capability escape's grant idiom, and the host a rule clears where only the grant refuses
+    /// it. Applied beside the self shape, each is a host the URL in the secret could reach.
+    pub(crate) granted: Vec<String>,
 }
 
 impl SinkHosts {
@@ -247,24 +252,34 @@ impl SinkHosts {
                 .filter_map(|rule| rule.host.clone())
                 .collect(),
             net: permits.map(|p| p.net.as_ref().map(|n| n.http.clone()).unwrap_or_default()),
+            granted: Vec::new(),
         }
     }
 
-    /// The entries of `permits.net.http` a URL held in the secret could reach and no rule on the
-    /// sink pins: a wildcard always, a host no `host:` names. `None` when no `permits:` block
-    /// bounds the URL at all. `host_from_self` keeps the owner's pin only when this is empty and
-    /// the grant names a host.
+    /// The entries of `permits.net.http`, and the hosts the same report grants there, that a URL
+    /// held in the secret could reach and no rule on the sink pins: a wildcard always, a host no
+    /// `host:` names. `None` when no `permits:` block bounds the URL at all. `host_from_self`
+    /// keeps the owner's pin only when this is empty and the grant names a host.
     pub(crate) fn opened_by_self(&self) -> Option<Vec<&str>> {
         let net = self.net.as_ref()?;
-        Some(
-            net.iter()
-                .filter(|entry| {
-                    entry.contains('*')
-                        || !self.pinned.iter().any(|p| p.eq_ignore_ascii_case(entry))
-                })
-                .map(String::as_str)
-                .collect(),
-        )
+        let mut opened: Vec<&str> = net
+            .iter()
+            .chain(self.granted.iter().filter(|host| !net.contains(host)))
+            .filter(|entry| {
+                entry.contains('*') || !self.pinned.iter().any(|p| p.eq_ignore_ascii_case(entry))
+            })
+            .map(String::as_str)
+            .collect();
+        opened.dedup();
+        Some(opened)
+    }
+
+    /// Whether `host` is one the same report grants, not an entry `permits.net.http` holds.
+    pub(crate) fn only_granted(&self, host: &str) -> bool {
+        self.net
+            .as_ref()
+            .is_some_and(|net| !net.iter().any(|entry| entry == host))
+            && self.granted.iter().any(|granted| granted == host)
     }
 }
 

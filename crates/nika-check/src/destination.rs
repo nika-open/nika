@@ -272,7 +272,8 @@ pub(crate) struct Undecided {
     pub(crate) exec_pins: Vec<String>,
     /// The self-URL secrets the grant would let reach the request's host, in name order, each
     /// with whether its self shape is a repair of this report (`true`) rather than a rule of the
-    /// file; empty when `secret` is one the request carries.
+    /// file; empty when `secret` is a carried secret whose own rules do not decide the
+    /// destination.
     pub(crate) self_urls: Vec<(String, bool)>,
     /// The sinks of the rules that read the host of those URLs from the secret, sorted: the grant
     /// would let each URL reach the request's host through one of them; set only with

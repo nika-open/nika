@@ -391,3 +391,33 @@ fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
         "{found:?}"
     );
 }
+
+/// The notes of a report, as `check --json` and the MCP server's `nika_check` print them, are the
+/// ones `--infer-permits` prints: beside the URL in `secrets.hook`, whose rule reads its host from
+/// the secret, the note for `get`, whose host is computed at run, leaves that host to the owner.
+#[test]
+fn the_report_carries_the_notes_infer_permits_prints() {
+    let owner = "is a decision for the person who owns `secrets.hook`";
+    let source = beside_hook(Some("\"hooks.example.com\""), "https://${{ inputs.h }}/v1");
+    let workflow = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let json = serde_json::to_value(&check(&workflow).permits).expect("the permits serialize");
+    let carried: Vec<&str> = json["notes"]
+        .as_array()
+        .expect("the notes are a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        carried.iter().any(|n| {
+            n.starts_with("`get` needs the host it computes at run")
+                && n.contains(owner)
+                && n.ends_with("no host is inferred for it")
+        }) && !carried.iter().any(|n| n.starts_with("task `get`")),
+        "{carried:?}"
+    );
+    assert_eq!(
+        carried,
+        notes(&source),
+        "the report and `--infer-permits` carry the same notes"
+    );
+}

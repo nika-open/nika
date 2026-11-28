@@ -172,8 +172,9 @@ pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
 /// send a secret to when no `egress:` rule of that secret allows that tool and that host
 /// ([`crate::destination`]). Granting that host is a decision for the person who owns the
 /// secret, so the block leaves it out, the net face reads partial, and one note per request
-/// names the task, the secret, the host and the narrow ways. Every other reader (the report's
-/// `needed`, the certificate, composition) keeps [`infer`]: what the body reaches is a fact.
+/// names the task, the secret, the host and the narrow ways. The report's `permits.notes` are
+/// these notes too; every other reader (the report's `needed` and `partial`, the certificate,
+/// composition) keeps [`infer`]: what the body reaches is a fact.
 pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
     let mut c = collect_workflow(wf);
     let flow = crate::destination::facts_of(wf);

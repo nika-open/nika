@@ -52,12 +52,14 @@
   out a host the request's secret is not cleared for, marks the net face
   partial and prints one line naming the task, the secret and the host,
   under a review header that now reads
-  `# review — effects this block leaves out:`. When no rule of the secret
-  pins a host, the SECRETS row offers an exact rule form only when the
-  secret has one rule and one task reaches one destination it can pin: a
-  `host:` pin for a literal host, `host_from_self` for a secret URL, none
-  for a URL whose host is not written in it (a `${{ }}` value, `const:`
-  included), for an agent, which the row says chooses its hosts at run among
+  `# review — effects this block leaves out:`. The report's `permits.notes`,
+  which `check --json` and the MCP server's `nika_check` print, carry the
+  same notes as `check --infer-permits`. When no rule of the secret pins a
+  host, the SECRETS row offers an exact rule form only when the secret has
+  one rule and one task reaches one destination it can pin: a `host:` pin
+  for a literal host, `host_from_self` for a secret URL, none for a URL
+  whose host is not written in it (a `${{ }}` value, `const:` included), for
+  an agent, which the row says chooses its hosts at run among
   `permits.net.http`, or for a secret with several rules or tasks. A `host:`
   form whose host the declared `permits.net.http` does not admit says to add
   that host first when a repair of the same check is that plain grant;

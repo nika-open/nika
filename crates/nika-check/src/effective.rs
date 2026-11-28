@@ -54,10 +54,11 @@ pub struct EffectivePermits {
     /// paths · tools), independent of what is declared.
     pub needed: Permits,
     /// Effects too dynamic to pin statically (a computed host, a
-    /// templated path) — the inference's honesty notes, verbatim — plus
-    /// the loopback-declassification statements (#395): each exact
-    /// loopback literal in the declared `net.http`, stated affirmatively
-    /// so a green check TEACHES that the SSRF floor is cleared for it.
+    /// templated path) — the inference's honesty notes, verbatim, as
+    /// `--infer-permits` prints them — plus the loopback-declassification
+    /// statements (#395): each exact loopback literal in the declared
+    /// `net.http`, stated affirmatively so a green check TEACHES that the
+    /// SSRF floor is cleared for it.
     pub notes: Vec<String>,
     /// The machine-readable half of [`notes`](Self::notes) — which faces
     /// of the derivation are INCOMPLETE. When any is set, `needed` is a
@@ -131,10 +132,13 @@ fn format_grants(p: &Permits) -> String {
 
 /// State the affirmative contract for one workflow (total — a
 /// half-broken workflow still states what it declares and needs).
+/// `needed` and `partial` are what the body reaches, a fact; the
+/// notes are the ones `--infer-permits` prints, so a host whose grant
+/// the owner of a secret decides is left to that owner here too.
 pub(super) fn collect(wf: &RawWorkflow) -> EffectivePermits {
     let inferred = permits_infer::infer(wf);
     let declared = wf.permits.as_ref().map(|p| p.value.clone());
-    let mut notes = inferred.notes;
+    let mut notes = permits_infer::infer_block(wf).notes;
     // The loopback declassification, stated (#395 · ADR-092 egress
     // precedent): the exact literal is the author's explicit act — the
     // note is the informational surface that replaces the pre-#395

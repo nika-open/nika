@@ -18,8 +18,8 @@
 //! pins that rule to another host. The grants it applies: the grant idiom `add "<host>" to permits.net.http`
 //! anywhere in the console or a finding; a finding's grant of the tool and the host, and its grant
 //! of a host computed at run, each the host of that finding's request; the hosts of the
-//! `--infer-permits` block, and its notes that ask for a host resolved at run, the host of that
-//! note's request. It does not cover a URL built from more than the secret, two self-URL secrets,
+//! `--infer-permits` block, and its notes and those of the report's `permits.notes` that ask for a
+//! host resolved at run, the host of that note's request. It does not cover a URL built from more than the secret, two self-URL secrets,
 //! an `agent:` request, or a refusal printed at run.
 
 use nika_check::{CheckReport, check};
@@ -248,8 +248,9 @@ fn checked(file: &File) -> (CheckReport, String) {
 /// The hosts a check of `file` adds to `permits.net.http` when applied as printed and not yet
 /// granted, sorted: each grant idiom (`add "<host>" to permits.net.http`) in `text`; for a
 /// finding of `report` that grants a tool and the host, or a host computed at run, the host of
-/// its request; each host of the `--infer-permits` block, and for each of its notes that asks
-/// for a host resolved at run, the host of the note's request.
+/// its request; each host of the `--infer-permits` block, and for each note that asks for a host
+/// resolved at run, in that block or in the report's `permits.notes` (what `check --json`
+/// prints), the host of the note's request.
 fn grants(file: &File, report: &CheckReport, text: &str) -> Vec<String> {
     let mut hosts = Vec::new();
     for (at, marker) in text.match_indices("add \"") {
@@ -277,7 +278,7 @@ fn grants(file: &File, report: &CheckReport, text: &str) -> Vec<String> {
             .iter()
             .flat_map(|net| net.http.iter().cloned()),
     );
-    for note in &inferred.notes {
+    for note in inferred.notes.iter().chain(&report.permits.notes) {
         if (note.contains("add the resolved host(s)") || note.contains("add that host before"))
             && let Some((task, _)) = note
                 .strip_prefix("task `")

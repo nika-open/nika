@@ -160,19 +160,19 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
     }
 }
 
-/// The tail of a sanctioned flow whose rule pins no `host:` literal. The
-/// form it offers is one the SECRETS lane accepts on this secret's sinks
+/// The tail of a sanctioned flow whose rule pins no `host:` literal. The form
+/// it offers is one the SECRETS lane accepts on this secret's sinks
 /// (`SecretUse::pins`), and it only narrows the rule: a `host:` pin when the
-/// destination is that literal host, `host_from_self` when the destination
-/// IS the secret, and not beside a grant the same check prints, which would
-/// add a host that URL can reach ([`prints_net_grant`]). A URL whose host is
-/// not written in it (a `${{ }}` value,
-/// `const:` included) has no pin to offer: the judge compares a `host:`
-/// only with a host written in the URL. An agent has no URL: it chooses its
-/// hosts at run among `permits.net.http`, and the row says so. The
-/// form replaces the secret's whole `egress:` list, so it is printed only
-/// when that list is one rule and one task reaches one pinnable destination:
-/// with a second rule or a second task, one rule cannot hold every flow.
+/// destination is that literal host, `host_from_self` when the destination IS
+/// the secret, and not beside a grant the same check prints, which would add
+/// a host that URL can reach ([`prints_net_grant`]). A URL whose host is not
+/// written in it (a `${{ }}` value, `const:` included) has no pin to offer:
+/// the judge compares a `host:` only with a host written in the URL. An agent
+/// has no URL: it chooses its hosts at run among `permits.net.http`, and the
+/// row says so. The form replaces the secret's whole `egress:` list, so it is
+/// printed only when that list is one rule and one task reaches one pinnable
+/// destination: with a second rule or a second task, one rule cannot hold
+/// every flow.
 fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> String {
     let journey = &report.data_journey;
     // The URL is the secret only when every rule of the secret on a sink that reaches hosts reads
@@ -355,8 +355,8 @@ fn prints_net_grant(report: &CheckReport, sends: &[String]) -> bool {
 
 /// The secrets other than `name` whose rule reads the host of their URL from the secret
 /// (`host_from_self`) on a sink that reaches hosts, that a task sends, and that no rule on that
-/// sink pins `dest` for, by name: `permits.net.http` bounds each of those URLs at run, so a grant of `dest` would let it
-/// reach `dest`.
+/// sink pins `dest` for, by name: `permits.net.http` bounds each of those URLs at run, so a grant
+/// of `dest` would let it reach `dest`.
 fn self_urls_reaching<'r>(report: &'r CheckReport, name: &str, dest: &str) -> Vec<&'r str> {
     let journey = &report.data_journey;
     let mut names: Vec<&str> = journey

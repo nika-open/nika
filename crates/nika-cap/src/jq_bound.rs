@@ -67,8 +67,9 @@
 //! updates in a pipeline or in the right side of another, and each update operator), the deepest
 //! program the estimate admits compiles and evaluates on a 1 MiB stack (the size of wasm32's)
 //! and on the 2 MiB stack of a runtime worker; a debug build needs about seven times the stack.
-//! Those programs run in a child process, so one that does not return fails the test. Over
-//! generated programs, the scan refuses as malformed exactly what jaq's lexer refuses.
+//! Those programs run in a child process: a program that ends the child fails the test, never
+//! the test runner. Over generated programs, the scan refuses as malformed exactly what jaq's
+//! lexer refuses.
 //!
 //! Measured on 27 November 2026 and not held by a test: the 591 literal programs of the examples,
 //! the pack and the specification all pass, the deepest estimate at 202 and nine in ten at 91 or

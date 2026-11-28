@@ -4,7 +4,7 @@
 //! The estimate against jaq's own tree: programs are parsed with jaq-core, the height of each
 //! parsed term is measured, and the estimate is never below it.
 //!
-//! The height counts what jaq nests as it parses, compiles and evaluates: one level per node,
+//! The height counts what jaq nests as it parses and compiles: one level per node,
 //! and one more per element of a list jaq compiles into a chain (`sum_or` for the entries of an
 //! object and the parts of a string, the nested `Ite` of an `if`'s branches, the steps of a path,
 //! the arguments of a call, the elements of a pattern). An object entry written as its key alone
@@ -47,8 +47,8 @@ fn height(term: &Term<&str>) -> usize {
     measure(term).0
 }
 
-/// `(height, update)`: how deep jaq nests `term` as it parses, compiles and runs it, and how deep
-/// it nests updating it as a path (jaq-core's `update`). There a pipe runs its right side's update
+/// `(height, update)`: how deep jaq nests `term` as it parses and compiles it, and how deep it
+/// nests updating it as a path (jaq-core's `update`). There a pipe runs its right side's update
 /// inside its left side's, so both add; a `,`, an `if` or a `//` updates one part at a time; a path
 /// updates its base, then each step inside the one before. What updates no path (a number, an
 /// object, a nested update, a `label`, a `try`) errors at once and costs its height. The model

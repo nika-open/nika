@@ -62,11 +62,13 @@
 //! and holds that the estimate is never below it.
 //!
 //! What tests hold, with jaq-core 3.1.1 in a release build: for each construct, for mixes of
-//! them and for each shape an update nests through, the deepest program the estimate admits
-//! compiles and evaluates on a 1 MiB stack (the size of wasm32's) and on the 2 MiB stack of a
-//! runtime worker; a debug build needs about seven times the stack. Those programs run in a child
-//! process, so one that does not return fails the test. Over generated programs, the scan
-//! refuses as malformed exactly what jaq's lexer refuses.
+//! them and for the update shapes they build, each written inline in the program (an update of a
+//! group, doubled up to three times, of a long path or after a long pipeline, a chain of updates,
+//! updates in a pipeline or in the right side of another, and each update operator), the deepest
+//! program the estimate admits compiles and evaluates on a 1 MiB stack (the size of wasm32's)
+//! and on the 2 MiB stack of a runtime worker; a debug build needs about seven times the stack.
+//! Those programs run in a child process, so one that does not return fails the test. Over
+//! generated programs, the scan refuses as malformed exactly what jaq's lexer refuses.
 //!
 //! Measured on 27 November 2026 and not held by a test: the 591 literal programs of the examples,
 //! the pack and the specification all pass, the deepest estimate at 202 and nine in ten at 91 or
@@ -91,12 +93,10 @@
 //! the bound admits needs 369 KiB of stack to compile and run in a release build (a chain of 252
 //! operators); the update shapes were not measured so.
 //!
-//! The scan does not bound evaluation that goes through a definition: how deep a call goes, and
-//! how deep an update of a call goes (it updates through the definition's body), depends on the
-//! definitions it reaches and on the data, not on how the program is written, so a program within
-//! the bound that calls a definition can need more stack than that, and nothing here limits it.
-//!
-//! The bound judges the program's text, not its evaluation.
+//! The bound judges the program's text, not its evaluation. Its estimate counts an update whose
+//! left side is written in the program. An update that goes through a definition or a filter
+//! argument is not bounded by this estimate, even when no definition it reaches recurses, and
+//! neither is how deep a call goes.
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;

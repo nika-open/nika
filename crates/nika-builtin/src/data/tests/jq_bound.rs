@@ -2,8 +2,10 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! The bound on a `nika:jq` program, held where the run hands it to jaq: what it refuses is a
-//! typed refusal, and what it admits lexes and compiles within a worker's stack. The bound
-//! judges the program's text, not its evaluation.
+//! typed refusal, and what it admits lexes and compiles within a worker's stack; the shapes these
+//! tests build, each written inline, evaluate there too. The bound judges the program's text, not
+//! its evaluation: an update that goes through a definition or a filter argument is not bounded
+//! by it.
 
 use super::{args, jq};
 

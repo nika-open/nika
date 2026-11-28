@@ -94,6 +94,8 @@
 //! how deep an update of a call goes (it updates through the definition's body), depends on the
 //! definitions it reaches and on the data, not on how the program is written, so a program within
 //! the bound that calls a definition can need more stack than that, and nothing here limits it.
+//!
+//! The bound judges the program's text, not its evaluation.
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;

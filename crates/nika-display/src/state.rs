@@ -18,6 +18,8 @@ use nika_event::{Event, EventKind};
 use nika_types::resource::Value;
 
 mod harness_media;
+mod seat_notices;
+pub(crate) use seat_notices::NOTICES_LISTED;
 
 /// What the stream has said about one task so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +69,11 @@ pub struct TaskRow {
     /// terminal note overwrites `note`, this survives for the verdict
     /// surface.
     pub model: Option<String>,
+    /// What the task's seat's harness told the person apart from its answer, as its terminal
+    /// frame recorded it (`seat_notices` · `seat_notice_count`, on every terminal, a skip and a
+    /// stop included) or its pause frame: its own slot, never `warning`, which an empty
+    /// answer's caution reads.
+    pub(crate) seat_notices: Option<seat_notices::SeatNotices>,
     /// The task's output as ONE compact JSON text — the ADR-099 `output`
     /// trace field on `task_completed` / `task_cache_hit`. `None` when
     /// the frame carried none: a skip · a failure · an older engine's
@@ -486,11 +493,7 @@ impl RunView {
                     self.stamp_terminal(i, ts, event, usd);
                 }
             }
-            EventKind::TaskSkipped => {
-                if let Some(i) = self.touch(event, TaskState::Skipped) {
-                    self.rows[i].ended_ms = Some(ts);
-                }
-            }
+            EventKind::TaskSkipped => self.skip_row(event, ts),
             // §3.1 `↻` — the attempt failed · the TASK has not · the row
             // holds yellow until the terminal frame replaces it.
             EventKind::TaskRetrying => {
@@ -529,7 +532,7 @@ impl RunView {
             EventKind::WorkflowPaused => {
                 let task = str_field(event, "task").unwrap_or("a prompt").to_owned();
                 self.workflow_detail = Some(format!("paused · awaiting an answer for `{task}`"));
-                self.touch(event, TaskState::Paused);
+                self.pause_row(event);
                 self.paused_task = Some(task);
                 self.paused_mode = str_field(event, "mode").map(str::to_owned);
                 self.paused_message = str_field(event, "message").map(str::to_owned);
@@ -539,6 +542,23 @@ impl RunView {
             // today. `#[non_exhaustive]` future kinds render nothing
             // rather than lying.
             _ => {}
+        }
+    }
+
+    /// A skipped task's row settles and keeps the notices its seat sent before the skip (a
+    /// failure its policy skips), like every other terminal.
+    fn skip_row(&mut self, event: &Event, ts: i64) {
+        if let Some(i) = self.touch(event, TaskState::Skipped) {
+            self.rows[i].ended_ms = Some(ts);
+            self.rows[i].seat_notices = seat_notices::SeatNotices::of(event);
+        }
+    }
+
+    /// The row of the task a run paused at turns `◇` and keeps the notices its seat sent: they
+    /// ride the pause frame, since a paused task never settles.
+    fn pause_row(&mut self, event: &Event) {
+        if let Some(i) = self.touch(event, TaskState::Paused) {
+            self.rows[i].seat_notices = seat_notices::SeatNotices::of(event);
         }
     }
 
@@ -631,6 +651,7 @@ impl RunView {
             let row = &mut self.rows[i];
             row.started_ms = Some(ts);
             row.items_json = None;
+            row.seat_notices = None;
             if row.started_note.is_none() && !row.note.is_empty() {
                 row.started_note = Some(row.note.clone());
             }
@@ -698,6 +719,8 @@ impl RunView {
         }
         // #1276 · #1397 · a fan-out's item table survives to the readers.
         row.items_json = items;
+        // A seat's notices, on a success and on a failure alike.
+        row.seat_notices = seat_notices::SeatNotices::of(event);
         // F-O1 · a task whose value is untrusted names its born origin on
         // every prose surface, not only in the JSON.
         if str_field(event, "integrity") == Some("untrusted")
@@ -741,6 +764,8 @@ impl RunView {
         let culprit = str_field(event, "blocked_by").map(str::to_owned);
         if let Some(i) = self.touch(event, TaskState::Cancelled) {
             self.rows[i].ended_ms = Some(ts);
+            // An operator's stop keeps the notices the seat surfaced before it.
+            self.rows[i].seat_notices = seat_notices::SeatNotices::of(event);
             let task_id = self.rows[i].id.clone();
             if let Some(culprit) = culprit {
                 self.blocked_by.insert(task_id, culprit);
@@ -769,6 +794,7 @@ impl RunView {
                 duration_ms: None,
                 cost_usd: None,
                 model: None,
+                seat_notices: None,
                 output_json: None,
                 tokens: None,
                 tokens_in: None,

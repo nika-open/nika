@@ -84,3 +84,35 @@ during the turn joins `changed_mid_turn` as `service_tier=<value>` (or
 `service_tier=unoffered`), and `moved_refusal()` then owes a refusal like a
 moved model or effort. No field states the tier a turn carried or the tier that
 served it: an ACP prompt result names neither.
+
+## Harness notices
+
+`HarnessEvent::Notice { notice }` carries what a harness told the person apart
+from its answer (ACP `notice`): never message text, never a verdict, whatever
+its `NoticeSeverity` (`info` · `warning` · `error` · `other`, the last for any
+other word, which is not kept). `HarnessNotice::new` refuses a title that would
+show nothing (`text::blank`) and keeps the texts it is given as they are (the
+ACP reader has taken a host's repeated label off the description first, see
+`nika-acp`), line breaks and control characters included, bounded in bytes: the
+title to `MAX_TITLE_BYTES` (4 KiB) and the description to
+`MAX_DESCRIPTION_BYTES` (16 KiB), cut on a character boundary and ending with
+`MARKER` (`…`). The fields are read through accessors only. A backend surfaces
+at most `MAX_SURFACED_PER_TURN` (16) notices a turn and counts every one in
+`HarnessOutcome.notices`. The texts are unmasked. The order is fold, mask, cut:
+a consumer folds each text onto one line (`text::one_line`), masks the run's
+secrets in the folded text, then cuts it with `HarnessNotice::shown(text, max)`
+to `SHOWN_TITLE_CHARS` (256) or `SHOWN_DESCRIPTION_CHARS` (1,000) characters,
+the last being the marker (on a folded text its own fold only drops a blank the
+cut left before the marker). A cut of a masked text shows nothing the text did
+not. The byte bound's cut comes earlier and can end inside a secret: the run's
+sink masks the head it leaves from 4 bytes, and a shorter head may stay in view.
+
+## Received text
+
+`text::one_line` is the one fold of received words onto a line a terminal cannot
+be steered by: a run of control and whitespace characters becomes one space,
+invisible characters (`text::invisible`: soft hyphen, zero-width and direction
+characters, variation selectors, tags and the other format characters the run's
+display refuses to print) are removed, and the ends are trimmed.
+`text::blank` says a text would show nothing. Provider error messages, the ACP
+wire and harness notices use it.

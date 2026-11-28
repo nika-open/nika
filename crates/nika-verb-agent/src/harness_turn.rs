@@ -63,6 +63,7 @@ pub(crate) fn report(outcome: &HarnessOutcome, input: &AgentInput) -> SeatReport
     seat.context = outcome.context;
     seat.cost_estimate.clone_from(&outcome.cost_estimate);
     seat.last_message.clone_from(&outcome.last_message);
+    seat.notices = outcome.notices;
     seat
 }
 

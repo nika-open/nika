@@ -14,6 +14,11 @@ use crate::theme::{Role, Theme};
 /// keeps a typical frame graceful under 80 columns.
 const NOTE_COL_CAP: usize = 40;
 
+/// The columns the live frame is laid out for (its note column's cap and its meter's rule keep
+/// a typical frame under them). The live frame is repainted by counting its lines, so a line of
+/// received words is cut to them rather than left to wrap.
+const LIVE_COLUMNS: usize = 80;
+
 /// Render one frame of the run card.
 #[must_use]
 pub fn frame(view: &RunView, theme: &Theme, tick: usize) -> Vec<String> {
@@ -186,6 +191,7 @@ fn frame_impl(view: &RunView, theme: &Theme, tick: usize, outputs: bool) -> Vec<
     }
 
     lines.extend(warning_lines(view, theme));
+    lines.extend(notice_lines(view, theme, Some(LIVE_COLUMNS)));
     lines.extend(caution_lines(view, theme));
     lines.push(meter_line(view, theme));
     // The HUD bar under the meter — interactive surface only (the
@@ -251,6 +257,113 @@ fn warning_lines(view: &RunView, theme: &Theme) -> Vec<String> {
             ))
         })
         .collect()
+}
+
+/// The most notice lines one task prints; one more line says how many more arrived.
+const NOTICES_SHOWN: usize = 3;
+
+/// The most columns a task id takes in the lead of a live notice line, its marker included: a
+/// longer id is cut, so every notice line keeps room for its words within the frame.
+const LIVE_ID_COLUMNS: usize = 24;
+
+/// The seat notice block, printed after the task rows: what a seat's harness told the person
+/// apart from its answer, one `⚠ <task> · seat <severity> · <title> · <description>` line per
+/// notice its terminal frame recorded, `warning` and `error` in the warn role, `info` and
+/// `other` quieter (`·`), at most [`NOTICES_SHOWN`] per task, then one line saying how many
+/// more arrived and that the trace lists at most [`crate::state::NOTICES_LISTED`]. With
+/// `columns` (the live frame) the task id is cut past [`LIVE_ID_COLUMNS`], the line that says
+/// how many more is said in fewer words (whole in 80 columns beside an id of 24), and each line
+/// is cut to them with the marker; without (the plain summary) every line is whole. Beside the
+/// OBS-E warnings, never in them: an empty answer's caution reads an empty `warning`.
+// `&Theme` to match the frame borrows that thread it here.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn notice_lines(view: &RunView, theme: &Theme, columns: Option<usize>) -> Vec<String> {
+    let mark = |loud: bool| match (loud, theme.ascii) {
+        (true, true) => ("!", Role::Warn),
+        (true, false) => ("\u{26a0}", Role::Warn),
+        (false, true) => ("-", Role::Dim),
+        (false, false) => ("\u{b7}", Role::Dim),
+    };
+    let line = |id: &str, loud: bool, words: &str| {
+        let (mark, role) = mark(loud);
+        let id = match columns {
+            Some(_) => fit(id, LIVE_ID_COLUMNS),
+            None => std::borrow::Cow::Borrowed(id),
+        };
+        // `  ` · the one-column mark · ` ` · the id · ` · `
+        let lead = 7 + id.chars().map(columns_of).sum::<usize>();
+        let words = match columns {
+            Some(columns) => fit(words, columns.saturating_sub(lead)),
+            None => std::borrow::Cow::Borrowed(words),
+        };
+        format!(
+            "  {} {id} \u{b7} {}",
+            theme.paint(role, mark),
+            theme.paint(role, &words)
+        )
+    };
+    let mut lines = Vec::new();
+    for row in view.rows() {
+        let Some(notices) = &row.seat_notices else {
+            continue;
+        };
+        for notice in notices.listed.iter().take(NOTICES_SHOWN) {
+            let mut words = format!("seat {} \u{b7} {}", notice.severity.word(), notice.title);
+            if let Some(description) = &notice.description {
+                words.push_str(" \u{b7} ");
+                words.push_str(description);
+            }
+            lines.push(line(&row.id, notice.severity.loud(), &words));
+        }
+        let printed = notices.listed.len().min(NOTICES_SHOWN);
+        let more = notices
+            .count
+            .saturating_sub(u64::try_from(printed).unwrap_or(u64::MAX));
+        if more > 0 {
+            let listed = crate::state::NOTICES_LISTED;
+            let words = if columns.is_some() {
+                format!("at least {more} more \u{b7} the trace lists at most {listed}")
+            } else {
+                let noun = if more == 1 { "notice" } else { "notices" };
+                format!(
+                    "at least {more} more seat {noun} arrived \u{b7} the trace lists at most \
+                     {listed}"
+                )
+            };
+            lines.push(line(&row.id, false, &words));
+        }
+    }
+    lines
+}
+
+/// The columns `c` takes on a terminal, counted high since this crate holds no width table:
+/// one below U+1100 and in the Latin, Greek and punctuation blocks above it, two for every
+/// other character. A line counted high is cut early, never wider than its frame.
+fn columns_of(c: char) -> usize {
+    if c < '\u{1100}' || ('\u{1e00}'..='\u{206f}').contains(&c) {
+        1
+    } else {
+        2
+    }
+}
+
+/// `words` within `columns`: whole when they fit, else their head and the marker `…`.
+fn fit(words: &str, columns: usize) -> std::borrow::Cow<'_, str> {
+    if words.chars().map(columns_of).sum::<usize>() <= columns {
+        return std::borrow::Cow::Borrowed(words);
+    }
+    let room = columns.saturating_sub(1);
+    let mut used = 0;
+    let mut cut = String::new();
+    for c in words.chars() {
+        used += columns_of(c);
+        if used > room {
+            break;
+        }
+        cut.push(c);
+    }
+    cut.push('\u{2026}');
+    std::borrow::Cow::Owned(cut)
 }
 
 /// The footer meter: progress · live cost vs ceiling · wall clock. The
@@ -362,6 +475,7 @@ pub fn stream_settled_line(
 #[must_use]
 pub fn stream_summary(view: &RunView, theme: &Theme, notes: &[String]) -> Vec<String> {
     let mut lines = warning_lines(view, theme);
+    lines.extend(notice_lines(view, theme, None));
     lines.extend(caution_lines(view, theme));
     lines.push(plain_totals_line(view, theme));
     lines.push(meter_line(view, theme));
@@ -873,7 +987,10 @@ fn quoted_question(message: &str) -> Option<String> {
 /// The Unicode format characters (general category Cf): invisible, yet they
 /// reorder what a terminal shows (the bidirectional controls), join or split
 /// words unseen (the zero-width characters) or carry hidden text (the tags).
-fn is_format_char(c: char) -> bool {
+/// The run's fold of received words (`nika_kernel::ai::text::invisible`)
+/// drops every one of them, so a notice line the run recorded prints here; a
+/// test on each side pins the same sample list.
+pub(crate) fn is_format_char(c: char) -> bool {
     matches!(
         c,
         '\u{00ad}'

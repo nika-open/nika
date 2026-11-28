@@ -228,6 +228,7 @@ fn seat_facts(seat: nika_verb_agent::SeatReport) -> crate::usage::SeatFacts {
         context: seat.context.map(|context| (context.used, context.size)),
         cost_estimate: seat.cost_estimate.map(|cost| cost.to_json().to_string()),
         transcript: seat.transcript,
+        notices: seat.notices,
     }
 }
 

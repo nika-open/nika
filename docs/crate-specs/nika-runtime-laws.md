@@ -80,6 +80,45 @@ redacting sink examines terminal output JSON structurally: a secret key or
 any changed value withholds the whole map instead of publishing rewritten
 JSON. Absence, an empty object, truncation and withholding stay distinct.
 
+A seat's notices ride a frame as `seat_notices`, a payload field (a JSON array
+of `{attempt, iteration, severity, title, description}` objects whose texts
+arrive as the wire reader read them: as received but for a host's label, bounded
+in bytes by the kernel). The sink writes back only rows it understands (`title`
+and `description` strings, `severity` one of the kernel's words, `attempt` and
+`iteration` unsigned numbers): a row with another key or shape, like a field
+that is not that JSON, reads `***`. Before the sink, the wire reader takes a
+host's label off the description's lines when every line that is not blank
+starts with the title's label, `<name> says: `, the name 1 to 80 UTF-16 units
+without a colon (or with the description's first line's when the title has none,
+that line keeping it), also a line that is only the label without its blank (an
+empty last line the adapter trimmed). Claude Code puts such a label before every
+line of a hook's message; the reader takes it off any seat's notice of that
+shape, so a secret on several lines of a hook's message is seen as written. The
+sink masks every run secret, whatever its length, as written or JSON-escaped
+(serde_json's escaping), wherever it appears in a notice's words once they are
+put on one line, whole, also when one secret holds or overlaps another; a secret
+split between the title and the description at one of its blanks or line breaks;
+and the head, from 4 bytes, of a secret the byte bound cut. A text the byte
+bound cut is a folded text that ends with the marker `…`, so a text the seat
+ended with its own `…` counts as cut. It does not see a head shorter than 4
+bytes at that cut, a secret an adapter rewrote (encoded, its markdown markers
+removed as claude-agent-acp's plain-text pass does, wrapped inside a word), a
+secret another writer escaped (`\u00e9` for `é`, an escaped `<`, `>`, `&` or
+`/`), a secret escaped twice, a secret whose own lines each start with such a
+label (from any seat), or a secret spread over two notices. One rule makes a
+row's lines: fold, mask, cut. Each text is folded with `one_line`, whole; every
+hit is then found on the folded texts before any is masked, with the forms of
+each secret (folded as written and JSON-escaped, once when the sink is built):
+each occurrence of each form, overlapping ones included; before the byte bound's
+marker, the longest tail that is a head of a form; and the two parts of a form
+split at one of its blanks, the title (without its marker when the byte bound
+cut it) ending with the first, or cut by the byte bound, and the description
+starting with the second, or cut inside it with 4 bytes or more of the form in
+view. The union of the hits is masked once, each merged run of them becoming
+`***`, and `HarnessNotice::shown` cuts the line (256 characters for a title,
+1,000 for a description). Nothing is masked after the cut, and no line runs past
+its bound.
+
 `retry::{delay_ms, rand_unit}` owns the existing pure ramp, clamp and seeded
 jitter arithmetic. Runtime keeps retry admission, attempts and injected-clock
 sleep; moving the arithmetic grants no new execution authority.

@@ -153,6 +153,62 @@ pub(crate) fn image_rows(events: &[StampedAgentEvent]) -> Vec<serde_json::Value>
     events.iter().filter_map(row).collect()
 }
 
+/// The most notices a terminal frame lists, the latest: two turns at the per-turn bound, a task
+/// and the repair of its `schema:`. The count says how many there were in all.
+pub(crate) const NOTICES_LISTED: usize = 32;
+
+/// What a seat's harness told the person apart from its answer, across the task's attempts, as
+/// its terminal frame records it: the latest [`NOTICES_LISTED`] notices it surfaced, in arrival
+/// order, each with its `attempt` (and its item's index, `iteration`, under `for_each`), and
+/// how many it received. `counted` is the count the settling attempt's report gives (every
+/// notice of its turns, those past the per-turn bound included); an earlier attempt, a failure,
+/// a `for_each` item and a recovery that waited on another task count only what they surfaced,
+/// so the count is at least the notices that arrived there. `None` when no notice arrived. The
+/// words are received text: the sink folds, masks and cuts them into their lines.
+pub(crate) fn seat_notices(
+    events: &[StampedAgentEvent],
+    settling: u32,
+    counted: u32,
+) -> Option<crate::usage::SeatNotices> {
+    let notices = || {
+        events.iter().filter_map(|stamped| match &stamped.event {
+            AgentEvent::HarnessNotice { notice } => Some((stamped, notice)),
+            _ => None,
+        })
+    };
+    let as_count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let settled = notices()
+        .filter(|(stamped, _)| stamped.attempt == settling)
+        .count();
+    let surfaced = notices().count();
+    let past_the_bound = u64::from(counted).saturating_sub(as_count(settled));
+    let count = as_count(surfaced).saturating_add(past_the_bound);
+    if count == 0 {
+        return None;
+    }
+    let listed: Vec<serde_json::Value> = notices()
+        .skip(surfaced.saturating_sub(NOTICES_LISTED))
+        .map(|(stamped, notice)| {
+            let mut row = serde_json::json!({
+                "attempt": stamped.attempt,
+                "severity": notice.severity().as_str(),
+                "title": notice.title(),
+            });
+            if let Some(iteration) = stamped.iteration {
+                row["iteration"] = serde_json::Value::from(iteration);
+            }
+            if let Some(description) = notice.description() {
+                row["description"] = serde_json::Value::from(description);
+            }
+            row
+        })
+        .collect();
+    Some(crate::usage::SeatNotices {
+        count,
+        listed: serde_json::Value::Array(listed).to_string(),
+    })
+}
+
 /// Emit one task's buffered agent decisions onto the canonical stream
 /// (settle pass · the pens are the caller's).
 ///
@@ -188,15 +244,21 @@ pub(crate) fn emit_agent_events(
 /// its agent loop took before the pause (the harness session's confinement, every ask judged,
 /// the one that escalated) are authority exercised, journaled beside the pause and before it
 /// (NIK-266 · the gate question alone named no decision). A resume reads only settled tasks,
-/// so these frames never change what it replays.
+/// so these frames never change what it replays. Returns the notices its seat sent, which the
+/// pause frame records.
 pub(crate) fn emit_paused_decisions(
     finish: &crate::task::Finish,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
-) {
-    if let crate::task::SettleAs::Ran(ran) = &finish.settle {
-        emit_agent_events(&finish.id, &ran.agent_events, stamper, sink);
-    }
+) -> Option<crate::usage::SeatNotices> {
+    let crate::task::SettleAs::Ran(ran) = &finish.settle else {
+        return None;
+    };
+    emit_agent_events(&finish.id, &ran.agent_events, stamper, sink);
+    let counted = (ran.usage.as_ref())
+        .and_then(|usage| usage.seat.as_ref())
+        .map_or(0, |seat| seat.notices);
+    seat_notices(&ran.agent_events, ran.attempts(), counted)
 }
 
 /// Map ONE agent decision onto its canonical kind + specific fields
@@ -351,6 +413,55 @@ fn reason_slug(reason: NudgeReason) -> &'static str {
 #[allow(clippy::panic, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// A seat's notices across its attempts: the frame lists those surfaced in arrival order (the
+    /// latest [`NOTICES_LISTED`]), each with its attempt, and counts them, plus those the settling
+    /// attempt's report counted past the per-turn bound. A failure, with no report, counts what it
+    /// surfaced; no notice, no record.
+    #[test]
+    fn seat_notices_list_every_attempt_and_count_past_the_bound() {
+        use nika_kernel::ai::harness::{HarnessNotice, NoticeSeverity};
+        let stamped = |attempt: u32, title: &str| StampedAgentEvent {
+            attempt,
+            iteration: None,
+            event: AgentEvent::HarnessNotice {
+                notice: HarnessNotice::new(NoticeSeverity::Warning, title)
+                    .expect("a notice")
+                    .with_description("compacted"),
+            },
+        };
+        let mut events = vec![stamped(1, "first attempt")];
+        events.extend((1..=16).map(|n| stamped(2, &format!("notice {n}"))));
+        let notices = seat_notices(&events, 2, 20).expect("notices");
+        assert_eq!(notices.count, 21, "seventeen surfaced, four past the bound");
+        let listed: serde_json::Value = serde_json::from_str(&notices.listed).expect("JSON");
+        assert_eq!(listed.as_array().map(Vec::len), Some(17));
+        assert_eq!(
+            listed[0],
+            serde_json::json!({"attempt": 1, "severity": "warning", "title": "first attempt",
+                "description": "compacted"})
+        );
+        assert_eq!(listed[16]["title"], "notice 16");
+        assert_eq!(seat_notices(&events[..1], 1, 0).map(|n| n.count), Some(1));
+        assert_eq!(seat_notices(&[], 1, 0), None);
+        let many: Vec<_> = (1..=40)
+            .map(|n| stamped(1, &format!("notice {n}")))
+            .collect();
+        let notices = seat_notices(&many, 1, 40).expect("notices");
+        let listed: serde_json::Value = serde_json::from_str(&notices.listed).expect("JSON");
+        assert_eq!(
+            (notices.count, listed.as_array().map(Vec::len)),
+            (40, Some(NOTICES_LISTED))
+        );
+        assert_eq!(
+            (listed[0]["title"].clone(), listed[31]["title"].clone()),
+            (
+                serde_json::json!("notice 9"),
+                serde_json::json!("notice 40")
+            ),
+            "the latest 32, in arrival order"
+        );
+    }
 
     /// P3 B5 — the harness bridge's judgment rides the NEP-0007 witness
     /// frame: SAME kind, SAME field names as the dispatch boundary's

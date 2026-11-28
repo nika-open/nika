@@ -193,7 +193,29 @@ words), `retry` a transient session failure, any other a refusal; codex-acp offe
 a `service` failure. This holds on `infer:` as on `agent:`. Without the extension
 codex-acp returns that error as answer text and `end_turn`, which the client cannot
 tell from an answer and never pattern-matches; claude-agent-acp rejects the prompt
-with a JSON-RPC error instead. An
+with a JSON-RPC error instead. The prompt session also advertises session
+notices (`clientCapabilities.session.notices: {}`), so it sends
+`{"_meta":{"jetbrains":{"air":{"capabilities":["sessionFailure"],"version":1}}},"session":{"notices":{}}}`;
+the conversation and the handshake probe send `{}`. An adapter told so sends a
+notice as a `notice` update instead of answer text. The client reads it
+leniently: its severity is `info`, `warning`, `error` or `other` (any other word,
+never echoed), its title is kept as received and its description too, but for a
+host's label: when every line of the description that is not blank starts with the
+label the title starts with, `<name> says: `, the name 1 to 80 UTF-16 units without
+a colon (as Claude Code puts before every line of a hook's message), or with the
+description's first line's when the title has none (that line keeps it), the label
+comes off those lines, and off a line that is only the label without its blank (an
+empty last line the adapter trimmed), whatever seat sent the notice, and the words
+are otherwise unchanged; both are bounded to 4 KiB and 16 KiB with a `…` marker, and
+a notice whose title would show nothing (only control, whitespace or invisible
+characters) is passed over. A notice that names another session than the one
+`session/new` opened is not counted. On `agent:` each one is counted for its turn
+(`HarnessOutcome::notices`) and the first 16 of a turn ride the stream as
+`HarnessEvent::Notice`; past that bound a notice is counted without its texts being
+read. The runtime masks the texts and puts them on the task's terminal frame, or on
+the pause frame of a turn paused at its gate (`seat_notice_count`, `seat_notices`).
+A one-shot profile accepts the kind as status and surfaces none. A notice never
+enters the turn's text, never starts or splits a message, and fails nothing. An
 agent → client call such as `fs/write_text_file` or `terminal/create` is answered
 with a JSON-RPC error (`-32601`) and journaled as a `permit_checked` deny, never
 an empty success the agent would read as served. Nika's authority over an

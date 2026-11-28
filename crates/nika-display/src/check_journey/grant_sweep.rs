@@ -10,17 +10,18 @@
 //!
 //! The shapes it covers: `page` sends to the URL in `secrets.hook`, whose rule on `nika:notify`
 //! reads its host from the secret, pins hooks.example.com or names no host, beside one request of
-//! [`KINDS`] (three of which add a rule of `hook` on `nika:fetch`), under the grant
+//! [`KINDS`] (four of which add a rule of `hook` on `nika:fetch`), under the grant
 //! `["hooks.example.com"]`, a grant that names no host, or no `permits:` block. The URL in
-//! `secrets.hook` is taken to be on hooks.example.com (for one kind, on off.example.com, a host
+//! `secrets.hook` is taken to be on hooks.example.com (for two kinds, on off.example.com, a host
 //! the pinned rule refuses), and a host computed at run on api.example.com. A host added for a
-//! request to the URL itself is the URL's own, a widening only while the file the round checks
-//! pins that rule to another host. The grants it applies: the grant idiom `add "<host>" to permits.net.http`
-//! anywhere in the console or a finding; a finding's grant of the tool and the host, and its grant
-//! of a host computed at run, each the host of that finding's request; the hosts of the
-//! `--infer-permits` block, and its notes and those of the report's `permits.notes` that ask for a
-//! host resolved at run, the host of that note's request. It does not cover a URL built from more than the secret, two self-URL secrets,
-//! an `agent:` request, or a refusal printed at run.
+//! request to the URL itself is the URL's own, a widening only while the file the round checks pins
+//! that rule to another host. The grants it applies: the grant idiom
+//! `add "<host>" to permits.net.http` anywhere in the console or a finding; a finding's grant of
+//! the tool and the host, and its grant of a host computed at run, each the host of that finding's
+//! request; the hosts of the `--infer-permits` block, and its notes and those of the report's
+//! `permits.notes` that ask for a host resolved at run, the host of that note's request. It does
+//! not cover a URL built from more than the secret, two self-URL secrets, an `agent:` request, or a
+//! refusal printed at run.
 
 use nika_check::{CheckReport, check};
 use nika_schema::parser::{ParseMode, parse};
@@ -70,9 +71,13 @@ enum Beside {
     /// `ping` fetches the URL in `secrets.hook` itself, which a second rule of `hook`, on
     /// `nika:fetch` with no host, allows, and that URL is on off.example.com.
     Elsewhere,
+    /// `ping` fetches the URL in `secrets.hook` itself under a second rule of `hook`, on
+    /// `nika:fetch`, that reads its host from the secret whatever the shape of the first, and that
+    /// URL is on off.example.com.
+    ElsewhereFromSelf,
 }
 
-const KINDS: [Beside; 10] = [
+const KINDS: [Beside; 11] = [
     Beside::PinnedRule,
     Beside::OpenRule,
     Beside::Bare,
@@ -83,6 +88,7 @@ const KINDS: [Beside; 10] = [
     Beside::Ping,
     Beside::ExecComputed,
     Beside::Elsewhere,
+    Beside::ElsewhereFromSelf,
 ];
 
 /// A file of the family: `page` sends to the URL in `secrets.hook`, beside one request, under
@@ -105,7 +111,7 @@ impl File {
 
     /// The host the URL in `secrets.hook` is on.
     fn url_host(&self) -> &'static str {
-        if self.beside == Beside::Elsewhere {
+        if matches!(self.beside, Beside::Elsewhere | Beside::ElsewhereFromSelf) {
             "off.example.com"
         } else {
             SELF_HOST
@@ -131,6 +137,9 @@ impl File {
         let rule = match self.beside {
             Beside::Carrier | Beside::Elsewhere => format!("{clause} }}, {{ to: \"nika:fetch\""),
             Beside::Ping => format!("{clause} }}, {{ to: \"nika:fetch\"{clause}"),
+            Beside::ElsewhereFromSelf => {
+                format!("{clause} }}, {{ to: \"nika:fetch\", host_from_self: true")
+            }
             _ => clause.to_owned(),
         };
         let send = "  send:\n    invoke: { tool: \"nika:fetch\", args: { url: \
@@ -183,7 +192,7 @@ impl File {
                 "  exec: [\"curl\"]\n",
                 "  run:\n    exec: { command: [\"curl\", \"https://${{ inputs.h }}/v1\"] }\n",
             ),
-            Beside::Ping | Beside::Elsewhere => (
+            Beside::Ping | Beside::Elsewhere | Beside::ElsewhereFromSelf => (
                 "",
                 "",
                 "  ping:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ secrets.hook }}\" \
@@ -428,11 +437,12 @@ fn the_sweep_reaches_every_grant_site() {
         codes(&File::new(Hook::Pinned, Beside::Bare), "page"),
         ["NIKA-SEC-006"]
     );
-    let elsewhere = File::new(Hook::Pinned, Beside::Elsewhere);
-    assert!(
-        teaches_self(&printed(&elsewhere)),
-        "the refusal on `page` beside a request to the URL itself teaches the self shape"
-    );
+    for beside in [Beside::Elsewhere, Beside::ElsewhereFromSelf] {
+        assert!(
+            teaches_self(&printed(&File::new(Hook::Pinned, beside))),
+            "the refusal on `page` beside a request to the URL itself teaches the self shape"
+        );
+    }
     let mut granted = File::new(Hook::Open, Beside::Bare);
     granted
         .net

@@ -66,8 +66,10 @@ fn fold(set: &BTreeSet<String>) -> BTreeSet<String> {
 /// than adding beside it, and hands back the statement the report needs.
 /// Two concerns, one lane: both answer « what does this file's boundary
 /// look like », one when it is absent and one when it is too wide. It
-/// reads the flow facts and the escapes the check computed, so the
-/// permits inference runs once per check.
+/// reads the flow facts and the escapes the check computed: the report's
+/// permits statement comes from one inference over the check's own flow
+/// facts, and the certificate keeps its own
+/// [`infer`](crate::permits_infer::infer).
 pub(super) fn lane(
     wf: &nika_schema::raw::RawWorkflow,
     flow: &crate::flow::FlowFacts,

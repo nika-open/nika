@@ -195,8 +195,9 @@ pub(super) struct Inference {
 }
 
 /// [`infer_block`] over `flow`, the facts a check already computed for `wf`, beside what the body
-/// reaches, so a check infers once: the hosts the block leaves out are kept and restored for
-/// `needed`.
+/// reaches: the report's permits statement comes from this one inference over the check's own flow
+/// facts, and the certificate keeps its own [`infer`]. The hosts the block leaves out are kept and
+/// restored for `needed`.
 pub(super) fn infer_block_with(wf: &RawWorkflow, flow: &FlowFacts) -> Inference {
     let mut c = collect_workflow(wf);
     let partial = PartialFaces {

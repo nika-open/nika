@@ -78,20 +78,25 @@ tasks:
 #[test]
 fn a_secret_iterated_over_but_never_sent_reaches_no_destination() {
     let out = console(&relay("crm.example.com", false));
-    assert_eq!(
-        rung(&out, "SECRETS"),
-        [" ✔ SECRETS  declared secrets used · 1 egress rule declared · model echo untracked"],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")
+            == [
+                " ✔ SECRETS  declared secrets used · 1 egress rule declared · model echo untracked"
+            ],
+        "a secret iterated over but never sent reaches no destination"
     );
-    assert_eq!(
-        rung(&out, "JOURNEY"),
-        [
-            " ✔ JOURNEY sensitive · 0 sources · 1 destination · 0 model endpoints · no secret \
+    assert!(
+        rung(&out, "JOURNEY")
+            == [
+                " ✔ JOURNEY sensitive · 0 sources · 1 destination · 0 model endpoints · no secret \
              reaches an external destination"
-        ],
-        "{out}"
+            ],
+        "a secret iterated over but never sent reaches no destination"
     );
-    assert!(!out.contains("sanctioned secret flow"), "{out}");
+    assert!(
+        !out.contains("sanctioned secret flow"),
+        "a secret iterated over but never sent reaches no destination"
+    );
 }
 
 /// The item the request reads through a binding, to the host the rule pins: the flow and both
@@ -99,23 +104,24 @@ fn a_secret_iterated_over_but_never_sent_reaches_no_destination() {
 #[test]
 fn a_secret_sent_through_its_item_to_the_pinned_host_is_named() {
     let out = console(&relay("other.example.com", true));
-    assert_eq!(
-        rung(&out, "SECRETS"),
-        [
-            " ⚠ SECRETS  1 sanctioned secret flow by declaration · review consent before the run \
-             · model echo untracked",
-            " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:fetch · \
-             host pinned",
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")
+            == [
+                " ⚠ SECRETS  1 sanctioned secret flow by declaration · review consent before the \
+                 run · model echo untracked",
+                " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to \
+                 nika:fetch · host pinned",
+            ],
+        "a secret sent through its item to the pinned host is named"
     );
-    assert_eq!(
-        rung(&out, "JOURNEY"),
-        [
-            " ⚠ JOURNEY regulated · 0 sources · 1 destination · 0 model endpoints",
-            " ⚠ JOURNEY secret `token` flows to other.example.com · review consent before the run",
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "JOURNEY")
+            == [
+                " ⚠ JOURNEY regulated · 0 sources · 1 destination · 0 model endpoints",
+                " ⚠ JOURNEY secret `token` flows to other.example.com · review consent before the \
+                 run",
+            ],
+        "a secret sent through its item to the pinned host is named"
     );
 }
 
@@ -132,16 +138,24 @@ fn a_secret_sent_through_its_item_elsewhere_is_the_finding() {
         .filter(|f| f.kind == "secret_leak")
         .map(|f| format!(" ✖ SECRETS  [NIKA-SEC-006] {}", f.message))
         .collect();
-    assert_eq!(leaks.len(), 1, "{:?}", report.findings);
-    let out = console_of(&report, &wf, &yaml);
-    assert_eq!(rung(&out, "SECRETS"), leaks, "{out}");
     assert_eq!(
-        rung(&out, "JOURNEY"),
-        [
-            " ⚠ JOURNEY regulated · 0 sources · 1 destination · 0 model endpoints",
-            " ⚠ JOURNEY secret `token` flows to other.example.com · review consent before the run",
-        ],
-        "{out}"
+        leaks.len(),
+        1,
+        "a secret sent through its item elsewhere is the finding"
+    );
+    let out = console_of(&report, &wf, &yaml);
+    assert!(
+        rung(&out, "SECRETS") == leaks,
+        "a secret sent through its item elsewhere is the finding"
+    );
+    assert!(
+        rung(&out, "JOURNEY")
+            == [
+                " ⚠ JOURNEY regulated · 0 sources · 1 destination · 0 model endpoints",
+                " ⚠ JOURNEY secret `token` flows to other.example.com · review consent before the \
+                 run",
+            ],
+        "a secret sent through its item elsewhere is the finding"
     );
 }
 
@@ -158,13 +172,13 @@ fn a_row_names_the_host_the_rule_pins() {
     report.secret_leaks.clear();
     report.findings.retain(|f| f.kind != "secret_leak");
     let out = console_of(&report, &wf, &yaml);
-    assert_eq!(
-        rung(&out, "SECRETS")[1..],
-        [
-            " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:fetch \
-             pins crm.example.com, not other.example.com"
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")[1..]
+            == [
+                " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to \
+                 nika:fetch pins crm.example.com, not other.example.com"
+            ],
+        "a row names the host the rule pins"
     );
 }
 
@@ -177,15 +191,15 @@ fn a_row_names_the_pinned_host_and_the_open_rule_beside_it() {
         r#"egress: [{ to: "nika:fetch", host: "crm.example.com" }, { to: "nika:fetch" }]"#,
     );
     let out = console(&yaml);
-    assert_eq!(
-        rung(&out, "SECRETS")[1..],
-        [
-            " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:fetch \
-             pins crm.example.com, not other.example.com, and a rule with no host clears any \
-             host the tool reaches · exact form: egress: [{ to: \"nika:fetch\", host: \
-             \"other.example.com\" }]"
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")[1..]
+            == [
+                " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to \
+                 nika:fetch pins crm.example.com, not other.example.com, and a rule with no host \
+                 clears any host the tool reaches · exact form: egress: [{ to: \"nika:fetch\", \
+                 host: \"other.example.com\" }]"
+            ],
+        "a row names the pinned host and the open rule beside it"
     );
 }
 
@@ -235,16 +249,16 @@ tasks:
 #[test]
 fn a_pinned_rule_beside_an_open_one_is_offered_a_form_only_when_it_holds_every_flow() {
     let out = console(PINNED_AND_OPEN);
-    assert_eq!(
-        rung(&out, "SECRETS")[1..],
-        [
-            " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to nika:fetch · host \
-             pinned",
-            " ⚠ SECRETS  sanctioned · secret `token` → b.example.com · egress.to nika:fetch pins \
-             a.example.com, not b.example.com, and a rule with no host clears any host the tool \
-             reaches"
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")[1..]
+            == [
+                " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to nika:fetch · \
+                 host pinned",
+                " ⚠ SECRETS  sanctioned · secret `token` → b.example.com · egress.to nika:fetch \
+                 pins a.example.com, not b.example.com, and a rule with no host clears any host \
+                 the tool reaches"
+            ],
+        "a pinned rule beside an open one is offered a form only when it holds every flow"
     );
     let rules = "    egress:\n      - to: \"nika:fetch\"\n        host: \"a.example.com\"\n      - to: \
                  \"nika:fetch\"\n";
@@ -277,7 +291,7 @@ fn a_pinned_rule_beside_an_open_one_is_offered_a_form_only_when_it_holds_every_f
     );
     assert!(
         nika_check::check(&parsed(&applied)).secret_leaks.is_empty(),
-        "{applied}"
+        "a pinned rule beside an open one is offered a form only when it holds every flow"
     );
 }
 
@@ -295,14 +309,13 @@ fn a_pin_on_another_sink_is_named_under_that_sink() {
         .iter()
         .map(|row| row.split(" · exact form: ").next().unwrap_or(row))
         .collect();
-    assert_eq!(
-        rows,
-        [
+    assert!(
+        rows == [
             " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:notify \
              · nika:fetch pins crm.example.com on nika:notify, not other.example.com, and a rule \
              with no host clears any host the tool reaches"
         ],
-        "{out}"
+        "a pin on another sink is named under that sink"
     );
 }
 
@@ -321,17 +334,24 @@ fn a_secret_in_a_task_model_flows_to_its_model_route() {
             .filter(|f| f.kind == "secret_leak")
             .map(|f| format!(" ✖ SECRETS  [NIKA-SEC-006] {}", f.message))
             .collect();
-        assert_eq!(leaks.len(), 1, "{verb}: {:?}", report.findings);
-        let out = console_of(&report, &wf, &yaml);
-        assert_eq!(rung(&out, "SECRETS"), leaks, "{out}");
         assert_eq!(
-            rung(&out, "JOURNEY"),
-            [
-                " ⚠ JOURNEY regulated · 0 sources · 0 destinations · 0 model endpoints",
-                " ⚠ JOURNEY secret `token` flows to the model route of `ask` · no egress rule \
+            leaks.len(),
+            1,
+            "{verb}: a secret in a task model flows to its model route"
+        );
+        let out = console_of(&report, &wf, &yaml);
+        assert!(
+            rung(&out, "SECRETS") == leaks,
+            "a secret in a task model flows to its model route"
+        );
+        assert!(
+            rung(&out, "JOURNEY")
+                == [
+                    " ⚠ JOURNEY regulated · 0 sources · 0 destinations · 0 model endpoints",
+                    " ⚠ JOURNEY secret `token` flows to the model route of `ask` · no egress rule \
                  clears a route: name the model, or read it from `inputs:` or `const:`",
-            ],
-            "{out}"
+                ],
+            "a secret in a task model flows to its model route"
         );
     }
 }
@@ -350,13 +370,13 @@ tasks:
     infer: { prompt: hi, max_tokens: 10 }
 "#,
     );
-    assert_eq!(
-        rung(&out, "JOURNEY"),
-        [
-            " ✔ JOURNEY internal · 0 sources · 0 destinations · 0 model endpoints · no secret \
+    assert!(
+        rung(&out, "JOURNEY")
+            == [
+                " ✔ JOURNEY internal · 0 sources · 0 destinations · 0 model endpoints · no secret \
              reaches an external destination"
-        ],
-        "{out}"
+            ],
+        "a secret in the envelope model leaves the journey as it was"
     );
 }
 
@@ -405,12 +425,13 @@ tasks:
         r#"http: ["other.example.com", "api.example.com"]"#,
     );
     assert_eq!(codes(&applied), Vec::<String>::new());
-    assert_eq!(
-        rung(&console(&applied), "SECRETS")[1..],
-        [
-            " ⚠ SECRETS  sanctioned · secret `token` → api.example.com · egress.to nika:fetch · \
-             host pinned"
-        ]
+    assert!(
+        rung(&console(&applied), "SECRETS")[1..]
+            == [
+                " ⚠ SECRETS  sanctioned · secret `token` → api.example.com · egress.to nika:fetch \
+                 · host pinned"
+            ],
+        "a form whose host the grant refuses says the grant comes first"
     );
 }
 
@@ -442,14 +463,13 @@ tasks:
         .into_iter()
         .filter(|row| row.contains("→ api.example.com"))
         .collect();
-    assert_eq!(
-        row,
-        [
+    assert!(
+        row == [
             " ⚠ SECRETS  sanctioned · secret `hook` → api.example.com · egress.to nika:notify · \
              nika:fetch pins no host (any host the tool reaches) · `hook` has more than one rule \
              or more than one task, so no single form replaces its `egress:` list"
         ],
-        "{out}"
+        "a send a rule with no host clears is never said to go to the url in the secret"
     );
 }
 
@@ -463,14 +483,14 @@ fn a_rule_list_over_two_sinks_is_offered_no_single_form() {
         r#"egress: [{ to: "nika:notify", host: "crm.example.com" }, { to: "nika:fetch" }]"#,
     );
     let out = console(&yaml);
-    assert_eq!(
-        rung(&out, "SECRETS")[1..],
-        [
-            " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to nika:notify \
-             · nika:fetch pins crm.example.com on nika:notify, not other.example.com, and a rule \
-             with no host clears any host the tool reaches"
-        ],
-        "{out}"
+    assert!(
+        rung(&out, "SECRETS")[1..]
+            == [
+                " ⚠ SECRETS  sanctioned · secret `token` → other.example.com · egress.to \
+                 nika:notify · nika:fetch pins crm.example.com on nika:notify, not \
+                 other.example.com, and a rule with no host clears any host the tool reaches"
+            ],
+        "a rule list over two sinks is offered no single form"
     );
 }
 
@@ -499,14 +519,13 @@ tasks:
         .into_iter()
         .filter(|row| row.contains("→ a.example.com"))
         .collect();
-    assert_eq!(
-        rows,
-        [
+    assert!(
+        rows == [
             " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to nika:fetch pins \
              no host (any host the tool reaches) · `token` has more than one rule or more than one \
              task, so no single form replaces its `egress:` list"
         ],
-        "{out}"
+        "a rule that clears a second send is offered no single form"
     );
     let pinned = yaml.replace(
         r#"egress: [{ to: "nika:fetch" }]"#,
@@ -544,9 +563,8 @@ tasks:
         .into_iter()
         .filter(|row| row.contains("sanctioned · secret"))
         .collect();
-    assert_eq!(
-        rows,
-        [
+    assert!(
+        rows == [
             " ⚠ SECRETS  sanctioned · secret `token` → a.example.com · egress.to agent pins no \
              host (any host the agent reaches) · the agent chooses its hosts at run among \
              permits.net.http, so no `host:` can pin them · permits.net.http bounds them",
@@ -554,7 +572,7 @@ tasks:
              host (any host the agent reaches) · the agent chooses its hosts at run among \
              permits.net.http, so no `host:` can pin them · permits.net.http bounds them"
         ],
-        "{out}"
+        "an agent sink is said to choose its hosts among the grant"
     );
     let beside = yaml
         .replace(
@@ -579,7 +597,7 @@ tasks:
              in it (a `${{ }}` value, `const:` included) has none, so no `host:` can pin it · \
              permits.net.http bounds it"
         ),
-        "{out}"
+        "an agent sink is said to choose its hosts among the grant"
     );
 }
 
@@ -610,7 +628,7 @@ tasks:
                  chooses its hosts at run among permits.net.http, so no `host:` can pin them · \
                  permits.net.http bounds them"
             )) && !row.contains("URL"),
-            "{sink}: {out}"
+            "{sink}: a rule on a sink with no host leaves the agent row as it is"
         );
     }
 }
@@ -647,7 +665,7 @@ tasks:
     assert!(
         row.contains("no `host_from_self` form beside a grant this check prints")
             && !row.contains("exact form"),
-        "{out}"
+        "a row offers no self form beside a host resolved at run"
     );
     let alone = yaml
         .replace("inputs:\n  h: { type: string }\n", "")
@@ -657,13 +675,13 @@ tasks:
         .to_owned();
     assert!(
         !alone.contains("inputs") && alone.ends_with("message: down } }\n"),
-        "{alone}"
+        "a row offers no self form beside a host resolved at run"
     );
     let out = console(&alone);
     assert!(
         row_of_hook(&out)
             .contains("exact form: egress: [{ to: \"nika:notify\", host_from_self: true }]"),
-        "{out}"
+        "a row offers no self form beside a host resolved at run"
     );
 }
 
@@ -683,8 +701,7 @@ fn holds_back_beside_exec(arg: &str, note: &str) {
     let report = nika_check::check(&wf);
     assert!(
         report.permits.notes.iter().any(|n| n.starts_with(note)),
-        "{:?}",
-        report.permits.notes
+        "{arg}: the note holds the host back beside exec"
     );
     let out = console_of(&report, &wf, &yaml);
     let row = out
@@ -694,7 +711,7 @@ fn holds_back_beside_exec(arg: &str, note: &str) {
     assert!(
         row.contains("no `host_from_self` form beside a grant this check prints")
             && !row.contains("exact form"),
-        "{out}"
+        "{arg}: the row offers no self form beside exec"
     );
 }
 

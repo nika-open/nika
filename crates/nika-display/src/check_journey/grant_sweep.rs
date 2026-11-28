@@ -374,9 +374,8 @@ fn no_printed_grant_widens_a_url_read_from_the_secret() {
             }
         }
     }
-    assert_eq!(
-        found,
-        Vec::<String>::new(),
+    assert!(
+        found == Vec::<String>::new(),
         "a URL read from the secret is never let reach a host its rules do not pin"
     );
 }
@@ -485,7 +484,7 @@ fn a_row_beside_a_self_url_leaves_the_grant_to_its_owner() {
              `secrets.hook`: letting that URL reach api.example.com is a decision for the person \
              who owns `secrets.hook`"
         ),
-        "{row}"
+        "a row beside a self url leaves the grant to its owner"
     );
     let text = printed(&File::new(Hook::Open, Beside::Bare));
     let row = text
@@ -495,6 +494,6 @@ fn a_row_beside_a_self_url_leaves_the_grant_to_its_owner() {
     assert!(
         row.contains("no `host_from_self` form beside a grant this check prints")
             && !row.contains("exact form"),
-        "{row}"
+        "a row beside a self url leaves the grant to its owner"
     );
 }

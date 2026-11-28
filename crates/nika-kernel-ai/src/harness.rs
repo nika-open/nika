@@ -292,7 +292,10 @@ pub enum PermissionDecision {
 pub enum HarnessEvent {
     /// A chunk of the agent's message text.
     MessageChunk {
-        /// The text delta.
+        /// The text delta. In an agent turn the chunk that starts a later message begins with
+        /// the line break that sets it apart, when the turn places one, so the chunks joined are
+        /// the turn's text ([`HarnessOutcome::output`]); a one-shot answer's chunks are its text
+        /// as received.
         text: String,
     },
     /// The peer reported image-generation activity; this does not grant permission.
@@ -475,7 +478,9 @@ impl HarnessEscalation {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct HarnessOutcome {
-    /// Every message of the turn, in arrival order: its whole text, for the record.
+    /// Every message of the turn, in arrival order: its whole text, for the record. In an agent
+    /// turn each message stands on a line of its own (a line break placed before a message that
+    /// follows text not ending with one, unless the message starts with one).
     pub output: String,
     /// The turn's last message when it held more than one (narration, a tool call, then the
     /// answer); `None` when the whole text is one message. Read it through

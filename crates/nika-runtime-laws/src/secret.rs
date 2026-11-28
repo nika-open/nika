@@ -20,6 +20,9 @@ pub use nika_secret::{REDACTED, resolve_secrets};
 
 use crate::stamp::EventSink;
 
+mod hits;
+#[cfg(test)]
+mod line_feed_tests;
 mod notices;
 mod received;
 
@@ -66,12 +69,12 @@ const PAYLOAD_FIELDS: [&str; 9] = [
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
-    /// (raw · json-escaped) needle pairs, deduped — empty on the common
-    /// no-secrets run, where emit scrubs nothing. The escaped
-    /// form catches the value INSIDE a payload that carries serialized
-    /// JSON text (the `outcome`/`output` fields), where it appears
-    /// escaped.
-    needles: Vec<(String, String)>,
+    /// The needles (raw · json-escaped, each also without its line feeds),
+    /// deduped — empty on the common no-secrets run, where emit scrubs
+    /// nothing. The escaped form catches the value INSIDE a payload that
+    /// carries serialized JSON text (the `outcome`/`output` fields), where
+    /// it appears escaped.
+    needles: Vec<hits::Needle>,
     /// Each secret, as written and JSON-escaped, as the fold of a notice's
     /// line makes it, never empty, each once (`notices::forms_of`).
     forms: Vec<String>,
@@ -91,26 +94,19 @@ impl<'a> RedactingSink<'a> {
         }
     }
 
-    /// Rewrite every needle occurrence in `text` to the marker — the
-    /// escaped form first (when the pair differs it is the more specific
-    /// needle), then the raw bytes. Borrowed when nothing matched (the
-    /// common field), owned only on a hit. A needle shorter than
-    /// [`WIDE_SCRUB_MIN`] bites only when `key` is a [`PAYLOAD_FIELDS`]
-    /// member — the over-redaction bound (P0-19).
+    /// `text` with every needle's hits masked, as written or JSON-escaped, also across line
+    /// feeds, their union once (the `hits` module's rule). Borrowed when nothing matched (the
+    /// common field), owned only on a hit. A needle shorter than [`WIDE_SCRUB_MIN`] bites only
+    /// when `key` is a [`PAYLOAD_FIELDS`] member — the over-redaction bound (P0-19) — and so
+    /// does a needle whose text without line feeds is shorter.
     fn scrub<'t>(&self, key: &str, text: &'t str) -> Cow<'t, str> {
-        let mut out = Cow::Borrowed(text);
-        for (raw, escaped) in &self.needles {
-            if raw.len() < WIDE_SCRUB_MIN && !PAYLOAD_FIELDS.contains(&key) {
-                continue;
-            }
-            if out.contains(escaped.as_str()) {
-                out = Cow::Owned(out.replace(escaped.as_str(), REDACTED));
-            }
-            if raw != escaped && out.contains(raw.as_str()) {
-                out = Cow::Owned(out.replace(raw.as_str(), REDACTED));
-            }
-        }
-        out
+        let shortest = if PAYLOAD_FIELDS.contains(&key) {
+            0
+        } else {
+            WIDE_SCRUB_MIN
+        };
+        let needles = (self.needles.iter()).filter(|needle| needle.raw.len() >= shortest);
+        hits::mask(text, needles, shortest)
     }
 
     /// Item tables contain both content and protocol vocabulary. Scrub
@@ -151,31 +147,26 @@ impl<'a> RedactingSink<'a> {
     }
 
     /// Whether a terminal frame's outputs map may be published as it is:
-    /// it is a JSON object, no key at any depth holds a needle, and
-    /// scrubbing its values changes nothing. Examined as JSON, never by
-    /// replacing text inside it: anything else withholds the whole map.
+    /// it is a JSON object, and no key and no string at any depth holds a
+    /// hit of a needle. Examined as JSON, never by replacing text inside
+    /// it: anything else withholds the whole map. A hit is judged, not a
+    /// change: a value made of the marker's own characters masks to itself.
     fn outputs_unchanged(&self, text: &str) -> bool {
         let Ok(map @ Value::Object(_)) = serde_json::from_str::<Value>(text) else {
             return false;
         };
-        if key_holds(&map, &self.needles) {
-            return false;
-        }
-        let mut scrubbed = map.clone();
-        scrub_value(&mut scrubbed, &self.needles);
-        scrubbed == map
+        !holds(&map, &self.needles)
     }
 }
 
-/// Whether a key of `value`, at any depth, holds a needle.
-fn key_holds(value: &Value, needles: &[(String, String)]) -> bool {
-    let holds = |key: &str| {
-        (needles.iter())
-            .any(|(raw, escaped)| key.contains(raw.as_str()) || key.contains(escaped.as_str()))
-    };
+/// Whether a key or a string of `value`, at any depth, holds a hit of a
+/// needle (the `hits` module's rule).
+fn holds(value: &Value, needles: &[hits::Needle]) -> bool {
+    let hit = |text: &str| matches!(hits::mask(text, needles, 0), Cow::Owned(_));
     match value {
-        Value::Object(map) => map.iter().any(|(k, v)| holds(k) || key_holds(v, needles)),
-        Value::Array(items) => items.iter().any(|v| key_holds(v, needles)),
+        Value::String(text) => hit(text),
+        Value::Object(map) => map.iter().any(|(key, v)| hit(key) || holds(v, needles)),
+        Value::Array(items) => items.iter().any(|v| holds(v, needles)),
         _ => false,
     }
 }
@@ -257,19 +248,14 @@ pub fn scrub_outputs(outputs: &mut BTreeMap<String, Value>, resolved: &BTreeMap<
     }
 }
 
-/// Rewrite every needle inside a JSON value, at any depth · a secret
-/// nested in a returned object or array leaks exactly as loudly as one
-/// at the top.
-fn scrub_value(value: &mut Value, needles: &[(String, String)]) {
+/// Rewrite every needle inside a JSON value, at any depth, by the sink's
+/// one rule (the `hits` module) · a secret nested in a returned object or
+/// array leaks exactly as loudly as one at the top.
+fn scrub_value(value: &mut Value, needles: &[hits::Needle]) {
     match value {
         Value::String(s) => {
-            for (raw, escaped) in needles {
-                if s.contains(escaped.as_str()) {
-                    *s = s.replace(escaped.as_str(), REDACTED);
-                }
-                if raw != escaped && s.contains(raw.as_str()) {
-                    *s = s.replace(raw.as_str(), REDACTED);
-                }
+            if let Cow::Owned(masked) = hits::mask(s, needles, 0) {
+                *s = masked;
             }
         }
         Value::Array(items) => {
@@ -339,14 +325,15 @@ impl EventSink for RedactingSink<'_> {
     }
 }
 
-/// The (raw · json-escaped) needle pairs of the resolved secrets map, each
+/// The needles (raw · json-escaped) of the resolved secrets map, each
 /// value once (two secrets may share one), the LONGEST first. PROVENANCE, not
 /// length (P0-19): every resolved value is a needle, down to one byte; only
-/// the EMPTY string is refused (replacing it would detonate every field). The
-/// longest goes first because one secret can hold another (`abc` inside
-/// `abcdef`): masked whole before the shorter one can cut it, no tail of it
-/// survives (never `***def`). Equal lengths keep the value order.
-fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<(String, String)> {
+/// the EMPTY string is refused (replacing it would detonate every field). One
+/// secret can hold another (`abc` inside `abcdef`) or overlap it: every hit
+/// is found before any is masked and their union is masked once (`hits`), so
+/// no tail of either survives (never `***def`). The longest goes first, equal
+/// lengths in the value order, an order the notices' forms keep.
+fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<hits::Needle> {
     let mut raws: Vec<String> = resolved
         .values()
         .filter_map(|v| match v {
@@ -361,7 +348,7 @@ fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<(String, String)> {
     raws.into_iter()
         .map(|raw| {
             let escaped = json_escaped(&raw);
-            (raw, escaped)
+            hits::Needle::new(raw, escaped)
         })
         .collect()
 }
@@ -1004,9 +991,9 @@ mod outputs_scrub_tests {
         assert_eq!(outputs["code"].as_str(), Some("otp ***"));
     }
 
-    /// One secret inside another (`abc` in `abcdef`): the longer is masked
-    /// whole first, so no fragment of either survives in an output (never
-    /// `***def`).
+    /// One secret inside another (`abc` in `abcdef`): every hit of both is
+    /// found, then their union is masked once, so no fragment of either
+    /// survives in an output (never `***def`).
     #[test]
     fn a_secret_inside_another_leaves_no_fragment_of_either() {
         let secrets = BTreeMap::from([
@@ -1077,8 +1064,8 @@ mod outputs_record_tests {
     }
 
     /// One secret inside another (`abc` in `abcdef`) in an event's payload
-    /// field: the sink masks the longer whole first, so no fragment of either
-    /// survives (never `***def`).
+    /// field: the sink finds every hit of both, then masks their union once,
+    /// so no fragment of either survives (never `***def`).
     #[test]
     fn a_secret_inside_another_leaves_no_fragment_in_an_event() {
         let event = terminal(

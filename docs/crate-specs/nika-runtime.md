@@ -950,10 +950,13 @@ sink folds, masks and cuts into lines, see nika-runtime-laws), both absent when
 no notice arrived and both carried on a failed, cancelled or `on_error: skip`
 task's frame too, and on the `workflow_paused` frame of a task paused at its
 harness's gate (a cache hit and an `on_finally` cleanup step record none), and
-`seat_transcript` (the turn's whole text when the value is the last of several
-messages, absent for a turn of one message: a payload field, so every resolved
-secret in it is masked whatever its length, then cut to its first 64 KiB like a
-failure's received text).
+`seat_transcript` (the turn's whole text, each message on a line of its own,
+when the value is the last of several messages, with or without a `schema:`,
+absent for a turn of one message: a payload field, so every resolved
+secret in it is masked whatever its length, also where the line break between
+two messages stands inside it, then cut to its first 64 KiB like a failure's
+received text). The value of a task without `schema:` is the last message: the
+end of a secret begun in an earlier message stays in it, a known limit.
 
 ## Operator Stop and stopped-call provenance
 

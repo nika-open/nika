@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8296
+  classified_files: 8298
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5037
+    authored: 5039
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 17ed7a031d01903bbd7db2f4fe63841fc2de8bb6a6e47b40be3ff60bf6545898
+  aggregate_sha256: 8482b519a09cbcf694fa8dcb1ad716fe4d6528efa04d1ecf8d34b64ca6ce3a70
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -152,12 +152,12 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2478
-  aggregate_sha256: 0703b3f7b98f12bdc7cde3c14c7fcf2c7b877e1e5396e0dcf0a7dde0f13ed46a
+  aggregate_sha256: d280ae518fb19e2c75d4e34ca7d84ba7b9c436fcb8ecea45965364052f05ba45
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 890
-  aggregate_sha256: 76f99543d399c9657bbf904ac39d45f88705b1e64ffa96cfd5c9c270efc8b966
+  match_count: 892
+  aggregate_sha256: 7d777737ef68f9658625ce939c655b02487984895ed72c3941ad2161b900c8b0
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: 8cfe65422f20ef728b4591147a57749adf58933137cc9a1138a46df0fa189641
+  aggregate_sha256: 411246b799c7691a728b558bffb9c9b651e04c83458e1f1bfe7a3436275325fa
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"
@@ -242,7 +242,7 @@ patterns:
 - glob: "changelog.d/**"
   class: authored
   match_count: 20
-  aggregate_sha256: 5d15a46ff3d9598f222e5dcb2d15583134cdbf901efa7514d2d5067a9b71c676
+  aggregate_sha256: c4c4c2610a9993140126d9a4625cbb0941c7703be2e8030e137770f57817d5b8
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

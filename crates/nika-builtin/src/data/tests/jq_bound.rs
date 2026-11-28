@@ -101,9 +101,9 @@ fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
 /// The deepest program of each construct the bound admits, and of each update shape, run on a
 /// thread no larger than the runtime's 2 MiB workers and the 1 MiB wasm32 stack. Measured with
 /// jaq-core 3.1.1 in a release build; a debug build needs about seven times the stack, so a
-/// debug test gets 4 MiB. The programs run in a child process: one that does not return ends
-/// the child and fails this test, never the test runner. The update of a group doubled eight
-/// times is refused.
+/// debug test gets 4 MiB. The programs run in a child process: a program that ends the child
+/// fails this test, never the test runner. The update of a group doubled eight times is
+/// refused.
 #[test]
 #[allow(
     clippy::disallowed_methods,
@@ -162,7 +162,7 @@ const CHILD: &str = "NIKA_JQ_BOUND_CHILD";
 /// [`CHILD`] set: what it printed and how it ended.
 #[allow(
     clippy::disallowed_types,
-    reason = "a program that does not return ends the child, never the test runner"
+    reason = "a program that ends the child fails this test, never the test runner"
 )]
 fn in_child(path: &str) -> std::process::Output {
     let name = path.split_once("::").map_or(path, |(_, name)| name);
@@ -173,8 +173,8 @@ fn in_child(path: &str) -> std::process::Output {
         .expect("the child starts")
 }
 
-/// Run each program on its input on a thread of each stack size the runtime gives a worker: each
-/// returns a value, or ends the child.
+/// Run each program on its input on a thread of each stack size the runtime gives a worker: a
+/// program that ends the child fails this test, never the test runner.
 fn run_on_worker_stacks(programs: &[(&'static str, String, serde_json::Value)]) {
     let stacks: &[usize] = if cfg!(debug_assertions) {
         &[4 << 20]

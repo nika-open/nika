@@ -16,6 +16,8 @@
 //! the `session/request_permission` response.
 
 use nika_kernel::ai::harness::{HarnessError, HarnessEscalation};
+// The one fold of received words onto a line a terminal cannot be steered by.
+use nika_kernel::ai::text::one_line;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -247,8 +249,9 @@ pub fn parse_line(line: &str) -> Result<Incoming, WireError> {
 pub struct InitializeParams {
     /// The wire version we speak (the integer `1`).
     pub protocol_version: u16,
-    /// Client capabilities — the empty object: this client offers no
-    /// fs/terminal caps in B3.1 (they arrive with the sandbox backing).
+    /// Client capabilities: no fs or terminal capability (they arrive with the sandbox
+    /// backing); a prompt session says it reads session notices and session failures
+    /// (`client_capabilities`), a conversation sends the empty object.
     pub client_capabilities: Value,
     /// The client's own name and release (`clientInfo`): [`ClientInfo::NIKA`].
     pub client_info: ClientInfo,
@@ -701,46 +704,6 @@ fn bounded_to(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-/// `text` on one line that cannot steer the terminal it is shown on: every run of control
-/// characters and whitespace (a newline, a carriage return, an escape) becomes one space, and
-/// every character that changes what a terminal shows without being seen (a direction mark,
-/// override or isolate, a zero-width character, a tag) is dropped, so a harness's words cannot
-/// rewrite, hide or reorder the line they are shown on.
-fn one_line(text: &str) -> String {
-    let mut line = String::with_capacity(text.len());
-    for c in text.chars().filter(|&c| !invisible(c)) {
-        if c.is_control() || c.is_whitespace() {
-            if !line.is_empty() && !line.ends_with(' ') {
-                line.push(' ');
-            }
-        } else {
-            line.push(c);
-        }
-    }
-    line.truncate(line.trim_end().len());
-    line
-}
-
-/// Characters that change what a terminal shows without being seen: direction marks, overrides
-/// and isolates, zero-width characters, tags and variation selectors (the set the provider
-/// message line drops, `nika_kernel` `http_error`).
-fn invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{AD}'
-            | '\u{61C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
-    )
-}
-
 // ─── What an ask names, for the operator (NIK-274) ──────────────────
 
 /// The most bytes of a command, or of a title, a pause question shows whole.
@@ -856,10 +819,14 @@ const MAX_FAILURE: usize = 1_000;
 /// 429) into answer text and `end_turn`, which reads as an answer; with it, the failure rides
 /// the `session/prompt` result as a typed `sessionFailure` ([`turn_failure`]). Adapters that
 /// do not know the extension ignore it.
+///
+/// It also says the session reads session notices (`session.notices`), so an adapter sends a
+/// notice apart from its answer.
 #[must_use]
 pub(crate) fn client_capabilities() -> Value {
     serde_json::json!({"_meta": {"jetbrains": {"air": {
-        "version": 1, "capabilities": ["sessionFailure"]}}}})
+        "version": 1, "capabilities": ["sessionFailure"]}}},
+        "session": notice::session_capabilities()})
 }
 
 /// The failure a `session/prompt` result reports for its turn: the Air `sessionFailure` under
@@ -908,6 +875,12 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
     })
 }
 
+// ─── Session notices ────────────────────────────────────────────────
+
+/// What a session advertises about notices, and the reader of a `notice` update.
+mod notice;
+pub(crate) use notice::{is_notice, notice};
+
 // ─── Wire error ─────────────────────────────────────────────────────
 
 /// A wire-level defect (invalid JSON · unclassifiable envelope).
@@ -927,6 +900,8 @@ pub enum WireError {
 
 #[cfg(test)]
 mod tests {
+    use nika_kernel::ai::text::invisible;
+
     use super::*;
 
     #[test]

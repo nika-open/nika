@@ -274,7 +274,8 @@ async fn collect(
     let mut stream = transport.run_agent_boxed(request).await?;
     while let Some(event) = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
         match event? {
-            HarnessEvent::MessageChunk { .. } => {}
+            // A notice is never the answer, and the client surfaces none under this profile.
+            HarnessEvent::MessageChunk { .. } | HarnessEvent::Notice { .. } => {}
             HarnessEvent::Completed { outcome } if outcome.images.is_empty() => {
                 return Ok(*outcome);
             }

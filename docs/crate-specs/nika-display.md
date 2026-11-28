@@ -129,6 +129,32 @@ inferred requirements. It retains declared loopback hosts and names unresolved
 network or program requirements when the check is partial. This is the same
 pure renderer used by Session previews; it opens nothing and grants no permit.
 
+## Seat notices
+
+A task's terminal frame (completed, failed, cancelled or skipped), or the
+`workflow_paused` frame of a task paused at its harness's gate, may record what
+its seat's harness told the person apart from the answer: `seat_notice_count`
+(at least the notices that arrived) and `seat_notices`, a JSON array of the
+latest 32 `{attempt, iteration, severity, title, description}`. The row keeps
+them in their own slot, never in `warning`, whose emptiness the empty-answer
+caution reads; a new attempt clears them. The live frame and the plain summary
+print, after the task rows and the OBS-E warnings, one line per notice of each
+such frame, a skipped or paused task's included
+(`⚠ <task> · seat <severity> · <title> · <description>`), `warning` and `error`
+in the warn role, `info` and `other` dim with `·` (`!` and `-` under ASCII), at
+most three a task, then one line saying how many more arrived and that the
+trace lists at most 32. The live frame is repainted by counting its lines, so
+it cuts a task id past 24 columns in these lines, says how many more in fewer
+words (`at least 17 more · the trace lists at most 32`, whole in 80 columns
+beside an id of 24), and cuts each such line to 80 columns with `…`. A column
+count takes a character it cannot vouch is narrow as two columns and an
+ambiguous-width character (such as `·`) as one. The plain summary prints every
+line whole. The fold trusts no frame: a field over 256 KiB or not that JSON lists
+nothing, and a notice whose words are blank, hold a control, whitespace or format
+character other than the space, or exceed 256 and 1,000 characters is not printed;
+the count still names it. The kernel's `text::invisible` contains every format
+character `render::is_format_char` refuses, so a line the run recorded prints.
+
 ## Recorded terminal outputs
 
 `RunView::workflow_outputs()` returns the terminal frame's recorded outputs:

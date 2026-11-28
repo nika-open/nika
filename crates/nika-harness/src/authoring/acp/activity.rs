@@ -109,7 +109,8 @@ enum Frame {
     Thought,
     /// This session's usage update.
     Usage,
-    /// This session's configuration, mode, session-information or commands update.
+    /// This session's configuration, mode, session-information or commands update, or a
+    /// notice the adapter sent apart from its answer.
     Status,
     /// This session's tool call or tool-call update.
     Tool,
@@ -182,7 +183,8 @@ impl Frame {
                 "config_option_update"
                 | "current_mode_update"
                 | "session_info_update"
-                | "available_commands_update",
+                | "available_commands_update"
+                | "notice",
             ) => Self::Status,
             Some("tool_call" | "tool_call_update") => Self::Tool,
             Some("plan") => Self::Plan,
@@ -464,6 +466,7 @@ mod tests {
             ("current_mode_update", "status", "status"),
             ("session_info_update", "status", "status"),
             ("available_commands_update", "status", "status"),
+            ("notice", "status", "status"),
             ("tool_call", "tool_update", "other_update"),
             ("tool_call_update", "tool_update", "other_update"),
             ("plan", "other_update", "other_update"),
@@ -570,6 +573,7 @@ mod tests {
             "current_mode_update",
             "session_info_update",
             "available_commands_update",
+            "notice",
             "user_message_chunk",
             "unknown_update",
         ];

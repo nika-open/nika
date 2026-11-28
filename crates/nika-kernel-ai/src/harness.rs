@@ -30,6 +30,9 @@ pub use nika_error::token_usage::TokenUsage;
 mod turn;
 pub use turn::{AdapterReport, HarnessContext, HarnessCostEstimate, HarnessStopReason};
 
+mod notice;
+pub use notice::{HarnessNotice, NoticeSeverity};
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -365,6 +368,16 @@ pub enum HarnessEvent {
         /// The method the agent called, verbatim.
         method: String,
     },
+    /// The harness told the person something apart from its answer: never message text and
+    /// never a verdict, whatever its severity. At most
+    /// [`HarnessNotice::MAX_SURFACED_PER_TURN`] arrive in one turn; the outcome counts every
+    /// one ([`HarnessOutcome::notices`]). Its texts are received text, unmasked: a consumer
+    /// folds each onto one line, masks the run's secrets in it, then cuts it with
+    /// [`HarnessNotice::shown`], before it shows or records them.
+    Notice {
+        /// The notice, its texts bounded in bytes.
+        notice: HarnessNotice,
+    },
     /// The turn ended and the session stays open for the ONE follow-up the request kept room
     /// for ([`HarnessRequest::follow_up`]): the turn's outcome, and the lane that sends the
     /// follow-up on the same session. Dropping the lane closes the session, and the same
@@ -494,6 +507,9 @@ pub struct HarnessOutcome {
     /// What the client SENT to configure the session and what the session read back for the
     /// effort — kept apart from the request (what was asked) and from `observed_model`.
     pub selection: HarnessSelection,
+    /// How many notices the harness sent during this turn, those past the surfaced bound
+    /// included ([`HarnessEvent::Notice`]): none of them is part of `output`.
+    pub notices: u32,
 }
 
 impl HarnessOutcome {
@@ -512,6 +528,7 @@ impl HarnessOutcome {
             observed_model_source: None,
             images: Vec::new(),
             selection: HarnessSelection::default(),
+            notices: 0,
         }
     }
 

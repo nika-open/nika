@@ -4,6 +4,8 @@
 //! Sanitized provider HTTP failure metadata. Never stores a response body:
 //! at most the provider's own message, reduced to one bounded line without secrets.
 
+use crate::text::one_line;
+
 /// Safe HTTP failure evidence, independent of usage or billing evidence.
 ///
 /// Unknown provider identifiers are omitted: an identifier-shaped string can
@@ -200,41 +202,6 @@ fn withhold<'v>(mut text: String, values: impl IntoIterator<Item = &'v str>) -> 
         }
     }
     text
-}
-
-/// One line: a run of controls and whitespace becomes one space, invisible characters vanish.
-fn one_line(text: &str) -> String {
-    let mut line = String::with_capacity(text.len());
-    for c in text.chars().filter(|&c| !invisible(c)) {
-        if c.is_control() || c.is_whitespace() {
-            if !line.is_empty() && !line.ends_with(' ') {
-                line.push(' ');
-            }
-        } else {
-            line.push(c);
-        }
-    }
-    line.truncate(line.trim_end().len());
-    line
-}
-
-/// Characters that change what a terminal shows without being seen: direction marks,
-/// overrides and isolates, zero-width characters, tags and variation selectors.
-fn invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{AD}'
-            | '\u{61C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
-    )
 }
 
 /// Every credential-shaped or credential-labelled word reads `[withheld]`; the rest is kept.

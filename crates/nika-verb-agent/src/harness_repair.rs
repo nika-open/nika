@@ -175,12 +175,15 @@ fn texts(output: &AgentOutput) -> Option<(&str, &str)> {
     Some((text, judged))
 }
 
-/// The repair turn's output counted with the first turn's: turns add up, and tokens by checked
-/// arithmetic. When either turn reported no counts, or the two turns' counts overflow a count,
-/// the session's tokens are unknown, never one turn's alone nor a capped sum, and a declared
-/// ceiling reads unjudged.
+/// The repair turn's output counted with the first turn's: turns and the seat's notices add
+/// up, and tokens by checked arithmetic. When either turn reported no counts, or the two turns'
+/// counts overflow a count, the session's tokens are unknown, never one turn's alone nor a
+/// capped sum, and a declared ceiling reads unjudged.
 fn counted_with(output: &mut AgentOutput, first: &AgentOutput, input: &AgentInput) {
     output.turns = output.turns.saturating_add(first.turns);
+    if let (Some(seat), Some(earlier)) = (output.seat.as_mut(), first.seat.as_ref()) {
+        seat.notices = seat.notices.saturating_add(earlier.notices);
+    }
     let reported = |out: &AgentOutput| (out.seat.as_ref()).is_none_or(|s| s.usage_source.is_some());
     let known = reported(first) && reported(output) && adds_up(&output.usage, &first.usage);
     if let Some(total) = (output.total_tokens.checked_add(first.total_tokens)).filter(|_| known) {

@@ -238,6 +238,19 @@ async fn the_schema_judges_the_last_message_and_the_record_keeps_the_text() {
     );
 }
 
+/// Across a repair, the seat's report counts the notices of both turns of the session.
+#[tokio::test]
+async fn a_repair_counts_the_notices_of_both_turns() {
+    let mut first = ended(r#"{"title": "Anchoring"}"#, "end_turn");
+    first.notices = 2;
+    let mut repaired = ended(r#"{"title": "Anchoring", "tags": []}"#, "end_turn");
+    repaired.notices = 1;
+    let (verb, prompts) = seated(vec![(first, true), (repaired, false)]);
+    let out = verb.run(typed()).await.expect("the repair validates");
+    assert_eq!(prompts.lock().unwrap().len(), 1, "the repair went out");
+    assert_eq!(out.seat.expect("a seat report").notices, 3);
+}
+
 /// The counts the adapter reported meet the ceiling: `max_tokens_total: 15` and a first turn
 /// that reports 20 refuses the repair before its prompt, with the counted total.
 #[tokio::test]

@@ -648,3 +648,76 @@ async fn a_one_shot_that_names_no_model_holds_the_one_the_session_reports() {
         .unwrap()
         .unwrap();
 }
+
+/// A one-shot profile accepts a session notice, before the prompt and between the chunks of its
+/// answer, as status: the answer is accepted and is the text alone, and no notice is published
+/// to a one-shot consumer, which refuses every event it does not know.
+#[tokio::test]
+async fn a_one_shot_accepts_a_notice_and_answers_with_the_text_alone() {
+    let (ours, theirs) = tokio::io::duplex(65536);
+    let (r, w) = tokio::io::split(ours);
+    let (r2, mut w2) = tokio::io::split(theirs);
+    let notice = |title: &str| {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+            "sessionUpdate":"notice","severity":"warning","title":title,
+            "description":concat!("The selected model does not support Auto mode; ",
+                "using Accept edits instead.")}}})
+    };
+    let chunk = |text: &str| {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+            "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+    };
+    let peer = tokio::spawn(async move {
+        let mut r2 = BufReader::new(r2);
+        let init = read(&mut r2).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":init["id"],"result":identity()}),
+        )
+        .await;
+        let new = read(&mut r2).await;
+        write(&mut w2, notice("Auto mode unavailable")).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s"}}),
+        )
+        .await;
+        let prompt = read(&mut r2).await;
+        assert_eq!(prompt["method"], "session/prompt");
+        write(&mut w2, notice("Model fallback")).await;
+        write(&mut w2, chunk("{\"candidate\":")).await;
+        write(&mut w2, notice("Task stopped by user")).await;
+        write(&mut w2, chunk("true}")).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+        )
+        .await;
+    });
+    let mut stream = crate::client::drive_profile(
+        r,
+        w,
+        HarnessRequest::new("private prompt", "/tmp"),
+        Duration::from_secs(1),
+        Some(claude()),
+        None,
+        claude().session_meta(),
+        None,
+    );
+    let mut published = Vec::new();
+    let answer = loop {
+        match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+            Some(Ok(HarnessEvent::Completed { outcome })) => break outcome,
+            Some(Ok(HarnessEvent::MessageChunk { text })) => published.push(text),
+            Some(Ok(other)) => panic!("a one-shot publishes chunks only: {other:?}"),
+            Some(Err(error)) => panic!("the answer is accepted: {error:?}"),
+            None => panic!("the session completes"),
+        }
+    };
+    assert_eq!(answer.output, "{\"candidate\":true}");
+    assert_eq!(published, ["{\"candidate\":", "true}"]);
+    tokio::time::timeout(Duration::from_secs(1), peer)
+        .await
+        .unwrap()
+        .unwrap();
+}

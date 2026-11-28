@@ -70,6 +70,33 @@ pub(crate) struct UsageSplit {
     pub retried_on: Vec<u16>,
     /// A delegated seat's account of its turn beyond the counts; `None` off a seat.
     pub seat: Option<SeatFacts>,
+    /// What the seat's harness told the person apart from its answer, gathered at settle from
+    /// the task's buffered events for every outcome; `None` when no notice arrived.
+    pub notices: Option<SeatNotices>,
+}
+
+/// A seat task's notices as its terminal frame carries them: `seat_notice_count`, at least the
+/// notices that arrived (a lower bound, see [`crate::agent_events::seat_notices`]), and
+/// `seat_notices`, the latest listed (a JSON array of rows `{attempt, iteration, severity,
+/// title, description}`, `iteration` only under `for_each`, the description only when there is
+/// one). The words are received text here: the event lane folds each text, masks the run's
+/// secrets in it and cuts it to the line it keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeatNotices {
+    /// At least how many notices arrived, those the list leaves out included: a lower bound
+    /// (see [`crate::agent_events::seat_notices`]).
+    pub count: u64,
+    /// The latest notices surfaced, in arrival order, as one compact JSON array text.
+    pub listed: String,
+}
+
+impl SeatNotices {
+    /// `seat_notice_count` and `seat_notices` onto a frame's fields.
+    pub(crate) fn push(&self, fields: &mut Vec<(&'static str, FieldValue)>) {
+        let count = i64::try_from(self.count).unwrap_or(i64::MAX);
+        fields.push(("seat_notice_count", i(count)));
+        fields.push(("seat_notices", s(&self.listed)));
+    }
 }
 
 /// What a delegated seat said about its turn beyond the counts, as the terminal frame carries
@@ -77,7 +104,8 @@ pub(crate) struct UsageSplit {
 /// so the task's tokens are unknown), a token ceiling those missing counts left unjudged, the
 /// session's context occupancy, the adapter's own cost estimate (never `cost_usd`, never a
 /// ceiling's input) and the turn's whole text when the value is its last message. The frame
-/// rides the event lane, which masks the run's secrets in the text.
+/// rides the event lane, which masks the run's secrets in the text. Its count of notices is
+/// read at settle, where the notices themselves are gathered ([`SeatNotices`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SeatFacts {
     /// The wire word the turn ended with.
@@ -92,6 +120,9 @@ pub(crate) struct SeatFacts {
     pub cost_estimate: Option<String>,
     /// The turn's whole text when the value is its validated last message.
     pub transcript: Option<String>,
+    /// How many notices the seat sent apart from its answer over the settling attempt's turns,
+    /// those past the per-turn bound included.
+    pub notices: u32,
 }
 
 impl SeatFacts {
@@ -156,6 +187,7 @@ impl UsageSplit {
             waited_ms: None,
             retried_on: Vec::new(),
             seat: None,
+            notices: None,
         }
     }
 
@@ -313,6 +345,9 @@ pub(crate) fn push_usage_fields(
     }
     if let Some(seat) = &split.seat {
         seat.push(fields);
+    }
+    if let Some(notices) = &split.notices {
+        notices.push(fields);
     }
     if let Some(attempts) = split.attempts {
         fields.push(("attempts", i(i64::from(attempts))));

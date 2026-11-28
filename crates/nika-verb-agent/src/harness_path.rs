@@ -202,6 +202,7 @@ pub(crate) async fn run_on_harness(
             Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
                 observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
             }
+            Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
             Some(Ok(HarnessEvent::ImageObserved { image })) => {
                 match store_image(*image, images, observer).await? {
                     Some(image) => received.push(image),
@@ -219,9 +220,8 @@ pub(crate) async fn run_on_harness(
                 return Ok(HarnessRun::new(output, received, reported_only));
             }
             Some(Ok(_)) => {
-                // Chunks (the outcome carries the accumulated text ·
-                // per-chunk observer taps arrive with B5) and any
-                // future event kind: observed, never fatal.
+                // Chunks (the outcome carries the accumulated text) and any future event kind:
+                // observed, never fatal.
             }
             // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
             Some(Err(e)) => {
@@ -239,6 +239,12 @@ pub(crate) async fn run_on_harness(
             }
         }
     }
+}
+
+/// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
+/// text holds none) and never a verdict, whatever its severity.
+fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
+    AgentEvent::HarnessNotice { notice }
 }
 
 /// The delegated session's request: the prompt, the system, the model the lane resolved,
@@ -921,6 +927,42 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, AgentEvent::PermissionJudged { .. })),
             "a result is never an invented permission witness"
+        );
+    }
+
+    /// A seat's notice is its word to the person, never the value: it reaches the observer
+    /// with its exact fields, the value is the text alone, and the seat's report counts every
+    /// notice of the turn, those the backend did not surface included.
+    #[tokio::test]
+    async fn a_seat_notice_reaches_the_observer_and_the_report_counts_every_one() {
+        use nika_kernel::ai::harness::{HarnessNotice, NoticeSeverity};
+        let notice = HarnessNotice::new(NoticeSeverity::Warning, "Auto mode unavailable")
+            .unwrap()
+            .with_description(
+                "The selected model does not support Auto mode; using Accept edits instead.",
+            );
+        let mut outcome = HarnessOutcome::new("{\"title\": \"Anchoring\"}");
+        outcome.notices = 17;
+        let observer = VecObserver::default();
+        let seat = seat_with(vec![
+            HarnessEvent::Notice {
+                notice: notice.clone(),
+            },
+            HarnessEvent::Completed {
+                outcome: Box::new(outcome),
+            },
+        ]);
+        let out = run_on_harness(&seat, AgentInput::new("go"), &observer)
+            .await
+            .unwrap();
+        assert_eq!(
+            out.output,
+            AgentValue::Text("{\"title\": \"Anchoring\"}".into())
+        );
+        assert_eq!(out.seat.map(|seat| seat.notices), Some(17));
+        assert_eq!(
+            *observer.0.lock().unwrap(),
+            [AgentEvent::HarnessNotice { notice }]
         );
     }
 

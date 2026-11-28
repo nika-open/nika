@@ -849,3 +849,58 @@ async fn a_conversation_never_selects_a_model_through_the_legacy_list() {
         );
     }
 }
+
+/// A conversation does not say it reads notices (its `initialize` sends the empty object, so an
+/// adapter writes them in the answer the person reads), and a notice sent anyway is never its
+/// answer: one before the session opens is accepted, and those of a turn are status, beside
+/// the answer's own text.
+#[tokio::test]
+async fn a_conversation_does_not_say_it_reads_notices_and_one_is_never_its_answer() {
+    let (mut agent, read, write) = pipe();
+    let notice = |title: &str| {
+        json!({"sessionUpdate": "notice", "severity": "warning", "title": title,
+            "description": concat!("The selected model does not support Auto mode; ",
+                "using Accept edits instead.")})
+    };
+    let script = tokio::spawn(async move {
+        let hello = agent.expect("initialize").await;
+        let capabilities = hello["params"]["clientCapabilities"].clone();
+        agent.reply(&hello["id"], initialized(true, "0.81.1")).await;
+        let new = agent.expect("session/new").await;
+        agent.update(notice("Auto mode unavailable")).await;
+        agent.reply(&new["id"], json!({"sessionId": "s-1"})).await;
+        let prompt = agent.expect("session/prompt").await;
+        agent.update(notice("Model fallback")).await;
+        agent
+            .update(text("agent_message_chunk", "The draft is saved."))
+            .await;
+        agent.update(notice("Task stopped by user")).await;
+        agent
+            .reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+            .await;
+        let _ = agent.read().await;
+        capabilities
+    });
+    let conversation = open(read, write, opening(offer(), ConversationSetup::new()), ())
+        .await
+        .expect("opens");
+    let seen = beats(conversation.prompt("Save the draft.").expect("a turn")).await;
+    assert_eq!(
+        seen.first(),
+        Some(&TurnEvent::Answer {
+            text: "The draft is saved.".to_owned()
+        })
+    );
+    assert_eq!(seen.len(), 2, "the answer, then the end: {seen:?}");
+    let (end, record) = ended(seen.last());
+    assert_eq!(end, TurnEnd::EndTurn);
+    let frames = &record["activity"]["session"]["frames"];
+    assert_eq!(
+        (frames["answer"].clone(), frames["status"].clone()),
+        (json!(1), json!(2))
+    );
+    assert_eq!(frames["other_update"], 0);
+    drop(conversation);
+    let capabilities = script.await.expect("the script ends");
+    assert_eq!(capabilities.to_string(), "{}");
+}

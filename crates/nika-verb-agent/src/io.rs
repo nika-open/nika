@@ -243,6 +243,9 @@ pub struct SeatReport {
     /// The turn's whole text when the value is its validated last message, kept for the
     /// record.
     pub transcript: Option<String>,
+    /// How many notices the harness sent apart from its answer during the session's turns
+    /// (`AgentEvent::HarnessNotice`): none of them is part of the value.
+    pub notices: u32,
 }
 
 impl SeatReport {

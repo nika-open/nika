@@ -25,9 +25,10 @@ use nika_verb_invoke::InvokeVerb;
 use super::*;
 
 /// Records each request, then plays the client's beats for it: the confinement it settled,
-/// one edit ask on `location`, the terminal outcome.
+/// the seat's notice when it has one, one edit ask on `location`, the terminal outcome.
 struct BridgeTape {
     location: String,
+    notice: Option<nika_kernel::ai::harness::HarnessNotice>,
     requests: Mutex<Vec<HarnessRequest>>,
     verdicts: Arc<Mutex<Vec<PermissionDecision>>>,
 }
@@ -41,12 +42,15 @@ impl DynAgentBackend for BridgeTape {
     > {
         self.requests.lock().unwrap().push(request);
         let verdicts = Arc::clone(&self.verdicts);
-        let events = vec![
-            Ok(HarnessEvent::SessionConfined {
-                mode: Some("read-only".to_owned()),
-                selected: true,
-                unasked: "Without asking, the harness reads any file".to_owned(),
-            }),
+        let notice = (self.notice.clone()).map(|notice| Ok(HarnessEvent::Notice { notice }));
+        let events = [Ok(HarnessEvent::SessionConfined {
+            mode: Some("read-only".to_owned()),
+            selected: true,
+            unasked: "Without asking, the harness reads any file".to_owned(),
+        })]
+        .into_iter()
+        .chain(notice)
+        .chain([
             Ok(HarnessEvent::PermissionAsked {
                 question: "Edit files".to_owned(),
                 reply: PermissionReply::new(Box::new(move |d| verdicts.lock().unwrap().push(d))),
@@ -58,7 +62,8 @@ impl DynAgentBackend for BridgeTape {
             Ok(HarnessEvent::Completed {
                 outcome: Box::new(HarnessOutcome::new("written")),
             }),
-        ];
+        ])
+        .collect::<Vec<_>>();
         Box::pin(
             async move { Ok(Box::pin(futures_util::stream::iter(events)) as HarnessEventStream) },
         )
@@ -158,6 +163,7 @@ async fn a_seated_agent_is_rooted_confined_and_every_decision_is_journaled() {
     );
     let backend = Arc::new(BridgeTape {
         location: "out/report.md".to_owned(),
+        notice: None,
         requests: Mutex::new(Vec::new()),
         verdicts: Arc::new(Mutex::new(Vec::new())),
     });
@@ -210,6 +216,7 @@ async fn an_edit_without_a_write_grant_pauses_and_is_journaled() {
     let world = World(std::fs::canonicalize(&base).unwrap());
     let backend = Arc::new(BridgeTape {
         location: "out/report.md".to_owned(),
+        notice: None,
         requests: Mutex::new(Vec::new()),
         verdicts: Arc::new(Mutex::new(Vec::new())),
     });
@@ -239,6 +246,7 @@ async fn an_edit_without_a_write_grant_pauses_and_is_journaled() {
 /// decisions, the session's confinement and the ask that escalated, are journaled before the
 /// pause frame; they used to vanish with the unsettled task, so the paused trace named no
 /// decision at all (the NIK-266 live check).
+/// The pause frame records the notices its seat sent.
 #[tokio::test]
 async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pause() {
     let base = std::env::temp_dir().join(format!(
@@ -250,6 +258,13 @@ async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pa
     let world = World(std::fs::canonicalize(&base).unwrap());
     let backend = Arc::new(BridgeTape {
         location: "out/report.md".to_owned(),
+        notice: Some(
+            nika_kernel::ai::harness::HarnessNotice::new(
+                nika_kernel::ai::harness::NoticeSeverity::Warning,
+                "Auto mode unavailable",
+            )
+            .expect("a notice"),
+        ),
         requests: Mutex::new(Vec::new()),
         verdicts: Arc::new(Mutex::new(Vec::new())),
     });
@@ -289,6 +304,13 @@ async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pa
         .rposition(|e| e.kind == EventKind::PermitChecked)
         .expect("a witness");
     assert!(last_witness < paused_at, "the decisions precede the pause");
+    // The paused turn's notice rides the frame that settles the pause, with its count.
+    let paused = &events[paused_at];
+    assert_eq!(paused.int_field("seat_notice_count"), Some(1));
+    assert_eq!(
+        paused.str_field("seat_notices"),
+        Some(r#"[{"attempt":1,"severity":"warning","title":"Auto mode unavailable"}]"#)
+    );
 }
 
 /// One escalated command ask per session, each verdict recorded with the command it answered.

@@ -9,7 +9,7 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use nika_kernel::ai::harness::ModelProvenance;
+use nika_kernel::ai::harness::{HarnessStopReason, ModelProvenance};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -84,6 +84,8 @@ enum Ending {
     MovesModel,
     /// Never answers the prompt.
     Silent,
+    /// An `error` notice, the answer, a `warning` notice, then `end_turn`.
+    Notices,
 }
 
 /// A scripted claude-agent-acp 0.81.1 recording every request it reads.
@@ -123,7 +125,7 @@ async fn claude_peer(mut r: Reader, mut w: Writer, ending: Ending, seen: Arc<Mut
             }
             Some("session/prompt") => match ending {
                 Ending::Silent => {}
-                Ending::Answer | Ending::ToolCall | Ending::MovesModel => {
+                Ending::Answer | Ending::ToolCall | Ending::MovesModel | Ending::Notices => {
                     if matches!(ending, Ending::ToolCall) {
                         update(
                             &mut w,
@@ -140,9 +142,19 @@ async fn claude_peer(mut r: Reader, mut w: Writer, ending: Ending, seen: Arc<Mut
                         )
                         .await;
                     }
+                    let notice = |severity: &str, title: &str| {
+                        json!({"sessionUpdate":"notice","severity":severity,"title":title,
+                            "description":"exit status 2"})
+                    };
+                    if matches!(ending, Ending::Notices) {
+                        update(&mut w, notice("error", "PreToolUse hook failed")).await;
+                    }
                     let chunk = json!({"sessionUpdate":"agent_message_chunk",
                         "content":{"type":"text","text":"three invariants"}});
                     update(&mut w, chunk).await;
+                    if matches!(ending, Ending::Notices) {
+                        update(&mut w, notice("warning", "Fast mode turned off")).await;
+                    }
                     reply(&mut w, &request, json!({"stopReason":"end_turn"})).await;
                 }
             },
@@ -317,6 +329,22 @@ async fn the_profile_selection_and_read_back_precede_one_prompt() {
         outcome.observed_model_source,
         Some(ModelProvenance::ConfirmedSelection),
         "a read-back configuration, never a responder"
+    );
+}
+
+/// An `infer:` turn over ACP says it reads notices, so the adapter sends them apart: an
+/// `error` notice before the answer and a `warning` after it fail nothing, the answer is the
+/// text alone, and the one-shot reads them apart and counts none (it shows none).
+#[tokio::test]
+async fn an_acp_infer_answers_with_its_text_alone_around_an_error_notice() {
+    let (result, seen) = one_shot(Ending::Notices, ask("max"), Duration::from_secs(5)).await;
+    let outcome = result.expect("answered, an error notice fails nothing");
+    assert_eq!(outcome.output, "three invariants");
+    assert_eq!(outcome.stop_reason, Some(HarnessStopReason::EndTurn));
+    assert_eq!(outcome.notices, 0, "a one-shot counts none");
+    assert_eq!(
+        seen[0]["params"]["clientCapabilities"]["session"],
+        json!({"notices": {}})
     );
 }
 

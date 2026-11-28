@@ -375,7 +375,7 @@ fn fresh_ran_record(
 #[allow(clippy::too_many_arguments)] // the ran settle parts + the pens
 pub(crate) fn settle_ran(
     id: &str,
-    run: task::RanTask,
+    mut run: task::RanTask,
     resume: Option<&resume::ResumeStamp>,
     integrity: &nika_cap::Integrity,
     declassified: &[task::DeclassifyEvidence],
@@ -387,8 +387,22 @@ pub(crate) fn settle_ran(
     let started_at = emit_ran_prologue(id, &run, declassified, approval, stamper, sink);
     let mut record = fresh_ran_record(started_at, run.duration_ms, integrity);
     record.harness_media = agent_events::image_rows(&run.agent_events);
+    carry_notices(&mut run);
     settle_ran_terminal(id, run, resume, &mut record, ok, stamper, sink);
     record
+}
+
+/// A seat's notices ride the task's terminal frame whatever its shape (a success, a failure,
+/// an operator's stop), beside the usage every shape carries: gathered from the buffered
+/// events, which every outcome keeps, and counted with the settling attempt's report when it
+/// has one.
+fn carry_notices(run: &mut task::RanTask) {
+    let counted = (run.usage.as_ref())
+        .and_then(|usage| usage.seat.as_ref())
+        .map_or(0, |seat| seat.notices);
+    if let Some(notices) = agent_events::seat_notices(&run.agent_events, run.attempts(), counted) {
+        run.usage.get_or_insert_with(Box::default).notices = Some(notices);
+    }
 }
 
 /// The terminal frame of [`settle_ran`], one arm per result shape. It borrows
@@ -406,6 +420,7 @@ fn settle_ran_terminal(
     let duration = i64::try_from(run.duration_ms).unwrap_or(i64::MAX);
     // Every attempt including the settling one (spec 13 §payload).
     let attempts = run.attempts();
+    let usage = run.usage.as_deref();
     match run.result {
         task::RunResult::Success {
             value,
@@ -427,7 +442,7 @@ fn settle_ran_terminal(
             attempts,
             resume,
             (run.evidence.as_ref(), run.items.as_ref()),
-            run.usage.as_deref(),
+            usage,
             record,
             stamper,
             sink,
@@ -441,7 +456,7 @@ fn settle_ran_terminal(
             id,
             error,
             (cost_usd, cost_unpriced),
-            (run.evidence.as_ref(), child.as_deref()),
+            (run.evidence.as_ref(), child.as_deref(), usage),
             record,
             stamper,
             sink,
@@ -467,7 +482,7 @@ fn settle_ran_terminal(
             child.as_deref(),
             attempts,
             (run.evidence.as_ref(), run.items.as_ref()),
-            run.usage.as_deref(),
+            usage,
             record,
             ok,
             stamper,
@@ -485,7 +500,7 @@ fn settle_ran_terminal(
             duration,
             *pending,
             attempts,
-            run.evidence.as_ref(),
+            (run.evidence.as_ref(), usage),
             record,
             ok,
             stamper,
@@ -522,7 +537,8 @@ fn emit_ran_prologue(
 /// The pending-recovery backstop arm of [`settle_ran`] (a park only ever
 /// happens BEFORE settle — one reaching here settles its
 /// classification-time failure · total, no panic) — split for the
-/// 100-line fn ratchet · semantics unchanged.
+/// 100-line fn ratchet. Its frame carries the run's usage, the receipt the
+/// task's attempts left and the seat's notices, as every failure's does.
 // REASON: the terminal frame's field surface + the settle pens.
 #[allow(clippy::too_many_arguments)]
 fn settle_pending_backstop(
@@ -531,7 +547,10 @@ fn settle_pending_backstop(
     duration: i64,
     pending: crate::recover::PendingRecovery,
     attempts: u32,
-    evidence: Option<&crate::dispatch::commit::CommitEvidence>,
+    (evidence, usage): (
+        Option<&crate::dispatch::commit::CommitEvidence>,
+        Option<&crate::usage::UsageSplit>,
+    ),
     record: &mut TaskRecord,
     ok: &mut bool,
     stamper: &mut dyn Stamper,
@@ -551,7 +570,7 @@ fn settle_pending_backstop(
         pending.failed.child.as_deref(),
         attempts,
         (evidence, None),
-        pending.failed.usage.as_deref(),
+        usage,
         record,
         ok,
         stamper,
@@ -769,13 +788,16 @@ fn settle_operator_cancelled(
 /// attempts rides the frame (skip ≠ refund). Outcome: `skipped/error_skip`
 /// with the PRESERVED error (spec 13 · the skipped payload law carries
 /// the error only — attempts stay off the record, per the closed table).
+/// The frame's own fields are additive (spec 17): the seat's notices of the
+/// skipped attempts ride it, as they ride every other terminal frame.
 fn settle_skip_with_error(
     id: &str,
     error: TaskErrorRecord,
     spend: (Option<f64>, Option<nika_types::cost::UnpricedReason>),
-    (evidence, child): (
+    (evidence, child, usage): (
         Option<&crate::dispatch::commit::CommitEvidence>,
         Option<&child::ChildRunSummary>,
+        Option<&crate::usage::UsageSplit>,
     ),
     record: &mut TaskRecord,
     stamper: &mut dyn Stamper,
@@ -796,6 +818,9 @@ fn settle_skip_with_error(
     emit_task::push_child_field(&mut fields, child);
     // F-P6 · a skipped divergence refusal keeps its finding (never a warn).
     push_commit_fields(&mut fields, evidence);
+    if let Some(notices) = usage.and_then(|usage| usage.notices.as_ref()) {
+        notices.push(&mut fields);
+    }
     fields.push(("outcome", s(&record::outcome_json(record))));
     emit_task::push_integrity_fields(&mut fields, record);
     emit_task::push_stopped_call_field(&mut fields, record);
@@ -839,3 +864,6 @@ pub(crate) fn push_commit_fields(
 
 #[cfg(test)]
 mod media_tests;
+
+#[cfg(test)]
+mod notice_tests;

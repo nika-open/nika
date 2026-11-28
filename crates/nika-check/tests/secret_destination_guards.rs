@@ -93,24 +93,28 @@ fn a_host_rule_decides_no_host_the_url_does_not_write() {
                       [\"other.example.com\"] }\ntasks:\n  call:\n    invoke: { tool: \
                       \"nika:fetch\", args: { url: \"${{ const.base }}\", headers: { x-key: \
                       \"${{ secrets.token }}\" } } }\n";
-    for (case, source) in [
-        ("a host rule on exec", exec),
-        ("a URL from const:", from_const),
+    // The rule on `exec` names the host: the repair says so, and why it decides nothing.
+    let named = "`call` would send `secrets.token` to api.example.com, which a rule of that secret \
+                 on `exec` names, but check reads no host from an `exec:` command, so the `host:` \
+                 of a rule of `secrets.token` on `exec` clears no request `call` sends: take the \
+                 secret out of this request";
+    let none = "`call` would send `secrets.token` to api.example.com, which no `egress:` rule of \
+                that secret allows";
+    for (case, source, told) in [
+        ("a host rule on exec", exec, named),
+        ("a URL from const:", from_const, none),
     ] {
         let found = grants(source);
         assert!(
             found.len() == 1
-                && found[0].contains(
-                    "fix: `call` would send `secrets.token` to api.example.com, which no \
-                     `egress:` rule of that secret allows"
-                )
+                && found[0].contains(&format!("fix: {told}"))
                 && !found[0].contains("\"api.example.com\" to permits.net.http"),
             "{case}: {found:?}"
         );
         assert!(
-            notes(source).iter().any(|n| n
-                .starts_with("`call` would send `secrets.token` to api.example.com")
-                && n.ends_with("`api.example.com` is not inferred")),
+            notes(source)
+                .iter()
+                .any(|n| n.starts_with(told) && n.ends_with("`api.example.com` is not inferred")),
             "{case}: {:?}",
             notes(source)
         );

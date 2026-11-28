@@ -76,9 +76,18 @@ impl<'w> Destinations<'w> {
             !rules.iter().any(|rule| allows(rule, secret, action))
         })?;
         let rules = self.rules.get(secret).copied().unwrap_or(&[]);
+        let exec_pins = match action {
+            RawAction::Exec(_) => rules
+                .iter()
+                .filter(|rule| rule.to == crate::declass::sink_id(action))
+                .filter_map(|rule| rule.host.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
         Some(Undecided {
             secret: secret.to_owned(),
             elsewhere: rules.iter().any(|rule| reaches_hosts(&rule.to)),
+            exec_pins,
         })
     }
 }
@@ -91,6 +100,10 @@ pub(crate) struct Undecided {
     /// Whether a rule of the secret names a sink that reaches a host, so that the file already
     /// allows it a network destination; without one, the repair offers none.
     pub(crate) elsewhere: bool,
+    /// The `host:` of every rule of the secret on `exec`, when the request is an `exec:` command.
+    /// Check reads no host from a command, so none of them decides the destination; the repair
+    /// says so when one names the host the request reaches.
+    pub(crate) exec_pins: Vec<String>,
 }
 
 #[cfg(test)]
@@ -100,6 +113,7 @@ impl Undecided {
         Self {
             secret: secret.to_owned(),
             elsewhere,
+            exec_pins: Vec::new(),
         }
     }
 }
@@ -197,9 +211,25 @@ pub(crate) fn host_grant_repair(
 /// person who owns the secret, in second position and never as an instruction: it is not the
 /// grant idiom (`add "<host>" to permits.net.http`), so no repair loop applies it. Another
 /// destination is offered only when a rule of the secret allows it one on the network. `host` is
-/// `None` for a host the request computes at run.
+/// `None` for a host the request computes at run. When a rule of the secret on `exec` names that
+/// host, the repair says why it decides nothing, in the words of the `exec:` leak's repair.
 pub(crate) fn secret_host_repair(task: &str, undecided: &Undecided, host: Option<&str>) -> String {
     let secret = &undecided.secret;
+    let named_on_exec = host.is_some_and(|host| {
+        undecided
+            .exec_pins
+            .iter()
+            .any(|pin| pin.eq_ignore_ascii_case(host))
+    });
+    let why = if named_on_exec {
+        format!(
+            "which a rule of that secret on `exec` names, but check reads no host from an `exec:` \
+             command, so the `host:` of a rule of `secrets.{secret}` on `exec` clears no request \
+             `{task}` sends"
+        )
+    } else {
+        "which no `egress:` rule of that secret allows".to_owned()
+    };
     let elsewhere = if undecided.elsewhere {
         "send it to a destination the file already allows for that secret, or "
     } else {
@@ -213,9 +243,9 @@ pub(crate) fn secret_host_repair(task: &str, undecided: &Undecided, host: Option
         ),
     };
     format!(
-        "`{task}` would send `secrets.{secret}` to {to}, which no `egress:` rule of that secret \
-         allows: {elsewhere}take the secret out of this request. Letting {that} receive \
-         `secrets.{secret}` is a decision for the person who owns that secret"
+        "`{task}` would send `secrets.{secret}` to {to}, {why}: {elsewhere}take the secret out \
+         of this request. Letting {that} receive `secrets.{secret}` is a decision for the person \
+         who owns that secret"
     )
 }
 

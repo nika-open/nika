@@ -306,7 +306,8 @@ pub(crate) fn judge_update(update: &Value, completion: OneShot) -> Result<(), Ha
             | "config_option_update"
             | "current_mode_update"
             | "session_info_update"
-            | "available_commands_update",
+            | "available_commands_update"
+            | "notice",
         ) => Ok(()),
         tag => {
             // Name the beat in protocol words only (the update type, an ACP tool kind),
@@ -427,6 +428,8 @@ pub(crate) async fn run(
                 progress.reach(Phase::Answer);
                 progress.mark(Milestone::AnswerChunk);
             }
+            // A notice is never the answer, and the client surfaces none under this profile.
+            HarnessEvent::Notice { .. } => {}
             HarnessEvent::Completed { outcome } if outcome.images.is_empty() => {
                 progress.reach(Phase::Completion);
                 return completed(*outcome, one_shot.version());

@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8292
+  classified_files: 8306
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5033
+    authored: 5047
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 6434ed4c9abcb3320b32ee51ddb69d2f87638950146ac2c0e0c45e9d350b8c92
+  sha256: 33f7a45c9f94a1be1bedb9249390ad544dc907ab2eecdb1299ee89acbeb85455
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: ba77a311c1ca952dc10021b3544c8e52fd7dae6fd1e8746b5a15627cbdb3beb9
+  aggregate_sha256: 0341364a28b8ee2a7b63cdd15cb3319467c98af17d1f7350f2155f84d79f8f29
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,8 +151,8 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2478
-  aggregate_sha256: 10ec21a37b02b470ad53e663dddbb9fbd3b24f9b62b934ba7e07dc9f9648cce6
+  match_count: 2491
+  aggregate_sha256: 3931d306cdc0e134e5fcb34286f1c4cc458487e3676e9b9d1c5d263c3eda71be
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: cf15c91f93e0cdf608e350f124f165a6c3b750e420e7a3bb1a177bac3678e7f9
+  aggregate_sha256: 534257a17806a7199b82c4d8155310dd4abcf62f5f7f629aa5dbe610223c1c4b
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 20
-  aggregate_sha256: 95674d856185b5d9ee826b809f2008f3457980965a61612a0d71a4cbb0a87860
+  match_count: 21
+  aggregate_sha256: 4351aefd531b648bc4fd08cba8c1f1fd2b8e6229a0622133e3c4f31c3be06e8a
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

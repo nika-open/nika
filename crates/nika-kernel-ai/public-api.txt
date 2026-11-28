@@ -575,6 +575,8 @@ pub nika_kernel_ai::harness::HarnessEvent::ImageObserved
 pub nika_kernel_ai::harness::HarnessEvent::ImageObserved::image: alloc::boxed::Box<nika_kernel_ai::harness::HarnessImage>
 pub nika_kernel_ai::harness::HarnessEvent::MessageChunk
 pub nika_kernel_ai::harness::HarnessEvent::MessageChunk::text: alloc::string::String
+pub nika_kernel_ai::harness::HarnessEvent::Notice
+pub nika_kernel_ai::harness::HarnessEvent::Notice::notice: nika_kernel_ai::harness::HarnessNotice
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::command: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::kind: core::option::Option<alloc::string::String>
@@ -695,6 +697,48 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::ModelProvenance
 pub fn nika_kernel_ai::harness::ModelProvenance::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::ModelProvenance where T: 'static
 pub fn nika_kernel_ai::harness::ModelProvenance::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_kernel_ai::harness::NoticeSeverity
+pub nika_kernel_ai::harness::NoticeSeverity::Error
+pub nika_kernel_ai::harness::NoticeSeverity::Info
+pub nika_kernel_ai::harness::NoticeSeverity::Other
+pub nika_kernel_ai::harness::NoticeSeverity::Warning
+impl nika_kernel_ai::harness::NoticeSeverity
+pub const fn nika_kernel_ai::harness::NoticeSeverity::as_str(self) -> &'static str
+pub fn nika_kernel_ai::harness::NoticeSeverity::parse(word: &str) -> Self
+impl core::clone::Clone for nika_kernel_ai::harness::NoticeSeverity
+pub fn nika_kernel_ai::harness::NoticeSeverity::clone(&self) -> nika_kernel_ai::harness::NoticeSeverity
+impl core::cmp::Eq for nika_kernel_ai::harness::NoticeSeverity
+impl core::cmp::PartialEq for nika_kernel_ai::harness::NoticeSeverity
+pub fn nika_kernel_ai::harness::NoticeSeverity::eq(&self, other: &nika_kernel_ai::harness::NoticeSeverity) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::NoticeSeverity
+pub fn nika_kernel_ai::harness::NoticeSeverity::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_kernel_ai::harness::NoticeSeverity
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::NoticeSeverity
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::NoticeSeverity
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::NoticeSeverity where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::NoticeSeverity::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::NoticeSeverity where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::NoticeSeverity::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::NoticeSeverity::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::NoticeSeverity where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::NoticeSeverity::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::NoticeSeverity::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::NoticeSeverity where T: core::clone::Clone
+pub type nika_kernel_ai::harness::NoticeSeverity::Owned = T
+pub fn nika_kernel_ai::harness::NoticeSeverity::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::NoticeSeverity::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::NoticeSeverity where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::NoticeSeverity::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::NoticeSeverity where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::NoticeSeverity::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::NoticeSeverity where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::NoticeSeverity::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::NoticeSeverity where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::NoticeSeverity::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::NoticeSeverity
+pub fn nika_kernel_ai::harness::NoticeSeverity::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::NoticeSeverity where T: 'static
+pub fn nika_kernel_ai::harness::NoticeSeverity::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_ai::harness::PermissionDecision
 pub nika_kernel_ai::harness::PermissionDecision::AllowOnce
 pub nika_kernel_ai::harness::PermissionDecision::Deny
@@ -928,11 +972,59 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessImage
 pub fn nika_kernel_ai::harness::HarnessImage::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessImage where T: 'static
 pub fn nika_kernel_ai::harness::HarnessImage::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessNotice
+impl nika_kernel_ai::harness::HarnessNotice
+pub const nika_kernel_ai::harness::HarnessNotice::MARKER: char
+pub const nika_kernel_ai::harness::HarnessNotice::MAX_DESCRIPTION_BYTES: usize
+pub const nika_kernel_ai::harness::HarnessNotice::MAX_SURFACED_PER_TURN: u32
+pub const nika_kernel_ai::harness::HarnessNotice::MAX_TITLE_BYTES: usize
+pub const nika_kernel_ai::harness::HarnessNotice::SHOWN_DESCRIPTION_CHARS: usize
+pub const nika_kernel_ai::harness::HarnessNotice::SHOWN_TITLE_CHARS: usize
+pub fn nika_kernel_ai::harness::HarnessNotice::description(&self) -> core::option::Option<&str>
+pub fn nika_kernel_ai::harness::HarnessNotice::new(severity: nika_kernel_ai::harness::NoticeSeverity, title: &str) -> core::option::Option<Self>
+pub const fn nika_kernel_ai::harness::HarnessNotice::severity(&self) -> nika_kernel_ai::harness::NoticeSeverity
+pub fn nika_kernel_ai::harness::HarnessNotice::shown(text: &str, max_chars: usize) -> alloc::string::String
+pub fn nika_kernel_ai::harness::HarnessNotice::title(&self) -> &str
+pub fn nika_kernel_ai::harness::HarnessNotice::with_description(self, description: &str) -> Self
+impl core::clone::Clone for nika_kernel_ai::harness::HarnessNotice
+pub fn nika_kernel_ai::harness::HarnessNotice::clone(&self) -> nika_kernel_ai::harness::HarnessNotice
+impl core::cmp::Eq for nika_kernel_ai::harness::HarnessNotice
+impl core::cmp::PartialEq for nika_kernel_ai::harness::HarnessNotice
+pub fn nika_kernel_ai::harness::HarnessNotice::eq(&self, other: &nika_kernel_ai::harness::HarnessNotice) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::HarnessNotice
+pub fn nika_kernel_ai::harness::HarnessNotice::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::HarnessNotice
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::HarnessNotice
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::HarnessNotice where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::HarnessNotice::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::HarnessNotice where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::HarnessNotice::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::HarnessNotice::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::HarnessNotice where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::HarnessNotice::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::HarnessNotice::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::HarnessNotice where T: core::clone::Clone
+pub type nika_kernel_ai::harness::HarnessNotice::Owned = T
+pub fn nika_kernel_ai::harness::HarnessNotice::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::HarnessNotice::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::HarnessNotice where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessNotice::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::HarnessNotice where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessNotice::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::HarnessNotice where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessNotice::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::HarnessNotice where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::HarnessNotice::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessNotice
+pub fn nika_kernel_ai::harness::HarnessNotice::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessNotice where T: 'static
+pub fn nika_kernel_ai::harness::HarnessNotice::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessOutcome
 pub nika_kernel_ai::harness::HarnessOutcome::context: core::option::Option<nika_kernel_ai::harness::HarnessContext>
 pub nika_kernel_ai::harness::HarnessOutcome::cost_estimate: core::option::Option<nika_kernel_ai::harness::HarnessCostEstimate>
 pub nika_kernel_ai::harness::HarnessOutcome::images: alloc::vec::Vec<nika_kernel_ai::harness::HarnessImage>
 pub nika_kernel_ai::harness::HarnessOutcome::last_message: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessOutcome::notices: u32
 pub nika_kernel_ai::harness::HarnessOutcome::observed_model: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessOutcome::observed_model_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_kernel_ai::harness::HarnessOutcome::output: alloc::string::String
@@ -2224,6 +2316,10 @@ pub fn nika_kernel_ai::provider::ProviderStreamDyn::infer_stream(&self, request:
 pub trait nika_kernel_ai::provider::ProviderVision: core::marker::Send + core::marker::Sync
 pub fn nika_kernel_ai::provider::ProviderVision::supports_vision(&self) -> bool
 pub type nika_kernel_ai::provider::InferEventStream = core::pin::Pin<alloc::boxed::Box<(dyn futures_core::stream::Stream<Item = core::result::Result<nika_kernel_ai::provider::InferEvent, nika_kernel_ai::provider::ProviderError>> + core::marker::Send)>>
+pub mod nika_kernel_ai::text
+pub fn nika_kernel_ai::text::blank(text: &str) -> bool
+pub const fn nika_kernel_ai::text::invisible(c: char) -> bool
+pub fn nika_kernel_ai::text::one_line(text: &str) -> alloc::string::String
 pub mod nika_kernel_ai::tool_defs
 #[non_exhaustive] pub enum nika_kernel_ai::tool_defs::ToolDefsError
 pub nika_kernel_ai::tool_defs::ToolDefsError::Unavailable

@@ -136,6 +136,13 @@ pub enum AgentEvent {
         /// The path written, as the task declared it (`-n` added for image n ≥ 2).
         path: String,
     },
+    /// The seat's harness told the person something apart from its answer: never the value,
+    /// never a verdict. Its text is the harness's own and unmasked: whatever shows or records
+    /// it folds it onto one line, masks the run's secrets in it, then cuts it.
+    HarnessNotice {
+        /// The notice, bounded by the harness client.
+        notice: nika_kernel::ai::harness::HarnessNotice,
+    },
     /// The loop started: resolved model + the whitelisted universe size.
     RunStarted {
         /// Resolved model id.

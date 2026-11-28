@@ -392,9 +392,15 @@ arrives as `HarnessEvent::SessionConfined` and is witnessed as `PermissionJudged
 `unmeasured` when only observed, `why` = what the harness still does without
 asking). A client method the harness called and was refused
 (`HarnessEvent::ClientCallRefused`) is witnessed as a `deny` on the plane it would
-have exercised. Every permission ask keeps the B5 bridge unchanged: inside the grants
-`AllowOnce`, outside a pause (`HarnessGate` · NIKA-1806). An ask that reaches beyond
-its kind (`HarnessEvent::EscalationAsked`: network access, or a wider harness sandbox)
+have exercised. A notice the harness sent (`HarnessEvent::Notice`) reaches the
+observer as `AgentEvent::HarnessNotice` and never the value; the seat's report
+counts the session's notices (`SeatReport.notices`, both turns of a schema repair
+summed). The runtime gathers the observed notices at settle onto the task's terminal
+frame, whatever its outcome, and onto the `workflow_paused` frame of a turn paused
+at its gate; the observer journals no frame per notice. Every permission ask keeps
+the B5 bridge unchanged: inside the grants `AllowOnce`, outside a pause
+(`HarnessGate` · NIKA-1806). An ask that reaches beyond its kind
+(`HarnessEvent::EscalationAsked`: network access, or a wider harness sandbox)
 rides the same bridge with `HarnessAskFacts::network` / `widens` set, which the judge
 reads before the kind, so no grant answers it: it pauses, or takes the operator's bound
 answer, witnessed with gate `network · <target>` or `sandbox · <widening>`.

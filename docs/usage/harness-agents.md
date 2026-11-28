@@ -667,6 +667,105 @@ An offer authorizes nothing. A model, an effort or a tier can leave a seat
 between the offer and the run: the run selects, reads back and refuses on
 its own session exactly as before.
 
+## Notices a seat sends
+
+A harness sometimes tells you something apart from its answer: a mode it
+could not start in, a fallback it took, a configuration warning, a hook that
+failed. Nika tells the harness it reads such session notices
+(`clientCapabilities.session.notices`) on every session it opens for one
+task or one request; a conversation kept open across turns does not say
+so. A notice is never part of the task's output, of the message a `schema:`
+judges or of `seat_transcript`. It splits no message and fails nothing,
+whatever its severity.
+
+An `agent:` task records its seat's notices on its terminal frame, whether it
+completed, failed, was cancelled or was skipped by `on_error: skip`. A task
+paused at its harness's gate never settles, so the `workflow_paused` frame
+records them:
+
+- `seat_notice_count`: at least how many notices arrived over the task's
+  attempts. A turn surfaces its first 16 notices, and only the report of the
+  attempt that completed the task counts those past them, so the count is a
+  lower bound for an earlier attempt, a failed task, a `for_each` item and a
+  recovery that waited on another task.
+- `seat_notices`: the latest 32 notices, as a JSON array of
+  `{"attempt", "iteration", "severity", "title", "description"}` objects in
+  arrival order (`iteration`, the index of the item, only under `for_each`,
+  the description only when the harness sent one). The severity is `info`,
+  `warning`, `error` or `other`, the last for any other word, which is not
+  kept.
+
+Both fields are absent when no notice arrived. A task served from the cache
+records none (its notices are on the frame of the run that ran it), nor does an
+`on_finally` cleanup step.
+
+The words are the harness's own, but for one thing. Claude Code puts its label
+(such as `Stop says:` and a blank) before every line of a hook's message. When
+every line of a notice's description that is not blank starts with the label its
+title starts with, `<name> says: `, the name 1 to 80 UTF-16 units without a
+colon (or with the label of the description's first line, which keeps it, when
+the title has none), Nika takes the label off those lines before anything else,
+and off a line that is only the label without its blank (an empty last line the
+adapter trimmed). It does so for any seat's notice of that shape, not only a
+hook's, so a secret on several lines of a hook's message is seen as written. Nika
+keeps at most 4,096 bytes of a title and 16,384 of a description, the last being
+`…`. The run then puts each on one line (control characters become spaces,
+invisible characters such as direction overrides are removed), masks its secrets
+in it, and only then cuts the title to 256 characters and the description to
+1,000, the last being `…`. It masks every one of its secrets, as written or
+JSON-escaped (serde_json's escaping), wherever it appears in a notice's words once
+they are put on one line, whole, also when one secret holds or overlaps another; a
+secret split between the title and the description at one of its blanks or line
+breaks (claude-agent-acp puts the first line of a hook's text in the title and the
+rest in the description); and the head, from 4 bytes, of a secret the byte bound
+cut. A text the byte bound cut is one whose line ends with `…`: a text the seat
+ended with its own `…` counts as cut. It does not see a head shorter than 4 bytes
+at that cut, a secret an adapter rewrote (encoded, its markdown markers removed,
+wrapped inside a word), a secret another writer escaped (`\u00e9` for `é`, an
+escaped `<`, `>`, `&` or `/`), a secret escaped twice, a secret whose own lines
+each start with such a label (from any seat), or a secret spread over two
+notices. Masking errs wide: a secret of one character and a line break is
+that one character on one line, and masks that character everywhere in notices;
+a title that ends with the first words of a secret is masked when the
+description starts with the rest; a title that ends with `…` lets a description
+that starts with the words after one of a secret's blanks be masked as that
+secret's second part; and a description that is only `…` masks a title that ends
+with a secret's first words, from 4 bytes.
+
+After the task rows, the run prints each recorded notice, a skipped or paused
+task's included, in the live view and in the plain summary, `warning` and
+`error` in the warning colour, `info` and `other` in a quieter one. The plain
+summary prints each line whole:
+
+```text
+  ⚠ ask · seat warning · Auto mode unavailable · The selected model does not support Auto mode; using Accept edits instead.
+  · ask · seat info · Context compacted · Conversation compacted to fit the model's context window.
+```
+
+The live view repaints itself by counting lines, so it cuts each such line to
+80 columns, the last being `…`, and a task id past 24 columns. A task prints at
+most three such lines, then one saying how many more arrived and that the trace
+lists at most 32, in fewer words in the live view:
+
+```text
+  · ask · at least 17 more seat notices arrived · the trace lists at most 32
+  · ask · at least 17 more · the trace lists at most 32
+```
+
+The first is the plain summary's line, the second the live view's.
+
+With ASCII output (`--ascii`, CI logs) the marks are `!` and `-`. A line that
+would hold a control or invisible character, or words past those bounds, is not
+printed: the display trusts no trace.
+
+An `infer:` task over ACP, and the one-turn completions Nika's own workflow
+authoring asks of a seat, read a notice apart from the answer but neither
+record nor show it. A harness that cannot send notices apart, or a
+conversation, gets its notices written in the answer text (claude-agent-acp
+writes `**Title:** description` to a client that does not read notices), and
+Nika does not try to recognise such a line, since an answer may start with
+bold words.
+
 ## Reading the trace
 
 Each harness `agent:` task journals, in order:
@@ -693,4 +792,7 @@ Each harness `agent:` task journals, in order:
 - one `agent_image_observed` per image: the digest and size of the received
   bytes, the local blob, the path the harness reported (never opened) and,
   under `images: { save: }`, the `saved_path` Nika wrote. `nika serve` lists
-  that file among the run's artifacts with the received digest.
+  that file among the run's artifacts with the received digest;
+- its terminal frame, or the `workflow_paused` frame when the run paused on
+  it, with `seat_notice_count` and `seat_notices` when the seat sent notices
+  ([Notices a seat sends](#notices-a-seat-sends)).

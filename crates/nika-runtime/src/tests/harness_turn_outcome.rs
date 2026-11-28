@@ -30,6 +30,12 @@ const SECRET: &str = "sk-live-7c3a9e1f5b2d";
 /// A secret shorter than the bound under which only the payload fields are scrubbed.
 const SHORT: &str = "zq7Kx9";
 
+/// A secret that holds a line break, like a key in a PEM block: no frame may carry either half.
+const LINE_CANARY: &str = "pem-line-one\npem-line-two";
+
+/// A canary of four words, which a hook's message may break at one of its blanks.
+const PHRASE_CANARY: &str = "correct horse battery staple";
+
 /// `text` with both secrets masked.
 fn masked(text: &str) -> String {
     text.replace(SECRET, secret::REDACTED)
@@ -105,7 +111,7 @@ impl DynAgentBackend for Seat {
     }
 }
 
-/// The run's secrets resolve to [`SECRET`] and [`SHORT`].
+/// The run's secrets resolve to [`SECRET`], [`SHORT`], [`LINE_CANARY`] and [`PHRASE_CANARY`].
 struct Resolver;
 
 impl WorkflowSecretResolver for Resolver {
@@ -117,6 +123,8 @@ impl WorkflowSecretResolver for Resolver {
         match name {
             "tok" => Ok(SECRET.to_owned()),
             "otp" => Ok(SHORT.to_owned()),
+            "pem" => Ok(LINE_CANARY.to_owned()),
+            "phrase" => Ok(PHRASE_CANARY.to_owned()),
             _ => Err(SecretResolveError {
                 name: name.to_owned(),
                 reason: "absent".to_owned(),
@@ -130,8 +138,9 @@ impl WorkflowSecretResolver for Resolver {
 async fn run_seat(extra: &str, answer: Answer) -> (RunOutcome, Vec<Event>) {
     let yaml = format!(
         "nika: seat-turn-outcome\nmodel: mock/echo\npermits: {{}}\nsecrets:\n  tok: {{ source: \
-         env, key: NIKA_TOK }}\n  otp: {{ source: env, key: NIKA_OTP }}\ntasks:\n  ask:\n    agent:\n      prompt: \"research the \
-         anchoring bias\"\n{extra}"
+         env, key: NIKA_TOK }}\n  otp: {{ source: env, key: NIKA_OTP }}\n  pem: {{ source: \
+         env, key: NIKA_PEM }}\n  phrase: {{ source: env, key: NIKA_PHRASE }}\ntasks:\n  \
+         ask:\n    agent:\n      prompt: \"research the anchoring bias\"\n{extra}"
     );
     let wf = nika_schema::parse(
         &yaml,
@@ -268,6 +277,11 @@ async fn a_seat_turn_records_its_text_counts_context_and_estimate() {
         done.str_field("seat_transcript"),
         Some(format!("{}{answer}", masked(&narration)).as_str())
     );
+    assert_eq!(
+        (done.field("seat_notices"), done.field("seat_notice_count")),
+        (None, None),
+        "no notice arrived"
+    );
     no_frame_carries_the_secret(&events);
 }
 
@@ -315,6 +329,320 @@ async fn a_refused_seat_turn_fails_with_its_reason_and_the_masked_text() {
         Some(json!({"partial_output": masked(&said),
             "stop_reason": "refusal"}))
     );
-    let _ = terminal(&events, EventKind::TaskFailed);
+    let failed = terminal(&events, EventKind::TaskFailed);
+    assert_eq!(
+        (
+            failed.field("seat_notices"),
+            failed.field("seat_notice_count")
+        ),
+        (None, None),
+        "no notice arrived"
+    );
     no_frame_carries_the_secret(&events);
+}
+
+/// A `notice` update of `severity`, `title` and `description`.
+fn notice(severity: &str, title: &str, description: &str) -> Value {
+    json!({"sessionUpdate":"notice","severity":severity,"title":title,"description":description})
+}
+
+/// No frame of the run holds a word of the phrase or a line of the two-line canary.
+fn no_frame_carries_a_part_of_the_canaries(events: &[Event]) {
+    for event in events {
+        let line = serde_json::to_string(event).expect("event");
+        let parts = (PHRASE_CANARY.split(' ')).chain(LINE_CANARY.split('\n'));
+        for part in parts {
+            assert!(!line.contains(part), "a frame carries a part of a canary");
+        }
+    }
+}
+
+/// No record of the run holds either secret.
+fn no_record_carries_the_secret(outcome: &RunOutcome) {
+    let records = format!("{:?}", outcome.records);
+    assert!(!records.contains(SECRET), "a record carries the key");
+    assert!(
+        !records.contains(SHORT),
+        "a record carries the short secret"
+    );
+}
+
+/// The notices a terminal frame lists, read back.
+fn listed(frame: &Event) -> Value {
+    serde_json::from_str(frame.str_field("seat_notices").expect("seat_notices")).expect("JSON")
+}
+
+/// A warning between two chunks of one message: the value is the two chunks joined with
+/// nothing between them, the turn is still one message (no `seat_transcript`), and only the
+/// task's terminal frame records the notice, with its count.
+#[tokio::test]
+async fn a_notice_between_two_chunks_is_never_part_of_the_value() {
+    let frames = vec![
+        text("Here is "),
+        notice("warning", "Model fallback", "Opus is busy; using Sonnet."),
+        text("the answer."),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "{events:?}");
+    assert_eq!(outcome.records["ask"].output, json!("Here is the answer."));
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(done.int_field("seat_notice_count"), Some(1));
+    assert_eq!(
+        listed(done),
+        json!([{"attempt": 1, "severity": "warning", "title": "Model fallback",
+            "description": "Opus is busy; using Sonnet."}])
+    );
+    assert_eq!(done.field("seat_transcript"), None, "one message");
+    let holding = (events.iter())
+        .filter(|event| (serde_json::to_string(event).expect("event")).contains("Model fallback"))
+        .count();
+    assert_eq!(holding, 1, "the terminal frame alone holds the title");
+}
+
+/// Under a `schema:`, the live-measured notice before the narration, then the JSON answer split
+/// around a second notice that names both secrets: the task passes on the JSON alone, the kept
+/// text holds the narration and the answer and no notice, the frame lists both notices with
+/// both secrets masked, and no frame and no record holds a secret.
+#[tokio::test]
+async fn a_schema_task_passes_on_its_answer_with_notices_around_it() {
+    let narration = "I read the notes first. ";
+    let frames = vec![
+        notice(
+            "warning",
+            "Auto mode unavailable",
+            "The selected model does not support Auto mode; using Accept edits instead.",
+        ),
+        text(narration),
+        json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read notes.md",
+            "kind":"read","status":"pending"}),
+        text("{\"title\": \"Anchoring\", "),
+        notice(
+            "warning",
+            &format!("Hook saw {SECRET}"),
+            &format!("the code {SHORT} was printed"),
+        ),
+        text("\"tags\": []}"),
+    ];
+    let (outcome, events) = run_seat(SCHEMA, (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task passes");
+    no_frame_carries_the_secret(&events);
+    no_record_carries_the_secret(&outcome);
+    assert_eq!(
+        outcome.records["ask"].output,
+        json!({"title": "Anchoring", "tags": []})
+    );
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(done.int_field("seat_notice_count"), Some(2));
+    assert_eq!(
+        listed(done),
+        json!([
+            {"attempt": 1, "severity": "warning", "title": "Auto mode unavailable", "description":
+                "The selected model does not support Auto mode; using Accept edits instead."},
+            {"attempt": 1, "severity": "warning", "title": "Hook saw ***",
+                "description": "the code *** was printed"}
+        ])
+    );
+    assert_eq!(
+        done.str_field("seat_transcript"),
+        Some(format!("{narration}{{\"title\": \"Anchoring\", \"tags\": []}}").as_str())
+    );
+}
+
+/// An `error` notice, then `end_turn`: the notice is no verdict, and the task completes.
+#[tokio::test]
+async fn an_error_notice_does_not_fail_the_task() {
+    let frames = vec![
+        notice("error", "PreToolUse hook failed", "exit status 2"),
+        text("done"),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "{events:?}");
+    assert!(outcome.records["ask"].error.is_none(), "no failure");
+    assert_eq!(outcome.records["ask"].output, json!("done"));
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(done.int_field("seat_notice_count"), Some(1));
+    assert_eq!(
+        listed(done),
+        json!([{"attempt": 1, "severity": "error", "title": "PreToolUse hook failed",
+            "description": "exit status 2"}])
+    );
+    assert_eq!(done.str_field("seat_stop_reason"), Some("end_turn"));
+}
+
+/// A refused turn fails the task, and its failure frame records the notices the seat
+/// surfaced, masked: where an `error` notice matters most.
+#[tokio::test]
+async fn a_failed_seat_task_records_the_notices_its_seat_surfaced() {
+    let frames = vec![
+        notice(
+            "error",
+            "PreToolUse hook failed",
+            &format!("the hook printed {SECRET} and exited 2"),
+        ),
+        text("I can't help with that."),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"refusal"}))).await;
+    assert!(!outcome.ok, "the refusal fails the task");
+    no_frame_carries_the_secret(&events);
+    let failed = terminal(&events, EventKind::TaskFailed);
+    assert_eq!(failed.int_field("seat_notice_count"), Some(1));
+    assert_eq!(
+        listed(failed),
+        json!([{"attempt": 1, "severity": "error", "title": "PreToolUse hook failed",
+            "description": "the hook printed *** and exited 2"}])
+    );
+}
+
+/// Seventeen notices in one turn: the frame counts every one and lists the sixteen surfaced,
+/// in arrival order.
+#[tokio::test]
+async fn past_sixteen_notices_the_frame_counts_every_one_and_lists_sixteen() {
+    let frames = (1..=17)
+        .map(|n| notice("info", &format!("Notice {n}"), "compacted"))
+        .chain([text("done")])
+        .collect();
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task completes");
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(done.int_field("seat_notice_count"), Some(17));
+    let titles: Vec<Value> = (1..=16).map(|n| json!(format!("Notice {n}"))).collect();
+    let listed = listed(done);
+    let listed: Vec<Value> = (listed.as_array().expect("an array").iter())
+        .map(|row| row["title"].clone())
+        .collect();
+    assert_eq!(listed, titles);
+}
+
+/// A notice whose words hold a secret with a line break: the title and the description are
+/// folded onto one line, the secret is masked whole in the folded words, and no frame carries a
+/// line of it.
+#[tokio::test]
+async fn a_secret_with_a_line_break_is_masked_whole_in_the_folded_notice() {
+    let frames = vec![
+        notice(
+            "warning",
+            "Key\nloaded",
+            &format!("read {LINE_CANARY}\nthen stopped"),
+        ),
+        text("done"),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task completes");
+    for event in &events {
+        let line = serde_json::to_string(event).expect("event");
+        for half in LINE_CANARY.split('\n') {
+            assert!(!line.contains(half), "a frame carries half of the canary");
+        }
+    }
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        listed(done),
+        json!([{"attempt": 1, "severity": "warning", "title": "Key loaded",
+            "description": "read *** then stopped"}])
+    );
+}
+
+/// A secret split at its line break the way claude-agent-acp splits a hook's text (its first
+/// line the title, the rest the description): both parts are masked on the frame and in every
+/// other frame of the run.
+#[tokio::test]
+async fn a_secret_split_into_a_title_and_a_description_is_masked_in_both() {
+    let (head, tail) = LINE_CANARY.split_once('\n').expect("two lines");
+    let frames = vec![
+        notice("error", head, &format!("{tail}\nexit status 2")),
+        text("done"),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task completes");
+    for event in &events {
+        let line = serde_json::to_string(event).expect("event");
+        for half in LINE_CANARY.split('\n') {
+            assert!(!line.contains(half), "a frame carries half of the canary");
+        }
+    }
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        done.str_field("seat_notices"),
+        Some(
+            r#"[{"attempt":1,"description":"*** exit status 2","severity":"error","title":"***"}]"#
+        )
+    );
+}
+
+/// A Stop hook's message on two lines or more, as Claude Code labels each line and
+/// claude-agent-acp splits it (the first line the title, the rest the description): the label
+/// leaves the description before the run sees the words, so a canary broken at a blank or at
+/// its line break is masked across the title and the description, and a two-line canary under
+/// a first line of its own is masked whole in the description.
+#[tokio::test]
+async fn a_hook_message_labelled_on_every_line_is_masked_across_its_lines() {
+    let (head, tail) = LINE_CANARY.split_once('\n').expect("two lines");
+    let frames = vec![
+        notice(
+            "warning",
+            "Stop says: Login failed for correct horse",
+            "Stop says: battery staple",
+        ),
+        notice(
+            "warning",
+            &format!("Stop says: {head}"),
+            &format!("Stop says: {tail}"),
+        ),
+        notice(
+            "warning",
+            "Stop says: Key loaded:",
+            &format!("Stop says: {head}\nStop says: {tail}"),
+        ),
+        text("done"),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task completes");
+    no_frame_carries_a_part_of_the_canaries(&events);
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        done.str_field("seat_notices"),
+        Some(concat!(
+            r#"[{"attempt":1,"description":"***","severity":"warning","#,
+            r#""title":"Stop says: Login failed for ***"},"#,
+            r#"{"attempt":1,"description":"***","severity":"warning","title":"Stop says: ***"},"#,
+            r#"{"attempt":1,"description":"***","severity":"warning","#,
+            r#""title":"Stop says: Key loaded:"}]"#
+        ))
+    );
+}
+
+/// A Stop hook's message that ends with a line break, `Key loaded:` then the two-line canary,
+/// or the phrase broken at a blank: Claude Code labels every line, the empty last one too, and
+/// claude-agent-acp trims the whole text and then the rest, so the last line reaches the reader
+/// as the label without its blank. It counts as labelled, every label leaves the description,
+/// and the canary is masked as written.
+#[tokio::test]
+async fn a_hook_message_whose_empty_last_line_the_adapter_trimmed_is_masked() {
+    let (head, tail) = LINE_CANARY.split_once('\n').expect("two lines");
+    let frames = vec![
+        notice(
+            "warning",
+            "Stop says: Key loaded:",
+            &format!("Stop says: {head}\nStop says: {tail}\nStop says:"),
+        ),
+        notice(
+            "warning",
+            "Stop says: Login failed for correct horse",
+            "Stop says: battery staple\nStop says:",
+        ),
+        text("done"),
+    ];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "the task completes");
+    no_frame_carries_a_part_of_the_canaries(&events);
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        done.str_field("seat_notices"),
+        Some(concat!(
+            r#"[{"attempt":1,"description":"***","severity":"warning","#,
+            r#""title":"Stop says: Key loaded:"},"#,
+            r#"{"attempt":1,"description":"***","severity":"warning","#,
+            r#""title":"Stop says: Login failed for ***"}]"#
+        ))
+    );
 }

@@ -20,6 +20,7 @@ pub use nika_secret::{REDACTED, resolve_secrets};
 
 use crate::stamp::EventSink;
 
+mod notices;
 mod received;
 
 /// Below this length a needle scrubs ONLY the payload fields: a
@@ -32,8 +33,9 @@ const WIDE_SCRUB_MIN: usize = 8;
 /// the unwind lane's outcome frames — a failed cleanup's error message
 /// can embed a stderr tail, the same class `detail` carries. Task notes
 /// also carry failed or recovered item identities. `seat_transcript` is
-/// the text a delegated seat's turn produced, the same class as `output`.
-const PAYLOAD_FIELDS: [&str; 8] = [
+/// the text a delegated seat's turn produced, the same class as `output`,
+/// and `seat_notices` the words its harness sent apart from that text.
+const PAYLOAD_FIELDS: [&str; 9] = [
     "outcome",
     crate::resume_fields::fields::OUTPUT,
     "detail",
@@ -42,6 +44,7 @@ const PAYLOAD_FIELDS: [&str; 8] = [
     "note",
     "error_message",
     "seat_transcript",
+    "seat_notices",
 ];
 
 /// The dynamic-flow backstop (S1). The static IFC sanctions every
@@ -57,7 +60,9 @@ const PAYLOAD_FIELDS: [&str; 8] = [
 /// The same seat cuts the received text a failure keeps (NIK-402 · the
 /// `received` module) to its first 64 KiB, on every run and only AFTER
 /// the scrub: a cut that split a secret first would leave a prefix the
-/// scrub no longer matches.
+/// scrub no longer matches. It masks a seat's notices and makes their
+/// lines on every run too (the `notices` module): the exact secrets,
+/// through the split, the bounds and the fold a notice's text goes through.
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
@@ -67,6 +72,9 @@ pub struct RedactingSink<'a> {
     /// JSON text (the `outcome`/`output` fields), where it appears
     /// escaped.
     needles: Vec<(String, String)>,
+    /// Each secret, as written and JSON-escaped, as the fold of a notice's
+    /// line makes it, never empty, each once (`notices::forms_of`).
+    forms: Vec<String>,
 }
 
 impl<'a> RedactingSink<'a> {
@@ -74,9 +82,12 @@ impl<'a> RedactingSink<'a> {
     /// secrets map (the same map the run's [`Scope`](crate::expr::Scope)
     /// binds).
     pub fn new(inner: &'a mut dyn EventSink, resolved: &BTreeMap<String, Value>) -> Self {
+        let needles = needles_of(resolved);
+        let forms = notices::forms_of(&needles);
         Self {
             inner,
-            needles: needles_of(resolved),
+            needles,
+            forms,
         }
     }
 
@@ -296,10 +307,13 @@ impl EventSink for RedactingSink<'_> {
                 // arms are numbers/bools) — and the marker swaps whole
                 // bytes, never the field's shape.
                 if let FieldValue::String(text) = &mut kv.value {
-                    let scrubbed = if kv.key == "items" {
-                        self.scrub_items(text)
-                    } else {
-                        self.scrub(&kv.key, text)
+                    let scrubbed = match kv.key.as_str() {
+                        "items" => self.scrub_items(text),
+                        // Not scrubbed here: a mask before every hit is found
+                        // hides a longer secret (one that holds this one, or that
+                        // the fold rebuilds). Masked with its lines below.
+                        "seat_notices" => continue,
+                        key => self.scrub(key, text),
                     };
                     if let Cow::Owned(scrubbed) = scrubbed {
                         *text = scrubbed;
@@ -309,10 +323,12 @@ impl EventSink for RedactingSink<'_> {
         }
         // After the scrub, on every run (NIK-402): a received text is cut
         // only once each secret in it is masked whole.
+        // A seat's notices are folded, masked and cut into their lines here.
         for kv in &mut event.fields {
             let bounded = match (kv.key.as_str(), &kv.value) {
                 ("outcome", FieldValue::String(text)) => received::bounded_outcome(text),
                 ("seat_transcript", FieldValue::String(text)) => received::bounded_text(text),
+                ("seat_notices", FieldValue::String(text)) => self.seat_notices(text),
                 _ => None,
             };
             if let (Some(bounded), FieldValue::String(text)) = (bounded, &mut kv.value) {
@@ -352,9 +368,10 @@ fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<(String, String)> {
 
 /// The value as it appears INSIDE a serialized JSON text (the shape the
 /// `outcome`/`output` payload fields carry): its JSON string literal
-/// minus the quotes. Serializing a String is infallible in practice — a
-/// failure degrades to the raw form (the scrub stays total, never
-/// panics).
+/// minus the quotes, as `serde_json` escapes it (another writer's
+/// escapes, such as `\u00e9` or an escaped `/`, are other strings).
+/// Serializing a String is infallible in practice — a failure degrades to
+/// the raw form (the scrub stays total, never panics).
 fn json_escaped(raw: &str) -> String {
     match serde_json::to_string(raw) {
         Ok(quoted) => quoted

@@ -212,6 +212,7 @@ where
 {
     async fn run(&mut self, request: HarnessRequest) -> Result<(), HarnessError> {
         let session = self.open_session(&request).await?;
+        self.turn.opened(&session.session_id);
         self.give_title(&session.session_id).await?;
         self.seat_session(&session, &request).await?;
         Milestone::SelectionChecked.reached(self.progress.as_ref());
@@ -396,6 +397,7 @@ where
         }
         if self.completion.is_none() {
             self.agent_report(&update.update);
+            self.agent_notice(&update.update).await;
         }
         if let Some(text) = wire::agent_chunk_text(&update.update) {
             if let Some(completion) = self.completion
@@ -799,6 +801,8 @@ where
                 {
                     if let Some(completion) = self.completion {
                         crate::authoring::acp::judge_update(&params["update"], completion)?;
+                    } else if self.turn.ours(params["sessionId"].as_str()) {
+                        self.agent_notice(&params["update"]).await;
                     }
                 }
                 Incoming::Request { id, method, .. } => {
@@ -890,6 +894,9 @@ mod prompt;
 /// An agent turn's facts beyond its text: where its last message starts, what the adapter
 /// reports about its tokens, context, cost and model.
 mod turn;
+
+/// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
+mod notice;
 
 /// The engine's verdict → the wire outcome, by the rule the conversation
 /// path answers with (`crate::conversation::answer`): `AllowOnce` selects

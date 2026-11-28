@@ -32,32 +32,35 @@
   self shape the same check teaches, `permits.net.http` bounds that URL at
   run, so the repair is the plain grant only when every secret the request
   carries has an `egress:` rule allowing that tool and the host written in
-  the request's URL, and every such URL read from another secret is pinned
-  to that host by a rule of its secret, for a request that carries no secret
-  too. Otherwise it says where the secret would go (with, when a rule of it
-  on `exec` names that host, that check reads no host from a command), gives
-  the narrow ways (a destination the file already allows for that secret,
-  when a rule of it names a network sink, or the secret out of the request),
-  and leaves the new destination to the person who owns the secret; beside
-  such a URL, it names each secret whose URL the grant would let reach the
-  host, offers another host only when a rule of every secret the request
-  carries admits one that `permits.net.http` already admits, and leaves that
-  reach to the person who owns each secret. The secrets a request carries
-  are the ones the SECRETS laws track, a `group.<name>` read included; a
-  guard in `when:` carries none. `check --infer-permits` leaves out a host
-  the request's secret is not cleared for, marks the net face partial and
-  prints one line naming the task, the secret and the host, under a review
-  header that now reads `# review — effects this block leaves out:`. When no
-  rule of the secret pins a host, the SECRETS row offers an exact rule form
-  only when the secret has one rule and one task reaches one destination it
-  can pin: a `host:` pin for a literal host, `host_from_self` for a secret
-  URL, none for a URL whose host is not written in it (a `${{ }}` value,
-  `const:` included), for an agent, which the row says chooses its hosts at
-  run among `permits.net.http`, or for a secret with several rules or tasks.
-  A `host:` form whose host the declared `permits.net.http` does not admit
-  says to add that host first when a repair of the same check is that plain
-  grant; otherwise it leaves that grant to the person who decides it, naming
-  each URL read from a secret that the grant would let reach the host. The
+  the request's URL, and every such URL, its secret carried by the request
+  or not, is pinned to that host by a rule of its secret on the sink that
+  reads the host, unless the request sends to that URL itself there; this
+  holds for a request that carries no secret too. Otherwise it says where
+  the secret would go (with, when a rule of it on `exec` names that host,
+  that check reads no host from a command), gives the narrow ways (a
+  destination the file already allows for that secret, when a rule of it
+  names a network sink, or the secret out of the request), and leaves the
+  new destination to the person who owns the secret; beside such a URL, it
+  names each secret whose URL the grant would let reach the host and the
+  sink it would reach it through, offers another host only when a rule of
+  every secret the request carries admits one that `permits.net.http`
+  already admits, and leaves that reach to the person who owns each secret.
+  The secrets a request carries are the ones the SECRETS laws track, a
+  `group.<name>` read included; a guard in `when:` carries none.
+  `check --infer-permits` leaves out a host the request's secret is not
+  cleared for, marks the net face partial and prints one line naming the
+  task, the secret and the host, under a review header that now reads
+  `# review — effects this block leaves out:`. When no rule of the secret
+  pins a host, the SECRETS row offers an exact rule form only when the
+  secret has one rule and one task reaches one destination it can pin: a
+  `host:` pin for a literal host, `host_from_self` for a secret URL, none
+  for a URL whose host is not written in it (a `${{ }}` value, `const:`
+  included), for an agent, which the row says chooses its hosts at run among
+  `permits.net.http`, or for a secret with several rules or tasks. A `host:`
+  form whose host the declared `permits.net.http` does not admit says to add
+  that host first when a repair of the same check is that plain grant;
+  otherwise it leaves that grant to the person who decides it, naming each
+  URL read from a secret that the grant would let reach the host. The
   `host_from_self` form is not offered beside a grant the same check prints.
   Beside a rule that pins another host, the form that pins this one is
   printed only when that one rule keeps every send of the secret. The row

@@ -349,8 +349,8 @@ fn a_grant_beside_a_taught_self_shape_is_left_to_the_owner() {
             "\ntasks:\n  get:\n    invoke:\n      tool: \"nika:fetch\"\n      \
                   args: { url: \"https://api.example.com/v1\" }\n",
         );
-    let owner = "Letting the URL in `secrets.hook` reach api.example.com is a decision for the \
-                 person who owns `secrets.hook`";
+    let owner = "Letting the URL in `secrets.hook` reach api.example.com through `nika:notify` is \
+                 a decision for the person who owns `secrets.hook`";
     let of_get = |report: &CheckReport| -> Vec<String> {
         report
             .findings
@@ -543,8 +543,8 @@ fn the_next_report_keeps_the_self_url_on_the_hosts_its_owner_pinned() {
     assert!(
         !send.is_empty()
             && send.iter().all(|m| m.contains(
-                "Letting the URL in `secrets.hook` reach api.example.com is a decision for the \
-                 person who owns `secrets.hook`"
+                "Letting the URL in `secrets.hook` reach api.example.com through `nika:notify` is \
+                 a decision for the person who owns `secrets.hook`"
             )),
         "each repair of `send` names the widening as the owner's decision"
     );
@@ -598,6 +598,62 @@ fn another_host_is_offered_only_where_the_carried_secrets_may_go() {
                  restructure"
             )),
         "the host every secret of `send` may reach is named: {offered:?}"
+    );
+}
+
+/// `page` sends to the URL in `secrets.hook`, whose rule on `nika:notify` reads its host from the
+/// secret, and `send` carries `hook` to api.other.com, which a rule of `hook` on `nika:fetch`
+/// with no host allows. That rule says nothing of `nika:notify`: a pin is per sink.
+const CARRIER: &str = "nika: carrier\nsecrets:\n  hook: { source: env, key: HOOK, egress: [{ to: \
+                       \"nika:notify\", host_from_self: true }, { to: \"nika:fetch\" }] \
+                       }\npermits:\n  tools: [\"nika:notify\", \"nika:fetch\"]\n  net: { http: \
+                       [\"hooks.example.com\"] }\ntasks:\n  page:\n    invoke: { tool: \
+                       \"nika:notify\", args: { channel: webhook, target: \"${{ secrets.hook }}\", \
+                       message: down } }\n  send:\n    invoke: { tool: \"nika:fetch\", args: { \
+                       url: \"https://api.other.com/v1\", headers: { x-hook: \"${{ secrets.hook \
+                       }}\" } } }\n";
+
+/// The request of [`CARRIER`] carries the very secret whose URL a grant of its host would let
+/// reach that host through `nika:notify`: no repair prints that grant, `--infer-permits` leaves
+/// the host out, and the repair of `send` names that reach as the owner's decision.
+#[test]
+fn a_request_that_carries_the_self_url_is_not_granted_its_host() {
+    let report = check(&parsed(CARRIER));
+    assert_eq!(
+        net_grants(&report),
+        Vec::<String>::new(),
+        "no plain grant is printed"
+    );
+    let send: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| f.task.as_deref() == Some("send"))
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(
+        send.len() == 1
+            && send[0].contains("`send` needs api.other.com in `permits.net.http`")
+            && send[0].contains(
+                "Letting the URL in `secrets.hook` reach api.other.com through `nika:notify` is a \
+                 decision for the person who owns `secrets.hook`"
+            ),
+        "the repair of `send` leaves that reach to the owner: {send:?}"
+    );
+    let inferred = nika_check::infer_permits(&parsed(CARRIER));
+    let hosts: Vec<String> = inferred
+        .permits
+        .net
+        .iter()
+        .flat_map(|n| n.http.iter().cloned())
+        .collect();
+    assert!(
+        !hosts.iter().any(|h| h == "api.other.com")
+            && inferred.notes.iter().any(|n| {
+                n.starts_with("`send` needs api.other.com in `permits.net.http`")
+                    && n.ends_with("`api.other.com` is not inferred")
+            }),
+        "the inferred block leaves the host out: {hosts:?} {:?}",
+        inferred.notes
     );
 }
 

@@ -721,3 +721,72 @@ async fn a_one_shot_accepts_a_notice_and_answers_with_the_text_alone() {
         .unwrap()
         .unwrap();
 }
+
+/// A one-shot answer is its whole text as received: the line break an agent turn places
+/// between two messages never reaches it, so chunks under two `messageId`s stay joined with
+/// nothing between them and are published as sent.
+#[tokio::test]
+async fn a_one_shot_answer_under_two_message_ids_is_its_text_as_received() {
+    let (ours, theirs) = tokio::io::duplex(65536);
+    let (r, w) = tokio::io::split(ours);
+    let (r2, mut w2) = tokio::io::split(theirs);
+    let chunk = |text: &str, id: &str| {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{
+            "sessionUpdate":"agent_message_chunk","messageId":id,
+            "content":{"type":"text","text":text}}}})
+    };
+    let peer = tokio::spawn(async move {
+        let mut r2 = BufReader::new(r2);
+        let init = read(&mut r2).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":init["id"],"result":identity()}),
+        )
+        .await;
+        let new = read(&mut r2).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s"}}),
+        )
+        .await;
+        let prompt = read(&mut r2).await;
+        assert_eq!(prompt["method"], "session/prompt");
+        write(&mut w2, chunk("{\"candidate\":", "msg_01")).await;
+        write(&mut w2, chunk("true}", "msg_02")).await;
+        write(
+            &mut w2,
+            json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+        )
+        .await;
+    });
+    let mut stream = crate::client::drive_profile(
+        r,
+        w,
+        HarnessRequest::new("private prompt", "/tmp"),
+        Duration::from_secs(1),
+        Some(claude()),
+        None,
+        claude().session_meta(),
+        None,
+    );
+    let mut published = Vec::new();
+    let answer = loop {
+        match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+            Some(Ok(HarnessEvent::Completed { outcome })) => break outcome,
+            Some(Ok(HarnessEvent::MessageChunk { text })) => published.push(text),
+            Some(Ok(other)) => panic!("a one-shot publishes chunks only: {other:?}"),
+            Some(Err(error)) => panic!("the answer is accepted: {error:?}"),
+            None => panic!("the session completes"),
+        }
+    };
+    assert_eq!(answer.output, "{\"candidate\":true}");
+    assert_eq!(
+        answer.last_message, None,
+        "a one-shot names no last message"
+    );
+    assert_eq!(published, ["{\"candidate\":", "true}"]);
+    tokio::time::timeout(Duration::from_secs(1), peer)
+        .await
+        .unwrap()
+        .unwrap();
+}

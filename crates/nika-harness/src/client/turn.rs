@@ -12,6 +12,13 @@
 //!   an adapter sends without one after the answer never replaces it as the last message. With
 //!   no signal the whole text is one message. The outcome keeps the whole text and names the
 //!   last message that is not blank.
+//! - In the whole text a message stands on a line of its own: a line break (`\n`) is placed
+//!   before a message that follows text, unless that text already ends with one (`\n`, which
+//!   ends `\r\n` too) or the message starts with one (`\n` or `\r\n`). The chunks of one message
+//!   are joined with nothing between them. The line break is text the turn holds, so it counts
+//!   toward `MAX_TURN_TEXT`; it is published with the chunk it sets apart, so the published
+//!   chunks join into the whole text, and the last message starts after it: Nika's line break
+//!   is never part of the last message, while one the agent sent at its start is.
 //! - The latest `usage_update` holds: its context and its cost replace the earlier ones, so an
 //!   update without a cost clears it and no old value is shown as current.
 //! - The model a `usage_update` names is the turn's attested model. Under a selection the
@@ -33,12 +40,16 @@ use crate::wire;
 /// as the one-shot profile refuses past its own bound (`authoring::acp::MAX_ANSWER`).
 pub(super) const MAX_TURN_TEXT: usize = 4 * 1024 * 1024;
 
+/// What the whole text of an agent turn holds between two of its messages: one line break.
+const BREAK: char = '\n';
+
 /// One session's turn facts beyond its text: the message boundaries and the attested model of
 /// the turn in flight, and the session's latest context and cost.
 #[derive(Debug, Default)]
 pub(super) struct TurnLedger {
-    /// Where each message of the turn starts in its text, in order.
-    starts: Vec<usize>,
+    /// Where each message of the turn starts in its text, in order, each with where the text
+    /// before it ends: before the line break that sets it apart, when one does.
+    starts: Vec<(usize, usize)>,
     /// The `messageId` of the current message, when its first chunk carried one.
     current_id: Option<String>,
     /// A `tool_call` arrived since the turn's previous chunk.
@@ -56,35 +67,53 @@ pub(super) struct TurnLedger {
 }
 
 impl TurnLedger {
-    /// A chunk of `text` is appended to the turn's text at byte `at`. It starts a message at
-    /// the turn's first chunk, after a tool call, and when it carries a `messageId` the current
-    /// message does not (another id, or an id after chunks that carried none); a chunk without
-    /// an id stays in the current message. An empty chunk starts nothing.
-    fn chunk(&mut self, at: usize, text: &str, id: Option<String>) {
+    /// Whether a chunk of `text` carrying `id` starts a message: at the turn's first chunk,
+    /// after a tool call, and when it carries a `messageId` the current message does not
+    /// (another id, or an id after chunks that carried none). A chunk without an id stays in
+    /// the current message, and an empty chunk starts nothing.
+    fn opens(&self, text: &str, id: Option<&str>) -> bool {
+        !text.is_empty()
+            && (self.starts.is_empty()
+                || self.tool_since
+                || id.is_some_and(|now| self.current_id.as_deref() != Some(now)))
+    }
+
+    /// Whether a chunk of `text` carrying `id`, after the turn's `held` text, is set apart by a
+    /// line break: it starts a message after text that does not end with one (`\n`, which ends
+    /// `\r\n` too), and it does not start with one itself (`\n` or `\r\n`).
+    fn apart(&self, held: &str, text: &str, id: Option<&str>) -> bool {
+        !held.is_empty()
+            && !held.ends_with(BREAK)
+            && !text.starts_with(BREAK)
+            && !text.starts_with("\r\n")
+            && self.opens(text, id)
+    }
+
+    /// A chunk of `text` is appended to the turn's `held` bytes of text, after the `gap` bytes
+    /// of the line break that sets it apart when it has one ([`Self::apart`]): a message it
+    /// starts ([`Self::opens`]) starts after that line break. An empty chunk changes nothing.
+    fn chunk(&mut self, held: usize, gap: usize, text: &str, id: Option<String>) {
         if text.is_empty() {
             return;
         }
-        let starts = self.starts.is_empty()
-            || self.tool_since
-            || id
-                .as_ref()
-                .is_some_and(|now| self.current_id.as_ref() != Some(now));
-        if starts {
-            self.starts.push(at);
+        if self.opens(text, id.as_deref()) {
+            self.starts.push((held.saturating_add(gap), held));
             self.current_id = id;
         }
         self.tool_since = false;
     }
 
-    /// The turn's last message that is not blank, when it is not the whole `text`.
+    /// The turn's last message that is not blank, when it is not the whole `text`: no line
+    /// break Nika placed around it is part of it, while a line break of the agent's own at its
+    /// start is.
     fn last_message(&self, text: &str) -> Option<String> {
         let mut end = text.len();
-        for &start in self.starts.iter().rev() {
+        for &(start, before) in self.starts.iter().rev() {
             let message = text.get(start..end)?;
             if !message.trim().is_empty() {
                 return (message.len() < text.len()).then(|| message.to_owned());
             }
-            end = start;
+            end = before;
         }
         None
     }
@@ -270,9 +299,21 @@ fn admits(held: usize, more: usize) -> bool {
 
 impl<R, W> Driver<R, W> {
     /// An agent message chunk on the agent path, before it is held: refused past the turn's
-    /// bound, else placed among the turn's messages.
-    pub(super) fn agent_text(&mut self, update: &Value, text: &str) -> Result<(), HarnessError> {
-        if !admits(self.output.len(), text.len()) {
+    /// bound, the line break that sets it apart from the text before it counted, else placed
+    /// among the turn's messages. What the turn's text grows by: the chunk, after that line
+    /// break when it has one.
+    pub(super) fn agent_text(
+        &mut self,
+        update: &Value,
+        mut text: String,
+    ) -> Result<String, HarnessError> {
+        let id = wire::chunk_message_id(update);
+        let gap = if self.turn.apart(&self.output, &text, id.as_deref()) {
+            BREAK.len_utf8()
+        } else {
+            0
+        };
+        if !admits(self.output.len(), text.len().saturating_add(gap)) {
             return Err(HarnessError::Refused {
                 reason: format!(
                     "the harness's answer exceeded the {} MiB one turn may hold; no answer \
@@ -281,9 +322,11 @@ impl<R, W> Driver<R, W> {
                 ),
             });
         }
-        let at = self.output.len();
-        self.turn.chunk(at, text, wire::chunk_message_id(update));
-        Ok(())
+        self.turn.chunk(self.output.len(), gap, &text, id);
+        if gap > 0 {
+            text.insert(0, BREAK);
+        }
+        Ok(text)
     }
 
     /// What an update reports on the agent path: a tool call ends a message without an id,

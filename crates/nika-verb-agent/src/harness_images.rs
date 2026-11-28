@@ -10,7 +10,9 @@
 //! received image through `nika:write` — the same `permits.fs.write` boundary every file
 //! builtin meets, judged before any byte — then settles the image's trace observation with
 //! the `saved_path` (`HarnessImageSaved`). A declared save with no received image fails
-//! `NIKA-AGENT-007`, never a success with nothing written.
+//! `NIKA-AGENT-007`, never a success with nothing written, its `partial_output` what the turn
+//! gave (`whole_text`). The `message` is the task's value without `images:`: the turn's last
+//! message, or the object a `schema:` validated in it.
 
 use base64::Engine as _;
 use nika_kernel::runtime::tool_executor::ToolExecuteDyn;
@@ -115,6 +117,23 @@ fn refuse_unheld_siblings(
     }
 }
 
+/// The turn's whole text, every message on a line of its own, as a failure keeps it: the seat's
+/// transcript when the turn held several messages, otherwise its one `message` (text, or the
+/// validated object as JSON).
+fn whole_text(output: &AgentOutput, message: &serde_json::Value) -> String {
+    match (
+        output
+            .seat
+            .as_ref()
+            .and_then(|seat| seat.transcript.as_ref()),
+        message,
+    ) {
+        (Some(whole), _) => whole.clone(),
+        (None, serde_json::Value::String(text)) => text.clone(),
+        (None, other) => other.to_string(),
+    }
+}
+
 /// The message `.output` holds without `images:` (text, or the validated object).
 fn message(value: &AgentValue) -> serde_json::Value {
     match value {
@@ -167,10 +186,7 @@ where
         if request.save.is_some() && received.is_empty() {
             return Err(VerbAgentError::NoImage {
                 reported: reported_only,
-                partial_output: match &message {
-                    serde_json::Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                },
+                partial_output: whole_text(&output, &message),
                 spend: Box::default(),
             });
         }

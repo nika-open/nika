@@ -246,7 +246,7 @@ async fn the_measured_auto_mode_notice_sent_apart_never_starts_the_answer() {
 
 /// An adapter that cannot send the notice apart writes it as text without a `messageId`. Nika
 /// does not read that text: it stays in the turn's text, counted as no notice, and the answer
-/// after it, which carries an id, is the turn's last message.
+/// after it, which carries an id, is the turn's last message, on a line of its own.
 #[tokio::test]
 async fn a_notice_written_as_text_is_text_and_not_the_last_message() {
     let answer = "{\"title\": \"Anchoring\", \"tags\": []}";
@@ -256,9 +256,29 @@ async fn a_notice_written_as_text_is_text_and_not_the_last_message() {
     )
     .await;
     let outcome = played.completed();
-    assert_eq!(outcome.output, format!("{AUTO_TEXT}{answer}"));
+    assert_eq!(outcome.output, format!("{AUTO_TEXT}\n{answer}"));
     assert_eq!(outcome.last_message(), answer);
     assert_eq!((played.notices.len(), outcome.notices), (0, 0));
+}
+
+/// A notice between two messages adds no line break of its own: the two messages stand on two
+/// lines, one line break between them, the one the change of `messageId` places.
+#[tokio::test]
+async fn a_notice_between_two_messages_adds_no_line_break() {
+    let played = play(
+        Vec::new(),
+        vec![
+            text("Reading the notes.", Some("msg_01")),
+            notice("info", "Context compacted", None),
+            text("{\"a\": 1}", Some("msg_02")),
+        ],
+    )
+    .await;
+    let outcome = played.completed();
+    assert_eq!(outcome.output, "Reading the notes.\n{\"a\": 1}");
+    assert_eq!(outcome.last_message.as_deref(), Some("{\"a\": 1}"));
+    assert_eq!(played.chunks, ["Reading the notes.", "\n{\"a\": 1}"]);
+    assert_eq!(outcome.notices, 1);
 }
 
 /// An `error` notice fails nothing: the turn ends as the adapter said, with no text.

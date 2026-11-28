@@ -610,4 +610,87 @@ mod tests {
         );
         assert!(HarnessSeat::meet("codex/anthropic/x").is_err());
     }
+
+    /// A scripted agent's one turn on the far end of a duplex pipe: the handshake, the prompt,
+    /// then `said` as two messages with a tool call between them, then `end_turn`.
+    fn two_messages(
+        agent: tokio::io::DuplexStream,
+        said: [&'static str; 2],
+    ) -> tokio::task::JoinHandle<()> {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        async fn send(write: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, frame: &Value) {
+            let line = format!("{frame}\n");
+            write
+                .write_all(line.as_bytes())
+                .await
+                .expect("the agent writes");
+        }
+        fn update(update: &Value) -> Value {
+            json!({"jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": "s-author", "update": update}})
+        }
+        let (read, mut write) = tokio::io::split(agent);
+        tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(read);
+            let prompt = loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).await.expect("the agent reads");
+                let request: Value = serde_json::from_str(&line).expect("the client writes JSON");
+                let result = match request["method"].as_str() {
+                    Some("session/prompt") => break request,
+                    Some("initialize") => json!({"protocolVersion": 1, "agentCapabilities": {}}),
+                    Some("session/new") => json!({"sessionId": "s-author"}),
+                    _ => json!({}),
+                };
+                let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                send(&mut write, &reply).await;
+            };
+            let chunk = |text: &str| {
+                update(&json!({"sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": text}}))
+            };
+            send(&mut write, &chunk(said[0])).await;
+            let read_the_card = json!({"sessionUpdate": "tool_call", "toolCallId": "t1",
+                "title": "Read the card", "kind": "read", "status": "completed"});
+            send(&mut write, &update(&read_the_card)).await;
+            send(&mut write, &chunk(said[1])).await;
+            let ended = json!({"jsonrpc": "2.0", "id": prompt["id"],
+                "result": {"stopReason": "end_turn"}});
+            send(&mut write, &ended).await;
+        })
+    }
+
+    /// What an ACP compile seat answers to a turn of two messages, a tool call between them.
+    async fn answer_of(said: [&'static str; 2]) -> String {
+        let seat = claude_code_seat();
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (read, write) = tokio::io::split(ours);
+        let agent = two_messages(theirs, said);
+        let stream = crate::client::drive(read, write, HarnessRequest::new("author", "/tmp"));
+        let response = seat.denying(stream).await.expect("the seat answers");
+        agent.await.expect("the scripted agent ends");
+        match response.content.as_slice() {
+            [ContentBlock::Text { text }] => text.clone(),
+            other => panic!("one text block: {other:?}"),
+        }
+    }
+
+    /// A turn of two messages, the narration then the answer object after a tool call: the
+    /// seat answers with the object, whole, as it did when the messages ran together.
+    #[tokio::test]
+    async fn a_two_message_turn_answers_with_the_object_whole_in_its_last_message() {
+        let answer = answer_of(["I read the request first.", "{\"candidate\": \"nika: a\"}"]).await;
+        assert_eq!(answer, "{\"candidate\": \"nika: a\"}");
+    }
+
+    /// An answer object split between two of its JSON tokens across two messages: the line
+    /// break between the messages stands between two tokens, where JSON allows it, so the
+    /// answer is the whole object, and it parses to the same value as the object sent whole.
+    #[tokio::test]
+    async fn an_object_split_between_two_tokens_across_two_messages_parses_whole() {
+        let answer = answer_of(["{\"candidate\": \"nika: a\",", " \"notes\": []}"]).await;
+        assert_eq!(answer, "{\"candidate\": \"nika: a\",\n \"notes\": []}");
+        let parsed: Value = serde_json::from_str(&answer).expect("the answer is JSON");
+        assert_eq!(parsed, json!({"candidate": "nika: a", "notes": []}));
+    }
 }

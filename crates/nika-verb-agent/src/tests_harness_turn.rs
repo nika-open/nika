@@ -238,6 +238,47 @@ async fn the_schema_judges_the_last_message_and_the_record_keeps_the_text() {
     );
 }
 
+/// A task without `schema:` takes the turn's last message as its value, as a `schema:` judges
+/// it, and the record keeps the whole text beside it. A turn of one message is its value and
+/// keeps no transcript; a turn that stopped keeps every message at `partial_output`.
+#[tokio::test]
+async fn a_task_without_a_schema_takes_the_last_message_and_the_record_keeps_the_text() {
+    let whole = "before\nafter: written";
+    let mut turn = ended(whole, "end_turn");
+    turn.last_message = Some("after: written".to_owned());
+    let (verb, prompts) = seated(vec![(turn.clone(), false)]);
+    let out = verb
+        .run(AgentInput::new("write the file"))
+        .await
+        .expect("completed");
+    assert_eq!(out.output, AgentValue::Text("after: written".to_owned()));
+    let seat = out.seat.expect("a seat report");
+    assert_eq!(seat.transcript.as_deref(), Some(whole));
+    assert_eq!(seat.last_message.as_deref(), Some("after: written"));
+    assert!(prompts.lock().unwrap().is_empty(), "no follow-up");
+
+    let (verb, _) = seated(vec![(ended("after: written", "end_turn"), false)]);
+    let out = verb
+        .run(AgentInput::new("write the file"))
+        .await
+        .expect("completed");
+    assert_eq!(out.output, AgentValue::Text("after: written".to_owned()));
+    let seat = out.seat.expect("a seat report");
+    assert_eq!((seat.transcript, seat.last_message), (None, None));
+
+    turn.stop_reason = Some(HarnessStopReason::Refusal);
+    let (verb, _) = seated(vec![(turn, false)]);
+    let err = verb
+        .run(AgentInput::new("write the file"))
+        .await
+        .expect_err("a refusal does not complete");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(json!({"partial_output": whole, "stop_reason": "refusal"}))
+    );
+}
+
 /// Across a repair, the seat's report counts the notices of both turns of the session.
 #[tokio::test]
 async fn a_repair_counts_the_notices_of_both_turns() {

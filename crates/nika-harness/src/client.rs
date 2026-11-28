@@ -408,9 +408,13 @@ where
                     completion.label()
                 )));
             }
-            if self.completion.is_none() {
-                self.agent_text(&update.update, &text)?;
-            }
+            // On the agent path the text grows by the line break that sets a new message apart
+            // too (`turn.rs`); a one-shot answer is its text as received.
+            let text = if self.completion.is_none() {
+                self.agent_text(&update.update, text)?
+            } else {
+                text
+            };
             self.output.push_str(&text);
             let _ = self
                 .event_tx

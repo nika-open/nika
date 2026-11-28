@@ -407,7 +407,10 @@ halftone:
   the four files `--infer-permits` lists), and the run judges the received
   ones before the first write. The written file has the digest of the
   received bytes. A task whose session delivered no image fails
-  `NIKA-AGENT-007` instead of succeeding with no file.
+  `NIKA-AGENT-007` instead of succeeding with no file. Its
+  `partial_output` keeps the turn's whole text, every message on a line of
+  its own, when the turn held several messages; otherwise its one message,
+  or under `schema:` the object validated in it.
 - A save is a write: two tasks that can run at the same time and save on one
   path, a `for_each` task that saves one path, or a save beside a
   `nika:write` of one of its files are refused (`NIKA-SEC-012`), like two
@@ -417,6 +420,39 @@ halftone:
 - `images:` belongs to a task on a seat. On an API or local model, `nika
   check` names it as a blocker and the run refuses it (`NIKA-465`): the
   engine's own loop gets its images from `nika:image_generate`.
+
+The output of an `agent:` task on a seat is the turn's last message. A tool
+call always starts a new message, and so does a chunk whose `messageId`
+differs from the current message's, or a chunk with an id after chunks
+without one; a chunk without an id stays in the current message, and the
+chunks of one message are joined with nothing between them. An agent that
+says `before`, writes a file, then says `after: written` gives the output
+`after: written`. A blank last message is passed over for the last one that
+is not blank, and a turn whose messages are all blank gives its whole text.
+When the turn held several messages, the trace keeps its whole text beside
+the value (`seat_transcript`, its first 64 KiB, cut after the run's secrets
+in it are masked), each message on a line of its own: Nika places a line
+break before a message unless the text before it already ends with one or
+the message starts with one, so the example's whole text is `before` and
+`after: written` on two lines. A turn of one message keeps no
+`seat_transcript`. One turn may hold 4 MiB of text, those line breaks
+included. Of a completed task's turn, a later task reads only the output
+(`tasks.<id>.output`, `message` under `images:`); the earlier messages are
+in the trace, at the task's `seat_transcript`. An agent whose earlier
+messages hold what a later task needs must say it again in its last
+message. A failed task a later task may read (`on_error:`) keeps the whole
+text at `tasks.<id>.error.details.partial_output`, every message on a line
+of its own, whenever the failure keeps the text received; a turn of one
+message keeps that message there, or, for `NIKA-AGENT-007` under
+`schema:`, the object validated in it.
+
+The run masks each of its secrets in the turn's whole text also where a
+line break stands inside it, as when an agent said a secret across two
+messages, wherever the masked text goes: the `seat_transcript`, a failed
+record's `partial_output` and the trace. One limit stays: the output of a
+task without `schema:` is the last message alone, so the end of a secret
+the agent began in an earlier message stands there unmasked, without the
+part that would let the run recognise it.
 
 A turn ends the task only when the application says it finished
 (`end_turn`). A turn cut at the model's output limit (`max_tokens`) fails
@@ -428,8 +464,9 @@ and a stop word Nika does not know fail `NIKA-INFER-001` with the reason
 named. A turn ends `cancelled` when the application called it off, on its own
 or after a refusal whose option ends the turn, or when it stopped on a request
 Nika could only cancel because the application offered no way to refuse it
-and go on; the task does not complete. Either way the text received is kept
-at `partial_output`, masked like every failed record, and the failure records
+and go on; the task does not complete. Either way the text received, every
+message of the turn on a line of its own, is kept at `partial_output`,
+masked like every failed record, and the failure records
 no token counts, even when the application reported some. An ACP answer must
 name its stop reason: one that names none is malformed and fails. A seat
 backend that reports no stop reasons at all completes the task as before.
@@ -462,14 +499,10 @@ a subscription seat stays unpriced.
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and
 the validated object becomes the output (`message` under `images:`). The
-final message is the turn's last one. A tool call always starts a new
-message, and so does a chunk whose `messageId` differs from the current
-message's, or a chunk with an id after chunks without one; a chunk without
-an id stays in the current message. Narration before a tool call is
-therefore not parsed as the answer. When the turn held several messages,
-the trace keeps its whole text beside the value (`seat_transcript`, its
-first 64 KiB, cut after the run's secrets in it are masked); a turn of one
-message keeps no `seat_transcript`. One turn may hold 4 MiB of text. A final
+final message is the turn's last one, read as above, so narration before a
+tool call is not parsed as the answer, and the trace keeps the whole text of
+a turn of several messages (`seat_transcript`) as it does without a
+`schema:`. A final
 message that does not validate gets one repair prompt in the same session,
 which still holds the agent's work: the prompt lists every violation and the
 schema and asks for the final message only, and the trace shows it as an

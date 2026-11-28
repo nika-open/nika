@@ -75,9 +75,11 @@ fn judged(reason: &LeakReason) -> &'static str {
         }
         LeakReason::ExecDestination => {
             "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
-             `secrets.token` on `exec` clears no request `push` sends — send the request with \
-             `nika:fetch` to its URL and name `nika:fetch` on that rule in place of `exec`, or \
-             restructure"
+             `secrets.token` on `exec` clears no request `push` sends — keep the rule as it is \
+             and take the secret out of `push`, or restructure. Sending the request with \
+             `nika:fetch` to its URL needs `nika:fetch` in `permits.tools` and a rule of that \
+             secret on `nika:fetch` in place of the one on `exec`: moving `secrets.token` to \
+             that sink is a decision for the person who owns it"
         }
         LeakReason::ConstDestination => {
             "fix: the URL of `push` takes its host from `const:`, and a rule's `host:` is \

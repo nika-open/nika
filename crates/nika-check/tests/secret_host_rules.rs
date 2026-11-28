@@ -152,40 +152,69 @@ fn a_rule_host_with_a_wildcard_is_told_that_host_takes_one_literal_host() {
 }
 
 /// `call` runs `curl` with the token in a header to a literal URL, under a rule that pins the
-/// host on `exec`. Check reads no host from a command, so the repair says so and names the move
-/// that a rule can pin: once made, the repair left is the grant, and granted, nothing is left.
+/// host on `exec`.
+const CURL: &str = "nika: curl-call\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    \
+                    egress:\n      - to: exec\n        host: \"api.example.com\"\npermits:\n  exec: \
+                    [\"curl\"]\n  net: { http: [\"other.example.com\"] }\ntasks:\n  call:\n    \
+                    exec: { command: [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
+                    \"https://api.example.com/x\"] }\n";
+
+/// Check reads no host from a command, so the repair says so, keeps the rule, and names the move
+/// to a sink a rule can pin, with the tool grant it needs, as a decision for the owner.
 #[test]
 fn a_host_rule_on_exec_is_told_why_it_clears_nothing_and_what_does() {
-    let curl = "nika: curl-call\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    egress:\n\
-                \x20     - to: exec\n        host: \"api.example.com\"\npermits:\n  exec: [\"curl\"]\n\
-                \x20 net: { http: [\"other.example.com\"] }\ntasks:\n  call:\n    exec: { command: \
-                [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
-                \"https://api.example.com/x\"] }\n";
-    let told = leak(curl);
+    let told = leak(CURL);
     assert!(
         told.ends_with(
             "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
-             `secrets.token` on `exec` clears no request `call` sends — send the request with \
-             `nika:fetch` to its URL and name `nika:fetch` on that rule in place of `exec`, or \
-             restructure"
+             `secrets.token` on `exec` clears no request `call` sends — keep the rule as it is \
+             and take the secret out of `call`, or restructure. Sending the request with \
+             `nika:fetch` to its URL needs `nika:fetch` in `permits.tools` and a rule of that \
+             secret on `nika:fetch` in place of the one on `exec`: moving `secrets.token` to \
+             that sink is a decision for the person who owns it"
         ) && !told.contains("derived"),
-        "{told}"
+        "the exec refusal names the move as the owner's decision"
     );
-    let moved = fetch(
-        &rule("api.example.com"),
-        "\"other.example.com\"",
-        "https://api.example.com/x",
-    );
-    assert!(
-        leak(&moved).ends_with("fix: add \"api.example.com\" to permits.net.http"),
-        "{}",
-        leak(&moved)
+}
+
+/// The move the exec repair names, applied to the file as it is written: the request sent with
+/// `nika:fetch` to its URL, `nika:fetch` added to `permits.tools`, and the rule on `exec` put on
+/// `nika:fetch` with its host. The repair left is the grant of the host the rule pins, and
+/// granted, nothing is left.
+#[test]
+fn the_move_the_exec_repair_names_applied_as_written_leaves_only_the_grant() {
+    let moved = CURL
+        .replace("- to: exec\n", "- to: \"nika:fetch\"\n")
+        .replace(
+            "  exec: [\"curl\"]\n",
+            "  exec: [\"curl\"]\n  tools: [\"nika:fetch\"]\n",
+        )
+        .replace(
+            "exec: { command: [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
+             \"https://api.example.com/x\"] }",
+            "invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/x\", \
+             headers: { Authorization: \"${{ secrets.token }}\" } } }",
+        );
+    assert!(moved.contains("tool: \"nika:fetch\"") && !moved.contains("command:"));
+    assert_eq!(
+        advice(&moved),
+        [
+            "NIKA-SEC-006 · leak into invoke (task `call`) — secrets.token · fix: add \
+             \"api.example.com\" to permits.net.http",
+            "NIKA-SEC-004 · `nika:fetch` host `api.example.com` is outside permits.net.http (task \
+             `call`) — fix: add \"api.example.com\" to permits.net.http"
+        ],
+        "moved to nika:fetch, the grant is the one repair left"
     );
     let granted = moved.replace(
         "http: [\"other.example.com\"]",
         "http: [\"other.example.com\", \"api.example.com\"]",
     );
-    assert_eq!(advice(&granted), Vec::<String>::new());
+    assert_eq!(
+        advice(&granted),
+        Vec::<String>::new(),
+        "granted, nothing is left"
+    );
 }
 
 /// `send`'s URL takes its host from `const:`. A rule's `host:` is compared with a host written in

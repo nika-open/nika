@@ -51,6 +51,13 @@ fn proposals(message: &str) -> (Vec<String>, Vec<String>) {
     let fix = message.split("fix:").nth(1).unwrap_or("");
     let mut sinks = quoted_after(fix, "to: \"");
     sinks.extend(quoted_after(fix, "add `\""));
+    for (at, marker) in fix.match_indices("name `") {
+        if let Some((sink, rest)) = fix[at + marker.len()..].split_once('`')
+            && rest.starts_with(" on that rule")
+        {
+            sinks.push(sink.to_owned());
+        }
+    }
     let mut hosts = quoted_after(fix, "host: \"");
     hosts.extend(quoted_after(fix, "literal destination ("));
     hosts.extend(quoted_after(fix, "add \""));
@@ -395,6 +402,23 @@ fn a_carried_value_in_outputs_is_not_cleared_for_the_boundary() {
     assert!(
         repair.contains("keep the `egress:` of `secrets.token` as it is"),
         "{repair}"
+    );
+}
+
+/// A rule of the secret pins the host on `exec`, and check reads no host from a command: moving
+/// the request to another sink is the owner's decision, so the repair names no sink to write on
+/// the rule.
+#[test]
+fn a_host_rule_on_exec_is_never_told_a_new_sink() {
+    let curl = "nika: curl-call\nsecrets:\n  token:\n    source: env\n    key: TOKEN\n    egress:\n\
+                \x20     - to: exec\n        host: \"api.example.com\"\npermits:\n  exec: [\"curl\"]\n\
+                \x20 net: { http: [\"other.example.com\"] }\ntasks:\n  call:\n    exec: { command: \
+                [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
+                \"https://api.example.com/x\"] }\n";
+    assert_eq!(
+        widenings(curl, "token"),
+        Vec::<String>::new(),
+        "a host rule on exec"
     );
 }
 

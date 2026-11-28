@@ -140,7 +140,7 @@ fn the_deepest_program_the_bound_admits_runs_on_a_worker_and_a_wasm_stack() {
         child.status.success(),
         "a program the bound admits ended the child ({}): {}",
         child.status,
-        said.lines().rev().take(4).collect::<Vec<_>>().join(" · ")
+        last_lines(&said, 4)
     );
     assert!(
         String::from_utf8_lossy(&child.stdout).contains("1 passed"),
@@ -153,6 +153,21 @@ fn the_deepest_program_the_bound_admits_runs_on_a_worker_and_a_wasm_stack() {
         ),
         "the doubled program is refused before it is lexed"
     );
+}
+
+/// The last `n` lines of `text`, in their order, joined on one line.
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let skip = lines.len().saturating_sub(n);
+    lines.into_iter().skip(skip).collect::<Vec<_>>().join(" · ")
+}
+
+/// What the stack test prints of a child that failed: its last lines, in the order it said them.
+#[test]
+fn the_tail_of_what_the_child_said_keeps_its_order() {
+    assert_eq!(last_lines("a\nb\nc\nd\ne", 4), "b · c · d · e");
+    assert_eq!(last_lines("a\nb", 4), "a · b");
+    assert_eq!(last_lines("", 4), "");
 }
 
 /// The variable that tells this test binary it runs as a test's child.

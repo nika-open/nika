@@ -33,4 +33,5 @@
   arithmetic laws; every literal program of the examples, the pack and the
   specification passes. An `output:` binding jq cannot parse says what jq
   expected and where it stopped, and no longer prints the program.
-  `nika_cap::JqBound` implements `std::error::Error`.
+  `nika_cap::JqBound` implements `std::error::Error`. The bound judges the
+  program's text, not its evaluation.

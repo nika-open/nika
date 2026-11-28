@@ -144,11 +144,45 @@ fn a_rule_host_with_a_wildcard_is_told_that_host_takes_one_literal_host() {
     let told = leak(&source);
     assert!(
         told.contains("`host:` names one literal host and takes no wildcard")
-            && told.contains("write `host: \"crm.example.com\"`"),
+            && told.contains("write `host: \"crm.example.com\"`")
+            && told.contains("one rule for each host under `*.example.com` that `send` sends to"),
         "{told}"
     );
     let applied = source.replace("host: \"*.example.com\"", "host: \"crm.example.com\"");
     assert_eq!(advice(&applied), Vec::<String>::new());
+}
+
+/// A rule with a wildcard that does not cover the destination is no host to point the request
+/// at: beside a literal rule, the repair points at the literal host and names the wildcard rule
+/// apart; alone, it names the wildcard rule and points nowhere.
+#[test]
+fn a_wildcard_rule_that_does_not_cover_the_destination_is_named_apart() {
+    let net = "\"a.example.com\", \"c.example.com\"";
+    let url = "https://c.example.com/x";
+    let beside = leak(&fetch(
+        &(rule("a.example.com") + &rule("*.other.com")),
+        net,
+        url,
+    ));
+    assert!(
+        beside.contains(
+            "the rules of `secrets.token` on `nika:fetch` clear a.example.com — point `send` at \
+             a.example.com"
+        ) && beside.contains(
+            "`host:` names one literal host and takes no wildcard, so the rule that names \
+             `*.other.com` clears no request"
+        ) && !beside.contains("at *.other.com")
+            && !beside.contains("one of them"),
+        "{beside}"
+    );
+    let alone = leak(&fetch(&rule("*.other.com"), net, url));
+    assert!(
+        alone.contains(
+            "`host:` names one literal host and takes no wildcard, so the rule of \
+             `secrets.token` on `nika:fetch` that names `*.other.com` clears no request"
+        ) && !alone.contains("point `send`"),
+        "{alone}"
+    );
 }
 
 /// `call` runs `curl` with the token in a header to a literal URL, under a rule that pins the

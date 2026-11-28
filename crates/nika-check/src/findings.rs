@@ -230,7 +230,10 @@ fn leak_fix(l: &SecretLeak) -> String {
 /// rules clear, in sorted order, whatever order they are written in. A rule's `host:` is compared
 /// byte for byte with the host as the URL reads it, so a rule that names the destination in
 /// another form (case, a trailing dot, an international name) is told the form to write, and a
-/// rule with a wildcard that covers it is told that `host:` takes one literal host.
+/// rule with a wildcard that covers it is told that `host:` takes one literal host, for each
+/// host under the wildcard the task sends to. A wildcard rule that does not cover it is named
+/// apart: the request is pointed only at a literal host a rule clears, and with none the repair
+/// keeps the rule and leaves the host it names to the owner of the secret.
 fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
     let (secret, task, sink) = (&l.secret, &l.task, &l.sink_id);
     let written =
@@ -254,7 +257,7 @@ fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
         return format!(
             "fix: `host:` names one literal host and takes no wildcard, so {} clears no \
              request: write `host: \"{actual}\"` on that rule for `{task}`, one rule for each \
-             host the secret is sent to",
+             host under `{rule}` that `{task}` sends to",
             written(rule)
         );
     }
@@ -264,14 +267,43 @@ fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
     }
     pinned.sort_unstable();
     pinned.dedup();
-    let at = match pinned.as_slice() {
+    // A wildcard rule that does not cover the destination is no host to point the request at.
+    let (wild, literal): (Vec<&str>, Vec<&str>) = pinned.iter().partition(|h| h.contains('*'));
+    let quoted: Vec<String> = wild.iter().map(|w| format!("`{w}`")).collect();
+    let quoted: Vec<&str> = quoted.iter().map(String::as_str).collect();
+    let (rule, name, clear) = if wild.len() == 1 {
+        ("rule", "names", "clears")
+    } else {
+        ("rules", "name", "clear")
+    };
+    let wildcard = |of: &str| {
+        format!(
+            "`host:` names one literal host and takes no wildcard, so the {rule}{of} that {name} \
+             {} {clear} no request",
+            crate::destination::listed(&quoted)
+        )
+    };
+    if literal.is_empty() {
+        return format!(
+            "fix: `{task}` sends to {actual}, and {} — keep the rule as it is and take the secret \
+             out of `{task}`, or restructure; which literal host a rule names is a decision for \
+             the person who owns `secrets.{secret}`",
+            wildcard(&format!(" of `secrets.{secret}` on `{sink}`"))
+        );
+    }
+    let at = match literal.as_slice() {
         [one] => (*one).to_owned(),
         _ => "one of them".to_owned(),
     };
+    let beside = if wild.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", wildcard(""))
+    };
     format!(
         "fix: `{task}` sends to {actual}, but the rules of `secrets.{secret}` on `{sink}` clear \
-         {} — point `{task}` at {at}, or restructure",
-        crate::destination::listed(&pinned)
+         {} — point `{task}` at {at}, or restructure{beside}",
+        crate::destination::listed(&literal)
     )
 }
 

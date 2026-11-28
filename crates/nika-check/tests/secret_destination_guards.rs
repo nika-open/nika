@@ -361,8 +361,9 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
 /// which check refuses on a URL that is the secret and repairs with the self shape, and an open
 /// rule on `nika:fetch`. That shape stands for the owner's pin, which hands no host to
 /// `permits.net.http`: a host added there for `ping` would let the URL in the secret reach it
-/// through `nika:notify`, so the note of `--infer-permits` for `ping`, and every repair printed
-/// for it, leave that grant to the owner.
+/// through `nika:notify`, so the note of `--infer-permits` for `ping` leaves that grant to the
+/// owner, and check prints no repair for `ping`: under a grant that names a host, whether the
+/// URL's host is in it is the run's to judge.
 #[test]
 fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
     let owner = "is a decision for the person who owns `secrets.hook`";
@@ -391,11 +392,10 @@ fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
         .filter(|f| f.task.as_deref() == Some("ping"))
         .map(|f| f.message.as_str())
         .collect();
-    assert!(
-        !ping.iter().any(|m| {
-            m.contains("add the host to permits.net.http") || m.contains("add the resolved host")
-        }),
-        "{ping:?}"
+    assert_eq!(
+        ping,
+        Vec::<&str>::new(),
+        "under a grant that names a host, whether the URL's host is in it is the run's to judge"
     );
     let found = notes(&source);
     assert!(

@@ -6,12 +6,14 @@
   secret's rule as it is; the repair names a `when:` guard or an `after:`
   order instead. A URL that is the secret itself is taught `host_from_self`
   only when `permits.net.http` names the hosts the rule pins and nothing
-  else, and no other repair of the same check grants a host there; otherwise
-  the repair names the hosts the change would let the URL reach and leaves
-  them to the person who owns the secret. A host refusal reads every rule of
-  the secret on that sink, in any order: when one pins the destination, the
-  missing `permits.net.http` grant is the repair; otherwise the repair names
-  every host the rules clear. A rule whose `host:` names the destination in
+  else, and no other repair of the same check grants a host there, and it
+  says that `permits.net.http` bounds the URL at run, so a host added there
+  later is one the URL in the secret can reach; otherwise the repair names
+  the hosts the change would let the URL reach and leaves them to the person
+  who owns the secret. A host refusal reads every rule of the secret on that
+  sink, in any order: when one pins the destination, the missing
+  `permits.net.http` grant is the repair; otherwise the repair names every
+  host the rules clear. A rule whose `host:` names the destination in
   another form (case, a trailing dot, an international name) is told the
   form the URL reads, a `host:` with a wildcard is told that it takes one
   literal host, one rule for each host under the wildcard that the task
@@ -25,20 +27,23 @@
   write it in the URL. A repair that names a `permits.net.http` grant
   (NIKA-SEC-004, NIKA-AUTH-006, a SEC-006 leak on a missing grant) asks one
   rule: when every secret the request carries has an `egress:` rule allowing
-  that tool and the host written in the request's URL, it is the plain
-  grant; otherwise it says where the secret would go (with, when a rule of
-  it on `exec` names that host, that check reads no host from a command),
-  gives the narrow ways (a destination the file already allows for that
-  secret, when a rule of it names a network sink, or the secret out of the
-  request), and leaves the new destination to the person who owns the
-  secret. The secrets a request carries are the ones the SECRETS laws track,
-  a `group.<name>` read included; a guard in `when:` carries none.
-  `check --infer-permits` leaves out a host the request's secret is not
-  cleared for, marks the net face partial and prints one line naming the
-  task, the secret and the host, under a review header that now reads
-  `# review — effects this block leaves out:`. When no rule of the secret
-  pins a host, the SECRETS row offers an exact rule form only when the
-  secret has one rule and one task reaches one destination it can pin: a
+  that tool and the host written in the request's URL, and no other secret
+  the file uses reads its host from its own URL (`host_from_self`) without a
+  rule that pins that host, it is the plain grant; otherwise it says where
+  the secret would go (with, when a rule of it on `exec` names that host,
+  that check reads no host from a command), gives the narrow ways (a
+  destination the file already allows for that secret, when a rule of it
+  names a network sink, or the secret out of the request), and leaves the
+  new destination to the person who owns the secret; beside such a URL, it
+  says that the grant would let that URL reach the host, a decision for the
+  person who owns that secret. The secrets a request carries are the ones
+  the SECRETS laws track, a `group.<name>` read included; a guard in `when:`
+  carries none. `check --infer-permits` leaves out a host the request's
+  secret is not cleared for, marks the net face partial and prints one line
+  naming the task, the secret and the host, under a review header that now
+  reads `# review — effects this block leaves out:`. When no rule of the
+  secret pins a host, the SECRETS row offers an exact rule form only when
+  the secret has one rule and one task reaches one destination it can pin: a
   `host:` pin for a literal host, `host_from_self` for a secret URL, none
   for a URL whose host is not written in it (a `${{ }}` value, `const:`
   included), for an agent, which the row says chooses its hosts at run among

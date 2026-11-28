@@ -388,13 +388,10 @@ fn the_self_shape_is_not_taught_beside_a_grant_the_same_report_prints() {
     );
 }
 
-/// The same self shape beside a request that carries `token`, whose rule pins a host the grant
-/// refuses, and `other`, which declares no `egress:`: that request's repairs are the narrow
-/// ones, so the report prints no grant, and the self-URL refusal neither claims one nor is held
-/// back by it. Every printed repair still widens nothing.
-#[test]
-fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
-    let source = SELF_URL
+/// [`SELF_URL`] beside `send`, a request that carries `token`, whose rule pins api.example.com,
+/// which the grant refuses, and `other`, which declares no `egress:`.
+fn beside_two_secrets() -> String {
+    SELF_URL
         .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
         .replace(
             "permits:\n",
@@ -403,7 +400,16 @@ fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
         )
         + "  send:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \
            \"https://api.example.com/v1\"\n        headers: { x-token: \"${{ secrets.token }}\", \
-           x-other: \"${{ secrets.other }}\" }\n";
+           x-other: \"${{ secrets.other }}\" }\n"
+}
+
+/// The same self shape beside a request that carries `token`, whose rule pins a host the grant
+/// refuses, and `other`, which declares no `egress:`: that request's repairs are the narrow
+/// ones, so the report prints no grant, and the self-URL refusal neither claims one nor is held
+/// back by it. Every printed repair still widens nothing.
+#[test]
+fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
+    let source = beside_two_secrets();
     let report = check(&parsed(&source));
     assert!(
         net_grants(&report).is_empty(),
@@ -423,6 +429,68 @@ fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
             && !page[0].contains("once the grants this check prints are added")
             && page[0].contains("write `host_from_self: true` in place of `host:`"),
         "beside a narrow host repair, the self-URL refusal claims no grant and teaches the shape"
+    );
+}
+
+/// The repairs of one report applied as printed, then those of the next: the self shape on
+/// `hook`, and `other` taken out of `send`. `send` then carries `token` alone to the host its
+/// rule pins, and `permits.net.http`, which bounds the URL in `secrets.hook` at run, refuses that
+/// host. Granting it would let that URL reach it, so the second report names it as the owner's
+/// decision: no repair of either report, applied, lets the URL reach a host its owner did not pin.
+#[test]
+fn the_next_report_keeps_the_self_url_on_the_hosts_its_owner_pinned() {
+    let first = beside_two_secrets();
+    let owner_pinned = ["hooks.example.com"];
+    let page: Vec<String> = refusal_repairs(&check(&parsed(&first)))
+        .into_iter()
+        .filter(|m| m.contains("(task `page`)"))
+        .collect();
+    assert!(
+        page.len() == 1
+            && page[0].contains(
+                "keep the host in `permits.net.http`, which bounds the URL at run: a host added \
+                 there later is one the URL in the secret can reach"
+            ),
+        "the taught self shape says that a host added to the grant later is one the URL reaches"
+    );
+    let second = first
+        .replace("host: \"hooks.example.com\"\n", "host_from_self: true\n")
+        .replace(", x-other: \"${{ secrets.other }}\"", "");
+    assert!(
+        second.contains("host_from_self: true") && !second.contains("secrets.other"),
+        "the first report's repairs are applied"
+    );
+    let report = check(&parsed(&second));
+    let mut net: Vec<String> = owner_pinned.iter().map(|h| (*h).to_owned()).collect();
+    net.extend(net_grants(&report));
+    net.extend(
+        nika_check::infer_permits(&parsed(&second))
+            .permits
+            .net
+            .iter()
+            .flat_map(|n| n.http.iter().cloned()),
+    );
+    assert!(
+        net.iter().all(|host| owner_pinned.contains(&host.as_str())),
+        "no grant of the next report, nor its inferred block, lets the URL in the secret reach \
+         a host its owner did not pin"
+    );
+    let send: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| {
+            f.message.contains("(task `send`)")
+                && matches!(f.code.as_deref(), Some("NIKA-SEC-004" | "NIKA-SEC-006"))
+        })
+        .map(|f| f.message.clone())
+        .collect();
+    assert!(
+        !send.is_empty()
+            && send.iter().all(|m| m.contains(
+                "Letting the URL in `secrets.hook` reach api.example.com is a decision for the \
+                 person who owns `secrets.hook`"
+            )),
+        "each repair of `send` names the widening as the owner's decision"
     );
 }
 

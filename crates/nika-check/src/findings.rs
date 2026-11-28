@@ -337,7 +337,8 @@ fn self_destination_fix(l: &SecretLeak) -> String {
             return format!(
                 "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can \
                  match it — on that rule, write `host_from_self: true` in place of `host:` and \
-                 keep the host in `permits.net.http`, which bounds the URL at run"
+                 keep the host in `permits.net.http`, which bounds the URL at run: a host added \
+                 there later is one the URL in the secret can reach"
             );
         }
         Some(opened) if opened.is_empty() => {

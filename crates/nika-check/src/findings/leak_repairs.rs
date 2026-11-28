@@ -237,7 +237,8 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
         leak_fix(&pinned),
         "fix: the destination is `secrets.token` itself, so no `host:` literal can match it — \
          on that rule, write `host_from_self: true` in place of `host:` and keep the host in \
-         `permits.net.http`, which bounds the URL at run"
+         `permits.net.http`, which bounds the URL at run: a host added there later is one the URL \
+         in the secret can reach"
     );
     for (net, reach) in [
         (

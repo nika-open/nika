@@ -58,8 +58,8 @@
 //! object, an operator, a nested update, a `try`, a `label`) fails at once. Under an update a
 //! group therefore costs every stage in it, which counting it whole covers, and three levels a
 //! token cover the deepest run of one (a stage, its path, its step). A test parses generated
-//! programs with jaq-core, measures the height of each parsed term, an update's as jaq nests it,
-//! and holds that the estimate is never below it.
+//! programs with jaq-core, measures the height of each parsed term, an update's as jaq nests it
+//! through the paths written in the program, and holds that the estimate is never below it.
 //!
 //! What tests hold, with jaq-core 3.1.1 in a release build: for each construct, for mixes of
 //! them and for the update shapes they build, each written inline in the program (an update of a
@@ -94,10 +94,8 @@
 //! compile and run in a release build (a chain of 252 operators); the update shapes were not
 //! measured so.
 //!
-//! The bound judges the program's text, not its evaluation. Its estimate counts an update whose
-//! left side is written in the program. An update that goes through a definition or a filter
-//! argument is not bounded by this estimate, even when no definition it reaches recurses, and
-//! neither is how deep a call goes.
+//! The bound judges the program's text, not its evaluation: how deep a program goes when it runs
+//! is not what it judges.
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;

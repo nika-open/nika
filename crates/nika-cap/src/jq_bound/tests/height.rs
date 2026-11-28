@@ -13,11 +13,12 @@
 //! branch with no token of its own. An object measured alone shows the constant is needed: the
 //! estimate of `{a}`'s block is exactly the height of `{a}`.
 //!
-//! An update (`=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`) is measured as jaq evaluates it:
-//! it updates its left side as a path, and the update of `A | B` runs the update of B inside the
-//! innermost frame of A's, so a pipe there costs both sides ([`measure`]), each step of a path
-//! one level and its key on top of the base's update ([`measure_path`]), and a group nothing of
-//! its own. The node then costs that, plus its right side.
+//! An update (`=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`) updates its left side as a path:
+//! the update of `A | B` runs the update of B inside the innermost frame of A's, so a pipe there
+//! costs both sides ([`measure`]), each step of a path one level and its key on top of the base's
+//! update ([`measure_path`]), and a group nothing of its own. The node then costs that, plus its
+//! right side. The model follows an update only through the paths written in the program;
+//! anything else costs its height here.
 //!
 //! A deep program is only ever parsed here, on a thread whose stack holds it; nothing evaluates.
 
@@ -50,9 +51,9 @@ fn height(term: &Term<&str>) -> usize {
 /// it nests updating it as a path (jaq-core's `update`). There a pipe runs its right side's update
 /// inside its left side's, so both add; a `,`, an `if` or a `//` updates one part at a time; a path
 /// updates its base, then each step inside the one before. What updates no path (a number, an
-/// object, a nested update, a `label`, a `try`) errors at once and costs its height; so does a
-/// call, which updates through its definition, beyond any bound on the program. Each node is
-/// measured once.
+/// object, a nested update, a `label`, a `try`) errors at once and costs its height. The model
+/// follows an update only through the paths written in the program; anything else costs its
+/// height here. Each node is measured once.
 fn measure(term: &Term<&str>) -> (usize, usize) {
     let same = |h: usize| (h, h);
     match term {

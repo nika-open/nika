@@ -582,3 +582,35 @@ tasks:
         "{out}"
     );
 }
+
+/// A rule on a sink that reaches no host (`exec`, `outputs`) beside the rule on `agent` says
+/// nothing about a host: the row is the agent's, and names no URL.
+#[test]
+fn a_rule_on_a_sink_with_no_host_leaves_the_agent_row_as_it_is() {
+    let yaml = r#"nika: agent-hosts
+model: mock/echo
+secrets:
+  token: { source: env, key: T, egress: [{ to: "agent" }, { to: "SINK" }] }
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["a.example.com"] }
+tasks:
+  ask:
+    agent: { prompt: "call with ${{ secrets.token }}", tools: ["nika:fetch"], max_tokens_total: 10 }
+"#;
+    for sink in ["exec", "outputs"] {
+        let out = console(&yaml.replace("SINK", sink));
+        let row = rung(&out, "SECRETS")
+            .into_iter()
+            .find(|row| row.contains("→ a.example.com"))
+            .unwrap_or_default();
+        assert!(
+            row.ends_with(&format!(
+                "egress.to agent · {sink} pins no host (any host the agent reaches) · the agent \
+                 chooses its hosts at run among permits.net.http, so no `host:` can pin them · \
+                 permits.net.http bounds them"
+            )) && !row.contains("URL"),
+            "{sink}: {out}"
+        );
+    }
+}

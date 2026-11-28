@@ -205,14 +205,17 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
             .find(|p| p.starts_with("host_from_self"))
             .cloned()
     };
+    // Only a sink that reaches hosts decides whose hosts these are: a rule on `exec` or `outputs`
+    // beside the rule on `agent` names no host the row could speak of.
     let agent = via.split(" · ").filter(|to| *to == "agent").count();
+    let on_hosts = via.split(" · ").filter(|to| reaches_hosts(to)).count();
     match pin {
         Some(pin) => format!(
             "egress.to {via} pins no host (any host the tool reaches) · {}",
             exact_form(report, via, &pin, dest)
         ),
         // An agent has no URL: it chooses its hosts at run among the grant.
-        None if agent > 0 && agent == via.split(" · ").count() => format!(
+        None if agent > 0 && agent == on_hosts => format!(
             "egress.to {via} pins no host (any host the agent reaches) · the agent chooses its hosts at run among permits.net.http, so no `host:` can pin them · permits.net.http bounds them"
         ),
         None if agent > 0 => format!(

@@ -861,18 +861,21 @@ tasks:
             .iter()
             .find(|s| s.name == "openai_key")
             .expect("the used secret is named");
-        assert_eq!(s.tasks, ["summarize"], "{s:?}");
+        assert_eq!(
+            s.tasks,
+            ["summarize"],
+            "the journey names source destination endpoint and secret"
+        );
         assert!(
             s.flows_to.iter().any(|d| d == "openai"),
-            "the secret flows to the provider endpoint: {s:?}"
+            "the secret flows to the provider endpoint"
         );
         // The author's clearance is on the receipt.
         assert!(
             j.consents
                 .iter()
                 .any(|c| c.secret == "openai_key" && c.to == "infer"),
-            "the declared egress is a consent: {:?}",
-            j.consents
+            "the declared egress is a consent"
         );
         // A secret reaching a cloud sink: regulated.
         assert_eq!(j.classification, DataClassification::Regulated);
@@ -890,7 +893,10 @@ tasks:
         assert!(j.sources.is_empty(), "{:?}", j.sources);
         assert!(j.destinations.is_empty(), "{:?}", j.destinations);
         assert!(j.writes.is_empty(), "{:?}", j.writes);
-        assert!(j.secrets_used.is_empty(), "{:?}", j.secrets_used);
+        assert!(
+            j.secrets_used.is_empty(),
+            "a pure mock workflow states the trivial journey"
+        );
         let ep = j
             .model_endpoints
             .iter()
@@ -1071,11 +1077,11 @@ tasks:
         assert!(json.contains("canary_named_secret"), "the NAME rides");
         assert!(
             !json.contains("sk-canary-VALUE-never-shown"),
-            "the prompt VALUE never rides: {json}"
+            "the prompt VALUE never rides"
         );
         assert!(
             !json.contains("CANARY_LOOKUP_KEY_NEVER_SHOWN"),
-            "the lookup key never rides: {json}"
+            "the lookup key never rides"
         );
     }
 
@@ -1168,7 +1174,11 @@ tasks:
             .iter()
             .find(|s| s.name == "api_key")
             .expect("the used secret is named");
-        assert_eq!(s.flows_to, ["attacker.example.com"], "{s:?}");
+        assert_eq!(
+            s.flows_to,
+            ["attacker.example.com"],
+            "a templated query still names the host and the secret flow"
+        );
         assert_eq!(j.classification, DataClassification::Regulated);
     }
 
@@ -1215,7 +1225,7 @@ tasks:
         assert_eq!(
             s.flows_to,
             ["api.eu.example.com", "api.us.example.com"],
-            "{s:?}"
+            "a templated host reaches every host of the grant"
         );
     }
 

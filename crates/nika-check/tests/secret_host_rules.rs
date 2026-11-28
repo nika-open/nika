@@ -35,7 +35,7 @@ fn leak(source: &str) -> String {
         .into_iter()
         .filter(|f| f.starts_with("NIKA-SEC-006"))
         .collect();
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found.len(), 1, "the fixture refuses one secret flow");
     found.concat()
 }
 
@@ -73,12 +73,17 @@ fn a_rule_that_pins_the_destination_is_found_in_any_order() {
     for source in &orders {
         assert!(
             leak(source).ends_with("fix: add \"b.example.com\" to permits.net.http"),
-            "{}",
-            leak(source)
+            "a rule that pins the destination is found in any order"
         );
     }
-    assert_eq!(advice(&orders[0]), advice(&orders[1]));
-    assert_eq!(advice(&orders[2]), advice(&orders[3]));
+    assert!(
+        advice(&orders[0]) == advice(&orders[1]),
+        "a rule that pins the destination is found in any order"
+    );
+    assert!(
+        advice(&orders[2]) == advice(&orders[3]),
+        "a rule that pins the destination is found in any order"
+    );
 }
 
 /// No rule pins the destination: the repair names every host the rules on that sink clear, in
@@ -89,10 +94,13 @@ fn a_destination_no_rule_pins_is_told_every_host_the_rules_clear() {
     let net = "\"a.example.com\", \"b.example.com\", \"c.example.com\"";
     let url = "https://c.example.com/x";
     let first = leak(&fetch(&(a.clone() + &b), net, url));
-    assert_eq!(first, leak(&fetch(&(b + &a), net, url)));
+    assert!(
+        first == leak(&fetch(&(b + &a), net, url)),
+        "a destination no rule pins is told every host the rules clear"
+    );
     assert!(
         first.contains("a.example.com and b.example.com") && !first.contains("only"),
-        "{first}"
+        "a destination no rule pins is told every host the rules clear"
     );
 }
 
@@ -122,13 +130,16 @@ fn a_rule_host_in_another_form_is_told_the_form_the_url_reads() {
         let told = leak(&source);
         assert!(
             told.contains(&format!("write `host: \"{form}\"`")),
-            "{written}: {told}"
+            "{written}: a rule host in another form is told the form the url reads"
         );
         let applied = source.replace(
             &format!("host: \"{written}\""),
             &format!("host: \"{form}\""),
         );
-        assert_eq!(advice(&applied), Vec::<String>::new(), "{written}");
+        assert!(
+            advice(&applied) == Vec::<String>::new(),
+            "{written}: a rule host in another form is told the form the url reads"
+        );
     }
 }
 
@@ -146,10 +157,13 @@ fn a_rule_host_with_a_wildcard_is_told_that_host_takes_one_literal_host() {
         told.contains("`host:` names one literal host and takes no wildcard")
             && told.contains("write `host: \"crm.example.com\"`")
             && told.contains("one rule for each host under `*.example.com` that `send` sends to"),
-        "{told}"
+        "a rule host with a wildcard is told that host takes one literal host"
     );
     let applied = source.replace("host: \"*.example.com\"", "host: \"crm.example.com\"");
-    assert_eq!(advice(&applied), Vec::<String>::new());
+    assert!(
+        advice(&applied) == Vec::<String>::new(),
+        "a rule host with a wildcard is told that host takes one literal host"
+    );
 }
 
 /// A rule with a wildcard that does not cover the destination is no host to point the request
@@ -173,7 +187,7 @@ fn a_wildcard_rule_that_does_not_cover_the_destination_is_named_apart() {
              `*.other.com` clears no request"
         ) && !beside.contains("at *.other.com")
             && !beside.contains("one of them"),
-        "{beside}"
+        "a wildcard rule that does not cover the destination is named apart"
     );
     let alone = leak(&fetch(&rule("*.other.com"), net, url));
     assert!(
@@ -181,7 +195,7 @@ fn a_wildcard_rule_that_does_not_cover_the_destination_is_named_apart() {
             "`host:` names one literal host and takes no wildcard, so the rule of \
              `secrets.token` on `nika:fetch` that names `*.other.com` clears no request"
         ) && !alone.contains("point `send`"),
-        "{alone}"
+        "a wildcard rule that does not cover the destination is named apart"
     );
 }
 
@@ -224,7 +238,7 @@ fn an_exec_with_no_url_is_not_told_to_send_it_with_fetch() {
              `secrets.token` on `exec` clears no request `call` sends — keep the rule as it is \
              and take the secret out of `call`, or restructure"
         ) && !told.contains("nika:fetch"),
-        "an exec with no URL is told no move to nika:fetch: {told}"
+        "an exec with no URL is told no move to nika:fetch"
     );
 }
 
@@ -255,7 +269,7 @@ fn an_exec_url_with_no_written_host_is_not_told_to_send_it_with_fetch() {
                  `secrets.token` on `exec` clears no request `call` sends — keep the rule as it \
                  is and take the secret out of `call`, or restructure"
             ) && !told.contains("nika:fetch"),
-            "{case}: {told}"
+            "{case}: an exec url with no written host is not told to send it with fetch"
         );
     }
 }
@@ -279,23 +293,22 @@ fn the_move_the_exec_repair_names_applied_as_written_leaves_only_the_grant() {
              headers: { Authorization: \"${{ secrets.token }}\" } } }",
         );
     assert!(moved.contains("tool: \"nika:fetch\"") && !moved.contains("command:"));
-    assert_eq!(
-        advice(&moved),
-        [
-            "NIKA-SEC-006 · leak into invoke (task `call`) — secrets.token · fix: add \
+    assert!(
+        advice(&moved)
+            == [
+                "NIKA-SEC-006 · leak into invoke (task `call`) — secrets.token · fix: add \
              \"api.example.com\" to permits.net.http",
-            "NIKA-SEC-004 · `nika:fetch` host `api.example.com` is outside permits.net.http (task \
-             `call`) — fix: add \"api.example.com\" to permits.net.http"
-        ],
+                "NIKA-SEC-004 · `nika:fetch` host `api.example.com` is outside permits.net.http \
+                 (task `call`) — fix: add \"api.example.com\" to permits.net.http"
+            ],
         "moved to nika:fetch, the grant is the one repair left"
     );
     let granted = moved.replace(
         "http: [\"other.example.com\"]",
         "http: [\"other.example.com\", \"api.example.com\"]",
     );
-    assert_eq!(
-        advice(&granted),
-        Vec::<String>::new(),
+    assert!(
+        advice(&granted) == Vec::<String>::new(),
         "granted, nothing is left"
     );
 }
@@ -321,10 +334,13 @@ fn a_url_built_from_const_is_told_to_be_written_literally() {
              compared only with a host written in the URL — write the URL literally in `send`, \
              or restructure"
         ),
-        "{told}"
+        "a url built from const is told to be written literally"
     );
     let literal = source.replace("${{ const.base }}/x", "https://api.example.com/x");
-    assert_eq!(advice(&literal), Vec::<String>::new());
+    assert!(
+        advice(&literal) == Vec::<String>::new(),
+        "a url built from const is told to be written literally"
+    );
 }
 
 /// `token` may reach only `nika:jq`, and `send` posts it to a host `permits.net.http` refuses.
@@ -350,7 +366,7 @@ fn a_secret_the_file_lets_reach_no_host_is_offered_no_other_destination() {
              Letting api.example.com receive `secrets.token` is a decision for the person who \
              owns that secret"
         ),
-        "{nowhere}"
+        "a secret the file lets reach no host is offered no other destination"
     );
     let elsewhere = grant(&rule("crm.example.com"));
     assert!(
@@ -358,6 +374,6 @@ fn a_secret_the_file_lets_reach_no_host_is_offered_no_other_destination() {
             "allows: send it to a destination the file already allows for that secret, or take \
              the secret out of this request"
         ),
-        "{elsewhere}"
+        "a secret the file lets reach no host is offered no other destination"
     );
 }

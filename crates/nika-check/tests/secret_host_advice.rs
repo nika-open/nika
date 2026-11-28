@@ -109,9 +109,7 @@ tasks:
 #[test]
 fn the_absent_block_message_grants_only_a_host_the_secret_may_reach() {
     let other = ABSENT_BLOCK.replace("HOST", "other.example.com");
-    assert_eq!(
-        advice(&other),
-        [
+    assert!(advice(&other) == [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: `send` sends to \
              other.example.com, but the rules of `secrets.token` on `nika:fetch` clear \
              crm.example.com — point `send` at crm.example.com, or restructure"
@@ -121,33 +119,35 @@ fn the_absent_block_message_grants_only_a_host_the_secret_may_reach() {
                  `permits:` block (task `send`) — fix: add \"nika:fetch\" to permits.tools; {}",
                 undecided("send", "other.example.com")
             ),
-        ]
-    );
-    assert_eq!(
-        inferred(&other),
-        (
-            FETCH_ONLY.to_owned(),
-            vec![withheld("send", "other.example.com")]
-        )
+        ], "the absent block message grants only a host the secret may reach");
+    assert!(
+        inferred(&other)
+            == (
+                FETCH_ONLY.to_owned(),
+                vec![withheld("send", "other.example.com")]
+            ),
+        "the absent block message grants only a host the secret may reach"
     );
 
     let crm = ABSENT_BLOCK.replace("HOST", "crm.example.com");
-    assert_eq!(
-        advice(&crm),
-        [
-            "NIKA-AUTH-006 · invoke `nika:fetch` with a literal URL under an absent `permits:` \
+    assert!(
+        advice(&crm)
+            == [
+                "NIKA-AUTH-006 · invoke `nika:fetch` with a literal URL under an absent `permits:` \
              block (task `send`) — fix: add \"nika:fetch\" to permits.tools and the host to \
              permits.net.http"
-        ]
+            ],
+        "the absent block message grants only a host the secret may reach"
     );
-    assert_eq!(
-        inferred(&crm),
-        (
-            "permits:\n  net: { http: [\"crm.example.com\"] }\n  exec: false\n  tools: \
+    assert!(
+        inferred(&crm)
+            == (
+                "permits:\n  net: { http: [\"crm.example.com\"] }\n  exec: false\n  tools: \
              [\"nika:fetch\"]\n"
-                .to_owned(),
-            Vec::new()
-        )
+                    .to_owned(),
+                Vec::new()
+            ),
+        "the absent block message grants only a host the secret may reach"
     );
 }
 
@@ -184,48 +184,48 @@ fn grants_none(fix: &str) -> String {
 #[test]
 fn a_secret_in_the_url_is_judged_on_the_host_written_before_it() {
     let allowed = QUERY_SEND.replace("RULE", "api.example.com");
-    assert_eq!(
-        advice(&allowed),
-        [
-            "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: add \
+    assert!(
+        advice(&allowed)
+            == [
+                "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: add \
              \"api.example.com\" to permits.net.http"
-                .to_owned(),
-            grants_none(
-                "add the host to permits.net.http (a secret-borne webhook still needs its host \
+                    .to_owned(),
+                grants_none(
+                    "add the host to permits.net.http (a secret-borne webhook still needs its host \
                  named: `egress:` sanctions the FLOW, permits.net.http grants the CAPABILITY · \
                  spec 01-envelope §③)"
-            ),
-        ]
+                ),
+            ],
+        "a secret in the url is judged on the host written before it"
     );
-    assert_eq!(
-        inferred(&allowed),
-        (
-            FETCH_ONLY.to_owned(),
-            vec![
+    assert!(
+        inferred(&allowed)
+            == (
+                FETCH_ONLY.to_owned(),
+                vec![
                 "task `send` reaches a dynamic URL — `net.http` cannot express 'any host'; add \
                  the resolved host(s) before running"
                     .to_owned()
             ]
-        )
+            ),
+        "a secret in the url is judged on the host written before it"
     );
 
     let elsewhere = QUERY_SEND.replace("RULE", "crm.example.com");
-    assert_eq!(
-        advice(&elsewhere),
-        [
+    assert!(advice(&elsewhere) == [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token · fix: `send` sends to \
              api.example.com, but the rules of `secrets.token` on `nika:fetch` clear \
              crm.example.com — point `send` at crm.example.com, or restructure"
                 .to_owned(),
             grants_none(&undecided("send", "api.example.com")),
-        ]
-    );
-    assert_eq!(
-        inferred(&elsewhere),
-        (
-            FETCH_ONLY.to_owned(),
-            vec![withheld("send", "api.example.com")]
-        )
+        ], "a secret in the url is judged on the host written before it");
+    assert!(
+        inferred(&elsewhere)
+            == (
+                FETCH_ONLY.to_owned(),
+                vec![withheld("send", "api.example.com")]
+            ),
+        "a secret in the url is judged on the host written before it"
     );
 }
 
@@ -269,23 +269,21 @@ fn an_item_and_a_group_fold_carry_the_secret_into_the_request() {
          args: { url: \"https://other.example.com/in\", method: POST, headers: { x-key: \"${{ \
          item }}\" } } }\n",
     );
-    assert_eq!(
-        advice(&item),
-        [
+    assert!(advice(&item) == [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token → item @ send · fix: \
              keep the `egress:` of `secrets.token` as it is — it does not clear `nika:fetch`; \
              remove the reference from `send`, or restructure so the secret reaches only the \
              sinks it is cleared for"
                 .to_owned(),
             outside(&undecided_nowhere("send", "other.example.com")),
-        ]
-    );
-    assert_eq!(
-        inferred(&item),
-        (
-            BOTH_TOOLS.to_owned(),
-            vec![withheld_nowhere("send", "other.example.com")]
-        )
+        ], "an item and a group fold carry the secret into the request");
+    assert!(
+        inferred(&item)
+            == (
+                BOTH_TOOLS.to_owned(),
+                vec![withheld_nowhere("send", "other.example.com")]
+            ),
+        "an item and a group fold carry the secret into the request"
     );
 
     let fold = CARRIED.replace(
@@ -293,9 +291,7 @@ fn an_item_and_a_group_fold_carry_the_secret_into_the_request() {
         "    with: { r: \"${{ group.pushes }}\" }\n    invoke: { tool: \"nika:fetch\", args: { \
          url: \"https://other.example.com/in\", method: POST, body: \"${{ with.r }}\" } }\n",
     );
-    assert_eq!(
-        advice(&fold),
-        [
+    assert!(advice(&fold) == [
             "NIKA-SEC-006 · leak into invoke (task `send`) — secrets.token → tasks.push.output → \
              with.r @ send · fix: keep the `egress:` of `secrets.token` as it is — `send` reads \
              the record of `push`, which received the secret, and every field of that record \
@@ -304,14 +300,14 @@ fn an_item_and_a_group_fold_carry_the_secret_into_the_request() {
              literal; otherwise restructure so `send` does not read `push`"
                 .to_owned(),
             outside(&undecided_nowhere("send", "other.example.com")),
-        ]
-    );
-    assert_eq!(
-        inferred(&fold),
-        (
-            BOTH_TOOLS.to_owned(),
-            vec![withheld_nowhere("send", "other.example.com")]
-        )
+        ], "an item and a group fold carry the secret into the request");
+    assert!(
+        inferred(&fold)
+            == (
+                BOTH_TOOLS.to_owned(),
+                vec![withheld_nowhere("send", "other.example.com")]
+            ),
+        "an item and a group fold carry the secret into the request"
     );
 }
 
@@ -325,18 +321,19 @@ fn a_guard_in_when_carries_no_secret_into_the_request() {
          }}\"\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://other.example.com/in\", \
          method: POST, body: \"done\" } }\n",
     );
-    assert_eq!(
-        advice(&guarded),
-        [outside("add \"other.example.com\" to permits.net.http")]
+    assert!(
+        advice(&guarded) == [outside("add \"other.example.com\" to permits.net.http")],
+        "a guard in when carries no secret into the request"
     );
-    assert_eq!(
-        inferred(&guarded),
-        (
-            "permits:\n  net: { http: [\"other.example.com\"] }\n  exec: false\n  tools: \
+    assert!(
+        inferred(&guarded)
+            == (
+                "permits:\n  net: { http: [\"other.example.com\"] }\n  exec: false\n  tools: \
              [\"nika:fetch\", \"nika:jq\"]\n"
-                .to_owned(),
-            Vec::new()
-        )
+                    .to_owned(),
+                Vec::new()
+            ),
+        "a guard in when carries no secret into the request"
     );
 }
 

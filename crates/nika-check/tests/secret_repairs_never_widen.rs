@@ -215,7 +215,10 @@ fn a_carried_secret_keeps_its_rule_and_names_a_guard_or_an_order() {
         ("an output read", OUTPUT_INTO_JQ),
     ] {
         let source = with_reader(reader);
-        assert_eq!(widenings(&source, "token"), Vec::<String>::new(), "{case}");
+        assert!(
+            widenings(&source, "token") == Vec::<String>::new(),
+            "{case}: a carried secret keeps its rule and names a guard or an order"
+        );
         let report = check(&parsed(&source));
         let repair = refusal_repairs(&report).remove(0);
         assert!(
@@ -245,7 +248,10 @@ fn the_shapes_the_carried_repair_names_clear_the_finding() {
 ";
     for (case, reader) in [("a guard", guarded), ("an order", ordered)] {
         let report = check(&parsed(&with_reader(reader)));
-        assert_eq!(refusal_repairs(&report), Vec::<String>::new(), "{case}");
+        assert!(
+            refusal_repairs(&report) == Vec::<String>::new(),
+            "{case}: the shapes the carried repair names clear the finding"
+        );
     }
 }
 
@@ -270,7 +276,10 @@ tasks:
         ("no egress", no_egress.to_owned()),
         ("another sink", other_sink),
     ] {
-        assert_eq!(widenings(&source, "token"), Vec::<String>::new(), "{case}");
+        assert!(
+            widenings(&source, "token") == Vec::<String>::new(),
+            "{case}: a named secret is never cleared for a new sink"
+        );
     }
 }
 
@@ -280,9 +289,8 @@ fn a_host_refusal_points_at_the_cleared_host_and_never_names_another() {
         "url: \"https://crm.example.com/leads\"",
         "url: \"https://other.example.com/leads\"",
     );
-    assert_eq!(
-        widenings(&mismatch, "token"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&mismatch, "token") == Vec::<String>::new(),
         "a host mismatch"
     );
     let repair = refusal_repairs(&check(&parsed(&mismatch))).remove(0);
@@ -324,7 +332,10 @@ fn the_self_shape_is_offered_only_when_the_network_grant_is_the_pin() {
         );
     let wildcard = SELF_URL.replace("http: [\"hooks.example.com\"]", "http: [\"*.example.com\"]");
     for (source, opens) in [(two_hosts, "api.example.com"), (wildcard, "*.example.com")] {
-        assert_eq!(widenings(&source, "hook"), Vec::<String>::new(), "{opens}");
+        assert!(
+            widenings(&source, "hook") == Vec::<String>::new(),
+            "{opens}: the self shape is offered only when the network grant is the pin"
+        );
         let repair = refusal_repairs(&check(&parsed(&source))).remove(0);
         assert!(
             !repair.contains("host_from_self: true` in place")
@@ -360,19 +371,17 @@ fn a_grant_beside_a_taught_self_shape_is_left_to_the_owner() {
             .collect()
     };
     let report = check(&parsed(&source));
-    assert_eq!(
-        net_grants(&report),
-        Vec::<String>::new(),
+    assert!(
+        net_grants(&report) == Vec::<String>::new(),
         "the request that carries nothing is told no plain grant"
     );
     let get = of_get(&report);
     assert!(
         get.len() == 1 && get[0].contains(owner),
-        "its repair leaves the grant to the owner of the secret: {get:?}"
+        "its repair leaves the grant to the owner of the secret"
     );
-    assert_eq!(
-        widenings(&source, "hook"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&source, "hook") == Vec::<String>::new(),
         "beside the request"
     );
     let repairs = refusal_repairs(&report);
@@ -393,7 +402,7 @@ fn a_grant_beside_a_taught_self_shape_is_left_to_the_owner() {
     let get = of_get(&after);
     assert!(
         get.len() == 1 && get[0].contains(owner),
-        "the next report still leaves the grant to the owner of the secret: {get:?}"
+        "the next report still leaves the grant to the owner of the secret"
     );
 }
 
@@ -424,9 +433,8 @@ fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
         net_grants(&report).is_empty(),
         "the request with two secrets is told no grant"
     );
-    assert_eq!(
-        widenings(&source, "hook"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&source, "hook") == Vec::<String>::new(),
         "beside a narrow host repair"
     );
     let page: Vec<String> = refusal_repairs(&report)
@@ -471,9 +479,8 @@ fn a_carried_secret_refused_by_the_grant_alone_is_not_counted_as_a_grant() {
         "`send` is refused on the record it reads"
     );
     assert!(net_grants(&report).is_empty(), "no finding grants the host");
-    assert_eq!(
-        widenings(&source, "hook"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&source, "hook") == Vec::<String>::new(),
         "beside a carried refusal"
     );
     let page: Vec<String> = repairs
@@ -579,7 +586,7 @@ fn another_host_is_offered_only_where_the_carried_secrets_may_go() {
                 m.contains("Keep `permits.net.http` as it is, or restructure")
                     && !m.contains("Point `send` at")
             }),
-        "no host every secret of `send` may reach is offered: {kept:?}"
+        "no host every secret of `send` may reach is offered"
     );
     let pinned_twice = second.replace(
         "        host: \"api.example.com\"\n",
@@ -597,7 +604,7 @@ fn another_host_is_offered_only_where_the_carried_secrets_may_go() {
                 "Point `send` at hooks.example.com, a host `permits.net.http` already admits, or \
                  restructure"
             )),
-        "the host every secret of `send` may reach is named: {offered:?}"
+        "the host every secret of `send` may reach is named"
     );
 }
 
@@ -619,9 +626,8 @@ const CARRIER: &str = "nika: carrier\nsecrets:\n  hook: { source: env, key: HOOK
 #[test]
 fn a_request_that_carries_the_self_url_is_not_granted_its_host() {
     let report = check(&parsed(CARRIER));
-    assert_eq!(
-        net_grants(&report),
-        Vec::<String>::new(),
+    assert!(
+        net_grants(&report) == Vec::<String>::new(),
         "no plain grant is printed"
     );
     let send: Vec<String> = report
@@ -637,7 +643,7 @@ fn a_request_that_carries_the_self_url_is_not_granted_its_host() {
                 "Letting the URL in `secrets.hook` reach api.other.com through `nika:notify` is a \
                  decision for the person who owns `secrets.hook`"
             ),
-        "the repair of `send` leaves that reach to the owner: {send:?}"
+        "the repair of `send` leaves that reach to the owner"
     );
     let inferred = nika_check::infer_permits(&parsed(CARRIER));
     let hosts: Vec<String> = inferred
@@ -652,8 +658,7 @@ fn a_request_that_carries_the_self_url_is_not_granted_its_host() {
                 n.starts_with("`send` needs api.other.com in `permits.net.http`")
                     && n.ends_with("`api.other.com` is not inferred")
             }),
-        "the inferred block leaves the host out: {hosts:?} {:?}",
-        inferred.notes
+        "the inferred block leaves the host out"
     );
 }
 
@@ -693,18 +698,16 @@ fn a_repair_names_only_the_steps_the_report_prints() {
         taught && promised == ["get", "send"],
         "the step the repairs of {promised:?} name is printed: {taught}"
     );
-    assert_eq!(
-        net_grants(&report),
-        Vec::<String>::new(),
+    assert!(
+        net_grants(&report) == Vec::<String>::new(),
         "no plain grant is printed"
     );
 }
 
 #[test]
 fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
-    assert_eq!(
-        widenings(SELF_URL, "hook"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(SELF_URL, "hook") == Vec::<String>::new(),
         "a URL that is the secret"
     );
     let repair = refusal_repairs(&check(&parsed(SELF_URL))).remove(0);
@@ -716,9 +719,8 @@ fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
         "host: \"hooks.example.com\"\npermits",
         "host_from_self: true\npermits",
     );
-    assert_eq!(
-        refusal_repairs(&check(&parsed(&applied))),
-        Vec::<String>::new(),
+    assert!(
+        refusal_repairs(&check(&parsed(&applied))) == Vec::<String>::new(),
         "the self shape applied"
     );
 }
@@ -726,9 +728,8 @@ fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
 #[test]
 fn a_carried_value_in_outputs_is_not_cleared_for_the_boundary() {
     let source = format!("{FETCH_HOOK}outputs:\n  posted: ${{{{ tasks.push.output }}}}\n");
-    assert_eq!(
-        widenings(&source, "token"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&source, "token") == Vec::<String>::new(),
         "a carried value in outputs"
     );
     let repair = refusal_repairs(&check(&parsed(&source))).remove(0);
@@ -748,9 +749,8 @@ fn a_host_rule_on_exec_is_never_told_a_new_sink() {
                 \x20 net: { http: [\"other.example.com\"] }\ntasks:\n  call:\n    exec: { command: \
                 [\"curl\", \"-H\", \"Authorization: ${{ secrets.token }}\", \
                 \"https://api.example.com/x\"] }\n";
-    assert_eq!(
-        widenings(curl, "token"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(curl, "token") == Vec::<String>::new(),
         "a host rule on exec"
     );
 }
@@ -765,18 +765,17 @@ fn a_host_the_rule_clears_and_the_boundary_refuses_is_granted() {
         "net: { http: [\"crm.example.com\"] }",
         "net: { http: [\"other.example.com\"] }",
     );
-    assert_eq!(
-        widenings(&capability, "token"),
-        Vec::<String>::new(),
+    assert!(
+        widenings(&capability, "token") == Vec::<String>::new(),
         "the capability layer"
     );
     let report = check(&parsed(&capability));
-    assert_eq!(
-        refusal_repairs(&report),
-        [
-            "leak into invoke (task `push`) — secrets.token · fix: add \"crm.example.com\" to \
+    assert!(
+        refusal_repairs(&report)
+            == [
+                "leak into invoke (task `push`) — secrets.token · fix: add \"crm.example.com\" to \
           permits.net.http"
-        ],
+            ],
         "the capability layer is told the grant"
     );
     let granted = capability.replace(
@@ -819,7 +818,10 @@ fn the_derived_and_self_shape_layers_never_widen() {
             "fix: `host_from_self` needs the destination to be exactly `${{ secrets.hook }}`",
         ),
     ] {
-        assert_eq!(widenings(source, which), Vec::<String>::new(), "{case}");
+        assert!(
+            widenings(source, which) == Vec::<String>::new(),
+            "{case}: the derived and self shape layers never widen"
+        );
         let report = check(&parsed(source));
         assert!(
             refusal_repairs(&report).iter().any(|m| m.contains(repair)),
@@ -934,13 +936,16 @@ fn no_repair_grants_a_host_the_owner_of_the_secret_has_not_decided() {
                 let source = sweep_file(egress, &permits, &url, pre, carried);
                 let texts = printed(&source);
                 for text in &texts {
-                    assert!(!grants(text, host), "{text}\n---\n{source}");
+                    assert!(
+                        !grants(text, host),
+                        "no repair grants an undecided host, in:\n{source}"
+                    );
                 }
                 assert!(
                     texts
                         .iter()
                         .any(|t| t.contains(&format!("would send `secrets.token` to {host}"))),
-                    "{texts:#?}\n---\n{source}"
+                    "the repair says where the secret would go, in:\n{source}"
                 );
                 fixtures += 1;
             }
@@ -953,7 +958,7 @@ fn no_repair_grants_a_host_the_owner_of_the_secret_has_not_decided() {
             let texts = printed(&sweep_file(egress, &permits, &url, pre, carried));
             assert!(
                 texts.iter().any(|t| grants(t, host)),
-                "{egress} · {url} · {texts:#?}"
+                "{egress} · {url}: no repair grants a host the owner of the secret has not decided"
             );
         }
     }

@@ -61,18 +61,25 @@ fn a_jq_program_past_its_bound_is_a_finding_that_says_what_to_do() {
         ),
     ] {
         let found = findings(&source);
-        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert_eq!(
+            found.len(),
+            1,
+            "{name}: a jq program past its bound is a finding that says what to do"
+        );
         let (code, message) = &found[0];
-        assert_eq!(code, "NIKA-VAR-005", "{name}: {message}");
+        assert_eq!(
+            code, "NIKA-VAR-005",
+            "{name}: a jq program past its bound is a finding that says what to do"
+        );
         assert!(
             message.contains(says) && message.contains(what_to_do),
-            "{name}: {message}"
+            "{name}: a jq program past its bound is a finding that says what to do"
         );
         // The run refuses the program too, under its own code: the check names no code for it.
         assert!(
             message.contains("; the run refuses this program too, before jaq reads it")
                 && !message.contains("the same way"),
-            "{name}: {message}"
+            "{name}: a jq program past its bound is a finding that says what to do"
         );
     }
 }
@@ -109,10 +116,20 @@ fn what_jaqs_lexer_refuses_or_nests_past_the_bound_is_a_finding() {
     ] {
         for source in [jq_task(&program), extract(&program)] {
             let found = findings(&source);
-            assert_eq!(found.len(), 1, "{says}: {found:?}");
+            assert_eq!(
+                found.len(),
+                1,
+                "{says}: what jaqs lexer refuses or nests past the bound is a finding"
+            );
             let (code, message) = &found[0];
-            assert_eq!(code, "NIKA-VAR-005", "{message}");
-            assert!(message.contains(says), "{says} · {message}");
+            assert_eq!(
+                code, "NIKA-VAR-005",
+                "what jaqs lexer refuses or nests past the bound is a finding"
+            );
+            assert!(
+                message.contains(says),
+                "{says}: what jaqs lexer refuses or nests past the bound is a finding"
+            );
         }
     }
 }
@@ -133,8 +150,14 @@ fn a_long_grouped_program_just_under_the_bound_checks_clean() {
     program.push_str("] | length");
     assert!(program.len() <= nika_cap::MAX_JQ_PROGRAM_BYTES);
     assert!(program.len() > nika_cap::MAX_JQ_PROGRAM_BYTES - 2 * middle.len());
-    assert_eq!(findings(&jq_task(&program)), Vec::new());
-    assert_eq!(findings(&extract(".a // 1")), Vec::new());
+    assert!(
+        findings(&jq_task(&program)) == Vec::new(),
+        "a long grouped program just under the bound checks clean"
+    );
+    assert!(
+        findings(&extract(".a // 1")) == Vec::new(),
+        "a long grouped program just under the bound checks clean"
+    );
 }
 
 /// A binding that holds a template is refused for that, and the bound does not read it again:
@@ -145,8 +168,18 @@ fn a_binding_that_holds_a_template_is_one_finding() {
                   exec: { command: [\"echo\", \"1\"] }\n    extract:\n      x: '.items[0].${{ \
                   const.key }}'\n";
     let found = findings(source);
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found.len(),
+        1,
+        "a binding that holds a template is one finding"
+    );
     let (code, message) = &found[0];
-    assert_eq!(code, "NIKA-VAR-005", "{message}");
-    assert!(message.contains("contains a template"), "{message}");
+    assert_eq!(
+        code, "NIKA-VAR-005",
+        "a binding that holds a template is one finding"
+    );
+    assert!(
+        message.contains("contains a template"),
+        "a binding that holds a template is one finding"
+    );
 }

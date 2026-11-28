@@ -203,21 +203,19 @@ mod tests {
         let r = check_yaml(
             "nika: w\nmodel: mock/echo\ninputs:\n  pic: { type: string, required: true }\ntasks:\n  a:\n    infer:\n      prompt: \"hi\"\n      max_tokens: 5\n      vision:\n        - { source: file, path: \"${{ inputs.pic }}\" }\n",
         );
-        assert!(!r.is_clean(), "the empty boundary admits no read: {r:?}");
+        assert!(!r.is_clean(), "the empty boundary admits no read");
         assert!(
             r.capability_escapes
                 .iter()
                 .any(|e| e.task == "a" && e.category == "fs" && e.undeclared),
-            "{:?}",
-            r.capability_escapes
+            "a rendered vision file is never called pure compute"
         );
         assert!(!r.permits.is_pure_compute(r.capability_escapes.is_empty()));
         assert!(
             !r.hints
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
-            "{:?}",
-            r.hints
+            "a rendered vision file is never called pure compute"
         );
         // The pure body keeps its hint.
         let pure = check_yaml(
@@ -227,8 +225,7 @@ mod tests {
             pure.hints
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
-            "{:?}",
-            pure.hints
+            "a rendered vision file is never called pure compute"
         );
     }
 
@@ -272,7 +269,7 @@ tasks:
             // the PATH, not its spelling: the offer normalizes the
             // derivation's leading `./` to the form authors write
             wide.contains("data/a.txt") && wide.contains("read:"),
-            "the offer names the derived boundary · {wide}"
+            "the offer names the derived boundary"
         );
 
         // ALREADY tight · nothing to say.

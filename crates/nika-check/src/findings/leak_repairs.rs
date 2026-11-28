@@ -145,14 +145,20 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
         LeakReason::ToolPath,
     ] {
         let text = leak_fix(&leak(reason.clone()));
-        assert_eq!(text, judged(&reason), "{reason:?}");
+        assert!(
+            text == judged(&reason),
+            "{reason:?}: the repair is the judged one"
+        );
         if matches!(reason, LeakReason::CapabilityMissing { .. }) {
             // The rule already clears crm.example.com for this tool: granting
             // that host is the decided destination, not a new one.
             continue;
         }
         for widening in WIDENINGS {
-            assert!(!text.contains(widening), "{reason:?} · {widening} · {text}");
+            assert!(
+                !text.contains(widening),
+                "{reason:?} · {widening}: the repair names no widening"
+            );
         }
     }
 }
@@ -184,10 +190,13 @@ fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
     let grant = text.find("is a decision for the person who owns that secret");
     assert!(
         narrow.is_some() && grant.is_some() && narrow < grant,
-        "{text}"
+        "the narrow ways come before the grant"
     );
     let grant_sentence = text.rsplit(". ").next().unwrap_or_default();
-    assert!(grant_sentence.starts_with("Letting "), "{grant_sentence}");
+    assert!(
+        grant_sentence.starts_with("Letting "),
+        "the last sentence leaves the grant to the owner"
+    );
 }
 
 #[test]
@@ -197,16 +206,22 @@ fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
     });
     carried.carrier = Some("login".to_owned());
     let text = leak_fix(&carried);
-    assert_eq!(text, carried_fix("push", "token", "login"));
+    assert!(
+        text == carried_fix("push", "token", "login"),
+        "a carried secret is told to keep its rule"
+    );
     assert!(
         text.starts_with(
             "fix: keep the `egress:` of `secrets.token` as it is — `push` reads the record of \
              `login`, which received the secret"
         ),
-        "{text}"
+        "the repair names the record that carried the secret"
     );
     for widening in WIDENINGS {
-        assert!(!text.contains(widening), "{widening} · {text}");
+        assert!(
+            !text.contains(widening),
+            "{widening}: the repair of a carried secret names no widening"
+        );
     }
 }
 
@@ -222,7 +237,10 @@ fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
     ] {
         let mut carried = leak(reason.clone());
         carried.carrier = Some("login".to_owned());
-        assert_eq!(leak_fix(&carried), judged(&reason), "{reason:?}");
+        assert!(
+            leak_fix(&carried) == judged(&reason),
+            "{reason:?}: the route keeps its repair"
+        );
     }
 }
 
@@ -233,12 +251,13 @@ fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
 fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
     let mut pinned = leak(LeakReason::HostOnSelfDestination);
     pinned.hosts.net = Some(vec!["CRM.example.com".to_owned()]);
-    assert_eq!(
-        leak_fix(&pinned),
-        "fix: the destination is `secrets.token` itself, so no `host:` literal can match it — \
-         on that rule, write `host_from_self: true` in place of `host:` and keep the host in \
-         `permits.net.http`, which bounds the URL at run: a host added there later is one the URL \
-         in the secret can reach"
+    assert!(
+        leak_fix(&pinned)
+            == "fix: the destination is `secrets.token` itself, so no `host:` literal can match it \
+                — on that rule, write `host_from_self: true` in place of `host:` and keep the host \
+                in `permits.net.http`, which bounds the URL at run: a host added there later is \
+                one the URL in the secret can reach",
+        "the self shape is taught when the grant is the pin"
     );
     for (net, reach) in [
         (
@@ -261,10 +280,13 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
         assert!(
             text.contains(&format!("reach {reach}, which no rule"))
                 && text.ends_with("is a decision for the person who owns `secrets.token`"),
-            "{reach} · {text}"
+            "{reach}: the repair names the reach and leaves it to the owner"
         );
         for widening in WIDENINGS {
-            assert!(!text.contains(widening), "{reach} · {widening} · {text}");
+            assert!(
+                !text.contains(widening),
+                "{reach} · {widening}: the repair names no widening"
+            );
         }
     }
     // The grant names only the pin, and another repair of the same report grants a second host:
@@ -277,10 +299,13 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
             "reach api.example.com once the grants this check prints are added to \
              `permits.net.http`, which no rule"
         ) && text.ends_with("is a decision for the person who owns `secrets.token`"),
-        "{text}"
+        "a grant beside the pin is named and left to the owner"
     );
     for widening in WIDENINGS {
-        assert!(!text.contains(widening), "{widening} · {text}");
+        assert!(
+            !text.contains(widening),
+            "{widening}: the repair beside the pin names no widening"
+        );
     }
 }
 
@@ -290,7 +315,10 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
 fn the_granted_host_is_read_from_the_grant_idiom_only() {
     use crate::destination::{HostGrant, granted_host, host_grant_repair};
     let plain = host_grant_repair("push", HostGrant::Literal("api.example.com"), None);
-    assert_eq!(granted_host(&plain), Some("api.example.com"));
+    assert!(
+        granted_host(&plain) == Some("api.example.com"),
+        "the plain grant idiom names its host"
+    );
     for other in [
         "add \"nika:fetch\" to permits.tools",
         "add \"nika:fetch\" to permits.tools and the host to permits.net.http",

@@ -17,5 +17,8 @@ fn the_ci_failure_triage_recipe_reaches_zero_hints() {
         .into_iter()
         .map(|h| (h.kind.to_owned(), h.task, h.advice))
         .collect();
-    assert_eq!(hints, Vec::<(String, String, String)>::new());
+    assert!(
+        hints == Vec::<(String, String, String)>::new(),
+        "the ci failure triage recipe reaches zero hints"
+    );
 }

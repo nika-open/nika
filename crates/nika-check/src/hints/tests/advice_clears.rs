@@ -88,7 +88,10 @@ fn a_write_beside_the_assert_is_named_and_either_printed_gate_clears_it() {
         "`after: { proven: success }`",
         "`after: { proven: terminal }`",
     ] {
-        assert!(text.contains(sentence), "{sentence} · {text}");
+        assert!(
+            text.contains(sentence),
+            "the quarantine hint says: {sentence}"
+        );
     }
     for gate in ["success", "terminal"] {
         let applied = LAW_THEN_WRITE.replace("GATE", &format!("    after: {{ proven: {gate} }}\n"));
@@ -145,7 +148,10 @@ fn a_write_the_assert_reads_is_not_asked_to_wait_for_it() {
                 WRITE_THEN_VERIFY.replace("GATE", &format!("    after: {{ {task}: {gate} }}\n"));
             let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
             let report = crate::check(&wf);
-            assert!(report.is_clean(), "{kind} on {task}, gate {gate}: {text}");
+            assert!(
+                report.is_clean(),
+                "{kind} on {task}, gate {gate}: the applied advice checks clean"
+            );
         }
     }
     assert_eq!(hints(&open), Vec::<(String, String)>::new());
@@ -201,7 +207,7 @@ fn an_error_read_beside_after_terminal_says_the_report_skips_on_success() {
     assert!(
         text.contains("`report` is cancelled when `work` succeeds")
             && text.contains("read `tasks.work.status`"),
-        "{text}"
+        "an error read beside `after: terminal` says the report skips on success"
     );
     // A value read beside `terminal` is cancelled the same way: the advice
     // names the status read for a report that must always run.
@@ -213,7 +219,7 @@ fn an_error_read_beside_after_terminal_says_the_report_skips_on_success() {
     let text = advice(&output, "redundant-gate");
     assert!(
         text.contains("To run `report` whatever `work` did, read `tasks.work.status`"),
-        "{text}"
+        "an output read is told to read the status"
     );
     // The printed repair: a status read runs in every case, and is silent.
     assert_eq!(
@@ -264,7 +270,7 @@ fn the_skipped_read_repair_that_keeps_content_off_the_branch_clears_both_hints()
     assert!(
         text.contains("`ran: ${{ tasks.pick.status }}` beside `out:`")
             && text.contains("`when: ${{ with.ran == 'success' }}`"),
-        "{text}"
+        "the skipped read repair keeps content off the branch"
     );
     // The content guard: whoever writes the page decides whether `send` runs.
     let content = STEER.replace(
@@ -341,18 +347,18 @@ fn a_writer_that_records_the_failure_is_admitted_on_failure_and_that_clears() {
     assert!(
         text.contains("`report` reads `tasks.verify.error`")
             && text.contains("admit it with `after: { verify: failure }` to keep its file"),
-        "{text}"
+        "a writer that records the failure is offered `after: failure`"
     );
-    assert_eq!(
-        text,
-        format!("{} {FAILURE_REPAIR}", quarantine_lead("`report`"))
+    assert!(
+        text == format!("{} {FAILURE_REPAIR}", quarantine_lead("`report`")),
+        "the failure writer's advice is the quarantine lead and the failure repair"
     );
     // Neither gate the general advice names is offered to it: `success` leaves the `.error`
     // read no state to run on, `terminal` restates it.
     for gate in ["success", "terminal"] {
         assert!(
             !text.contains(&format!("`after: {{ verify: {gate} }}`")),
-            "{gate} · {text}"
+            "{gate}: the failure writer is not offered that gate"
         );
     }
     let applied = FAILURE_REPORT.replace("GATE", "    after: { verify: failure }\n");
@@ -373,16 +379,16 @@ fn each_writer_beside_an_assert_is_offered_the_gate_that_clears_it() {
         text.contains("does not gate `save` · `report`")
             && text.contains("Gate `save` on the assert (`after: { verify: success }`)")
             && text.contains("`report` reads `tasks.verify.error`"),
-        "{text}"
+        "each writer beside the assert is offered the gate that clears it"
     );
-    assert_eq!(
-        text,
-        format!(
+    assert!(
+        text == format!(
             "{} Gate `save` on the assert (`after: {{ verify: success }}`) so a red assert stops \
              it before it writes, or admit it with `after: {{ verify: terminal }}` to keep its \
              file from a red run. {FAILURE_REPAIR}",
             quarantine_lead("`save` · `report`")
-        )
+        ),
+        "the advice names both writers and their gates"
     );
 }
 
@@ -415,20 +421,21 @@ fn a_writer_that_reads_the_error_through_another_task_is_admitted_on_failure() {
         hints(&open),
         vec![("assert-quarantine".to_owned(), "verify".to_owned())]
     );
-    assert_eq!(
-        advice(&open, "assert-quarantine"),
-        format!(
-            "{} `report` runs only when `verify` fails: a passing `verify` cancels a task it \
+    assert!(
+        advice(&open, "assert-quarantine")
+            == format!(
+                "{} `report` runs only when `verify` fails: a passing `verify` cancels a task it \
              reads, so it writes the record of the failure. Admit it with `after: {{ verify: \
              failure }}` to keep its file; `success` would leave it no state to run on",
-            quarantine_lead("`report`")
-        )
+                quarantine_lead("`report`")
+            ),
+        "a writer reading the error through another task is admitted on failure"
     );
     let applied = chain.replace("GATE", "    after: { verify: failure }\n");
     assert_eq!(hints(&applied), Vec::<(String, String)>::new());
     let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");
     let report = crate::check(&wf);
-    assert!(report.is_clean(), "{:?}", report.findings);
+    assert!(report.is_clean(), "the applied gate checks clean");
     // On a red `verify`, `why` runs on the failure and `report` on `why`'s output: every edge
     // into `report` admits the states its producers then settle in.
     let edges = crate::analyzer::analyze(&wf).expect("analyzes").edges;
@@ -470,14 +477,15 @@ fn an_assert_that_folds_a_group_names_only_the_writer_outside_it() {
         hints(&open),
         vec![("assert-quarantine".to_owned(), "verify".to_owned())]
     );
-    assert_eq!(
-        advice(&open, "assert-quarantine"),
-        format!(
-            "{} Gate `write_c` on the assert (`after: {{ verify: success }}`) so a red assert \
+    assert!(
+        advice(&open, "assert-quarantine")
+            == format!(
+                "{} Gate `write_c` on the assert (`after: {{ verify: success }}`) so a red assert \
              stops it before it writes, or admit it with `after: {{ verify: terminal }}` to keep \
              its file from a red run",
-            quarantine_lead("`write_c`")
-        )
+                quarantine_lead("`write_c`")
+            ),
+        "only the writer outside the group is named"
     );
     for gate in ["success", "terminal"] {
         let applied = outside.replace("GATE", &format!("    after: {{ verify: {gate} }}\n"));

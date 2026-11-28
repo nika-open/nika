@@ -211,7 +211,7 @@ mod tests {
             .expect("derived hosts");
         assert!(
             hosts.iter().any(|h| h == "api.github.com"),
-            "the need names the host: {json}"
+            "the need names the host"
         );
     }
 
@@ -232,7 +232,7 @@ mod tests {
         let needed_hosts = json["needed"]["net"]["http"]
             .as_array()
             .expect("needed hosts");
-        assert_eq!(needed_hosts.len(), 1, "the need stays tight: {json}");
+        assert_eq!(needed_hosts.len(), 1, "the need stays tight");
     }
 
     /// A dynamic effect (templated URL) lands in `notes` — stated
@@ -242,11 +242,7 @@ mod tests {
         let report = collected(
             "nika: w\ninputs:\n  host: { type: string, default: \"https://x.dev\" }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ inputs.host }}\" } }\n",
         );
-        assert!(
-            !report.notes.is_empty(),
-            "the un-pinnable fetch is named: {:?}",
-            report.notes
-        );
+        assert!(!report.notes.is_empty(), "the un-pinnable fetch is named");
     }
 
     /// One inference states what the body reaches as [`permits_infer::infer`] does and carries
@@ -269,7 +265,7 @@ mod tests {
             "`needed` is what the body reaches"
         );
         assert_eq!(statement.partial, body.partial, "`partial` is the body's");
-        assert_eq!(statement.notes, block.notes, "the notes are the block's");
+        assert!(statement.notes == block.notes, "the notes are the block's");
         let hosts = |permits: &Permits| -> Vec<String> {
             permits
                 .net
@@ -284,8 +280,7 @@ mod tests {
                 .notes
                 .iter()
                 .any(|n| n.ends_with("; `api.example.com` is not inferred")),
-            "{:?}",
-            statement.notes
+            "a host the block leaves out stays in needed"
         );
     }
 

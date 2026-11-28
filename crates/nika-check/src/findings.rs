@@ -925,7 +925,7 @@ mod tests {
             "nika: ok\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"x\"] }\n",
         );
         assert!(r.is_clean());
-        assert!(r.findings.is_empty(), "{:#?}", r.findings);
+        assert!(r.findings.is_empty(), "clean report has zero findings");
     }
 
     /// Per-class: every dirty fixture must surface in findings[] AND
@@ -1000,7 +1000,7 @@ mod tests {
                 .findings
                 .iter()
                 .find(|f| f.kind == kind)
-                .unwrap_or_else(|| panic!("{kind} missing from findings: {:#?}", r.findings));
+                .unwrap_or_else(|| panic!("{kind} missing from findings"));
             assert_eq!(hit.gate, gate);
         }
     }
@@ -1044,8 +1044,7 @@ mod tests {
         );
         assert!(
             leak.message.contains("secrets.k"),
-            "the taint trace stays the witness: {}",
-            leak.message
+            "the taint trace stays the witness"
         );
         let egress = r
             .findings
@@ -1089,13 +1088,13 @@ mod tests {
         let row = &json[0];
         assert_eq!(row["kind"], "conformance");
         assert_eq!(row["severity"], "error");
-        assert!(row.get("task").is_none(), "absent, not null: {row}");
+        assert!(row.get("task").is_none(), "absent, not null");
         assert!(row.get("code").is_some());
         let code = row["code"].as_str().expect("code");
         let message = row["message"].as_str().expect("message");
         assert!(
             message.ends_with(&format!("· → nika explain {code}")),
-            "CONFORM JSON shares the diagnostic well: {row}"
+            "CONFORM JSON shares the diagnostic well"
         );
     }
 
@@ -1115,7 +1114,10 @@ mod tests {
             .expect("the wildcard finding");
         assert_eq!(hit.code.as_deref(), Some("NIKA-AUTH-010"));
         assert_eq!(hit.severity, super::FindingSeverity::Error);
-        assert!(hit.message.contains("net.http[0]"), "{}", hit.message);
+        assert!(
+            hit.message.contains("net.http[0]"),
+            "a wildcard net http entry is an error finding"
+        );
     }
 
     /// F-P5 (d) · the dead-grant twin of NIKA-AUTH-009 (env): a
@@ -1134,11 +1136,13 @@ mod tests {
             .find(|f| f.kind == "capability_escape" && f.task.as_deref() == Some("permits"))
             .expect("the dead-grant entry finding");
         assert_eq!(hit.code.as_deref(), Some("NIKA-SEC-005"));
-        assert!(hit.message.contains("169.254.169.254"), "{}", hit.message);
+        assert!(
+            hit.message.contains("169.254.169.254"),
+            "a floor blocked net http entry is a dead grant finding"
+        );
         assert!(
             hit.message.contains("can never take effect"),
-            "the dead-grant teaching: {}",
-            hit.message
+            "the dead-grant teaching"
         );
     }
 
@@ -1152,18 +1156,16 @@ mod tests {
         let r = report(host);
         assert!(
             !r.is_clean(),
-            "check must fail-closed on a host passwd read: {:?}",
-            r.capability_escapes
+            "check must fail-closed on a host passwd read"
         );
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
-            .unwrap_or_else(|| panic!("expected NIKA-SEC-004, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected NIKA-SEC-004"));
         assert!(
             hit.message.contains("/etc/passwd"),
-            "the finding names the host path: {}",
-            hit.message
+            "the finding names the host path"
         );
         assert!(
             r.capability_escapes.iter().all(|e| {
@@ -1171,39 +1173,31 @@ mod tests {
                     .as_deref()
                     .is_none_or(|f| !f.contains("passwd") && !f.contains("/etc/"))
             }),
-            "no shovel toward the host file: {:?}",
-            r.capability_escapes
+            "no shovel toward the host file"
         );
         assert!(
             r.capability_escapes.iter().any(|e| e
                 .detail
                 .contains("does not match permits.fs.read lexically")
                 && e.fix.is_none()),
-            "the host path is an escape, never a grant: {:?}",
-            r.capability_escapes
+            "the host path is an escape, never a grant"
         );
 
         let climb = "nika: passwd-climb\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    invoke: { tool: nika:read, args: { path: ../secret } }\n";
         let r = report(climb);
-        assert!(
-            !r.is_clean(),
-            "check must fail-closed on a relative climb: {:?}",
-            r.capability_escapes
-        );
+        assert!(!r.is_clean(), "check must fail-closed on a relative climb");
         assert!(
             r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-SEC-004")),
-            "the climb is NIKA-SEC-004: {:#?}",
-            r.findings
+            "the climb is NIKA-SEC-004"
         );
 
         let inside = "nika: in-tree\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    invoke: { tool: nika:read, args: { path: ./notes.md } }\n";
         let r = report(inside);
         assert!(
             !r.capability_escapes.iter().any(|e| e.category == "fs"),
-            "an in-tree read under ./** stays granted: {:?}",
-            r.capability_escapes
+            "an in-tree read under ./** stays granted"
         );
     }
 
@@ -1218,14 +1212,13 @@ mod tests {
         let r = report(host);
         assert!(
             !r.is_clean(),
-            "check must fail-closed on exec cat of a host path: {:?}",
-            r.capability_escapes
+            "check must fail-closed on exec cat of a host path"
         );
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
-            .unwrap_or_else(|| panic!("expected NIKA-SEC-004, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected NIKA-SEC-004"));
         assert_eq!(hit.kind, "capability_escape");
         assert!(
             r.capability_escapes.iter().all(|e| {
@@ -1233,8 +1226,7 @@ mod tests {
                     .as_deref()
                     .is_none_or(|f| !f.contains("/etc/") && !f.contains("passwd"))
             }),
-            "no shovel toward the host file: {:?}",
-            r.capability_escapes
+            "no shovel toward the host file"
         );
 
         let granted = "nika: in-cwd\npermits:\n  exec: [\"cat\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    exec: { command: [\"cat\", \"README.md\"] }\n";
@@ -1243,8 +1235,7 @@ mod tests {
             !r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-SEC-004")),
-            "cat of a cwd file the jail admits stays green: {:#?}",
-            r.findings
+            "cat of a cwd file the jail admits stays green"
         );
     }
 
@@ -1308,11 +1299,7 @@ tasks:
         let r = composed(SPOTIFY_SEARCH, &mut |_| {
             Err("no .nika/mcp_servers.json".to_owned())
         });
-        assert!(
-            !r.is_clean(),
-            "ghost MCP server must fail check, not skip: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "ghost MCP server must fail check, not skip");
         let hit = r
             .findings
             .iter()
@@ -1321,17 +1308,11 @@ tasks:
                     && f.message.contains("mcp_servers.json")
                     && f.code.as_deref() == Some("NIKA-INVOKE-001")
             })
-            .unwrap_or_else(|| {
-                panic!(
-                    "expected INVOKE-001 naming the registry, got {:#?}",
-                    r.findings
-                )
-            });
+            .unwrap_or_else(|| panic!("expected INVOKE-001 naming the registry"));
         assert_eq!(hit.gate, "TOOLS");
         assert!(
             !hit.message.contains("allow-unchecked-mcp"),
-            "do not invent an escape hatch: {}",
-            hit.message
+            "do not invent an escape hatch"
         );
     }
 
@@ -1350,18 +1331,27 @@ tasks:
             }
         };
         let unapproved = composed(SPOTIFY_SEARCH, &mut files(false));
-        assert!(unapproved.is_clean(), "{:#?}", unapproved.findings);
+        assert!(
+            unapproved.is_clean(),
+            "a registered but unapproved mcp server is advised never refused"
+        );
         let advice: Vec<&str> = (unapproved.hints.iter())
             .filter(|h| h.kind == "mcp-pins")
             .map(|h| h.advice.as_str())
             .collect();
-        assert_eq!(advice.len(), 1, "{advice:?}");
-        assert!(advice[0].contains("nika mcp approve spotify"), "{advice:?}");
+        assert_eq!(
+            advice.len(),
+            1,
+            "a registered but unapproved mcp server is advised never refused"
+        );
+        assert!(
+            advice[0].contains("nika mcp approve spotify"),
+            "a registered but unapproved mcp server is advised never refused"
+        );
         let approved = composed(SPOTIFY_SEARCH, &mut files(true));
         assert!(
             !approved.hints.iter().any(|h| h.kind == "mcp-pins"),
-            "{:#?}",
-            approved.hints
+            "a registered but unapproved mcp server is advised never refused"
         );
     }
 
@@ -1380,8 +1370,7 @@ tasks:
             !r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-INVOKE-001")),
-            "configured server is not a ghost: {:#?}",
-            r.findings
+            "configured server is not a ghost"
         );
     }
 
@@ -1397,8 +1386,7 @@ tasks:
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-INVOKE-001")
                     && f.message.contains("spotify")),
-            "omitted server is still a ghost: {:#?}",
-            r.findings
+            "omitted server is still a ghost"
         );
     }
 
@@ -1407,20 +1395,15 @@ tasks:
     #[test]
     fn check_fails_closed_on_notify_slack_channel() {
         let r = report(NOTIFY_SLACK);
-        assert!(
-            !r.is_clean(),
-            "slack channel must fail check: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "slack channel must fail check");
         let hit = r
             .findings
             .iter()
             .find(|f| f.message.contains("v0.1") && f.message.contains("webhook"))
-            .unwrap_or_else(|| panic!("expected v0.1 webhook teaching, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected v0.1 webhook teaching"));
         assert!(
             hit.message.contains("slack"),
-            "the refused channel is named: {}",
-            hit.message
+            "the refused channel is named"
         );
         assert_eq!(hit.code.as_deref(), Some("NIKA-BUILTIN-NOTIFY-001"));
     }
@@ -1433,22 +1416,14 @@ tasks:
         let r = report(
             "nika: w\npermits: { tools: [\"nika:inspect\"] }\ntasks:\n  peek:\n    invoke: { tool: \"nika:inspect\", args: { view: permits } }\n",
         );
-        assert!(
-            !r.is_clean(),
-            "a dead view must fail check: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "a dead view must fail check");
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-BUILTIN-INSPECT-001"))
-            .unwrap_or_else(|| panic!("expected the run's inspect code, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected the run's inspect code"));
         for word in ["permits", "cost", "records", "dag_info", "threads"] {
-            assert!(
-                hit.message.contains(word),
-                "`{word}` missing: {}",
-                hit.message
-            );
+            assert!(hit.message.contains(word), "`{word}` missing");
         }
         assert_eq!(hit.task.as_deref(), Some("peek"));
     }
@@ -1462,17 +1437,15 @@ tasks:
         );
         assert!(
             super::typed_renames(&r).is_empty(),
-            "{:?}",
-            super::typed_renames(&r)
+            "a near value is teaching never a typed rename"
         );
         let hit = (r.findings.iter())
             .find(|f| f.code.as_deref() == Some("NIKA-BUILTIN-INSPECT-001"))
-            .unwrap_or_else(|| panic!("the value finding: {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("the value finding"));
         assert!(
             hit.message.contains("`view: record`")
                 && hit.message.contains("did you mean `records`?"),
-            "{}",
-            hit.message
+            "a near value is teaching never a typed rename"
         );
     }
 
@@ -1480,10 +1453,6 @@ tasks:
     #[test]
     fn webhook_notify_to_a_public_test_url_stays_check_green() {
         let r = report(NOTIFY_WEBHOOK);
-        assert!(
-            r.is_clean(),
-            "webhook channel must stay green: {:#?}",
-            r.findings
-        );
+        assert!(r.is_clean(), "webhook channel must stay green");
     }
 }

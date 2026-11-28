@@ -997,8 +997,7 @@ tasks:
             r.capability_escapes
                 .iter()
                 .all(|e| e.undeclared && !e.floor),
-            "the zero-boundary class: {:?}",
-            r.capability_escapes
+            "the zero-boundary class"
         );
         let codes: Vec<String> = r
             .extra_conformance_codes()
@@ -1013,14 +1012,12 @@ tasks:
             r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-AUTH-006")),
-            "the unified finding stamps the code: {:?}",
-            r.findings
+            "the unified finding stamps the code"
         );
         // …and NO advisory hint double-teaches (the error owns the repair).
         assert!(
             !r.hints.iter().any(|h| h.kind == "permits"),
-            "{:?}",
-            r.hints
+            "absent permits with effects is auth 006"
         );
     }
 
@@ -1032,23 +1029,28 @@ tasks:
         let r = check_yaml(
             "nika: w\nmodel: mock/echo\ntasks:\n  a:\n    infer: { prompt: \"hi\", max_tokens: 5 }\n",
         );
-        assert!(r.is_clean(), "pure compute stays clean: {r:?}");
+        assert!(r.is_clean(), "pure compute stays clean");
         let h = r
             .hints
             .iter()
             .find(|h| h.kind == "permits")
             .expect("the legal-zero hint rides");
-        assert!(h.advice.contains("permits: {}"), "{h:?}");
+        assert!(
+            h.advice.contains("permits: {}"),
+            "pure compute absent permits gets the legal zero hint"
+        );
         // …and `permits: {}` EXPLICIT is silent (the declared zero is
         // assumed, nothing to teach).
         let declared = check_yaml(
             "nika: w\nmodel: mock/echo\npermits: {}\ntasks:\n  a:\n    infer: { prompt: \"hi\", max_tokens: 5 }\n",
         );
-        assert!(declared.is_clean(), "{declared:?}");
+        assert!(
+            declared.is_clean(),
+            "pure compute absent permits gets the legal zero hint"
+        );
         assert!(
             !declared.hints.iter().any(|h| h.kind == "permits"),
-            "{:?}",
-            declared.hints
+            "pure compute absent permits gets the legal zero hint"
         );
     }
 
@@ -1067,13 +1069,12 @@ tasks:
             let r = check_yaml(&format!(
                 "nika: w\nmodel: mock/echo\ntasks:\n  a:\n    infer: {{ {body}, max_tokens: 5 }}\n"
             ));
-            assert_eq!(
+            assert!(
                 r.hints
                     .iter()
-                    .any(|h| h.kind == "permits" && h.advice.contains("permits: {}")),
-                offered,
-                "{body}: {:?}",
-                r.hints
+                    .any(|h| h.kind == "permits" && h.advice.contains("permits: {}"))
+                    == offered,
+                "{body}: the legal zero hint is silent when a project file is read"
             );
         }
     }
@@ -1093,13 +1094,12 @@ tasks:
         );
         assert!(
             !r.conformance.is_empty(),
-            "the withheld native must be a conformance finding: {r:?}"
+            "the withheld native must be a conformance finding"
         );
         assert!(
             !r.hints.iter().any(|h| h.kind == "permits"),
-            "the panel claimed « pure compute so nothing escapes » about a body \
-             it refused one line earlier: {:?}",
-            r.hints
+            "the panel claimed « pure compute so nothing escapes » about a body it refused one \
+             line earlier"
         );
     }
 
@@ -1145,8 +1145,7 @@ tasks:
             r.conformance
                 .iter()
                 .any(|v| v.code == "NIKA-VAR-003" && v.message.contains("did you mean `summary`")),
-            "{:?}",
-            r.conformance
+            "repair loop converges to clean"
         );
         assert!(
             r.schema_lints
@@ -1166,7 +1165,7 @@ tasks:
             .collect();
         assert!(
             fixes.contains(&"add \"cargo\" to permits.exec"),
-            "{fixes:?}"
+            "repair loop converges to clean"
         );
 
         // Round 2 — the workflow with every prescribed repair applied
@@ -1184,7 +1183,7 @@ tasks:
             .replace("exec: false", "exec: [\"cargo\"]"); // add to a denying scalar
         let wf2 = parse(&repaired, FileId::new(0), ParseMode::Strict).expect("repaired parses");
         let r2 = check(&wf2);
-        assert!(r2.is_clean(), "converged, but: {r2:?}");
+        assert!(r2.is_clean(), "the repaired file checks clean");
     }
 
     #[test]
@@ -1209,8 +1208,7 @@ tasks:
         assert!(!r.is_clean(), "a cycle is a conformance violation");
         assert!(
             r.conformance.iter().any(|c| c.code == "NIKA-DAG-001"),
-            "the cycle is reported in-band: {:?}",
-            r.conformance
+            "the cycle is reported in-band"
         );
         assert!(r.waves.is_empty(), "no valid order exists");
         // the rustc model: DAG-independent analyses STILL ran
@@ -1225,8 +1223,7 @@ tasks:
         let r = check_yaml(src);
         assert!(
             r.conformance.iter().any(|c| c.code == "NIKA-DAG-002"),
-            "{:?}",
-            r.conformance
+            "broken dag still yields every dag independent finding"
         );
         // the violation carries its source span (the snippet renderers
         // + the LSP read it) — pinned to the EXACT token offsets so a
@@ -1252,8 +1249,7 @@ tasks:
         assert_eq!(r.schema_lints.len(), 1, "schema defect still caught");
         assert!(
             r.hints.iter().any(|h| h.kind == "cost"),
-            "hints still computed: {:?}",
-            r.hints
+            "hints still computed"
         );
         assert!(r.waves.is_empty() && r.secret_leaks.is_empty());
     }
@@ -1267,7 +1263,7 @@ tasks:
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse");
         let first = serde_json::to_string(&check(&wf)).expect("serialize");
         let second = serde_json::to_string(&check(&wf)).expect("serialize");
-        assert_eq!(first, second, "same input → byte-identical report");
+        assert!(first == second, "same input → byte-identical report");
     }
 
     // ── extra_conformance_codes · the CHECK-ONLY finding → spec-code map ─
@@ -1312,7 +1308,11 @@ tasks:
             "nika: w\npermits:\n  net: { http: [\"${{ inputs.host }}\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  host: { type: string, default: \"api.example.com\" }\ntasks:\n  grab:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://api.example.com/x\" }\n",
         );
         assert!(!r.is_clean(), "an interpolated bound is dirty (law 1)");
-        assert_eq!(r.permit_taints.len(), 1, "{:?}", r.permit_taints);
+        assert_eq!(
+            r.permit_taints.len(),
+            1,
+            "extra conformance codes maps bound interpolation to auth 007"
+        );
         let codes: Vec<String> = r
             .extra_conformance_codes()
             .iter()
@@ -1333,7 +1333,7 @@ tasks:
             hit.docs_url
                 .as_deref()
                 .is_some_and(|u| u.ends_with("/NIKA-AUTH-007")),
-            "{hit:?}"
+            "extra conformance codes maps bound interpolation to auth 007"
         );
     }
 
@@ -1393,7 +1393,11 @@ tasks:
     retry: { max_attempts: 2, backoff_ms: 1000, jitter: true }
 ",
         );
-        assert_eq!(r.run_decl_findings.len(), 1, "{r:?}");
+        assert_eq!(
+            r.run_decl_findings.len(),
+            1,
+            "extra conformance codes maps run decl to parse 028"
+        );
         assert!(!r.is_clean(), "the contradiction is a run-blocker");
         let hit = r
             .findings
@@ -1489,7 +1493,11 @@ tasks:
             "nika: w\npermits:\n  fs: { write: [\"out/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  left:\n    invoke: { tool: \"nika:write\", args: { path: out/report.md, content: \"a\" } }\n  right:\n    invoke: { tool: \"nika:write\", args: { path: out/report.md, content: \"b\" } }\n",
         );
         assert!(!r.is_clean(), "the unordered shared write is a finding");
-        assert_eq!(r.write_conflicts.len(), 1, "{r:?}");
+        assert_eq!(
+            r.write_conflicts.len(),
+            1,
+            "write write overlap without an edge refuses"
+        );
         let hit = r
             .findings
             .iter()
@@ -1502,7 +1510,7 @@ tasks:
             hit.docs_url
                 .as_deref()
                 .is_some_and(|u| u.ends_with("/NIKA-SEC-012")),
-            "{hit:?}"
+            "write write overlap without an edge refuses"
         );
         let rendered: Vec<String> = r
             .extra_conformance_codes()
@@ -1524,8 +1532,7 @@ tasks:
         // double-teaches beside the refusal.
         assert!(
             !r.hints.iter().any(|h| h.kind == "parallel-writers"),
-            "{:?}",
-            r.hints
+            "write write overlap without an edge refuses"
         );
     }
 
@@ -1537,7 +1544,7 @@ tasks:
         let r = check_yaml(
             "nika: w\npermits:\n  fs: { write: [\"out/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  first:\n    invoke: { tool: \"nika:write\", args: { path: out/report.md, content: \"a\" } }\n  second:\n    after: { first: success }\n    invoke: { tool: \"nika:write\", args: { path: out/report.md, content: \"b\" } }\n",
         );
-        assert!(r.is_clean(), "ordered writers are no race: {r:?}");
+        assert!(r.is_clean(), "ordered writers are no race");
         assert!(r.write_conflicts.is_empty());
     }
 
@@ -1549,7 +1556,11 @@ tasks:
             "nika: w\npermits:\n  fs: { write: [\"out/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  fan:\n    for_each: { items: [1, 2, 3] }\n    invoke: { tool: \"nika:write\", args: { path: out/same.md, content: \"x\" } }\n",
         );
         assert!(!r.is_clean(), "the fan-out overwrite is a finding");
-        assert_eq!(r.write_conflicts.len(), 1, "{r:?}");
+        assert_eq!(
+            r.write_conflicts.len(),
+            1,
+            "write write for each same path refuses"
+        );
         assert_eq!(r.write_conflicts[0].task, "fan");
         assert_eq!(r.write_conflicts[0].other, None);
     }

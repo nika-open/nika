@@ -36,15 +36,18 @@ fn a_self_url_under_its_self_rule_is_given_the_plain_grant() {
                   [\"nika:notify\"]\ntasks:\n  page:\n    invoke: { tool: \"nika:notify\", args: \
                   { channel: webhook, target: \"${{ secrets.hook }}\", message: down } }\n";
     let found = grants(source);
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found.len(),
+        1,
+        "a self url under its self rule is given the plain grant"
+    );
     assert!(
         found[0].ends_with(
             "fix: add the host to permits.net.http (a secret-borne webhook still needs its host \
              named: `egress:` sanctions the FLOW, permits.net.http grants the CAPABILITY · spec \
              01-envelope §③)"
         ),
-        "{}",
-        found[0]
+        "a self url under its self rule is given the plain grant"
     );
 }
 
@@ -66,14 +69,13 @@ fn a_self_rule_decides_no_literal_target_the_secret_rides_to() {
                  rule of that secret allows"
             )
             && !found[0].contains("\"other.example.com\" to permits.net.http"),
-        "{found:?}"
+        "a self rule decides no literal target the secret rides to"
     );
     assert!(
         notes(source).iter().any(|n| n
             .starts_with("`page` would send `secrets.hook` to other.example.com")
             && n.ends_with("`other.example.com` is not inferred")),
-        "{:?}",
-        notes(source)
+        "a self rule decides no literal target the secret rides to"
     );
 }
 
@@ -109,14 +111,13 @@ fn a_host_rule_decides_no_host_the_url_does_not_write() {
             found.len() == 1
                 && found[0].contains(&format!("fix: {told}"))
                 && !found[0].contains("\"api.example.com\" to permits.net.http"),
-            "{case}: {found:?}"
+            "{case}: a host rule decides no host the url does not write"
         );
         assert!(
             notes(source)
                 .iter()
                 .any(|n| n.starts_with(told) && n.ends_with("`api.example.com` is not inferred")),
-            "{case}: {:?}",
-            notes(source)
+            "{case}: a host rule decides no host the url does not write"
         );
     }
 }
@@ -134,14 +135,17 @@ fn every_secret_a_request_carries_decides_its_destination() {
                   \"https://crm.example.com/x\", headers: { x-a: \"${{ secrets.alpha }}\", x-b: \
                   \"${{ secrets.beta }}\" } } }\n";
     let found = grants(source);
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found.len(),
+        1,
+        "every secret a request carries decides its destination"
+    );
     assert!(
         found[0].contains(
             "fix: `send` would send `secrets.beta` to crm.example.com, which no `egress:` rule \
              of that secret allows"
         ),
-        "{}",
-        found[0]
+        "every secret a request carries decides its destination"
     );
 }
 
@@ -160,19 +164,19 @@ fn an_exec_url_is_judged_on_the_secret_it_carries() {
         )
     };
     let decided = curl("{ to: exec }");
-    assert_eq!(
-        grants(&decided),
-        [
-            "exec URL host `api.example.com` is outside permits.net.http (task `call`) — fix: add \
-          \"api.example.com\" to permits.net.http"
-        ]
+    assert!(
+        grants(&decided)
+            == [
+                "exec URL host `api.example.com` is outside permits.net.http (task `call`) — fix: \
+                 add \"api.example.com\" to permits.net.http"
+            ],
+        "an exec url is judged on the secret it carries"
     );
     assert!(
         !notes(&decided)
             .iter()
             .any(|n| n.contains("is not inferred")),
-        "{:?}",
-        notes(&decided)
+        "an exec url is judged on the secret it carries"
     );
     let undecided = curl("{ to: \"nika:jq\" }");
     let found = grants(&undecided);
@@ -182,14 +186,13 @@ fn an_exec_url_is_judged_on_the_secret_it_carries() {
                 "fix: `call` would send `secrets.token` to api.example.com, which no `egress:` \
                  rule of that secret allows"
             ),
-        "{found:?}"
+        "an exec url is judged on the secret it carries"
     );
     assert!(
         notes(&undecided).iter().any(|n| n
             .starts_with("`call` would send `secrets.token` to api.example.com")
             && n.ends_with("`api.example.com` is not inferred")),
-        "{:?}",
-        notes(&undecided)
+        "an exec url is judged on the secret it carries"
     );
 }
 
@@ -207,7 +210,7 @@ fn a_loopback_host_a_secret_would_reach_is_left_to_the_owner() {
         found.iter().any(|n| n.starts_with(
             "`local` would send `secrets.token` to 127.0.0.1, which no `egress:` rule"
         ) && n.ends_with("`127.0.0.1` is not inferred")),
-        "{found:?}"
+        "a loopback host a secret would reach is left to the owner"
     );
 }
 
@@ -255,7 +258,7 @@ fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
             && found[0].contains("fix: add \"nika:fetch\" to permits.tools; `get` needs")
             && found[0].contains(owner)
             && !found[0].contains("the host to permits.net.http"),
-        "under no `permits:` block: {found:?}"
+        "under no `permits:` block"
     );
     let computed = beside_hook(Some(""), "https://${{ inputs.h }}/v1");
     let found = of_get(&computed);
@@ -264,7 +267,7 @@ fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
             && found[0].contains("`get` needs the host it computes at run in `permits.net.http`")
             && found[0].contains(owner)
             && !found[0].contains("add the host to permits.net.http"),
-        "a host computed at run: {found:?}"
+        "a host computed at run"
     );
     let declared = beside_hook(Some("\"hooks.example.com\""), "https://${{ inputs.h }}/v1");
     let found = notes(&declared);
@@ -275,7 +278,7 @@ fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
                 && n.contains(owner)
                 && n.ends_with("no host is inferred for it"))
             && !found.iter().any(|n| n.starts_with("task `get`")),
-        "the note of `--infer-permits`: {found:?}"
+        "the note of `--infer-permits`"
     );
 }
 
@@ -335,7 +338,7 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
                 && found.iter().all(|m| {
                     m.contains("fix: add the host to permits.net.http") && !m.contains(owner)
                 }),
-            "{fetch:?} under a grant that names no host: {found:?}"
+            "{fetch:?} under a grant that names no host"
         );
         let found = of_requests(&to_the_url_itself(None, fetch));
         assert!(
@@ -346,12 +349,11 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
                         .any(|m| m.ends_with(&format!("fix: add \"{tool}\" to permits.tools")))
                 })
                 && !found.iter().any(|m| m.contains(owner)),
-            "{fetch:?} under no `permits:` block: {found:?}"
+            "{fetch:?} under no `permits:` block"
         );
         let found = notes(&to_the_url_itself(Some("\"hooks.example.com\""), fetch));
-        assert_eq!(
-            found,
-            [bounded("page"), bounded("ping")],
+        assert!(
+            found == [bounded("page"), bounded("ping")],
             "{fetch:?} in the notes of `--infer-permits`"
         );
     }
@@ -392,9 +394,8 @@ fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
         .filter(|f| f.task.as_deref() == Some("ping"))
         .map(|f| f.message.as_str())
         .collect();
-    assert_eq!(
-        ping,
-        Vec::<&str>::new(),
+    assert!(
+        ping == Vec::<&str>::new(),
         "under a grant that names a host, whether the URL's host is in it is the run's to judge"
     );
     let found = notes(&source);
@@ -404,7 +405,7 @@ fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
                 && n.contains(owner)
                 && n.ends_with("no host is inferred for it")
         }) && !found.iter().any(|n| n.starts_with("task `ping`")),
-        "{found:?}"
+        "a request to the url itself is held to a pin the report teaches"
     );
 }
 
@@ -429,11 +430,10 @@ fn the_report_carries_the_notes_infer_permits_prints() {
                 && n.contains(owner)
                 && n.ends_with("no host is inferred for it")
         }) && !carried.iter().any(|n| n.starts_with("task `get`")),
-        "{carried:?}"
+        "the report carries the notes infer permits prints"
     );
-    assert_eq!(
-        carried,
-        notes(&source),
+    assert!(
+        carried == notes(&source),
         "the report and `--infer-permits` carry the same notes"
     );
 }
@@ -460,9 +460,8 @@ fn a_taught_self_shape_once_applied_keeps_the_url_to_the_grant() {
             .filter(|f| f.task.as_deref() == Some("page"))
             .map(|f| f.message)
             .collect();
-        assert_eq!(
-            report.permits.notes,
-            infer_permits(&workflow).notes,
+        assert!(
+            report.permits.notes == infer_permits(&workflow).notes,
             "the report and `--infer-permits` carry the same notes"
         );
         (found, report.permits.notes)
@@ -470,7 +469,7 @@ fn a_taught_self_shape_once_applied_keeps_the_url_to_the_grant() {
     let (found, _) = of_page(pinned);
     assert!(
         found.len() == 1 && found[0].contains("write `host_from_self: true` in place of `host:`"),
-        "round 1 teaches the self shape: {found:?}"
+        "round 1 teaches the self shape"
     );
     let applied = pinned.replace("host: \"hooks.example.com\" }]", "host_from_self: true }]");
     assert!(
@@ -478,14 +477,12 @@ fn a_taught_self_shape_once_applied_keeps_the_url_to_the_grant() {
         "the self shape is applied and the grant kept"
     );
     let (found, notes) = of_page(&applied);
-    assert_eq!(
-        found,
-        Vec::<String>::new(),
+    assert!(
+        found == Vec::<String>::new(),
         "round 2 prints no repair for `page`"
     );
-    assert_eq!(
-        notes,
-        [bounded("page")],
+    assert!(
+        notes == [bounded("page")],
         "round 2 notes the bound, never the host"
     );
     let workflow = parse(&applied, FileId::new(0), ParseMode::Strict).expect("fixture parses");

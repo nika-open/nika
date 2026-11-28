@@ -763,15 +763,14 @@ mod tests {
         ] {
             let found = rows(args);
             let [row] = found.as_slice() else {
-                panic!("{args}: one row: {found:#?}");
+                panic!("{args}: one row");
             };
             assert_eq!(row.task.as_deref(), Some("t"));
             assert!(
                 row.message.contains(&format!(
                     "`{arg}: {value}` is not an instant the run can parse"
                 )) && row.message.contains("`2026-11-24T00:00:00Z`"),
-                "{}",
-                row.message
+                "a date instant without an offset is refused before the run"
             );
         }
         for args in [
@@ -805,7 +804,7 @@ mod tests {
         let f = args_of(
             "nika: w\ntasks:\n  today:\n    invoke: { tool: \"nika:date\", args: { op: now, format: \"%Y-%m-%d\" } }\n",
         );
-        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f.len(), 1, "a date arg its op never reads is refused");
         assert_eq!(f[0].arg, "format");
         assert_eq!(f[0].tool, "nika:date` op `now");
         assert_eq!(f[0].declared, ["op", "tz"]);
@@ -850,21 +849,22 @@ mod tests {
             assert!(!r.is_clean(), "{tz}");
             let rows = zone_rows(&r);
             let [row] = rows.as_slice() else {
-                panic!("{tz}: one zone row: {:#?}", r.findings);
+                panic!("{tz}: one zone row");
             };
             assert_eq!((row.gate, row.task.as_deref()), ("ARGS", Some("t")), "{tz}");
             assert!(
                 row.message.contains(&format!("`tz: {tz}`")),
-                "{}",
-                row.message
+                "an unknown literal date zone is refused with the obvious zone"
             );
             match zone {
                 Some(zone) => assert!(
                     row.message.contains(&format!("did you mean `{zone}`?")),
-                    "{}",
-                    row.message
+                    "an unknown literal date zone is refused with the obvious zone"
                 ),
-                None => assert!(!row.message.contains("did you mean"), "{}", row.message),
+                None => assert!(
+                    !row.message.contains("did you mean"),
+                    "an unknown literal date zone is refused with the obvious zone"
+                ),
             }
             assert!(
                 crate::typed_renames(&r).is_empty(),
@@ -879,14 +879,19 @@ mod tests {
             "op: now, tz: \"${{ inputs.zone }}\"",
         ] {
             let r = check(args);
-            assert!(r.is_clean(), "{args}: {:#?}", r.findings);
+            assert!(
+                r.is_clean(),
+                "{args}: an unknown literal date zone is refused with the obvious zone"
+            );
         }
         let r = check("op: parse, input: \"2026\", format: \"%Y\", tz: Paris");
-        assert!(zone_rows(&r).is_empty(), "{:#?}", r.findings);
+        assert!(
+            zone_rows(&r).is_empty(),
+            "an unknown literal date zone is refused with the obvious zone"
+        );
         assert!(
             r.unknown_args.iter().any(|a| a.arg == "tz"),
-            "{:#?}",
-            r.findings
+            "an unknown literal date zone is refused with the obvious zone"
         );
     }
 
@@ -1067,7 +1072,11 @@ mod tests {
         let f = arg_findings_of(
             "nika: w\ntasks:\n  t:\n    invoke: { tool: \"nika:inspect\", args: { view: permits } }\n",
         );
-        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(
+            f.len(),
+            1,
+            "inspect view outside the closed set is caught live views pass"
+        );
         assert_eq!(f[0].tool, "nika:inspect");
         assert_eq!(f[0].arg, "view");
         assert_eq!(f[0].invalid_value.as_deref(), Some("permits"));
@@ -1083,7 +1092,10 @@ mod tests {
         let typo = arg_findings_of(
             "nika: w\ntasks:\n  t:\n    invoke: { tool: \"nika:inspect\", args: { view: recods } }\n",
         );
-        assert_eq!(typo[0].suggestion, None, "{typo:?}");
+        assert_eq!(
+            typo[0].suggestion, None,
+            "inspect view outside the closed set is caught live views pass"
+        );
         assert!(
             typo[0]
                 .declared
@@ -1102,7 +1114,7 @@ mod tests {
             let f = arg_findings_of(&format!(
                 "nika: w\ninputs: {{ view: {{ type: string, required: true }} }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:inspect\", args: {{ view: \"{view}\" }} }}\n",
             ));
-            assert!(f.is_empty(), "`{view}` must stay silent: {f:?}");
+            assert!(f.is_empty(), "`{view}` must stay silent");
         }
     }
 

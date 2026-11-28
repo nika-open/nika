@@ -206,7 +206,8 @@ fn unpinned_tail(report: &CheckReport, name: &str, dest: &str, via: &str) -> Str
         let own = pins.iter().find(|p| p.starts_with("host_from_self"));
         // The self shape bounds the URL by `permits.net.http`: beside a grant the same check
         // prints, that grant would add a host the URL in the secret can reach.
-        if own.is_some() && prints_net_grant(report) {
+        let sends = used.map_or(&[][..], |s| s.tasks.as_slice());
+        if own.is_some() && prints_net_grant(report, sends) {
             return format!(
                 "egress.to {via} pins no host (any host the tool reaches) · no `host_from_self` form beside a grant this check prints: the host it adds to permits.net.http would be one the URL in the secret can reach"
             );
@@ -333,14 +334,22 @@ fn exact_form(report: &CheckReport, name: &str, via: &str, pin: &str, dest: &str
     }
 }
 
-/// Whether a repair of the check is a plain grant to `permits.net.http`: the grant of a host,
-/// written or computed, alone or after a tool grant.
-fn prints_net_grant(report: &CheckReport) -> bool {
+/// Whether the check asks for a host in `permits.net.http`: a repair that is a plain grant of a
+/// host, written or computed, alone or after a tool grant, or a note of the inference that asks
+/// for a host resolved at run, of a task other than the ones in `sends`: a task that sends to
+/// the URL in the secret asks for that URL's own host.
+fn prints_net_grant(report: &CheckReport, sends: &[String]) -> bool {
     report.capability_escapes.iter().any(|e| {
         e.fix.as_deref().is_some_and(|fix| {
             (fix.starts_with("add \"") && fix.ends_with("\" to permits.net.http"))
                 || fix.contains("the host to permits.net.http")
         })
+    }) || report.permits.notes.iter().any(|note| {
+        (note.contains("add the resolved host(s)") || note.contains("add that host before running"))
+            && note
+                .strip_prefix("task `")
+                .and_then(|rest| rest.split_once('`'))
+                .is_none_or(|(task, _)| !sends.iter().any(|own| own == task))
     })
 }
 

@@ -614,3 +614,55 @@ tasks:
         );
     }
 }
+
+/// `page` sends to the URL in `secrets.hook`, whose one rule on `nika:notify` names no host,
+/// beside `get`, which reaches a host computed at run. `--infer-permits` asks for that host once
+/// it is resolved, and a host added to `permits.net.http` is one a URL whose rule reads its host
+/// from the secret can reach: the row of `hook` offers no `host_from_self` form there, and offers
+/// it without `get`.
+#[test]
+fn a_row_offers_no_self_form_beside_a_host_resolved_at_run() {
+    let yaml = r#"nika: resolved
+inputs:
+  h: { type: string }
+secrets:
+  hook: { source: env, key: HOOK, egress: [{ to: "nika:notify" }] }
+permits:
+  tools: ["nika:notify", "nika:fetch"]
+  net: { http: ["hooks.example.com"] }
+tasks:
+  page:
+    invoke: { tool: "nika:notify", args: { channel: webhook, target: "${{ secrets.hook }}", message: down } }
+  get:
+    invoke: { tool: "nika:fetch", args: { url: "https://${{ inputs.h }}/v1" } }
+"#;
+    let row_of_hook = |out: &str| -> String {
+        out.lines()
+            .find(|line| line.contains("secret `hook`"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let out = console(yaml);
+    let row = row_of_hook(&out);
+    assert!(
+        row.contains("no `host_from_self` form beside a grant this check prints")
+            && !row.contains("exact form"),
+        "{out}"
+    );
+    let alone = yaml
+        .replace("inputs:\n  h: { type: string }\n", "")
+        .split("  get:")
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        !alone.contains("inputs") && alone.ends_with("message: down } }\n"),
+        "{alone}"
+    );
+    let out = console(&alone);
+    assert!(
+        row_of_hook(&out)
+            .contains("exact form: egress: [{ to: \"nika:notify\", host_from_self: true }]"),
+        "{out}"
+    );
+}

@@ -666,3 +666,50 @@ tasks:
         "{out}"
     );
 }
+
+/// `page` sends to the URL in `secrets.hook`, whose one rule on `nika:notify` names no host,
+/// beside `run`, which hands `curl` the argument `arg`, and the start of the note
+/// `--infer-permits` prints for `run`. The row of `hook` holds back the `host_from_self` form
+/// beside that note, which asks for the host `run` reaches once it is resolved.
+fn holds_back_beside_exec(arg: &str, note: &str) {
+    let yaml = format!(
+        "nika: resolved-exec\ninputs:\n  h: {{ type: string }}\nsecrets:\n  hook: {{ source: env, \
+         key: HOOK, egress: [{{ to: \"nika:notify\" }}] }}\npermits:\n  tools: [\"nika:notify\"]\n  \
+         net: {{ http: [\"hooks.example.com\"] }}\n  exec: [\"curl\"]\ntasks:\n  page:\n    \
+         invoke: {{ tool: \"nika:notify\", args: {{ channel: webhook, target: \"${{{{ secrets.hook \
+         }}}}\", message: down }} }}\n  run:\n    exec: {{ command: [\"curl\", \"{arg}\"] }}\n"
+    );
+    let wf = parsed(&yaml);
+    let report = nika_check::check(&wf);
+    assert!(
+        report.permits.notes.iter().any(|n| n.starts_with(note)),
+        "{:?}",
+        report.permits.notes
+    );
+    let out = console_of(&report, &wf, &yaml);
+    let row = out
+        .lines()
+        .find(|line| line.contains("secret `hook`"))
+        .unwrap_or_default();
+    assert!(
+        row.contains("no `host_from_self` form beside a grant this check prints")
+            && !row.contains("exact form"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_row_offers_no_self_form_beside_an_exec_url_whose_host_is_computed() {
+    holds_back_beside_exec(
+        "https://${{ inputs.h }}/v1",
+        "task `run` runs a URL whose host is computed",
+    );
+}
+
+#[test]
+fn a_row_offers_no_self_form_beside_an_exec_argument_computed_at_run() {
+    holds_back_beside_exec(
+        "${{ inputs.h }}",
+        "task `run` hands `curl` a computed argument and no literal URL",
+    );
+}

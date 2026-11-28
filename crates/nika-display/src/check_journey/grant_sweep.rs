@@ -62,9 +62,11 @@ enum Beside {
     /// `ping` fetches the URL in `secrets.hook` itself, which a second rule of `hook`, on
     /// `nika:fetch` with the host clause of the first, allows.
     Ping,
+    /// `run` runs `curl` on a URL whose host is computed at run from `inputs.h`.
+    ExecComputed,
 }
 
-const KINDS: [Beside; 8] = [
+const KINDS: [Beside; 9] = [
     Beside::PinnedRule,
     Beside::OpenRule,
     Beside::Bare,
@@ -73,6 +75,7 @@ const KINDS: [Beside; 8] = [
     Beside::Carrier,
     Beside::Computed,
     Beside::Ping,
+    Beside::ExecComputed,
 ];
 
 /// A file of the family: `page` sends to the URL in `secrets.hook`, beside one request, under
@@ -159,6 +162,11 @@ impl File {
                 "  get:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://${{ inputs.h \
                  }}/v1\" } }\n",
             ),
+            Beside::ExecComputed => (
+                "",
+                "  exec: [\"curl\"]\n",
+                "  run:\n    exec: { command: [\"curl\", \"https://${{ inputs.h }}/v1\"] }\n",
+            ),
             Beside::Ping => (
                 "",
                 "",
@@ -166,7 +174,7 @@ impl File {
                  } }\n",
             ),
         };
-        let inputs = if self.beside == Beside::Computed {
+        let inputs = if matches!(self.beside, Beside::Computed | Beside::ExecComputed) {
             "inputs:\n  h: { type: string }\n"
         } else {
             ""

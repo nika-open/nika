@@ -26,6 +26,12 @@
 //!   unpriced (the subscription's to bound), so the run's USD cap has nothing to charge it.
 //! - The repaired message is the terminal one: a second miss fails `NIKA-INFER-002` « after 1
 //!   repair attempt ». There is never a second repair.
+//! - Only a first turn that ended gets a repair. One that stopped first, at the task's own
+//!   `max_turns` on a seat it was sent to (`max_turn_requests`) as on a refusal, fails with its
+//!   stop named and the repair prompt is never sent: the session closes with the lane. A
+//!   repair, when one is sent, is a second prompt of the same session, under the same options:
+//!   Nika sends a turn limit once, with `session/new`, and how the adapter counts the repair's
+//!   requests against it is the adapter's own.
 
 use nika_kernel::ai::harness::{FollowUpReply, HarnessRequest, TokenUsage};
 
@@ -169,12 +175,15 @@ fn texts(output: &AgentOutput) -> Option<(&str, &str)> {
     Some((text, judged))
 }
 
-/// The repair turn's output counted with the first turn's: turns add up, and tokens by checked
-/// arithmetic. When either turn reported no counts, or the two turns' counts overflow a count,
-/// the session's tokens are unknown, never one turn's alone nor a capped sum, and a declared
-/// ceiling reads unjudged.
+/// The repair turn's output counted with the first turn's: turns and the seat's notices add
+/// up, and tokens by checked arithmetic. When either turn reported no counts, or the two turns'
+/// counts overflow a count, the session's tokens are unknown, never one turn's alone nor a
+/// capped sum, and a declared ceiling reads unjudged.
 fn counted_with(output: &mut AgentOutput, first: &AgentOutput, input: &AgentInput) {
     output.turns = output.turns.saturating_add(first.turns);
+    if let (Some(seat), Some(earlier)) = (output.seat.as_mut(), first.seat.as_ref()) {
+        seat.notices = seat.notices.saturating_add(earlier.notices);
+    }
     let reported = |out: &AgentOutput| (out.seat.as_ref()).is_none_or(|s| s.usage_source.is_some());
     let known = reported(first) && reported(output) && adds_up(&output.usage, &first.usage);
     if let Some(total) = (output.total_tokens.checked_add(first.total_tokens)).filter(|_| known) {

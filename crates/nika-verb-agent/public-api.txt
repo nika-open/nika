@@ -255,6 +255,8 @@ pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved::tool_call_id: alloc
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::stored: core::result::Result<nika_kernel_core::io::blob::BlobMetadata, alloc::string::String>
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
+pub nika_verb_agent::observe::AgentEvent::HarnessNotice
+pub nika_verb_agent::observe::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
 pub nika_verb_agent::observe::AgentEvent::Nudged
 pub nika_verb_agent::observe::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::observe::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason
@@ -576,6 +578,8 @@ pub nika_verb_agent::AgentEvent::HarnessImageSaved::tool_call_id: alloc::string:
 pub nika_verb_agent::AgentEvent::HarnessImageStored
 pub nika_verb_agent::AgentEvent::HarnessImageStored::stored: core::result::Result<nika_kernel_core::io::blob::BlobMetadata, alloc::string::String>
 pub nika_verb_agent::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
+pub nika_verb_agent::AgentEvent::HarnessNotice
+pub nika_verb_agent::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
 pub nika_verb_agent::AgentEvent::Nudged
 pub nika_verb_agent::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason
@@ -1219,6 +1223,7 @@ pub fn nika_verb_agent::config::RouterConfig::as_any(&self) -> &(dyn core::any::
 pub nika_verb_agent::SeatReport::context: core::option::Option<nika_kernel_ai::harness::turn::HarnessContext>
 pub nika_verb_agent::SeatReport::cost_estimate: core::option::Option<nika_kernel_ai::harness::turn::HarnessCostEstimate>
 pub nika_verb_agent::SeatReport::last_message: core::option::Option<alloc::string::String>
+pub nika_verb_agent::SeatReport::notices: u32
 pub nika_verb_agent::SeatReport::stop_reason: core::option::Option<alloc::string::String>
 pub nika_verb_agent::SeatReport::token_ceiling: core::option::Option<&'static str>
 pub nika_verb_agent::SeatReport::transcript: core::option::Option<alloc::string::String>

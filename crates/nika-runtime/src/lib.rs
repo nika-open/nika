@@ -1349,7 +1349,7 @@ where
         while let Some(finish) = finishes.next().await {
             if self.pause_on_prompt
                 && paused.is_none()
-                && let Some(p) = pause::prompt_block(
+                && let Some(mut p) = pause::prompt_block(
                     &finish,
                     wf,
                     frozen,
@@ -1362,7 +1362,7 @@ where
                 )
                 .or_else(|| pause::harness_gate_block(&finish, wf))
             {
-                agent_events::emit_paused_decisions(&finish, stamper, sink);
+                p.seat_notices = agent_events::emit_paused_decisions(&finish, stamper, sink);
                 paused = Some(p);
                 continue;
             }
@@ -1440,6 +1440,10 @@ fn emit_paused(
         fields.push(("approval_nonce", s(&ticket.run_nonce)));
         fields.push(("approval_minted_at_ms", i(ticket.minted_at_ms)));
         fields.push(("approval_ttl_seconds", i(i64::from(ticket.ttl_seconds))));
+    }
+    // The paused task never settles: the notices its seat sent ride the pause.
+    if let Some(notices) = pause.seat_notices.as_ref() {
+        notices.push(&mut fields);
     }
     // The settlement so far rides the pause too (ADR-128): the tally and
     // the spend of what ran before the gate, the state `paused`.

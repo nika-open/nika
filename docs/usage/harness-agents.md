@@ -97,6 +97,57 @@ Nika, so `permits:` does not bound it:
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
 | `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
 
+Each measured row (`codex`, `claude-code` and `gemini-cli`) holds for the
+adapter that names itself as the row's adapter in its `initialize` answer,
+on the release the row names. The `codex` row holds for an adapter that
+answers `@agentclientprotocol/codex-acp` or `codex-acp` (the older
+`@zed-industries/codex-acp` package answers `codex-acp`), the `claude-code`
+row for `@agentclientprotocol/claude-agent-acp` and the `gemini-cli` row for
+`gemini-cli`. On another release of that same adapter that the seat still
+accepts (the `codex` seat takes 0.16 through every 1.x release, the
+`claude-code` seat 0.23 through every 0.x release, the `gemini-cli` seat
+0.37 through every 0.x release), and on a `gemini-cli` session whose adapter
+reports no release, Nika applies the same row: it selects and reads back the
+same mode, refuses to start when the adapter does not offer or keep it, and
+still reads a Codex command ask as one that leaves its sandbox. What it says
+changes: after the row's text, the `permit_checked` record adds one
+sentence, for example "What the harness does without asking was measured on
+claude-agent-acp 0.81.1; this session's adapter reports release `0.112.0`,
+on which it was not measured." When the adapter does not offer the mode or
+does not confirm it, the refusal before the prompt ends with the same
+sentence. What the harness does without asking may differ on that release.
+`nika check` reads neither the installed adapter's name nor its release, so
+its `[harness]` hint states the seat's row as it is, without that sentence,
+whichever adapter is installed.
+
+An adapter the seat admits under another name has no measured row and is
+treated like the seats of the table's last line: no mode is selected, a
+current mode that visibly approves on its own refuses the run, and Nika
+judges only what it asks. On the `claude-code` seat, the deprecated
+`@zed-industries/claude-agent-acp` package answers under its own name, so
+its sessions run this way.
+
+A release outside the accepted range is refused before any session. The
+`codex` and `claude-code` seats judge the release the adapter reports in its
+`initialize` answer, and their refusal names the accepted range and what to
+install: the maintained package at the release the row was measured on, such
+as `@agentclientprotocol/codex-acp 1.13.1`; an answer that reports no
+release is refused there too. The `gemini-cli` seat judges what
+`gemini --version` prints: outside its range, the refusal names the range
+and says that a version Nika has not read speaks a dialect it cannot judge,
+with no release to install.
+
+On the `codex` and `claude-code` seats, when the adapter names itself as one
+of the two rows' adapters, a model named for a run or for a Session
+conversation is selected only through the session's model option and read
+back, on every release of that adapter the seat accepts (on the `codex`
+seat, the older `codex-acp` package included). A session that does not list
+the model there refuses before the prompt, even when its older model list
+names it: claude-agent-acp has no request to select from that list, and
+codex-acp's sets the effort together with the model, in a request whose
+answer Nika cannot read back. An adapter the seat admits under another name
+keeps the older model list.
+
 On every seat:
 
 - An action Nika allows runs under the harness's own sandbox, not Nika's exec
@@ -169,10 +220,156 @@ cloud provider switch, so the seat runs on Claude Code's own sign-in. A
 proxy address that carries a user and a password is handed over as you
 wrote it.
 
+A `codex` session does not open when it would see a project's Codex
+configuration. codex-acp marks the directory of every session it opens as a
+trusted project, and Codex then applies the `.codex` entry of that directory
+and of each parent up to the repository root (the first directory whose
+`.git` resolves; outside a repository, the directory alone): its
+`config.toml`, with the MCP servers, permissions and hooks it may define, and
+the rest of that folder. Nika looks for such an entry right before the
+session's process would start, on every kind of session of the seat: an
+`agent:` task, an ACP `infer:` turn, an authoring session, an offer listing
+and a conversation. When it finds one, the session fails as a refusal that
+`retry:` does not replay, and the message names each entry it found. An
+`agent:` task reports it as `NIKA-1805` when the run declares its access; an
+ACP `infer:` turn reports `NIKA-1805` always. A `.codex` that is a link
+counts as present, wherever it leads and even when it leads nowhere. Move the
+entry out of the project, or run the task from a directory that has none.
+
+- The seat is recognised in three forms: the `codex` row, a command whose
+  file is named `codex-acp`, or a row that declares one of the names
+  codex-acp reports at `initialize`.
+- Your own Codex home (`CODEX_HOME`, or `~/.codex` when it is unset) is your
+  user configuration, which applies to every session anyway: a session
+  rooted in the directory that holds it is not refused for it, also when
+  that directory is reached through a link, or when your home is itself a
+  link into a checkout (a session in that checkout opens). A project's
+  `.codex` that is a link to your home still counts. A home that is not
+  an absolute path (a relative `CODEX_HOME` or `HOME`) exempts nothing.
+- A scratch directory that Nika creates for a one-shot session or a
+  conversation is judged like any directory; with the default temporary
+  directory, no repository root sits above it.
+- Nika finds the repository root by `.git`. A `.git` that does not resolve
+  (a link that leads nowhere) does not end the walk: it goes on to the first
+  `.git` that resolves or, when none does, to the outermost directory that
+  holds one. A `project_root_markers` setting in your Codex configuration is
+  not read.
+- An entry that cannot be looked at (in a directory Nika may not search,
+  for instance) counts too, named with the reason. A session directory
+  named with `..` is refused, since the directories Codex would read cannot
+  be judged from it (a temporary directory takes its name from `TMPDIR`);
+  `.` parts are dropped.
+
+The `initialize` probe that reads an adapter's name and release is not a
+session: it starts in Nika's own directory and ends before any session
+exists, so it is not looked at.
+
+codex-acp also makes model calls of its own that are not in the run's
+token counts or cost and are not recorded in the trace:
+
+- **The session title.** codex-acp 1.13.1, the release this seat is measured
+  on, names each new session itself. After the session's first completed
+  turn, it sends the text of that first prompt to a second model of the same
+  Codex account (`gpt-5.6-luna` in that release), in a separate temporary
+  thread. That thread starts without the seat's profile, on your own Codex
+  configuration, in the session's directory. This release offers a client
+  no way to set a title, so Nika cannot prevent that call. The seat admits
+  codex-acp 0.16 to 1.x for `agent:` tasks and exactly 1.13.1 for ACP
+  `infer:` turns, authoring and conversations; the other releases in that
+  range were not read for this.
+- A release that lets a client set the title (`sessionCapabilities.title` in
+  its `initialize` answer; codex-acp 2.12.0 does, and is outside what the
+  seat admits today) receives `session/set_title` from Nika on the `codex`
+  seat right after `session/new`, before any selection and before the first
+  prompt. Every kind of session is titled but an offer listing, which gets
+  no title. The title names the kind of session (`Nika agent`, `Nika infer`,
+  `Nika authoring` or `Nika conversation`): never the prompt, the system
+  text or a value. Nika waits for the answer up to the `initialize`
+  deadline (30 seconds by default), or half the session's frame bound when
+  that is shorter, and the session goes on whatever comes: an answer that
+  arrives after the wait, a result or an error, is passed over. A
+  conversation's opening record says what the adapter did (`title_call`:
+  `accepted`; `refused` for an error answer; `unanswered` when no answer
+  came in that time), and the other session kinds record nothing. By
+  2.12.0's documentation, an accepted title stops the adapter's own title
+  writes. The same documentation says Codex may refuse to title a session
+  that has no first message yet: the record then says `refused`, and the
+  adapter may still name the session from its first prompt. Neither was
+  observed on a live seat. No other seat receives a title call, and neither
+  does an adapter that does not advertise the capability.
+- **Prompt suggestions.** Every session on the `codex` seat starts its
+  adapter with `CODEX_ACP_PROMPT_SUGGESTIONS=false`. codex-acp 2.12.0 reads
+  it to turn off the follow-up prompts it would otherwise generate with a
+  further model call for a client that declares JetBrains' AIR extension,
+  as Nika's `agent:`, `infer:` and authoring sessions do to receive typed
+  turn failures. 1.13.1 does not read it and makes no such call. No other seat
+  receives it.
+
 If a task must not write anything, or must not read outside the project, do
 not rely on `permits:` alone on a harness seat: run it on an API or local model
 (the native agent loop judges every tool call), or in a container or a
 throwaway checkout.
+
+## Limits a task declares on a seat
+
+A seat runs its own agent loop, so Nika sends a limit the task declares only
+where the seat takes it as a session option. Nika never runs the task as if
+the limit were not written: it sends the limit, or the run refuses the task
+before anything is sent (`NIKA-465`, the field named), and `nika check` names
+the same task as a blocker.
+
+| Field | `claude-code` | Every other seat |
+|---|---|---|
+| `max_turns` | sent as the session's `maxTurns` | refused |
+| `temperature` | refused | refused |
+| `tools:` | refused | refused |
+
+- On the `claude-code` seat, Nika sends `max_turns` with the session's other
+  options when the session opens, as `maxTurns` (an option a client may set,
+  as read in the source of claude-agent-acp 0.81.1). Claude Code counts the
+  turns, not Nika.
+- Measured on a live seat with claude-agent-acp 0.81.1 on 27 November 2026,
+  in a workflow that declares `run.access`: limits of 1 and 2 stopped a task
+  that needed three model requests, and a limit of 8 let it complete. The
+  session reported each stopped turn as failed, in its own words
+  (`Reached maximum number of turns (N)`, N being the limit sent), and the
+  task failed `NIKA-1805`. Not measured: a seat reached without a declared
+  `run.access`, whether the count is per prompt or per session, any other
+  release, and the deprecated package the seat still admits.
+- A first turn that stops at the limit gets no schema repair prompt, and
+  fails:
+  - as a turn the application reports as failed: `NIKA-1805` when the
+    workflow declares `run.access` (the case measured), `NIKA-INFER-001`
+    when it does not (read in the code, not measured);
+  - with the stop reason `max_turn_requests`, a shape Nika handles but did
+    not observe on a live seat: `NIKA-INFER-001`, whether or not the
+    workflow declares `run.access`.
+
+  A repair, when one is sent, is a second prompt of the same session under
+  the same options; how Claude Code counts it against the limit is its own.
+- The native agent loop fails an exhausted `max_turns` with
+  `NIKA-AGENT-001`; a seat never does. On a seat a stop at the limit is
+  `NIKA-1805` or `NIKA-INFER-001`, as above, because the application reports
+  its turn limit and its budget limit in the same shape, and gives its retry
+  limit the same stop reason: the stop does not say which limit was reached.
+  A `retry.on_codes` or `on_error.on_codes` list written for `NIKA-AGENT-001`
+  does not match a seat's stop. Those lists can name `NIKA-INFER-001` but not
+  `NIKA-1805`, which is outside the form they accept: under a declared
+  `run.access`, catch the stop with an `on_error:` that has no `on_codes`.
+- A task without `max_turns` sends no limit, and the session keeps Claude
+  Code's own loop. The default of 10 turns is the native agent loop's, never
+  a seat's.
+- The limit follows the seat's id, not the name the adapter reports. On the
+  `claude-code` seat it is sent to whichever adapter that seat started,
+  including an older one the seat still admits (the deprecated
+  `@zed-industries/claude-agent-acp`), whose source Nika has not read. An
+  adapter you declare under another id is refused `max_turns`, even when it
+  answers as Claude Code.
+- Nika sends no seat a sampling temperature: drop `temperature:` or run the
+  task on an API or local model.
+- `max_tokens_total` is judged from the counts the application reports (see
+  below); a seat that reports none leaves it unjudged
+  (`token_ceiling: unjudged`).
 
 ## Images and structured answers on a seat
 
@@ -223,8 +420,10 @@ halftone:
 
 A turn ends the task only when the application says it finished
 (`end_turn`). A turn cut at the model's output limit (`max_tokens`) fails
-`NIKA-AGENT-006`. A refusal (`refusal`), the application's own limit of model
-requests for the turn (`max_turn_requests`), a cancelled turn (`cancelled`)
+`NIKA-AGENT-006`. A refusal (`refusal`), the limit of model requests for the
+turn (`max_turn_requests`: the task's `max_turns` when it was sent to the
+`claude-code` seat, otherwise the application's own), a cancelled turn
+(`cancelled`)
 and a stop word Nika does not know fail `NIKA-INFER-001` with the reason
 named. A turn ends `cancelled` when the application called it off, on its own
 or after a refusal whose option ends the turn, or when it stopped on a request
@@ -449,7 +648,10 @@ answer is a `nika/access-offer@1` document:
   models it does list in `offered`. Its efforts and tiers are then
   `unobserved`: they are never read from another model's configuration. The
   same holds for `legacy_list` (the session names the model only in its
-  legacy model list) and `not_confirmed` (it answered another model).
+  legacy model list) and `not_confirmed` (it answered another model). When
+  the adapter names itself as the codex or claude-code row's adapter, a
+  legacy list is never read: a model only it names is `not_offered`, as a
+  run refuses it.
 - The tiers are `unobserved`, with the reason, on an adapter or a release
   whose speed control is not measured (anything but codex-acp 1.13.1 today).
 - A session that gives no offer is a row with `"status": "unavailable"`, the
@@ -465,6 +667,105 @@ An offer authorizes nothing. A model, an effort or a tier can leave a seat
 between the offer and the run: the run selects, reads back and refuses on
 its own session exactly as before.
 
+## Notices a seat sends
+
+A harness sometimes tells you something apart from its answer: a mode it
+could not start in, a fallback it took, a configuration warning, a hook that
+failed. Nika tells the harness it reads such session notices
+(`clientCapabilities.session.notices`) on every session it opens for one
+task or one request; a conversation kept open across turns does not say
+so. A notice is never part of the task's output, of the message a `schema:`
+judges or of `seat_transcript`. It splits no message and fails nothing,
+whatever its severity.
+
+An `agent:` task records its seat's notices on its terminal frame, whether it
+completed, failed, was cancelled or was skipped by `on_error: skip`. A task
+paused at its harness's gate never settles, so the `workflow_paused` frame
+records them:
+
+- `seat_notice_count`: at least how many notices arrived over the task's
+  attempts. A turn surfaces its first 16 notices, and only the report of the
+  attempt that completed the task counts those past them, so the count is a
+  lower bound for an earlier attempt, a failed task, a `for_each` item and a
+  recovery that waited on another task.
+- `seat_notices`: the latest 32 notices, as a JSON array of
+  `{"attempt", "iteration", "severity", "title", "description"}` objects in
+  arrival order (`iteration`, the index of the item, only under `for_each`,
+  the description only when the harness sent one). The severity is `info`,
+  `warning`, `error` or `other`, the last for any other word, which is not
+  kept.
+
+Both fields are absent when no notice arrived. A task served from the cache
+records none (its notices are on the frame of the run that ran it), nor does an
+`on_finally` cleanup step.
+
+The words are the harness's own, but for one thing. Claude Code puts its label
+(such as `Stop says:` and a blank) before every line of a hook's message. When
+every line of a notice's description that is not blank starts with the label its
+title starts with, `<name> says: `, the name 1 to 80 UTF-16 units without a
+colon (or with the label of the description's first line, which keeps it, when
+the title has none), Nika takes the label off those lines before anything else,
+and off a line that is only the label without its blank (an empty last line the
+adapter trimmed). It does so for any seat's notice of that shape, not only a
+hook's, so a secret on several lines of a hook's message is seen as written. Nika
+keeps at most 4,096 bytes of a title and 16,384 of a description, the last being
+`…`. The run then puts each on one line (control characters become spaces,
+invisible characters such as direction overrides are removed), masks its secrets
+in it, and only then cuts the title to 256 characters and the description to
+1,000, the last being `…`. It masks every one of its secrets, as written or
+JSON-escaped (serde_json's escaping), wherever it appears in a notice's words once
+they are put on one line, whole, also when one secret holds or overlaps another; a
+secret split between the title and the description at one of its blanks or line
+breaks (claude-agent-acp puts the first line of a hook's text in the title and the
+rest in the description); and the head, from 4 bytes, of a secret the byte bound
+cut. A text the byte bound cut is one whose line ends with `…`: a text the seat
+ended with its own `…` counts as cut. It does not see a head shorter than 4 bytes
+at that cut, a secret an adapter rewrote (encoded, its markdown markers removed,
+wrapped inside a word), a secret another writer escaped (`\u00e9` for `é`, an
+escaped `<`, `>`, `&` or `/`), a secret escaped twice, a secret whose own lines
+each start with such a label (from any seat), or a secret spread over two
+notices. Masking errs wide: a secret of one character and a line break is
+that one character on one line, and masks that character everywhere in notices;
+a title that ends with the first words of a secret is masked when the
+description starts with the rest; a title that ends with `…` lets a description
+that starts with the words after one of a secret's blanks be masked as that
+secret's second part; and a description that is only `…` masks a title that ends
+with a secret's first words, from 4 bytes.
+
+After the task rows, the run prints each recorded notice, a skipped or paused
+task's included, in the live view and in the plain summary, `warning` and
+`error` in the warning colour, `info` and `other` in a quieter one. The plain
+summary prints each line whole:
+
+```text
+  ⚠ ask · seat warning · Auto mode unavailable · The selected model does not support Auto mode; using Accept edits instead.
+  · ask · seat info · Context compacted · Conversation compacted to fit the model's context window.
+```
+
+The live view repaints itself by counting lines, so it cuts each such line to
+80 columns, the last being `…`, and a task id past 24 columns. A task prints at
+most three such lines, then one saying how many more arrived and that the trace
+lists at most 32, in fewer words in the live view:
+
+```text
+  · ask · at least 17 more seat notices arrived · the trace lists at most 32
+  · ask · at least 17 more · the trace lists at most 32
+```
+
+The first is the plain summary's line, the second the live view's.
+
+With ASCII output (`--ascii`, CI logs) the marks are `!` and `-`. A line that
+would hold a control or invisible character, or words past those bounds, is not
+printed: the display trusts no trace.
+
+An `infer:` task over ACP, and the one-turn completions Nika's own workflow
+authoring asks of a seat, read a notice apart from the answer but neither
+record nor show it. A harness that cannot send notices apart, or a
+conversation, gets its notices written in the answer text (claude-agent-acp
+writes `**Title:** description` to a client that does not read notices), and
+Nika does not try to recognise such a line, since an answer may start with
+bold words.
+
 ## Reading the trace
 
 Each harness `agent:` task journals, in order:
@@ -472,7 +773,9 @@ Each harness `agent:` task journals, in order:
 - one `permit_checked` with plane `agent`, gate `session mode · <mode>` and
   decision `confine` (the measured mode was selected) or `unmeasured` (the
   harness's own mode was only observed),
-  whose `why` states what the harness still does without asking;
+  whose `why` states what the harness still does without asking (on a
+  release its row was not measured on, followed by the sentence naming the
+  release measured and the one the adapter reports);
 - one `permit_checked` per ask, with decision `allow`, `deny` (your answer) or
   `escalate` (paused for you). Its gate names what was judged: `mcp · <server
   or tool call>` for an MCP tool approval, `network · <target>` for a network
@@ -489,4 +792,7 @@ Each harness `agent:` task journals, in order:
 - one `agent_image_observed` per image: the digest and size of the received
   bytes, the local blob, the path the harness reported (never opened) and,
   under `images: { save: }`, the `saved_path` Nika wrote. `nika serve` lists
-  that file among the run's artifacts with the received digest.
+  that file among the run's artifacts with the received digest;
+- its terminal frame, or the `workflow_paused` frame when the run paused on
+  it, with `seat_notice_count` and `seat_notices` when the seat sent notices
+  ([Notices a seat sends](#notices-a-seat-sends)).

@@ -33,5 +33,6 @@ pub mod genai;
 pub mod harness;
 pub mod memory;
 pub mod provider;
+pub mod text;
 pub mod tool_defs;
 pub mod vision;

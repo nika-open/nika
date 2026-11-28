@@ -20,6 +20,10 @@
 //! - a `tools:` whitelist refuses — the harness runs its OWN tools;
 //!   the enforceable boundary is the permission bridge (B5), and a
 //!   declared whitelist the engine cannot enforce would be a lie;
+//! - so does a `max_turns:` on a seat that is sent no turn limit (every
+//!   seat but Claude Code's, which is sent it as its session's `maxTurns`),
+//!   and a `temperature:` on any seat: a declared limit is sent to the seat
+//!   or refused before anything is sent, never run as if it were not written;
 //! - a permission ask is judged by the B5 AUTHORITY BRIDGE: inside the
 //!   workflow's `permits:` grants it is answered `AllowOnce` (never
 //!   `allow_always` — A-5) and witnessed; outside every grant the run
@@ -52,12 +56,15 @@ pub struct HarnessSeat {
     /// The session's working directory (absolute · the composer's
     /// sandbox root in production).
     pub cwd: std::path::PathBuf,
+    /// Whether the seat is sent a task's declared `max_turns:` ([`Self::applying_max_turns`]).
+    applies_max_turns: bool,
 }
 
 impl std::fmt::Debug for HarnessSeat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HarnessSeat")
             .field("cwd", &self.cwd)
+            .field("applies_max_turns", &self.applies_max_turns)
             .finish_non_exhaustive()
     }
 }
@@ -80,19 +87,51 @@ impl HarnessSeat {
         Self {
             backend,
             cwd: cwd.into(),
+            applies_max_turns: false,
         }
+    }
+
+    /// Say whether this seat is sent a task's declared `max_turns:`, as its composer knows it
+    /// from the seat's id (the `claude-code` seat is sent it as the agent session's
+    /// `maxTurns`). A seat built without saying so is sent none: such a task is refused before
+    /// anything is sent, never run as if the limit were not written.
+    #[must_use]
+    pub fn applying_max_turns(mut self, applies: bool) -> Self {
+        self.applies_max_turns = applies;
+        self
     }
 }
 
-/// What a harness access cannot honour, refused before its session starts: a tool whitelist
-/// it cannot enforce.
-fn refuse_unenforceable(input: &AgentInput) -> Result<(), VerbAgentError> {
+/// What a harness access cannot honour, refused before its session starts, so the task never
+/// runs as if it were not written: a tool whitelist it cannot enforce, a turn limit on a seat
+/// that is sent none (every seat but Claude Code's), and a sampling temperature, which no seat
+/// is sent. A turn limit sent to the seat must sit in the range the native loop accepts.
+fn refuse_unenforceable(seat: &HarnessSeat, input: &AgentInput) -> Result<(), VerbAgentError> {
     if !input.tools.is_empty() {
         return Err(VerbAgentError::InvalidParam {
             param: "tools",
             detail: "a whitelist is not enforceable on a harness access — the \
                      harness runs its OWN tools under the permission bridge; \
                      drop `tools:` or drop the harness pin"
+                .to_owned(),
+        });
+    }
+    if input.max_turns.is_some() && !seat.applies_max_turns {
+        return Err(VerbAgentError::InvalidParam {
+            param: "max_turns",
+            detail: "a turn limit is not enforceable on this harness access — the harness runs \
+                     its OWN loop and Nika sends this seat no turn limit; drop `max_turns:` or \
+                     run the task on the `claude-code` seat or an API or local model"
+                .to_owned(),
+        });
+    }
+    crate::check_max_turns(input.max_turns)?;
+    if input.temperature.is_some() {
+        return Err(VerbAgentError::InvalidParam {
+            param: "temperature",
+            detail: "a sampling temperature is not enforceable on a harness access — the \
+                     harness samples its OWN model and Nika sends no seat a temperature; drop \
+                     `temperature:` or run the task on an API or local model"
                 .to_owned(),
         });
     }
@@ -107,7 +146,7 @@ pub(crate) async fn run_on_harness(
     observer: &dyn AgentObserver,
     images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
 ) -> Result<HarnessRun, VerbAgentError> {
-    refuse_unenforceable(&input)?;
+    refuse_unenforceable(seat, &input)?;
     let validator = input
         .schema
         .as_ref()
@@ -163,6 +202,7 @@ pub(crate) async fn run_on_harness(
             Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
                 observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
             }
+            Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
             Some(Ok(HarnessEvent::ImageObserved { image })) => {
                 match store_image(*image, images, observer).await? {
                     Some(image) => received.push(image),
@@ -180,9 +220,8 @@ pub(crate) async fn run_on_harness(
                 return Ok(HarnessRun::new(output, received, reported_only));
             }
             Some(Ok(_)) => {
-                // Chunks (the outcome carries the accumulated text ·
-                // per-chunk observer taps arrive with B5) and any
-                // future event kind: observed, never fatal.
+                // Chunks (the outcome carries the accumulated text) and any future event kind:
+                // observed, never fatal.
             }
             // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
             Some(Err(e)) => {
@@ -202,10 +241,19 @@ pub(crate) async fn run_on_harness(
     }
 }
 
+/// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
+/// text holds none) and never a verdict, whatever its severity.
+fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
+    AgentEvent::HarnessNotice { notice }
+}
+
 /// The delegated session's request: the prompt, the system, the model the lane resolved,
 /// the authored effort — which the session applies through its own option and reads
-/// back before the prompt, or refuses (typed, under the declaration) — and the
-/// confinement the workflow's `permits:` require of the session's own mode (NIK-266).
+/// back before the prompt, or refuses (typed, under the declaration) — the
+/// confinement the workflow's `permits:` require of the session's own mode (NIK-266), and
+/// the task's declared turn limit, which only a seat that is sent it reaches
+/// ([`refuse_unenforceable`]). An undeclared limit sends none: the native loop's default of
+/// 10 turns is the native loop's, never a seat's.
 fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let prompt = match &input.schema {
         Some(schema) => format!(
@@ -219,7 +267,8 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let mut request = HarnessRequest::new(prompt, seat.cwd.clone())
         .with_requested_effort(input.requirement.as_ref().and_then(|r| r.effort.clone()))
         .with_requested_service_tier(crate::selection::requested_tier(input.requirement.as_ref()))
-        .with_confinement(confinement_for(input.permits.as_ref()));
+        .with_confinement(confinement_for(input.permits.as_ref()))
+        .with_max_turns(input.max_turns);
     if let Some(system) = &input.system {
         request = request.with_system(system.clone());
     }
@@ -878,6 +927,42 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, AgentEvent::PermissionJudged { .. })),
             "a result is never an invented permission witness"
+        );
+    }
+
+    /// A seat's notice is its word to the person, never the value: it reaches the observer
+    /// with its exact fields, the value is the text alone, and the seat's report counts every
+    /// notice of the turn, those the backend did not surface included.
+    #[tokio::test]
+    async fn a_seat_notice_reaches_the_observer_and_the_report_counts_every_one() {
+        use nika_kernel::ai::harness::{HarnessNotice, NoticeSeverity};
+        let notice = HarnessNotice::new(NoticeSeverity::Warning, "Auto mode unavailable")
+            .unwrap()
+            .with_description(
+                "The selected model does not support Auto mode; using Accept edits instead.",
+            );
+        let mut outcome = HarnessOutcome::new("{\"title\": \"Anchoring\"}");
+        outcome.notices = 17;
+        let observer = VecObserver::default();
+        let seat = seat_with(vec![
+            HarnessEvent::Notice {
+                notice: notice.clone(),
+            },
+            HarnessEvent::Completed {
+                outcome: Box::new(outcome),
+            },
+        ]);
+        let out = run_on_harness(&seat, AgentInput::new("go"), &observer)
+            .await
+            .unwrap();
+        assert_eq!(
+            out.output,
+            AgentValue::Text("{\"title\": \"Anchoring\"}".into())
+        );
+        assert_eq!(out.seat.map(|seat| seat.notices), Some(17));
+        assert_eq!(
+            *observer.0.lock().unwrap(),
+            [AgentEvent::HarnessNotice { notice }]
         );
     }
 

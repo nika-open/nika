@@ -193,7 +193,29 @@ words), `retry` a transient session failure, any other a refusal; codex-acp offe
 a `service` failure. This holds on `infer:` as on `agent:`. Without the extension
 codex-acp returns that error as answer text and `end_turn`, which the client cannot
 tell from an answer and never pattern-matches; claude-agent-acp rejects the prompt
-with a JSON-RPC error instead. An
+with a JSON-RPC error instead. The prompt session also advertises session
+notices (`clientCapabilities.session.notices: {}`), so it sends
+`{"_meta":{"jetbrains":{"air":{"capabilities":["sessionFailure"],"version":1}}},"session":{"notices":{}}}`;
+the conversation and the handshake probe send `{}`. An adapter told so sends a
+notice as a `notice` update instead of answer text. The client reads it
+leniently: its severity is `info`, `warning`, `error` or `other` (any other word,
+never echoed), its title is kept as received and its description too, but for a
+host's label: when every line of the description that is not blank starts with the
+label the title starts with, `<name> says: `, the name 1 to 80 UTF-16 units without
+a colon (as Claude Code puts before every line of a hook's message), or with the
+description's first line's when the title has none (that line keeps it), the label
+comes off those lines, and off a line that is only the label without its blank (an
+empty last line the adapter trimmed), whatever seat sent the notice, and the words
+are otherwise unchanged; both are bounded to 4 KiB and 16 KiB with a `…` marker, and
+a notice whose title would show nothing (only control, whitespace or invisible
+characters) is passed over. A notice that names another session than the one
+`session/new` opened is not counted. On `agent:` each one is counted for its turn
+(`HarnessOutcome::notices`) and the first 16 of a turn ride the stream as
+`HarnessEvent::Notice`; past that bound a notice is counted without its texts being
+read. The runtime masks the texts and puts them on the task's terminal frame, or on
+the pause frame of a turn paused at its gate (`seat_notice_count`, `seat_notices`).
+A one-shot profile accepts the kind as status and surfaces none. A notice never
+enters the turn's text, never starts or splits a message, and fails nothing. An
 agent → client call such as `fs/write_text_file` or `terminal/create` is answered
 with a JSON-RPC error (`-32601`) and journaled as a `permit_checked` deny, never
 an empty success the agent would read as served. Nika's authority over an
@@ -216,6 +238,49 @@ or `current_mode_update` away from the held mode ends the session. The table is
 | claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
 | qwen-code · kimi-code · opencode · copilot · grok-build | — | none measured: nothing is selected; a current mode that visibly approves on its own (`auto`, `accept`, `full`, `yolo`, `bypass` …) refuses the session | everything it does without asking |
+
+A row is found by the adapter's `agentInfo.name` and holds the releases it was measured on as
+data (`HarnessBoundary::releases`); `HarnessBoundary::for_release` answers measured, carried or
+none from the reported name and `agentInfo.version`. The name is matched exactly against the
+row's `agents` (`@agentclientprotocol/codex-acp` and `codex-acp`, which the older
+`@zed-industries/codex-acp` answers; `@agentclientprotocol/claude-agent-acp`; `gemini-cli`). A
+seat's handshake judgment (`HarnessAdapter::answers_as`) admits more names than its row holds,
+such as `Codex`, `Claude Agent` or the deprecated `@zed-industries/claude-agent-acp`, which
+answers under its own name: such a session has no row and runs unmeasured (`unmeasured_mode`: no
+mode selected, a current mode that visibly approves on its own refused). Each of the three
+measured rows (codex, claude-code, gemini-cli) is carried on another release of the adapter it
+names. A release that does not parse as `MAJOR.MINOR.PATCH` is carried, never measured, and an
+empty or blank one is no release. A carried session (a release inside the registry pin that the
+row was not measured on, or no release where no handshake judgment refuses one, as on
+gemini-cli) gets the same rule: the same mode selected and read back or a refusal before the
+prompt, the same `asked_command_leaves_sandbox`, the same session options. Its
+`SessionConfined.unasked` (the `permit_checked` `why`) is the row's text followed by
+`SessionBoundary::note`, one sentence: "What the harness does without asking was measured on
+{measured_on}; this session's adapter reports release `{release}`, on which it was not
+measured." (with no release: "...; this session's adapter reports no release, so it was not
+measured on the one it runs."). The release is repeated as at most 40 printable ASCII characters
+(any other character and a backtick read as `?`, a longer one ends with `…`). The two refusals
+of the mode before the prompt that the row's selection makes, the adapter not offering the mode
+or not confirming it, end with the same sentence. On the two seats judged at the handshake
+(codex, claude-code), a release outside the pin is refused there, the refusal keeping its pin
+text and adding "; install the release its boundary was measured on, " and the row's one scoped
+package with its newest measured release (`@agentclientprotocol/codex-acp 1.13.1`), or the row's
+`measured_on` text when it names no scoped package. gemini-cli is judged on `gemini --version`
+(`probe::judge_version`), whose refusal names the pin and no release to install. The pins are
+unchanged (claude-agent-acp 0.23 through 0.x, codex-acp 0.16 through 1.x, gemini-cli 0.37
+through 0.x). `initialize` carries `clientInfo` (`name` `nika`, `version` the engine's release)
+on every path: the session, the conversation and the standalone probe.
+
+On a row with `models_through_option` (codex and claude-code), a model the task names is
+selected only through the session's model option and read back: the client never falls back to
+the legacy `session/set_model` (claude-agent-acp has no handler for it; codex-acp's sets the
+effort together with the model and answers nothing the client can read back), so a model the
+option does not list refuses before the prompt, and an offer reports it `not_offered`. The rule
+is decided by the reported name and, on a conversation, which records no name, by the audited
+profile it was admitted under (both profiles are option-only rows). It holds on every release
+the seat accepts of an adapter whose name the row holds, `codex-acp` (the older package)
+included; an adapter the seat admits under another name has no row and keeps the fallback. Every
+other row keeps the fallback.
 
 **1bis · A Claude Code agent session loads only what Nika hands it**
 (`nika_harness::authoring::acp::agent_meta`). `session/new` carries, in

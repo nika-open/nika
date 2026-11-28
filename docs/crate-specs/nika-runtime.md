@@ -938,7 +938,18 @@ facts to the terminal: `seat_stop_reason`, `usage_source`
 (`adapter_prompt_result`, or `unreported` when the seat gave no counts, and then
 `tokens` is absent, never 0), `token_ceiling: unjudged` when a declared
 `max_tokens_total` met no counts, `context_used` and `context_size`,
-`cost_estimate` (the adapter's unbilled estimate as JSON, never `cost_usd`) and
+`cost_estimate` (the adapter's unbilled estimate as JSON, never `cost_usd`),
+`seat_notice_count` (at least the notices the seat sent apart from its answer
+over the task's attempts: a turn surfaces its first 16, and only the report of
+the attempt that completed the task counts those past them, so the count is a
+lower bound for an earlier attempt, a failure, a `for_each` item and a recovery
+that waited on another task) and `seat_notices` (the latest 32 surfaced, as a
+JSON array of `{attempt, iteration, severity, title, description}` in arrival
+order, `iteration`, the item's index, only under `for_each`: a payload field the
+sink folds, masks and cuts into lines, see nika-runtime-laws), both absent when
+no notice arrived and both carried on a failed, cancelled or `on_error: skip`
+task's frame too, and on the `workflow_paused` frame of a task paused at its
+harness's gate (a cache hit and an `on_finally` cleanup step record none), and
 `seat_transcript` (the turn's whole text when the value is the last of several
 messages, absent for a turn of one message: a payload field, so every resolved
 secret in it is masked whatever its length, then cut to its first 64 KiB like a

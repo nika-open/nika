@@ -30,6 +30,9 @@ pub use nika_error::token_usage::TokenUsage;
 mod turn;
 pub use turn::{AdapterReport, HarnessContext, HarnessCostEstimate, HarnessStopReason};
 
+mod notice;
+pub use notice::{HarnessNotice, NoticeSeverity};
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +79,12 @@ pub struct HarnessRequest {
     /// that cannot ignores it and completes as before, which the caller reads as a closed
     /// session.
     pub follow_up: bool,
+    /// The turn limit an `agent:` task declared (`max_turns:`), sent with the session's own
+    /// options. The client sends it only where the session's options carry a turn limit (a
+    /// Claude Code agent session's `maxTurns`) and refuses before `session/new` otherwise; it
+    /// is never dropped, and the session counts the turns, not Nika. `None` sends no limit: the
+    /// session keeps its own loop.
+    pub max_turns: Option<u32>,
 }
 
 impl HarnessRequest {
@@ -93,7 +102,15 @@ impl HarnessRequest {
             confinement: None,
             images: Vec::new(),
             follow_up: false,
+            max_turns: None,
         }
+    }
+
+    /// Carry a declared turn limit to the session (see [`Self::max_turns`]).
+    #[must_use]
+    pub fn with_max_turns(mut self, max_turns: Option<u32>) -> Self {
+        self.max_turns = max_turns;
+        self
     }
 
     /// Keep room for one follow-up prompt on the same session (see [`Self::follow_up`]).
@@ -351,6 +368,16 @@ pub enum HarnessEvent {
         /// The method the agent called, verbatim.
         method: String,
     },
+    /// The harness told the person something apart from its answer: never message text and
+    /// never a verdict, whatever its severity. At most
+    /// [`HarnessNotice::MAX_SURFACED_PER_TURN`] arrive in one turn; the outcome counts every
+    /// one ([`HarnessOutcome::notices`]). Its texts are received text, unmasked: a consumer
+    /// folds each onto one line, masks the run's secrets in it, then cuts it with
+    /// [`HarnessNotice::shown`], before it shows or records them.
+    Notice {
+        /// The notice, its texts bounded in bytes.
+        notice: HarnessNotice,
+    },
     /// The turn ended and the session stays open for the ONE follow-up the request kept room
     /// for ([`HarnessRequest::follow_up`]): the turn's outcome, and the lane that sends the
     /// follow-up on the same session. Dropping the lane closes the session, and the same
@@ -480,6 +507,9 @@ pub struct HarnessOutcome {
     /// What the client SENT to configure the session and what the session read back for the
     /// effort — kept apart from the request (what was asked) and from `observed_model`.
     pub selection: HarnessSelection,
+    /// How many notices the harness sent during this turn, those past the surfaced bound
+    /// included ([`HarnessEvent::Notice`]): none of them is part of `output`.
+    pub notices: u32,
 }
 
 impl HarnessOutcome {
@@ -498,6 +528,7 @@ impl HarnessOutcome {
             observed_model_source: None,
             images: Vec::new(),
             selection: HarnessSelection::default(),
+            notices: 0,
         }
     }
 

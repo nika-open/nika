@@ -64,6 +64,9 @@ pub struct WorkflowPause {
     /// the ticket layer never ran (a pause synthesized outside a run —
     /// the resume then binds unvalidated, the ADR-099 contract).
     pub approval: Option<crate::approval::ApprovalTicket>,
+    /// The notices the paused task's seat sent before the pause: the pause frame records them,
+    /// since a paused task never settles. `None` off a seat, or when none arrived.
+    pub(crate) seat_notices: Option<crate::usage::SeatNotices>,
 }
 
 impl WorkflowPause {
@@ -77,6 +80,7 @@ impl WorkflowPause {
             choices,
             shown: crate::expr::Shown::default(),
             approval: None,
+            seat_notices: None,
         }
     }
 

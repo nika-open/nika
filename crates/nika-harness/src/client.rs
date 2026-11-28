@@ -138,6 +138,7 @@ where
             agent_version: None,
             confined: None,
             turn: turn::TurnLedger::default(),
+            title_offered: false,
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -190,7 +191,8 @@ struct Driver<R, W> {
     /// The adapter's own name (`initialize` → `agentInfo.name`): the key its measured
     /// confinement is looked up by, never a guess from the command that spawned it.
     agent_name: Option<String>,
-    /// The adapter's own release (`agentInfo.version`): what a measured speed control holds for.
+    /// The adapter's own release (`agentInfo.version`): what a measured speed control holds for,
+    /// and whether the measured confinement row was made on it (measured or carried).
     agent_version: Option<String>,
     /// The mode the session was confined to before the prompt (NIK-266): held for the whole
     /// turn, a reported change away from it ends the session.
@@ -198,6 +200,9 @@ struct Driver<R, W> {
     /// The agent path's turn facts beyond its text: message boundaries, usage reports and the
     /// model the adapter reports having answered with (`turn.rs`).
     turn: turn::TurnLedger,
+    /// Whether the adapter's `initialize` answer lets a client set the session's title
+    /// (`title.rs`).
+    title_offered: bool,
 }
 
 impl<R, W> Driver<R, W>
@@ -207,6 +212,8 @@ where
 {
     async fn run(&mut self, request: HarnessRequest) -> Result<(), HarnessError> {
         let session = self.open_session(&request).await?;
+        self.turn.opened(&session.session_id);
+        self.give_title(&session.session_id).await?;
         self.seat_session(&session, &request).await?;
         Milestone::SelectionChecked.reached(self.progress.as_ref());
 
@@ -309,6 +316,9 @@ where
                             activity::completed(self.progress.as_ref());
                             return Ok(outcome);
                         }
+                        // A late error answer to the title call, whose wait ended: never the
+                        // turn's answer (`title.rs`).
+                        Incoming::ErrorResponse { id, .. } if id == title::ID_SESSION_TITLE => {}
                         Incoming::ErrorResponse {
                             code, message, kind, ..
                         } => {
@@ -387,6 +397,7 @@ where
         }
         if self.completion.is_none() {
             self.agent_report(&update.update);
+            self.agent_notice(&update.update).await;
         }
         if let Some(text) = wire::agent_chunk_text(&update.update) {
             if let Some(completion) = self.completion
@@ -529,7 +540,8 @@ where
     /// Between `session/new` and the prompt: the model the workflow names must be one the agent
     /// offers (a pin is a pin: an unoffered model refuses before any prompt), set through the
     /// v1 config option when the agent advertises one, through the legacy `session/set_model`
-    /// when it advertises a `models` list; the current model is observed either way. A task
+    /// when it advertises a `models` list (never on an adapter whose measured row selects
+    /// models through the option only); the current model is observed either way. A task
     /// that names no model keeps the session's own, which the client selects and reads back
     /// itself on an adapter that reports it apart from its program (`hold.rs`).
     /// Model ids and display names must match a live offer; a family match must not
@@ -548,6 +560,8 @@ where
         // the offered efforts, so the effort is judged on the answer to the selection.
         let mut config = session.config_options.clone();
         let requested = request.requested_model.as_deref();
+        // No legacy fallback on an adapter whose row selects models through the option only.
+        let legacy = seats::legacy_list(self.option_only_models(), session.models.as_ref());
         if let Some(wanted) = seats::wanted(requested) {
             let option = |name: &str| seats::offered_option(model_option, name);
             if let Some((config_id, value)) = seats::exact_first(requested, &wanted, option) {
@@ -587,7 +601,7 @@ where
                 }
                 config = answered.get("configOptions").cloned();
             } else if let Some(model_id) = seats::exact_first(requested, &wanted, |name| {
-                seats::offered_model(session.models.as_ref(), name)
+                seats::offered_model(legacy, name)
             }) {
                 // A legacy selection answers no configuration: its efforts cannot be re-read.
                 if let Some(effort) = &request.requested_effort {
@@ -615,17 +629,21 @@ where
                     .await?;
                 self.observe(Some(model_id), ModelProvenance::AcceptedRequest);
             } else {
-                return Err(HarnessError::Selection {
-                    reason: format!(
-                        "the harness offers no model `{wanted}` — it offers: {} (name one of these on `model:`, or `default` for the harness's own choice)",
-                        seats::offered_names(model_option, session.models.as_ref())
-                    ),
-                });
+                let listed = session.models.is_some();
+                return Err(seats::no_such_model(&wanted, model_option, legacy, listed));
             }
         } else if let Some(held) = self.hold_reported_model(&sid, model_option).await? {
             config = Some(held);
         }
         self.seat_after_model(sid, session, config, request).await
+    }
+
+    /// Whether this session selects a named model only through its model option
+    /// ([`seats::option_only`]): by the adapter's reported name, or by the audited profile a
+    /// conversation was admitted under.
+    fn option_only_models(&self) -> bool {
+        let profile = self.completion.map(|one_shot| one_shot.profile);
+        seats::option_only(self.agent_name.as_deref(), profile)
     }
 
     /// The session's mode, last before the prompt: a one-shot profile's required mode, an
@@ -746,11 +764,25 @@ where
         id: u64,
         what: &str,
     ) -> Result<T, HarnessError> {
+        match self.await_answer(id).await? {
+            Ok(result) => parse_payload(result, what),
+            Err(answered) => Err(request_error(
+                answered.code,
+                answered.message,
+                answered.kind.as_deref(),
+            )),
+        }
+    }
+
+    /// [`Self::await_response`] before its judgment: the result `id` was answered with, or the
+    /// error answer itself, kept apart from a transport that failed or a beat refused on the
+    /// way (the outer error).
+    async fn await_answer(&mut self, id: u64) -> Result<Result<Value, ErrorAnswer>, HarnessError> {
         loop {
             let line = read_bounded_line(&mut self.reader, &mut self.pending, self.idle).await?;
             match wire::parse_line(&line).map_err(session_err)? {
                 Incoming::Response { id: got, result } if got == id => {
-                    return parse_payload(result, what);
+                    return Ok(Ok(result));
                 }
                 Incoming::ErrorResponse {
                     id: got,
@@ -758,13 +790,19 @@ where
                     message,
                     kind,
                 } if got == id => {
-                    return Err(request_error(code, message, kind.as_deref()));
+                    return Ok(Err(ErrorAnswer {
+                        code,
+                        message,
+                        kind,
+                    }));
                 }
                 Incoming::Notification { method, params }
                     if method == wire::METHOD_SESSION_UPDATE =>
                 {
                     if let Some(completion) = self.completion {
                         crate::authoring::acp::judge_update(&params["update"], completion)?;
+                    } else if self.turn.ours(params["sessionId"].as_str()) {
+                        self.agent_notice(&params["update"]).await;
                     }
                 }
                 Incoming::Request { id, method, .. } => {
@@ -795,6 +833,14 @@ where
     }
 }
 
+/// An error answer to one of the client's requests, as the adapter gave it: its code, its
+/// words and its typed kind, if any.
+struct ErrorAnswer {
+    code: i64,
+    message: String,
+    kind: Option<String>,
+}
+
 /// What a session advertises, read purely: the model option, the current model, the offered
 /// values, a mode door for an intent. Every agent measured on 2026-09-22 spells these the same
 /// way (`configOptions[{id, category, currentValue, options[{value, name}]}]`,
@@ -820,6 +866,10 @@ pub(crate) use offer::read_offer;
 mod start;
 pub(crate) use start::StartJudge;
 
+/// The session's title, given before any selection and any prompt on a codex-acp that lets a
+/// client set it.
+mod title;
+
 /// The model of a task that names none, selected and read back on an adapter that reports it
 /// apart from the program it drives.
 mod hold;
@@ -844,6 +894,9 @@ mod prompt;
 /// An agent turn's facts beyond its text: where its last message starts, what the adapter
 /// reports about its tokens, context, cost and model.
 mod turn;
+
+/// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
+mod notice;
 
 /// The engine's verdict → the wire outcome, by the rule the conversation
 /// path answers with (`crate::conversation::answer`): `AllowOnce` selects

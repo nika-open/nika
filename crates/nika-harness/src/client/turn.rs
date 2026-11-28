@@ -49,6 +49,10 @@ pub(super) struct TurnLedger {
     context: Option<HarnessContext>,
     /// The session's cumulative cost estimate, as the latest `usage_update` gave it.
     cost: Option<HarnessCostEstimate>,
+    /// The notices the adapter sent since the previous turn closed (`notice.rs`).
+    notices: u32,
+    /// The session `session/new` opened, once it answered: the one a notice must name.
+    session: Option<String>,
 }
 
 impl TurnLedger {
@@ -95,12 +99,32 @@ impl TurnLedger {
         report.model
     }
 
+    /// One more notice for the turn in flight: how many it has received, this one included.
+    /// A notice is no chunk: it starts, ends and splits no message.
+    pub(super) fn notice(&mut self) -> u32 {
+        self.notices = self.notices.saturating_add(1);
+        self.notices
+    }
+
+    /// The session `session/new` opened: from now on a notice naming another is not ours.
+    pub(super) fn opened(&mut self, session: &str) {
+        self.session = Some(session.to_owned());
+    }
+
+    /// Whether a notice that names `session` is this session's: it names the opened session,
+    /// or it arrives before `session/new` answered, when no id can be known yet and the adapter
+    /// spawned for this session holds no other.
+    pub(super) fn ours(&self, session: Option<&str>) -> bool {
+        (self.session.as_deref()).is_none_or(|opened| session == Some(opened))
+    }
+
     /// Close the turn into `outcome`: its last message, the token counts its prompt result
-    /// reported, the session's latest context and cost, and the model the adapter reported for
+    /// reported, the session's latest context and cost, the model the adapter reported for
     /// the turn, which replaces the configured one as the observed model with its own
-    /// provenance (the configured one stays in the selection).
+    /// provenance (the configured one stays in the selection), and its count of notices.
     fn close_into(&mut self, outcome: &mut HarnessOutcome, usage: Option<TokenUsage>) {
         outcome.last_message = self.last_message(&outcome.output);
+        outcome.notices = std::mem::take(&mut self.notices);
         outcome.usage_source = usage.as_ref().map(|_| AdapterReport::PromptResult);
         outcome.usage = usage;
         outcome.context = self.context;

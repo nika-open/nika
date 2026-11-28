@@ -550,6 +550,57 @@ fn the_next_report_keeps_the_self_url_on_the_hosts_its_owner_pinned() {
     );
 }
 
+/// The repair of a grant that would let the URL in `secrets.hook` reach a host offers another
+/// host only when a rule of every secret the request carries admits it, and names it. In the
+/// second report of [`the_next_report_keeps_the_self_url_on_the_hosts_its_owner_pinned`], the
+/// rule of `token` pins api.example.com alone: pointing `send` at the host `permits.net.http`
+/// admits would be refused at the next check, so the repair keeps the grant as it is. With a
+/// second rule of `token` on that host, the repair names it.
+#[test]
+fn another_host_is_offered_only_where_the_carried_secrets_may_go() {
+    let second = beside_send()
+        .replace("host: \"hooks.example.com\"\n", "host_from_self: true\n")
+        .replace(", x-other: \"${{ secrets.other }}\"", "");
+    let of_send = |source: &str| -> Vec<String> {
+        check(&parsed(source))
+            .findings
+            .into_iter()
+            .filter(|f| {
+                f.message.contains("(task `send`)")
+                    && matches!(f.code.as_deref(), Some("NIKA-SEC-004" | "NIKA-SEC-006"))
+            })
+            .map(|f| f.message)
+            .collect()
+    };
+    let kept = of_send(&second);
+    assert!(
+        !kept.is_empty()
+            && kept.iter().all(|m| {
+                m.contains("Keep `permits.net.http` as it is, or restructure")
+                    && !m.contains("Point `send` at")
+            }),
+        "no host every secret of `send` may reach is offered: {kept:?}"
+    );
+    let pinned_twice = second.replace(
+        "        host: \"api.example.com\"\n",
+        "        host: \"api.example.com\"\n      - to: \"nika:fetch\"\n        host: \
+         \"hooks.example.com\"\n",
+    );
+    assert!(
+        pinned_twice.contains("host: \"hooks.example.com\"\n  other"),
+        "the second rule is written"
+    );
+    let offered = of_send(&pinned_twice);
+    assert!(
+        !offered.is_empty()
+            && offered.iter().all(|m| m.contains(
+                "Point `send` at hooks.example.com, a host `permits.net.http` already admits, or \
+                 restructure"
+            )),
+        "the host every secret of `send` may reach is named: {offered:?}"
+    );
+}
+
 #[test]
 fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
     assert_eq!(

@@ -3,7 +3,7 @@
 
 //! What a seat's turn said about itself, judged before its value is: how it ended, the counts,
 //! context and cost its adapter reported, the model it reported having answered with, and the
-//! last message a `schema:` judges.
+//! last message, which is the value of a task without `schema:` and what a `schema:` judges.
 //!
 //! - `end_turn` completes, and so does a backend that reports no stop reason. `max_tokens` is a
 //!   cut final message (`NIKA-AGENT-006`). `refusal`, `max_turn_requests`, `cancelled` and a
@@ -65,6 +65,21 @@ pub(crate) fn report(outcome: &HarnessOutcome, input: &AgentInput) -> SeatReport
     seat.last_message.clone_from(&outcome.last_message);
     seat.notices = outcome.notices;
     seat
+}
+
+/// The text a completed turn gives its task. Without a `schema:` it is the turn's last message,
+/// the one a `schema:` would judge, and when the turn held several messages its whole text
+/// stays beside it for the record (`seat.transcript`). With a `schema:` it is the whole text,
+/// which the schema judges on its last message (`crate::harness_repair`).
+pub(crate) fn value_of(whole: String, seat: &mut SeatReport, schema: bool) -> String {
+    match (&seat.last_message, schema) {
+        (Some(last), false) => {
+            let last = last.clone();
+            seat.transcript = Some(whole);
+            last
+        }
+        _ => whole,
+    }
 }
 
 /// `unjudged` when the task declares a token ceiling the seat's missing counts cannot judge.

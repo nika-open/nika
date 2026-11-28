@@ -118,7 +118,7 @@ pub(crate) struct SeatFacts {
     pub context: Option<(u64, u64)>,
     /// The adapter's estimate as its record (amount, currency, source, scope, unbilled).
     pub cost_estimate: Option<String>,
-    /// The turn's whole text when the value is its validated last message.
+    /// The turn's whole text when the value is its last message.
     pub transcript: Option<String>,
     /// How many notices the seat sent apart from its answer over the settling attempt's turns,
     /// those past the per-turn bound included.

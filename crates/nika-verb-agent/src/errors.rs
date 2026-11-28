@@ -293,7 +293,10 @@ pub enum VerbAgentError {
     NoImage {
         /// How many image observations carried only a reported path.
         reported: usize,
-        /// The agent's final message (`error.details.partial_output`).
+        /// What the turn gave, as a failure keeps it (`error.details.partial_output`): its
+        /// whole text, every message on a line of its own, when the turn held several
+        /// messages; otherwise its one message, or under `schema:` the object validated in it,
+        /// as JSON.
         partial_output: String,
         /// Empty-honest: a harness reports no meterable spend.
         spend: Box<SpendOnFailure>,

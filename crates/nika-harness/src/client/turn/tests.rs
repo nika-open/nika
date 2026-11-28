@@ -90,6 +90,17 @@ async fn played(
     frames: Vec<Value>,
     answer: Value,
 ) -> (Vec<usize>, Result<HarnessOutcome, HarnessError>) {
+    let (published, settled) = spoken(request, selected, frames, answer).await;
+    (published.iter().map(String::len).collect(), settled)
+}
+
+/// [`turn`], with the text of every chunk the client published before the turn settled.
+async fn spoken(
+    request: HarnessRequest,
+    selected: Option<&'static str>,
+    frames: Vec<Value>,
+    answer: Value,
+) -> (Vec<String>, Result<HarnessOutcome, HarnessError>) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (client_read, client_write) = tokio::io::split(ours);
     let (peer_read, mut w) = tokio::io::split(theirs);
@@ -141,12 +152,12 @@ async fn played(
 
 async fn settle(
     mut stream: HarnessEventStream,
-) -> (Vec<usize>, Result<HarnessOutcome, HarnessError>) {
+) -> (Vec<String>, Result<HarnessOutcome, HarnessError>) {
     let mut published = Vec::new();
     loop {
         match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
             Some(Ok(HarnessEvent::Completed { outcome })) => return (published, Ok(*outcome)),
-            Some(Ok(HarnessEvent::MessageChunk { text })) => published.push(text.len()),
+            Some(Ok(HarnessEvent::MessageChunk { text })) => published.push(text),
             Some(Ok(_)) => {}
             Some(Err(error)) => return (published, Err(error)),
             None => panic!("the turn completes or fails"),
@@ -159,7 +170,8 @@ fn end_turn() -> Value {
 }
 
 /// The narration names a JSON value of its own; the answer after the tool call is the last
-/// message, and the whole text stays the record's. Without ids, the tool call is the boundary.
+/// message, and the whole text stays the record's, the answer on a line of its own. Without
+/// ids, the tool call is the boundary.
 #[tokio::test]
 async fn narration_a_tool_call_then_an_answer_is_judged_on_the_answer() {
     let narration = "I will read the config first: {\"path\": \"config.toml\"}. ";
@@ -177,14 +189,15 @@ async fn narration_a_tool_call_then_an_answer_is_judged_on_the_answer() {
     )
     .await
     .expect("the turn completes");
-    assert_eq!(outcome.output, format!("{narration}{answer}"));
+    assert_eq!(outcome.output, format!("{narration}\n{answer}"));
     assert_eq!(outcome.last_message.as_deref(), Some(answer));
     assert_eq!(outcome.last_message(), answer);
     assert_eq!(outcome.stop_reason, Some(HarnessStopReason::EndTurn));
 }
 
 /// A change of `messageId` starts a message, and a trailing blank message is not the answer; a
-/// tool call always splits, even between two chunks of one id.
+/// tool call always splits, even between two chunks of one id. A message that starts with a
+/// line break gets no other.
 #[tokio::test]
 async fn a_change_of_message_id_starts_a_message() {
     let outcome = turn(
@@ -200,7 +213,7 @@ async fn a_change_of_message_id_starts_a_message() {
     )
     .await
     .expect("the turn completes");
-    assert_eq!(outcome.output, "Reading the file.{\"a\": 1}\n");
+    assert_eq!(outcome.output, "Reading the file.\n{\"a\": 1}\n");
     assert_eq!(outcome.last_message(), "{\"a\": 1}");
 
     let split = turn(
@@ -215,19 +228,254 @@ async fn a_change_of_message_id_starts_a_message() {
     )
     .await
     .expect("the turn completes");
-    assert_eq!(split.output, "Reading {\"a\": 1}");
+    assert_eq!(split.output, "Reading \n{\"a\": 1}");
     assert_eq!(split.last_message.as_deref(), Some("{\"a\": 1}"));
 }
 
-/// The ledger and the text after `chunks`, each placed where the driver appends it.
+/// Modelled on a live Codex turn: the agent said "before", wrote a file, then said "after:
+/// written". codex-acp sends each chunk without a `messageId`, or with the id of the item it
+/// belongs to when it has one: either way the whole text holds the two messages on two lines,
+/// the last message is the answer, and the chunks the client published join into the whole
+/// text, the line break with the message it sets apart.
+#[tokio::test]
+async fn the_live_codex_turn_holds_its_two_messages_on_two_lines() {
+    for ids in [[None, None], [Some("msg_0a1"), Some("msg_0a2")]] {
+        let (published, outcome) = spoken(
+            HarnessRequest::new("write the file", "/tmp"),
+            None,
+            vec![
+                text("before", ids[0]),
+                update(json!({"sessionUpdate":"tool_call","toolCallId":"call_1",
+                    "title":"Write out.txt","kind":"edit","status":"pending"})),
+                text("after: written", ids[1]),
+            ],
+            end_turn(),
+        )
+        .await;
+        let outcome = outcome.expect("the turn completes");
+        assert_eq!(outcome.output, "before\nafter: written", "{ids:?}");
+        assert_eq!(outcome.output.len(), 21);
+        assert_eq!(outcome.last_message.as_deref(), Some("after: written"));
+        assert_eq!(outcome.last_message(), "after: written");
+        assert_eq!(published, ["before", "\nafter: written"], "{ids:?}");
+        assert_eq!(published.concat(), outcome.output);
+    }
+}
+
+/// A message that starts with a line break of its own, `\r\n` as `\n`, gets no line break of
+/// Nika's, and neither does one after text that ends with `\r\n`: the whole text is what the
+/// agent sent, and the agent's own line break at the start of the last message is part of it.
+#[tokio::test]
+async fn a_crlf_at_a_message_boundary_is_the_agents_own_line_break() {
+    for (first, second, whole, last) in [
+        (
+            "Reading.",
+            "\r\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "\r\n{\"a\": 1}",
+        ),
+        (
+            "Reading.\r\n",
+            "{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "{\"a\": 1}",
+        ),
+        (
+            "Reading.",
+            "\n{\"a\": 1}",
+            "Reading.\n{\"a\": 1}",
+            "\n{\"a\": 1}",
+        ),
+        (
+            "Reading.\r",
+            "\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "\n{\"a\": 1}",
+        ),
+    ] {
+        let outcome = turn(
+            HarnessRequest::new("read the config", "/tmp"),
+            None,
+            vec![text(first, None), tool_call("call_1"), text(second, None)],
+            end_turn(),
+        )
+        .await
+        .expect("the turn completes");
+        assert_eq!(outcome.output, whole, "{first:?} then {second:?}");
+        assert_eq!(
+            outcome.last_message.as_deref(),
+            Some(last),
+            "{first:?} then {second:?}"
+        );
+    }
+}
+
+/// One message sent in three chunks, with an id on each or with none, is joined with nothing
+/// between its chunks: the whole text is the message, and the chunks are published as sent.
+#[tokio::test]
+async fn one_message_in_three_chunks_is_joined_with_nothing_between_them() {
+    for id in [None, Some("msg_01")] {
+        let (published, outcome) = spoken(
+            HarnessRequest::new("research", "/tmp"),
+            None,
+            vec![
+                text("Anchoring is ", id),
+                text("the first number ", id),
+                text("you hear.", id),
+            ],
+            end_turn(),
+        )
+        .await;
+        let outcome = outcome.expect("the turn completes");
+        assert_eq!(
+            outcome.output, "Anchoring is the first number you hear.",
+            "{id:?}"
+        );
+        assert_eq!(outcome.last_message, None, "{id:?}: one message");
+        assert_eq!(
+            published,
+            ["Anchoring is ", "the first number ", "you hear."],
+            "{id:?}"
+        );
+    }
+}
+
+/// Two messages told apart by their `messageId` only, no tool call between them: two lines,
+/// the second the last message. A message that already ends with a line break, or one that
+/// starts with one, gets no other.
+#[tokio::test]
+async fn two_messages_told_apart_by_their_id_stand_on_two_lines() {
+    for (first, second, whole, last) in [
+        (
+            "Reading the file.",
+            "{\"a\": 1}",
+            "Reading the file.\n{\"a\": 1}",
+            "{\"a\": 1}",
+        ),
+        (
+            "Reading the file.\n",
+            "{\"a\": 1}",
+            "Reading the file.\n{\"a\": 1}",
+            "{\"a\": 1}",
+        ),
+        (
+            "Reading the file.",
+            "\n{\"a\": 1}",
+            "Reading the file.\n{\"a\": 1}",
+            "\n{\"a\": 1}",
+        ),
+    ] {
+        let (published, outcome) = spoken(
+            HarnessRequest::new("research", "/tmp"),
+            None,
+            vec![text(first, Some("msg_01")), text(second, Some("msg_02"))],
+            end_turn(),
+        )
+        .await;
+        let outcome = outcome.expect("the turn completes");
+        assert_eq!(outcome.output, whole, "{first:?} then {second:?}");
+        assert_eq!(outcome.last_message.as_deref(), Some(last), "{first:?}");
+        assert_eq!(published.concat(), whole, "{first:?} then {second:?}");
+    }
+}
+
+/// A blank last message is not the answer: the last message that is not blank is, and the
+/// blank one still stands on its own line in the whole text.
+#[tokio::test]
+async fn a_blank_last_message_leaves_the_one_before_it_the_answer() {
+    let outcome = turn(
+        HarnessRequest::new("research", "/tmp"),
+        None,
+        vec![
+            text("Reading the file.", Some("msg_01")),
+            text("{\"a\": 1}", Some("msg_02")),
+            text("  ", Some("msg_03")),
+        ],
+        end_turn(),
+    )
+    .await
+    .expect("the turn completes");
+    assert_eq!(outcome.output, "Reading the file.\n{\"a\": 1}\n  ");
+    assert_eq!(outcome.last_message.as_deref(), Some("{\"a\": 1}"));
+}
+
+/// A turn that stopped keeps every message it said, each on its own line: the text a failed
+/// task keeps.
+#[tokio::test]
+async fn a_turn_that_stopped_keeps_its_messages_on_their_own_lines() {
+    for word in ["refusal", "cancelled", "max_tokens"] {
+        let outcome = turn(
+            HarnessRequest::new("hi", "/tmp"),
+            None,
+            vec![
+                text("I read the config.", None),
+                tool_call("t1"),
+                text("I can't help with that.", None),
+            ],
+            json!({"result":{"stopReason":word}}),
+        )
+        .await
+        .expect("the client reports the turn");
+        assert_eq!(
+            outcome.output, "I read the config.\nI can't help with that.",
+            "{word}"
+        );
+    }
+}
+
+/// The ledger and the text after `chunks`, each placed where the driver appends it, after the
+/// line break that sets it apart when it has one.
 fn ledgered(chunks: &[(&str, Option<&str>)]) -> (TurnLedger, String) {
     let mut ledger = TurnLedger::default();
     let mut text = String::new();
     for (chunk, id) in chunks {
-        ledger.chunk(text.len(), chunk, id.map(str::to_owned));
+        let held = text.len();
+        let gap = if ledger.apart(&text, chunk, *id) {
+            text.push(BREAK);
+            BREAK.len_utf8()
+        } else {
+            0
+        };
+        ledger.chunk(held, gap, chunk, id.map(str::to_owned));
         text.push_str(chunk);
     }
     (ledger, text)
+}
+
+/// Where a line break is placed: before a chunk that starts a message after text, and nowhere
+/// else (the turn's first message, a chunk of the current message, an empty chunk, after text
+/// that ends with one, before a message that starts with one).
+#[test]
+fn a_line_break_sets_apart_only_a_message_that_follows_text() {
+    let mut ledger = TurnLedger::default();
+    assert!(
+        !ledger.apart("", "first", Some("a")),
+        "the turn's first message"
+    );
+    ledger.chunk(0, 0, "first", Some("a".to_owned()));
+    assert!(!ledger.apart("first", " more", Some("a")), "the same id");
+    assert!(
+        !ledger.apart("first", " more", None),
+        "a chunk without an id"
+    );
+    assert!(ledger.apart("first", "second", Some("b")), "another id");
+    assert!(!ledger.apart("first", "", Some("b")), "an empty chunk");
+    assert!(
+        !ledger.apart("first\n", "second", Some("b")),
+        "a line break ends the text"
+    );
+    assert!(
+        !ledger.apart("first", "\nsecond", Some("b")),
+        "a line break starts it"
+    );
+    ledger.tool_since = true;
+    assert!(ledger.apart("first", " more", None), "after a tool call");
+    let (ledger, text) = ledgered(&[("first", Some("a")), ("second", Some("b"))]);
+    assert_eq!(
+        (text.as_str(), ledger.starts.as_slice()),
+        ("first\nsecond", [(0, 0), (6, 5)].as_slice())
+    );
+    assert_eq!(ledger.last_message(&text).as_deref(), Some("second"));
 }
 
 /// A chunk without an id after chunks with one stays in their message: a notice an adapter
@@ -274,13 +522,13 @@ fn a_chunk_with_an_id_after_chunks_without_one_starts_a_message() {
 #[test]
 fn without_a_signal_the_whole_text_is_one_message() {
     let mut ledger = TurnLedger::default();
-    ledger.chunk(0, "part one, ", None);
-    ledger.chunk(10, "", Some("msg_x".to_owned()));
-    ledger.chunk(10, "part two", None);
+    ledger.chunk(0, 0, "part one, ", None);
+    ledger.chunk(10, 0, "", Some("msg_x".to_owned()));
+    ledger.chunk(10, 0, "part two", None);
     assert_eq!(ledger.last_message("part one, part two"), None);
     let mut blank = TurnLedger::default();
-    blank.chunk(0, "  ", Some("a".to_owned()));
-    blank.chunk(2, "\n", Some("b".to_owned()));
+    blank.chunk(0, 0, "  ", Some("a".to_owned()));
+    blank.chunk(2, 0, "\n", Some("b".to_owned()));
     assert_eq!(
         blank.last_message("  \n"),
         None,
@@ -630,6 +878,63 @@ async fn a_turn_past_its_text_bound_is_refused() {
         reason,
         "the harness's answer exceeded the 4 MiB one turn may hold; no answer accepted"
     );
+}
+
+/// The line break between two messages is text the turn holds: a message of one byte after
+/// `MAX_TURN_TEXT - 1` bytes fits as a chunk of the same message and is refused as a new one,
+/// before it is held or published. Where the text already ends with a line break, the new
+/// message adds none and the turn holds exactly its bound.
+#[tokio::test]
+async fn the_line_break_between_two_messages_counts_toward_the_bound() {
+    let long = "x".repeat(MAX_TURN_TEXT - 1);
+    let (published, joined) = played(
+        HarnessRequest::new("hi", "/tmp"),
+        None,
+        vec![text(&long, None), text("y", None)],
+        end_turn(),
+    )
+    .await;
+    let joined = joined.expect("one message of exactly the bound is held");
+    assert_eq!(
+        (joined.output.len(), published),
+        (MAX_TURN_TEXT, vec![MAX_TURN_TEXT - 1, 1])
+    );
+
+    let (published, refused) = played(
+        HarnessRequest::new("hi", "/tmp"),
+        None,
+        vec![text(&long, None), tool_call("t1"), text("y", None)],
+        end_turn(),
+    )
+    .await;
+    assert_eq!(
+        published,
+        [MAX_TURN_TEXT - 1],
+        "the refused message is never published"
+    );
+    let Err(HarnessError::Refused { reason }) = refused else {
+        let held = refused.map(|outcome| outcome.output.len());
+        panic!("the line break crosses the bound, got {held:?}");
+    };
+    assert_eq!(
+        reason,
+        "the harness's answer exceeded the 4 MiB one turn may hold; no answer accepted"
+    );
+
+    let ended = format!("{}\n", "x".repeat(MAX_TURN_TEXT - 2));
+    let (published, held) = played(
+        HarnessRequest::new("hi", "/tmp"),
+        None,
+        vec![text(&ended, None), tool_call("t1"), text("y", None)],
+        end_turn(),
+    )
+    .await;
+    let held = held.expect("no line break is added after one");
+    assert_eq!(
+        (held.output.len(), published),
+        (MAX_TURN_TEXT, vec![MAX_TURN_TEXT - 1, 1])
+    );
+    assert_eq!(held.last_message.as_deref(), Some("y"));
 }
 
 /// codex-acp failing the prompt with its quota kind (the `-32603` shape it answers with when

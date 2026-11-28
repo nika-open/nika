@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8306
+  classified_files: 8312
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5047
+    authored: 5053
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -151,8 +151,8 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2491
-  aggregate_sha256: 3931d306cdc0e134e5fcb34286f1c4cc458487e3676e9b9d1c5d263c3eda71be
+  match_count: 2495
+  aggregate_sha256: 0f15c7d81a672b87604852d35967b9cdd75f04d993f5006889f200b96238613b
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -183,17 +183,17 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 534257a17806a7199b82c4d8155310dd4abcf62f5f7f629aa5dbe610223c1c4b
+  aggregate_sha256: eff58efd47f53074b876926587af8e574516abb1b9fe0d02676a2516d52c8937
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
   match_count: 359
-  aggregate_sha256: bf580535165033d00d4e6fdeaf12609af578a627461c68b248c33a2e4e0d58da
+  aggregate_sha256: 16e47dd75a77c342b3fe61402c059c940984f65dbb1eb5e7c9ba3e8708f0179f
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: fc4c001be9996ba316e7fd0746a027a9c696d75b0e636d2f8c0a441d43cd7992
+  aggregate_sha256: 4c8c36ea066584bc6ce8b3033768d089331b39a3f5ebce2239b19e7b4c374a5e
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 21
-  aggregate_sha256: 4351aefd531b648bc4fd08cba8c1f1fd2b8e6229a0622133e3c4f31c3be06e8a
+  match_count: 23
+  aggregate_sha256: ad16d6de53e7a4f5077c756fcb2461dcd06fcc51a1018ec240648859e7b8c192
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

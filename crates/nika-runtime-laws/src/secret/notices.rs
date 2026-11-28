@@ -58,6 +58,7 @@ use nika_kernel::ai::harness::{HarnessNotice, NoticeSeverity};
 use nika_kernel::ai::text::one_line;
 use serde_json::{Map, Value};
 
+use super::hits::{Needle, masked, occurrences};
 use super::{REDACTED, RedactingSink};
 
 /// The fewest bytes of a secret's head that the end of a cut text is masked for.
@@ -71,10 +72,10 @@ const LINES: [(&str, usize); 2] = [
 
 /// The folded forms of the run's secrets, each as written and JSON-escaped: never empty (a
 /// secret of blanks only folds to nothing), each once.
-pub(super) fn forms_of(needles: &[(String, String)]) -> Vec<String> {
+pub(super) fn forms_of(needles: &[Needle]) -> Vec<String> {
     let mut forms: Vec<String> = Vec::new();
-    for (raw, escaped) in needles {
-        for form in [one_line(raw), one_line(escaped)] {
+    for needle in needles {
+        for form in [one_line(&needle.raw), one_line(&needle.escaped)] {
             if !form.is_empty() && !forms.contains(&form) {
                 forms.push(form);
             }
@@ -96,19 +97,6 @@ fn understood(key: &str, value: &Value) -> bool {
     }
 }
 
-/// Every occurrence of `form` in `text`, overlapping ones included: each search starts one
-/// character after the last occurrence found.
-fn occurrences(text: &str, form: &str) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text.get(from..).and_then(|rest| rest.find(form)) {
-        let start = from + at;
-        found.push(start..start + form.len());
-        from = start + text[start..].chars().next().map_or(1, char::len_utf8);
-    }
-    found
-}
-
 /// Where the longest tail of `body` that is a head of `form` starts, from [`HEAD_MIN`] bytes.
 fn head_start(body: &str, form: &str) -> Option<usize> {
     let first = form.as_bytes().first()?;
@@ -117,28 +105,6 @@ fn head_start(body: &str, form: &str) -> Option<usize> {
     (from..=last)
         .filter(|&at| body.as_bytes().get(at) == Some(first) && body.is_char_boundary(at))
         .find(|&at| form.starts_with(&body[at..]))
-}
-
-/// `text` with the union of `hits` masked: sorted, merged where they overlap or touch, and each
-/// merged range replaced by [`REDACTED`], once.
-fn masked(text: &str, mut hits: Vec<Range<usize>>) -> String {
-    hits.sort_by_key(|hit| hit.start);
-    let mut union: Vec<Range<usize>> = Vec::with_capacity(hits.len());
-    for hit in hits {
-        match union.last_mut() {
-            Some(last) if hit.start <= last.end => last.end = last.end.max(hit.end),
-            _ => union.push(hit),
-        }
-    }
-    let mut masked = String::with_capacity(text.len());
-    let mut copied = 0;
-    for hit in union {
-        masked.push_str(&text[copied..hit.start]);
-        masked.push_str(REDACTED);
-        copied = hit.end;
-    }
-    masked.push_str(&text[copied..]);
-    masked
 }
 
 impl RedactingSink<'_> {

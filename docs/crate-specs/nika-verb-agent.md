@@ -452,8 +452,10 @@ configured model apart from that reported responder.
 `AgentOutput.seat` (`SeatReport`) carries what a seat said about its turn: the
 stop word, the source of the token counts (`None` when the seat reported none:
 the tokens are unknown and a declared `max_tokens_total` reads `unjudged`), the
-context occupancy, the adapter's unbilled cost estimate, the last message a
-`schema:` judges and, once that message validated, the turn's whole text. A
+context occupancy, the adapter's unbilled cost estimate, the turn's last
+message when it held several (the value of a task without `schema:`, and what
+a `schema:` judges) and, when the value is that message (validated under a
+`schema:`), the turn's whole text, each message on a line of its own. A
 turn that did not end fails before its value is judged: `max_tokens` is
 `FinalCut` (`NIKA-AGENT-006`), and `refusal`, `max_turn_requests`, `cancelled`
 (the agent path never sends `session/cancel` and refuses a request with the

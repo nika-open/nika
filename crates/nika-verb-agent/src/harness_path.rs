@@ -504,9 +504,10 @@ fn completed_output(
         outcome.usage = None;
         outcome.usage_source = None;
     }
-    let seat = crate::harness_turn::report(&outcome, input);
+    let mut seat = crate::harness_turn::report(&outcome, input);
+    let text = crate::harness_turn::value_of(outcome.output, &mut seat, input.schema.is_some());
     let mut out = AgentOutput::new(
-        AgentValue::Text(outcome.output),
+        AgentValue::Text(text),
         AgentStopReason::Completed,
         1,
         weight.unwrap_or(0),

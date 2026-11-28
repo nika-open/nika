@@ -903,7 +903,7 @@ fn a_floor_blocked_exec_host_is_noted_never_inferred() {
 }
 
 /// A request that sends `secrets.token` to `HOST`; `EGRESS` is the secret's rule list.
-const SECRET_REQUEST: &str = "\
+const PUSH_REQUEST: &str = "\
 nika: carried
 secrets:
   token:
@@ -919,15 +919,13 @@ tasks:
         headers: { authorization: \"Bearer ${{ secrets.token }}\" }
 ";
 
-fn secret_source(egress: &str, host: &str) -> String {
-    SECRET_REQUEST
-        .replace("EGRESS", egress)
-        .replace("HOST", host)
+fn push_source(egress: &str, host: &str) -> String {
+    PUSH_REQUEST.replace("EGRESS", egress).replace("HOST", host)
 }
 
-fn secret_request(egress: &str, host: &str) -> RawWorkflow {
+fn push_workflow(egress: &str, host: &str) -> RawWorkflow {
     parse(
-        &secret_source(egress, host),
+        &push_source(egress, host),
         FileId::new(0),
         ParseMode::Strict,
     )
@@ -938,7 +936,7 @@ fn secret_request(egress: &str, host: &str) -> RawWorkflow {
 /// printed block grants the host, and it re-checks clean.
 #[test]
 fn the_printed_block_grants_a_host_the_secret_is_cleared_for() {
-    let source = secret_source(
+    let source = push_source(
         "[{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
         "crm.example.com",
     );
@@ -966,7 +964,7 @@ fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
         ("[]", false),
         ("[{ to: \"nika:fetch\", host: \"crm.example.com\" }]", true),
     ] {
-        let wf = secret_request(egress, "other.example.com");
+        let wf = push_workflow(egress, "other.example.com");
         let block = infer_block(&wf);
         assert!(
             block.permits.net.as_ref().is_none_or(|n| n.http.is_empty()),
@@ -1004,7 +1002,7 @@ fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
 /// that would say « add the resolved host(s) » says where the secret would go instead.
 #[test]
 fn a_computed_host_note_is_reworded_when_the_secret_is_not_cleared_for_it() {
-    let source = SECRET_REQUEST
+    let source = PUSH_REQUEST
         .replace("EGRESS", "[]")
         .replace("https://HOST/leads", "${{ inputs.url }}")
         .replace("secrets:", "inputs:\n  url: { type: string }\nsecrets:");

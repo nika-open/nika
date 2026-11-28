@@ -399,7 +399,7 @@ fn a_grant_beside_a_taught_self_shape_is_left_to_the_owner() {
 
 /// [`SELF_URL`] beside `send`, a request that carries `token`, whose rule pins api.example.com,
 /// which the grant refuses, and `other`, which declares no `egress:`.
-fn beside_two_secrets() -> String {
+fn beside_send() -> String {
     SELF_URL
         .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
         .replace(
@@ -418,7 +418,7 @@ fn beside_two_secrets() -> String {
 /// back by it. Every printed repair still widens nothing.
 #[test]
 fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
-    let source = beside_two_secrets();
+    let source = beside_send();
     let report = check(&parsed(&source));
     assert!(
         net_grants(&report).is_empty(),
@@ -495,7 +495,7 @@ fn a_carried_secret_refused_by_the_grant_alone_is_not_counted_as_a_grant() {
 /// decision: no repair of either report, applied, lets the URL reach a host its owner did not pin.
 #[test]
 fn the_next_report_keeps_the_self_url_on_the_hosts_its_owner_pinned() {
-    let first = beside_two_secrets();
+    let first = beside_send();
     let owner_pinned = ["hooks.example.com"];
     let page: Vec<String> = refusal_repairs(&check(&parsed(&first)))
         .into_iter()

@@ -153,7 +153,7 @@ fn the_absent_block_message_grants_only_a_host_the_secret_may_reach() {
 
 /// `send` puts `token` in the query of a URL whose host is written literally; `permits:` grants
 /// the tool and no host. `RULE` is the host the rule of `token` allows.
-const SECRET_IN_QUERY: &str = r#"nika: secret-in-query
+const QUERY_SEND: &str = r#"nika: secret-in-query
 secrets:
   token:
     source: env
@@ -183,7 +183,7 @@ fn grants_none(fix: &str) -> String {
 /// rule about that host, and both say the same.
 #[test]
 fn a_secret_in_the_url_is_judged_on_the_host_written_before_it() {
-    let allowed = SECRET_IN_QUERY.replace("RULE", "api.example.com");
+    let allowed = QUERY_SEND.replace("RULE", "api.example.com");
     assert_eq!(
         advice(&allowed),
         [
@@ -209,7 +209,7 @@ fn a_secret_in_the_url_is_judged_on_the_host_written_before_it() {
         )
     );
 
-    let elsewhere = SECRET_IN_QUERY.replace("RULE", "crm.example.com");
+    let elsewhere = QUERY_SEND.replace("RULE", "crm.example.com");
     assert_eq!(
         advice(&elsewhere),
         [

@@ -249,6 +249,46 @@ mod tests {
         );
     }
 
+    /// One inference states what the body reaches as [`permits_infer::infer`] does and carries
+    /// the notes [`permits_infer::infer_block`] prints: `send` carries `token` to
+    /// api.example.com, which the rule of `token` does not allow, so the block leaves that host
+    /// out and its note names it, while `needed` keeps it.
+    #[test]
+    fn a_host_the_block_leaves_out_stays_in_needed() {
+        let yaml = "nika: w\nsecrets:\n  token: { source: env, key: TOKEN, egress: [{ to: \
+                    \"nika:fetch\", host: \"crm.example.com\" }] }\npermits:\n  tools: \
+                    [\"nika:fetch\"]\ntasks:\n  send:\n    invoke: { tool: \"nika:fetch\", args: { \
+                    url: \"https://api.example.com/v1\", headers: { x-token: \
+                    \"${{ secrets.token }}\" } } }\n";
+        let workflow = wf(yaml);
+        let statement = collected(yaml);
+        let body = permits_infer::infer(&workflow);
+        let block = permits_infer::infer_block(&workflow);
+        assert_eq!(
+            statement.needed, body.permits,
+            "`needed` is what the body reaches"
+        );
+        assert_eq!(statement.partial, body.partial, "`partial` is the body's");
+        assert_eq!(statement.notes, block.notes, "the notes are the block's");
+        let hosts = |permits: &Permits| -> Vec<String> {
+            permits
+                .net
+                .iter()
+                .flat_map(|net| net.http.iter().cloned())
+                .collect()
+        };
+        assert_eq!(hosts(&statement.needed), ["api.example.com"]);
+        assert_eq!(hosts(&block.permits), Vec::<String>::new());
+        assert!(
+            statement
+                .notes
+                .iter()
+                .any(|n| n.ends_with("; `api.example.com` is not inferred")),
+            "{:?}",
+            statement.notes
+        );
+    }
+
     /// An exact loopback literal in the declared boundary is STATED
     /// (#395): the informational note names the entry and the clearing —
     /// and an ordinary public grant stays silent.

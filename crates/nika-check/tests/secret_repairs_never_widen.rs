@@ -388,6 +388,44 @@ fn the_self_shape_is_not_taught_beside_a_grant_the_same_report_prints() {
     );
 }
 
+/// The same self shape beside a request that carries `token`, whose rule pins a host the grant
+/// refuses, and `other`, which declares no `egress:`: that request's repairs are the narrow
+/// ones, so the report prints no grant, and the self-URL refusal neither claims one nor is held
+/// back by it. Every printed repair still widens nothing.
+#[test]
+fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
+    let source = SELF_URL
+        .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
+        .replace(
+            "permits:\n",
+            "  token:\n    source: env\n    key: TOKEN\n    egress:\n      - to: \"nika:fetch\"\n\
+             \x20       host: \"api.example.com\"\n  other: { source: env, key: OTHER }\npermits:\n",
+        )
+        + "  send:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \
+           \"https://api.example.com/v1\"\n        headers: { x-token: \"${{ secrets.token }}\", \
+           x-other: \"${{ secrets.other }}\" }\n";
+    let report = check(&parsed(&source));
+    assert!(
+        net_grants(&report).is_empty(),
+        "the request with two secrets is told no grant"
+    );
+    assert_eq!(
+        widenings(&source, "hook"),
+        Vec::<String>::new(),
+        "beside a narrow host repair"
+    );
+    let page: Vec<String> = refusal_repairs(&report)
+        .into_iter()
+        .filter(|m| m.contains("(task `page`)"))
+        .collect();
+    assert!(
+        page.len() == 1
+            && !page[0].contains("once the grants this check prints are added")
+            && page[0].contains("write `host_from_self: true` in place of `host:`"),
+        "beside a narrow host repair, the self-URL refusal claims no grant and teaches the shape"
+    );
+}
+
 #[test]
 fn a_url_that_is_the_secret_is_taught_the_self_shape_and_it_clears() {
     assert_eq!(

@@ -118,7 +118,8 @@ pub struct SecretEgress {
 #[must_use]
 /// [`scan_leaks`], each leak told the hosts the repairs of the same report grant in
 /// `permits.net.http` (`escapes` are that report's capability escapes): the grant idiom of an
-/// escape, and the host of every leak whose rule clears a host only the grant refuses. Counted
+/// escape, and the host of every leak whose rule clears a host only the grant refuses, when that
+/// leak's repair prints the grant. Counted
 /// before a self-URL refusal is worded, they keep it from teaching a shape that, applied beside
 /// one of those grants, would let the URL in the secret reach a host no rule pins.
 pub(super) fn scan_leaks_beside(
@@ -131,8 +132,13 @@ pub(super) fn scan_leaks_beside(
         .iter()
         .filter_map(|e| e.fix.as_deref().and_then(crate::destination::granted_host))
         .map(str::to_owned)
+        // A leak's repair prints the grant only for a named secret whose destination is decided.
         .chain(leaks.iter().filter_map(|l| match &l.reason {
-            super::declass::LeakReason::CapabilityMissing { host } => Some(host.clone()),
+            super::declass::LeakReason::CapabilityMissing { host }
+                if l.undecided.is_none() && l.carrier.is_none() =>
+            {
+                Some(host.clone())
+            }
             _ => None,
         }))
         .collect();

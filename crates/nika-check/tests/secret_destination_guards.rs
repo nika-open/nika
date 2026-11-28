@@ -340,3 +340,54 @@ fn a_request_to_the_url_itself_needs_its_own_host_on_every_sink() {
         );
     }
 }
+
+/// [`to_the_url_itself`] with the rule of `hook` on `nika:notify` pinned to hooks.example.com,
+/// which check refuses on a URL that is the secret and repairs with the self shape, and an open
+/// rule on `nika:fetch`. That shape stands for the owner's pin, which hands no host to
+/// `permits.net.http`: a host added there for `ping` would let the URL in the secret reach it
+/// through `nika:notify`, so the note of `--infer-permits` for `ping`, and every repair printed
+/// for it, leave that grant to the owner.
+#[test]
+fn a_request_to_the_url_itself_is_held_to_a_pin_the_report_teaches() {
+    let owner = "is a decision for the person who owns `secrets.hook`";
+    let source = to_the_url_itself(Some("\"hooks.example.com\""), "").replace(
+        "{ to: \"nika:notify\", host_from_self: true }",
+        "{ to: \"nika:notify\", host: \"hooks.example.com\" }",
+    );
+    assert!(
+        source.contains("host: \"hooks.example.com\" }, { to: \"nika:fetch\" }"),
+        "the pin is written"
+    );
+    let workflow = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let report = check(&workflow);
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.task.as_deref() == Some("page")
+                && f.message
+                    .contains("write `host_from_self: true` in place of `host:`")),
+        "the refusal on `page` teaches the self shape"
+    );
+    let ping: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.task.as_deref() == Some("ping"))
+        .map(|f| f.message.as_str())
+        .collect();
+    assert!(
+        !ping.iter().any(|m| {
+            m.contains("add the host to permits.net.http") || m.contains("add the resolved host")
+        }),
+        "{ping:?}"
+    );
+    let found = notes(&source);
+    assert!(
+        found.iter().any(|n| {
+            n.starts_with("`ping` needs the host it computes at run")
+                && n.contains(owner)
+                && n.ends_with("no host is inferred for it")
+        }) && !found.iter().any(|n| n.starts_with("task `ping`")),
+        "{found:?}"
+    );
+}

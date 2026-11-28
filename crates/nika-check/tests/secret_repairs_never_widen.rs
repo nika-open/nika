@@ -432,6 +432,53 @@ fn a_narrow_host_repair_is_not_counted_as_a_grant_the_report_prints() {
     );
 }
 
+/// The same self shape beside `send`, whose URL carries the record of `shape`, which received
+/// `token`: the rule of `token` pins the URL's host and only the grant refuses it. That refusal's
+/// repair moves the read and prints no grant, and no other finding grants the host (a URL with a
+/// value in it is judged at run under a declared grant), so the self-URL refusal claims no grant
+/// and teaches the shape.
+#[test]
+fn a_carried_secret_refused_by_the_grant_alone_is_not_counted_as_a_grant() {
+    let source = SELF_URL
+        .replace(
+            "[\"nika:notify\"]",
+            "[\"nika:notify\", \"nika:jq\", \"nika:fetch\"]",
+        )
+        .replace(
+            "permits:\n",
+            "  token:\n    source: env\n    key: TOKEN\n    egress:\n      - to: \"nika:jq\"\n\
+             \x20     - to: \"nika:fetch\"\n        host: \"api.example.com\"\npermits:\n",
+        )
+        + "  shape:\n    invoke: { tool: \"nika:jq\", args: { expression: \".\", input: \
+           \"${{ secrets.token }}\" } }\n  send:\n    with: { r: \"${{ tasks.shape.output }}\" }\n\
+           \x20   invoke:\n      tool: \"nika:fetch\"\n      args: { url: \
+           \"https://api.example.com/v1?k=${{ with.r }}\" }\n";
+    let report = check(&parsed(&source));
+    let repairs = refusal_repairs(&report);
+    assert!(
+        repairs
+            .iter()
+            .any(|m| m.contains("(task `send`)") && m.contains("reads the record of `shape`")),
+        "`send` is refused on the record it reads"
+    );
+    assert!(net_grants(&report).is_empty(), "no finding grants the host");
+    assert_eq!(
+        widenings(&source, "hook"),
+        Vec::<String>::new(),
+        "beside a carried refusal"
+    );
+    let page: Vec<String> = repairs
+        .into_iter()
+        .filter(|m| m.contains("(task `page`)"))
+        .collect();
+    assert!(
+        page.len() == 1
+            && !page[0].contains("once the grants this check prints are added")
+            && page[0].contains("write `host_from_self: true` in place of `host:`"),
+        "beside a carried refusal, the self-URL refusal claims no grant and teaches the shape"
+    );
+}
+
 /// The repairs of one report applied as printed, then those of the next: the self shape on
 /// `hook`, and `other` taken out of `send`. `send` then carries `token` alone to the host its
 /// rule pins, and `permits.net.http`, which bounds the URL in `secrets.hook` at run, refuses that

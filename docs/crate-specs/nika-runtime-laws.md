@@ -76,9 +76,31 @@ document's provenance states, and it grants no authority.
 `secret::output_fields` serializes the resolved map through a capped writer:
 whole compact JSON within `OUTPUTS_KEPT`, otherwise its exact byte count, or
 a whole-map withheld marker if it cannot be encoded or represented. The
-redacting sink examines terminal output JSON structurally: a secret key or
-any changed value withholds the whole map instead of publishing rewritten
-JSON. Absence, an empty object, truncation and withholding stay distinct.
+redacting sink examines terminal output JSON structurally: a key or a value
+that holds a run secret withholds the whole map instead of publishing
+rewritten JSON. Absence, an empty object, truncation and withholding stay
+distinct.
+
+One rule masks the run's secrets in every text the sink scrubs (an event's
+fields, the notices aside) and in every returned value (`scrub_outputs`,
+which also masks a failed task's record): every hit is found before any is
+masked, and the union of the hits is masked once, each merged run of them
+becoming `***`, so a secret that holds or overlaps another leaves no part of
+either. A hit is an occurrence of a secret, as written or JSON-escaped
+(serde_json's escaping), also where line feeds stand between its bytes: the
+byte `\n`, and for the escaped form the escape `\n` too (never the second
+half of an escaped backslash). The secret without its own line feeds is
+sought in the text without its line feeds, and the hit covers the text from
+the secret's first byte to its last. So a secret a seat said across two
+messages of a turn, which the turn's text sets on lines of their own, is
+masked whole in that text. A secret of line feeds only adds no such hit, a
+secret shorter than 8 bytes is still sought only in the payload fields, and a
+secret whose text without line feeds is shorter than 8 bytes is sought across
+line feeds only there (and in a returned value). The
+rule does not see a secret split between two texts: a task without `schema:`
+takes the turn's last message as its value, and the end of a secret begun in
+an earlier message stands there alone. Nor does it see a secret written with
+any other character between its bytes.
 
 A seat's notices ride a frame as `seat_notices`, a payload field (a JSON array
 of `{attempt, iteration, severity, title, description}` objects whose texts

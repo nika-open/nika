@@ -115,10 +115,10 @@ mod tests {
         );
     }
 
-    /// One secret inside another (`abc` in `abcdef`): the longer is masked
-    /// whole before the shorter can cut it, so no fragment of either remains
-    /// (never `***def`), in the note (a program path both name), the message
-    /// or the details.
+    /// One secret inside another (`abc` in `abcdef`): every hit of both is
+    /// found, then their union is masked once, so no fragment of either
+    /// remains (never `***def`), in the note (a program path both name), the
+    /// message or the details.
     #[test]
     fn a_secret_inside_another_leaves_no_fragment_of_either() {
         let secrets = BTreeMap::from([

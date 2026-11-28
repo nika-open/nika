@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! Where the run's secrets stand in one text, and the text with them masked: the rule the sink
+//! applies to every text it scrubs, an event's fields and a returned value alike (a seat's
+//! notices are folded first, `notices`).
+//!
+//! One rule, no order: every hit is found before any is masked; the hits are merged where they
+//! overlap or touch, and each merged range becomes the marker once. A hit is an occurrence of a
+//! secret, as written or JSON-escaped (`serde_json`'s escaping), overlapping ones included,
+//! also when line feeds stand between any of its bytes. A line feed is the byte `\n`; where the
+//! escaped form is sought it is also the escape `\n` (a backslash then `n`, never the second
+//! half of an escaped backslash), as a field that carries JSON text holds a line break. The
+//! secret without its own line feeds is sought in the text without its line feeds, so a
+//! secret's own line feeds count the same way, and a secret of line feeds only adds no hit
+//! there; each hit found so maps back to the original bytes from its first byte to its last,
+//! the line feeds inside included.
+//!
+//! So a secret a seat said across two messages of a turn, which Nika sets on lines of their
+//! own, is masked whole in the turn's whole text. The rule does not see a secret split between
+//! two texts: the value of a task without `schema:` is the turn's last message, and the tail of
+//! a secret begun in an earlier message stands there alone. Nor a secret rewritten in any other
+//! way (another writer's escapes, any other character between its bytes).
+//!
+//! The search across line feeds keeps the bound of the field: a secret whose own text without
+//! line feeds is shorter than the shortest secret the field may hold is sought only as written,
+//! in both its forms, as the bound judges the search as written by the secret's own length (a
+//! secret of six line feeds and `ab` never masks `ab` in a field that carries no value).
+//!
+//! Cost: a text without a line feed is searched once per form, as before, and once more for a
+//! form that has line feeds of its own; a text with line feeds is also copied once per view
+//! without them (two at most: the plain one, and the one without escapes too), the positions of
+//! its line feeds kept, and searched once more per form. Each secret's forms without line feeds
+//! are made once, with the scrub set. A run of occurrences that overlap or touch is kept as one
+//! range, so a secret that overlaps itself (`0000` in a text of `0`) costs one range per run,
+//! not one per byte.
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use super::REDACTED;
+
+/// The line feed in a text.
+const LINE_FEED: u8 = b'\n';
+
+/// Every occurrence of `form` in `text`, overlapping ones included (each search starts one
+/// character after the last occurrence found), as ranges: an occurrence that starts at or before
+/// the end of the last range extends it, so their union is the same and a run of occurrences is
+/// one range.
+pub(super) fn occurrences(text: &str, form: &str) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|rest| rest.find(form)) {
+        let start = from + at;
+        let end = start + form.len();
+        match found.last_mut() {
+            Some(last) if start <= last.end => last.end = end,
+            _ => found.push(start..end),
+        }
+        from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    found
+}
+
+/// `text` with the union of `hits` masked: sorted, merged where they overlap or touch, and each
+/// merged range replaced by [`REDACTED`], once.
+pub(super) fn masked(text: &str, mut hits: Vec<Range<usize>>) -> String {
+    hits.sort_by_key(|hit| hit.start);
+    let mut union: Vec<Range<usize>> = Vec::new();
+    for hit in hits {
+        match union.last_mut() {
+            Some(last) if hit.start <= last.end => last.end = last.end.max(hit.end),
+            _ => union.push(hit),
+        }
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut copied = 0;
+    for hit in union {
+        masked.push_str(&text[copied..hit.start]);
+        masked.push_str(REDACTED);
+        copied = hit.end;
+    }
+    masked.push_str(&text[copied..]);
+    masked
+}
+
+/// One run secret as the rule seeks it: as written and JSON-escaped, and each of those without
+/// its line feeds, made once with the scrub set.
+pub(super) struct Needle {
+    /// The secret as written.
+    pub(super) raw: String,
+    /// The secret JSON-escaped (`serde_json`'s escaping).
+    pub(super) escaped: String,
+    /// `raw` without the byte `\n`, and `escaped` without it nor the escape `\n`.
+    unbroken: [String; 2],
+}
+
+impl Needle {
+    /// The secret `raw`, and `escaped`, its JSON escape.
+    pub(super) fn new(raw: String, escaped: String) -> Self {
+        let unbroken = [
+            Unbroken::of(&raw, false).text.into_owned(),
+            Unbroken::of(&escaped, true).text.into_owned(),
+        ];
+        Self {
+            raw,
+            escaped,
+            unbroken,
+        }
+    }
+}
+
+/// `text` with every hit of every needle masked (the module's rule); borrowed when there is
+/// none. `shortest` is the shortest secret the field may hold: a secret whose own text without
+/// line feeds is shorter is sought only as written, in both its forms.
+pub(super) fn mask<'t, 'n>(
+    text: &'t str,
+    needles: impl IntoIterator<Item = &'n Needle>,
+    shortest: usize,
+) -> Cow<'t, str> {
+    let holds_feed = text.as_bytes().contains(&LINE_FEED);
+    let holds_escape = text.contains("\\n");
+    let mut views: [Option<Unbroken<'t>>; 2] = [None, None];
+    let mut hits = Vec::new();
+    for needle in needles {
+        let (raw, escaped) = (&needle.raw, &needle.escaped);
+        hits.extend(occurrences(text, escaped));
+        if raw != escaped {
+            hits.extend(occurrences(text, raw));
+        }
+        // The bound is the secret's own: its text without line feeds, as written.
+        let [plain, _] = &needle.unbroken;
+        let short = plain.len() < shortest;
+        let forms = [(raw, false), (escaped, true)];
+        for ((form, of_escaped), whole) in forms.into_iter().zip(&needle.unbroken) {
+            // A needle JSON leaves as it is holds no backslash: without the escape in the text,
+            // its escaped side is the search its raw side made.
+            if of_escaped && raw == escaped && !holds_escape {
+                continue;
+            }
+            let feed = holds_feed || (of_escaped && holds_escape);
+            // Shorter than the field's bound, or nothing a search as written did not find (no
+            // line feed on either side).
+            if whole.is_empty() || short || (!feed && whole == form) {
+                continue;
+            }
+            // Without the escape in the text, the view without it is the plain one.
+            let side = usize::from(of_escaped && holds_escape);
+            let Some(slot) = views.get_mut(side) else {
+                continue;
+            };
+            let view = slot.get_or_insert_with(|| Unbroken::of(text, side == 1));
+            let found = occurrences(&view.text, whole);
+            hits.extend(found.iter().map(|hit| view.original(hit)));
+        }
+    }
+    if hits.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(masked(text, hits))
+    }
+}
+
+/// A text without its line feeds, and where they stood.
+struct Unbroken<'t> {
+    /// The text, each line feed taken out.
+    text: Cow<'t, str>,
+    /// For each line feed taken out, in order: where the text without them goes on after it,
+    /// and how many bytes were taken out up to it, it included.
+    cuts: Vec<(usize, usize)>,
+}
+
+impl<'t> Unbroken<'t> {
+    /// `text` without the byte `\n`; with `escaped`, without the escape `\n` either, an escape
+    /// pair otherwise kept whole (`\\n` is an escaped backslash, then `n`).
+    fn of(text: &'t str, escaped: bool) -> Self {
+        let bytes = text.as_bytes();
+        let (mut kept, mut cuts) = (String::new(), Vec::new());
+        let (mut at, mut copied, mut taken) = (0, 0, 0);
+        while let Some(&byte) = bytes.get(at) {
+            let next = bytes.get(at + 1).copied();
+            let width = match byte {
+                LINE_FEED => 1,
+                b'\\' if escaped && next == Some(b'n') => 2,
+                b'\\' if escaped && next.is_some_and(|next| next != LINE_FEED) => {
+                    at += 2;
+                    continue;
+                }
+                _ => {
+                    at += 1;
+                    continue;
+                }
+            };
+            // Each cut is at an ASCII byte, so both sides are character boundaries.
+            kept.push_str(text.get(copied..at).unwrap_or_default());
+            taken += width;
+            cuts.push((kept.len(), taken));
+            at += width;
+            copied = at;
+        }
+        if cuts.is_empty() {
+            return Self {
+                text: Cow::Borrowed(text),
+                cuts,
+            };
+        }
+        kept.push_str(text.get(copied..).unwrap_or_default());
+        Self {
+            text: Cow::Owned(kept),
+            cuts,
+        }
+    }
+
+    /// The original bytes of `hit`, a range of the text without line feeds: from its first
+    /// byte to its last, the line feeds between them included.
+    fn original(&self, hit: &Range<usize>) -> Range<usize> {
+        let at = |offset: usize| {
+            let cuts = self.cuts.partition_point(|&(after, _)| after <= offset);
+            let taken = (cuts.checked_sub(1)).and_then(|cut| self.cuts.get(cut));
+            offset + taken.map_or(0, |&(_, taken)| taken)
+        };
+        at(hit.start)..at(hit.end.saturating_sub(1)) + 1
+    }
+}

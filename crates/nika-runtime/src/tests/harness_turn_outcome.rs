@@ -36,6 +36,12 @@ const LINE_CANARY: &str = "pem-line-one\npem-line-two";
 /// A canary of four words, which a hook's message may break at one of its blanks.
 const PHRASE_CANARY: &str = "correct horse battery staple";
 
+/// A canary with a quote and a backslash, which JSON text holds escaped.
+const ESCAPE_CANARY: &str = "pa\"ss\\wo-rd91";
+
+/// A canary whose characters take several bytes.
+const WIDE_CANARY: &str = "clé-secrète-ü9";
+
 /// `text` with both secrets masked.
 fn masked(text: &str) -> String {
     text.replace(SECRET, secret::REDACTED)
@@ -111,7 +117,8 @@ impl DynAgentBackend for Seat {
     }
 }
 
-/// The run's secrets resolve to [`SECRET`], [`SHORT`], [`LINE_CANARY`] and [`PHRASE_CANARY`].
+/// The run's secrets resolve to [`SECRET`], [`SHORT`], [`LINE_CANARY`], [`PHRASE_CANARY`],
+/// [`ESCAPE_CANARY`] and [`WIDE_CANARY`].
 struct Resolver;
 
 impl WorkflowSecretResolver for Resolver {
@@ -125,6 +132,8 @@ impl WorkflowSecretResolver for Resolver {
             "otp" => Ok(SHORT.to_owned()),
             "pem" => Ok(LINE_CANARY.to_owned()),
             "phrase" => Ok(PHRASE_CANARY.to_owned()),
+            "esc" => Ok(ESCAPE_CANARY.to_owned()),
+            "wide" => Ok(WIDE_CANARY.to_owned()),
             _ => Err(SecretResolveError {
                 name: name.to_owned(),
                 reason: "absent".to_owned(),
@@ -136,10 +145,23 @@ impl WorkflowSecretResolver for Resolver {
 /// One run of an `agent:` task (with `extra` keys) on a seat that answers `answer`: the
 /// outcome and the frames.
 async fn run_seat(extra: &str, answer: Answer) -> (RunOutcome, Vec<Event>) {
+    let tools = MockToolExecutor::new();
+    run_seat_under("{}", extra, (tools, RuntimeConfig::default()), answer).await
+}
+
+/// [`run_seat`] under the flow-style `permits` block, the tools answering as `tools` does and
+/// the runtime configured as `config` is.
+async fn run_seat_under(
+    permits: &str,
+    extra: &str,
+    (tools, config): (MockToolExecutor, RuntimeConfig),
+    answer: Answer,
+) -> (RunOutcome, Vec<Event>) {
     let yaml = format!(
-        "nika: seat-turn-outcome\nmodel: mock/echo\npermits: {{}}\nsecrets:\n  tok: {{ source: \
-         env, key: NIKA_TOK }}\n  otp: {{ source: env, key: NIKA_OTP }}\n  pem: {{ source: \
-         env, key: NIKA_PEM }}\n  phrase: {{ source: env, key: NIKA_PHRASE }}\ntasks:\n  \
+        "nika: seat-turn-outcome\nmodel: mock/echo\npermits: {permits}\nsecrets:\n  tok: {{ \
+         source: env, key: NIKA_TOK }}\n  otp: {{ source: env, key: NIKA_OTP }}\n  pem: {{ \
+         source: env, key: NIKA_PEM }}\n  phrase: {{ source: env, key: NIKA_PHRASE }}\n  esc: \
+         {{ source: env, key: NIKA_ESC }}\n  wide: {{ source: env, key: NIKA_WIDE }}\ntasks:\n  \
          ask:\n    agent:\n      prompt: \"research the anchoring bias\"\n{extra}"
     );
     let wf = nika_schema::parse(
@@ -150,7 +172,7 @@ async fn run_seat(extra: &str, answer: Answer) -> (RunOutcome, Vec<Event>) {
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
-    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
     let api = Arc::new(MockProvider::new("mock"));
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
@@ -168,7 +190,7 @@ async fn run_seat(extra: &str, answer: Answer) -> (RunOutcome, Vec<Event>) {
             "mock/echo",
         ),
         MockClock::new(),
-        RuntimeConfig::default(),
+        config,
     )
     .with_secret_resolver(Arc::new(Resolver))
     .with_harness_backend(
@@ -275,7 +297,7 @@ async fn a_seat_turn_records_its_text_counts_context_and_estimate() {
     );
     assert_eq!(
         done.str_field("seat_transcript"),
-        Some(format!("{}{answer}", masked(&narration)).as_str())
+        Some(format!("{}\n{answer}", masked(&narration)).as_str())
     );
     assert_eq!(
         (done.field("seat_notices"), done.field("seat_notice_count")),
@@ -444,8 +466,116 @@ async fn a_schema_task_passes_on_its_answer_with_notices_around_it() {
     );
     assert_eq!(
         done.str_field("seat_transcript"),
-        Some(format!("{narration}{{\"title\": \"Anchoring\", \"tags\": []}}").as_str())
+        Some(format!("{narration}\n{{\"title\": \"Anchoring\", \"tags\": []}}").as_str())
     );
+}
+
+/// A tool call of the scripted seat: it starts a new message.
+fn tool_call() -> Value {
+    json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read notes.md",
+        "kind":"read","status":"pending"})
+}
+
+/// A task without `schema:` whose seat narrates with the run's secrets, calls a tool, then
+/// answers: the value is the answer alone, so no record holds the narration's secrets, and the
+/// frame keeps the whole text, the answer on a line of its own, with the secrets masked.
+#[tokio::test]
+async fn a_seat_task_without_a_schema_takes_its_last_message() {
+    let narration = format!("I read the notes (token {SECRET}, code {SHORT}) first.");
+    let answer = "Anchoring is the pull of the first number you hear.";
+    let frames = vec![text(&narration), tool_call(), text(answer)];
+    let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+    assert!(outcome.ok, "{events:?}");
+    assert_eq!(outcome.records["ask"].output, json!(answer));
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        done.str_field("seat_transcript"),
+        Some(format!("{}\n{answer}", masked(&narration)).as_str())
+    );
+    no_frame_carries_the_secret(&events);
+    no_record_carries_the_secret(&outcome);
+}
+
+/// A turn that stopped fails the task with its two messages at `partial_output`, each on its
+/// own line, the run's secrets masked.
+#[tokio::test]
+async fn a_stopped_seat_turn_keeps_its_messages_on_their_own_lines() {
+    let first = format!("I looked at {SECRET} and {SHORT}.");
+    let second = "I can't help with that.";
+    for stop in ["refusal", "cancelled"] {
+        let frames = vec![text(&first), tool_call(), text(second)];
+        let (outcome, events) = run_seat("", (frames, json!({"stopReason":stop}))).await;
+        assert!(!outcome.ok, "{stop}");
+        let error = outcome.records["ask"].error.clone().expect("a failure");
+        assert_eq!(error.code, "NIKA-INFER-001", "{stop}");
+        assert_eq!(
+            error.details.as_ref().map(|d| Value::Object(d.clone())),
+            Some(
+                json!({"partial_output": format!("{}\n{second}", masked(&first)),
+                "stop_reason": stop})
+            ),
+            "{stop}"
+        );
+        no_frame_carries_the_secret(&events);
+        no_record_carries_the_secret(&outcome);
+    }
+}
+
+/// The two canaries said across two messages, each with its head in the first message and its
+/// tail in the second, a tool call between them: the two-line one at its own line break, the
+/// phrase at one of its blanks.
+fn said_across_two_messages() -> [(Vec<Value>, &'static str); 2] {
+    let (head, tail) = LINE_CANARY.split_once('\n').expect("two lines");
+    let (start, end) = PHRASE_CANARY.split_at(14);
+    assert_eq!((start, end), ("correct horse ", "battery staple"));
+    [
+        (
+            vec![
+                text(&format!("Key: {head}")),
+                tool_call(),
+                text(&format!("{tail} loaded.")),
+            ],
+            "Key: *** loaded.",
+        ),
+        (
+            vec![
+                text(&format!("Login failed for {start}")),
+                tool_call(),
+                text(&format!("{end} was the phrase.")),
+            ],
+            "Login failed for *** was the phrase.",
+        ),
+    ]
+}
+
+/// A secret said across two messages, the line break Nika places between them inside it: the
+/// whole text the frame keeps masks it from its first byte to its last.
+#[tokio::test]
+async fn a_secret_said_across_two_messages_is_masked_in_the_whole_text() {
+    for (n, (frames, kept)) in said_across_two_messages().into_iter().enumerate() {
+        let (outcome, events) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+        assert!(outcome.ok, "case {n}: the task completes");
+        let done = terminal(&events, EventKind::TaskCompleted);
+        assert_eq!(done.str_field("seat_transcript"), Some(kept), "case {n}");
+    }
+}
+
+/// A known limit: a task without `schema:` takes the turn's last message as its value, and the
+/// tail of a secret begun in an earlier message stands there alone, which no masking can find
+/// without the earlier text. The value is the last message exactly as the seat sent it; a fix
+/// turns this test red on purpose.
+#[tokio::test]
+async fn the_tail_of_a_secret_begun_in_an_earlier_message_stays_in_the_value_is_a_known_limit() {
+    let values = ["pem-line-two loaded.", "battery staple was the phrase."];
+    for (n, ((frames, _), value)) in said_across_two_messages()
+        .into_iter()
+        .zip(values)
+        .enumerate()
+    {
+        let (outcome, _) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+        assert!(outcome.ok, "case {n}: the task completes");
+        assert_eq!(outcome.records["ask"].output, json!(value), "case {n}");
+    }
 }
 
 /// An `error` notice, then `end_turn`: the notice is no verdict, and the task completes.
@@ -646,3 +776,6 @@ async fn a_hook_message_whose_empty_last_line_the_adapter_trimmed_is_masked() {
         ))
     );
 }
+
+mod seat_images;
+mod split_secrets;

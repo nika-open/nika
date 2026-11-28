@@ -238,10 +238,10 @@ pub struct SeatReport {
     /// billed spend, never read by a cost ceiling.
     pub cost_estimate: Option<nika_kernel::ai::harness::HarnessCostEstimate>,
     /// The turn's last message when the turn held several (narration, a tool call, then the
-    /// answer): what a `schema:` judges.
+    /// answer): the value of a task without `schema:`, and what a `schema:` judges.
     pub last_message: Option<String>,
-    /// The turn's whole text when the value is its validated last message, kept for the
-    /// record.
+    /// The turn's whole text, each message on a line of its own, when the value is its last
+    /// message (validated under a `schema:`), kept for the record.
     pub transcript: Option<String>,
     /// How many notices the harness sent apart from its answer during the session's turns
     /// (`AgentEvent::HarnessNotice`): none of them is part of the value.

@@ -320,27 +320,27 @@ fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
 
 /// The repair for a `host:` rule on a request whose destination is the secret itself. The self
 /// shape lets the URL in the secret reach whatever `permits.net.http` admits, so it is taught only
-/// when that grant names the hosts the rules pin and nothing else, and no other repair of the
-/// same report grants a host there: then it keeps the owner's pin. Otherwise it would open the
-/// other entries or the granted hosts, or every host under no `permits:` block, and the repair
-/// names them and leaves that to the person who owns the secret.
+/// when that grant names the hosts the rules pin and nothing else
+/// ([`crate::declass::SinkHosts::teaches_self`]): then it keeps the owner's pin, and every grant
+/// site of the same report counts the secret as one whose URL the grant bounds
+/// ([`crate::destination::Destinations`]), so no grant beside it opens a host. Otherwise it would
+/// open the other entries, or every host under no `permits:` block, and the repair names them,
+/// with the hosts the same report grants, and leaves that to the person who owns the secret.
 fn self_destination_fix(l: &SecretLeak) -> String {
     let secret = &l.secret;
+    if l.hosts.teaches_self() {
+        return format!(
+            "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match \
+             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
+             host in `permits.net.http`, which bounds the URL at run: a host added there later \
+             is one the URL in the secret can reach"
+        );
+    }
     let opened = l.hosts.opened_by_self();
     let granted = opened
         .as_ref()
         .is_some_and(|hosts| hosts.iter().any(|host| l.hosts.only_granted(host)));
     let reach = match opened {
-        Some(opened)
-            if opened.is_empty() && l.hosts.net.as_ref().is_some_and(|n| !n.is_empty()) =>
-        {
-            return format!(
-                "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can \
-                 match it — on that rule, write `host_from_self: true` in place of `host:` and \
-                 keep the host in `permits.net.http`, which bounds the URL at run: a host added \
-                 there later is one the URL in the secret can reach"
-            );
-        }
         Some(opened) if opened.is_empty() => {
             "whatever host `permits.net.http` comes to admit (it admits none)".to_owned()
         }

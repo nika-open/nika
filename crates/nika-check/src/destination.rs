@@ -6,16 +6,17 @@
 //!
 //! A `permits.net.http` grant lets a request reach a host. When the request carries a secret,
 //! the grant lets that secret reach the host too, and where a secret may go is decided by the
-//! person who owns it, in the secret's `egress:` rules (the owner declassifies · ADR-092). So
-//! the destination of a request to a host is **already decided** when every secret the request
-//! carries has an `egress:` rule that allows this tool and this host, and no other secret the
-//! file uses reads its host from its own URL (`host_from_self`) without a rule that pins this
-//! host: `permits.net.http` bounds that URL at run, so the grant would let it reach the host too.
-//! A plain host grant is then correct advice. Otherwise the repair says where the secret would
-//! go, gives the two narrow
-//! ways (a destination the file already allows for that secret, or the secret out of the
-//! request), and leaves the new destination to the owner of the secret: it is never phrased as
-//! the fix, and nothing writes that host on the owner's behalf.
+//! person who owns it, in the secret's `egress:` rules (the owner declassifies · ADR-092). Every
+//! grant also reaches one more URL: while a rule reads its host from the secret
+//! (`host_from_self`), written in the file or taught by a repair of the same report,
+//! `permits.net.http` bounds the URL in that secret at run, so a host added there is one that URL
+//! can reach. The destination of a request to a host is therefore **already decided** when every
+//! secret the request carries has an `egress:` rule that allows this tool and this host, and
+//! every such self-URL secret it does not carry has a rule on the same sink that pins this host,
+//! for any request, one that carries nothing included. A plain host grant is then correct advice.
+//! Otherwise the repair says where the secret, or the URL, would go, gives the narrow ways, and
+//! leaves the new destination to the person who owns the secret: it is never phrased as the fix,
+//! and nothing writes that host on the owner's behalf.
 //!
 //! Every site that names a host grant asks [`Destinations::undecided`] and renders its repair
 //! with [`host_grant_repair`]. The secrets a request carries are the ones the flow analysis finds
@@ -40,47 +41,107 @@ pub(crate) fn facts_of(wf: &RawWorkflow) -> FlowFacts {
     analyze_flow(wf, &waves)
 }
 
-/// The requests that carry a secret, and the rules that decide where each secret may go.
+/// Every request with the secrets it carries, the rules that decide where each secret may go,
+/// and the secrets whose URL `permits.net.http` bounds at run.
 pub(crate) struct Destinations<'w> {
-    /// Task id → its action and every secret its request carries.
+    /// Task id → its action and every secret its request carries (none, for many).
     requests: BTreeMap<&'w str, (&'w RawAction, Vec<&'w str>)>,
     /// Secret name → its declared `egress:` rules.
     rules: BTreeMap<&'w str, &'w [EgressRule]>,
+    /// The self-URL secrets of the report, the one set every grant site asks about.
+    self_urls: Vec<SelfUrl<'w>>,
+}
+
+/// A secret whose URL `permits.net.http` bounds at run, on the sink of the rule that reads its
+/// host from it: a `host_from_self` rule of a secret a task sends, or the self shape the same
+/// report teaches to the refusal of a request whose destination is the secret itself.
+struct SelfUrl<'w> {
+    /// The secret's name.
+    secret: &'w str,
+    /// The sink of that rule.
+    sink: &'w str,
+    /// Whether the shape is a repair of this report rather than a rule of the file.
+    taught: bool,
 }
 
 impl<'w> Destinations<'w> {
-    /// Read the carried secrets from `flow`, computed over `wf`.
+    /// Read the carried secrets from `flow`, computed over `wf`, and the self-URL secrets: the
+    /// ones a rule of the file reads from, and the ones whose refusal this report repairs with
+    /// the self shape ([`crate::declass::SinkHosts::teaches_self`]). That repair is decided
+    /// before any grant is worded, so the set does not depend on the order the sites run in.
     pub(crate) fn of(wf: &'w RawWorkflow, flow: &FlowFacts) -> Self {
         let rules: BTreeMap<&str, &[EgressRule]> = wf
             .secrets
             .iter()
             .map(|(name, decl)| (name.value.as_str(), decl.value.egress.as_slice()))
             .collect();
+        let permits = wf.permits.as_ref().map(|p| &p.value);
         let mut requests = BTreeMap::new();
+        let mut taught = Vec::new();
         for (idx, task) in wf.tasks.iter().enumerate() {
+            let action = &task.value.action;
             let carried: Vec<&'w str> = flow
                 .effect_taints(idx)
                 .filter_map(|trace| rules.get_key_value(trace.secret.as_str()))
                 .map(|(name, _)| *name)
                 .collect();
-            if !carried.is_empty() {
-                requests.insert(task.value.id.value.as_str(), (&task.value.action, carried));
+            for trace in flow.effect_leaks(idx).filter(|t| t.carrier().is_none()) {
+                let Some((name, egress)) = rules.get_key_value(trace.secret.as_str()) else {
+                    continue;
+                };
+                let refused = crate::declass::leak_reason(name, egress, action, permits);
+                if refused == crate::declass::LeakReason::HostOnSelfDestination
+                    && crate::declass::SinkHosts::of(egress, action, permits).teaches_self()
+                {
+                    taught.push(SelfUrl {
+                        secret: name,
+                        sink: crate::declass::sink_id(action),
+                        taught: true,
+                    });
+                }
             }
+            requests.insert(task.value.id.value.as_str(), (action, carried));
         }
-        Self { requests, rules }
+        let mut self_urls: Vec<SelfUrl<'w>> = rules
+            .iter()
+            .filter(|(name, _)| {
+                requests
+                    .values()
+                    .any(|(_, carried)| carried.contains(*name))
+            })
+            .flat_map(|(name, egress)| {
+                egress
+                    .iter()
+                    .filter(|rule| rule.host_from_self)
+                    .map(|rule| SelfUrl {
+                        secret: name,
+                        sink: rule.to.as_str(),
+                        taught: false,
+                    })
+            })
+            .collect();
+        self_urls.extend(taught);
+        Self {
+            requests,
+            rules,
+            self_urls,
+        }
     }
 
     /// The first secret `task`'s request carries whose `egress:` does not already allow this
-    /// tool and the request's destination, else the secret whose URL a grant for this request
-    /// would let reach its host ([`Self::widened_self_url`]). `None` when the destination is
-    /// decided.
+    /// tool and the request's destination, else the self-URL secrets a grant for this request
+    /// would let reach its host ([`Self::widened_self_urls`]), for a request that carries nothing
+    /// too. `None` when the destination is decided. A task this reader does not know is asked as
+    /// a request whose host is not written.
     pub(crate) fn undecided(&self, task: &str) -> Option<Undecided> {
-        let (action, carried) = self.requests.get(task)?;
+        let Some((action, carried)) = self.requests.get(task) else {
+            return self.widened_self_urls(None, &[]);
+        };
         let Some(secret) = carried.iter().copied().find(|secret| {
             let rules = self.rules.get(secret).copied().unwrap_or(&[]);
             !rules.iter().any(|rule| allows(rule, secret, action))
         }) else {
-            return self.widened_self_url(action, carried);
+            return self.widened_self_urls(Some(action), carried);
         };
         let rules = self.rules.get(secret).copied().unwrap_or(&[]);
         let exec_pins = match action {
@@ -95,52 +156,55 @@ impl<'w> Destinations<'w> {
             secret: secret.to_owned(),
             elsewhere: rules.iter().any(|rule| reaches_hosts(&rule.to)),
             exec_pins,
-            self_url: false,
+            self_urls: Vec::new(),
         })
     }
 
-    /// A secret the request does not carry, which a task of the file uses, with a rule that reads
-    /// its host from the secret (`host_from_self`). `permits.net.http` bounds that URL at run, so
-    /// a grant for this request lets it reach the request's host, unless a rule of that secret on
-    /// the same sink pins the host the request's URL writes. A host the URL does not write (an
-    /// `exec:` command, a URL built from `const:` or computed at run) is not compared, so it
-    /// counts as reached.
-    fn widened_self_url(&self, action: &RawAction, carried: &[&str]) -> Option<Undecided> {
-        let host = crate::declass::literal_dest_host(action);
-        let used = |name: &'w str| {
-            self.requests
-                .values()
-                .any(|(_, secrets)| secrets.contains(&name))
-        };
-        let (secret, _) = self.rules.iter().find(|(name, rules)| {
-            !carried.contains(name)
-                && used(name)
-                && rules.iter().filter(|rule| rule.host_from_self).any(|own| {
-                    host.as_deref().is_none_or(|host| {
-                        !rules.iter().any(|rule| {
-                            rule.to == own.to
-                                && rule
-                                    .host
-                                    .as_deref()
-                                    .is_some_and(|pin| pin.eq_ignore_ascii_case(host))
-                        })
+    /// The self-URL secrets the request does not carry whose URL a grant for it would let reach
+    /// its host: no rule of the secret on the sink of its self rule pins the host the request's
+    /// URL writes. A host the URL does not write (an `exec:` command, a URL built from `const:` or
+    /// computed at run) is not compared, so it counts as reached. Each secret is named once, in
+    /// name order, as a rule of the file when one reads its host from it.
+    fn widened_self_urls(&self, action: Option<&RawAction>, carried: &[&str]) -> Option<Undecided> {
+        let host = action.and_then(crate::declass::literal_dest_host);
+        let mut widened: Vec<(&str, bool)> = self
+            .self_urls
+            .iter()
+            .filter(|own| !carried.contains(&own.secret))
+            .filter(|own| {
+                let rules = self.rules.get(own.secret).copied().unwrap_or(&[]);
+                host.as_deref().is_none_or(|host| {
+                    !rules.iter().any(|rule| {
+                        rule.to == own.sink
+                            && rule
+                                .host
+                                .as_deref()
+                                .is_some_and(|pin| pin.eq_ignore_ascii_case(host))
                     })
                 })
-        })?;
+            })
+            .map(|own| (own.secret, own.taught))
+            .collect();
+        widened.sort_unstable();
+        widened.dedup_by(|later, first| later.0 == first.0);
+        let (first, _) = *widened.first()?;
         Some(Undecided {
-            secret: (*secret).to_owned(),
+            secret: first.to_owned(),
             elsewhere: false,
             exec_pins: Vec::new(),
-            self_url: true,
+            self_urls: widened
+                .into_iter()
+                .map(|(name, taught)| (name.to_owned(), taught))
+                .collect(),
         })
     }
 }
 
-/// A secret a request carries whose destination no rule of it decides, or a secret whose URL a
-/// grant for the request would let reach its host.
+/// A secret a request carries whose destination no rule of it decides, or the secrets whose URL
+/// a grant for the request would let reach its host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Undecided {
-    /// The secret's name.
+    /// The secret's name: the first of `self_urls` when they are set.
     pub(crate) secret: String,
     /// Whether a rule of the secret names a sink that reaches a host, so that the file already
     /// allows it a network destination; without one, the repair offers none.
@@ -149,10 +213,10 @@ pub(crate) struct Undecided {
     /// Check reads no host from a command, so none of them decides the destination; the repair
     /// says so when one names the host the request reaches.
     pub(crate) exec_pins: Vec<String>,
-    /// Whether `secret` is not one the request carries but one whose rule reads its host from the
-    /// secret (`host_from_self`): `permits.net.http` bounds that URL at run, so the grant would
-    /// let it reach the request's host.
-    pub(crate) self_url: bool,
+    /// The self-URL secrets the grant would let reach the request's host, in name order, each
+    /// with whether its self shape is a repair of this report (`true`) rather than a rule of the
+    /// file; empty when `secret` is one the request carries.
+    pub(crate) self_urls: Vec<(String, bool)>,
 }
 
 #[cfg(test)]
@@ -163,7 +227,7 @@ impl Undecided {
             secret: secret.to_owned(),
             elsewhere,
             exec_pins: Vec::new(),
-            self_url: false,
+            self_urls: Vec::new(),
         }
     }
 }
@@ -263,8 +327,8 @@ pub(crate) fn host_grant_repair(
 /// destination is offered only when a rule of the secret allows it one on the network. `host` is
 /// `None` for a host the request computes at run. When a rule of the secret on `exec` names that
 /// host, the repair says why it decides nothing, in the words of the `exec:` leak's repair. For
-/// a secret whose URL the grant would let reach the host (`self_url`), it says so, and leaves
-/// that reach to the person who owns that secret.
+/// the secrets whose URL the grant would let reach the host (`self_urls`), it is
+/// [`self_url_repair`].
 pub(crate) fn secret_host_repair(task: &str, undecided: &Undecided, host: Option<&str>) -> String {
     let secret = &undecided.secret;
     let named_on_exec = host.is_some_and(|host| {
@@ -294,20 +358,67 @@ pub(crate) fn secret_host_repair(task: &str, undecided: &Undecided, host: Option
             "that host".to_owned(),
         ),
     };
-    if undecided.self_url {
-        return format!(
-            "`{task}` needs {to} in `permits.net.http`, which also bounds at run the URL in \
-             `secrets.{secret}`, whose rule reads its host from the secret (`host_from_self`): \
-             adding {that} there would let that URL reach it. Point `{task}` at a host \
-             `permits.net.http` already admits, or restructure. Letting the URL in \
-             `secrets.{secret}` reach {that} is a decision for the person who owns \
-             `secrets.{secret}`"
-        );
+    if !undecided.self_urls.is_empty() {
+        return self_url_repair(task, undecided, &to, &that);
     }
     format!(
         "`{task}` would send `secrets.{secret}` to {to}, {why}: {elsewhere}take the secret out \
          of this request. Letting {that} receive `secrets.{secret}` is a decision for the person \
          who owns that secret"
+    )
+}
+
+/// The repair of a grant that would let the URL in each of `undecided.self_urls` reach the
+/// request's host (`to`, `that` once named): `permits.net.http` bounds that URL at run, whether a
+/// rule of the file reads its host from the secret or the repair this check prints for it does.
+/// The narrow ways come first, and that reach is left to the person who owns each secret.
+fn self_url_repair(task: &str, undecided: &Undecided, to: &str, that: &str) -> String {
+    let named: Vec<String> = undecided
+        .self_urls
+        .iter()
+        .map(|(name, _)| format!("`secrets.{name}`"))
+        .collect();
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    let urls = listed(&named);
+    let taught = undecided.self_urls.iter().any(|(_, taught)| *taught);
+    let (bound, reach, owners) = match undecided.self_urls.as_slice() {
+        [(name, _)] => (
+            format!(
+                "the URL in {urls}, whose rule reads its host from the secret \
+                 (`host_from_self`){}",
+                if taught {
+                    " once the repair this check prints for it is applied"
+                } else {
+                    ""
+                }
+            ),
+            "that URL",
+            format!("the person who owns `secrets.{name}`"),
+        ),
+        _ => (
+            format!(
+                "the URLs in {urls}, whose rules read their host from the secret \
+                 (`host_from_self`){}",
+                if taught {
+                    ", in the file or once the repairs this check prints are applied"
+                } else {
+                    ""
+                }
+            ),
+            "those URLs",
+            "the people who own those secrets".to_owned(),
+        ),
+    };
+    let letting = if named.len() == 1 {
+        "the URL"
+    } else {
+        "the URLs"
+    };
+    format!(
+        "`{task}` needs {to} in `permits.net.http`, which also bounds at run {bound}: adding \
+         {that} there would let {reach} reach it. Point `{task}` at a host `permits.net.http` \
+         already admits, or restructure. Letting {letting} in {urls} reach {that} is a decision \
+         for {owners}"
     )
 }
 

@@ -299,6 +299,16 @@ impl SinkHosts {
         Some(opened)
     }
 
+    /// Whether the self shape keeps the owner's pin, so the repair of a `host:` rule on a request
+    /// whose destination is the secret itself teaches it: `permits.net.http` names a host, and no
+    /// entry of it, nor any host the same report grants there, is opened ([`Self::opened_by_self`]).
+    pub(crate) fn teaches_self(&self) -> bool {
+        self.net.as_ref().is_some_and(|net| !net.is_empty())
+            && self
+                .opened_by_self()
+                .is_some_and(|opened| opened.is_empty())
+    }
+
     /// Whether `host` is one the same report grants, not an entry `permits.net.http` holds.
     pub(crate) fn only_granted(&self, host: &str) -> bool {
         self.net

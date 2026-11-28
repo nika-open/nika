@@ -335,12 +335,13 @@ fn the_self_shape_is_offered_only_when_the_network_grant_is_the_pin() {
     }
 }
 
-/// The same self shape beside a request with no secret to a host the grant refuses: that request
-/// is told the plain grant, which would widen `permits.net.http` past the pin, so the self shape
-/// is not taught beside it. Applying every printed repair together never lets the URL in the
-/// secret reach a host its owner did not pin.
+/// The same self shape beside `get`, a request that carries nothing, to a host the grant
+/// refuses. The report teaches the self shape, so `permits.net.http` becomes the bound of the URL
+/// in the secret: `get` is not told the plain grant, which would let that URL reach its host, and
+/// its repair leaves that to the owner of the secret. Applied, the self shape clears the refusal,
+/// and the next report still prints no grant.
 #[test]
-fn the_self_shape_is_not_taught_beside_a_grant_the_same_report_prints() {
+fn a_grant_beside_a_taught_self_shape_is_left_to_the_owner() {
     let source = SELF_URL
         .replace("[\"nika:notify\"]", "[\"nika:notify\", \"nika:fetch\"]")
         .replace(
@@ -348,43 +349,51 @@ fn the_self_shape_is_not_taught_beside_a_grant_the_same_report_prints() {
             "\ntasks:\n  get:\n    invoke:\n      tool: \"nika:fetch\"\n      \
                   args: { url: \"https://api.example.com/v1\" }\n",
         );
+    let owner = "Letting the URL in `secrets.hook` reach api.example.com is a decision for the \
+                 person who owns `secrets.hook`";
+    let of_get = |report: &CheckReport| -> Vec<String> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
+            .map(|f| f.message.clone())
+            .collect()
+    };
     let report = check(&parsed(&source));
     assert_eq!(
         net_grants(&report),
-        ["api.example.com"],
-        "the request with no secret is told the plain grant"
+        Vec::<String>::new(),
+        "the request that carries nothing is told no plain grant"
+    );
+    let get = of_get(&report);
+    assert!(
+        get.len() == 1 && get[0].contains(owner),
+        "its repair leaves the grant to the owner of the secret: {get:?}"
     );
     assert_eq!(
         widenings(&source, "hook"),
         Vec::<String>::new(),
-        "beside a printed grant"
+        "beside the request"
     );
     let repairs = refusal_repairs(&report);
     assert!(
         repairs.len() == 1
-            && !repairs[0].contains("host_from_self: true` in place")
-            && repairs[0].contains("api.example.com")
-            && repairs[0].contains("a decision for the person who owns `secrets.hook`"),
-        "the self-URL refusal beside a printed grant names the host it would open"
+            && repairs[0].contains("write `host_from_self: true` in place of `host:`"),
+        "the self-URL refusal is taught the shape"
     );
-    let mut applied = source.replace(
-        "http: [\"hooks.example.com\"]",
-        "http: [\"hooks.example.com\", \"api.example.com\"]",
+    let applied = source.replace(
+        "host: \"hooks.example.com\"\npermits",
+        "host_from_self: true\npermits",
     );
-    if repairs
-        .iter()
-        .any(|m| m.contains("write `host_from_self: true`"))
-    {
-        applied = applied.replace(
-            "host: \"hooks.example.com\"\npermits",
-            "host_from_self: true\npermits",
-        );
-    }
     let after = check(&parsed(&applied));
     assert!(
-        !refusal_repairs(&after).is_empty()
-            || self_url_opens(&parsed(&applied), &after, "hook").is_empty(),
-        "every printed repair applied together keeps the URL in the secret on its pinned host"
+        refusal_repairs(&after).is_empty() && net_grants(&after).is_empty(),
+        "the self shape applied clears the refusal, and no grant is printed"
+    );
+    let get = of_get(&after);
+    assert!(
+        get.len() == 1 && get[0].contains(owner),
+        "the next report still leaves the grant to the owner of the secret: {get:?}"
     );
 }
 

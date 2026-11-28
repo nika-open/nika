@@ -210,3 +210,71 @@ fn a_loopback_host_a_secret_would_reach_is_left_to_the_owner() {
         "{found:?}"
     );
 }
+
+/// `page` sends to the URL in `secrets.hook`, whose rule reads its host from the secret, beside
+/// `get`, which carries nothing, under `permits` (`None`: no block) and with `url`.
+fn beside_hook(permits: Option<&str>, url: &str) -> String {
+    let permits = permits.map_or(String::new(), |net| {
+        format!(
+            "permits:\n  tools: [\"nika:notify\", \"nika:fetch\"]\n  net: {{ http: [{net}] }}\n"
+        )
+    });
+    format!(
+        "nika: self-hook\ninputs:\n  h: {{ type: string }}\nsecrets:\n  hook: {{ source: env, \
+         key: HOOK, egress: [{{ to: \"nika:notify\", host_from_self: true }}] }}\n{permits}\
+         tasks:\n  page:\n    invoke: {{ tool: \"nika:notify\", args: {{ channel: webhook, \
+         target: \"${{{{ secrets.hook }}}}\", message: down }} }}\n  get:\n    invoke: {{ tool: \
+         \"nika:fetch\", args: {{ url: \"{url}\" }} }}\n"
+    )
+}
+
+/// While the URL in `secrets.hook` reads its host from the secret, `permits.net.http` bounds it
+/// at run, so a grant for `get`, which carries nothing, would let that URL reach `get`'s host.
+/// The sites the sweep of the display does not reach say so and leave it to the owner of the
+/// secret: the tool grant under no `permits:` block, the grant of a host computed at run under a
+/// grant that names none, and the note `--infer-permits` prints for a host computed at run.
+#[test]
+fn a_grant_beside_a_self_url_is_left_to_its_owner_at_every_site() {
+    let owner = "is a decision for the person who owns `secrets.hook`";
+    let of_get = |source: &str| -> Vec<String> {
+        let workflow = parse(source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        check(&workflow)
+            .findings
+            .into_iter()
+            .filter(|f| {
+                f.task.as_deref() == Some("get")
+                    && matches!(f.code.as_deref(), Some("NIKA-SEC-004" | "NIKA-AUTH-006"))
+            })
+            .map(|f| f.message)
+            .collect()
+    };
+    let no_block = beside_hook(None, "https://api.example.com/v1");
+    let found = of_get(&no_block);
+    assert!(
+        found.len() == 1
+            && found[0].contains("fix: add \"nika:fetch\" to permits.tools; `get` needs")
+            && found[0].contains(owner)
+            && !found[0].contains("the host to permits.net.http"),
+        "under no `permits:` block: {found:?}"
+    );
+    let computed = beside_hook(Some(""), "https://${{ inputs.h }}/v1");
+    let found = of_get(&computed);
+    assert!(
+        found.len() == 1
+            && found[0].contains("`get` needs the host it computes at run in `permits.net.http`")
+            && found[0].contains(owner)
+            && !found[0].contains("add the host to permits.net.http"),
+        "a host computed at run: {found:?}"
+    );
+    let declared = beside_hook(Some("\"hooks.example.com\""), "https://${{ inputs.h }}/v1");
+    let found = notes(&declared);
+    assert!(
+        found
+            .iter()
+            .any(|n| n.starts_with("`get` needs the host it computes at run")
+                && n.contains(owner)
+                && n.ends_with("no host is inferred for it"))
+            && !found.iter().any(|n| n.starts_with("task `get`")),
+        "the note of `--infer-permits`: {found:?}"
+    );
+}

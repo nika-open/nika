@@ -380,16 +380,17 @@ its turn. Then it closes the session if the application offers
 group. The task still fails with its timeout (`NIKA-TIMEOUT-001`, never
 retried), and its error keeps the text the turn had written, masked like
 any other output, as `partial_output`, with the application's
-`stop_reason` (`unanswered` when it did not end the turn in time). During a
-schema repair, `partial_output` is the first answer. The close counts in
-the budget: a turn that ended just before the timeout, whose session was
-still closing when the timer fired, fails with its timeout too, and its
-whole answer is its `partial_output`. A seat task therefore ends at most 8
-seconds after its `timeout:`. A sibling's failure under `fail_fast`, an
-operator's stop and a pause on a permission drop the session at once and
-keep no text. A permission the application asks once its session is
-closing, after the task's last turn, is never granted, whatever the
-workflow's `permits:` allow.
+`stop_reason` (`unanswered` when it did not end the turn in time). During
+a schema repair, `partial_output` is the first answer and the error has no
+`stop_reason`: it is the repair's own failure, which keeps that answer.
+The close counts in the budget: a turn that ended just before the timeout,
+whose session was still closing when the timer fired, fails with its
+timeout too, and its whole answer is its `partial_output`. A seat task
+therefore ends at most 8 seconds after its `timeout:`. A sibling's failure
+under `fail_fast`, an operator's stop and a pause on a permission drop the
+session at once and keep no text. A permission the application asks once
+its session is closing, after the task's last turn, is never granted,
+whatever the workflow's `permits:` allow.
 
 The process group holds everything the application starts, unless a
 process moves itself to a group of its own. With claude-agent-acp 0.81.1

@@ -6,7 +6,8 @@
   session when the application offers `session/close` (up to 2 seconds).
   The task still fails with `NIKA-TIMEOUT-001` and is never retried; its
   error now keeps the turn's text, masked, as `partial_output`, with the
-  application's `stop_reason`, and during a schema repair the first answer.
+  application's `stop_reason`; during a schema repair it keeps the first
+  answer alone, with no `stop_reason`.
   The stopped turn counts as one unpriced call, with the counts the
   application reported for it, and a first answer whose repair the timer
   kept from the application counts once. A timer that fires before the

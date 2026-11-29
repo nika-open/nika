@@ -576,7 +576,8 @@ group.
   never retried or backed off once the stop is asked, and an attempt that starts once it is
   asked, after a backoff the timer fired in, opens no session); a stopped seat turn adds
   `partial_output` (masked) and `stop_reason` to its details, and the counts it reported to the
-  record, as one unpriced call; a stop during a schema repair keeps the first turn's message.
+  record, as one unpriced call; a stop during a schema repair keeps the first turn's message
+  alone, with no `stop_reason` (the repair's own failure).
   The close counts in the budget: a turn that ended before the timer fired, its session still
   closing, fails the same way, with its stop reason (`end_turn`) and its whole text. So a seat
   task stopped at its `timeout:` ends at most 8 s after it.

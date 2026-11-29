@@ -468,25 +468,27 @@ runtime asked the stop (`AgentInput::seat_stop`), no ask is judged or granted,
 no repair is sent and the terminal turn is never a value; an attempt that would
 open a session under an asked stop fails at once with
 `HarnessStoppedBeforeTurn` (wire `NIKA-INFER-001`, no `partial_output`, no stop
-reason, no prompt sent), and so does a session that fails under the asked stop
-before any prompt of it showed itself (the ACP client refuses to write its
-first prompt then), whatever its error says. The runtime replaces it with the
-task's timeout record; a caller that asks the stop itself receives it as it is.
-A task settled at its first turn's end, by an answer or a failure, reads the
-session on to its terminal beat, so the backend closes the session first (the
-backend bounds that wait, the verb keeps no timer); an ask during that close,
-and any ask a backend hands over after `HarnessEvent::SessionClosing`, is never
-judged against the grants nor granted: its lane drops (a deny, by the kernel's
-contract) and it is journaled `deny` as one asked after the turn, refused with
-its reply dropped; a permission the backend refused itself then reads as
-refused by the backend. A stop asked meanwhile turns a settled answer into the
-turn's `HarnessStopped`, with its word (`end_turn` when it gave none) and its
-whole text; with `end_turn`, the agent's word for a stop during the turn too,
-the message says the turn ended and its stop was asked before its session
-completed, and `unanswered` says the agent did not end the turn within the stop
-bound; neither names a `timeout:`. A repair prompt the verb sent that the
-backend never wrote, because it saw the stop first, comes back as the first
-turn's very outcome: the task counts that turn once.
+reason, nothing sent), and so does a session that fails under the asked stop
+before any sign of a prompt came back (the ACP client refuses to write its
+first prompt then, or the session failed once it was written), whatever its
+error says: the seat answered nothing, and no call is counted. The runtime
+replaces it with the task's timeout record; a caller that asks the stop itself
+receives it as it is. A task settled at its first turn's end, by an answer or a
+failure, reads the session on to its terminal beat, so the backend closes the
+session first (the backend bounds that wait, the verb keeps no timer); an ask
+during that close, and any ask a backend hands over after
+`HarnessEvent::SessionClosing`, is never judged against the grants nor granted:
+its lane drops (a deny, by the kernel's contract) and it is journaled `deny` as
+one asked after the turn, refused with its reply dropped; a permission the
+backend refused itself then reads as refused by the backend. A stop asked
+meanwhile turns a settled answer into the turn's `HarnessStopped`, with its
+word (`end_turn` when it gave none) and its whole text; with `end_turn`, the
+agent's word for a stop during the turn too, the message says the turn ended
+and its stop was asked before its session completed, and `unanswered` says the
+agent did not end the turn within the stop bound; neither names a `timeout:`. A
+repair prompt the verb sent that the backend never wrote, because it saw the
+stop first, comes back as the first turn's very outcome: the task counts that
+turn once.
 A turn's counts weigh like a native turn's (fresh input and output), by checked
 arithmetic: counts whose weight overflows are unknown. The token gate refuses a
 repair the first turn already met.

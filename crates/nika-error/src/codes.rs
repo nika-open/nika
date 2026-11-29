@@ -813,10 +813,11 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              step still reaches its host), or pin a seat with `--access <seat>`. \
              A catalog alias (`grok`) is the same seat as its canonical \
              id (`xai`) and uses that seat's key (`XAI_API_KEY`). \
-             A buffered inference call without a task `timeout:` is given \
-             600s, local or cloud (the provider transport also closes a \
-             connection silent that long). To bound it otherwise, set \
-             `timeout: 7m` on the task (next to infer:); a smaller \
+             A buffered inference call ends at the task's `timeout:` \
+             (next to infer:) or at 600s, local or cloud, whichever is \
+             shorter: the answer arrives whole at the end, and the \
+             provider transport closes a connection silent that long, so \
+             a longer `timeout:` cannot extend it. A smaller \
              non-reasoning model answers sooner. Streaming has an \
              idle-read guard, not this total deadline.\n",
         ),
@@ -1384,7 +1385,11 @@ mod tests {
         assert!(help.contains("XAI_API_KEY"), "{help}");
         assert!(help.contains("600s, local or cloud"), "{help}");
         assert!(!help.contains("30s cloud"), "{help}");
-        assert!(help.contains("timeout: 7m"), "{help}");
+        // The remedy must not shorten the deadline that just expired: a
+        // task `timeout:` only ever shortens the 600s on a silent buffered call.
+        assert!(!help.contains("timeout: 7m"), "{help}");
+        assert!(help.contains("whichever is shorter"), "{help}");
+        assert!(help.contains("cannot extend it"), "{help}");
         assert!(help.contains("next to infer:"), "{help}");
     }
 

@@ -116,12 +116,12 @@ pub(crate) fn map_http_err(e: &HttpError) -> ProviderError {
         HttpError::Timeout { .. } => ProviderError::Api {
             status: 408,
             message: format!(
-                "{e}: the task's timeout: when it states one, else the {}s a buffered call \
-                 is given, local or cloud (the provider transport also closes a connection \
-                 silent that long). A buffered answer arrives whole at the end: to bound it \
-                 otherwise, set timeout: on the task (next to infer:), e.g. timeout: 7m; a \
-                 smaller non-reasoning model answers sooner. Streaming has an idle-read \
-                 guard, not this total deadline.",
+                "{e}: the task's timeout: (next to infer:) or the {}s a buffered call is \
+                 given, local or cloud, whichever is shorter. A buffered answer arrives \
+                 whole at the end, and the provider transport closes a connection silent \
+                 that long, so a longer timeout: cannot extend it. A smaller non-reasoning \
+                 model answers sooner. Streaming has an idle-read guard, not this total \
+                 deadline.",
                 BUFFERED_DEFAULT_TIMEOUT.as_secs(),
             ),
         },
@@ -548,12 +548,16 @@ mod tests {
                 ProviderError::Api { status, message } => {
                     assert_eq!(*status, 408);
                     assert!(message.contains(&format!("{duration_ms}ms")), "{message}");
-                    // The deadline is named for what it is: the task's own, else the one
-                    // buffered default; no class default is claimed any more.
-                    assert!(message.contains("the task's timeout: when it states one"));
+                    // The deadline is named for what it is: the task's own or the one
+                    // buffered default, whichever is shorter (the transport's idle-read
+                    // guard caps a silent call at 600s); no class default is claimed.
+                    assert!(message.contains("the task's timeout:"), "{message}");
                     assert!(message.contains("600s a buffered call"), "{message}");
+                    assert!(message.contains("whichever is shorter"), "{message}");
                     assert!(!message.contains("30s cloud"), "{message}");
-                    assert!(message.contains("timeout: 7m"), "{message}");
+                    // The remedy never shortens the deadline that just expired.
+                    assert!(!message.contains("timeout: 7m"), "{message}");
+                    assert!(message.contains("cannot extend it"), "{message}");
                     assert!(message.contains("next to infer:"), "{message}");
                     assert!(message.contains("smaller non-reasoning"), "{message}");
                 }

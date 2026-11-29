@@ -246,7 +246,12 @@ impl TurnEnd {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum TurnEvent {
-    /// A chunk of the agent's answer text.
+    /// A chunk of the agent's answer text, as sent. A chunk that starts a new message of the
+    /// turn after its text (a tool call came before it, or it carries another `messageId`, or an
+    /// id after chunks without one) starts with the line break (`\n`) that sets the message
+    /// apart, unless that text already ends with one or the chunk starts with one: a turn's
+    /// answer chunks join into its text with each message on a line of its own. The first chunk
+    /// of a turn gets none.
     Answer {
         /// The text delta.
         text: String,

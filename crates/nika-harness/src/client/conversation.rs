@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
+use super::turn::Messages;
 use super::{
     Driver, ID_INITIALIZE, ID_SESSION_NEW, answered_error, parse_payload, read_bounded_line,
     session_err,
@@ -134,6 +135,8 @@ struct Turn {
     open: BTreeMap<String, Option<String>>,
     allowed: u32,
     denied: Vec<String>,
+    /// Where the turn's messages start: its own, so the turn's first chunk gets no line break.
+    messages: Messages,
 }
 
 impl Turn {
@@ -148,6 +151,7 @@ impl Turn {
             open: BTreeMap::new(),
             allowed: 0,
             denied: Vec::new(),
+            messages: Messages::default(),
         }
     }
 
@@ -405,6 +409,9 @@ where
     }
 
     /// One update of this session: answer and thought text, tool frames; the rest is activity.
+    /// An answer chunk is told as the agent path publishes it: after the line break that sets a
+    /// new message of the turn apart from its text before it (`turn.rs`). A tool call ends the
+    /// message before it; a thought or a notice starts, ends and splits none.
     async fn update(
         &mut self,
         session: &str,
@@ -424,6 +431,9 @@ where
         let Some(turn) = turn else {
             return Ok(());
         };
+        if wire::is_tool_call(&update) {
+            turn.messages.tool_call();
+        }
         let read_text = || update.pointer("/content/text").and_then(Value::as_str);
         let text = (update.pointer("/content/type").and_then(Value::as_str) == Some("text"))
             .then(read_text)
@@ -432,6 +442,7 @@ where
         let event = match (kind, text) {
             (Some("agent_message_chunk"), Some(text)) => {
                 turn.progress.reach(Phase::Answer);
+                let text = turn.messages.chunk(text, wire::chunk_message_id(&update));
                 Some(TurnEvent::Answer { text })
             }
             (Some("agent_thought_chunk"), Some(text)) => Some(TurnEvent::Thought { text }),

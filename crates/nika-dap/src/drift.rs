@@ -1076,7 +1076,7 @@ mod tests {
         for kept in ["`permits.exec` entry `cp`", "`permits.fs."] {
             assert!(
                 !advice.iter().any(|a| a.contains(kept)),
-                "a harness agent keeps the exec and fs grants its bridge judges"
+                "{kept}: the bridge judges this grant, so it is kept"
             );
         }
         for judged in [
@@ -1085,7 +1085,7 @@ mod tests {
         ] {
             assert!(
                 advice.iter().any(|a| a.contains(judged)),
-                "a harness agent keeps the exec and fs grants its bridge judges"
+                "{judged}: a grant no task uses still drifts"
             );
         }
         // An undeclared route a machine plan seats is bridged by the caller.

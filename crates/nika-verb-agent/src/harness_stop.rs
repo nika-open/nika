@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The stop the runtime asks of a seat's turn when the task's `timeout:` expires
+//! ([`AgentInput::seat_stop`]), instead of dropping the session and the turn with it.
+//!
+//! The seat path carries the stop on its session request; the runtime asks it and keeps polling
+//! this task for a bounded grace ([`nika_kernel::ai::harness::HarnessStop::GRACE`]). From the
+//! moment it is asked:
+//!
+//! - no ask is judged any more: each one the session hands over is journaled `deny` on the
+//!   plane it would have exercised and its reply dropped, so the harness hears `cancelled` and
+//!   nothing is granted; an operator's bound verdict is not spent on it;
+//! - no repair prompt is sent: a first turn that ends with its lane open drops the lane, and
+//!   the session's terminal beat is waited for, so the session is closed before it is dropped;
+//! - the terminal turn is never a value: the task fails with the turn's normal failure,
+//!   [`VerbAgentError::HarnessStopped`], carrying the agent's stop reason and every message the
+//!   turn received, or [`UNANSWERED`] when the agent did not end its turn within the stop
+//!   bound. During a repair turn the repair's failure keeps the first turn's message instead
+//!   (`harness_repair`). The runtime turns either into the task's timeout failure, which keeps
+//!   the text as its partial output.
+
+use nika_cap::HarnessGate;
+use nika_kernel::ai::harness::HarnessOutcome;
+
+use crate::{AgentEvent, AgentInput, VerbAgentError};
+
+/// The stop reason of a stopped turn the agent did not end within the stop bound: no word of
+/// the agent's, and no protocol word.
+pub(crate) const UNANSWERED: &str = "unanswered";
+
+/// Whether the runtime asked the seat's turn to stop.
+pub(crate) fn asked(input: &AgentInput) -> bool {
+    (input.seat_stop.as_ref()).is_some_and(nika_kernel::ai::harness::HarnessStop::is_requested)
+}
+
+/// The failure a turn stopped at the runtime's request is: the turn's own, with its text.
+pub(crate) fn stopped(outcome: &HarnessOutcome) -> VerbAgentError {
+    let stop_reason = (outcome.stop_reason.as_ref()).map_or(UNANSWERED, |stop| stop.as_str());
+    VerbAgentError::HarnessStopped {
+        stop_reason: stop_reason.to_owned(),
+        partial_output: outcome.output.clone(),
+        spend: Box::default(),
+    }
+}
+
+/// The witness of an ask handed over after the stop: refused on the plane the judge names,
+/// never judged against the grants and never granted.
+pub(crate) fn refused_ask(gate: String, judged: &HarnessGate) -> AgentEvent {
+    let plane = match *judged {
+        HarnessGate::Inside { plane, .. } | HarnessGate::Outside { plane, .. } => plane,
+    };
+    AgentEvent::PermissionJudged {
+        plane,
+        gate,
+        decision: "deny",
+        why: "the task's `timeout:` stopped the turn: the ask is answered `cancelled`, never \
+              granted"
+            .to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nika_kernel::ai::harness::{HarnessStop, HarnessStopReason};
+
+    /// A stop is asked only through the input's own stop, once the runtime asked it.
+    #[test]
+    fn a_stop_is_asked_only_once_the_runtime_asked_it() {
+        let mut input = AgentInput::new("p");
+        assert!(!asked(&input), "no stop carried");
+        let stop = HarnessStop::new();
+        input.seat_stop = Some(stop.clone());
+        assert!(!asked(&input), "carried, not asked");
+        let _ = stop.request();
+        assert!(asked(&input));
+    }
+
+    /// The stopped turn keeps the agent's word and its whole text; a turn the agent did not end
+    /// reads `unanswered`, never a protocol word.
+    #[test]
+    fn a_stopped_turn_keeps_its_word_and_its_text() {
+        let answered =
+            HarnessOutcome::new("first. second").with_stop_reason(HarnessStopReason::Cancelled);
+        let unanswered = HarnessOutcome::new("first.");
+        for (outcome, word, text) in [
+            (answered, "cancelled", "first. second"),
+            (unanswered, UNANSWERED, "first."),
+        ] {
+            match stopped(&outcome) {
+                VerbAgentError::HarnessStopped {
+                    stop_reason,
+                    partial_output,
+                    ..
+                } => assert_eq!(
+                    (stop_reason.as_str(), partial_output.as_str()),
+                    (word, text)
+                ),
+                other => panic!("a stopped turn is HarnessStopped: {other:?}"),
+            }
+        }
+        assert_ne!(HarnessStopReason::parse(UNANSWERED).as_str(), "cancelled");
+    }
+}

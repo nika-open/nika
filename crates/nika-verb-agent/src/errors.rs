@@ -111,11 +111,12 @@ pub enum VerbAgentError {
     /// `NIKA-INFER-001`, the code of a provider that refused or failed the response): the
     /// agent stopped on a refusal (`refusal`), at its limit of model requests for the turn
     /// (`max_turn_requests`: the task's `max_turns:` when the seat was sent one, otherwise the
-    /// harness's own), called off (`cancelled`: by the harness, or on a permission
-    /// request Nika could only cancel because the harness offered no way to refuse it and go
-    /// on), or with a word this engine does not know, which is never read as a completion. The
-    /// text received rides `partial_output`, masked like every failed record. A seat stopped at
-    /// its output cap is [`Self::FinalCut`].
+    /// harness's own), called off (`cancelled`: by the harness, on a permission request Nika
+    /// could only cancel because the harness offered no way to refuse it and go on, or at the
+    /// task's `timeout:`, whose stop also reads `unanswered` when the agent did not end its turn
+    /// in time), or with a word this engine does not know, which is never read as a completion.
+    /// The text received rides `partial_output`, masked like every failed record. A seat stopped
+    /// at its output cap is [`Self::FinalCut`].
     #[error(
         "agent harness ended its turn without completing it (stop reason `{stop_reason}`): \
          {}; recover the text received through on_error:",
@@ -479,8 +480,12 @@ fn harness_stop_meaning(stop_reason: &str) -> &'static str {
              `max_turns:` when the seat was sent one, otherwise the harness's own)"
         }
         "cancelled" => {
-            "the turn was called off, by the harness or on a permission request it offered no \
-             way to refuse and go on"
+            "the turn was called off, by the harness, on a permission request it offered no way \
+             to refuse and go on, or when the task's `timeout:` stopped it"
+        }
+        "unanswered" => {
+            "the task's `timeout:` stopped the turn and the agent did not end it within the stop \
+             bound"
         }
         _ => "a stop reason this engine does not know is never read as a completion",
     }

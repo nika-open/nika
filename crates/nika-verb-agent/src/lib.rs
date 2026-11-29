@@ -115,6 +115,8 @@ pub mod harness_path;
 #[cfg(feature = "access-harness")]
 mod harness_repair;
 #[cfg(feature = "access-harness")]
+mod harness_stop;
+#[cfg(feature = "access-harness")]
 mod harness_turn;
 mod intrinsic;
 mod io;
@@ -1686,6 +1688,10 @@ mod tests_harness_repair;
 #[cfg(test)]
 #[cfg(feature = "access-harness")]
 mod tests_harness_turn;
+
+#[cfg(test)]
+#[cfg(feature = "access-harness")]
+mod tests_harness_stop;
 
 #[cfg(test)]
 #[cfg(feature = "access-harness")]

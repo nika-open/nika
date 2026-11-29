@@ -177,18 +177,7 @@ pub(crate) async fn run_on_harness(
         match next {
             Some(Ok(
                 ask @ (HarnessEvent::PermissionAsked { .. } | HarnessEvent::EscalationAsked { .. }),
-            )) => {
-                // B5 · the AUTHORITY BRIDGE (extracted under the
-                // fn-length law): judged against the workflow's
-                // declared `permits:` — answered ONCE and witnessed
-                // inside, the operator's bound verdict outside, and
-                // absent one the run PAUSES (the reply lane drops
-                // unanswered: the harness hears `cancelled`).
-                if let Some((facts, question, reply)) = asked(ask) {
-                    let permits = input.permits.as_ref();
-                    bridge_ask(&facts, question, reply, permits, &mut gate_answer, observer)?;
-                }
-            }
+            )) => answer_ask(ask, &input, &mut gate_answer, observer)?,
             Some(Ok(HarnessEvent::SessionConfined {
                 mode,
                 selected,
@@ -210,6 +199,12 @@ pub(crate) async fn run_on_harness(
                 }
             }
             Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                if crate::harness_stop::asked(&input) {
+                    // No repair after a stop: the lane drops, and the session closes before its
+                    // terminal beat, which carries this turn.
+                    drop(follow_up);
+                    continue;
+                }
                 let ended = turn_output(*outcome, &input, typed, &repair)?;
                 if let Some(output) = repair.ended(ended, follow_up, observer)? {
                     return Ok(HarnessRun::new(output, received, reported_only));
@@ -241,6 +236,33 @@ pub(crate) async fn run_on_harness(
     }
 }
 
+/// One ask beat, through the B5 AUTHORITY BRIDGE (extracted under the fn-length law): judged
+/// against the workflow's declared `permits:` — answered ONCE and witnessed inside, the
+/// operator's bound verdict outside, and absent one the run PAUSES (the reply lane drops
+/// unanswered: the harness hears `cancelled`). Once the runtime asked the turn to stop, nothing
+/// is judged or granted: the ask is witnessed refused and its lane dropped (`harness_stop`).
+fn answer_ask(
+    ask: HarnessEvent,
+    input: &AgentInput,
+    gate_answer: &mut Option<serde_json::Value>,
+    observer: &dyn AgentObserver,
+) -> Result<(), VerbAgentError> {
+    let Some((facts, question, reply)) = asked(ask) else {
+        return Ok(());
+    };
+    let permits = input.permits.as_ref();
+    if crate::harness_stop::asked(input) {
+        let judged = judge_harness_ask(&facts, permits);
+        observer.on_event(&crate::harness_stop::refused_ask(
+            gate_label(&facts),
+            &judged,
+        ));
+        drop(reply);
+        return Ok(());
+    }
+    bridge_ask(&facts, question, reply, permits, gate_answer, observer)
+}
+
 /// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
 /// text holds none) and never a verdict, whatever its severity.
 fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
@@ -253,7 +275,8 @@ fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
 /// confinement the workflow's `permits:` require of the session's own mode (NIK-266), and
 /// the task's declared turn limit, which only a seat that is sent it reaches
 /// ([`refuse_unenforceable`]). An undeclared limit sends none: the native loop's default of
-/// 10 turns is the native loop's, never a seat's.
+/// 10 turns is the native loop's, never a seat's. The stop the runtime may ask of the turn
+/// rides it too (`harness_stop`).
 fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let prompt = match &input.schema {
         Some(schema) => format!(
@@ -274,6 +297,9 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     }
     if let Some(model) = &input.model {
         request = request.with_requested_model(model.clone());
+    }
+    if let Some(stop) = &input.seat_stop {
+        request = request.with_stop(stop.clone());
     }
     request
 }
@@ -462,6 +488,11 @@ fn turn_output(
     typed: bool,
     repair: &crate::harness_repair::SchemaRepair<'_>,
 ) -> Result<AgentOutput, VerbAgentError> {
+    // A turn stopped at the runtime's request is never a value, whatever else it holds: its
+    // failure keeps its text (or, during a repair, the first turn's message).
+    if crate::harness_stop::asked(input) {
+        return Err(repair.refused(crate::harness_stop::stopped(&outcome)));
+    }
     if typed && let Some(refusal) = outcome.selection.moved_refusal() {
         return Err(repair.refused(harness_err(refusal, typed)));
     }

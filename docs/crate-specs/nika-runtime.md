@@ -941,9 +941,10 @@ facts to the terminal: `seat_stop_reason`, `usage_source`
 `cost_estimate` (the adapter's unbilled estimate as JSON, never `cost_usd`),
 `seat_notice_count` (at least the notices the seat sent apart from its answer
 over the task's attempts: a turn surfaces its first 16, and only the report of
-the attempt that completed the task counts those past them, so the count is a
-lower bound for an earlier attempt, a failure, a `for_each` item and a recovery
-that waited on another task) and `seat_notices` (the latest 32 surfaced, as a
+the attempt that settled the task counts those past them, so the count is a
+lower bound for an earlier attempt, a failure whose seat reported nothing, a
+`for_each` item and a recovery that waited on another task) and `seat_notices`
+(the latest 32 surfaced, as a
 JSON array of `{attempt, iteration, severity, title, description}` in arrival
 order, `iteration`, the item's index, only under `for_each`: a payload field the
 sink folds, masks and cuts into lines, see nika-runtime-laws), both absent when
@@ -957,6 +958,32 @@ secret in it is masked whatever its length, also where the line break between
 two messages stands inside it, then cut to its first 64 KiB like a failure's
 received text). The value of a task without `schema:` is the last message: the
 end of a secret begun in an earlier message stays in it, a known limit.
+
+A seat task that fails after a prompt went out was asked, and its cost is
+unknown (its adapter may have failed before its model answered): its failed
+frame carries `cost_unpriced: subscription_quota`, with `access: harness` and
+`billing: unknown` when the run declares no access plan, and the ledger counts
+one unpriced call per such attempt, so a run whose only call failed settles
+`unpriced`, never `unmetered`. The frame keeps what the adapter reported of
+the task's prompts, read from the attempt's buffered
+`AgentEvent::HarnessTurnFailed`: `tokens_in`, `tokens_out` and the cache and
+reasoning counts when reported (absent, never 0, when not; a failed frame has
+no `tokens`), `usage_source` (`unreported` without counts), `seat_stop_reason`
+when the turn named one, `token_ceiling`, the context, `cost_estimate`,
+`model_reported` with its source, and the notice count. A schema repair's two
+prompts count as one call whose counts add up as a repaired output's do. A
+task refused before any prompt (the verb's or the run's pre-send refusals, a
+session refused by the adapter) has no such event and counts no call. For a
+lost sign-in (the harness unavailable) the rule is: a lost sign-in counts no
+call unless the seat reported output with it; then it keeps its counts and
+counts one call. Counts with no output, such as 3 tokens in and 0 out beside a
+typed failure, show none. So a task whose only prompt met one without output
+keeps a failure's frame without a call, and a schema repair whose second
+prompt met one keeps the answered first prompt's counts, adds the second's as
+a repaired output's when they show output, and counts one call. A pause at
+the permission gate and a dispatch cut by `timeout:`, `fail_fast` or an
+operator stop leave no event, so their call is not counted yet, a known
+limit.
 
 ## Operator Stop and stopped-call provenance
 

@@ -466,10 +466,11 @@ or after a refusal whose option ends the turn, or when it stopped on a request
 Nika could only cancel because the application offered no way to refuse it
 and go on; the task does not complete. Either way the text received, every
 message of the turn on a line of its own, is kept at `partial_output`,
-masked like every failed record, and the failure records
-no token counts, even when the application reported some. An ACP answer must
-name its stop reason: one that names none is malformed and fails. A seat
-backend that reports no stop reasons at all completes the task as before.
+masked like every failed record, and the failure records what the
+application reported about the turn, as the paragraph on failed tasks below
+says. An ACP answer must name its stop reason: one that names none is
+malformed and fails. A seat backend that reports no stop reasons at all
+completes the task as before.
 
 The task records what the application reported about the turn. The token
 counts of its answer to the prompt ride as `tokens`, `tokens_in` and
@@ -495,6 +496,30 @@ the turn does; a spelling Nika cannot place is only recorded, and a task
 that named no model is never refused for a model that moved during the
 turn. The counts are the application's word: Nika does not verify them, and
 a subscription seat stays unpriced.
+
+A task that fails after its prompt went out asked the seat on your
+subscription, and its cost is unknown: the application may have failed
+before its model answered. The run counts the call unpriced
+(`cost_unpriced: subscription_quota`, and `access: harness` with
+`billing: unknown` when the workflow declares no `run.access`), so the run's
+report reads `unpriced (1 call)`, never `unmetered`. The failure records
+what the application reported: the counts of its answer to the prompt as
+`tokens_in`, `tokens_out`, `tokens_cache_read`, `tokens_cache_write` and
+`tokens_reasoning` when reported (a failed record has no `tokens`),
+`usage_source`, the stop reason it named, the context, the estimate and
+`model_reported`. Claude Code sends its counts with the failure it reports
+at its turn limit; a turn that reported none (an error answer, an
+application that exited) records `usage_source: unreported` and no counts,
+unknown rather than 0. A failed repair counts both prompts it reported as
+one call. A task refused before any prompt went out counts no call. When
+the application asks you to log in again (a lost sign-in), the rule is: a
+lost sign-in counts no call unless the seat reported output with it; then
+it keeps its counts and counts one call. A lost sign-in that reports a few
+input tokens and no output counts no call. When a `schema:` repair's second
+prompt meets a lost sign-in, the first prompt was answered: the failure
+keeps that prompt's counts, with the second's when they show output, and
+the run counts one call. A task paused at the permission gate, or cut by its
+`timeout:`, does not count its call yet, a known limit.
 
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and

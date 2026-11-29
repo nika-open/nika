@@ -462,10 +462,35 @@ turn that did not end fails before its value is judged: `max_tokens` is
 harness's `reject_once`, so the harness called the turn off, or the turn
 stopped on a request Nika could only cancel because no refusal was offered) and
 an unknown stop word are `HarnessStopped` (`NIKA-463`, wire `NIKA-INFER-001`),
-each with the text received at `partial_output` and no token counts. A turn's
-counts weigh like a native turn's (fresh input and output), by checked
+each with the text received at `partial_output`; the error's spend stays empty.
+A turn's counts weigh like a native turn's (fresh input and output), by checked
 arithmetic: counts whose weight overflows are unknown. The token gate refuses a
 repair the first turn already met.
+
+A seat task that fails after a prompt went out reports, once and just before
+its error, what the adapter reported of the task's prompts as
+`AgentEvent::HarnessTurnFailed` (counts, a `SeatReport` without the turn's
+text, the reported model): a stopped turn, a turn the ACP client failed after
+its prompt (`HarnessEvent::TurnFailed`, with the counts claude-agent-acp sends
+beside a session failure), a schema missed after the repair, a repair the
+token gate refused, a declared image save that failed after the turn. A turn
+shows it was prompted by its outcome or by an answer chunk, an ask or an
+image; one that reported nothing else has unknown counts. A repair's two
+prompts add up as a repaired output's do (unknown when either reported none),
+and a repair prompt with no sign of a second turn counts the first alone. A
+task refused before any prompt reports none. A turn that met an unavailable
+harness (`HarnessError::Unavailable`, which the ACP client gives after a
+prompt only for a lost sign-in) follows one rule: a lost sign-in counts no
+call unless the seat reported output with it; then it keeps its counts and
+counts one call. Both the ACP client and the verb test the counts with
+`TokenUsage::shows_output` (output, reasoning or thinking tokens above 0).
+Without output the client sends no `TurnFailed`, and the verb drops one it
+gets, so that turn adds nothing, whatever it sent before: a task whose only
+prompt met it reports none, and a repair whose second prompt met it reports
+the answered first prompt alone. With output its `TurnFailed` reads as any
+failed turn's, and a repair adds it to the first prompt's. A pause at the
+permission gate reports none either: its call is not counted yet, a known
+limit. The runtime counts the call unpriced from this event.
 
 ## Native operator Stop
 

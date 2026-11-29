@@ -87,6 +87,16 @@ impl TokenUsage {
         }
     }
 
+    /// Whether these counts show the model produced output: output tokens above 0, or
+    /// reasoning or thinking tokens above 0 where a wire reports them apart. Input and cache
+    /// counts alone, or all zeros, show no answer.
+    #[must_use]
+    pub fn shows_output(&self) -> bool {
+        self.output_tokens > 0
+            || self.reasoning_tokens.is_some_and(|n| n > 0)
+            || self.thinking_tokens.is_some_and(|n| n > 0)
+    }
+
     /// Fold another round-trip's usage into this accumulator — the one
     /// arithmetic for multi-call tasks (schema retries · agent turns), so
     /// every consumer sums the same way and the ledger bills what was
@@ -184,6 +194,30 @@ mod tests {
         b.num_requests = Some(2);
         a.absorb(&b);
         assert_eq!(a.num_requests, Some(3));
+    }
+
+    #[test]
+    fn shows_output_needs_an_output_count_above_zero() {
+        let with = |output: u64, reasoning: Option<u64>, thinking: Option<u64>| {
+            let mut usage = TokenUsage::new(3, output);
+            usage.cache_read_tokens = Some(2000);
+            usage.cache_write_tokens = Some(64);
+            usage.reasoning_tokens = reasoning;
+            usage.thinking_tokens = thinking;
+            usage
+        };
+        let cases = [
+            TokenUsage::default(),
+            TokenUsage::new(3, 0),
+            with(0, Some(0), Some(0)),
+            TokenUsage::new(3, 1),
+            with(0, Some(5), None),
+            with(0, None, Some(2)),
+        ];
+        assert_eq!(
+            cases.map(|usage| usage.shows_output()),
+            [false, false, false, true, true, true]
+        );
     }
 
     #[test]

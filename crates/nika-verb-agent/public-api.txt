@@ -257,6 +257,11 @@ pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::stored: core::resu
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed
+pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported: core::option::Option<alloc::string::String>
+pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
+pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::seat: alloc::boxed::Box<nika_verb_agent::SeatReport>
+pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::usage: core::option::Option<nika_types::token_usage::TokenUsage>
 pub nika_verb_agent::observe::AgentEvent::Nudged
 pub nika_verb_agent::observe::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::observe::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason
@@ -580,6 +585,11 @@ pub nika_verb_agent::AgentEvent::HarnessImageStored::stored: core::result::Resul
 pub nika_verb_agent::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::AgentEvent::HarnessNotice
 pub nika_verb_agent::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::AgentEvent::HarnessTurnFailed
+pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported: core::option::Option<alloc::string::String>
+pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
+pub nika_verb_agent::AgentEvent::HarnessTurnFailed::seat: alloc::boxed::Box<nika_verb_agent::SeatReport>
+pub nika_verb_agent::AgentEvent::HarnessTurnFailed::usage: core::option::Option<nika_types::token_usage::TokenUsage>
 pub nika_verb_agent::AgentEvent::Nudged
 pub nika_verb_agent::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason

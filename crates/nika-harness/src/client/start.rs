@@ -104,6 +104,7 @@ where
         prompt::admit_images(&value, &request.images)?;
         self.record_agent(&value);
         self.title_offered = super::title::advertised(&value);
+        self.close_offered = super::close::advertised(&value);
         let init: wire::InitializeResult = parse_payload(value, "initialize")?;
         if init.protocol_version != wire::PROTOCOL_V1 {
             return Err(HarnessError::Refused {

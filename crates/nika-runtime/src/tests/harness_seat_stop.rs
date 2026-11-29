@@ -9,6 +9,8 @@
 //! counts the stopped turn reported as one unpriced call; with a `schema:` and the timer firing
 //! during the repair turn, it keeps the FIRST turn's message. A `schema:` answer met at once is
 //! returned only once its session is closed, and a retry the timer fired in opens no session.
+//! A typed seat whose stop came before its first prompt (the client then refuses to write it)
+//! fails with its timeout alone: no access refusal, no text, no retry, no call.
 //!
 //! The clock fires the task's timer once the seat has streamed the turn it stops (or, in one
 //! case, when a retry's backoff starts); every other wait (the stop's grace, a backoff) is a
@@ -24,11 +26,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use futures_util::StreamExt as _;
 use nika_kernel::ai::harness::{
-    DynAgentBackend, HarnessError, HarnessEventStream, HarnessRequest, HarnessStop,
+    DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessRequest, HarnessStop,
 };
 use nika_kernel::clock::ClockDyn;
 use nika_kernel_mock::{MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor};
+use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+use nika_providers::{ExecutionAccessPlan, ModelNeed, VerbNeeds};
+use nika_types::access::AccessClass;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
@@ -354,14 +360,31 @@ async fn run_with(
          key: NIKA_TOK }}\ntasks:\n  ask:\n    timeout: \"5s\"\n{task}    agent:\n      \
          prompt: \"research the anchoring bias\"\n{agent}"
     );
+    run_yaml(&yaml, backend, clock, None).await
+}
+
+/// One run of `yaml` on `backend`, under `clock`, with the access `plan` the CLI resolved
+/// for a file that declares its route (its seat is then `codex`): the outcome and the frames.
+async fn run_yaml(
+    yaml: &str,
+    backend: Arc<dyn DynAgentBackend>,
+    clock: Timed,
+    plan: Option<ExecutionAccessPlan>,
+) -> (RunOutcome, Vec<Event>) {
     let wf = nika_schema::parse(
-        &yaml,
+        yaml,
         nika_schema::FileId::new(0),
         nika_schema::ParseMode::Strict,
     )
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
+    // The verbs' default model stands in for the file's `model:`, the composer's job.
+    let model = if plan.is_some() {
+        DECLARED_MODEL
+    } else {
+        "mock/echo"
+    };
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
@@ -370,20 +393,28 @@ async fn run_with(
             Arc::new(nika_providers::ProviderRegistry::without_http(
                 nika_providers::ProvidersConfig::new(),
             )),
-            "mock/echo",
+            model,
         ),
         AgentVerb::new(
             Arc::new(MockProvider::new("mock")),
             invoke,
             Arc::new(MockToolDefinitionProvider::new()),
-            "mock/echo",
+            model,
         ),
         clock,
         RuntimeConfig::default(),
     )
-    .with_secret_resolver(Arc::new(Resolver))
-    .with_harness_backend(backend, "scripted-seat".into())
-    .expect("seated");
+    .with_secret_resolver(Arc::new(Resolver));
+    let seat = if plan.is_some() {
+        "codex"
+    } else {
+        "scripted-seat"
+    };
+    let runtime = match plan {
+        Some(plan) => runtime.with_access_plan(plan),
+        None => runtime,
+    };
+    let runtime = (runtime.with_harness_backend(backend, seat.into())).expect("seated");
     let mut sink = VecSink::new();
     let outcome = tokio::time::timeout(
         Duration::from_secs(30),
@@ -635,5 +666,138 @@ async fn a_retry_the_timer_fired_in_opens_no_session() {
         sessions.load(Ordering::SeqCst),
         1,
         "one session, never a second"
+    );
+}
+
+/// The model a declared route's task runs.
+const DECLARED_MODEL: &str = "openai/gpt-6-astra";
+
+/// The plan the CLI resolves for a file that declares the codex ACP route: a signed-in codex
+/// seat, an unused API key.
+fn declared_plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
+    let readiness =
+        |priced, locus, class| ProviderReadiness::new(true, true, None, None, priced, locus, class);
+    let api = ProviderProbe::new(
+        "openai",
+        true,
+        true,
+        "OPENAI_API_KEY",
+        false,
+        readiness(true, ExecutionLocus::Cloud, AccessClass::Api),
+        "https://api.openai.com",
+    );
+    let codex = ProviderProbe::new(
+        "codex",
+        false,
+        true,
+        "",
+        false,
+        readiness(false, ExecutionLocus::Loopback, AccessClass::Harness),
+        "",
+    )
+    .with_serves(vec!["openai".to_owned()]);
+    let requirement = (wf.run.as_ref())
+        .and_then(|run| run.value.access_requirement())
+        .expect("declared");
+    nika_providers::resolve_execution_plan_declared(
+        &[ModelNeed::new(DECLARED_MODEL, false, true)],
+        &[api, codex],
+        None,
+        VerbNeeds::new(false, true),
+        Some(&requirement),
+    )
+}
+
+/// A seat that serves the stop from its first beat and, once the stop is asked, ends as the
+/// client does when the stop comes before its first prompt: the closing beat, then its refusal
+/// to write the prompt. It counts the sessions it opens and the refusals it handed back (read
+/// once the stop was asked, so the runtime waited for them).
+struct RefusesItsFirstPrompt {
+    sessions: Arc<AtomicUsize>,
+    handed_back: Arc<AtomicUsize>,
+    streamed: Arc<Notify>,
+}
+
+impl DynAgentBackend for RefusesItsFirstPrompt {
+    fn run_agent_boxed(
+        &self,
+        request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        self.sessions.fetch_add(1, Ordering::SeqCst);
+        let stop = request.stop.expect("the seat request carries the stop");
+        let serving = stop.serve();
+        let (streamed, handed_back) = (Arc::clone(&self.streamed), Arc::clone(&self.handed_back));
+        let beats = async move {
+            streamed.notify_one();
+            stop.requested().await;
+            handed_back.fetch_add(1, Ordering::SeqCst);
+            drop(serving);
+            let reason = "the stop was asked before the session's first prompt was written: no \
+                          prompt was sent and no turn ran"
+                .to_owned();
+            futures_util::stream::iter([
+                Ok(HarnessEvent::SessionClosing),
+                Err(HarnessError::Refused { reason }),
+            ])
+        };
+        let stream = futures_util::stream::once(beats).flatten();
+        Box::pin(async move { Ok(Box::pin(stream) as HarnessEventStream) })
+    }
+}
+
+/// The timer fires on a typed seat task (the file declares the codex ACP route) before its
+/// session's first prompt: the client refuses to write it, a refusal that is no access refusal.
+/// The task fails with its timeout alone: no `access_refused`, no text, one session under a
+/// `retry:` that names the code of the attempt stopped before its turn, and no call counted.
+#[tokio::test]
+async fn a_typed_seat_stopped_before_its_first_prompt_fails_with_its_timeout_alone() {
+    let yaml = format!(
+        "nika: seat-stop-typed\nmodel: {DECLARED_MODEL}\npermits: {{}}\nrun:\n  access:\n    \
+         via: codex\n    protocol: acp\n    fallback: none\ntasks:\n  ask:\n    timeout: \
+         \"5s\"\n    retry: {{ max_attempts: 3, backoff_ms: 1, on_codes: [NIKA-INFER-001] \
+         }}\n    agent:\n      prompt: \"research the anchoring bias\"\n"
+    );
+    let wf = nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let plan = declared_plan(&wf);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    let streamed = Arc::new(Notify::new());
+    let (sessions, handed_back) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let seat = RefusesItsFirstPrompt {
+        sessions: Arc::clone(&sessions),
+        handed_back: Arc::clone(&handed_back),
+        streamed: Arc::clone(&streamed),
+    };
+    let clock = Timed {
+        base: Instant::now(),
+        streamed,
+        grace_passes: false,
+        fires_in_backoff: false,
+    };
+    let (outcome, events) = run_yaml(&yaml, Arc::new(seat), clock, Some(plan)).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(
+        (error.code.as_str(), error.transient, error.details),
+        ("NIKA-TIMEOUT-001", false, None),
+        "the timeout alone, with no partial text"
+    );
+    let frame = failed_event(&events);
+    assert_eq!(frame.field("access_refused"), None, "no access refusal");
+    assert_eq!(frame.field("cost_unpriced"), None);
+    assert_eq!(failed_frame(&events)["details"], Value::Null);
+    assert_eq!(
+        (outcome.priced_calls, outcome.unpriced_calls),
+        (0, 0),
+        "no prompt went out: no call"
+    );
+    assert_eq!(sessions.load(Ordering::SeqCst), 1, "never retried");
+    assert_eq!(
+        handed_back.load(Ordering::SeqCst),
+        1,
+        "the served stop's refusal was read, not dropped"
     );
 }

@@ -584,6 +584,9 @@ pub(crate) struct DispatchCtx<'a> {
     /// Where an `mcp:` invoke a dropped attempt stopped leaves its name, for
     /// the task's `timeout:` to read; `None` off the attempt loop.
     pub stopped: Option<nika_verb_invoke::StoppedCallSlot>,
+    /// The stop the task's `timeout:` asks of a seat's turn before it drops the attempt
+    /// (`task/seat_stop.rs`); `None` off the attempt loop, where a timeout drops at once.
+    pub seat_stop: Option<nika_kernel::ai::harness::HarnessStop>,
 }
 
 impl<'a> DispatchCtx<'a> {
@@ -606,6 +609,7 @@ impl<'a> DispatchCtx<'a> {
             run_start: nika_kernel::tool_executor::ToolRunStart::new(0),
             attempt: None,
             stopped: None,
+            seat_stop: None,
         }
     }
 }
@@ -1226,6 +1230,7 @@ where
         input.permits = scope.permits().cloned();
         input.gate_answer.clone_from(&ctx.gate_answer);
         input.stopped.clone_from(&ctx.stopped);
+        input.seat_stop.clone_from(&ctx.seat_stop);
         // C-D3 · the loop judges each paid media tool call against the run's
         // remaining USD before its request, as the invoke dispatch guard does.
         input.cost_remaining_usd = ctx.child_budget;

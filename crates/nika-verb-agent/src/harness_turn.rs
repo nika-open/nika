@@ -8,11 +8,12 @@
 //! - `end_turn` completes, and so does a backend that reports no stop reason. `max_tokens` is a
 //!   cut final message (`NIKA-AGENT-006`). `refusal`, `max_turn_requests`, `cancelled` and a
 //!   word this engine does not know fail the task (`NIKA-INFER-001`) with the text received.
-//!   This path never sends `session/cancel`; it refuses a request with the harness's first
-//!   `reject_once`, after which the harness lets the agent go on or ends the turn, as that
-//!   option does. So a turn that ends `cancelled` was called off by the harness, on its own or
-//!   after such a refusal, or stopped on a request Nika could only cancel because no way to
-//!   refuse it was offered: not finished.
+//!   This path sends `session/cancel` only when the runtime stops the turn at the task's
+//!   `timeout:` (`harness_stop`), which judges that turn before this does. Otherwise it refuses
+//!   a request with the harness's first `reject_once`, after which the harness lets the agent
+//!   go on or ends the turn, as that option does. So a turn that ends `cancelled` here was
+//!   called off by the harness, on its own or after such a refusal, or stopped on a request
+//!   Nika could only cancel because no way to refuse it was offered: not finished.
 //! - The counts are the adapter's (`adapter_prompt_result`); the budget weighs them as it
 //!   weighs a native turn. No counts, or counts whose weight overflows a count, is unknown: the
 //!   task's tokens stay unknown, and a declared `max_tokens_total` reads `unjudged`.
@@ -28,7 +29,8 @@
 //!   sign-in) the rule is: a lost sign-in counts no call unless the seat reported output with
 //!   it (`TokenUsage::shows_output`); then it keeps its counts and counts one call. A repair
 //!   prompt that met one without output adds nothing to the answered first prompt, which is
-//!   reported alone.
+//!   reported alone. A terminal turn equal to the first is the first handed back, the repair
+//!   prompt never written (a stop the backend saw before it wrote it), and is not counted again.
 
 use nika_kernel::ai::harness::{
     AdapterReport, HarnessOutcome, HarnessStopReason, ModelProvenance, TokenUsage,
@@ -257,6 +259,10 @@ fn without_text(seat: &SeatReport) -> SeatReport {
 pub(crate) struct SessionSpent {
     /// The first turn, once the repair prompt went out after it.
     first: Option<TurnSpent>,
+    /// The first turn's outcome, once the repair prompt went out after it: a backend that wrote
+    /// no repair prompt (it saw the stop first) hands this very outcome back as its terminal
+    /// beat, where a turn the prompt ran is a new one, whose counts and context grew.
+    first_outcome: Option<HarnessOutcome>,
     /// The turn in flight, once it has an outcome.
     current: Option<TurnSpent>,
     /// The turn in flight sent a beat only a prompted turn sends.
@@ -271,8 +277,21 @@ impl SessionSpent {
         self.prompted = true;
     }
 
-    /// The turn in flight's outcome, completed or failed.
+    /// No prompt of the session showed itself yet: no turn's outcome, no repair, and no beat only
+    /// a prompted turn sends.
+    pub(crate) fn unprompted(&self) -> bool {
+        self.current.is_none() && self.first.is_none() && !self.prompted
+    }
+
+    /// The turn in flight's outcome, completed or failed. The first turn's outcome handed back
+    /// after its repair prompt is no turn of its own: the backend never wrote that prompt, so
+    /// the session ran one turn, already counted as the first.
     pub(crate) fn turn(&mut self, outcome: &HarnessOutcome, input: &AgentInput) {
+        if self.first_outcome.as_ref() == Some(outcome) {
+            self.current = None;
+            self.prompted = false;
+            return;
+        }
         self.current = Some(TurnSpent::of(outcome, input));
         self.prompted = true;
     }
@@ -285,9 +304,11 @@ impl SessionSpent {
         self.unavailable = true;
     }
 
-    /// The repair prompt went out after the turn in flight: that turn is now the first.
-    pub(crate) fn repaired(&mut self) {
+    /// The repair prompt went out on the lane after the turn in flight, whose outcome was
+    /// `first`: that turn is now the first.
+    pub(crate) fn repaired(&mut self, first: HarnessOutcome) {
         self.first = self.current.take();
+        self.first_outcome = Some(first);
         self.prompted = false;
     }
 

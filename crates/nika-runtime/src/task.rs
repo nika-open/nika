@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use nika_error::traits::NikaErrorCode;
+use nika_kernel::ai::harness::HarnessStop;
 use nika_kernel::ai::provider::{ProviderInferDyn, ProviderMeta};
 use nika_kernel::ai::tool_defs::ToolDefinitionProviderDyn;
 use nika_kernel::clock::ClockDyn;
@@ -69,6 +70,9 @@ mod declassify;
 mod failed;
 mod finally;
 mod finish;
+#[cfg(test)]
+mod future_size_tests;
+mod seat_stop;
 mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
@@ -886,6 +890,7 @@ where
         // The `mcp:` call a dropped attempt stopped leaves its name here; the
         // timeout reads it once the attempt is gone.
         let stopped = ledger.stopped_slot(&task.id.value).child();
+        let seat_stop = HarnessStop::new(); // a seat turn's stop at the timeout (`seat_stop.rs`)
         let mut attempt_marks: Vec<usize> = Vec::new();
         let outcome = {
             // `budget` = the task's ONE `timeout:` — enforced below AND at dispatch (F1).
@@ -899,12 +904,13 @@ where
             let ctx = || {
                 let mut ctx = self.task_ctx((task, wf), budget, ledger, witness, run_start);
                 ctx.stopped = Some(stopped.clone());
+                ctx.seat_stop = Some(seat_stop.clone());
                 // B5 · one answer, one ask: a replay never re-arms an answer already spent.
                 ctx.gate_answer
                     .take_if(|_| agent_buffer.gate_answer_spent());
                 ctx
             };
-            let attempts = async {
+            let attempts = Box::pin(async {
                 let mut attempt = 1_u32;
                 // Spend of FAILED attempts — folded onto the terminal frame.
                 let mut failed_calls = Vec::new();
@@ -939,7 +945,7 @@ where
                             let retry = self
                                 .failed_attempt_retry(
                                     task,
-                                    failed,
+                                    seat_stop::spent(failed, &seat_stop),
                                     ledger,
                                     &mut failed_cost,
                                     &mut failed_unpriced,
@@ -955,9 +961,10 @@ where
                         }
                     }
                 }
-            };
+            });
 
-            self.race_budget(attempts, budget, &stopped).await
+            self.race_budget(attempts, budget, (&stopped, &seat_stop))
+                .await
         };
         let duration_ms = self.since_ms(started);
         let note = attempt_note(note, &task.action);
@@ -968,11 +975,17 @@ where
 
     /// Race the attempt future against the task's ONE `timeout:` budget
     /// (spec 03 · the total across retries and their backoff sleeps).
+    ///
+    /// `attempt_loop` boxes the attempts where it creates them, so this future holds a pointer
+    /// to them. It keeps its argument three times: the capture, the unbudgeted branch's await,
+    /// and the pinned attempts, which live across two awaits (the select, then a seat's grace)
+    /// and so share no memory with that branch. Inline, the futures of the task above it, up to
+    /// the fan-out item a resident polls on a 2 MiB thread, would hold those three copies.
     async fn race_budget<F>(
         &self,
         attempts: F,
         budget: Option<Duration>,
-        stopped: &nika_verb_invoke::StoppedCallSlot,
+        (stopped, seat_stop): (&nika_verb_invoke::StoppedCallSlot, &HarnessStop),
     ) -> Result<DispatchOk, FailedOutcome>
     where
         F: Future<Output = Result<DispatchOk, FailedOutcome>>,
@@ -980,12 +993,16 @@ where
         match budget {
             None => attempts.await,
             Some(limit) => {
-                let finished = {
-                    let attempts = std::pin::pin!(attempts);
+                let (finished, handed_back) = {
+                    let mut attempts = std::pin::pin!(attempts);
                     let timer = std::pin::pin!(self.clock.sleep(limit));
-                    match futures_util::future::select(attempts, timer).await {
-                        futures_util::future::Either::Left((result, _)) => Some(result),
-                        futures_util::future::Either::Right(((), _)) => None,
+                    match futures_util::future::select(attempts.as_mut(), timer).await {
+                        futures_util::future::Either::Left((result, _)) => (Some(result), None),
+                        futures_util::future::Either::Right(((), _)) => {
+                            // A seat's turn is stopped, not dropped (`seat_stop.rs`).
+                            let grace = seat_stop::seat_grace(&self.clock, attempts, seat_stop);
+                            (None, grace.await)
+                        }
                     }
                     // The attempt loop is dropped HERE — futures
                     // cancellation at the await point · exec subprocesses
@@ -996,10 +1013,9 @@ where
                     result
                 } else {
                     let message = format!("task exceeded its timeout of {} ms", limit.as_millis());
-                    let details = stopped
-                        .take()
-                        .map(|call| serde_json::json!({"stopped_call": call.to_value()}));
-                    Err(FailedOutcome {
+                    let stopped_call = stopped.take().map(|call| call.to_value());
+                    let details = seat_stop::timeout_details(stopped_call, handed_back.as_ref());
+                    let timeout = FailedOutcome {
                         operator_cancelled: false,
                         access: None,
                         usage: None,
@@ -1007,19 +1023,22 @@ where
                         child: None,
                         // never retryable (spec 03)
                         record: TaskErrorRecord::detailed(TIMEOUT_CODE, message, false, details),
-                        // The cancelled attempt reported no spend of its
-                        // own; every provider request it sent reached the
-                        // ledger through the dispatch journal, its charge
-                        // unknown unless it returned evidence (B7), and
-                        // every tool success it received, at its known
-                        // cost, through its receipts.
+                        // A dropped attempt reported no spend of its own:
+                        // every provider request it sent reached the ledger
+                        // through the dispatch journal, its charge unknown
+                        // unless it returned evidence (B7), and every tool
+                        // success it received, at its known cost, through
+                        // its receipts. A stopped seat turn that was handed
+                        // back reported its own: `seat_stop::counted` puts
+                        // it here.
                         cost_usd: None,
                         cost_unpriced: None,
                         // The dropped attempt's binding evidence dies
                         // with it (futures-cancellation — the gate
                         // verdict was never journaled either).
                         evidence: None,
-                    })
+                    };
+                    Err(seat_stop::counted(timeout, handed_back))
                 }
             }
         }

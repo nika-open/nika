@@ -43,6 +43,9 @@ use nika_kernel::runtime::agent::AgentStopReason;
 use crate::harness_images::HarnessRun;
 use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, VerbAgentError};
 
+/// A task settled at its turn's end, read on to the session's terminal beat.
+mod settle;
+
 /// The configured harness seat — the backend plus the session facts
 /// the VERB cannot know (the composer owns cwd · the runtime owns the
 /// permits bridge at B5).
@@ -170,7 +173,12 @@ pub(crate) async fn run_on_harness(
         received: Vec::new(),
         reported_only: 0,
         spent: crate::harness_turn::SessionSpent::default(),
+        closing: false,
     };
+    // Once the stop is asked no session opens: the attempt fails at once (`harness_stop`).
+    if crate::harness_stop::asked(&input) {
+        return Err(crate::harness_stop::before_the_turn());
+    }
     let stream = seat
         .backend
         .run_agent_boxed(request)
@@ -193,6 +201,8 @@ struct Session<'a> {
     received: Vec<crate::harness_images::ReceivedImage>,
     reported_only: usize,
     spent: crate::harness_turn::SessionSpent,
+    /// The session's last turn ended and the backend closes the session.
+    closing: bool,
 }
 
 impl Session<'_> {
@@ -210,20 +220,7 @@ impl Session<'_> {
                 Some(Ok(
                     ask @ (HarnessEvent::PermissionAsked { .. }
                     | HarnessEvent::EscalationAsked { .. }),
-                )) => {
-                    self.spent.prompted();
-                    // B5 · the AUTHORITY BRIDGE (extracted under the
-                    // fn-length law): judged against the workflow's
-                    // declared `permits:` — answered ONCE and witnessed
-                    // inside, the operator's bound verdict outside, and
-                    // absent one the run PAUSES (the reply lane drops
-                    // unanswered: the harness hears `cancelled`).
-                    if let Some((facts, question, reply)) = asked(ask) {
-                        let permits = input.permits.as_ref();
-                        let answer = &mut self.gate_answer;
-                        bridge_ask(&facts, question, reply, permits, answer, observer)?;
-                    }
-                }
+                )) => self.ask(ask, observer)?,
                 Some(Ok(HarnessEvent::SessionConfined {
                     mode,
                     selected,
@@ -232,8 +229,9 @@ impl Session<'_> {
                     observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
                 }
                 Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
-                    observer.on_event(&refused_call_witness(method));
+                    observer.on_event(&refused_call_witness(method, self.closing));
                 }
+                Some(Ok(HarnessEvent::SessionClosing)) => self.closing = true,
                 Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
                     self.spent.prompted();
                     observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
@@ -250,11 +248,19 @@ impl Session<'_> {
                 Some(Ok(HarnessEvent::TurnFailed { outcome })) => self.spent.turn(&outcome, input),
                 Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
                     self.spent.turn(&outcome, input);
-                    let ended = turn_output(*outcome, input, typed, &self.repair)?;
-                    match self.repair.ended(ended, follow_up, observer)? {
-                        Some(output) => return Ok(self.run(output)),
-                        None => self.spent.repaired(),
+                    if crate::harness_stop::asked(input) {
+                        // No repair after a stop: the lane drops, and the session closes before
+                        // its terminal beat, which carries this turn.
+                        drop(follow_up);
+                        continue;
                     }
+                    // What a stop during the close fails with, once the answer is settled.
+                    let on_stop = settle::on_stop(&outcome);
+                    let Some(settled) = self.settled(*outcome, follow_up, observer) else {
+                        continue;
+                    };
+                    // Boxed: the read's future, inside every dispatch's, need not carry it.
+                    return Box::pin(self.settle(&mut stream, settled, on_stop, observer)).await;
                 }
                 Some(Ok(HarnessEvent::Completed { outcome })) => {
                     self.spent.turn(&outcome, input);
@@ -266,29 +272,51 @@ impl Session<'_> {
                     // Any future event kind: observed, never fatal (the outcome carries the
                     // accumulated text).
                 }
-                // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
                 Some(Err(e)) => {
                     // After its prompt, the ACP client gives `Unavailable` only for a lost
                     // sign-in (`signed_out`), so this reads any `Unavailable` as one.
                     if matches!(e, HarnessError::Unavailable { .. }) {
                         self.spent.unavailable();
                     }
-                    return Err(self
-                        .repair
-                        .repair_failed(&e)
-                        .unwrap_or_else(|| harness_err(e, typed)));
+                    return Err(self.failure(e));
                 }
                 None => {
                     let e = HarnessError::Session {
                         reason: "the harness stream ended without a Completed beat".to_owned(),
                     };
-                    return Err(self
-                        .repair
-                        .repair_failed(&e)
-                        .unwrap_or_else(|| harness_err(e, typed)));
+                    return Err(self.failure(e));
                 }
             }
         }
+    }
+
+    /// One ask beat. Once the session closes, after its last turn, it is never judged against
+    /// the grants nor granted: its lane drops and it is journaled as asked after the turn
+    /// (`settle`). During a turn it is a sign the turn was prompted, answered by [`answer_ask`].
+    fn ask(
+        &mut self,
+        ask: HarnessEvent,
+        observer: &dyn AgentObserver,
+    ) -> Result<(), VerbAgentError> {
+        if self.closing {
+            settle::refuse_after_the_turn(ask, self.input, observer);
+            return Ok(());
+        }
+        self.spent.prompted();
+        answer_ask(ask, self.input, &mut self.gate_answer, observer)
+    }
+
+    /// The task's failure for the stream's error `e`, or for its end without a terminal beat.
+    /// Under a stop asked before any prompt of the session showed itself, it is the attempt
+    /// stopped before its turn, whatever the backend said (the ACP client's own refusal to write
+    /// its first prompt once the stop is asked included): no turn ran, so the failure is never
+    /// read as the seat's. A failure after the repair prompt keeps the first turn's work
+    /// (NIKA-INFER-002).
+    fn failure(&self, e: HarnessError) -> VerbAgentError {
+        if crate::harness_stop::asked(self.input) && self.spent.unprompted() {
+            return crate::harness_stop::before_the_turn();
+        }
+        (self.repair.repair_failed(&e)).unwrap_or_else(|| harness_err(e, self.typed))
     }
 
     /// The task's run: its output and the images the session received.
@@ -296,6 +324,33 @@ impl Session<'_> {
         let received = std::mem::take(&mut self.received);
         HarnessRun::new(output, received, self.reported_only)
     }
+}
+
+/// One ask beat, through the B5 AUTHORITY BRIDGE (extracted under the fn-length law): judged
+/// against the workflow's declared `permits:` — answered ONCE and witnessed inside, the
+/// operator's bound verdict outside, and absent one the run PAUSES (the reply lane drops
+/// unanswered: the harness hears `cancelled`). Once the runtime asked the turn to stop, nothing
+/// is judged or granted: the ask is witnessed refused and its lane dropped (`harness_stop`).
+fn answer_ask(
+    ask: HarnessEvent,
+    input: &AgentInput,
+    gate_answer: &mut Option<serde_json::Value>,
+    observer: &dyn AgentObserver,
+) -> Result<(), VerbAgentError> {
+    let Some((facts, question, reply)) = asked(ask) else {
+        return Ok(());
+    };
+    let permits = input.permits.as_ref();
+    if crate::harness_stop::asked(input) {
+        let judged = judge_harness_ask(&facts, permits);
+        observer.on_event(&crate::harness_stop::refused_ask(
+            gate_label(&facts),
+            &judged,
+        ));
+        drop(reply);
+        return Ok(());
+    }
+    bridge_ask(&facts, question, reply, permits, gate_answer, observer)
 }
 
 /// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
@@ -310,7 +365,8 @@ fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
 /// confinement the workflow's `permits:` require of the session's own mode (NIK-266), and
 /// the task's declared turn limit, which only a seat that is sent it reaches
 /// ([`refuse_unenforceable`]). An undeclared limit sends none: the native loop's default of
-/// 10 turns is the native loop's, never a seat's.
+/// 10 turns is the native loop's, never a seat's. The stop the runtime may ask of the turn
+/// rides it too (`harness_stop`).
 fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let prompt = match &input.schema {
         Some(schema) => format!(
@@ -331,6 +387,9 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     }
     if let Some(model) = &input.model {
         request = request.with_requested_model(model.clone());
+    }
+    if let Some(stop) = &input.seat_stop {
+        request = request.with_stop(stop.clone());
     }
     request
 }
@@ -367,9 +426,17 @@ fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> A
 
 /// A client call the harness made that this client refused: a method it does not
 /// offer (no fs and no terminal capability is ever advertised), or a permission
-/// asked before the session was confined. Witnessed as a deny on the plane it
-/// would have exercised.
-fn refused_call_witness(method: String) -> AgentEvent {
+/// asked before the session was confined or, `after_the_turn`, while the session
+/// closes. Witnessed as a deny on the plane it would have exercised.
+fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
+    if method == "session/request_permission" && after_the_turn {
+        return AgentEvent::PermissionJudged {
+            plane: "agent",
+            gate: method,
+            decision: "deny",
+            why: settle::REFUSED_AFTER_THE_TURN.to_owned(),
+        };
+    }
     if method == "session/request_permission" {
         return AgentEvent::PermissionJudged {
             plane: "agent",
@@ -519,6 +586,11 @@ fn turn_output(
     typed: bool,
     repair: &crate::harness_repair::SchemaRepair<'_>,
 ) -> Result<AgentOutput, VerbAgentError> {
+    // A turn stopped at the runtime's request is never a value, whatever else it holds: its
+    // failure keeps its text (or, during a repair, the first turn's message).
+    if crate::harness_stop::asked(input) {
+        return Err(repair.refused(crate::harness_stop::stopped(&outcome)));
+    }
     if typed && let Some(refusal) = outcome.selection.moved_refusal() {
         return Err(repair.refused(harness_err(refusal, typed)));
     }

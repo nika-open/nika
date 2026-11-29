@@ -5152,6 +5152,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "insta",
+ "loom",
  "miette",
  "nika-error",
  "nika-kernel-core",

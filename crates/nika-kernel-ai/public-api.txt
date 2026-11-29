@@ -584,6 +584,7 @@ pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::locations: alloc::ve
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::question: alloc::string::String
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::reply: nika_kernel_ai::harness::PermissionReply
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::url: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEvent::SessionClosing
 pub nika_kernel_ai::harness::HarnessEvent::SessionConfined
 pub nika_kernel_ai::harness::HarnessEvent::SessionConfined::mode: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::SessionConfined::selected: bool
@@ -1121,6 +1122,7 @@ pub nika_kernel_ai::harness::HarnessRequest::requested_effort: core::option::Opt
 pub nika_kernel_ai::harness::HarnessRequest::requested_mode: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::requested_model: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::requested_service_tier: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessRequest::stop: core::option::Option<nika_kernel_ai::harness::HarnessStop>
 pub nika_kernel_ai::harness::HarnessRequest::system: core::option::Option<alloc::string::String>
 impl nika_kernel_ai::harness::HarnessRequest
 pub fn nika_kernel_ai::harness::HarnessRequest::new(prompt: impl core::convert::Into<alloc::string::String>, cwd: impl core::convert::Into<std::path::PathBuf>) -> Self
@@ -1132,6 +1134,7 @@ pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_effort(self, effo
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_mode(self, mode: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_model(self, model: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_service_tier(self, service_tier: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_kernel_ai::harness::HarnessRequest::with_stop(self, stop: nika_kernel_ai::harness::HarnessStop) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_system(self, system: impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::HarnessRequest
 pub fn nika_kernel_ai::harness::HarnessRequest::clone(&self) -> nika_kernel_ai::harness::HarnessRequest
@@ -1218,6 +1221,73 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessSelection
 pub fn nika_kernel_ai::harness::HarnessSelection::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessSelection where T: 'static
 pub fn nika_kernel_ai::harness::HarnessSelection::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessServing
+impl core::fmt::Debug for nika_kernel_ai::harness::HarnessServing
+pub fn nika_kernel_ai::harness::HarnessServing::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for nika_kernel_ai::harness::HarnessServing
+pub fn nika_kernel_ai::harness::HarnessServing::drop(&mut self)
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::HarnessServing
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::HarnessServing where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::HarnessServing::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::HarnessServing where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::HarnessServing::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::HarnessServing::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::HarnessServing where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::HarnessServing::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::HarnessServing::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_kernel_ai::harness::HarnessServing where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessServing::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::HarnessServing where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessServing::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::HarnessServing where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessServing::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessServing
+pub fn nika_kernel_ai::harness::HarnessServing::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessServing where T: 'static
+pub fn nika_kernel_ai::harness::HarnessServing::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessStop(_)
+impl nika_kernel_ai::harness::HarnessStop
+pub const nika_kernel_ai::harness::HarnessStop::CLOSE_BOUND: core::time::Duration
+pub const nika_kernel_ai::harness::HarnessStop::GRACE: core::time::Duration
+pub const nika_kernel_ai::harness::HarnessStop::TURN_BOUND: core::time::Duration
+pub fn nika_kernel_ai::harness::HarnessStop::is_requested(&self) -> bool
+pub fn nika_kernel_ai::harness::HarnessStop::new() -> Self
+pub fn nika_kernel_ai::harness::HarnessStop::request(&self) -> bool
+pub fn nika_kernel_ai::harness::HarnessStop::requested(&self) -> impl core::future::future::Future<Output = ()> + core::marker::Send + '_
+pub fn nika_kernel_ai::harness::HarnessStop::serve(&self) -> nika_kernel_ai::harness::HarnessServing
+impl core::clone::Clone for nika_kernel_ai::harness::HarnessStop
+pub fn nika_kernel_ai::harness::HarnessStop::clone(&self) -> nika_kernel_ai::harness::HarnessStop
+impl core::cmp::PartialEq for nika_kernel_ai::harness::HarnessStop
+pub fn nika_kernel_ai::harness::HarnessStop::eq(&self, other: &Self) -> bool
+impl core::default::Default for nika_kernel_ai::harness::HarnessStop
+pub fn nika_kernel_ai::harness::HarnessStop::default() -> Self
+impl core::fmt::Debug for nika_kernel_ai::harness::HarnessStop
+pub fn nika_kernel_ai::harness::HarnessStop::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::HarnessStop
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::HarnessStop where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::HarnessStop::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::HarnessStop where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::HarnessStop::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::HarnessStop::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::HarnessStop where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::HarnessStop::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::HarnessStop::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::HarnessStop where T: core::clone::Clone
+pub type nika_kernel_ai::harness::HarnessStop::Owned = T
+pub fn nika_kernel_ai::harness::HarnessStop::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::HarnessStop::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::HarnessStop where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessStop::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::HarnessStop where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessStop::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::HarnessStop where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessStop::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::HarnessStop where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::HarnessStop::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessStop
+pub fn nika_kernel_ai::harness::HarnessStop::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessStop where T: 'static
+pub fn nika_kernel_ai::harness::HarnessStop::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_kernel_ai::harness::PermissionReply
 impl nika_kernel_ai::harness::PermissionReply
 pub fn nika_kernel_ai::harness::PermissionReply::new(respond: alloc::boxed::Box<(dyn core::ops::function::FnOnce(nika_kernel_ai::harness::PermissionDecision) + core::marker::Send)>) -> Self

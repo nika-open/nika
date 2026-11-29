@@ -53,7 +53,7 @@ async fn a_host_adapter_never_starts_while_hosts_are_off() {
         let off = SpawnedHarness::new(row.clone()).with_hosts(Hosts::Off);
         let error = off.probe_version().await.expect_err("an absent host");
         absent(&error, &bin);
-        let error = (off.spawn_child(dir.path(), true, &[])).expect_err("an absent host");
+        let error = (off.spawn_child(dir.path(), &[])).expect_err("an absent host");
         absent(&error, &bin);
         let error = off
             .codex_profile_env(None)

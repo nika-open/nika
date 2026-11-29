@@ -214,9 +214,9 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/ci/test-build-script-relocation.py
 
-      - name: Prove CancelCtx payload publication with Loom
+      - name: Prove CancelCtx publication and the harness stop with Loom
         if: matrix.job == 'tests'
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           python3 scripts/ci/test-loom-cancel.py
           bash scripts/ci/check-loom-cancel.sh

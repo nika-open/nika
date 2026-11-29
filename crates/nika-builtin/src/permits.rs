@@ -914,6 +914,36 @@ mod fs_security_tests {
         );
     }
 
+    /// Every `*` of a grant segment is a wildcard at run, as it is at check.
+    /// Measured on 0.125.2 with a local manga-reader import: `./*Arc*/**`
+    /// refused `./1 - Arc Wano (1026-1057)` (`NIKA-SEC-004`), only the first
+    /// star being read.
+    #[tokio::test]
+    async fn a_grant_segment_with_several_stars_admits_the_folder_it_names() {
+        let s = Scratch::new();
+        let arc = "1 - Arc Wano (1026-1057)";
+        std::fs::create_dir_all(s.root.join(arc).join("c1")).unwrap();
+        std::fs::write(s.root.join(arc).join("c1/01.webp"), b"webp").unwrap();
+        let boundary = FsBoundary::declared(vec![format!("{}/*Arc*/**", s.root.display())], vec![]);
+        let fs = TokioFs;
+        for rel in [arc.to_owned(), format!("{arc}/c1/01.webp")] {
+            assert!(
+                boundary
+                    .enforce(&fs, &s.path(&rel), FsAccess::Read)
+                    .await
+                    .is_ok(),
+                "`*Arc*/**` admits {rel}"
+            );
+        }
+        let outside = boundary
+            .enforce(&fs, &s.path("allowed/in.txt"), FsAccess::Read)
+            .await;
+        assert!(
+            matches!(outside, Err(ref f) if f.code == super::SEC_DENIED),
+            "a folder without `Arc` stays outside: {outside:?}"
+        );
+    }
+
     #[tokio::test]
     async fn legit_new_file_write_inside_boundary_is_allowed() {
         // The not-yet-existing write target must be ADMITTED when it lands
@@ -1097,6 +1127,8 @@ mod fs_boundary_differential {
             Just(Some("*.csv".to_owned())), // one segment, by extension
             Just(Some("*/x".to_owned())),   // MID-PATTERN · the excluded class
             Just(Some("*/**".to_owned())),  // one segment, then any depth
+            Just(Some("*u*".to_owned())),   // two stars in one segment
+            Just(Some("s*b*".to_owned())),  // two stars, the last one final
         ]
     }
 

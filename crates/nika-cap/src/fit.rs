@@ -209,16 +209,35 @@ fn bound_subtree_admits(glob: &str, path: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
-/// Whether one path SEGMENT matches one glob segment. `*` matches any run of
-/// characters, and — the load-bearing part — never a `/`, because a segment
-/// by construction contains none.
+/// Whether one path SEGMENT matches one glob segment. Every `*` matches any
+/// run of characters, and — the load-bearing part — never a `/`, because a
+/// segment by construction contains none.
+///
+/// Only the first `*` used to be a wildcard: `*Arc*` asked for a name ending
+/// in a literal `Arc*`, so `./*Arc*/**` admitted no real folder while it read
+/// as « any folder whose name holds `Arc` », which is what the spec's glob
+/// rules say (« `*` matches any sequence of characters EXCEPT the path
+/// separator »). `?` and `[`…`]` stay literal characters.
 pub(crate) fn segment_matches(pat: &str, seg: &str) -> bool {
-    match pat.split_once('*') {
-        None => pat == seg,
-        Some((pre, post)) => {
-            seg.len() >= pre.len() + post.len() && seg.starts_with(pre) && seg.ends_with(post)
+    let Some((head, rest)) = pat.split_once('*') else {
+        return pat == seg;
+    };
+    let (middle, tail) = rest.rsplit_once('*').unwrap_or(("", rest));
+    // Stripping the tail from what the head leaves keeps the two fixed ends
+    // apart: `x*x` never matches a lone `x`.
+    let Some(mut window) = seg.strip_prefix(head).and_then(|s| s.strip_suffix(tail)) else {
+        return false;
+    };
+    // The pieces between two stars must occur in order. Taking the leftmost
+    // occurrence of each leaves the most room for the next one, so one scan
+    // decides it and an authored `*a*a*a*…` cannot make it backtrack.
+    for piece in middle.split('*').filter(|p| !p.is_empty()) {
+        match window.split_once(piece) {
+            Some((_, after)) => window = after,
+            None => return false,
         }
     }
+    true
 }
 
 /// Walk a segmented glob against a segmented path.
@@ -717,6 +736,52 @@ mod tests {
             !glob_admits("report*.csv", "notes.csv"),
             "and so does the prefix"
         );
+    }
+
+    /// Every `*` of a segment is a wildcard. Measured on 0.125.2 with a
+    /// local manga-reader import: `read: ["./*Arc*/**"]` refused
+    /// `./1 - Arc Wano (1026-1057)` at run (`NIKA-SEC-004`), because only the
+    /// first star was read and the name had to end in a literal `Arc*`.
+    #[test]
+    fn every_star_of_a_segment_is_a_wildcard() {
+        assert!(glob_admits("./*Arc*/**", "./1 - Arc Wano (1026-1057)"));
+        assert!(glob_admits(
+            "./*Arc*/**",
+            "./1 - Arc Wano (1026-1057)/c1/01.webp"
+        ));
+        assert!(
+            glob_admits("./*Arc*/**", "./Arc"),
+            "each star takes zero too"
+        );
+        assert!(!glob_admits("./*Arc*/**", "./1 - arc Wano"), "byte case");
+        assert!(glob_admits("a*b*c", "abc"));
+        assert!(glob_admits("a*b*c", "a-b-b-c"));
+        assert!(glob_admits("*.tar.*", "x.tar.gz"));
+        assert!(!glob_admits("a*b*c", "acb"), "the pieces keep their order");
+        assert!(
+            !glob_admits("a*b*b", "ab"),
+            "a middle piece cannot reuse the suffix"
+        );
+        assert!(!glob_admits("x*x*x", "xx"), "nor the prefix");
+        assert!(
+            glob_admits("a**b", "a-b"),
+            "two stars inside a segment are two plain stars"
+        );
+        assert!(
+            !glob_admits("./*Arc*", "./1 - Arc/x"),
+            "a star still stops at a separator"
+        );
+        // `?` and `[`…`]` are literal characters, on both sides alike.
+        assert!(!glob_admits("./[0-9] - Arc*/**", "./1 - Arc Wano"));
+        assert!(glob_admits("./[0-9] - Arc*/**", "./[0-9] - Arc Wano"));
+    }
+
+    #[test]
+    fn a_long_run_of_stars_is_decided_in_one_scan() {
+        let pat = "*a".repeat(64);
+        let seg = "a".repeat(63);
+        assert!(!glob_admits(&pat, &seg), "64 pieces never fit 63 bytes");
+        assert!(glob_admits(&pat, &"a".repeat(64)));
     }
 
     #[test]

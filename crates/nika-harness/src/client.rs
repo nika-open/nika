@@ -227,6 +227,13 @@ where
             Some(system) => format!("{system}\n\n{}", request.prompt),
             None => request.prompt.clone(),
         };
+        // A turn starts: the consumer's stop is this driver's to serve until it returns. A stop
+        // asked before the prompt is written sends none, and the session ends with no turn.
+        let _serving = stop::serving(&request);
+        if stop::is_asked(&request) {
+            self.close_session(&session.session_id).await;
+            return Err(stop::before_the_prompt());
+        }
         self.send_request(
             ID_PROMPT,
             wire::METHOD_SESSION_PROMPT,
@@ -234,8 +241,6 @@ where
         )
         .await?;
         Milestone::PromptWritten.reached(self.progress.as_ref());
-        // A turn is in flight: the consumer's stop is this driver's to serve until it returns.
-        let _serving = stop::serving(&request);
 
         let ended = self.pump(&session.session_id, &request, ID_PROMPT).await;
         let ended = self.or_failed_turn(ended).await?;

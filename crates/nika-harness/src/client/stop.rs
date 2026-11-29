@@ -4,8 +4,12 @@
 //! The stop a session's consumer asks of its turn ([`HarnessRequest::stop`]), apart from
 //! dropping the stream, which ends the session at once and loses the turn.
 //!
-//! The driver serves the stop from the moment a prompt is written until it returns, however
-//! it returns ([`serving`](crate::client::stop::serving)). Seen during a turn, the stop:
+//! The driver serves the stop from the moment it is about to write the session's first prompt
+//! until it returns, however it returns ([`serving`](crate::client::stop::serving)). A stop
+//! asked before that prompt is written sends none: the session is closed when the agent can
+//! close one, and the stream fails with the driver's own refusal
+//! ([`before_the_prompt`](crate::client::stop::before_the_prompt)), no turn having run. Seen
+//! during a turn, the stop:
 //!
 //! - writes `session/cancel` once;
 //! - answers every permission ask still pending on the wire with the protocol's `cancelled`
@@ -25,7 +29,9 @@
 //! follow-up the consumer had not sent yet is never sent), the session is closed when the agent
 //! can close one (`close.rs`), and the outcome rides the terminal beat.
 
-use nika_kernel::ai::harness::{HarnessOutcome, HarnessRequest, HarnessServing, HarnessStop};
+use nika_kernel::ai::harness::{
+    HarnessError, HarnessOutcome, HarnessRequest, HarnessServing, HarnessStop,
+};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
@@ -51,6 +57,16 @@ pub(super) async fn asked(stop: Option<&HarnessStop>) {
 /// Whether the request's stop was asked.
 pub(super) fn is_asked(request: &HarnessRequest) -> bool {
     request.stop.as_ref().is_some_and(HarnessStop::is_requested)
+}
+
+/// The failure of a session whose stop was asked before its first prompt was written: this
+/// driver's own refusal, which no retry heals once the stop is asked.
+pub(super) fn before_the_prompt() -> HarnessError {
+    HarnessError::Refused {
+        reason: "the stop was asked before the session's first prompt was written: no prompt \
+                 was sent and no turn ran"
+            .to_owned(),
+    }
 }
 
 /// The prompt the consumer sends on the follow-up lane, unless the stop is asked first, or the

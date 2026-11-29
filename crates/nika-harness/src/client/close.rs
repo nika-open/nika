@@ -12,7 +12,8 @@
 //! [`HarnessStop::CLOSE_BOUND`](nika_kernel::ai::harness::HarnessStop::CLOSE_BOUND): an error
 //! answer, a closed pipe, a frame refused on the way or no answer in that time is passed over,
 //! and the session completes as it would have. A close never fails a task. The group kill
-//! still ends whatever the agent left running.
+//! still ends what the agent left running in the session's process group, which holds what the
+//! adapter starts unless a process moved itself to a group of its own.
 //!
 //! The consumer hears [`HarnessEvent::SessionClosing`] before the close is written, so an ask
 //! the agent sends during the close (answered `cancelled` by the pre-prompt rule of

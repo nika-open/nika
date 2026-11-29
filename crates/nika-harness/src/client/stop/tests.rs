@@ -5,8 +5,9 @@
 //! stop writes `session/cancel` once, answers the ask still pending `cancelled`, keeps the text
 //! and the agent's stop reason, and writes nothing the consumer answers after it; an agent that
 //! never ends its turn is waited for [`HarnessStop::TURN_BOUND`], then its close for
-//! [`HarnessStop::CLOSE_BOUND`], never more; a stop before a follow-up sends none; a session is
-//! closed after its last turn only when its agent advertised the close.
+//! [`HarnessStop::CLOSE_BOUND`], never more; a stop before a follow-up sends none, and one
+//! before the first prompt sends no prompt; a session is closed after its last turn only when
+//! its agent advertised the close.
 
 use std::pin::Pin;
 use std::time::Duration;
@@ -446,5 +447,59 @@ async fn an_ask_during_the_close_comes_after_the_closing_beat_and_hears_cancelle
             Vec::<&str>::new(),
             "nothing after the close"
         );
+    }
+}
+
+/// A stop asked before the session's first prompt is written sends no prompt: the session is
+/// closed when the agent can close one, nothing more is written, and the stream fails with the
+/// driver's own refusal, no turn having run.
+#[tokio::test]
+async fn a_stop_before_the_first_prompt_sends_no_prompt() {
+    for closable in [true, false] {
+        let stop = HarnessStop::new();
+        assert!(!stop.request(), "no driver serves a turn yet");
+        let (mut stream, mut agent) = pair(HarnessRequest::new("work", "/tmp").with_stop(stop));
+        let capabilities = if closable {
+            json!({"close": {}})
+        } else {
+            json!({})
+        };
+        let peer = tokio::spawn(async move {
+            let init = agent.expect("initialize").await;
+            let agent_capabilities = json!({"sessionCapabilities": capabilities});
+            let answer = json!({"protocolVersion": 1, "agentCapabilities": agent_capabilities});
+            agent.reply(&init["id"], answer).await;
+            let new = agent.expect("session/new").await;
+            agent
+                .reply(&new["id"], json!({"sessionId": "s-stop"}))
+                .await;
+            if closable {
+                let close = agent.expect("session/close").await;
+                assert_eq!(close["params"], json!({"sessionId": "s-stop"}));
+                agent.reply(&close["id"], json!({})).await;
+            }
+            agent.rest().await
+        });
+        let mut beats = Vec::new();
+        let refusal = loop {
+            match next_beat(&mut stream).await {
+                Some(Ok(HarnessEvent::SessionClosing)) => beats.push("closing"),
+                Some(Ok(HarnessEvent::MessageChunk { .. } | HarnessEvent::Completed { .. })) => {
+                    panic!("no turn runs")
+                }
+                Some(Ok(_)) => {}
+                Some(Err(HarnessError::Refused { reason })) => break reason,
+                other => panic!("the driver refuses the turn: {other:?}"),
+            }
+        };
+        assert_eq!(
+            refusal,
+            "the stop was asked before the session's first prompt was written: no prompt was \
+             sent and no turn ran"
+        );
+        let closing: &[&str] = if closable { &["closing"] } else { &[] };
+        assert_eq!(beats, closing);
+        let rest = peer.await.expect("the agent does not panic");
+        assert_eq!(methods(&rest), Vec::<&str>::new(), "no prompt is written");
     }
 }

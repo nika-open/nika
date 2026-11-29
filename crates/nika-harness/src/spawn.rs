@@ -1180,8 +1180,9 @@ impl futures_core::Stream for ChildStream {
         let next = self.inner.as_mut().poll_next(cx);
         if matches!(next, std::task::Poll::Ready(None)) {
             // The driver ended (its close, if any, was answered or timed out): nothing more
-            // is read from the session, so whatever the adapter started ends now, even if the
-            // consumer keeps the stream.
+            // is read from the session, so its process group ends now, even if the consumer
+            // keeps the stream. The group holds what the adapter starts, unless a process
+            // moved itself to a group of its own.
             self.session = None;
         }
         next

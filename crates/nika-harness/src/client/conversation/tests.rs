@@ -904,3 +904,246 @@ async fn a_conversation_does_not_say_it_reads_notices_and_one_is_never_its_answe
     let capabilities = script.await.expect("the script ends");
     assert_eq!(capabilities.to_string(), "{}");
 }
+
+/// An agent message chunk, with its `messageId` when given.
+fn said(text: &str, id: Option<&str>) -> Value {
+    let mut chunk = json!({"sessionUpdate": "agent_message_chunk",
+        "content": {"type": "text", "text": text}});
+    if let Some(id) = id {
+        chunk["messageId"] = json!(id);
+    }
+    chunk
+}
+
+/// A tool call `id` the agent announced and completed, as claude-agent-acp reports it.
+fn wrote(id: &str) -> [Value; 2] {
+    [
+        tool("tool_call", id, "pending", Some("Write")),
+        tool("tool_call_update", id, "completed", None),
+    ]
+}
+
+/// One conversation whose agent sends `turns` (the updates of each turn, in order, each turn
+/// ended with `end_turn`): the texts of the answer beats of each turn, in order.
+async fn answers(turns: Vec<Vec<Value>>) -> Vec<Vec<String>> {
+    let (mut agent, read, write) = pipe();
+    let count = turns.len();
+    let script = tokio::spawn(async move {
+        handshake(&mut agent, initialized(true, "0.81.1")).await;
+        for frames in turns {
+            let prompt = agent.expect("session/prompt").await;
+            for frame in frames {
+                agent.update(frame).await;
+            }
+            agent
+                .reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+                .await;
+        }
+        agent.read().await
+    });
+    let conversation = open(read, write, opening(offer(), ConversationSetup::new()), ())
+        .await
+        .expect("opens");
+    let mut told = Vec::new();
+    for turn in 1..=count {
+        let prompted = conversation.prompt(format!("Turn {turn}."));
+        let seen = beats(prompted.expect("a turn")).await;
+        assert_eq!(ended(seen.last()).0, TurnEnd::EndTurn, "{seen:?}");
+        let texts = (seen.iter()).filter_map(|beat| match beat {
+            TurnEvent::Answer { text } => Some(text.clone()),
+            _ => None,
+        });
+        told.push(texts.collect());
+    }
+    drop(conversation);
+    assert_eq!(script.await.expect("the script ends"), None);
+    told
+}
+
+/// The texts of each turn, as owned strings, to compare with [`answers`].
+fn texts(turns: &[&[&str]]) -> Vec<Vec<String>> {
+    (turns.iter())
+        .map(|turn| turn.iter().map(|text| (*text).to_owned()).collect())
+        .collect()
+}
+
+/// Modelled on a live turn: the agent said `before`, wrote a file, then said `after: written` in
+/// two chunks, each chunk without a `messageId` or with the id of its own message, the second
+/// chunk of a message with that id or with none. The chunk that starts the second message
+/// carries the line break that sets it apart, and the chunk after it continues that message:
+/// the tool call ends one message only. The turn's answer beats join into its two messages on
+/// two lines.
+#[tokio::test]
+async fn a_message_after_a_tool_call_stands_on_a_line_of_its_own() {
+    for ids in [[None, None], [Some("msg_0a1"), Some("msg_0a2")]] {
+        for rest in [ids[1], None] {
+            let [call, done] = wrote("toolu_w");
+            let turn = vec![
+                said("before", ids[0]),
+                call,
+                done,
+                said("after", ids[1]),
+                said(": written", rest),
+            ];
+            let told = answers(vec![turn]).await;
+            let expected = texts(&[&["before", "\nafter", ": written"]]);
+            assert_eq!(told, expected, "{ids:?} then {rest:?}");
+            assert_eq!(told[0].concat(), "before\nafter: written", "{ids:?}");
+        }
+    }
+}
+
+/// A chunk whose `messageId` the current message does not carry starts a message: another id,
+/// or an id after chunks that carried none. The chunks of one message, with its id or with none,
+/// join with nothing between them.
+#[tokio::test]
+async fn a_new_message_id_starts_a_message_and_one_message_joins_as_sent() {
+    let turns = vec![
+        vec![
+            said("Reading ", Some("msg_01")),
+            said("the file.", Some("msg_01")),
+            said(" Done", None),
+            said("{\"a\": ", Some("msg_02")),
+            said("1", None),
+            said("}", Some("msg_02")),
+        ],
+        vec![
+            said("I will check the notes. ", None),
+            said("Done.", None),
+            said("{\"a\": 1}", Some("msg_03")),
+        ],
+    ];
+    let told = answers(turns).await;
+    let expected = texts(&[
+        &["Reading ", "the file.", " Done", "\n{\"a\": ", "1", "}"],
+        &["I will check the notes. ", "Done.", "\n{\"a\": 1}"],
+    ]);
+    assert_eq!(told, expected);
+    let joined: Vec<String> = told.iter().map(|turn| turn.concat()).collect();
+    assert_eq!(
+        joined,
+        [
+            "Reading the file. Done\n{\"a\": 1}",
+            "I will check the notes. Done.\n{\"a\": 1}"
+        ]
+    );
+}
+
+/// No line break of Nika's where the text so far already ends with one (`\n`, which ends `\r\n`
+/// too) or where the new message starts with one (`\n` or `\r\n`); a `\r` alone ends no line, so
+/// a message after it gets one. Each case is one turn of the same conversation, the first the
+/// case that gets one.
+#[tokio::test]
+async fn a_message_next_to_a_line_break_of_its_own_gets_no_other() {
+    let cases = [
+        ("Reading.", "{\"a\": 1}", "\n{\"a\": 1}"),
+        ("Reading.\n", "{\"a\": 1}", "{\"a\": 1}"),
+        ("Reading.\r\n", "{\"a\": 1}", "{\"a\": 1}"),
+        ("Reading.", "\n{\"a\": 1}", "\n{\"a\": 1}"),
+        ("Reading.", "\r\n{\"a\": 1}", "\r\n{\"a\": 1}"),
+        ("Reading.\r", "\n{\"a\": 1}", "\n{\"a\": 1}"),
+        ("Reading.\r", "{\"a\": 1}", "\n{\"a\": 1}"),
+    ];
+    let turns = (cases.iter())
+        .map(|(first, second, _)| {
+            let [call, done] = wrote("toolu_w");
+            vec![said(first, None), call, done, said(second, None)]
+        })
+        .collect();
+    let told = answers(turns).await;
+    let expected: Vec<Vec<String>> = (cases.iter())
+        .map(|(first, _, published)| vec![(*first).to_owned(), (*published).to_owned()])
+        .collect();
+    assert_eq!(told, expected);
+    let joined: Vec<String> = told.iter().map(|turn| turn.concat()).collect();
+    assert_eq!(
+        joined,
+        [
+            "Reading.\n{\"a\": 1}",
+            "Reading.\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "Reading.\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}"
+        ]
+    );
+}
+
+/// The boundaries are the turn's own: the first chunk of the next turn gets no line break, even
+/// after a turn that ended on a tool call, while a later message of that turn gets one.
+#[tokio::test]
+async fn the_first_chunk_of_every_turn_gets_no_line_break() {
+    let [call, done] = wrote("toolu_1");
+    let first = vec![said("First turn.", Some("msg_1")), call, done];
+    let [call, done] = wrote("toolu_2");
+    let second = vec![
+        said("Second turn.", Some("msg_2")),
+        call,
+        done,
+        said("Saved.", None),
+    ];
+    let third = vec![said("Third turn.", Some("msg_2"))];
+    let told = answers(vec![first, second, third]).await;
+    let expected = texts(&[
+        &["First turn."],
+        &["Second turn.", "\nSaved."],
+        &["Third turn."],
+    ]);
+    assert_eq!(told, expected);
+    let joined: Vec<String> = told.iter().map(|turn| turn.concat()).collect();
+    assert_eq!(
+        joined,
+        ["First turn.", "Second turn.\nSaved.", "Third turn."]
+    );
+}
+
+/// An empty chunk starts nothing and ends nothing: it is told as sent, the tool call before it
+/// still sets the next message apart, and another `messageId` on it changes no message. A
+/// thought, whatever `messageId` it carries, and a notice are no chunks of the answer: the
+/// chunks around them stay one message, as on the agent path.
+#[tokio::test]
+async fn an_empty_chunk_a_thought_or_a_notice_changes_no_message() {
+    let notice = json!({"sessionUpdate": "notice", "severity": "warning",
+        "title": "Model fallback", "description": "Using another model."});
+    let mut thought = text("agent_thought_chunk", "Looking at it.");
+    thought["messageId"] = json!("msg_think");
+    let [call, done] = wrote("toolu_w");
+    let turns = vec![
+        vec![
+            said("", Some("msg_0")),
+            said("Reading ", Some("msg_1")),
+            thought,
+            said("the file", Some("msg_1")),
+            notice,
+            said(".", Some("msg_1")),
+            said("", Some("msg_2")),
+            said(" Still reading.", Some("msg_1")),
+            call,
+            done,
+            said("", None),
+            said("Done.", None),
+        ],
+        vec![said("", None), said("Hello.", None)],
+    ];
+    let told = answers(turns).await;
+    let expected = texts(&[
+        &[
+            "",
+            "Reading ",
+            "the file",
+            ".",
+            "",
+            " Still reading.",
+            "",
+            "\nDone.",
+        ],
+        &["", "Hello."],
+    ]);
+    assert_eq!(told, expected);
+    let joined: Vec<String> = told.iter().map(|turn| turn.concat()).collect();
+    assert_eq!(
+        joined,
+        ["Reading the file. Still reading.\nDone.", "Hello."]
+    );
+}

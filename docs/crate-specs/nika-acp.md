@@ -491,7 +491,13 @@ beside the one-shot profile, which is unchanged.
   expected activity) and the permission decisions, ending with its record: the closed end
   (`end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, `other`), the Stops
   received and whether `session/cancel` went out (once per turn, however many Stops), the
-  permissions, the bounds and the activity of §7bis's records. One turn runs at a time; a prompt
+  permissions, the bounds and the activity of §7bis's records. An answer beat is the agent's chunk
+  as sent, but a chunk that starts a new message after the turn's text (after a `tool_call`, or
+  carrying a `messageId` the current message does not) begins with the line break that sets the
+  message apart, unless that text already ends with one or the chunk starts with one (`\n` or
+  `\r\n`): a turn's answer beats join into its text with each message on a line of its own, by
+  the rule an `agent:` task's text follows. An empty chunk, a thought and a notice start no
+  message, and the first chunk of each turn gets no line break. One turn runs at a time; a prompt
   sent mid-turn is refused on its own stream. The turn's silence allowance applies while no tool
   call is open (Nika's tool time is the Session's, bounded by its Stop), and again once Stop was
   sent; between turns there is no bound. A transport failure, an unreadable line or a turn that

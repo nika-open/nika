@@ -136,21 +136,20 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
-    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before its turn started
-    /// (wire `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop was
-    /// asked opens no session, and a session that fails, its stop asked, before any prompt of it
-    /// showed itself (the ACP client refuses to write its first prompt once the stop is asked)
-    /// ran no turn either. No prompt was sent, and it carries no `partial_output` and no stop
-    /// reason. Inside the engine the stop is the task's `timeout:`, and the runtime replaces this
+    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before the seat answered
+    /// anything (wire `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop
+    /// was asked opens no session, and a session that fails, its stop asked, before any sign of
+    /// a prompt came back (the ACP client refuses to write its first prompt once the stop is
+    /// asked, or the session failed once that prompt was written) hands back no turn either. It
+    /// carries no `partial_output` and no stop reason. Inside the engine the stop is the task's `timeout:`, and the runtime replaces this
     /// failure with the task's timeout record; a caller that asks the stop itself receives it as
     /// it is.
-    #[error(
-        "the seat's stop was asked before its turn started: no prompt was sent and no turn \
-         ran"
-    )]
+    #[error("the seat's stop was asked before the seat answered anything: no turn came back")]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStoppedBeforeTurn {
-        /// Empty-honest: no prompt reached the seat.
+        /// Empty-honest: the seat answered nothing, so no call is counted; a prompt written
+        /// before the session failed showed no sign of itself and counts none, as a session
+        /// with no sign of its prompt never did.
         spend: Box<SpendOnFailure>,
     },
 

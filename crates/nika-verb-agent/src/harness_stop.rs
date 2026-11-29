@@ -23,8 +23,9 @@
 //! - no session opens: an attempt that starts once the stop was asked (a `retry:` after a
 //!   backoff the timer fired in) fails at once, [`VerbAgentError::HarnessStoppedBeforeTurn`],
 //!   with no text and no stop reason, before anything reaches the seat; a session that fails
-//!   under the asked stop before any prompt of it showed itself (the ACP client's refusal to
-//!   write its first prompt) fails the same way, never as the seat's own failure.
+//!   under the asked stop before any sign of a prompt came back (the ACP client's refusal to
+//!   write its first prompt, or a session that failed once it was written) fails the same way,
+//!   never as the seat's own failure.
 
 use nika_cap::HarnessGate;
 use nika_kernel::ai::harness::HarnessOutcome;
@@ -51,16 +52,19 @@ pub(crate) fn stopped(outcome: &HarnessOutcome) -> VerbAgentError {
 }
 
 /// The failure of an attempt stopped before its turn: one that would open a session once the stop
-/// was asked, or a session that failed under the asked stop before any prompt went out.
+/// was asked, or a session that failed under the asked stop before any sign of a prompt came
+/// back.
 pub(crate) fn before_the_turn() -> VerbAgentError {
     VerbAgentError::HarnessStoppedBeforeTurn {
         spend: Box::default(),
     }
 }
 
-/// Why an ask handed over after the stop is refused.
-const AFTER_THE_STOP: &str =
-    "the task's `timeout:` stopped the turn: the ask is answered `cancelled`, never granted";
+/// Why an ask handed over after the stop is refused: what the verb guarantees on any backend, a
+/// refusal with its reply dropped, which the kernel's contract reads as a deny.
+const AFTER_THE_STOP: &str = "a permission asked after the seat's stop was asked is refused, its \
+                              reply dropped (the ACP client answers it `cancelled`): nothing is \
+                              granted once the stop is asked";
 
 /// The witness of an ask handed over after the stop: refused on the plane the judge names,
 /// never judged against the grants and never granted.

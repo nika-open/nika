@@ -312,6 +312,13 @@ async fn a_stopped_turn_fails_with_its_text_and_grants_nothing_after_the_stop() 
         [("agent", "allow"), ("agent", "deny")],
         "the ask after the stop is journaled refused"
     );
+    assert_eq!(
+        refusals(&seen),
+        [
+            "a permission asked after the seat's stop was asked is refused, its reply dropped (the \
+          ACP client answers it `cancelled`): nothing is granted once the stop is asked"
+        ]
+    );
 }
 
 /// A turn the agent did not end within the stop bound (no stop reason) reads `unanswered`.
@@ -604,7 +611,7 @@ async fn an_asked_stop_opens_no_session() {
     assert!(!err.is_transient(), "a retry does not rerun it");
     assert_eq!(
         err.to_string(),
-        "the seat's stop was asked before its turn started: no prompt was sent and no turn ran"
+        "the seat's stop was asked before the seat answered anything: no turn came back"
     );
     assert!(
         script.requests.lock().unwrap().is_empty(),

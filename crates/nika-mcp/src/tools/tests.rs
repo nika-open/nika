@@ -1022,7 +1022,7 @@ fn a_composed_workflows_clean_answer_names_its_unjudged_children() {
         "nika_check",
         &json!({ "workflow": parent, "native_strict": false }),
     )
-    .unwrap_or_else(|e| panic!("clean on the source: {e}"));
+    .unwrap_or_else(|_| panic!("the composed workflow is clean on the source"));
     assert!(
         ok.contains("✔ clean"),
         "a composed workflows clean answer names its unjudged children"

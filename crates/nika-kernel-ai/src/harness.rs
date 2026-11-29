@@ -33,6 +33,9 @@ pub use turn::{AdapterReport, HarnessContext, HarnessCostEstimate, HarnessStopRe
 mod notice;
 pub use notice::{HarnessNotice, NoticeSeverity};
 
+mod stop;
+pub use stop::HarnessStop;
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +88,11 @@ pub struct HarnessRequest {
     /// is never dropped, and the session counts the turns, not Nika. `None` sends no limit: the
     /// session keeps its own loop.
     pub max_turns: Option<u32>,
+    /// The stop the caller may ask of this run instead of dropping its stream: the turn is
+    /// called off and handed back with what it received (see [`HarnessStop`]). A backend that
+    /// does not honour it serves nothing, and the caller's request then says so. `None` asks
+    /// for no stop: the run ends only when it ends or its stream is dropped.
+    pub stop: Option<HarnessStop>,
 }
 
 impl HarnessRequest {
@@ -103,7 +111,15 @@ impl HarnessRequest {
             images: Vec::new(),
             follow_up: false,
             max_turns: None,
+            stop: None,
         }
+    }
+
+    /// Let the caller ask `stop` of this run (see [`Self::stop`]).
+    #[must_use]
+    pub fn with_stop(mut self, stop: HarnessStop) -> Self {
+        self.stop = Some(stop);
+        self
     }
 
     /// Carry a declared turn limit to the session (see [`Self::max_turns`]).
@@ -873,6 +889,16 @@ mod tests {
         assert!(rx.try_recv().is_err(), "one prompt, never two");
         assert!(!HarnessRequest::new("p", "/tmp").follow_up);
         assert!(HarnessRequest::new("p", "/tmp").with_follow_up().follow_up);
+    }
+
+    /// A request asks no stop unless given one, and carries the very stop it was given.
+    #[test]
+    fn a_request_carries_the_stop_it_was_given() {
+        assert!(HarnessRequest::new("p", "/tmp").stop.is_none());
+        let stop = HarnessStop::new();
+        let request = HarnessRequest::new("p", "/tmp").with_stop(stop.clone());
+        assert_eq!(request.stop.as_ref(), Some(&stop));
+        assert_ne!(request, HarnessRequest::new("p", "/tmp"));
     }
 
     /// Under an exact selection only a move of an APPLIED dimension refuses;

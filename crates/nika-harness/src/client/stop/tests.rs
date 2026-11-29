@@ -280,7 +280,8 @@ async fn a_stop_the_agent_never_answers_ends_within_the_bounds() {
 }
 
 /// A stop seen while the first turn's outcome waits on the follow-up lane sends no follow-up,
-/// even one the consumer then sends: the first turn is the session's last.
+/// even one the consumer then sends: the first turn is the session's last, and its very outcome
+/// is the terminal beat's (a consumer counts that one turn once by it).
 #[tokio::test]
 async fn a_stop_before_the_follow_up_sends_no_follow_up() {
     let stop = HarnessStop::new();
@@ -296,9 +297,11 @@ async fn a_stop_before_the_follow_up_sends_no_follow_up() {
             .await;
         agent.rest().await
     });
-    let lane = loop {
+    let (ended, lane) = loop {
         match next_beat(&mut stream).await {
-            Some(Ok(HarnessEvent::TurnEnded { follow_up, .. })) => break follow_up,
+            Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                break (*outcome, follow_up);
+            }
             Some(Ok(_)) => {}
             other => panic!("the turn ends with the lane: {other:?}"),
         }
@@ -311,6 +314,10 @@ async fn a_stop_before_the_follow_up_sends_no_follow_up() {
     let outcome = completed(&mut stream).await;
     assert_eq!(outcome.output, "not quite");
     assert_eq!(outcome.stop_reason, Some(HarnessStopReason::EndTurn));
+    assert_eq!(
+        outcome, ended,
+        "the terminal beat carries the first turn's very outcome"
+    );
     let rest = peer.await.expect("the agent does not panic");
     assert_eq!(methods(&rest), Vec::<&str>::new(), "no follow-up prompt");
 }

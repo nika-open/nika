@@ -542,7 +542,8 @@ impl SpawnedHarness {
         };
         let status = match tokio::time::timeout_at(deadline, child.wait()).await {
             Ok(Ok(status)) => {
-                // The wrapper exited on its own: whatever it forked goes too.
+                // The wrapper exited on its own: its process group goes too, which holds what it
+                // forked unless a process moved itself to a group of its own.
                 kill_probe_group(group);
                 status
             }
@@ -673,9 +674,10 @@ impl SpawnedHarness {
     /// starts here, so the Codex seat's project configuration is judged here, on the very
     /// directory and environment the process receives, with nothing awaited in between
     /// ([`Self::project_preflight`]). On Unix the child leads its own process group, whatever
-    /// the session serves: what holds it ([`SessionGroup`]) ends the group, so whatever the
-    /// adapter started (an npm wrapper's adapter, an app-server, the MCP servers it runs) ends
-    /// with the session, however the session ends.
+    /// the session serves: what holds it ([`SessionGroup`]) ends the group with the session,
+    /// however the session ends. The group holds what the adapter starts (an npm wrapper's
+    /// adapter, an app-server, the MCP servers it runs) unless a process moved itself to a group
+    /// of its own.
     fn spawn_child(
         &self,
         cwd: &std::path::Path,
@@ -1130,8 +1132,10 @@ fn take_session_pipes(
 }
 
 /// A session child that leads its own process group, ended with this value: the direct
-/// child by `kill_on_drop`, whatever it forked by the group. Every session holds its child in
-/// one, so the group ends on completion, on an error, on a drop and while a panic unwinds.
+/// child by `kill_on_drop`, and the rest of its process group by the group kill. The group
+/// holds what the adapter starts unless a process moved itself to a group of its own. Every
+/// session holds its child in one, so the group ends on completion, on an error, on a drop and
+/// while a panic unwinds.
 pub(crate) struct SessionGroup {
     _child: tokio::process::Child,
     #[cfg(unix)]

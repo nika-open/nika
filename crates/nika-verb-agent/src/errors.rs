@@ -141,9 +141,9 @@ pub enum VerbAgentError {
     /// was asked opens no session, and a session that fails, its stop asked, before any sign of
     /// a prompt came back (the ACP client refuses to write its first prompt once the stop is
     /// asked, or the session failed once that prompt was written) hands back no turn either. It
-    /// carries no `partial_output` and no stop reason. Inside the engine the stop is the task's `timeout:`, and the runtime replaces this
-    /// failure with the task's timeout record; a caller that asks the stop itself receives it as
-    /// it is.
+    /// carries no `partial_output` and no stop reason. Inside the engine the stop is the task's
+    /// `timeout:`, and the runtime replaces this failure with the task's timeout record; a
+    /// caller that asks the stop itself receives it as it is.
     #[error("the seat's stop was asked before the seat answered anything: no turn came back")]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStoppedBeforeTurn {

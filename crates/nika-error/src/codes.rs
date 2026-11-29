@@ -553,9 +553,10 @@ pub fn namespace_help(code: &str, docs: &str) -> Option<String> {
             "{code} · builtin · runtime error from the `nika:{name}` builtin\n\n  \
              A per-builtin runtime diagnostic (each builtin owns \
              NIKA-BUILTIN-<NAME>-001..099). Valid in `retry.on_codes:` and \
-             `on_error.on_codes:`. The specific cause is the builtin's own \
-             arg/runtime contract — see spec stdlib (builtins) · \
-             {docs}.\n"
+             `on_error.on_codes:`. `nika explain` holds no lesson for this \
+             code, so it cannot say what the number means: the runtime \
+             message names the cause, and spec stdlib (builtins) lists the \
+             codes each builtin documents · {docs}.\n"
         ));
     }
     if code == "NIKA-PROVIDER" {
@@ -621,17 +622,7 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              Data that does not match the schema returns `{valid: false, errors}` \
              instead of this decoding error.\n",
         ),
-        ("read", "001") => Some(
-            "  `nika:read` found no file at the path it was given. Paths resolve \
-             from the RUN's working directory (never the workflow file's own \
-             dir) — the usual causes are a missing ingredient or a run \
-             launched from the wrong directory.\n\n  \
-             exits (pick one):\n    \
-             · see what IS there:          ls <the path's parent>\n    \
-             · run beside the file:        cd <the workflow's dir> && nika run <file>\n    \
-             · an example's ingredients:   `nika compile <slug>` lands its \
-             `examples/fixtures/` files beside the recipe.\n",
-        ),
+        ("read" | "remove_file", _) => file_help(name, num),
         ("prompt", "001") => Some(
             "  The gate asked a human (`confirm` · `input` · `choice`) where no \
              human can answer and no `default:` is declared. The engine never \
@@ -687,6 +678,60 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              · rehearse offline:           args: { provider: mock, … } (a real WAV, no key)\n",
         ),
         ("image_compose", num) => image_compose_help(num),
+        _ => None,
+    }
+}
+
+/// The `nika:read` and `nika:remove_file` codes the stdlib documents, each
+/// with its cause: which number means « no file there » is what an author
+/// needs to know before writing an `on_codes:` recovery.
+fn file_help(name: &str, num: &str) -> Option<&'static str> {
+    match (name, num) {
+        ("read", "001") => Some(
+            "  `nika:read` found no file at the path it was given. Paths resolve \
+             from the RUN's working directory (never the workflow file's own \
+             dir) — the usual causes are a missing ingredient or a run \
+             launched from the wrong directory.\n\n  \
+             exits (pick one):\n    \
+             · see what IS there:          ls <the path's parent>\n    \
+             · run beside the file:        cd <the workflow's dir> && nika run <file>\n    \
+             · an example's ingredients:   `nika compile <slug>` lands its \
+             `examples/fixtures/` files beside the recipe.\n",
+        ),
+        ("read", "002") => Some(
+            "  `nika:read` found the path and could not read it: a permission \
+             the host refuses, a directory where a file was expected, or \
+             another IO failure, named verbatim in the runtime message. A \
+             missing file is never this code: it is `NIKA-BUILTIN-READ-001`, \
+             and a refusal by `permits.fs` is `NIKA-SEC-004`.\n\n  \
+             exits (pick one):\n    \
+             · see what the path is:       ls -l <the path>\n    \
+             · read the files of a folder: `nika:glob` it, then `nika:read` each file.\n",
+        ),
+        ("read", "003") => Some(
+            "  `nika:read` read the file in text mode (the default), and its \
+             bytes are not UTF-8 text: an image, an archive or another binary \
+             file. Text mode never guesses an encoding.\n\n  \
+             exits (pick one):\n    \
+             · read it as bytes:           args: { path: …, binary: true }\n    \
+             · a text file in another encoding: convert it to UTF-8 first.\n",
+        ),
+        ("remove_file", "001") => Some(
+            "  `nika:remove_file` refused its resolved arguments before any \
+             effect: an argument other than `path:` (there is no recursive, \
+             glob, force, missing-ok or destination option), or a path that \
+             names no file (empty, a trailing `/`, a final `.` or `..`, a \
+             root). A templated path is judged once it resolves.\n",
+        ),
+        ("remove_file", "002") => Some(
+            "  `nika:remove_file` was allowed to remove the path, and the removal \
+             failed: no entry at that path (a missing file is this code), an \
+             entry that is not a regular file (a directory, a symlink, a FIFO: \
+             no builtin removes a directory), a backend that cannot confine \
+             the removal, or an ordinary OS error. The runtime message names \
+             which. A refusal by `permits.fs` is never this code: it is \
+             `NIKA-SEC-004`.\n",
+        ),
         _ => None,
     }
 }
@@ -1190,6 +1235,43 @@ mod tests {
         assert!(
             sibling.contains("per-builtin runtime diagnostic"),
             "{sibling}"
+        );
+    }
+
+    /// Measured on 0.125.2: `nika explain NIKA-BUILTIN-REMOVE_FILE-002`
+    /// printed the namespace text, the same as for a number no builtin
+    /// emits, so an author could not tell which code meant « file not
+    /// found » without a probe. The codes the stdlib documents for
+    /// `nika:read` and `nika:remove_file` each teach their cause, and a
+    /// number without a lesson says so.
+    #[test]
+    fn read_and_remove_file_codes_teach_their_cause() {
+        for (code, lessons) in [
+            (
+                "NIKA-BUILTIN-READ-002",
+                &["could not read it", "a directory where a file", "READ-001"][..],
+            ),
+            ("NIKA-BUILTIN-READ-003", &["not UTF-8", "binary: true"][..]),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-001",
+                &["before any effect", "trailing `/`"][..],
+            ),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-002",
+                &["a missing file is this code", "a directory", "NIKA-SEC-004"][..],
+            ),
+        ] {
+            let help = namespace_help(code, "docs").expect("teaches");
+            assert!(help.contains("contract"), "{code} has a lesson: {help}");
+            for lesson in lessons {
+                assert!(help.contains(lesson), "{code} misses `{lesson}`: {help}");
+            }
+        }
+        let unknown = namespace_help("NIKA-BUILTIN-READ-077", "docs").expect("namespace");
+        assert!(
+            unknown.contains("holds no lesson for this code")
+                && unknown.contains("runtime message"),
+            "a number without a lesson says so: {unknown}"
         );
     }
 

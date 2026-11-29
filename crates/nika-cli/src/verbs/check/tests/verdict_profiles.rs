@@ -541,7 +541,7 @@ fn dag_gated_lanes_announce_the_skip_instead_of_a_verdict() {
     let analyzable = checked_text("lanes-analyzable.nika", LEAK, false);
     assert!(
         analyzable.contains("leak into exec (task `send`)"),
-        "the lane really does find this leak when the DAG resolves: {analyzable}"
+        "the lane really does find this leak when the DAG resolves"
     );
 
     // The SAME body plus one task depending on a name that does not exist.
@@ -558,12 +558,11 @@ fn dag_gated_lanes_announce_the_skip_instead_of_a_verdict() {
             .unwrap_or("<lane absent from the report>");
         assert!(
             line.contains("(skipped — no valid DAG order while conformance fails)"),
-            "{lane} must announce the skip, never a verdict it did not \
-                 compute — got `{line}` in: {text}"
+            "{lane} must announce the skip, never a verdict it did not compute"
         );
         assert!(
             !line.contains('✔'),
-            "{lane} must not carry a verdict glyph while skipped: {line}"
+            "{lane} must not carry a verdict glyph while skipped"
         );
     }
 }

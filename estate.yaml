@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2518
-  aggregate_sha256: 588695e51a233e2542e0af6eff65bde27184903bcbd2f3d0f76a94f5a433a4cc
+  aggregate_sha256: 537ba812a57b209a211a49a485fd76bb90835f3475428d83f53d4a302e0c5575
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -173,7 +173,7 @@ patterns:
 - glob: "docs/adr/**"
   class: authored
   match_count: 121
-  aggregate_sha256: c352aeb8b08366170426e4e63c9484899c437561f6e9fde6c67a6c20cb5fc363
+  aggregate_sha256: 5796889c7ebe784ff49962c54162dd634762da62b64c1c7530001bfa35a991d3
   evidence: "per-decision records authored at decision time (scripts/adr/new.sh scaffolds · adr-seal-check hook seals); index.toml excepted in files:"
 - glob: "docs/testimonials/**"
   class: testimonial
@@ -188,7 +188,7 @@ patterns:
 - glob: "scripts/**"
   class: authored
   match_count: 359
-  aggregate_sha256: 4722b09a9e000cc9bc1d07226f0258c4505ff9c7dd671b407e93d62e142dba9b
+  aggregate_sha256: e70a3acd81e5ea686d7c2495314a4ae7a9b65ff87c1d1daa00b5963ce1cf291a
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored

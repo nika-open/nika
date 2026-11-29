@@ -264,7 +264,8 @@ async fn the_live_codex_turn_holds_its_two_messages_on_two_lines() {
 
 /// A message that starts with a line break of its own, `\r\n` as `\n`, gets no line break of
 /// Nika's, and neither does one after text that ends with `\r\n`: the whole text is what the
-/// agent sent, and the agent's own line break at the start of the last message is part of it.
+/// agent sent, and the agent's own line break at the start of the last message is part of it. A
+/// `\r` alone ends no line: a message after it gets Nika's line break, never part of it.
 #[tokio::test]
 async fn a_crlf_at_a_message_boundary_is_the_agents_own_line_break() {
     for (first, second, whole, last) in [
@@ -291,6 +292,12 @@ async fn a_crlf_at_a_message_boundary_is_the_agents_own_line_break() {
             "\n{\"a\": 1}",
             "Reading.\r\n{\"a\": 1}",
             "\n{\"a\": 1}",
+        ),
+        (
+            "Reading.\r",
+            "{\"a\": 1}",
+            "Reading.\r\n{\"a\": 1}",
+            "{\"a\": 1}",
         ),
     ] {
         let outcome = turn(
@@ -337,6 +344,27 @@ async fn one_message_in_three_chunks_is_joined_with_nothing_between_them() {
             ["Anchoring is ", "the first number ", "you hear."],
             "{id:?}"
         );
+    }
+}
+
+/// A thought between two chunks of one message is no chunk of the answer, whatever `messageId`
+/// it carries: the two chunks stay one message, joined with nothing between them.
+#[tokio::test]
+async fn a_thought_between_two_chunks_of_one_message_splits_nothing() {
+    for id in [None, Some("msg_01")] {
+        let thought = json!({"sessionUpdate":"agent_thought_chunk",
+            "content":{"type":"text","text":"Looking at it."},"messageId":"msg_think"});
+        let (published, outcome) = spoken(
+            HarnessRequest::new("research", "/tmp"),
+            None,
+            vec![text("Reading ", id), update(thought), text("the file.", id)],
+            end_turn(),
+        )
+        .await;
+        let outcome = outcome.expect("the turn completes");
+        assert_eq!(outcome.output, "Reading the file.", "{id:?}");
+        assert_eq!(outcome.last_message, None, "{id:?}: one message");
+        assert_eq!(published, ["Reading ", "the file."], "{id:?}");
     }
 }
 

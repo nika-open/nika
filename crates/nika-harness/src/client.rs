@@ -895,8 +895,9 @@ pub(crate) mod conversation;
 /// prompts receives.
 mod prompt;
 
-/// An agent turn's facts beyond its text: where its last message starts, what the adapter
-/// reports about its tokens, context, cost and model.
+/// An agent turn's facts beyond its text on the agent path: where its last message starts, what
+/// the adapter reports about its tokens, context, cost and model. Where each message of a turn
+/// starts is one rule, which each turn of a conversation follows too (`turn::Messages`).
 mod turn;
 
 /// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.

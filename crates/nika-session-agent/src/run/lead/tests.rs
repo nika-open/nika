@@ -213,6 +213,55 @@ fn an_ask_parks_the_run_and_the_next_line_answers_it() {
     );
 }
 
+/// A later message of the agent's turn reaches the lead with the line break that sets it apart
+/// at the start of its chunk: the lead keeps that chunk as it came in the deltas it shows, the
+/// text it records and answers with, and what a new agent reads of the conversation.
+#[test]
+fn a_chunk_that_starts_a_message_keeps_its_line_break() {
+    let (mut tree, mut lines) = fresh();
+    let (_, relay, mut agent) = world(vec![turn(|relay, beats, _| {
+        beats(Beat::Answer("before".into()));
+        call(relay, "read", "out.txt", "toolu_w");
+        beats(Beat::Thought("Writing it.".into()));
+        beats(Beat::Answer("\nafter: written".into()));
+        led(LedEnd::Answered)
+    })]);
+    let mut events = Vec::new();
+    let outcome = Agent::new(&mut tree, &mut lines, &*relay, &now).lead(
+        "write it",
+        None,
+        &mut agent,
+        &relay,
+        &mut |e| events.push(e),
+    );
+    let whole = "before\nafter: written";
+    assert!(matches!(&outcome, Outcome::Answered { text } if text == whole));
+    let deltas: Vec<&str> = (events.iter())
+        .filter_map(|e| match e {
+            AgentEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deltas, ["before", "\nafter: written"]);
+    assert_eq!(deltas.concat(), whole);
+    let ended: Vec<&str> = (events.iter())
+        .filter_map(|e| match e {
+            AgentEvent::MessageEnd { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ended, [whole]);
+    assert_eq!(tree.last_said(), whole);
+    assert_eq!(
+        transcript(&tree).as_deref(),
+        Some(
+            "The person (cited as u1): write it\n\
+             The author called `read`.\n\
+             The author said: before\nafter: written"
+        )
+    );
+}
+
 #[test]
 fn a_call_between_turns_reaches_no_tool() {
     let (tools, relay, _) = world(Vec::new());

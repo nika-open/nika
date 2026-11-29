@@ -658,6 +658,62 @@ tasks:
         );
     }
 
+    /// An entry without a wildcard admits the one path it names. Measured on
+    /// 0.125.2 with a local manga-reader import, `fs.read: ["."]` and a
+    /// glob of `./x/*/*.jpg` printed « `./x` is outside permits.fs.read —
+    /// keep the path inside the declared fs.read (.) », which reads as a
+    /// contradiction: the refusal now says how the entry is read and names
+    /// the entry for what is under it, as teaching, never as a fix.
+    #[test]
+    fn an_exact_entry_above_the_path_says_it_admits_itself_only() {
+        let yaml = |read: &str, path: &str| {
+            format!(
+                "nika: w\npermits: {{ tools: [\"nika:read\"], fs: {{ read: [{read}] }} }}\ntasks:\n  r:\n    invoke: {{ tool: \"nika:read\", args: {{ path: \"{path}\" }} }}\n"
+            )
+        };
+        for (read, path, entry, contents) in [
+            ("\".\"", "./x/a.jpg", ".", "./**"),
+            ("\"./\"", "x/a.jpg", "./", "./**"),
+            ("\"data\"", "./data/in.csv", "data", "data/**"),
+            (
+                "\"./out/**\", \"./data\"",
+                "./data/sub/in.csv",
+                "./data",
+                "./data/**",
+            ),
+        ] {
+            let e = escapes_of(&yaml(read, path));
+            assert_eq!(e.len(), 1, "one refusal for {path} under {read}");
+            let want = format!(
+                "the declared fs.read entry `{entry}` admits `{entry}` itself, not the paths \
+                 under it (`{contents}` admits those)"
+            );
+            assert!(
+                e[0].detail.contains(&want),
+                "the entry's reading is named for {path} under {read}"
+            );
+            assert!(
+                !e[0].detail.contains("keep the path inside"),
+                "no contradiction for {path} under {read}"
+            );
+            assert!(e[0].fix.is_none(), "teaching, never a pasted widening");
+        }
+        // an entry that is no directory above the path keeps the old voice
+        for (read, path) in [
+            ("\"./data\"", "./database/in.csv"),
+            ("\"./data/*.csv\"", "./data/sub/in.csv"),
+            ("\"./other\"", "./data/in.csv"),
+        ] {
+            let e = escapes_of(&yaml(read, path));
+            assert_eq!(e.len(), 1, "one refusal for {path} under {read}");
+            assert!(
+                e[0].detail
+                    .contains("keep the path inside the declared fs.read"),
+                "containment first for {path} under {read}"
+            );
+        }
+    }
+
     /// #1267 — the interior `..` spelling of an escape from the DECLARED
     /// boundary (`./data/../outside.txt` under `./data/**`) used to print
     /// `add "./data/../outside.txt"`: pasted verbatim, the grant checked

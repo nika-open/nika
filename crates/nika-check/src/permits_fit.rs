@@ -1037,12 +1037,13 @@ fn fs_escape(
     permits: &Permits,
     dir_writes: bool,
 ) -> CapabilityEscape {
-    let declared = permits
+    let entries = permits
         .fs
         .as_ref()
         .map(|f| if dir_writes { &f.write } else { &f.read })
-        .filter(|list| !list.is_empty())
-        .map(|list| list.join(" · "));
+        .filter(|list| !list.is_empty());
+    let declared = entries.map(|list| list.join(" · "));
+    let exact = entries.and_then(|list| exact_entry_above(list, path));
     let escapes = path_escapes_workspace(path);
     let (detail, fix) = match (declared, escapes) {
         (None, false) => (
@@ -1050,10 +1051,19 @@ fn fs_escape(
             Some(format!("add \"{path}\" to permits.{cat}")),
         ),
         (declared, _) => {
-            let keep = declared.map_or_else(
-                || format!("declare the {cat} boundary you mean"),
-                |list| format!("keep the path inside the declared {cat} ({list})"),
-            );
+            let keep = match (exact, declared) {
+                // « keep the path inside the declared fs.read (.) » about
+                // `./x` read as a contradiction: the entry is taken for the
+                // folder and its contents, and the boundary reads it as the
+                // one path it names. Say which reading holds.
+                (Some(entry), _) => format!(
+                    "the declared {cat} entry `{entry}` admits `{entry}` itself, not the \
+                     paths under it (`{}` admits those)",
+                    contents_glob(entry)
+                ),
+                (None, Some(list)) => format!("keep the path inside the declared {cat} ({list})"),
+                (None, None) => format!("declare the {cat} boundary you mean"),
+            };
             let detail = if escapes {
                 format!(
                     "`{tool}` requested path `{path}` does not match permits.{cat} lexically — {keep}. \
@@ -1085,6 +1095,28 @@ fn fs_escape(
         fix,
         floor: false,
         undeclared: false,
+    }
+}
+
+/// The declared entry without a wildcard that names a directory `path`
+/// sits under (`.` above `./x`, `./data` above `./data/in.csv`). Such an
+/// entry admits that one path ([`nika_cap::glob_admits`]), never what is
+/// under it, so a refusal naming it must say so.
+fn exact_entry_above<'a>(entries: &'a [String], path: &str) -> Option<&'a str> {
+    let path = nika_cap::lexically_normalize(path);
+    entries.iter().map(String::as_str).find(|entry| {
+        !entry.contains('*')
+            && path
+                .strip_prefix(nika_cap::lexically_normalize(entry).as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The entry that admits everything under the directory `entry` names.
+fn contents_glob(entry: &str) -> String {
+    match entry.trim_end_matches('/') {
+        "" => "/**".to_owned(),
+        dir => format!("{dir}/**"),
     }
 }
 

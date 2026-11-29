@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A seat's turn stopped at the task's `timeout:` instead of dropped with its attempt.
+//!
+//! Each task's attempts carry ONE [`HarnessStop`] (`DispatchCtx::seat_stop`), which the agent
+//! verb's seat path puts on its session request. When the timer wins, the stop is asked:
+//!
+//! - no seat serves a turn under it (every other verb, a route that is not a seat, a seat still
+//!   opening its session or between two attempts): the attempt is dropped at once, as before;
+//! - a seat serves one: the SAME attempt future is polled for at most [`HarnessStop::GRACE`] on
+//!   the run's clock, while the seat calls the turn off, closes its session and fails the
+//!   attempt with the turn's text. Once the stop is asked the attempt loop never retries or
+//!   backs off (the budget is spent). The grace passing drops the attempt, as before.
+//!
+//! Either way the task fails with the one timeout record its budget builds (same code, same
+//! message, never retryable): a stopped seat task only adds what the handed-back failure's
+//! details hold of its turn, `partial_output` (the turn's text, or during a repair the first
+//! turn's message) and `stop_reason`. Those were masked with the failure at dispatch, and the
+//! run's redacting sink masks the record again. So a task stopped at its `timeout:` ends at
+//! most [`HarnessStop::GRACE`] after it.
+
+use nika_kernel::ai::harness::HarnessStop;
+use nika_kernel::clock::ClockDyn;
+use serde_json::{Map, Value};
+
+use crate::dispatch::DispatchOk;
+use crate::task::FailedOutcome;
+
+/// What a stopped seat turn's failure keeps on the task's timeout record.
+const KEPT: [&str; 2] = ["partial_output", "stop_reason"];
+
+/// Ask the task's stop; when a seat serves a turn under it, poll `attempts` for at most the
+/// stop's grace. The attempt's own result when it ends in that time, `None` otherwise.
+pub(super) async fn seat_grace<F, K>(
+    clock: &K,
+    attempts: F,
+    seat_stop: &HarnessStop,
+) -> Option<Result<DispatchOk, FailedOutcome>>
+where
+    F: Future<Output = Result<DispatchOk, FailedOutcome>> + Unpin,
+    K: ClockDyn,
+{
+    if !seat_stop.request() {
+        return None;
+    }
+    let grace = std::pin::pin!(clock.sleep(HarnessStop::GRACE));
+    match futures_util::future::select(attempts, grace).await {
+        futures_util::future::Either::Left((result, _)) => Some(result),
+        futures_util::future::Either::Right(((), _)) => None,
+    }
+}
+
+/// The timeout record's details: the `mcp:` call the attempt's drop stopped, and what the
+/// failure a stopped seat turn handed back keeps of the turn. `None` when neither holds any.
+pub(super) fn timeout_details(
+    stopped_call: Option<Value>,
+    handed_back: Option<&Result<DispatchOk, FailedOutcome>>,
+) -> Option<Value> {
+    let mut details = Map::new();
+    if let Some(call) = stopped_call {
+        details.insert("stopped_call".to_owned(), call);
+    }
+    if let Some(Err(failed)) = handed_back
+        && let Some(turn) = &failed.record.details
+    {
+        for key in KEPT {
+            if let Some(value) = turn.get(key) {
+                details.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    (!details.is_empty()).then_some(Value::Object(details))
+}

@@ -291,6 +291,8 @@ where
                 attempt: Some((ledger, wf, cleanup)),
                 // a cleanup mini-task's own timeout names no stopped call.
                 stopped: None,
+                // nor stops a seat's turn: its timeout drops the attempt at once.
+                seat_stop: None,
             },
             None,
         ));

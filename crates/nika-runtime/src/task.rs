@@ -69,6 +69,7 @@ mod declassify;
 mod failed;
 mod finally;
 mod finish;
+mod seat_stop;
 mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
@@ -886,6 +887,8 @@ where
         // The `mcp:` call a dropped attempt stopped leaves its name here; the
         // timeout reads it once the attempt is gone.
         let stopped = ledger.stopped_slot(&task.id.value).child();
+        // The stop the timeout asks of a seat's turn, one for every attempt (`seat_stop.rs`).
+        let seat_stop = nika_kernel::ai::harness::HarnessStop::new();
         let mut attempt_marks: Vec<usize> = Vec::new();
         let outcome = {
             // `budget` = the task's ONE `timeout:` — enforced below AND at dispatch (F1).
@@ -899,6 +902,7 @@ where
             let ctx = || {
                 let mut ctx = self.task_ctx((task, wf), budget, ledger, witness, run_start);
                 ctx.stopped = Some(stopped.clone());
+                ctx.seat_stop = Some(seat_stop.clone());
                 // B5 · one answer, one ask: a replay never re-arms an answer already spent.
                 ctx.gate_answer
                     .take_if(|_| agent_buffer.gate_answer_spent());
@@ -932,7 +936,9 @@ where
                             UsageSplit::join_calls(&mut ok.usage, &failed_calls, true);
                             return Ok(ok);
                         }
-                        Err(failed) => {
+                        Err(mut failed) => {
+                            // A stopped seat turn spent the budget: never retried.
+                            failed.retry_forbidden |= seat_stop.is_requested();
                             if let Some(u) = &failed.usage {
                                 failed_calls.extend_from_slice(&u.inference_calls);
                             }
@@ -957,7 +963,8 @@ where
                 }
             };
 
-            self.race_budget(attempts, budget, &stopped).await
+            self.race_budget(attempts, budget, (&stopped, &seat_stop))
+                .await
         };
         let duration_ms = self.since_ms(started);
         let note = attempt_note(note, &task.action);
@@ -972,7 +979,10 @@ where
         &self,
         attempts: F,
         budget: Option<Duration>,
-        stopped: &nika_verb_invoke::StoppedCallSlot,
+        (stopped, seat_stop): (
+            &nika_verb_invoke::StoppedCallSlot,
+            &nika_kernel::ai::harness::HarnessStop,
+        ),
     ) -> Result<DispatchOk, FailedOutcome>
     where
         F: Future<Output = Result<DispatchOk, FailedOutcome>>,
@@ -980,12 +990,16 @@ where
         match budget {
             None => attempts.await,
             Some(limit) => {
-                let finished = {
-                    let attempts = std::pin::pin!(attempts);
+                let (finished, handed_back) = {
+                    let mut attempts = std::pin::pin!(attempts);
                     let timer = std::pin::pin!(self.clock.sleep(limit));
-                    match futures_util::future::select(attempts, timer).await {
-                        futures_util::future::Either::Left((result, _)) => Some(result),
-                        futures_util::future::Either::Right(((), _)) => None,
+                    match futures_util::future::select(attempts.as_mut(), timer).await {
+                        futures_util::future::Either::Left((result, _)) => (Some(result), None),
+                        futures_util::future::Either::Right(((), _)) => {
+                            // A seat's turn is stopped, not dropped (`seat_stop.rs`).
+                            let grace = seat_stop::seat_grace(&self.clock, attempts, seat_stop);
+                            (None, grace.await)
+                        }
                     }
                     // The attempt loop is dropped HERE — futures
                     // cancellation at the await point · exec subprocesses
@@ -996,9 +1010,8 @@ where
                     result
                 } else {
                     let message = format!("task exceeded its timeout of {} ms", limit.as_millis());
-                    let details = stopped
-                        .take()
-                        .map(|call| serde_json::json!({"stopped_call": call.to_value()}));
+                    let stopped_call = stopped.take().map(|call| call.to_value());
+                    let details = seat_stop::timeout_details(stopped_call, handed_back.as_ref());
                     Err(FailedOutcome {
                         operator_cancelled: false,
                         access: None,

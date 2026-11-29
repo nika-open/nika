@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A seat task's `timeout:`, end to end on the REAL ACP client: the timer fires while the seat
+//! streams its turn, the runtime asks the turn to stop instead of dropping it, and the seat
+//! hears one `session/cancel`, ends its turn and is closed. The task fails with its timeout
+//! (`NIKA-TIMEOUT-001`, never retried, even under a `retry:` that names the turn's own failure)
+//! and its record keeps the text received, masked, with the agent's stop reason; with a
+//! `schema:` and the timer firing during the repair turn, it keeps the FIRST turn's message.
+//!
+//! The clock fires the task's timer once the seat has streamed the turn it stops; every other
+//! wait (the stop's grace, a retry's backoff) is a real one, which a seat that answers its stop
+//! at once never spends.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use nika_kernel::ai::harness::{
+    DynAgentBackend, HarnessError, HarnessEventStream, HarnessRequest, HarnessStop,
+};
+use nika_kernel::clock::ClockDyn;
+use nika_kernel_mock::{MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor};
+use nika_verb_agent::AgentVerb;
+use nika_verb_exec::ExecVerb;
+use nika_verb_infer::InferVerb;
+use nika_verb_invoke::InvokeVerb;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Notify;
+
+use super::*;
+
+/// A key the seat streams before its stop: no frame and no record may carry it.
+const SECRET: &str = "sk-live-7c2a9e41d0b3";
+
+/// The task's `timeout:`.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// How the seat plays one prompt.
+#[derive(Clone)]
+enum Turn {
+    /// Streams its text and ends the turn.
+    Answers(String),
+    /// Streams its text, lets the task's timer fire, and waits for the stop: on
+    /// `session/cancel` it streams ` then stopped` and ends the turn `cancelled`.
+    Stalls(String),
+    /// Streams its text, lets the task's timer fire, and never answers anything again.
+    Ignores(String),
+}
+
+/// What the seat read: each method, in order.
+type Heard = Arc<Mutex<Vec<String>>>;
+
+struct Seat {
+    turns: Arc<Mutex<VecDeque<Turn>>>,
+    sessions: Arc<AtomicUsize>,
+    heard: Heard,
+    streamed: Arc<Notify>,
+}
+
+type Reader = BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>;
+type Writer = tokio::io::WriteHalf<tokio::io::DuplexStream>;
+
+async fn send(w: &mut Writer, message: &Value) {
+    let mut bytes = serde_json::to_vec(message).expect("JSON");
+    bytes.push(b'\n');
+    let _ = w.write_all(&bytes).await;
+    let _ = w.flush().await;
+}
+
+async fn chunk(w: &mut Writer, session: &str, text: &str) {
+    let update = json!({"sessionUpdate": "agent_message_chunk",
+        "content": {"type": "text", "text": text}});
+    let params = json!({"sessionId": session, "update": update});
+    send(
+        w,
+        &json!({"jsonrpc": "2.0", "method": "session/update", "params": params}),
+    )
+    .await;
+}
+
+async fn peer(
+    mut r: Reader,
+    mut w: Writer,
+    seat: (Arc<Mutex<VecDeque<Turn>>>, String, Heard, Arc<Notify>),
+) {
+    let (turns, session, heard, streamed) = seat;
+    let config = json!([{"id":"model","name":"Model","category":"model","type":"select",
+        "currentValue":"echo","options":[{"value":"echo","name":"Echo"}]}]);
+    let mut stalled: Option<Value> = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if !matches!(r.read_line(&mut line).await, Ok(n) if n > 0) {
+            return;
+        }
+        let request: Value = serde_json::from_str(&line).expect("JSON request");
+        let method = request["method"].as_str().unwrap_or("<answer>").to_owned();
+        heard.lock().expect("heard").push(method.clone());
+        let result = match method.as_str() {
+            "initialize" => json!({"protocolVersion": 1,
+                "agentInfo": {"name": "scripted-seat"},
+                "agentCapabilities": {"sessionCapabilities": {"close": {}}}}),
+            "session/new" => json!({"sessionId": session, "configOptions": config}),
+            "session/set_config_option" => json!({"configOptions": config}),
+            "session/prompt" => {
+                let turn = turns.lock().expect("turns").pop_front().expect("a turn");
+                match turn {
+                    Turn::Answers(text) => {
+                        chunk(&mut w, &session, &text).await;
+                        json!({"stopReason": "end_turn"})
+                    }
+                    Turn::Stalls(text) => {
+                        chunk(&mut w, &session, &text).await;
+                        stalled = Some(request["id"].clone());
+                        streamed.notify_one();
+                        continue;
+                    }
+                    Turn::Ignores(text) => {
+                        chunk(&mut w, &session, &text).await;
+                        streamed.notify_one();
+                        // Silent, its pipe open, until the client hangs up.
+                        while matches!(r.read_line(&mut line).await, Ok(n) if n > 0) {
+                            line.clear();
+                        }
+                        return;
+                    }
+                }
+            }
+            "session/cancel" => {
+                if let Some(id) = stalled.take() {
+                    chunk(&mut w, &session, " then stopped").await;
+                    let ended = json!({"stopReason": "cancelled"});
+                    send(
+                        &mut w,
+                        &json!({"jsonrpc": "2.0", "id": id, "result": ended}),
+                    )
+                    .await;
+                }
+                continue;
+            }
+            _ => json!({}),
+        };
+        send(
+            &mut w,
+            &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
+        )
+        .await;
+    }
+}
+
+impl DynAgentBackend for Seat {
+    fn run_agent_boxed(
+        &self,
+        request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        let (ours, theirs) = tokio::io::duplex(1024 * 1024);
+        let (client_read, client_write) = tokio::io::split(ours);
+        let (peer_read, peer_write) = tokio::io::split(theirs);
+        let session = format!("s-{}", self.sessions.fetch_add(1, Ordering::SeqCst) + 1);
+        let seat = (
+            Arc::clone(&self.turns),
+            session,
+            Arc::clone(&self.heard),
+            Arc::clone(&self.streamed),
+        );
+        tokio::spawn(peer(BufReader::new(peer_read), peer_write, seat));
+        Box::pin(async move { Ok(nika_harness::drive(client_read, client_write, request)) })
+    }
+}
+
+/// The run's clock: the task's timer fires once the seat streamed the turn it stops; the
+/// stop's grace passes at once when `grace_passes`, and any other wait is real.
+struct Timed {
+    base: Instant,
+    streamed: Arc<Notify>,
+    grace_passes: bool,
+}
+
+impl ClockDyn for Timed {
+    fn now(&self) -> Instant {
+        self.base
+    }
+
+    fn system_now(&self) -> SystemTime {
+        SystemTime::UNIX_EPOCH
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        if duration == LIMIT {
+            self.streamed.notified().await;
+        } else if !(self.grace_passes && duration == HarnessStop::GRACE) {
+            tokio::time::sleep(duration).await;
+        }
+    }
+}
+
+/// The composer's resolver, scripted: `tok` is [`SECRET`].
+struct Resolver;
+
+impl WorkflowSecretResolver for Resolver {
+    fn resolve(
+        &self,
+        name: &str,
+        _reference: &nika_schema::types::SecretRef,
+    ) -> Result<String, SecretResolveError> {
+        match name {
+            "tok" => Ok(SECRET.to_owned()),
+            _ => Err(SecretResolveError {
+                name: name.to_owned(),
+                reason: "absent".to_owned(),
+            }),
+        }
+    }
+}
+
+/// One run of the timed task on a seat that plays `turns`, with `task` lines under the task
+/// and `agent` lines under its `agent:`: the outcome, the frames, and the methods the seat read.
+async fn run_seat(
+    task: &str,
+    agent: &str,
+    turns: &[Turn],
+) -> (RunOutcome, Vec<Event>, Vec<String>) {
+    run_on(task, agent, turns, false).await
+}
+
+/// [`run_seat`], the stop's grace passing at once when `grace_passes`.
+async fn run_on(
+    task: &str,
+    agent: &str,
+    turns: &[Turn],
+    grace_passes: bool,
+) -> (RunOutcome, Vec<Event>, Vec<String>) {
+    let yaml = format!(
+        "nika: seat-stop\nmodel: mock/echo\npermits: {{}}\nsecrets:\n  tok: {{ source: env, \
+         key: NIKA_TOK }}\ntasks:\n  ask:\n    timeout: \"5s\"\n{task}    agent:\n      \
+         prompt: \"research the anchoring bias\"\n{agent}"
+    );
+    let wf = nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "{report:?}");
+    let heard: Heard = Arc::new(Mutex::new(Vec::new()));
+    let streamed = Arc::new(Notify::new());
+    let seat = Seat {
+        turns: Arc::new(Mutex::new(turns.iter().cloned().collect())),
+        sessions: Arc::new(AtomicUsize::new(0)),
+        heard: Arc::clone(&heard),
+        streamed: Arc::clone(&streamed),
+    };
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(
+            Arc::new(nika_providers::ProviderRegistry::without_http(
+                nika_providers::ProvidersConfig::new(),
+            )),
+            "mock/echo",
+        ),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        Timed {
+            base: Instant::now(),
+            streamed,
+            grace_passes,
+        },
+        RuntimeConfig::default(),
+    )
+    .with_secret_resolver(Arc::new(Resolver))
+    .with_harness_backend(Arc::new(seat), "scripted-seat".into())
+    .expect("seated");
+    let mut sink = VecSink::new();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(30),
+        runtime.run(&wf, &report, &mut DeterministicStamper::new(), &mut sink),
+    )
+    .await
+    .expect("the stopped task ends within its grace")
+    .expect("the run settles");
+    let heard = heard.lock().expect("heard").clone();
+    (outcome, sink.into_events(), heard)
+}
+
+/// The `task_failed` frame's error.
+fn failed_frame(events: &[Event]) -> Value {
+    let raw = (events.iter().rev())
+        .find(|e| e.kind == EventKind::TaskFailed && e.str_field("task") == Some("ask"))
+        .and_then(|e| e.str_field("outcome"))
+        .expect("the task_failed frame");
+    let outcome: Value = serde_json::from_str(raw).expect("JSON");
+    outcome["payload"]["error"].clone()
+}
+
+/// The timer fires mid-turn: one cancel, one close, and the task fails with its timeout and
+/// the text received, masked, with the agent's stop reason. A `retry:` naming the turn's own
+/// failure never replays it: the budget is spent.
+#[tokio::test]
+async fn a_seat_task_timeout_stops_the_turn_and_keeps_its_text() {
+    let retry = "    retry: { max_attempts: 3, backoff_ms: 1, on_codes: [NIKA-INFER-001] }\n";
+    let turns = [
+        Turn::Stalls(format!("found {SECRET}")),
+        Turn::Answers("again".to_owned()),
+    ];
+    let (outcome, events, heard) = run_seat(retry, "", &turns).await;
+    assert!(!outcome.ok);
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str(), error.transient),
+        (
+            "NIKA-TIMEOUT-001",
+            "task exceeded its timeout of 5000 ms",
+            false
+        )
+    );
+    let kept = json!({
+        "partial_output": format!("found {} then stopped", secret::REDACTED),
+        "stop_reason": "cancelled",
+    });
+    assert_eq!(error.details.map(Value::Object), Some(kept.clone()));
+    assert_eq!(failed_frame(&events)["details"], kept);
+    assert_eq!(
+        heard,
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/prompt",
+            "session/cancel",
+            "session/close"
+        ],
+        "one session, stopped and closed, never replayed"
+    );
+    let journal = (events.iter())
+        .map(|e| serde_json::to_string(e).expect("event"))
+        .collect::<String>();
+    assert!(!journal.contains(SECRET), "no frame carries the key");
+}
+
+/// The timer fires during the repair turn: the task fails with its timeout, and its partial
+/// output is the FIRST turn's message, masked, which the stopped repair never replaced.
+#[tokio::test]
+async fn a_timeout_during_the_repair_keeps_the_first_message() {
+    let schema = "      schema: { type: object, required: [title], properties: { title: { type: \
+                  string } } }\n";
+    let turns = [
+        Turn::Answers(format!(r#"{{"note": "first {SECRET}"}}"#)),
+        Turn::Stalls(r#"{"tit"#.to_owned()),
+    ];
+    let (outcome, events, heard) = run_seat("", schema, &turns).await;
+    assert!(!outcome.ok);
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.code, "NIKA-TIMEOUT-001");
+    let kept = json!({"partial_output": format!(r#"{{"note": "first {}"}}"#, secret::REDACTED)});
+    assert_eq!(error.details.map(Value::Object), Some(kept.clone()));
+    assert_eq!(failed_frame(&events)["details"], kept);
+    assert_eq!(
+        heard,
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/prompt",
+            "session/prompt",
+            "session/cancel",
+            "session/close"
+        ]
+    );
+}
+
+/// A seat that never ends its stopped turn is dropped once the stop's grace passes on the run's
+/// clock: the task fails with its timeout, as a dropped attempt does, and keeps no text.
+#[tokio::test]
+async fn a_seat_that_never_ends_its_turn_is_dropped_after_the_grace() {
+    let turns = [Turn::Ignores("half".to_owned())];
+    let (outcome, _, heard) = run_on("", "", &turns, true).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.code, "NIKA-TIMEOUT-001");
+    assert_eq!(error.details, None, "a dropped attempt hands nothing back");
+    assert_eq!(heard.first().map(String::as_str), Some("initialize"));
+}

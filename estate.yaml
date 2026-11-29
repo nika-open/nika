@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2518
-  aggregate_sha256: 7e5f4fcac292d3a408da3a627a2386cb6105ce1a821e85e1225221d00df9312d
+  aggregate_sha256: 267894460ce85c04ac01bf2f9478fd3fc012115b1dde9e761a1e9760c8a4fa86
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -173,7 +173,7 @@ patterns:
 - glob: "docs/adr/**"
   class: authored
   match_count: 121
-  aggregate_sha256: 447abc768a8515f7d536f06473075d089e95363cf8144efc9fee84a4b8823e6f
+  aggregate_sha256: acc9870c3ffccd83bd29cb2a4881b6478e6237d310de40cc6d3a84477d6237f3
   evidence: "per-decision records authored at decision time (scripts/adr/new.sh scaffolds · adr-seal-check hook seals); index.toml excepted in files:"
 - glob: "docs/testimonials/**"
   class: testimonial
@@ -183,12 +183,12 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: e6d4b4ea399352331d0d7d53b577ebefe92fc90fe89d09acd3a746c7c949c31c
+  aggregate_sha256: c04694219fd18b9cdd393641208f94e9b7c18e5e27948577320e84408f53f758
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
   match_count: 359
-  aggregate_sha256: 8a4dadbc27fd4df4b23606e602af520d7da74b70dc0bd10c1bd753650adc8421
+  aggregate_sha256: 7bc024fe9eabc67e10e8bd367cdd63014e88c9b63dbd7e8c96d9cc350aebc399
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored
@@ -242,7 +242,7 @@ patterns:
 - glob: "changelog.d/**"
   class: authored
   match_count: 31
-  aggregate_sha256: f1e5a18ef2fabae471201a57b5996dbdbe8588da9d916807925c302cdde189e3
+  aggregate_sha256: a5cbbcde0f7b74eb8fe5fb3bd9543ff452dbba80574fca002af1af3cea5637f1
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

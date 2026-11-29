@@ -761,6 +761,33 @@ mod cascade_oracle {
         )
     }
 
+    /// The Gear One rows above lite as `models.yaml` held them at capture,
+    /// as `(tier, pull, download)`. They have since moved to GGUFs that
+    /// `nika model serve` loads; the renderer is compared on the old rows.
+    const CAPTURE_ROWS: [(&str, &str, &str); 3] = [
+        ("workstation", "unsloth/Qwen3.8-27B-GGUF:UD-Q5_K_M", "40 GB"),
+        ("default", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "16.5 GB"),
+        ("standard", "unsloth/gemma-3-12b-it-GGUF:Q4_K_M", "7.4 GB"),
+    ];
+
+    /// Put back every field the tier row feeds: the pull, the download,
+    /// the local rung's reason and, when the arrow is local, the model.
+    fn with_the_capture_row(choice: &mut InferenceChoice) {
+        let Some(&(_, pull, download)) = CAPTURE_ROWS.iter().find(|row| row.0 == choice.local_tier)
+        else {
+            return;
+        };
+        if choice.chosen_model == choice.local_pull {
+            pull.clone_into(&mut choice.chosen_model);
+        }
+        pull.clone_into(&mut choice.local_pull);
+        download.clone_into(&mut choice.local_download_gb);
+        let ram = choice.ram_gb;
+        for rung in choice.rungs.iter_mut().filter(|rung| rung.id == "local") {
+            rung.reason = local_reason(rung.ready, ram, download);
+        }
+    }
+
     pub(super) fn cases(
         cascade: &dyn Fn(&InferenceChoice) -> serde_json::Value,
     ) -> Vec<(String, String)> {
@@ -780,6 +807,7 @@ mod cascade_oracle {
         let mut out = Vec::new();
         for (m, machine) in machines() {
             let mut choice = collect_from(&machine);
+            with_the_capture_row(&mut choice);
             if m == "no_adapter" {
                 // The live choice: the Anthropic key's catalog default, no ready harness.
                 assert_eq!(choice.arrow, "key");

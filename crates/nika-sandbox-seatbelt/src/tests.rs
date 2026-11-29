@@ -144,6 +144,63 @@ fn refusal_reason_does_not_invent_a_grant() {
     );
 }
 
+/// A confined Apple tool writes its scratch file through the per-user temp
+/// folder (`confstr`), not `TMPDIR`. Measured on 0.125.2, macOS 15:
+/// `sips … --out ./out/t.jpg` exited 13 with this stderr, and the run
+/// reported the tool's own failure (`NIKA-EXEC-001`), naming no cause.
+#[test]
+fn a_write_to_the_per_user_temp_folder_is_named_as_the_confinement() {
+    let sips = "Error: Cannot write to file /var/folders/3k/2kr24knx02d3v69ps7rbs8qr0000gn/T/3E6AF0F0-1D7A-474C-86DD-22F5E683DAF7\nError 13: an unknown error occurred\nTry 'sips --help' for help using this tool\n";
+    let got = apply(classify_terminal_outcome(13, sips));
+    assert!(
+        matches!(
+            &got,
+            Err(nika_kernel::ShellError::Blocked { reason })
+                if reason.contains("status 13")
+                    && reason.contains("`/var/folders/3k/2kr24knx02d3v69ps7rbs8qr0000gn/T/3E6AF0F0-1D7A-474C-86DD-22F5E683DAF7`")
+                    && reason.contains("per-user temp folder `/var/folders/3k/2kr24knx02d3v69ps7rbs8qr0000gn/T`")
+                    && reason.contains("`TMPDIR`")
+                    && reason.contains("`/var/folders/3k/2kr24knx02d3v69ps7rbs8qr0000gn/T/**`")
+        ),
+        "{got:?}"
+    );
+    // the resolved spelling names its own folder
+    let private = apply(classify_terminal_outcome(
+        1,
+        "touch: /private/var/folders/ab/cdef/C/cache.db: Operation not permitted\n",
+    ));
+    assert!(
+        matches!(
+            &private,
+            Err(nika_kernel::ShellError::Blocked { reason })
+                if reason.contains("folder `/private/var/folders/ab/cdef/C`")
+        ),
+        "{private:?}"
+    );
+}
+
+#[test]
+fn a_per_user_folder_path_without_a_failure_stays_the_process_outcome() {
+    for (status, stderr) in [
+        // the granted per-spawn scratch is no denial
+        (
+            1,
+            "Traceback: error in /var/folders/3k/x/T/nika-scratch-7-0-0000beef/run.py\n",
+        ),
+        // a mention that is no failure
+        (2, "wrote cache to /var/folders/3k/x/T/cache.bin\n"),
+        // the folder itself, no file in it
+        (2, "error: bad temp root /var/folders/3k/x/T\n"),
+        // a failure elsewhere
+        (3, "error: cannot open ./input.csv\n"),
+    ] {
+        assert!(
+            apply(classify_terminal_outcome(status, stderr)).is_ok(),
+            "business data: {stderr}"
+        );
+    }
+}
+
 /// The availability truth table — all four rows, platform-free.
 /// Kills Gate 5's three survivors: `-> true` (row 4 fails), `->
 /// false` (row 1 fails), `&& → ||` (rows 2+3 fail).

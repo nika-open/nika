@@ -128,6 +128,8 @@ impl CommandSandbox for SeatbeltSandbox {
 /// Status 126 is reserved fail-closed (launcher/exec refusal, indistinguishable
 /// from an inner 126). A `sandbox-exec:` line or an inner kernel EPERM/EACCES
 /// (#1068 · `cat` denied by the jail) is authority at any other non-zero.
+/// So is a failure line naming a file in the macOS per-user temp folders
+/// ([`user_temp_failure`]), which the profile never grants by itself.
 /// Remaining non-zero statuses stay authored process outcomes so
 /// `capture: structured` can still branch on a program's own failure.
 fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
@@ -138,7 +140,11 @@ fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
         .lines()
         .map(str::trim_start)
         .any(|line| line.starts_with("sandbox-exec:"));
-    if status == 126 || launcher_diagnostic || stderr_signals_confinement_denial(stderr) {
+    if status == 126
+        || launcher_diagnostic
+        || stderr_signals_confinement_denial(stderr)
+        || user_temp_failure(stderr).is_some()
+    {
         ShellAdapterOutcome::authority_refusal(confinement_refusal_reason(status, stderr))
     } else {
         ShellAdapterOutcome::process()
@@ -149,6 +155,15 @@ fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
 /// stay unknown: never recommend `permits.fs.read` unless the line is a
 /// read denial.
 fn confinement_refusal_reason(status: i32, stderr: &str) -> String {
+    if let Some((path, folder)) = user_temp_failure(stderr) {
+        return format!(
+            "seatbelt refused the confined process (status {status}): stderr names `{path}`, in \
+             the macOS per-user temp folder `{folder}`, which the confinement does not grant. \
+             Apple tools such as `sips` write there whatever `TMPDIR` says; a \
+             `permits.fs.write` entry for `{folder}/**` admits it, and opens every file of \
+             that folder to the task"
+        );
+    }
     match classify_denial(stderr) {
         Denial::SandboxRead(path) => format!(
             "seatbelt refused the confined process (status {status}): stderr reports a read denial of `{path}` — check `permits.fs.read` and OS access"
@@ -164,6 +179,68 @@ fn confinement_refusal_reason(status: i32, stderr: &str) -> String {
         ),
         Denial::Unknown => format!("seatbelt refused the confined process (status {status})"),
     }
+}
+
+/// The roots of the macOS per-user folders: `confstr(_CS_DARWIN_USER_TEMP_DIR)`
+/// is `<root><xx>/<id>/T/`, its cache sibling ends `C/`. The resolved
+/// spelling comes first, since it holds the other.
+const USER_FOLDER_ROOTS: [&str; 2] = ["/private/var/folders/", "/var/folders/"];
+
+/// A failure line that names a file in a macOS per-user folder, with that
+/// folder (`/var/folders/3k/<id>/T`).
+///
+/// Apple's own tools take their scratch path from `confstr`, never from
+/// `TMPDIR`: measured on macOS 15 with `sips -s format jpeg … --out
+/// ./out/t.jpg` under a confined `exec:`, which exits 13 with `Error:
+/// Cannot write to file /var/folders/…/T/<uuid>` although the child's
+/// `TMPDIR` is its own granted scratch. The line names no denial, so the
+/// refusal read as the tool's own failure (`NIKA-EXEC-001`).
+///
+/// The per-spawn scratch the runner grants (`nika-scratch-…`) lives in the
+/// same folder and is never taken for a denial.
+fn user_temp_failure(stderr: &str) -> Option<(&str, &str)> {
+    stderr.lines().find_map(|line| {
+        let lower = line.to_ascii_lowercase();
+        let fails = [
+            "cannot",
+            "can't",
+            "could not",
+            "couldn't",
+            "unable",
+            "denied",
+            "not permitted",
+            "error",
+            "failed",
+        ]
+        .iter()
+        .any(|word| lower.contains(word));
+        if !fails {
+            return None;
+        }
+        let (root, at) = USER_FOLDER_ROOTS
+            .iter()
+            .find_map(|root| line.find(root).map(|at| (*root, at)))?;
+        let path = line
+            .get(at..)?
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | ')'))
+            .next()?
+            .trim_end_matches(':');
+        let rest = path.strip_prefix(root)?;
+        let mut parts = rest.splitn(4, '/');
+        let (Some(bucket), Some(id), Some(kind), Some(name)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if bucket.is_empty() || id.is_empty() || kind.is_empty() || name.is_empty() {
+            return None;
+        }
+        if name.starts_with("nika-scratch-") {
+            return None;
+        }
+        let folder_len = root.len() + bucket.len() + id.len() + kind.len() + 2;
+        Some((path, path.get(..folder_len)?))
+    })
 }
 
 enum Denial<'a> {

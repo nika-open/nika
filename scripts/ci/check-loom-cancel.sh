@@ -14,19 +14,31 @@ unset LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_MAX_PREEMPTIONS LOOM_CHECKPOI
 listing="$(mktemp)"
 trap 'rm -f -- "$listing"' EXIT
 
-# One model: its crate, its filter, and the test its listing must hold.
+# One crate's models: its filter, and every model its listing must hold. A model missing from
+# the listing fails the gate, so deleting or renaming one is never a quieter proof.
 prove() {
-  local crate="$1" filter="$2" witness="$3"
+  local crate="$1" filter="$2" witness
+  shift 2
   cargo test --locked -p "$crate" --lib "$filter" -- --list >"$listing"
-  if ! grep -qx "$witness: test" "$listing"; then
-    cat "$listing"
-    echo "FAIL: the $crate Loom model was not discovered ($witness)" >&2
-    exit 1
-  fi
+  for witness in "$@"; do
+    if ! grep -qx "$witness: test" "$listing"; then
+      cat "$listing"
+      echo "FAIL: the $crate Loom model was not discovered ($witness)" >&2
+      exit 1
+    fi
+  done
   # Even an accidentally ignored model must execute in the proof gate.
   cargo test --locked -p "$crate" --lib "$filter" -- --include-ignored
 }
 
-prove nika-types loom_cancel 'cancel::loom_cancel::cancellation_publishes_preceding_payload'
+prove nika-types loom_cancel \
+  'cancel::loom_cancel::cancel_propagates_to_clone_under_all_interleavings' \
+  'cancel::loom_cancel::cancel_propagates_across_three_clones' \
+  'cancel::loom_cancel::begin_and_cancel_begun_agree_under_all_interleavings' \
+  'cancel::loom_cancel::a_parent_cancel_reaches_its_child' \
+  'cancel::loom_cancel::cancellation_publishes_preceding_payload'
 prove nika-kernel-ai loom_stop \
+  'harness::stop::loom_stop::a_request_answers_true_only_while_a_guard_is_alive' \
+  'harness::stop::loom_stop::a_guard_held_across_the_request_is_always_seen' \
+  'harness::stop::loom_stop::a_serving_waiter_is_always_woken' \
   'harness::stop::loom_stop::a_waiter_survives_the_last_guard_forgetting_the_wakers'

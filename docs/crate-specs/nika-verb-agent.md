@@ -458,11 +458,22 @@ a `schema:` judges) and, when the value is that message (validated under a
 `schema:`), the turn's whole text, each message on a line of its own. A
 turn that did not end fails before its value is judged: `max_tokens` is
 `FinalCut` (`NIKA-AGENT-006`), and `refusal`, `max_turn_requests`, `cancelled`
-(the agent path never sends `session/cancel` and refuses a request with the
-harness's `reject_once`, so the harness called the turn off, or the turn
-stopped on a request Nika could only cancel because no refusal was offered) and
-an unknown stop word are `HarnessStopped` (`NIKA-463`, wire `NIKA-INFER-001`),
-each with the text received at `partial_output`; the error's spend stays empty.
+(the agent path sends `session/cancel` only when the runtime stops the turn at
+the task's `timeout:`, and otherwise refuses a request with the harness's
+`reject_once`, so the harness called the turn off, or the turn stopped on a
+request Nika could only cancel because no refusal was offered) and an unknown
+stop word are `HarnessStopped` (`NIKA-463`, wire `NIKA-INFER-001`), each with
+the text received at `partial_output`; the error's spend stays empty. Once the
+runtime asked the stop (`AgentInput::seat_stop`), no ask is judged or granted,
+no repair is sent and the terminal turn is never a value; an attempt that would
+open a session under an asked stop fails at once with
+`HarnessStoppedBeforeTurn` (wire `NIKA-INFER-001`, no `partial_output`, no
+stop reason, nothing sent). A task settled at its first turn's end, by an
+answer or a failure, reads the session on to its terminal beat, so the backend
+closes the session first; an ask during that close is journaled `deny` as one
+asked after the turn, and a stop asked meanwhile turns a settled answer into
+the turn's `HarnessStopped`, with its word (`end_turn` when it gave none) and
+its whole text.
 A turn's counts weigh like a native turn's (fresh input and output), by checked
 arithmetic: counts whose weight overflows are unknown. The token gate refuses a
 repair the first turn already met.

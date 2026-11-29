@@ -980,10 +980,13 @@ counts one call. Counts with no output, such as 3 tokens in and 0 out beside a
 typed failure, show none. So a task whose only prompt met one without output
 keeps a failure's frame without a call, and a schema repair whose second
 prompt met one keeps the answered first prompt's counts, adds the second's as
-a repaired output's when they show output, and counts one call. A pause at
-the permission gate and a dispatch cut by `timeout:`, `fail_fast` or an
-operator stop leave no event, so their call is not counted yet, a known
-limit.
+a repaired output's when they show output, and counts one call. A seat task
+cut by its `timeout:` whose stopped turn came back within the stop's grace
+counts it the same way: its timeout record carries the usage, cost and
+unpriced reason of the failure handed back (`seat_stop::counted`). A pause at
+the permission gate, a dispatch cut by `fail_fast` or an operator stop, and an
+attempt the timeout dropped (no seat served a turn, or the grace passed)
+leave no event, so their call is not counted yet, a known limit.
 
 ## Operator Stop and stopped-call provenance
 

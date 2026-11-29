@@ -527,8 +527,9 @@ group.
 
 - **The stop.** `HarnessRequest::stop` carries a `HarnessStop` (`nika-kernel-ai`), a cloneable
   request with its own waker. The client serves it from the first `session/prompt` it writes
-  until it returns; a backend that ignores the field serves nothing, and its caller drops the
-  stream as before. Once the stop is asked, the client:
+  until it returns, holding the guard `HarnessStop::serve` returns (`HarnessServing`, released
+  on drop); a backend that ignores the field serves nothing, and its caller drops the stream as
+  before. Once the stop is asked, the client:
   - writes `session/cancel` for its session, once;
   - answers every `session/request_permission` still pending, and any asked after the stop, with
     the protocol's `cancelled` outcome, never through the refusal rule of §6 (no `reject_once` is
@@ -536,7 +537,8 @@ group.
     the wire agree, and a late reply for an ask already answered is never written;
   - reads on for at most `HarnessStop::TURN_BOUND` (**5 s**) until the prompt's answer: message
     chunks join the turn's text, other client calls are refused as before;
-  - sends no follow-up prompt (no schema repair);
+  - sends no follow-up prompt (no schema repair), reading the stop again just before it would
+    write one;
   - hands back the outcome with the agent's stop reason and the text received. An agent that
     does not answer within the bound, an error answer or the end of the pipe give the text so
     far and no stop reason.
@@ -547,9 +549,14 @@ group.
   `agentCapabilities.sessionCapabilities.close` as an object, the client sends `session/close`
   for its session and waits at most `HarnessStop::CLOSE_BOUND` (**2 s**) for the answer, before it
   hands over the terminal beat and before the group ends. A refused, failed or unanswered close
-  fails nothing. Only an agent session is closed: a one-shot (authoring, `infer:`) is judged
-  within its call deadline, which a close would spend, and its group ends once its answer is
-  read. The conversation driver of §7ter and its Stop are unchanged.
+  fails nothing. Just before it writes the close, the client sends `HarnessEvent::SessionClosing`:
+  an ask the agent sends during the close is answered `cancelled` and the agent verb journals it
+  as one that came after the turn. The agent verb reads each session to its terminal beat or its
+  end, also for a task settled at its first turn's end (a `schema:` met at once, a turn that
+  ended without completing), so the close comes before the stream, and the group, end. Only an
+  agent session is closed: a one-shot (authoring, `infer:`) is judged within its call deadline,
+  which a close would spend, and its group ends once its answer is read. The conversation driver
+  of §7ter and its Stop are unchanged.
 - **The grace.** `HarnessStop::GRACE` is `TURN_BOUND + CLOSE_BOUND` plus one second for the
   hand-back (**8 s**): the client measures its bounds from the moment its own task sees the stop,
   the runtime from the request. The runtime gives each task's attempts one stop and asks it when
@@ -557,14 +564,20 @@ group.
   not a seat, a seat still opening its session), the attempt is dropped at once, as before. When
   one does, the runtime polls the same attempt for at most the grace on the run's clock, then
   drops it. The task fails with its timeout either way (`NIKA-TIMEOUT-001`, the same message,
-  never retried or backed off once the stop is asked); a stopped seat turn adds `partial_output`
-  (masked) and `stop_reason` to its details, and a stop during a schema repair keeps the first
-  turn's message. So a seat task stopped at its `timeout:` ends at most 8 s after it.
+  never retried or backed off once the stop is asked, and an attempt that starts once it is
+  asked, after a backoff the timer fired in, opens no session); a stopped seat turn adds
+  `partial_output` (masked) and `stop_reason` to its details, and the counts it reported to the
+  record, as one unpriced call; a stop during a schema repair keeps the first turn's message.
+  The close counts in the budget: a turn that ended before the timer fired, its session still
+  closing, fails the same way, with its stop reason (`end_turn`) and its whole text. So a seat
+  task stopped at its `timeout:` ends at most 8 s after it.
 - **The process group.** On Unix every session child (agent, one-shot, offer reading and
   conversation) is spawned as the leader of its own process group, and the whole group is sent
   `SIGKILL` when the session ends, however it ends: its stream reaches its end, is dropped, or
-  fails. What the adapter started (an npm wrapper's adapter binary, Codex's app server, an MCP
-  server it spawned) ends with it. On other targets the child alone is killed on drop.
+  fails. The group holds everything the adapter starts unless a process moves itself to a group
+  of its own. With claude-agent-acp 0.81.1 and codex-acp 1.13.1, every process a stopped session
+  had started was gone after the run; those in groups of their own (Codex's shell and its MCP
+  servers) ended with their parent, not by the group kill. The crate supports Unix targets.
 - **What the stop does not reach.** A sibling's failure under `fail_fast`, an operator's stop and
   a pause on an ask outside the grants (§6, 2) drop the session: the group ends at once, no
   `session/cancel` or `session/close` is sent and no text is kept.

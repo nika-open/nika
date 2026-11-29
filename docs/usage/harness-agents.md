@@ -376,15 +376,24 @@ timer fires, Nika sends the session one `session/cancel`, answers each
 permission request still open with the protocol's `cancelled`, sends no
 schema repair, and reads on for up to 5 seconds while the application ends
 its turn. Then it closes the session if the application offers
-`session/close`, waiting up to 2 seconds, and ends every process the
-application started. The task still fails with its timeout
-(`NIKA-TIMEOUT-001`, never retried), and its error keeps the text the turn
-had written, masked like any other output, as `partial_output`, with the
-application's `stop_reason` (`unanswered` when it did not end the turn in
-time). During a schema repair, `partial_output` is the first answer. A seat
-task therefore ends at most 8 seconds after its `timeout:`. A sibling's
-failure under `fail_fast`, an operator's stop and a pause on a permission
-drop the session at once and keep no text.
+`session/close`, waiting up to 2 seconds, and ends the session's process
+group. The task still fails with its timeout (`NIKA-TIMEOUT-001`, never
+retried), and its error keeps the text the turn had written, masked like
+any other output, as `partial_output`, with the application's
+`stop_reason` (`unanswered` when it did not end the turn in time). During a
+schema repair, `partial_output` is the first answer. The close counts in
+the budget: a turn that ended just before the timeout, whose session was
+still closing when the timer fired, fails with its timeout too, and its
+whole answer is its `partial_output`. A seat task therefore ends at most 8
+seconds after its `timeout:`. A sibling's failure under `fail_fast`, an
+operator's stop and a pause on a permission drop the session at once and
+keep no text.
+
+The process group holds everything the application starts, unless a
+process moves itself to a group of its own. With claude-agent-acp 0.81.1
+and codex-acp 1.13.1, every process a stopped session had started was gone
+after the run; those in groups of their own, such as Codex's shell and its
+MCP servers, ended with their parent rather than with the group.
 
 ## Images and structured answers on a seat
 
@@ -533,8 +542,12 @@ it keeps its counts and counts one call. A lost sign-in that reports a few
 input tokens and no output counts no call. When a `schema:` repair's second
 prompt meets a lost sign-in, the first prompt was answered: the failure
 keeps that prompt's counts, with the second's when they show output, and
-the run counts one call. A task paused at the permission gate, or cut by its
-`timeout:`, does not count its call yet, a known limit.
+the run counts one call. A task cut by its `timeout:` counts the call of
+its stopped turn the same way, with the counts the application reported
+for it. A task paused at the permission gate, one dropped by a sibling's
+failure under `fail_fast` or by an operator's stop, and a turn that did not
+come back within the 8 seconds do not count their call yet, a known
+limit.
 
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and

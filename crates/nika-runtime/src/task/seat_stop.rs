@@ -16,9 +16,11 @@
 //! Either way the task fails with the one timeout record its budget builds (same code, same
 //! message, never retryable): a stopped seat task only adds what the handed-back failure's
 //! details hold of its turn, `partial_output` (the turn's text, or during a repair the first
-//! turn's message) and `stop_reason`. Those were masked with the failure at dispatch, and the
-//! run's redacting sink masks the record again. So a task stopped at its `timeout:` ends at
-//! most [`HarnessStop::GRACE`] after it.
+//! turn's message) and `stop_reason`, and the spend that failure carries ([`counted`]): the
+//! counts the stopped turn reported, one call of the seat's, unpriced for the reason it gave.
+//! The details were masked with the failure at dispatch, and the run's redacting sink masks the
+//! record again. So a task stopped at its `timeout:` ends at most [`HarnessStop::GRACE`] after
+//! it.
 
 use nika_kernel::ai::harness::HarnessStop;
 use nika_kernel::clock::ClockDyn;
@@ -78,4 +80,19 @@ pub(super) fn timeout_details(
         }
     }
     (!details.is_empty()).then_some(Value::Object(details))
+}
+
+/// The timeout record of a task whose stopped seat turn was handed back, with that turn's spend:
+/// the usage, the cost and why it is unpriced, which the attempt loop already folded into the
+/// handed-back failure. A record whose attempt was dropped (no turn handed back) keeps none.
+pub(super) fn counted(
+    mut timeout: FailedOutcome,
+    handed_back: Option<Result<DispatchOk, FailedOutcome>>,
+) -> FailedOutcome {
+    if let Some(Err(turn)) = handed_back {
+        timeout.usage = turn.usage;
+        timeout.cost_usd = turn.cost_usd;
+        timeout.cost_unpriced = turn.cost_unpriced;
+    }
+    timeout
 }

@@ -5,13 +5,17 @@
 //! streams its turn, the runtime asks the turn to stop instead of dropping it, and the seat
 //! hears one `session/cancel`, ends its turn and is closed. The task fails with its timeout
 //! (`NIKA-TIMEOUT-001`, never retried, even under a `retry:` that names the turn's own failure)
-//! and its record keeps the text received, masked, with the agent's stop reason; with a
-//! `schema:` and the timer firing during the repair turn, it keeps the FIRST turn's message.
+//! and its record keeps the text received, masked, with the agent's stop reason, and the
+//! counts the stopped turn reported as one unpriced call; with a `schema:` and the timer firing
+//! during the repair turn, it keeps the FIRST turn's message. A `schema:` answer met at once is
+//! returned only once its session is closed, and a retry the timer fired in opens no session.
 //!
-//! The clock fires the task's timer once the seat has streamed the turn it stops; every other
-//! wait (the stop's grace, a retry's backoff) is a real one, which a seat that answers its stop
-//! at once never spends. A seat that never ends its stopped turn is dropped when the grace
-//! passes, which that case's clock lets pass at once.
+//! The clock fires the task's timer once the seat has streamed the turn it stops (or, in one
+//! case, when a retry's backoff starts); every other wait (the stop's grace, a backoff) is a
+//! real one, which a seat that answers its stop at once never spends. A seat that never ends
+//! its stopped turn is dropped when the grace passes, which that case's clock lets pass at
+//! once. The seat answers its close a moment late, so a close the task did not wait for would
+//! be answered after the stream was dropped.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -51,16 +55,47 @@ enum Turn {
     Stalls(String),
     /// Streams its text, lets the task's timer fire, and never answers anything again.
     Ignores(String),
+    /// As [`Turn::Stalls`], and the cancelled turn's result reports its counts.
+    Counts(String),
+    /// Streams its text and ends the turn on a refusal.
+    Refuses(String),
 }
 
 /// What the seat read: each method, in order.
 type Heard = Arc<Mutex<Vec<String>>>;
+
+/// When the seat answered its close, and when the task dropped the session's stream (where a
+/// spawned adapter's process group is ended).
+type Order = Arc<Mutex<Vec<&'static str>>>;
+
+/// How late the seat answers its close: well inside the close's bound.
+const CLOSE_DELAY: Duration = Duration::from_millis(150);
 
 struct Seat {
     turns: Arc<Mutex<VecDeque<Turn>>>,
     sessions: Arc<AtomicUsize>,
     heard: Heard,
     streamed: Arc<Notify>,
+    order: Order,
+}
+
+/// A session's stream that records when it is dropped.
+struct Watched(HarnessEventStream, Order);
+
+impl futures_util::Stream for Watched {
+    type Item = Result<nika_kernel::ai::harness::HarnessEvent, HarnessError>;
+    fn poll_next(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.get_mut().0.as_mut().poll_next(cx)
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.1.lock().expect("order").push("stream dropped");
+    }
 }
 
 type Reader = BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>;
@@ -84,15 +119,22 @@ async fn chunk(w: &mut Writer, session: &str, text: &str) {
     .await;
 }
 
-async fn peer(
-    mut r: Reader,
-    mut w: Writer,
-    seat: (Arc<Mutex<VecDeque<Turn>>>, String, Heard, Arc<Notify>),
-) {
-    let (turns, session, heard, streamed) = seat;
+/// The scripted seat's half of the session (the arguments: its turns, its session id, what it
+/// heard, the timer's trigger, and the close's order).
+type PeerSeat = (
+    Arc<Mutex<VecDeque<Turn>>>,
+    String,
+    Heard,
+    Arc<Notify>,
+    Order,
+);
+
+async fn peer(mut r: Reader, mut w: Writer, seat: PeerSeat) {
+    let (turns, session, heard, streamed, order) = seat;
     let config = json!([{"id":"model","name":"Model","category":"model","type":"select",
         "currentValue":"echo","options":[{"value":"echo","name":"Echo"}]}]);
-    let mut stalled: Option<Value> = None;
+    // The stalled prompt's id, and whether its cancelled result reports counts.
+    let mut stalled: Option<(Value, bool)> = None;
     let mut line = String::new();
     loop {
         line.clear();
@@ -110,14 +152,19 @@ async fn peer(
             "session/set_config_option" => json!({"configOptions": config}),
             "session/prompt" => {
                 let turn = turns.lock().expect("turns").pop_front().expect("a turn");
+                let counts = matches!(turn, Turn::Counts(_));
                 match turn {
                     Turn::Answers(text) => {
                         chunk(&mut w, &session, &text).await;
                         json!({"stopReason": "end_turn"})
                     }
-                    Turn::Stalls(text) => {
+                    Turn::Refuses(text) => {
                         chunk(&mut w, &session, &text).await;
-                        stalled = Some(request["id"].clone());
+                        json!({"stopReason": "refusal"})
+                    }
+                    Turn::Stalls(text) | Turn::Counts(text) => {
+                        chunk(&mut w, &session, &text).await;
+                        stalled = Some((request["id"].clone(), counts));
                         streamed.notify_one();
                         continue;
                     }
@@ -133,15 +180,27 @@ async fn peer(
                 }
             }
             "session/cancel" => {
-                if let Some(id) = stalled.take() {
+                if let Some((id, counts)) = stalled.take() {
                     chunk(&mut w, &session, " then stopped").await;
-                    let ended = json!({"stopReason": "cancelled"});
+                    let mut ended = json!({"stopReason": "cancelled"});
+                    if counts {
+                        ended["usage"] = json!({"inputTokens": 200, "outputTokens": 80,
+                            "cachedReadTokens": 1000, "cachedWriteTokens": 0,
+                            "totalTokens": 1280});
+                    }
                     send(
                         &mut w,
                         &json!({"jsonrpc": "2.0", "id": id, "result": ended}),
                     )
                     .await;
                 }
+                continue;
+            }
+            "session/close" => {
+                tokio::time::sleep(CLOSE_DELAY).await;
+                let answer = json!({"jsonrpc": "2.0", "id": request["id"], "result": {}});
+                send(&mut w, &answer).await;
+                order.lock().expect("order").push("close answered");
                 continue;
             }
             _ => json!({}),
@@ -168,18 +227,25 @@ impl DynAgentBackend for Seat {
             session,
             Arc::clone(&self.heard),
             Arc::clone(&self.streamed),
+            Arc::clone(&self.order),
         );
         tokio::spawn(peer(BufReader::new(peer_read), peer_write, seat));
-        Box::pin(async move { Ok(nika_harness::drive(client_read, client_write, request)) })
+        let order = Arc::clone(&self.order);
+        Box::pin(async move {
+            let stream = nika_harness::drive(client_read, client_write, request);
+            Ok(Box::pin(Watched(stream, order)) as HarnessEventStream)
+        })
     }
 }
 
-/// The run's clock: the task's timer fires once the seat streamed the turn it stops; the
-/// stop's grace passes at once when `grace_passes`, and any other wait is real.
+/// The run's clock: the task's timer fires once the seat streamed the turn it stops, or when a
+/// retry's backoff starts when `fires_in_backoff`; the stop's grace passes at once when
+/// `grace_passes`, and any other wait is real.
 struct Timed {
     base: Instant,
     streamed: Arc<Notify>,
     grace_passes: bool,
+    fires_in_backoff: bool,
 }
 
 impl ClockDyn for Timed {
@@ -194,7 +260,14 @@ impl ClockDyn for Timed {
     async fn sleep(&self, duration: Duration) {
         if duration == LIMIT {
             self.streamed.notified().await;
-        } else if !(self.grace_passes && duration == HarnessStop::GRACE) {
+        } else if duration == HarnessStop::GRACE {
+            if !self.grace_passes {
+                tokio::time::sleep(duration).await;
+            }
+        } else {
+            if self.fires_in_backoff {
+                self.streamed.notify_one();
+            }
             tokio::time::sleep(duration).await;
         }
     }
@@ -236,6 +309,46 @@ async fn run_on(
     turns: &[Turn],
     grace_passes: bool,
 ) -> (RunOutcome, Vec<Event>, Vec<String>) {
+    let (outcome, events, heard, _) = run_ordered(task, agent, turns, grace_passes).await;
+    (outcome, events, heard)
+}
+
+/// [`run_on`], with the order of the close's answer and the stream's drop.
+async fn run_ordered(
+    task: &str,
+    agent: &str,
+    turns: &[Turn],
+    grace_passes: bool,
+) -> (RunOutcome, Vec<Event>, Vec<String>, Vec<&'static str>) {
+    let heard: Heard = Arc::new(Mutex::new(Vec::new()));
+    let order: Order = Arc::new(Mutex::new(Vec::new()));
+    let streamed = Arc::new(Notify::new());
+    let seat = Seat {
+        turns: Arc::new(Mutex::new(turns.iter().cloned().collect())),
+        sessions: Arc::new(AtomicUsize::new(0)),
+        heard: Arc::clone(&heard),
+        streamed: Arc::clone(&streamed),
+        order: Arc::clone(&order),
+    };
+    let clock = Timed {
+        base: Instant::now(),
+        streamed,
+        grace_passes,
+        fires_in_backoff: false,
+    };
+    let (outcome, events) = run_with(task, agent, Arc::new(seat), clock).await;
+    let heard = heard.lock().expect("heard").clone();
+    let order = order.lock().expect("order").clone();
+    (outcome, events, heard, order)
+}
+
+/// One run of the timed task on `backend`, under `clock`: the outcome and the frames.
+async fn run_with(
+    task: &str,
+    agent: &str,
+    backend: Arc<dyn DynAgentBackend>,
+    clock: Timed,
+) -> (RunOutcome, Vec<Event>) {
     let yaml = format!(
         "nika: seat-stop\nmodel: mock/echo\npermits: {{}}\nsecrets:\n  tok: {{ source: env, \
          key: NIKA_TOK }}\ntasks:\n  ask:\n    timeout: \"5s\"\n{task}    agent:\n      \
@@ -249,14 +362,6 @@ async fn run_on(
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
-    let heard: Heard = Arc::new(Mutex::new(Vec::new()));
-    let streamed = Arc::new(Notify::new());
-    let seat = Seat {
-        turns: Arc::new(Mutex::new(turns.iter().cloned().collect())),
-        sessions: Arc::new(AtomicUsize::new(0)),
-        heard: Arc::clone(&heard),
-        streamed: Arc::clone(&streamed),
-    };
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
@@ -273,15 +378,11 @@ async fn run_on(
             Arc::new(MockToolDefinitionProvider::new()),
             "mock/echo",
         ),
-        Timed {
-            base: Instant::now(),
-            streamed,
-            grace_passes,
-        },
+        clock,
         RuntimeConfig::default(),
     )
     .with_secret_resolver(Arc::new(Resolver))
-    .with_harness_backend(Arc::new(seat), "scripted-seat".into())
+    .with_harness_backend(backend, "scripted-seat".into())
     .expect("seated");
     let mut sink = VecSink::new();
     let outcome = tokio::time::timeout(
@@ -291,8 +392,7 @@ async fn run_on(
     .await
     .expect("the stopped task ends within its grace")
     .expect("the run settles");
-    let heard = heard.lock().expect("heard").clone();
-    (outcome, sink.into_events(), heard)
+    (outcome, sink.into_events())
 }
 
 /// The `task_failed` frame's error.
@@ -344,6 +444,11 @@ async fn a_seat_task_timeout_stops_the_turn_and_keeps_its_text() {
         ],
         "one session, stopped and closed, never replayed"
     );
+    assert_eq!(
+        (outcome.priced_calls, outcome.unpriced_calls),
+        (0, 1),
+        "the stopped turn is one call of unknown counts"
+    );
     let journal = (events.iter())
         .map(|e| serde_json::to_string(e).expect("event"))
         .collect::<String>();
@@ -390,5 +495,145 @@ async fn a_seat_that_never_ends_its_turn_is_dropped_after_the_grace() {
     let error = outcome.records["ask"].error.clone().expect("a failure");
     assert_eq!(error.code, "NIKA-TIMEOUT-001");
     assert_eq!(error.details, None, "a dropped attempt hands nothing back");
+    assert_eq!(
+        (outcome.priced_calls, outcome.unpriced_calls),
+        (0, 0),
+        "a dropped attempt reports no call"
+    );
     assert_eq!(heard.first().map(String::as_str), Some("initialize"));
+}
+
+/// The task's `task_failed` frame.
+fn failed_event(events: &[Event]) -> &Event {
+    (events.iter().rev())
+        .find(|e| e.kind == EventKind::TaskFailed && e.str_field("task") == Some("ask"))
+        .expect("the task_failed frame")
+}
+
+/// A `schema:` task settled at its first turn's end, by an answer met at once or by a refusal,
+/// ends only once its session is closed: the seat answers the close before the session's stream
+/// is dropped (where a spawned adapter's process group is ended). The value is that first
+/// answer; the refusal fails the task as it would have.
+#[tokio::test]
+async fn a_schema_task_settled_at_its_turn_end_returns_once_its_session_is_closed() {
+    let schema = "      schema: { type: object, required: [title], properties: { title: { type: \
+                  string } } }\n";
+    let one_session = [
+        "initialize",
+        "session/new",
+        "session/set_config_option",
+        "session/prompt",
+        "session/close",
+    ];
+    let answered = [Turn::Answers(r#"{"title": "first"}"#.to_owned())];
+    let (outcome, _, heard, order) = run_ordered("", schema, &answered, false).await;
+    assert!(outcome.ok, "the answer is the task's value");
+    assert_eq!(outcome.records["ask"].output, json!({"title": "first"}));
+    assert_eq!(heard, one_session);
+    assert_eq!(
+        order,
+        ["close answered", "stream dropped"],
+        "the close is answered before the session's stream ends"
+    );
+
+    let refused = [Turn::Refuses("no".to_owned())];
+    let (outcome, _, heard, order) = run_ordered("", schema, &refused, false).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.code, "NIKA-INFER-001");
+    assert_eq!(heard, one_session);
+    assert_eq!(order, ["close answered", "stream dropped"]);
+}
+
+/// The stopped turn reported its counts: the timeout record keeps them as one call of the
+/// seat's, unpriced for the subscription that served it, never a $0.
+#[tokio::test]
+async fn a_stopped_turn_that_reported_its_counts_is_one_unpriced_call() {
+    let turns = [Turn::Counts("found".to_owned())];
+    let (outcome, events, _) = run_seat("", "", &turns).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.code, "NIKA-TIMEOUT-001");
+    let frame = failed_event(&events);
+    let counts = [
+        "tokens_in",
+        "tokens_out",
+        "tokens_cache_read",
+        "tokens_cache_write",
+        "tokens_reasoning",
+    ]
+    .map(|key| frame.int_field(key));
+    assert_eq!(counts, [Some(1200), Some(80), Some(1000), Some(0), None]);
+    assert_eq!(
+        (
+            frame.str_field("cost_unpriced"),
+            frame.str_field("usage_source"),
+            frame.str_field("seat_stop_reason"),
+        ),
+        (
+            Some("subscription_quota"),
+            Some("adapter_prompt_result"),
+            Some("cancelled")
+        )
+    );
+    assert_eq!(frame.field("cost_usd"), None, "never a $0");
+    let spend = &outcome.settlement.spend;
+    assert_eq!(
+        (
+            outcome.priced_calls,
+            outcome.unpriced_calls,
+            spend.total_cost_usd,
+            spend.qualifier
+        ),
+        (0, 1, None, nika_event::settlement::CostQualifier::Unpriced)
+    );
+}
+
+/// A seat whose session fails at once with a session death, which a `retry:` replays, while its
+/// driver still serves the stop for a while, as one still closing its session does.
+struct Lingering(Arc<AtomicUsize>);
+
+impl DynAgentBackend for Lingering {
+    fn run_agent_boxed(
+        &self,
+        request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        if let Some(guard) = request.stop.as_ref().map(HarnessStop::serve) {
+            tokio::spawn(async move {
+                let _serving = guard;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            });
+        }
+        let died = HarnessError::Session {
+            reason: "the adapter exited".to_owned(),
+        };
+        let stream = futures_util::stream::iter([Err(died)]);
+        Box::pin(async move { Ok(Box::pin(stream) as HarnessEventStream) })
+    }
+}
+
+/// The timer fires during a retry's backoff while the failed attempt's driver still serves the
+/// stop: the next attempt opens no session, and the task fails with its timeout, keeping no
+/// text, never retried again.
+#[tokio::test]
+async fn a_retry_the_timer_fired_in_opens_no_session() {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let clock = Timed {
+        base: Instant::now(),
+        streamed: Arc::new(Notify::new()),
+        grace_passes: false,
+        fires_in_backoff: true,
+    };
+    let retry = "    retry: { max_attempts: 3, backoff_ms: 200 }\n";
+    let seat = Arc::new(Lingering(Arc::clone(&sessions)));
+    let (outcome, _) = run_with(retry, "", seat, clock).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(
+        (error.code.as_str(), error.transient, error.details),
+        ("NIKA-TIMEOUT-001", false, None)
+    );
+    assert_eq!(
+        sessions.load(Ordering::SeqCst),
+        1,
+        "one session, never a second"
+    );
 }

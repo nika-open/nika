@@ -1007,7 +1007,7 @@ where
                     let message = format!("task exceeded its timeout of {} ms", limit.as_millis());
                     let stopped_call = stopped.take().map(|call| call.to_value());
                     let details = seat_stop::timeout_details(stopped_call, handed_back.as_ref());
-                    Err(FailedOutcome {
+                    let timeout = FailedOutcome {
                         operator_cancelled: false,
                         access: None,
                         usage: None,
@@ -1015,19 +1015,22 @@ where
                         child: None,
                         // never retryable (spec 03)
                         record: TaskErrorRecord::detailed(TIMEOUT_CODE, message, false, details),
-                        // The cancelled attempt reported no spend of its
-                        // own; every provider request it sent reached the
-                        // ledger through the dispatch journal, its charge
-                        // unknown unless it returned evidence (B7), and
-                        // every tool success it received, at its known
-                        // cost, through its receipts.
+                        // A dropped attempt reported no spend of its own:
+                        // every provider request it sent reached the ledger
+                        // through the dispatch journal, its charge unknown
+                        // unless it returned evidence (B7), and every tool
+                        // success it received, at its known cost, through
+                        // its receipts. A stopped seat turn that was handed
+                        // back reported its own: `seat_stop::counted` puts
+                        // it here.
                         cost_usd: None,
                         cost_unpriced: None,
                         // The dropped attempt's binding evidence dies
                         // with it (futures-cancellation — the gate
                         // verdict was never journaled either).
                         evidence: None,
-                    })
+                    };
+                    Err(seat_stop::counted(timeout, handed_back))
                 }
             }
         }

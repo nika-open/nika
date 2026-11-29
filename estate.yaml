@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2518
-  aggregate_sha256: 179c47d2c78d5be8252f3e48214b7753f575cc2d9bf0eb52670214248975936f
+  aggregate_sha256: 44a38c68127b091b8d09283cf9edb284b4cb99c8376ba7af2483afb3bbac88fb
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 9660b2747577efa1f4a729d9b98cc278451960a42eec0842a3410e6ccebc7ab1
+  aggregate_sha256: 97990608b16907b8116f4bc42b569183b2d266b6ef86f227d0c8b281f45725d7
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -242,7 +242,7 @@ patterns:
 - glob: "changelog.d/**"
   class: authored
   match_count: 31
-  aggregate_sha256: a5cbbcde0f7b74eb8fe5fb3bd9543ff452dbba80574fca002af1af3cea5637f1
+  aggregate_sha256: 6cb77c6ed5f90ddc22250c1d87a7317c0a028c8c3f320b6a02f7aa21322629ca
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

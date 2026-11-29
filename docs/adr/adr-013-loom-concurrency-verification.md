@@ -93,4 +93,11 @@ in CI. The model checks a separate relaxed payload before joining its
 writer; independently weakening Acquire or Release makes the assertion fail.
 It covers that publication edge only, not the runtime scheduler or shutdown.
 
+The same gate proves the harness stop of `nika-kernel-ai` (`HarnessStop`, the
+`loom_stop` models) and refuses a missing one: a request races a serving
+guard's creation and drop and a future waiting on the stop. The models check
+that a request answers `true` only while a guard is alive and that a waiting
+future is always woken, also when the last guard forgets the stored wakers.
+They cover the stop's own state only, not what a backend does on a request.
+
 If weekly Loom run takes > 30 minutes, switch the Loom job to nightly-only and Shuttle per-PR. Both tools pay their keep at this tier of quality.

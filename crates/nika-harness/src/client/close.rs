@@ -14,11 +14,15 @@
 //! and the session completes as it would have. A close never fails a task. The group kill
 //! still ends whatever the agent left running.
 //!
+//! The consumer hears [`HarnessEvent::SessionClosing`] before the close is written, so an ask
+//! the agent sends during the close (answered `cancelled` by the pre-prompt rule of
+//! `await_answer`) reads as one that came after the turn.
+//!
 //! A one-shot completion (authoring, `infer:`) sends none: its answer is judged inside its
 //! call's own deadline, which a close would only spend, and its group is ended the moment its
 //! answer is read. Neither does an offer reading (no turn) or a conversation (its own driver).
 
-use nika_kernel::ai::harness::HarnessStop;
+use nika_kernel::ai::harness::{HarnessEvent, HarnessStop};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -58,6 +62,8 @@ where
         if !self.close_offered || self.completion.is_some() {
             return;
         }
+        // What the agent asks from here comes after the turn: the consumer words it so.
+        let _ = self.event_tx.send(Ok(HarnessEvent::SessionClosing)).await;
         let closing = async {
             let params = CloseParams { session_id };
             (self.send_request(ID_SESSION_CLOSE, METHOD_SESSION_CLOSE, &params)).await?;

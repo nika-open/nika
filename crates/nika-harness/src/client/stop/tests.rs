@@ -386,3 +386,65 @@ async fn a_refused_close_fails_nothing() {
     assert!(next_beat(&mut stream).await.is_none(), "nothing after it");
     peer.await.expect("the agent does not panic");
 }
+
+/// What the consumer hears after the turn of a closable session: the closing beat before the
+/// close is written, then an ask the agent sends during the close, answered `cancelled` on the
+/// wire and witnessed as a refused call, then the terminal beat once the close is answered. An
+/// agent that cannot close one sends no closing beat.
+#[tokio::test]
+async fn an_ask_during_the_close_comes_after_the_closing_beat_and_hears_cancelled() {
+    for closable in [true, false] {
+        let (mut stream, mut agent) = pair(HarnessRequest::new("work", "/tmp"));
+        let capabilities = if closable {
+            json!({"close": {}})
+        } else {
+            json!({})
+        };
+        let peer = tokio::spawn(async move {
+            let prompt = agent.open(capabilities).await;
+            agent.chunk("done").await;
+            agent
+                .reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+                .await;
+            if !closable {
+                return agent.rest().await;
+            }
+            let close = agent.expect("session/close").await;
+            agent.ask("ask-close").await;
+            let answer = agent.read().await.expect("the client answers the ask");
+            assert_eq!(answer["id"], "ask-close");
+            assert_eq!(
+                answer["result"],
+                json!({"outcome": {"outcome": "cancelled"}})
+            );
+            agent.reply(&close["id"], json!({})).await;
+            agent.rest().await
+        });
+        let mut after_the_turn = Vec::new();
+        loop {
+            match next_beat(&mut stream).await {
+                Some(Ok(HarnessEvent::SessionClosing)) => after_the_turn.push("closing".into()),
+                Some(Ok(HarnessEvent::ClientCallRefused { method })) => after_the_turn.push(method),
+                Some(Ok(HarnessEvent::Completed { outcome })) => {
+                    assert_eq!(outcome.output, "done");
+                    after_the_turn.push("completed".into());
+                    break;
+                }
+                Some(Ok(_)) => {}
+                other => panic!("the session completes: {other:?}"),
+            }
+        }
+        let expected: &[&str] = if closable {
+            &["closing", "session/request_permission", "completed"]
+        } else {
+            &["completed"]
+        };
+        assert_eq!(after_the_turn, expected);
+        let rest = peer.await.expect("the agent does not panic");
+        assert_eq!(
+            methods(&rest),
+            Vec::<&str>::new(),
+            "nothing after the close"
+        );
+    }
+}

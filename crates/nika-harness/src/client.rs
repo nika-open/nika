@@ -284,6 +284,11 @@ where
         let Some(prompt) = stop::follow_up_or_stop(rx, request.stop.as_ref()).await else {
             return Ok(ended);
         };
+        // The stop can be asked from another thread after the lane won the race: read it again
+        // at the last moment before the write, so no repair prompt goes out after a stop.
+        if stop::is_asked(request) {
+            return Ok(ended);
+        }
         let params = prompt::params(session_id, &prompt, &[]);
         self.send_request(ID_FOLLOW_UP, wire::METHOD_SESSION_PROMPT, &params)
             .await?;
@@ -857,8 +862,9 @@ where
                             completion.label()
                         )));
                     }
-                    // Nothing is granted before the prompt either: a permission ask this early
-                    // precedes the confinement and hears `cancelled`, any other call is refused;
+                    // Nothing is granted outside a turn: a permission ask before the prompt
+                    // precedes the confinement, one during the close comes after the turn
+                    // (`close.rs`); either hears `cancelled`, any other call is refused, and
                     // both are witnessed.
                     if method == wire::METHOD_REQUEST_PERMISSION {
                         let cancelled = PermissionResult::cancelled();

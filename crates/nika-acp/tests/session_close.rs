@@ -261,12 +261,15 @@ fn answered_turn() -> Vec<Seen> {
 }
 
 /// Once the turn is read, the engine closes a session the agent advertised as closable: ONE
-/// close for the engine's session, no cancel, and the turn handed over unchanged after it.
+/// close for the engine's session, no cancel, the closing beat before it, and the turn handed
+/// over unchanged after it.
 #[tokio::test]
 async fn the_engine_closes_a_session_the_agent_advertised_as_closable() {
     let (seen, log, capabilities) = engine_turn(true).await;
     assert_eq!(capabilities, vec![json!({"close": {}})]);
-    assert_eq!(seen, answered_turn());
+    let mut closed = answered_turn();
+    closed.insert(1, Seen::Other("SessionClosing".to_owned()));
+    assert_eq!(seen, closed);
     assert_eq!(log.closes(), vec![SessionId::new(SESSION)]);
     assert_eq!(log.cancels(), Vec::<SessionId>::new());
 }

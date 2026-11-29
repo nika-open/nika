@@ -902,7 +902,7 @@ tasks:
         );
         assert!(fix_of("", &guard) == grant, "a guard is not a carrier");
         // `token` declares no rule: the file allows it no other destination.
-        let narrow = crate::destination::secret_host_repair(
+        let narrow = crate::destination::undecided_host_repair(
             "t",
             &crate::destination::Undecided::of("token", false),
             Some("api.example.com"),
@@ -955,7 +955,7 @@ tasks:
             fix_of(", egress: [{ to: \"nika:fetch\" }]", direct) == grant,
             "a host grant on a request that carries a secret is left to its owner"
         );
-        let narrow_elsewhere = crate::destination::secret_host_repair(
+        let narrow_elsewhere = crate::destination::undecided_host_repair(
             "t",
             &crate::destination::Undecided::of("token", true),
             Some("api.example.com"),
@@ -996,7 +996,7 @@ tasks:
                 true,
             ),
         ] {
-            let narrow = crate::destination::secret_host_repair(
+            let narrow = crate::destination::undecided_host_repair(
                 "t",
                 &crate::destination::Undecided::of("token", elsewhere),
                 Some("other.example.com"),
@@ -1020,7 +1020,7 @@ tasks:
                  args: {{ url: \"https://api.example.com/v1?k=${{{{ secrets.token }}}}\" }} }}\n"
             )
         };
-        let narrow = crate::destination::secret_host_repair(
+        let narrow = crate::destination::undecided_host_repair(
             "t",
             &crate::destination::Undecided::of("token", false),
             Some("api.example.com"),

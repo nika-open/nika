@@ -223,8 +223,8 @@ pub(super) fn infer_block_with(wf: &RawWorkflow, flow: &FlowFacts) -> Inference 
         if let Some(undecided) = destinations.undecided(&task) {
             c.notes[idx] =
                 crate::destination::withheld_host_note(&task, &undecided, host.as_deref());
-        } else if let Some(secret) = destinations.bounded_self_url(&task) {
-            c.notes[idx] = crate::destination::bounded_self_url_note(&task, secret);
+        } else if let Some(name) = destinations.bounded_self_url(&task) {
+            c.notes[idx] = crate::destination::bounded_self_url_note(&task, name);
         }
     }
     let block = finish(c);

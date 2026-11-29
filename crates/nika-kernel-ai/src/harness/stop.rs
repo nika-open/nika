@@ -178,10 +178,41 @@ impl Drop for HarnessServing {
     }
 }
 
+// Not under `cfg(loom)`: Loom's mutex is only usable inside a Loom model.
 #[cfg(test)]
 #[cfg(not(loom))]
 mod tests {
+    use core::task::Context;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    /// A waker that counts its wakes: a test polls the stop's future by hand and sees the wake
+    /// itself, with no executor and no task.
+    #[derive(Default)]
+    struct Wakes(AtomicUsize);
+
+    impl std::task::Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A counting waker and the tally it keeps.
+    fn counted() -> (Arc<Wakes>, Waker) {
+        let tally = Arc::new(Wakes::default());
+        let waker = Waker::from(Arc::clone(&tally));
+        (tally, waker)
+    }
+
+    /// How many times the waker of `tally` was woken.
+    fn woken(tally: &Wakes) -> usize {
+        tally.0.load(Ordering::SeqCst)
+    }
 
     /// A request is answered by the backend serving a turn, and only while its guard lives.
     #[test]
@@ -215,43 +246,65 @@ mod tests {
         send(&guard);
     }
 
-    /// The waiting future resolves on the request, and at once once it was made.
-    #[tokio::test]
-    async fn the_request_wakes_what_waits_for_it() {
+    /// The waiting future is woken by the request and then resolves, and resolves at once once
+    /// the request was made.
+    #[test]
+    fn the_request_wakes_what_waits_for_it() {
         let stop = HarnessStop::new();
         let backend = stop.clone();
-        let waiting = tokio::spawn(async move { backend.requested().await });
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished(), "nothing was asked yet");
+        let (tally, waker) = counted();
+        let mut cx = Context::from_waker(&waker);
+        let mut waiting = std::pin::pin!(backend.requested());
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_pending(),
+            "nothing was asked yet"
+        );
+        assert_eq!(stop.state().wakers.len(), 1, "the waiter registered");
+        assert_eq!(woken(&tally), 0, "nothing woke it yet");
         assert!(!stop.request());
-        tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .expect("the request wakes the waiting future")
-            .expect("the waiting task does not panic");
-        tokio::time::timeout(Duration::from_secs(5), stop.requested())
-            .await
-            .expect("an asked stop resolves at once");
+        assert_eq!(woken(&tally), 1, "the request woke the waiting future");
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_ready(),
+            "woken, it resolves"
+        );
+        let asked = std::pin::pin!(stop.requested()).poll(&mut cx);
+        assert!(asked.is_ready(), "an asked stop resolves at once");
+        assert_eq!(woken(&tally), 1, "a ready poll registers nothing");
     }
 
     /// When the last guard goes, the stored wakers are woken and dropped; a waiter that is still
     /// pending registers again and is still woken by the request.
-    #[tokio::test]
-    async fn the_last_guard_forgets_the_wakers_without_losing_a_waiter() {
+    #[test]
+    fn the_last_guard_forgets_the_wakers_without_losing_a_waiter() {
         let stop = HarnessStop::new();
         let backend = stop.clone();
         let guard = stop.serve();
-        let waiting = tokio::spawn(async move { backend.requested().await });
-        tokio::task::yield_now().await;
+        let (tally, waker) = counted();
+        let mut cx = Context::from_waker(&waker);
+        let mut waiting = std::pin::pin!(backend.requested());
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_pending(),
+            "nothing was asked yet"
+        );
         assert_eq!(stop.state().wakers.len(), 1, "the waiter registered");
         drop(guard);
         assert_eq!(stop.state().wakers.len(), 0, "the last guard forgot it");
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished(), "woken, it is still pending");
+        assert_eq!(woken(&tally), 1, "the last guard woke it as it forgot it");
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_pending(),
+            "woken, it is still pending"
+        );
+        assert_eq!(
+            stop.state().wakers.len(),
+            1,
+            "polled again, it registered anew"
+        );
         assert!(!stop.request());
-        tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .expect("the request still wakes the waiter")
-            .expect("the waiting task does not panic");
+        assert_eq!(woken(&tally), 2, "the request still woke the waiter");
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_ready(),
+            "woken, it resolves"
+        );
     }
 
     /// Equality is identity: a clone equals its stop, another stop never does.

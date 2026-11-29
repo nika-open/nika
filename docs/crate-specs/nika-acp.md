@@ -531,7 +531,9 @@ group.
   released on drop); a backend that ignores the field serves nothing, and its caller drops the
   stream as before. A stop the client sees before that prompt is written sends no prompt: the
   session is closed when the agent can close one, and the stream fails with the client's own
-  refusal (`HarnessError::Refused`), no turn having run and nothing counted. Once the stop is
+  refusal (`HarnessError::Refused`), no turn having run and nothing counted; the agent verb reads
+  it, as any failure under the asked stop before a prompt showed itself, as the attempt stopped
+  before its turn, never as a refusal of the seat. Once the stop is
   asked during a turn, the client:
   - writes `session/cancel` for its session, once;
   - answers every `session/request_permission` still pending, and any asked after the stop, with

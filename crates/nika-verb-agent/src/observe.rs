@@ -143,6 +143,27 @@ pub enum AgentEvent {
         /// The notice, bounded by the harness client.
         notice: nika_kernel::ai::harness::HarnessNotice,
     },
+    /// A seat task failed after a prompt went out: the seat was asked and its cost is unknown,
+    /// and this is what its adapter reported of the task's prompts, as a completed turn's
+    /// output carries it (both prompts of a schema repair counted together). Sent once, just
+    /// before the failure; a task refused before its prompt sends none, nor a pause at the
+    /// permission gate, whose call is not counted yet. A lost sign-in counts no call unless the
+    /// seat reported output with it (a task whose only prompt met one without output sends
+    /// none); then it keeps its counts and counts one call. Not journaled itself: the task's
+    /// failure frame carries it.
+    HarnessTurnFailed {
+        /// The counts the adapter reported; `None` when it reported none, or when the
+        /// prompts' counts cannot be weighed or added: unknown, never zero.
+        usage: Option<nika_kernel::ai::provider::TokenUsage>,
+        /// The seat's report: the stop reason a turn named, where the counts came from, a
+        /// ceiling they left unjudged, the context, the cost estimate and the notices. It
+        /// keeps none of the turn's text, which the failure carries.
+        seat: Box<crate::SeatReport>,
+        /// The model the harness reported, as a completed turn's output names it.
+        model_reported: Option<String>,
+        /// How `model_reported` was learned.
+        model_reported_source: Option<nika_kernel::ai::harness::ModelProvenance>,
+    },
     /// The loop started: resolved model + the whitelisted universe size.
     RunStarted {
         /// Resolved model id.

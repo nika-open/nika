@@ -36,9 +36,13 @@ impl BufferingObserver {
     }
 
     /// Events buffered so far (the attempt-boundary marks read this
-    /// between awaits — never concurrently with a push).
+    /// between awaits — never concurrently with a push). Poisoning
+    /// recovers the events, as [`Self::failed_seat_turn`] reads them, so
+    /// an attempt's mark never reaches back into an earlier attempt.
     pub(crate) fn len(&self) -> usize {
-        self.events.lock().map_or(0, |events| events.len())
+        (self.events.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     /// Whether an earlier attempt of this task spent the operator's bound `--answer` (B5): one
@@ -84,6 +88,17 @@ impl BufferingObserver {
             reason.push_str(" Prior agent effects cannot be safely replayed; automatic task replay is suppressed.");
         }
         tool_ran
+    }
+
+    /// What a seat task's adapter reported of its prompts when the task failed after one went
+    /// out (`AgentEvent::HarnessTurnFailed`), among the events buffered from `start` on: the
+    /// attempt's own. `None` when no prompt of the attempt went out. Poisoning recovers the
+    /// events, so a call is never dropped from the ledger.
+    pub(crate) fn failed_seat_turn(&self, start: usize) -> Option<AgentEvent> {
+        let events = (self.events.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        (events.get(start..)?.iter().rev())
+            .find(|event| matches!(event, AgentEvent::HarnessTurnFailed { .. }))
+            .cloned()
     }
 
     /// Take the buffered events (poisoning recovers the inner state —
@@ -161,8 +176,9 @@ pub(crate) const NOTICES_LISTED: usize = 32;
 /// its terminal frame records it: the latest [`NOTICES_LISTED`] notices it surfaced, in arrival
 /// order, each with its `attempt` (and its item's index, `iteration`, under `for_each`), and
 /// how many it received. `counted` is the count the settling attempt's report gives (every
-/// notice of its turns, those past the per-turn bound included); an earlier attempt, a failure,
-/// a `for_each` item and a recovery that waited on another task count only what they surfaced,
+/// notice of its turns, those past the per-turn bound included), a failure after a prompt went
+/// out included; an earlier attempt, a failure whose seat reported nothing, a `for_each` item
+/// and a recovery that waited on another task count only what they surfaced,
 /// so the count is at least the notices that arrived there. `None` when no notice arrived. The
 /// words are received text: the sink folds, masks and cuts them into their lines.
 pub(crate) fn seat_notices(

@@ -1191,6 +1191,7 @@ where
         // per-dispatch-isolated since a wave's tasks each own one):
         // owning it here would put it inside the timeout-cancellable
         // region and lose a timed-out attempt's telemetry (review F1).
+        let start = agent_buffer.len();
         let ran = self
             .agent
             .run_observed_at(input, agent_buffer, ctx.run_start)
@@ -1199,8 +1200,7 @@ where
             Ok(out) => verb_outcome::agent_success(out, access),
             Err(mut err) => {
                 let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
-                let split = failed_usage_split(err.spend());
-                let spend = price_failed_spend(err.spend());
+                let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
                 // A proven seat/access refusal carries the typed field; tool,
                 // max-turns and schema failures after a seat ran are not a pin.
                 let refused = seat.as_deref().and_then(|seat| {

@@ -297,16 +297,30 @@ fn classify_segment(segment: &CommandSegment) -> Option<(&'static str, String)> 
             ),
         ));
     }
-    // 002 · file plumbing (bare head only).
+    // 002 · file plumbing (bare head only). `mv` and `cp` also move or copy
+    // a DIRECTORY, which no builtin does: their advice names the file case
+    // the builtins cover and leaves the folder to the exec. It used to
+    // claim `nika:read`/`nika:write` « cover it » for every program, and a
+    // folder rename under that advice had nowhere to go.
     if !pathed && FILE_PROGRAMS.contains(&head) {
-        return Some((
-            "native-first/002",
-            format!(
+        let advice = match head {
+            "mv" => "`mv` moves a path — one FILE moves natively, `nika:read` (`binary: true`) \
+                     then `nika:write` then `nika:remove_file`, inside the permits.fs boundary \
+                     (no subprocess); no builtin moves or renames a DIRECTORY, so a folder \
+                     rename stays an `exec:`"
+                .to_owned(),
+            "cp" => "`cp` copies a path — one FILE copies natively, `nika:read` (`binary: \
+                     true`) then `nika:write`, inside the permits.fs boundary (no \
+                     subprocess); no builtin copies a DIRECTORY tree, so a folder copy stays \
+                     an `exec:`"
+                .to_owned(),
+            _ => format!(
                 "`{head}` is file plumbing — `nika:read`/`nika:write` \
                  (`create_dirs: true` replaces mkdir) / `nika:glob` cover it inside the \
                  permits.fs boundary (no subprocess)"
             ),
-        ));
+        };
+        return Some(("native-first/002", advice));
     }
     // 006 · a utility with an EXACT builtin (bare head only). Sits at
     // the foot of the ladder because it never competes: none of its
@@ -878,6 +892,45 @@ mod tests {
         ));
         assert!(h.advice.contains("native-first/004"));
         assert!(h.advice.contains("nika:image_generate"));
+    }
+
+    /// Measured on 0.125.2 with a local manga-reader import: the hint said
+    /// `nika:read`/`nika:write` « cover » `mv ./<old dir> ./<new dir>`,
+    /// and no builtin renames a directory. `mv` and `cp` name the file case
+    /// the builtins cover and say the folder case has no builtin.
+    #[test]
+    fn a_move_or_a_copy_claims_no_directory_coverage() {
+        for (argv, program, builtins) in [
+            (
+                r#"["mv", "./old dir", "./new dir"]"#,
+                "mv",
+                "`nika:read` (`binary: true`) then `nika:write` then `nika:remove_file`",
+            ),
+            (
+                r#"["cp", "-R", "./a", "./b"]"#,
+                "cp",
+                "`nika:read` (`binary: true`) then `nika:write`",
+            ),
+        ] {
+            let h = sole_native_hint(&exec_wf(argv));
+            assert!(
+                h.advice.contains("native-first/002"),
+                "{program}: 002 fires"
+            );
+            assert!(
+                h.advice.contains(builtins) && h.advice.contains("DIRECTORY"),
+                "{program}: names the file case and the folder gap"
+            );
+            assert!(
+                !h.advice.contains("cover it"),
+                "{program}: claims no blanket coverage"
+            );
+        }
+        let cat = sole_native_hint(&exec_wf(r#"["cat", "f.txt"]"#));
+        assert!(
+            cat.advice.contains("cover it"),
+            "the other plumbing keeps its advice"
+        );
     }
 
     #[test]

@@ -672,11 +672,13 @@ impl SpawnedHarness {
     /// rooted at `cwd`, the session root (`session/new.cwd`). Every session of every kind
     /// starts here, so the Codex seat's project configuration is judged here, on the very
     /// directory and environment the process receives, with nothing awaited in between
-    /// ([`Self::project_preflight`]).
+    /// ([`Self::project_preflight`]). On Unix the child leads its own process group, whatever
+    /// the session serves: what holds it ([`SessionGroup`]) ends the group, so whatever the
+    /// adapter started (an npm wrapper's adapter, an app-server, the MCP servers it runs) ends
+    /// with the session, however the session ends.
     fn spawn_child(
         &self,
         cwd: &std::path::Path,
-        group: bool,
         profile_env: &[(String, String)],
     ) -> Result<tokio::process::Child, HarnessError> {
         let parent: BTreeMap<String, String> = std::env::vars().collect();
@@ -698,11 +700,7 @@ impl SpawnedHarness {
             .kill_on_drop(true)
             .current_dir(cwd);
         #[cfg(unix)]
-        if group {
-            cmd.process_group(0);
-        }
-        #[cfg(not(unix))]
-        let _ = group;
+        cmd.process_group(0);
         cmd.spawn().map_err(|e| HarnessError::Unavailable {
             reason: format!(
                 "adapter `{}`: cannot spawn `{}`: {e}",
@@ -950,17 +948,17 @@ impl SpawnedHarness {
         }
         let generic = std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS);
         let idle = (call.as_ref()).map_or(generic, |(deadline, _)| deadline.allowance());
-        let mut child = self.spawn_child(&request.cwd, self.completion.is_some(), &profile_env)?;
+        let mut child = self.spawn_child(&request.cwd, &profile_env)?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
-        // The child rides INSIDE the stream's driver task: dropping the
-        // stream drops the driver, the driver drops the child, and
-        // kill_on_drop reaps it — the cancel-safety contract.
+        // The child rides INSIDE the stream: dropping the stream, once the session completed or
+        // at any point before, ends the child and its whole group — the cancel-safety
+        // contract.
         let (completion, marks) = (self.completion, call.map(|(_, marks)| marks));
         let meta = self.session_meta();
         let session = crate::client::drive_profile(
             stdout, stdin, request, idle, completion, marks, meta, start,
         );
-        Ok((hold_child(session, child, completion.is_some()), idle))
+        Ok((hold_child(session, child), idle))
     }
 
     /// What is proven before any session of this seat is spawned, for a run and for an offer
@@ -1066,7 +1064,7 @@ impl SpawnedHarness {
         timeout: std::time::Duration,
     ) -> Result<crate::SessionOffer, HarnessError> {
         let (start, profile_env) = self.prove().await?;
-        let mut child = self.spawn_child(cwd, true, &profile_env)?;
+        let mut child = self.spawn_child(cwd, &profile_env)?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
         // Held until the offer is read or this future is dropped: the group goes with it.
         let _session = SessionGroup::of(child);
@@ -1132,15 +1130,16 @@ fn take_session_pipes(
 }
 
 /// A session child that leads its own process group, ended with this value: the direct
-/// child by `kill_on_drop`, whatever it forked by the group.
-struct SessionGroup {
+/// child by `kill_on_drop`, whatever it forked by the group. Every session holds its child in
+/// one, so the group ends on completion, on an error, on a drop and while a panic unwinds.
+pub(crate) struct SessionGroup {
     _child: tokio::process::Child,
     #[cfg(unix)]
     group: Option<u32>,
 }
 
 impl SessionGroup {
-    fn of(child: tokio::process::Child) -> Self {
+    pub(crate) fn of(child: tokio::process::Child) -> Self {
         Self {
             #[cfg(unix)]
             group: child.id(),
@@ -1157,38 +1156,19 @@ impl Drop for SessionGroup {
 }
 
 /// The session's stream with the child's lifetime tied to it — the child
-/// handle parks inside a wrapper stream so its `Drop` (and the OS kill
-/// underneath) fires exactly when the consumer lets go. `grouped`: the
-/// child leads its own process group (a completion profile), ended with it.
-fn hold_child(
-    inner: HarnessEventStream,
-    child: tokio::process::Child,
-    grouped: bool,
-) -> HarnessEventStream {
-    #[cfg(unix)]
-    let group = if grouped { child.id() } else { None };
-    #[cfg(not(unix))]
-    let _ = grouped;
+/// handle parks inside a wrapper stream so its group ends when the session's last beat was
+/// read, or when the consumer lets go before that.
+fn hold_child(inner: HarnessEventStream, child: tokio::process::Child) -> HarnessEventStream {
     Box::pin(ChildStream {
         inner,
-        _child: child,
-        #[cfg(unix)]
-        group,
+        session: Some(SessionGroup::of(child)),
     })
 }
 
 struct ChildStream {
     inner: HarnessEventStream,
-    _child: tokio::process::Child,
-    #[cfg(unix)]
-    group: Option<u32>,
-}
-
-impl Drop for ChildStream {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        kill_probe_group(self.group);
-    }
+    /// `None` once the session's stream ended: its group was ended then.
+    session: Option<SessionGroup>,
 }
 
 impl futures_core::Stream for ChildStream {
@@ -1197,7 +1177,14 @@ impl futures_core::Stream for ChildStream {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        self.inner.as_mut().poll_next(cx)
+        let next = self.inner.as_mut().poll_next(cx);
+        if matches!(next, std::task::Poll::Ready(None)) {
+            // The driver ended (its close, if any, was answered or timed out): nothing more
+            // is read from the session, so whatever the adapter started ends now, even if the
+            // consumer keeps the stream.
+            self.session = None;
+        }
+        next
     }
 }
 
@@ -1547,8 +1534,7 @@ else:
         let adapter =
             HarnessAdapter::new("ghost", "/nonexistent/ghost-bin-2026").expect("id is fine");
         let spawned = SpawnedHarness::new(adapter);
-        let err =
-            (spawned.spawn_child(&std::env::temp_dir(), false, &[])).expect_err("no such binary");
+        let err = (spawned.spawn_child(&std::env::temp_dir(), &[])).expect_err("no such binary");
         let HarnessError::Unavailable { reason } = &err else {
             panic!("an absent binary is Unavailable, got {err:?}");
         };
@@ -1761,3 +1747,8 @@ mod codex_seat_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod deadline_tests;
+
+/// Every session's process group, ended however the session ends.
+#[cfg(test)]
+#[cfg(unix)]
+mod session_group_tests;

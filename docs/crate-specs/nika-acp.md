@@ -123,7 +123,8 @@ pub struct HarnessSession { /* connection, child: KillOnDrop, caps */ }
 
 /// Session lifecycle (the Client trait impl):
 ///   initialize(v1) → session/new { cwd, mcp_servers: [nika-mcp]? }
-///   → session/prompt → session/update stream → session/cancel.
+///   → session/prompt → session/update stream → session/cancel (a requested stop, §7quater)
+///   → session/close (when advertised, §7quater).
 /// Every update maps to existing task events (additive fields only).
 ```
 
@@ -508,6 +509,70 @@ beside the one-shot profile, which is unchanged.
   without HTTP MCP is refused. How codex-acp 1.13.1 presents a Nika tool call (whether it asks a
   permission, and under which name) and the real Claude adapter's frames are to be confirmed by a
   live probe.
+
+## 7quater · A seat session stops cleanly (2026-11-29)
+
+A task's `timeout:` used to drop a seat's attempt, and with it the session and the text the agent
+had written. The one-turn client (`nika_harness::drive`) now has a requested stop, distinct from
+dropping its stream, a close after its last turn, and every session child leads its own process
+group.
+
+- **The stop.** `HarnessRequest::stop` carries a `HarnessStop` (`nika-kernel-ai`), a cloneable
+  request with its own waker. The client serves it from the first `session/prompt` it writes
+  until it returns; a backend that ignores the field serves nothing, and its caller drops the
+  stream as before. Once the stop is asked, the client:
+  - writes `session/cancel` for its session, once;
+  - answers every `session/request_permission` still pending, and any asked after the stop, with
+    the protocol's `cancelled` outcome, never through the refusal rule of §6 (no `reject_once` is
+    chosen); a decision the engine made before the stop is written as made, so the journal and
+    the wire agree, and a late reply for an ask already answered is never written;
+  - reads on for at most `HarnessStop::TURN_BOUND` (**5 s**) until the prompt's answer: message
+    chunks join the turn's text, other client calls are refused as before;
+  - sends no follow-up prompt (no schema repair);
+  - hands back the outcome with the agent's stop reason and the text received. An agent that
+    does not answer within the bound, an error answer or the end of the pipe give the text so
+    far and no stop reason.
+
+  A dropped event stream is not a stop: `Drop` cannot wait, so the session ends at once with its
+  process group.
+- **The close.** After the session's last turn, and only when `initialize` advertised
+  `agentCapabilities.sessionCapabilities.close` as an object, the client sends `session/close`
+  for its session and waits at most `HarnessStop::CLOSE_BOUND` (**2 s**) for the answer, before it
+  hands over the terminal beat and before the group ends. A refused, failed or unanswered close
+  fails nothing. Only an agent session is closed: a one-shot (authoring, `infer:`) is judged
+  within its call deadline, which a close would spend, and its group ends once its answer is
+  read. The conversation driver of §7ter and its Stop are unchanged.
+- **The grace.** `HarnessStop::GRACE` is `TURN_BOUND + CLOSE_BOUND` plus one second for the
+  hand-back (**8 s**): the client measures its bounds from the moment its own task sees the stop,
+  the runtime from the request. The runtime gives each task's attempts one stop and asks it when
+  the task's `timeout:` expires. When no seat serves a turn (every other verb, a route that is
+  not a seat, a seat still opening its session), the attempt is dropped at once, as before. When
+  one does, the runtime polls the same attempt for at most the grace on the run's clock, then
+  drops it. The task fails with its timeout either way (`NIKA-TIMEOUT-001`, the same message,
+  never retried or backed off once the stop is asked); a stopped seat turn adds `partial_output`
+  (masked) and `stop_reason` to its details, and a stop during a schema repair keeps the first
+  turn's message. So a seat task stopped at its `timeout:` ends at most 8 s after it.
+- **The process group.** On Unix every session child (agent, one-shot, offer reading and
+  conversation) is spawned as the leader of its own process group, and the whole group is sent
+  `SIGKILL` when the session ends, however it ends: its stream reaches its end, is dropped, or
+  fails. What the adapter started (an npm wrapper's adapter binary, Codex's app server, an MCP
+  server it spawned) ends with it. On other targets the child alone is killed on drop.
+- **What the stop does not reach.** A sibling's failure under `fail_fast`, an operator's stop and
+  a pause on an ask outside the grants (§6, 2) drop the session: the group ends at once, no
+  `session/cancel` or `session/close` is sent and no text is kept.
+- **Read in the adapters' source, not measured live.** codex-acp 1.13.1 answers `session/cancel`
+  by interrupting the Codex turn, whose completion answers the prompt, and `session/close` by
+  interrupting and unsubscribing the thread; the app server and the MCP servers it started end
+  only with the group. claude-agent-acp 0.81.1 answers the cancel by interrupting its query and
+  settling the turn `cancelled` (its own 30 s floor for a wedged query is longer than the turn
+  bound: the group ends that one), and the close by tearing the session down. Both advertise
+  `sessionCapabilities.close: {}`. How long each takes on a live seat is not measured. The newer
+  releases, not admitted, move neither choice: codex-acp 2.12.0 also aborts its own pending
+  permission requests on a cancel, and its close waits for the prompt, stops the thread's
+  background terminals and unsubscribes, which "only detaches" by its own comment, so the group
+  still ends what it started; claude-agent-acp 0.112.0 keeps the 30 s floor, and its close now
+  waits up to 5 s for the turns it cancels to end, longer than the close bound only when the
+  turn outlived the turn bound, which the group then ends.
 
 ## 8 · Non-goals (P3)
 

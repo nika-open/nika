@@ -371,6 +371,21 @@ the same task as a blocker.
   below); a seat that reports none leaves it unjudged
   (`token_ceiling: unjudged`).
 
+A task's `timeout:` stops a seat's turn rather than dropping it. When the
+timer fires, Nika sends the session one `session/cancel`, answers each
+permission request still open with the protocol's `cancelled`, sends no
+schema repair, and reads on for up to 5 seconds while the application ends
+its turn. Then it closes the session if the application offers
+`session/close`, waiting up to 2 seconds, and ends every process the
+application started. The task still fails with its timeout
+(`NIKA-TIMEOUT-001`, never retried), and its error keeps the text the turn
+had written, masked like any other output, as `partial_output`, with the
+application's `stop_reason` (`unanswered` when it did not end the turn in
+time). During a schema repair, `partial_output` is the first answer. A seat
+task therefore ends at most 8 seconds after its `timeout:`. A sibling's
+failure under `fail_fast`, an operator's stop and a pause on a permission
+drop the session at once and keep no text.
+
 ## Images and structured answers on a seat
 
 An application such as Codex can generate images during an `agent:` turn.

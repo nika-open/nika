@@ -10,7 +10,8 @@
 //!
 //! The clock fires the task's timer once the seat has streamed the turn it stops; every other
 //! wait (the stop's grace, a retry's backoff) is a real one, which a seat that answers its stop
-//! at once never spends.
+//! at once never spends. A seat that never ends its stopped turn is dropped when the grace
+//! passes, which that case's clock lets pass at once.
 
 use std::collections::VecDeque;
 use std::future::Future;

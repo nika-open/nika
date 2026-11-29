@@ -19,7 +19,9 @@ use nika_types::resource::Value;
 
 mod harness_media;
 mod seat_notices;
+mod skip_cascade;
 pub(crate) use seat_notices::NOTICES_LISTED;
+pub(crate) use skip_cascade::GATE_CLOSED_NOTE;
 
 /// What the stream has said about one task so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,11 +442,17 @@ impl RunView {
     /// #393 honesty style): one root failure cancelling 22 downstream
     /// tasks used to read `23/23 done · 1 failed` — the fallout count
     /// stayed invisible and the wall of `⊘` rows had no summary voice.
+    /// A row cancelled only because its producer was skipped is no fallout
+    /// and is not counted: it renders as a skip.
     #[must_use]
     pub fn cancelled_count(&self) -> usize {
         self.rows
             .iter()
-            .filter(|r| !self.cleanup.contains_key(&r.id) && r.state == TaskState::Cancelled)
+            .filter(|r| {
+                !self.cleanup.contains_key(&r.id)
+                    && r.state == TaskState::Cancelled
+                    && self.skipped_upstream(&r.id).is_none()
+            })
             .count()
     }
 

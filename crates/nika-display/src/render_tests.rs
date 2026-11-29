@@ -552,6 +552,81 @@ fn a_gated_row_names_the_producer_and_its_outcome() {
     );
 }
 
+/// A gate that closed only because its producer was SKIPPED reads as a
+/// skip, never as a block. Measured on 0.125.2: a green run (exit 0) whose
+/// `b` waits `after: { a: success }` on a `when:`-skipped `a` printed
+/// `⊘ b blocked · a settled skipped · no binding here admits that`, and
+/// the meter said `1 blocked`, on a run where nothing went wrong.
+#[test]
+fn a_gate_closed_by_a_skipped_producer_reads_as_a_skip() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let field = |k: &'static str, v: &str| KeyValue::new(k, Value::String(v.to_owned()));
+    let gate = |task: &str, by: &str, ts: u64| {
+        demo::bare_event(EventKind::TaskCancelled, ts)
+            .with_field(field("task", task))
+            .with_field(field("note", "gate: an edge did not admit"))
+            .with_field(field("blocked_by", by))
+    };
+
+    let mut view = RunView::new();
+    view.apply(
+        &demo::bare_event(EventKind::TaskSkipped, 5)
+            .with_field(field("task", "a"))
+            .with_field(field("note", "when: closed (post-gate)")),
+    );
+    view.apply(&gate("b", "a", 10));
+    // the skip spreads down a chain: `c` waits on `b`
+    view.apply(&gate("c", "b", 15));
+    // a gate a FAILURE closed stays a block, chain or not
+    view.apply(&demo::bare_event(EventKind::TaskFailed, 20).with_field(field("task", "f")));
+    view.apply(&gate("g", "f", 25));
+    view.apply(&gate("h", "g", 30));
+
+    let lines = frame(&view, &UNICODE, 0);
+    let row = |id: &str| {
+        lines
+            .iter()
+            .find(|l| l.split_whitespace().nth(1) == Some(id))
+            .cloned()
+            .expect("the row renders")
+    };
+    for (id, producer) in [("b", "a"), ("c", "b")] {
+        let line = row(id);
+        assert!(
+            line.starts_with(&format!("  ↷  {id}"))
+                && line.contains(&format!("skipped · {producer} was skipped"))
+                && !line.contains("blocked"),
+            "a skip-closed gate reads as a skip: {line}"
+        );
+    }
+    let line = row("g");
+    assert!(
+        line.starts_with("  ⊘  g") && line.contains("blocked · f settled failed"),
+        "a failure-closed gate stays a block: {line}"
+    );
+    let line = row("h");
+    assert!(
+        line.starts_with("  ⊘  h") && line.contains("g settled blocked"),
+        "and so does its chain: {line}"
+    );
+    assert_eq!(view.cancelled_count(), 2, "the meter counts g and h only");
+    assert_eq!(
+        view.rows()[1].state,
+        TaskState::Cancelled,
+        "the fold keeps the fact"
+    );
+
+    // ASCII speaks the same skip
+    let ascii = frame(&view, &ASCII, 0);
+    assert!(
+        ascii
+            .iter()
+            .any(|l| l.starts_with("  ~> b") && l.contains("skipped · a was skipped")),
+        "ascii: {ascii:?}"
+    );
+}
+
 /// A mid-retry run RENDERS the `↻` row (§3.1 — the attempt failed ·
 /// the TASK has not · the row holds until a terminal frame).
 #[test]

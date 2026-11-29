@@ -70,6 +70,8 @@ mod declassify;
 mod failed;
 mod finally;
 mod finish;
+#[cfg(test)]
+mod future_size_tests;
 mod seat_stop;
 mod secret_route;
 
@@ -908,7 +910,7 @@ where
                     .take_if(|_| agent_buffer.gate_answer_spent());
                 ctx
             };
-            let attempts = async {
+            let attempts = Box::pin(async {
                 let mut attempt = 1_u32;
                 // Spend of FAILED attempts — folded onto the terminal frame.
                 let mut failed_calls = Vec::new();
@@ -959,7 +961,7 @@ where
                         }
                     }
                 }
-            };
+            });
 
             self.race_budget(attempts, budget, (&stopped, &seat_stop))
                 .await
@@ -973,6 +975,12 @@ where
 
     /// Race the attempt future against the task's ONE `timeout:` budget
     /// (spec 03 · the total across retries and their backoff sleeps).
+    ///
+    /// `attempt_loop` boxes the attempts where it creates them, so this future holds a pointer
+    /// to them. It keeps its argument three times: the capture, the unbudgeted branch's await,
+    /// and the pinned attempts, which live across two awaits (the select, then a seat's grace)
+    /// and so share no memory with that branch. Inline, the futures of the task above it, up to
+    /// the fan-out item a resident polls on a 2 MiB thread, would hold those three copies.
     async fn race_budget<F>(
         &self,
         attempts: F,

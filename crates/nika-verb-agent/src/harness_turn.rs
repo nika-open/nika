@@ -277,6 +277,12 @@ impl SessionSpent {
         self.prompted = true;
     }
 
+    /// No prompt of the session showed itself yet: no turn's outcome, no repair, and no beat only
+    /// a prompted turn sends.
+    pub(crate) fn unprompted(&self) -> bool {
+        self.current.is_none() && self.first.is_none() && !self.prompted
+    }
+
     /// The turn in flight's outcome, completed or failed. The first turn's outcome handed back
     /// after its repair prompt is no turn of its own: the backend never wrote that prompt, so
     /// the session ran one turn, already counted as the first.

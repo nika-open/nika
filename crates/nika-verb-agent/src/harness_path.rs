@@ -272,26 +272,19 @@ impl Session<'_> {
                     // Any future event kind: observed, never fatal (the outcome carries the
                     // accumulated text).
                 }
-                // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
                 Some(Err(e)) => {
                     // After its prompt, the ACP client gives `Unavailable` only for a lost
                     // sign-in (`signed_out`), so this reads any `Unavailable` as one.
                     if matches!(e, HarnessError::Unavailable { .. }) {
                         self.spent.unavailable();
                     }
-                    return Err(self
-                        .repair
-                        .repair_failed(&e)
-                        .unwrap_or_else(|| harness_err(e, typed)));
+                    return Err(self.failure(e));
                 }
                 None => {
                     let e = HarnessError::Session {
                         reason: "the harness stream ended without a Completed beat".to_owned(),
                     };
-                    return Err(self
-                        .repair
-                        .repair_failed(&e)
-                        .unwrap_or_else(|| harness_err(e, typed)));
+                    return Err(self.failure(e));
                 }
             }
         }
@@ -311,6 +304,19 @@ impl Session<'_> {
         }
         self.spent.prompted();
         answer_ask(ask, self.input, &mut self.gate_answer, observer)
+    }
+
+    /// The task's failure for the stream's error `e`, or for its end without a terminal beat.
+    /// Under a stop asked before any prompt of the session showed itself, it is the attempt
+    /// stopped before its turn, whatever the backend said (the ACP client's own refusal to write
+    /// its first prompt once the stop is asked included): no turn ran, so the failure is never
+    /// read as the seat's. A failure after the repair prompt keeps the first turn's work
+    /// (NIKA-INFER-002).
+    fn failure(&self, e: HarnessError) -> VerbAgentError {
+        if crate::harness_stop::asked(self.input) && self.spent.unprompted() {
+            return crate::harness_stop::before_the_turn();
+        }
+        (self.repair.repair_failed(&e)).unwrap_or_else(|| harness_err(e, self.typed))
     }
 
     /// The task's run: its output and the images the session received.
@@ -428,7 +434,7 @@ fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
             plane: "agent",
             gate: method,
             decision: "deny",
-            why: settle::AFTER_THE_TURN.to_owned(),
+            why: settle::REFUSED_AFTER_THE_TURN.to_owned(),
         };
     }
     if method == "session/request_permission" {

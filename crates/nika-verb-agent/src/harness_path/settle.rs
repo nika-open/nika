@@ -15,10 +15,11 @@
 //! - a failure or an end of the stream returns what was settled: a close that fails or comes
 //!   late is never the task's failure;
 //! - an ask is never judged against the grants and never granted, since the task is settled:
-//!   its lane is dropped, so the harness hears `cancelled`, and it is journaled `deny` in words
-//!   that say it came after the turn
-//!   ([`AFTER_THE_TURN`](crate::harness_path::settle::AFTER_THE_TURN)), as is a permission the
-//!   backend refused itself during the close. An ask the backend hands over once the session
+//!   its lane is dropped, which the kernel's contract reads as a deny (the ACP client answers
+//!   it `cancelled`), and it is journaled `deny` in words that say it came after the turn
+//!   ([`AFTER_THE_TURN`](crate::harness_path::settle::AFTER_THE_TURN)), as is, in its own
+//!   words ([`REFUSED_AFTER_THE_TURN`](crate::harness_path::settle::REFUSED_AFTER_THE_TURN)), a
+//!   permission the backend refused itself during the close. An ask the backend hands over once the session
 //!   closes ([`HarnessEvent::SessionClosing`]) goes the same way when the task is settled at
 //!   its terminal beat instead (a task without `schema:`, a repair turn), and counts as no
 //!   sign of a prompted turn;
@@ -37,10 +38,17 @@ use super::{Session, asked, gate_label, noticed, refused_call_witness};
 use crate::harness_images::HarnessRun;
 use crate::{AgentInput, AgentObserver, AgentOutput, VerbAgentError};
 
-/// Why a permission asked after the turn ended is refused.
-pub(super) const AFTER_THE_TURN: &str = "a permission asked after the turn ended is answered \
-                                         `cancelled`: nothing is granted once the task's turn \
-                                         is over";
+/// Why a permission asked after the turn ended is refused: what the verb guarantees on any
+/// backend, a refusal with its reply dropped, which the kernel's contract reads as a deny.
+pub(super) const AFTER_THE_TURN: &str = "a permission asked after the turn ended is refused, \
+                                         its reply dropped: nothing is granted once the task's \
+                                         turn is over";
+
+/// Why a permission the backend refused itself after the turn ended is journaled refused: the
+/// verb saw only the backend's report of its refusal, never the ask.
+pub(super) const REFUSED_AFTER_THE_TURN: &str = "a permission asked after the turn ended was \
+                                                 refused by the backend itself: nothing is \
+                                                 granted once the task's turn is over";
 
 impl Session<'_> {
     /// What a turn's end settles: the task's value or its failure, which then waits for the

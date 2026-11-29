@@ -24,6 +24,7 @@ use nika_kernel::ai::harness::{
     PermissionDecision, PermissionReply, TokenUsage,
 };
 use nika_kernel_mock::{MockProvider, MockToolDefinitionProvider, MockToolExecutor};
+use nika_types::access::{AccessFallback, AccessProtocol, AccessRequirement};
 
 use super::*;
 use crate::harness_path::HarnessSeat;
@@ -51,6 +52,8 @@ enum Beat {
     Refused,
     /// The session fails.
     Fails,
+    /// The backend refuses to write the first prompt, its stop asked (the ACP client's words).
+    RefusesToPrompt,
 }
 
 /// What the seat heard back: each ask's answer, each follow-up prompt, and how many beats the
@@ -132,6 +135,12 @@ impl futures_core::Stream for Playback {
                 Beat::Fails => {
                     let reason = "the pipe closed".to_owned();
                     return Poll::Ready(Some(Err(HarnessError::Session { reason })));
+                }
+                Beat::RefusesToPrompt => {
+                    let reason = "the stop was asked before the session's first prompt was \
+                                  written: no prompt was sent and no turn ran"
+                        .to_owned();
+                    return Poll::Ready(Some(Err(HarnessError::Refused { reason })));
                 }
                 Beat::Ask => HarnessEvent::PermissionAsked {
                     question: "think it over".to_owned(),
@@ -237,6 +246,23 @@ fn refusals(seen: &Seen) -> Vec<String> {
         .collect()
 }
 
+/// The words of a turn that ended (`end_turn`) once its stop was asked: during the turn, or
+/// while its session closed.
+const ENDED_AFTER_THE_STOP: &str = "agent harness ended its turn (stop reason `end_turn`), and \
+                                    its stop was asked before its session completed, so the \
+                                    task returns no value; recover the text received through \
+                                    on_error:";
+
+/// Why an ask handed over after the turn is refused: the verb drops its reply, on any backend.
+const DROPPED_AFTER_THE_TURN: &str = "a permission asked after the turn ended is refused, its \
+                                      reply dropped: nothing is granted once the task's turn is \
+                                      over";
+
+/// Why a permission the backend refused itself after the turn is journaled refused.
+const REFUSED_AFTER_THE_TURN: &str = "a permission asked after the turn ended was refused by \
+                                      the backend itself: nothing is granted once the task's \
+                                      turn is over";
+
 /// A first answer that meets the schema at once.
 const SETTLED: &str = r#"{"title": "first"}"#;
 
@@ -298,10 +324,11 @@ async fn an_unanswered_stop_reads_unanswered() {
         VerbAgentError::details_of(&err),
         Some(serde_json::json!({"partial_output": "half", "stop_reason": "unanswered"}))
     );
-    assert!(
-        err.to_string()
-            .contains("did not end it within the stop bound"),
-        "{err}"
+    assert_eq!(
+        err.to_string(),
+        "agent harness did not answer its stop (stop reason `unanswered`): the stop was asked \
+         before its session completed and the agent did not end the turn within the stop bound, \
+         so the task returns no value; recover the text received through on_error:"
     );
 }
 
@@ -395,11 +422,10 @@ async fn a_settled_answer_is_returned_after_the_session_completes() {
         "the close-time ask is never granted"
     );
     assert_eq!(heard.prompts, Vec::<String>::new(), "no repair prompt");
-    let refusals = refusals(&seen);
-    assert_eq!(refusals.len(), 2, "{refusals:?}");
-    for why in &refusals {
-        assert!(why.contains("asked after the turn ended"), "{why}");
-    }
+    assert_eq!(
+        refusals(&seen),
+        [DROPPED_AFTER_THE_TURN, REFUSED_AFTER_THE_TURN]
+    );
 }
 
 /// A failed or a cut stream after the answer was settled is the close's, never the task's: the
@@ -436,12 +462,7 @@ async fn a_stop_while_the_session_closes_returns_no_value() {
         VerbAgentError::details_of(&err),
         Some(serde_json::json!({"partial_output": SETTLED, "stop_reason": "end_turn"}))
     );
-    assert_eq!(
-        err.to_string(),
-        "agent harness ended its turn (stop reason `end_turn`), but the task's `timeout:` \
-         stopped the task before its session completed, so the task returns no value; recover \
-         the text received through on_error:"
-    );
+    assert_eq!(err.to_string(), ENDED_AFTER_THE_STOP);
     assert_eq!(script.heard.lock().unwrap().prompts, Vec::<String>::new());
 }
 
@@ -459,11 +480,7 @@ async fn a_stop_the_agent_answered_with_end_turn_returns_no_value() {
         VerbAgentError::details_of(&err),
         Some(serde_json::json!({"partial_output": "so far", "stop_reason": "end_turn"}))
     );
-    let words = err.to_string();
-    let ended = "agent harness ended its turn (stop reason `end_turn`), but the task's `timeout:` \
-                 stopped the task before its session completed";
-    assert!(words.starts_with(ended), "{words}");
-    assert!(!words.contains("without completing"), "{words}");
+    assert_eq!(err.to_string(), ENDED_AFTER_THE_STOP);
 }
 
 /// On a task without `schema:`, an ask the backend hands over once the session closes is never
@@ -487,13 +504,7 @@ async fn an_ask_during_the_close_is_never_granted() {
         "the ask before the close is granted, the one during it is not"
     );
     assert_eq!(decisions(&seen), [("agent", "allow"), ("agent", "deny")]);
-    let refusals = refusals(&seen);
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert!(
-        refusals[0].contains("asked after the turn ended"),
-        "{}",
-        refusals[0]
-    );
+    assert_eq!(refusals(&seen), [DROPPED_AFTER_THE_TURN]);
 }
 
 /// A turn's outcome with the counts its adapter reported.
@@ -569,11 +580,7 @@ async fn a_refusal_during_the_close_reads_after_the_turn() {
         "{}",
         refusals[0]
     );
-    assert!(
-        refusals[1].contains("asked after the turn ended"),
-        "{}",
-        refusals[1]
-    );
+    assert_eq!(refusals[1], REFUSED_AFTER_THE_TURN);
 }
 
 /// An attempt that starts once the stop was asked opens no session: nothing reaches the seat,
@@ -597,7 +604,7 @@ async fn an_asked_stop_opens_no_session() {
     assert!(!err.is_transient(), "a retry does not rerun it");
     assert_eq!(
         err.to_string(),
-        "the seat's stop was asked before its session opened: no turn ran and nothing was sent"
+        "the seat's stop was asked before its turn started: no prompt was sent and no turn ran"
     );
     assert!(
         script.requests.lock().unwrap().is_empty(),
@@ -634,11 +641,50 @@ async fn a_failure_settled_at_the_turn_end_waits_for_the_session_to_complete() {
         Vec::<String>::new(),
         "no repair after a refusal"
     );
-    let refusals = refusals(&seen);
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals(&seen), [DROPPED_AFTER_THE_TURN]);
+}
+
+/// A session that fails under the asked stop before any prompt of it showed itself (the ACP
+/// client refuses to write its first prompt once the stop is asked) ran no turn: the attempt
+/// fails stopped before its turn, on a typed task or not, whatever the backend said, and
+/// reports no call. A failure after a prompted beat stays the session's own.
+#[tokio::test]
+async fn a_failure_before_any_prompt_under_the_stop_is_stopped_before_the_turn() {
+    for typed_task in [false, true] {
+        for failure in [Beat::RefusesToPrompt, Beat::Fails] {
+            let stop = HarnessStop::new();
+            let mut input = stoppable("work", &stop);
+            if typed_task {
+                input.requirement = Some(
+                    AccessRequirement::new()
+                        .with_via(Some("claude-code".into()))
+                        .with_protocol(Some(AccessProtocol::Acp))
+                        .with_fallback(Some(AccessFallback::None)),
+                );
+            }
+            let (verb, _) = seated(vec![Beat::Stop, Beat::Closing, failure]);
+            let seen = Seen::default();
+            let err = (verb.run_observed(input, &seen).await).expect_err("stopped");
+            assert!(
+                matches!(err, VerbAgentError::HarnessStoppedBeforeTurn { .. }),
+                "typed {typed_task}: {err:?}"
+            );
+            assert_eq!(err.spec_code(), "NIKA-INFER-001");
+            assert_eq!(VerbAgentError::details_of(&err), None);
+            assert_eq!(failed_counts(&seen), Vec::new(), "no call is reported");
+        }
+    }
+    let stop = HarnessStop::new();
+    let (verb, _) = seated(vec![Beat::Ask, Beat::Stop, Beat::Fails]);
+    let seen = Seen::default();
+    let err = (verb.run_observed(stoppable("work", &stop), &seen).await).expect_err("fails");
     assert!(
-        refusals[0].contains("asked after the turn ended"),
-        "{}",
-        refusals[0]
+        !matches!(err, VerbAgentError::HarnessStoppedBeforeTurn { .. }),
+        "{err:?}"
+    );
+    assert_eq!(
+        failed_counts(&seen),
+        [None],
+        "the prompted turn is one call"
     );
 }

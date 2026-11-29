@@ -22,7 +22,9 @@
 //!   turns either into the task's timeout failure, which keeps the text as its partial output;
 //! - no session opens: an attempt that starts once the stop was asked (a `retry:` after a
 //!   backoff the timer fired in) fails at once, [`VerbAgentError::HarnessStoppedBeforeTurn`],
-//!   with no text and no stop reason, before anything reaches the seat.
+//!   with no text and no stop reason, before anything reaches the seat; a session that fails
+//!   under the asked stop before any prompt of it showed itself (the ACP client's refusal to
+//!   write its first prompt) fails the same way, never as the seat's own failure.
 
 use nika_cap::HarnessGate;
 use nika_kernel::ai::harness::HarnessOutcome;
@@ -48,7 +50,8 @@ pub(crate) fn stopped(outcome: &HarnessOutcome) -> VerbAgentError {
     }
 }
 
-/// The failure of an attempt that would open a session once the stop was asked: no turn ran.
+/// The failure of an attempt stopped before its turn: one that would open a session once the stop
+/// was asked, or a session that failed under the asked stop before any prompt went out.
 pub(crate) fn before_the_turn() -> VerbAgentError {
     VerbAgentError::HarnessStoppedBeforeTurn {
         spend: Box::default(),

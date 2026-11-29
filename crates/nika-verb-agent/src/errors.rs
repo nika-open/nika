@@ -113,11 +113,12 @@ pub enum VerbAgentError {
     /// (`max_turn_requests`: the task's `max_turns:` when the seat was sent one, otherwise the
     /// harness's own), called off (`cancelled`: by the harness, on a permission request Nika
     /// could only cancel because the harness offered no way to refuse it and go on, or at the
-    /// task's `timeout:`, whose stop also reads `unanswered` when the agent did not end its turn
-    /// in time), or with a word this engine does not know, which is never read as a
-    /// completion. A stop asked at the task's `timeout:` also fails a turn that ended
-    /// (`end_turn`): the agent ended it after the stop was asked, or it had ended and its
-    /// session was still closing; the task returns no value either way.
+    /// task's `timeout:`), or with a word this engine does not know, which is never read as a
+    /// completion. The seat's stop ([`crate::AgentInput::seat_stop`], in the engine asked at the
+    /// task's `timeout:`, whose record then replaces this failure) also fails a turn the agent
+    /// did not end within the stop bound (`unanswered`) and a turn that ended (`end_turn`)
+    /// when the stop was asked before its session completed: the task returns no value. Their
+    /// words say what happened after the fact, naming no `timeout:`.
     /// The text received rides `partial_output`, masked like every failed record. A seat stopped
     /// at its output cap is [`Self::FinalCut`].
     #[error(
@@ -135,18 +136,21 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
-    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before its session opened
+    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before its turn started
     /// (wire `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop was
-    /// asked opens no session, so no turn ran, nothing was sent, and it carries no
-    /// `partial_output` and no stop reason. Inside the engine the stop is the task's `timeout:`,
-    /// and the runtime replaces this failure with the task's timeout record; a caller that asks
-    /// the stop itself receives it as it is.
+    /// asked opens no session, and a session that fails, its stop asked, before any prompt of it
+    /// showed itself (the ACP client refuses to write its first prompt once the stop is asked)
+    /// ran no turn either. No prompt was sent, and it carries no `partial_output` and no stop
+    /// reason. Inside the engine the stop is the task's `timeout:`, and the runtime replaces this
+    /// failure with the task's timeout record; a caller that asks the stop itself receives it as
+    /// it is.
     #[error(
-        "the seat's stop was asked before its session opened: no turn ran and nothing was sent"
+        "the seat's stop was asked before its turn started: no prompt was sent and no turn \
+         ran"
     )]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStoppedBeforeTurn {
-        /// Empty-honest: nothing reached the seat.
+        /// Empty-honest: no prompt reached the seat.
         spend: Box<SpendOnFailure>,
     },
 
@@ -490,20 +494,24 @@ impl VerbAgentError {
     }
 }
 
-/// A stopped seat turn's message, before its recovery hint: what the turn's word means. A turn
-/// that ended (`end_turn`) fails only on a stop the task's `timeout:` asked, during the turn or
-/// while the session was still closing.
+/// A stopped seat turn's message, before its recovery hint: what the turn's word means. The two
+/// words only the seat's stop gives (`end_turn`, `unanswered`) say what happened once it was
+/// asked, before the session completed; they name no `timeout:`, since a caller may ask the
+/// stop without one.
 fn harness_stopped_words(stop_reason: &str) -> String {
-    if stop_reason == "end_turn" {
-        return "agent harness ended its turn (stop reason `end_turn`), but the task's \
-                `timeout:` stopped the task before its session completed, so the task returns \
-                no value"
-            .to_owned();
+    match stop_reason {
+        "end_turn" => "agent harness ended its turn (stop reason `end_turn`), and its stop was \
+                       asked before its session completed, so the task returns no value"
+            .to_owned(),
+        "unanswered" => "agent harness did not answer its stop (stop reason `unanswered`): the \
+                         stop was asked before its session completed and the agent did not end \
+                         the turn within the stop bound, so the task returns no value"
+            .to_owned(),
+        _ => format!(
+            "agent harness ended its turn without completing it (stop reason `{stop_reason}`): {}",
+            harness_stop_meaning(stop_reason)
+        ),
     }
-    format!(
-        "agent harness ended its turn without completing it (stop reason `{stop_reason}`): {}",
-        harness_stop_meaning(stop_reason)
-    )
 }
 
 /// What a seat's stop word means, for the failure's message.
@@ -517,10 +525,6 @@ fn harness_stop_meaning(stop_reason: &str) -> &'static str {
         "cancelled" => {
             "the turn was called off, by the harness, on a permission request it offered no way \
              to refuse and go on, or when the task's `timeout:` stopped it"
-        }
-        "unanswered" => {
-            "the task's `timeout:` stopped the turn and the agent did not end it within the stop \
-             bound"
         }
         _ => "a stop reason this engine does not know is never read as a completion",
     }

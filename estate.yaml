@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2519
-  aggregate_sha256: 7ad3102e3a06025148a2c6a75e33d469329a004a7ba927d8df25b597273d4339
+  match_count: 2518
+  aggregate_sha256: 588695e51a233e2542e0af6eff65bde27184903bcbd2f3d0f76a94f5a433a4cc
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 892
-  aggregate_sha256: 04671fb1b3e7bb538d40be36d86a41931a37a12c72339b309f84604b4b91f018
+  match_count: 893
+  aggregate_sha256: 217e0422e86969873d48c727400a3413fd151fb2b972b2565a708e5052d0683b
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 714
-  aggregate_sha256: 4e7ae2bd69e1abda270398e5d3e0c9e4ee7f9cf898d20d30b6f211aba57517ca
+  aggregate_sha256: c852ca80ee2516298efc66bc89f4be21fb83c593e02de576311488fddf7ec3fd
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -173,7 +173,7 @@ patterns:
 - glob: "docs/adr/**"
   class: authored
   match_count: 121
-  aggregate_sha256: acc9870c3ffccd83bd29cb2a4881b6478e6237d310de40cc6d3a84477d6237f3
+  aggregate_sha256: c352aeb8b08366170426e4e63c9484899c437561f6e9fde6c67a6c20cb5fc363
   evidence: "per-decision records authored at decision time (scripts/adr/new.sh scaffolds · adr-seal-check hook seals); index.toml excepted in files:"
 - glob: "docs/testimonials/**"
   class: testimonial
@@ -188,7 +188,7 @@ patterns:
 - glob: "scripts/**"
   class: authored
   match_count: 359
-  aggregate_sha256: 7bc024fe9eabc67e10e8bd367cdd63014e88c9b63dbd7e8c96d9cc350aebc399
+  aggregate_sha256: 4722b09a9e000cc9bc1d07226f0258c4505ff9c7dd671b407e93d62e142dba9b
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored

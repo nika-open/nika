@@ -12,9 +12,8 @@
   or `\r\n`). That line break counts toward the 4 MiB one turn may hold. It
   applies to an agent task and to workflow authoring on an ACP seat, whose
   answer is still the first complete JSON object in the whole text, so an
-  answer object the line break splits inside a string no longer parses; a
-  conversation kept across turns (the session's reasoner) is unchanged. Of a
-  completed task's turn, a later task reads only `tasks.<id>.output`, the
+  answer object the line break splits inside a string no longer parses. Of
+  a completed task's turn, a later task reads only `tasks.<id>.output`, the
   last message (`message` under `images:`); the earlier messages are in the
   trace, at the task's `seat_transcript` (its first 64 KiB). A workflow that
   read them from the output must have the agent say again in its last

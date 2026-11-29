@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! What an agent turn's frames say beyond its text, on the agent path only (a one-shot
-//! completion profile keeps its own stricter judgment and reads none of this): where each
-//! message of the turn starts, the adapter's usage reports, and the model it reports having
-//! answered with, judged against an exact selection.
+//! What an agent turn's frames say beyond its text on the agent path (a one-shot completion
+//! profile keeps its own stricter judgment and reads none of this): where each message of the
+//! turn starts, the adapter's usage reports, and the model it reports having answered with,
+//! judged against an exact selection. Each turn of a conversation kept across turns
+//! (`conversation.rs`) places its messages by the same rule and publishes its answer chunks the
+//! same way (`Messages`); it holds no text, so `MAX_TURN_TEXT` is not its bound, and it reads
+//! none of the rest.
 //!
 //! - A message starts at the turn's first chunk, at the first chunk after a `tool_call`, and at
 //!   a chunk whose `messageId` the current message does not carry: another id, or an id after
@@ -66,27 +69,64 @@ pub(super) struct TurnLedger {
     session: Option<String>,
 }
 
-impl TurnLedger {
+/// What the rule that sets the messages of an agent turn apart reads of the turn before its next
+/// chunk. The agent path's [`TurnLedger`] and a conversation's [`Messages`] both judge by it, so
+/// a turn's messages start, and its line breaks stand, at the same places on both.
+#[derive(Debug, Clone, Copy)]
+struct Before<'a> {
+    /// A message of the turn started: it took a chunk that is not empty.
+    started: bool,
+    /// A `tool_call` arrived since the turn's previous chunk.
+    tool_since: bool,
+    /// The `messageId` of the current message, when its first chunk carried one.
+    current_id: Option<&'a str>,
+}
+
+impl Before<'_> {
     /// Whether a chunk of `text` carrying `id` starts a message: at the turn's first chunk,
     /// after a tool call, and when it carries a `messageId` the current message does not
     /// (another id, or an id after chunks that carried none). A chunk without an id stays in
     /// the current message, and an empty chunk starts nothing.
-    fn opens(&self, text: &str, id: Option<&str>) -> bool {
+    fn opens(self, text: &str, id: Option<&str>) -> bool {
         !text.is_empty()
-            && (self.starts.is_empty()
+            && (!self.started
                 || self.tool_since
-                || id.is_some_and(|now| self.current_id.as_deref() != Some(now)))
+                || id.is_some_and(|now| self.current_id != Some(now)))
+    }
+
+    /// Whether a chunk of `text` carrying `id` is set apart by a line break when the turn's text
+    /// before it leaves its last line `open` ([`open_line`]): it starts a message, and it does
+    /// not start with a line break itself (`\n` or `\r\n`).
+    fn apart(self, open: bool, text: &str, id: Option<&str>) -> bool {
+        open && !text.starts_with(BREAK) && !text.starts_with("\r\n") && self.opens(text, id)
+    }
+}
+
+/// Whether a turn's `text` so far leaves its last line open: it is not empty and does not end
+/// with a line break (`\n`, which ends `\r\n` too).
+fn open_line(text: &str) -> bool {
+    !text.is_empty() && !text.ends_with(BREAK)
+}
+
+impl TurnLedger {
+    /// What the rule reads of the turn in flight before its next chunk.
+    fn before(&self) -> Before<'_> {
+        Before {
+            started: !self.starts.is_empty(),
+            tool_since: self.tool_since,
+            current_id: self.current_id.as_deref(),
+        }
+    }
+
+    /// Whether a chunk of `text` carrying `id` starts a message ([`Before::opens`]).
+    fn opens(&self, text: &str, id: Option<&str>) -> bool {
+        self.before().opens(text, id)
     }
 
     /// Whether a chunk of `text` carrying `id`, after the turn's `held` text, is set apart by a
-    /// line break: it starts a message after text that does not end with one (`\n`, which ends
-    /// `\r\n` too), and it does not start with one itself (`\n` or `\r\n`).
+    /// line break ([`Before::apart`]).
     fn apart(&self, held: &str, text: &str, id: Option<&str>) -> bool {
-        !held.is_empty()
-            && !held.ends_with(BREAK)
-            && !text.starts_with(BREAK)
-            && !text.starts_with("\r\n")
-            && self.opens(text, id)
+        self.before().apart(open_line(held), text, id)
     }
 
     /// A chunk of `text` is appended to the turn's `held` bytes of text, after the `gap` bytes
@@ -165,6 +205,55 @@ impl TurnLedger {
         self.starts.clear();
         self.current_id = None;
         self.tool_since = false;
+    }
+}
+
+/// Where the messages of one turn of a conversation start (`conversation.rs`). A conversation
+/// keeps none of its turns' text, so this keeps what the rule reads of it instead ([`Before`]):
+/// whether the turn holds text and leaves its last line open, the current `messageId` and a tool
+/// call since the previous chunk. Each turn starts with its own, empty.
+#[derive(Debug, Default)]
+pub(super) struct Messages {
+    /// The turn took a chunk that is not empty: a message started, and the turn holds text.
+    started: bool,
+    /// The turn's text so far leaves its last line open ([`open_line`]).
+    open: bool,
+    /// The `messageId` of the current message, when its first chunk carried one.
+    current_id: Option<String>,
+    /// A `tool_call` arrived since the turn's previous chunk.
+    tool_since: bool,
+}
+
+impl Messages {
+    /// A `tool_call` arrived: the next chunk that is not empty starts a message.
+    pub(super) fn tool_call(&mut self) {
+        self.tool_since = true;
+    }
+
+    /// An answer chunk of `text` carrying `id`, as the turn publishes it: as sent, after the line
+    /// break that sets it apart when it starts a message after text that leaves its last line
+    /// open ([`Before::apart`]), so the published chunks join into the turn's whole text as the
+    /// agent path holds it. An empty chunk changes nothing and is published as sent.
+    pub(super) fn chunk(&mut self, mut text: String, id: Option<String>) -> String {
+        if text.is_empty() {
+            return text;
+        }
+        let before = Before {
+            started: self.started,
+            tool_since: self.tool_since,
+            current_id: self.current_id.as_deref(),
+        };
+        let opens = before.opens(&text, id.as_deref());
+        if before.apart(self.open, &text, id.as_deref()) {
+            text.insert(0, BREAK);
+        }
+        if opens {
+            self.current_id = id;
+        }
+        self.started = true;
+        self.open = open_line(&text);
+        self.tool_since = false;
+        text
     }
 }
 

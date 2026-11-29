@@ -257,11 +257,14 @@ fn ready_first_then_scale_rank() {
 }
 
 #[test]
-fn m3_pro_18gb_resolves_standard_not_the_27b() {
+fn m3_pro_18gb_resolves_standard_not_the_default_tier() {
     let table = table();
     let tier = resolve_tier(&table, Some(18)).expect("a tier fits 18 GB");
     assert_eq!(tier.tier, "standard");
-    assert!(tier.download_gb < 16.5);
+    let default = (table.gear_one.iter())
+        .find(|t| t.tier == "default")
+        .expect("the default tier row");
+    assert!(tier.download_gb < default.download_gb);
 }
 
 #[test]
@@ -359,7 +362,7 @@ fn the_welcome_advertises_no_cloud_and_claims_no_model_as_ours_in_the_envelope()
         .and_then(|rungs| rungs.iter().find(|r| r["id"] == "local"))
         .expect("the local rung rides the envelope");
     assert_eq!(
-        local["reason"], "open weights · no API key · 7.4 GB to pull",
+        local["reason"], "open weights · no API key · 5 GB to pull",
         "{envelope}"
     );
     assert!(!envelope.to_string().contains("· free"), "{envelope}");
@@ -550,7 +553,7 @@ fn door_shapes_mirror_the_real_door() {
 }
 
 #[test]
-fn unready_local_next_is_new_hello_not_a_seven_gb_pull() {
+fn unready_local_next_is_new_hello_not_a_model_pull() {
     let choice = collect_from(&machine(Some(18), vec![], false, &[], true));
     assert_eq!(choice.arrow, "local");
     let dir = tempfile::tempdir().expect("tmp");

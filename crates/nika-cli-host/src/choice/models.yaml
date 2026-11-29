@@ -3,21 +3,24 @@
 # `nika/gear-one` is an alias resolved against this table at collect-time.
 featured: gear-one
 slogan: "Say it once. Keep it as a file."
+# A Gear One pull lands in the models dir `nika model serve` reads, and that
+# server loads one GGUF family: `general.architecture: qwen3` (not qwen35,
+# qwen3moe or gemma3).
 gear_one:
   - tier: workstation
     min_ram_gb: 64
-    download_gb: 40.0
-    pull: unsloth/Qwen3.8-27B-GGUF:UD-Q5_K_M
+    download_gb: 23.2
+    pull: unsloth/Qwen3-32B-GGUF:Q5_K_M
     verified: false
   - tier: default
     min_ram_gb: 24
-    download_gb: 16.5
-    pull: unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+    download_gb: 9.0
+    pull: unsloth/Qwen3-14B-GGUF:Q4_K_M
     verified: false
   - tier: standard
     min_ram_gb: 16
-    download_gb: 7.4
-    pull: unsloth/gemma-3-12b-it-GGUF:Q4_K_M
+    download_gb: 5.0
+    pull: unsloth/Qwen3-8B-GGUF:Q4_K_M
     verified: false
   - tier: lite
     min_ram_gb: 8

@@ -468,8 +468,10 @@ pub async fn embed_batch_sequential(
     Ok(results)
 }
 
-// Not under `cfg(loom)`: tokio does not compile under that cfg, so the crate's Loom build
-// (`tests/loom_stop.rs`) leaves it out.
+// Not under `cfg(loom)`: these tests run on tokio, which is no dependency of this crate under
+// that cfg. The guard is for a Loom build of the lib's own unit tests, which no gate runs; the
+// Loom gate builds the lib for `tests/loom_stop.rs` as a dependency, without `cfg(test)`, so
+// this module is absent there anyway.
 #[cfg(test)]
 #[cfg(not(loom))]
 mod tests {

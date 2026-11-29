@@ -14,10 +14,10 @@ unset LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_MAX_PREEMPTIONS LOOM_CHECKPOI
 listing="$(mktemp)"
 trap 'rm -f -- "$listing"' EXIT
 
-# One crate's models: the target that holds them (`--lib <filter>`, or `--test <file>` for a
-# model kept out of an L0.5 crate's src, which spawns nothing), and every model its listing
-# must hold. A model missing from the listing, or a missing target, fails the gate, so
-# deleting or renaming one is never a quieter proof.
+# One crate's models: the target that holds them (`--lib <filter>`, or `--test <name>`, the
+# name of an integration test target, for a model kept out of an L0.5 crate's src, which
+# spawns nothing), and every model its listing must hold. A model missing from the listing,
+# or a missing target, fails the gate, so deleting or renaming one is never a quieter proof.
 prove() {
   local crate="$1" kind="$2" target="$3" witness
   shift 3

@@ -9,18 +9,22 @@
 //! a request answers `true` only while a guard is alive, and a future waiting on the stop is
 //! always woken by the request, including when the last guard forgets the stored wakers.
 //!
-//! They run ONLY under `RUSTFLAGS="--cfg loom"`:
+//! They drive the stop through its public API only, so they live here, outside `src/`: an
+//! L0.5 crate's source spawns nothing, its tests included (hygiene vector 26), and a model
+//! needs its threads. Under `RUSTFLAGS="--cfg loom"` the crate's stop is built on Loom's mutex
+//! and shared pointer; without that cfg this file is empty:
 //!
 //! ```bash
-//! RUSTFLAGS="--cfg loom" cargo test --locked -p nika-kernel-ai --lib loom_stop
+//! RUSTFLAGS="--cfg loom" cargo test --locked -p nika-kernel-ai --test loom_stop
 //! ```
 //!
 //! Only the stop's own state is instrumented. This model does not prove that a backend honours
 //! the stop, its bounds, or anything a process does.
 
-use loom::thread;
+#![cfg(loom)]
 
-use super::HarnessStop;
+use loom::thread;
+use nika_kernel_ai::harness::HarnessStop;
 
 /// A request made while a guard lives answers `true`; one made before the guard existed or
 /// after it went answers `false`. The serving thread reads the stop before it serves and

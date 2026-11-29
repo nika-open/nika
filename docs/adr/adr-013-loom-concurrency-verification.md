@@ -94,7 +94,11 @@ writer; independently weakening Acquire or Release makes the assertion fail.
 It covers that publication edge only, not the runtime scheduler or shutdown.
 
 The same gate proves the harness stop of `nika-kernel-ai` (`HarnessStop`, the
-`loom_stop` models). It names every model of both crates, the five of
+`loom_stop` models). Those live in the crate's integration test
+`tests/loom_stop.rs`, built only under `cfg(loom)`, and the gate runs that
+target (`--test loom_stop`): `nika-kernel-ai` is L0.5, whose `src` spawns
+nothing, its tests included (hygiene vector 26), and a model needs its
+threads. The gate names every model of both crates, the five of
 `nika-types` and the four of `nika-kernel-ai`, and refuses a listing that lacks
 any one of them. In the stop's models a request races a serving
 guard's creation and drop and a future waiting on the stop. The models check

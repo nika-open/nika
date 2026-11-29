@@ -6,7 +6,7 @@
 //!
 //! Executor-free like the rest of this seam: one mutex and the wakers of the futures that wait
 //! on the stop, no runtime. Under `cfg(loom)` the mutex and the shared pointer are Loom's, so
-//! the same type runs in the Loom model (`loom_stop`).
+//! the same type runs in the crate's Loom model (`tests/loom_stop.rs`).
 
 use core::future::Future;
 use core::task::{Poll, Waker};
@@ -274,7 +274,3 @@ mod tests {
         assert_eq!(HarnessStop::GRACE, Duration::from_secs(8));
     }
 }
-
-#[cfg(test)]
-#[cfg(loom)]
-mod loom_stop;

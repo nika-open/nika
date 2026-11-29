@@ -35,8 +35,8 @@ insta = { workspace = true }
 [target.'cfg(not(loom))'.dev-dependencies]
 tokio = { workspace = true }
 
-# The Loom model of `HarnessStop` (`harness/stop/loom_stop.rs`). `loom` becomes a real dep only
+# The Loom model of `HarnessStop` (`tests/loom_stop.rs`). `loom` becomes a real dep only
 # when `RUSTFLAGS="--cfg loom"` is set; the normal build and test never compile it. Invoke:
-#   RUSTFLAGS="--cfg loom" cargo test --locked -p nika-kernel-ai --lib loom_stop
+#   RUSTFLAGS="--cfg loom" cargo test --locked -p nika-kernel-ai --test loom_stop
 [target.'cfg(loom)'.dependencies]
 loom = { version = "0.7", features = ["futures"] }  # `futures`: `loom::future::block_on`

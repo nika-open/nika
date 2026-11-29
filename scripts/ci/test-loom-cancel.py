@@ -8,20 +8,22 @@ import subprocess
 import tempfile
 import unittest
 
-# Each crate the gate proves: its filter, and every model its listing must hold.
+# Each crate the gate proves: the target that holds its models (`--lib` and a filter, or
+# `--test` and an integration test kept out of an L0.5 crate's src), and every model its
+# listing must hold.
 MODELS = [
-    ("nika-types", "loom_cancel", [
+    ("nika-types", "--lib", "loom_cancel", [
         "cancel::loom_cancel::cancel_propagates_to_clone_under_all_interleavings",
         "cancel::loom_cancel::cancel_propagates_across_three_clones",
         "cancel::loom_cancel::begin_and_cancel_begun_agree_under_all_interleavings",
         "cancel::loom_cancel::a_parent_cancel_reaches_its_child",
         "cancel::loom_cancel::cancellation_publishes_preceding_payload",
     ]),
-    ("nika-kernel-ai", "loom_stop", [
-        "harness::stop::loom_stop::a_request_answers_true_only_while_a_guard_is_alive",
-        "harness::stop::loom_stop::a_guard_held_across_the_request_is_always_seen",
-        "harness::stop::loom_stop::a_serving_waiter_is_always_woken",
-        "harness::stop::loom_stop::a_waiter_survives_the_last_guard_forgetting_the_wakers",
+    ("nika-kernel-ai", "--test", "loom_stop", [
+        "a_request_answers_true_only_while_a_guard_is_alive",
+        "a_guard_held_across_the_request_is_always_seen",
+        "a_serving_waiter_is_always_woken",
+        "a_waiter_survives_the_last_guard_forgetting_the_wakers",
     ]),
 ]
 
@@ -29,9 +31,9 @@ FAKE_CARGO = (
     "#!/usr/bin/env python3\n"
     "import json, os, pathlib, sys\n"
     "models = json.loads(os.environ['MODELS'])\n"
-    "crate, name = sys.argv[4], sys.argv[6]\n"
-    "assert sys.argv[1:4] == ['test', '--locked', '-p'] and sys.argv[5] == '--lib'\n"
-    "assert [crate, name] in [[c, f] for c, f, _ in models], sys.argv\n"
+    "crate, kind, name = sys.argv[4], sys.argv[5], sys.argv[6]\n"
+    "assert sys.argv[1:4] == ['test', '--locked', '-p']\n"
+    "assert [crate, kind, name] in [[c, k, f] for c, k, f, _ in models], sys.argv\n"
     "assert '--cfg loom' in os.environ['RUSTFLAGS']\n"
     "assert not any(k in os.environ for k in ['LOOM_MAX_PERMUTATIONS', 'LOOM_MAX_DURATION', "
     "'LOOM_MAX_PREEMPTIONS', 'LOOM_CHECKPOINT_FILE'])\n"
@@ -41,7 +43,7 @@ FAKE_CARGO = (
     "    if case == 'list-failed' and crate == target: sys.exit(43)\n"
     "    if not (case == 'missing' and crate == target):\n"
     "        print('an::unrelated::test: test')\n"
-    "        for w in [w for c, _, ws in models if c == crate for w in ws]:\n"
+    "        for w in [w for c, _, _, ws in models if c == crate for w in ws]:\n"
     "            if not (case == 'dropped' and w == target): print(w + ': test')\n"
     "else:\n"
     "    assert sys.argv[7:] == ['--', '--include-ignored'], 'ignored models must execute'\n"
@@ -55,7 +57,7 @@ class LoomGateTests(unittest.TestCase):
         first, second = MODELS[0][0], MODELS[1][0]
         # Each model dropped from its crate's listing alone fails the gate before its crate runs.
         dropped = [("dropped", model, 1, [first] if crate == first else [first, first, second])
-                   for crate, _, models in MODELS for model in models]
+                   for crate, _, _, models in MODELS for model in models]
         for case, target, expected, calls in [
             ("missing", first, 1, [first]),
             ("list-failed", first, 43, [first]),

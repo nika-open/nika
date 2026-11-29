@@ -468,8 +468,8 @@ pub async fn embed_batch_sequential(
     Ok(results)
 }
 
-// Not under `cfg(loom)`: the Loom model of the harness stop builds without tokio, which does
-// not compile under that cfg.
+// Not under `cfg(loom)`: tokio does not compile under that cfg, so the crate's Loom build
+// (`tests/loom_stop.rs`) leaves it out.
 #[cfg(test)]
 #[cfg(not(loom))]
 mod tests {

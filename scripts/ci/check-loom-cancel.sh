@@ -14,12 +14,14 @@ unset LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_MAX_PREEMPTIONS LOOM_CHECKPOI
 listing="$(mktemp)"
 trap 'rm -f -- "$listing"' EXIT
 
-# One crate's models: its filter, and every model its listing must hold. A model missing from
-# the listing fails the gate, so deleting or renaming one is never a quieter proof.
+# One crate's models: the target that holds them (`--lib <filter>`, or `--test <file>` for a
+# model kept out of an L0.5 crate's src, which spawns nothing), and every model its listing
+# must hold. A model missing from the listing, or a missing target, fails the gate, so
+# deleting or renaming one is never a quieter proof.
 prove() {
-  local crate="$1" filter="$2" witness
-  shift 2
-  cargo test --locked -p "$crate" --lib "$filter" -- --list >"$listing"
+  local crate="$1" kind="$2" target="$3" witness
+  shift 3
+  cargo test --locked -p "$crate" "$kind" "$target" -- --list >"$listing"
   for witness in "$@"; do
     if ! grep -qx "$witness: test" "$listing"; then
       cat "$listing"
@@ -28,17 +30,17 @@ prove() {
     fi
   done
   # Even an accidentally ignored model must execute in the proof gate.
-  cargo test --locked -p "$crate" --lib "$filter" -- --include-ignored
+  cargo test --locked -p "$crate" "$kind" "$target" -- --include-ignored
 }
 
-prove nika-types loom_cancel \
+prove nika-types --lib loom_cancel \
   'cancel::loom_cancel::cancel_propagates_to_clone_under_all_interleavings' \
   'cancel::loom_cancel::cancel_propagates_across_three_clones' \
   'cancel::loom_cancel::begin_and_cancel_begun_agree_under_all_interleavings' \
   'cancel::loom_cancel::a_parent_cancel_reaches_its_child' \
   'cancel::loom_cancel::cancellation_publishes_preceding_payload'
-prove nika-kernel-ai loom_stop \
-  'harness::stop::loom_stop::a_request_answers_true_only_while_a_guard_is_alive' \
-  'harness::stop::loom_stop::a_guard_held_across_the_request_is_always_seen' \
-  'harness::stop::loom_stop::a_serving_waiter_is_always_woken' \
-  'harness::stop::loom_stop::a_waiter_survives_the_last_guard_forgetting_the_wakers'
+prove nika-kernel-ai --test loom_stop \
+  'a_request_answers_true_only_while_a_guard_is_alive' \
+  'a_guard_held_across_the_request_is_always_seen' \
+  'a_serving_waiter_is_always_woken' \
+  'a_waiter_survives_the_last_guard_forgetting_the_wakers'

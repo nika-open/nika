@@ -19,13 +19,15 @@
 //! the answer through the attested resume path, and completes. Walking
 //! away (^D) leaves the durable pause (exit 4) instead of a failure.
 
-use std::process::Command;
 use std::time::Duration;
 
 use expectrl::process::unix::{PtyStream, UnixProcess, WaitStatus};
 use expectrl::session::{OsSession, Session};
 use expectrl::stream::log::LogStream;
 use expectrl::{ControlCode, Eof, Expect};
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 /// The session type with its transcript teed to the test's stderr —
 /// invisible on success, priceless on a CI timeout (the `wizard_pty`
@@ -62,7 +64,7 @@ fn spawn_workflow(dir: &std::path::Path, source: &str, args: &[&str]) -> LoggedS
     std::fs::write(dir.join("gate.nika"), source).expect("fixture written");
     let home = dir.join("home");
     std::fs::create_dir(&home).expect("isolated approval claim store");
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.args(["run", "gate.nika", "--no-gc"])
         .args(args)
         .current_dir(dir);

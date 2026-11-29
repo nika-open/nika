@@ -15,8 +15,11 @@
 use std::io::Write as _;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
     // A pause must PARK, never ask (the arm_fire.rs precedent).
     cmd.stdin(std::process::Stdio::null());
     cmd

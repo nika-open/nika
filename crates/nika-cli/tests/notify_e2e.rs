@@ -30,8 +30,11 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut c = hostless::command(env!("CARGO_BIN_EXE_nika"));
     // Env hygiene: the suite controls the notify surface explicitly —
     // an operator's real config must never leak into a verdict.
     c.env_remove("NIKA_NOTIFY_URL");

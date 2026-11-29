@@ -43,7 +43,10 @@
 //! `nika-check::analyzer::jq_lint` makes in its own docstring.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 /// A variable no workflow declares and nobody grants — if it comes back, it
 /// came from the ambient environment.
@@ -57,7 +60,7 @@ fn write(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
 }
 
 fn invoke(sub: &str, workflow: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
         .arg(sub)
         .arg(workflow)
         .env(CANARY_NAME, CANARY_VALUE)

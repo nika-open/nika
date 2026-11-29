@@ -38,6 +38,9 @@ use std::io::{BufRead as _, Write as _};
 use nika_cli::Theme;
 use nika_cli::verbs::{catalog, check, exit};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 const PLAIN: Theme = Theme::new(false, false, false);
 
 /// A one-task workflow with the seat written into the envelope.
@@ -367,7 +370,7 @@ fn mcp_roundtrip(request: &serde_json::Value) -> serde_json::Value {
     // Same carve-out as lsp_transport.rs: driving the shipped binary IS the
     // contract under test.
     #[allow(clippy::disallowed_types)]
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_nika"))
+    let mut child = hostless::command(env!("CARGO_BIN_EXE_nika"))
         .arg("mcp")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

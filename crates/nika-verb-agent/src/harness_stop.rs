@@ -17,8 +17,12 @@
 //!   [`VerbAgentError::HarnessStopped`], carrying the agent's stop reason and every message the
 //!   turn received, or [`UNANSWERED`] when the agent did not end its turn within the stop
 //!   bound. During a repair turn the repair's failure keeps the first turn's message instead
-//!   (`harness_repair`). The runtime turns either into the task's timeout failure, which keeps
-//!   the text as its partial output.
+//!   (`harness_repair`); an answer already settled when the stop came, its session still
+//!   closing, fails the same way with that answer's text (`harness_path::settle`). The runtime
+//!   turns either into the task's timeout failure, which keeps the text as its partial output;
+//! - no session opens: an attempt that starts once the stop was asked (a `retry:` after a
+//!   backoff the timer fired in) fails at once, [`VerbAgentError::HarnessStoppedBeforeTurn`],
+//!   with no text and no stop reason, before anything reaches the seat.
 
 use nika_cap::HarnessGate;
 use nika_kernel::ai::harness::HarnessOutcome;
@@ -44,9 +48,26 @@ pub(crate) fn stopped(outcome: &HarnessOutcome) -> VerbAgentError {
     }
 }
 
+/// The failure of an attempt that would open a session once the stop was asked: no turn ran.
+pub(crate) fn before_the_turn() -> VerbAgentError {
+    VerbAgentError::HarnessStoppedBeforeTurn {
+        spend: Box::default(),
+    }
+}
+
+/// Why an ask handed over after the stop is refused.
+const AFTER_THE_STOP: &str =
+    "the task's `timeout:` stopped the turn: the ask is answered `cancelled`, never granted";
+
 /// The witness of an ask handed over after the stop: refused on the plane the judge names,
 /// never judged against the grants and never granted.
 pub(crate) fn refused_ask(gate: String, judged: &HarnessGate) -> AgentEvent {
+    refused(gate, judged, AFTER_THE_STOP)
+}
+
+/// The witness of an ask refused without being judged against the grants, for `why`: `deny` on
+/// the plane the judge names.
+pub(crate) fn refused(gate: String, judged: &HarnessGate, why: &str) -> AgentEvent {
     let plane = match *judged {
         HarnessGate::Inside { plane, .. } | HarnessGate::Outside { plane, .. } => plane,
     };
@@ -54,9 +75,7 @@ pub(crate) fn refused_ask(gate: String, judged: &HarnessGate) -> AgentEvent {
         plane,
         gate,
         decision: "deny",
-        why: "the task's `timeout:` stopped the turn: the ask is answered `cancelled`, never \
-              granted"
-            .to_owned(),
+        why: why.to_owned(),
     }
 }
 

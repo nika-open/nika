@@ -43,6 +43,9 @@ use nika_kernel::runtime::agent::AgentStopReason;
 use crate::harness_images::HarnessRun;
 use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, VerbAgentError};
 
+/// A task settled at its turn's end, read on to the session's terminal beat.
+mod settle;
+
 /// The configured harness seat — the backend plus the session facts
 /// the VERB cannot know (the composer owns cwd · the runtime owns the
 /// permits bridge at B5).
@@ -170,7 +173,12 @@ pub(crate) async fn run_on_harness(
         received: Vec::new(),
         reported_only: 0,
         spent: crate::harness_turn::SessionSpent::default(),
+        closing: false,
     };
+    // Once the stop is asked no session opens: the attempt fails at once (`harness_stop`).
+    if crate::harness_stop::asked(&input) {
+        return Err(crate::harness_stop::before_the_turn());
+    }
     let stream = seat
         .backend
         .run_agent_boxed(request)
@@ -193,6 +201,8 @@ struct Session<'a> {
     received: Vec<crate::harness_images::ReceivedImage>,
     reported_only: usize,
     spent: crate::harness_turn::SessionSpent,
+    /// The session's last turn ended and the backend closes the session.
+    closing: bool,
 }
 
 impl Session<'_> {
@@ -222,8 +232,9 @@ impl Session<'_> {
                     observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
                 }
                 Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
-                    observer.on_event(&refused_call_witness(method));
+                    observer.on_event(&refused_call_witness(method, self.closing));
                 }
+                Some(Ok(HarnessEvent::SessionClosing)) => self.closing = true,
                 Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
                     self.spent.prompted();
                     observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
@@ -246,11 +257,13 @@ impl Session<'_> {
                         drop(follow_up);
                         continue;
                     }
-                    let ended = turn_output(*outcome, input, typed, &self.repair)?;
-                    match self.repair.ended(ended, follow_up, observer)? {
-                        Some(output) => return Ok(self.run(output)),
-                        None => self.spent.repaired(),
-                    }
+                    // What a stop during the close fails with, once the answer is settled.
+                    let on_stop = settle::on_stop(&outcome);
+                    let Some(settled) = self.settled(*outcome, follow_up, observer) else {
+                        continue;
+                    };
+                    // Boxed: the read's future, inside every dispatch's, need not carry it.
+                    return Box::pin(self.settle(&mut stream, settled, on_stop, observer)).await;
                 }
                 Some(Ok(HarnessEvent::Completed { outcome })) => {
                     self.spent.turn(&outcome, input);
@@ -394,9 +407,17 @@ fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> A
 
 /// A client call the harness made that this client refused: a method it does not
 /// offer (no fs and no terminal capability is ever advertised), or a permission
-/// asked before the session was confined. Witnessed as a deny on the plane it
-/// would have exercised.
-fn refused_call_witness(method: String) -> AgentEvent {
+/// asked before the session was confined or, `after_the_turn`, while the session
+/// closes. Witnessed as a deny on the plane it would have exercised.
+fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
+    if method == "session/request_permission" && after_the_turn {
+        return AgentEvent::PermissionJudged {
+            plane: "agent",
+            gate: method,
+            decision: "deny",
+            why: settle::AFTER_THE_TURN.to_owned(),
+        };
+    }
     if method == "session/request_permission" {
         return AgentEvent::PermissionJudged {
             plane: "agent",

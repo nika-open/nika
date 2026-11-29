@@ -114,7 +114,8 @@ pub enum VerbAgentError {
     /// harness's own), called off (`cancelled`: by the harness, on a permission request Nika
     /// could only cancel because the harness offered no way to refuse it and go on, or at the
     /// task's `timeout:`, whose stop also reads `unanswered` when the agent did not end its turn
-    /// in time), or with a word this engine does not know, which is never read as a completion.
+    /// in time, and `end_turn` when the turn had ended and its session was still closing), or
+    /// with a word this engine does not know, which is never read as a completion.
     /// The text received rides `partial_output`, masked like every failed record. A seat stopped
     /// at its output cap is [`Self::FinalCut`].
     #[error(
@@ -130,6 +131,20 @@ pub enum VerbAgentError {
         /// Every message the turn received, in order (the spec's `partial_output`).
         partial_output: String,
         /// Empty-honest: no billed spend is metered on a seat.
+        spend: Box<SpendOnFailure>,
+    },
+
+    /// The task's `timeout:` stopped a seat's task before its session opened (wire
+    /// `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop was asked
+    /// opens no session, so no turn ran, nothing was sent, and it carries no `partial_output`
+    /// and no stop reason. The runtime fails the task with its timeout.
+    #[error(
+        "the task's `timeout:` stopped the seat before its session opened: no turn ran and \
+         nothing was sent"
+    )]
+    #[diagnostic(code(nika::verb::agent_harness_stopped))]
+    HarnessStoppedBeforeTurn {
+        /// Empty-honest: nothing reached the seat.
         spend: Box<SpendOnFailure>,
     },
 
@@ -373,6 +388,7 @@ impl VerbAgentError {
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
             | Self::HarnessStopped { spend, .. }
+            | Self::HarnessStoppedBeforeTurn { spend }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -400,6 +416,7 @@ impl VerbAgentError {
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
             | Self::HarnessStopped { spend, .. }
+            | Self::HarnessStoppedBeforeTurn { spend }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -487,6 +504,10 @@ fn harness_stop_meaning(stop_reason: &str) -> &'static str {
             "the task's `timeout:` stopped the turn and the agent did not end it within the stop \
              bound"
         }
+        "end_turn" => {
+            "the turn ended, and the task's `timeout:` stopped the task while its session was \
+             still closing"
+        }
         _ => "a stop reason this engine does not know is never read as a completion",
     }
 }
@@ -501,9 +522,10 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => NIKA_471,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
-            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
-                NIKA_463
-            }
+            Self::Inference { .. }
+            | Self::TurnInterrupted { .. }
+            | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. } => NIKA_463,
             Self::SchemaValidation { .. } => NIKA_464,
             Self::InvalidParam { .. } => NIKA_465,
             Self::ToolDefs { .. } => NIKA_466,
@@ -544,9 +566,10 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => "NIKA-AGENT-007".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
-            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
-                "NIKA-INFER-001".to_owned()
-            }
+            Self::Inference { .. }
+            | Self::TurnInterrupted { .. }
+            | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. } => "NIKA-INFER-001".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
@@ -568,6 +591,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::MaxTokens { .. }
             | Self::FinalCut { .. }
             | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. }
             | Self::NoImage { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }

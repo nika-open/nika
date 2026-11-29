@@ -6,7 +6,8 @@
 //! task: the seat request carries the stop; after it no ask is judged or granted, each is
 //! journaled refused; no repair prompt is sent; the turn fails with its stop reason and its
 //! text, `unanswered` when the agent gave none, and a stop during the repair turn keeps the
-//! first turn's message.
+//! first turn's message. An answer settled at its turn's end is read on to the terminal beat
+//! (the session closes first), and an attempt under an asked stop opens no session.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -34,15 +35,25 @@ enum Beat {
     Stop,
     /// The turn ends with its lane open (a follow-up prompt on it is recorded).
     Ended(&'static str),
+    /// The turn ends with its lane open, the agent having refused to go on.
+    Refuses(&'static str),
     /// The session's terminal beat, with the agent's stop reason if it gave one.
     Completed(&'static str, Option<HarnessStopReason>),
+    /// The backend starts closing the session.
+    Closing,
+    /// The backend refused a permission itself (a pre-prompt or a close-time ask).
+    Refused,
+    /// The session fails.
+    Fails,
 }
 
-/// What the seat heard back: each ask's answer, and each follow-up prompt.
+/// What the seat heard back: each ask's answer, each follow-up prompt, and how many beats the
+/// task read.
 #[derive(Default)]
 struct Heard {
     answers: Vec<&'static str>,
     prompts: Vec<String>,
+    read: usize,
 }
 
 struct Script {
@@ -88,12 +99,22 @@ impl futures_core::Stream for Playback {
             if this.beats.is_empty() {
                 return Poll::Ready(None);
             }
-            let event = match this.beats.remove(0) {
+            let beat = this.beats.remove(0);
+            this.heard.lock().unwrap().read += 1;
+            let event = match beat {
                 Beat::Stop => {
                     let stop = this.stop.as_ref().expect("the request carries the stop");
                     this.serving = Some(stop.serve());
                     assert!(stop.request(), "this seat serves the turn");
                     continue;
+                }
+                Beat::Closing => HarnessEvent::SessionClosing,
+                Beat::Refused => HarnessEvent::ClientCallRefused {
+                    method: "session/request_permission".to_owned(),
+                },
+                Beat::Fails => {
+                    let reason = "the pipe closed".to_owned();
+                    return Poll::Ready(Some(Err(HarnessError::Session { reason })));
                 }
                 Beat::Ask => HarnessEvent::PermissionAsked {
                     question: "think it over".to_owned(),
@@ -103,10 +124,14 @@ impl futures_core::Stream for Playback {
                     command: Vec::new(),
                     url: None,
                 },
-                Beat::Ended(text) => {
+                Beat::Ended(text) | Beat::Refuses(text) => {
                     let heard = Arc::clone(&this.heard);
+                    let mut outcome = HarnessOutcome::new(text);
+                    if matches!(beat, Beat::Refuses(_)) {
+                        outcome.stop_reason = Some(HarnessStopReason::Refusal);
+                    }
                     HarnessEvent::TurnEnded {
-                        outcome: Box::new(HarnessOutcome::new(text)),
+                        outcome: Box::new(outcome),
                         follow_up: FollowUpReply::new(Box::new(move |prompt| {
                             heard.lock().unwrap().prompts.push(prompt);
                         })),
@@ -186,6 +211,22 @@ fn typed(stop: &HarnessStop) -> AgentInput {
     }));
     input
 }
+
+/// Why each refusal journaled for an ask was refused, in order.
+fn refusals(seen: &Seen) -> Vec<String> {
+    let log = seen.0.lock().unwrap();
+    (log.iter())
+        .filter_map(|event| match event {
+            AgentEvent::PermissionJudged { decision, why, .. } if *decision == "deny" => {
+                Some(why.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A first answer that meets the schema at once.
+const SETTLED: &str = r#"{"title": "first"}"#;
 
 /// Every decision journaled for an ask, in order.
 fn decisions(seen: &Seen) -> Vec<(&'static str, &'static str)> {
@@ -310,4 +351,171 @@ async fn a_stop_never_asked_changes_nothing() {
     )]);
     let out = (verb.run(stoppable("work", &stop)).await).expect("completes");
     assert_eq!(out.output, AgentValue::Text("done".to_owned()));
+}
+
+/// A first answer that meets the schema is settled at its turn's end, but read on to the
+/// terminal beat: the backend closes the session before the stream is dropped. An ask during
+/// the close is never judged or granted (its lane drops) and, like a permission the backend
+/// refused itself, is journaled as one that came after the turn. The value is the first answer.
+#[tokio::test]
+async fn a_settled_answer_is_returned_after_the_session_completes() {
+    let stop = HarnessStop::new();
+    let beats = vec![
+        Beat::Ended(SETTLED),
+        Beat::Closing,
+        Beat::Ask,
+        Beat::Refused,
+        Beat::Completed(SETTLED, Some(HarnessStopReason::EndTurn)),
+    ];
+    let count = beats.len();
+    let (verb, script) = seated(beats);
+    let seen = Seen::default();
+    let out = (verb.run_observed(typed(&stop), &seen).await).expect("the answer is settled");
+    assert_eq!(
+        out.output,
+        AgentValue::Structured(serde_json::json!({"title": "first"}))
+    );
+    let heard = script.heard.lock().unwrap();
+    assert_eq!(heard.read, count, "every beat to the terminal one was read");
+    assert_eq!(
+        heard.answers,
+        ["dropped"],
+        "the close-time ask is never granted"
+    );
+    assert_eq!(heard.prompts, Vec::<String>::new(), "no repair prompt");
+    let refusals = refusals(&seen);
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    for why in &refusals {
+        assert!(why.contains("asked after the turn ended"), "{why}");
+    }
+}
+
+/// A failed or a cut stream after the answer was settled is the close's, never the task's: the
+/// task returns its first answer.
+#[tokio::test]
+async fn a_close_that_fails_still_returns_the_settled_answer() {
+    for tail in [vec![Beat::Fails], vec![]] {
+        let stop = HarnessStop::new();
+        let mut beats = vec![Beat::Ended(SETTLED), Beat::Closing];
+        beats.extend(tail);
+        let (verb, _) = seated(beats);
+        let out = (verb.run(typed(&stop)).await).expect("the answer is settled");
+        assert_eq!(
+            out.output,
+            AgentValue::Structured(serde_json::json!({"title": "first"}))
+        );
+    }
+}
+
+/// A stop asked while the settled answer's session closes still holds: the task returns no
+/// value, and fails with the turn's word and its whole text.
+#[tokio::test]
+async fn a_stop_while_the_session_closes_returns_no_value() {
+    let stop = HarnessStop::new();
+    let (verb, script) = seated(vec![
+        Beat::Ended(SETTLED),
+        Beat::Closing,
+        Beat::Stop,
+        Beat::Completed(SETTLED, Some(HarnessStopReason::EndTurn)),
+    ]);
+    let err = (verb.run(typed(&stop)).await).expect_err("stopped");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"partial_output": SETTLED, "stop_reason": "end_turn"}))
+    );
+    assert!(err.to_string().contains("still closing"), "{err}");
+    assert_eq!(script.heard.lock().unwrap().prompts, Vec::<String>::new());
+}
+
+/// On a task without `schema:` the backend closes the session before its terminal beat: a
+/// permission it refused itself during the close reads as one asked after the turn, and one
+/// before the closing beat as one asked before the prompt.
+#[tokio::test]
+async fn a_refusal_during_the_close_reads_after_the_turn() {
+    let stop = HarnessStop::new();
+    let (verb, _) = seated(vec![
+        Beat::Refused,
+        Beat::Closing,
+        Beat::Refused,
+        Beat::Completed("done", Some(HarnessStopReason::EndTurn)),
+    ]);
+    let seen = Seen::default();
+    let out = (verb.run_observed(stoppable("work", &stop), &seen).await).expect("completes");
+    assert_eq!(out.output, AgentValue::Text("done".to_owned()));
+    let refusals = refusals(&seen);
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert!(
+        refusals[0].contains("asked before the prompt"),
+        "{}",
+        refusals[0]
+    );
+    assert!(
+        refusals[1].contains("asked after the turn ended"),
+        "{}",
+        refusals[1]
+    );
+}
+
+/// An attempt that starts once the stop was asked opens no session: nothing reaches the seat,
+/// and the task fails at once with no text and no stop reason, which no retry reruns.
+#[tokio::test]
+async fn an_asked_stop_opens_no_session() {
+    let stop = HarnessStop::new();
+    let _ = stop.request();
+    let (verb, script) = seated(vec![Beat::Completed("done", None)]);
+    let err = (verb.run(stoppable("work", &stop)).await).expect_err("stopped");
+    assert!(
+        matches!(err, VerbAgentError::HarnessStoppedBeforeTurn { .. }),
+        "{err:?}"
+    );
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        None,
+        "no text, no stop reason"
+    );
+    assert!(!err.is_transient(), "a retry does not rerun it");
+    assert!(
+        script.requests.lock().unwrap().is_empty(),
+        "no backend call"
+    );
+    assert_eq!(script.heard.lock().unwrap().read, 0);
+}
+
+/// A failure settled at the turn's end is read on to the terminal beat too, so the session
+/// closes before its stream is dropped; an ask during the close is refused after the turn, and
+/// the failure is the turn's own.
+#[tokio::test]
+async fn a_failure_settled_at_the_turn_end_waits_for_the_session_to_complete() {
+    let stop = HarnessStop::new();
+    let beats = vec![
+        Beat::Refuses("no"),
+        Beat::Closing,
+        Beat::Ask,
+        Beat::Completed("no", Some(HarnessStopReason::Refusal)),
+    ];
+    let count = beats.len();
+    let (verb, script) = seated(beats);
+    let seen = Seen::default();
+    let err = (verb.run_observed(typed(&stop), &seen).await).expect_err("refused");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"partial_output": "no", "stop_reason": "refusal"}))
+    );
+    let heard = script.heard.lock().unwrap();
+    assert_eq!(heard.read, count, "every beat to the terminal one was read");
+    assert_eq!(heard.answers, ["dropped"]);
+    assert_eq!(
+        heard.prompts,
+        Vec::<String>::new(),
+        "no repair after a refusal"
+    );
+    let refusals = refusals(&seen);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(
+        refusals[0].contains("asked after the turn ended"),
+        "{}",
+        refusals[0]
+    );
 }

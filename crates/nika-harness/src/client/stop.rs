@@ -5,7 +5,7 @@
 //! dropping the stream, which ends the session at once and loses the turn.
 //!
 //! The driver serves the stop from the moment a prompt is written until it returns, however
-//! it returns ([`Serving`]). Seen during a turn, the stop:
+//! it returns ([`Serving`](crate::client::stop::Serving)). Seen during a turn, the stop:
 //!
 //! - writes `session/cancel` once;
 //! - answers every permission ask still pending on the wire with the protocol's `cancelled`
@@ -13,10 +13,11 @@
 //!   the engine had already given is written first (the pump reads replies before the stop),
 //!   so what the agent hears is what the engine decided; any answer that reaches the driver
 //!   for an ask the stop answered is passed over;
-//! - keeps reading for [`HarnessStop::TURN_BOUND`]: text keeps arriving and is kept, an ask
-//!   that arrives is answered `cancelled` at once (and still handed to the consumer, which
-//!   journals it refused), any other client call is refused as before, and the prompt's answer
-//!   ends the turn with the stop reason the agent gave;
+//! - keeps reading for
+//!   [`HarnessStop::TURN_BOUND`](nika_kernel::ai::harness::HarnessStop::TURN_BOUND): text
+//!   keeps arriving and is kept, an ask that arrives is answered `cancelled` at once (and still
+//!   handed to the consumer, which journals it refused), any other client call is refused as
+//!   before, and the prompt's answer ends the turn with the stop reason the agent gave;
 //! - an error answer, a closed pipe, a frame this driver cannot read or the bound end the turn
 //!   with the text received so far and no stop reason.
 //!

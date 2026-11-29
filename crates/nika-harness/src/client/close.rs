@@ -9,9 +9,10 @@
 //! after the session's last turn (the first turn, its follow-up, or a turn the consumer's stop
 //! ended) and before the terminal beat, so it comes before the session's process group is
 //! ended. Writing it and waiting for its answer are bounded together by
-//! [`HarnessStop::CLOSE_BOUND`]: an error answer, a closed pipe, a frame refused on the way or
-//! no answer in that time is passed over, and the session completes as it would have. A close
-//! never fails a task. The group kill still ends whatever the agent left running.
+//! [`HarnessStop::CLOSE_BOUND`](nika_kernel::ai::harness::HarnessStop::CLOSE_BOUND): an error
+//! answer, a closed pipe, a frame refused on the way or no answer in that time is passed over,
+//! and the session completes as it would have. A close never fails a task. The group kill
+//! still ends whatever the agent left running.
 //!
 //! A one-shot completion (authoring, `infer:`) sends none: its answer is judged inside its
 //! call's own deadline, which a close would only spend, and its group is ended the moment its

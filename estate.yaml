@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8337
+  classified_files: 8338
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5078
+    authored: 5079
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -219,7 +219,7 @@ patterns:
 - glob: ".cargo/**"
   class: authored
   match_count: 3
-  aggregate_sha256: e9c6bda040e05ca90b70441e39229a5321ccad9c7cd7791c61d68100ff42092b
+  aggregate_sha256: 1217befdc857e475b4bdcbd08f1c79cb491338aac568964d9ecf24267596a048
   evidence: "cargo config · audit.toml · mutants.toml — hand-kept workspace policy"
 - glob: "media/**"
   class: generated
@@ -241,14 +241,14 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 30
-  aggregate_sha256: 96c59f6637b487c697657366e122d83e3f874fc223cd25af879591b44ec6f26b
+  match_count: 31
+  aggregate_sha256: c0bd19274aba9653d5ab9ff23290552347a50bad7fda90eead0d7b2640deed34
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: f05da30523cfeb92e628debd338586929644e790e1eb4f832dcd26853c15edc5
+  aggregate_sha256: 16a6863d93400282620992a537659b1b6e090f51c0bb62028d8717f7736d32d9
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored

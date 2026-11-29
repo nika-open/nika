@@ -1543,3 +1543,4 @@ fn check_of(yaml: &str) -> crate::CheckReport {
 
 mod advice_clears;
 mod credit_gates;
+mod jq_as_map_pipes;

@@ -49,34 +49,46 @@ pub(super) fn push_jq_as_map_hint(hints: &mut Vec<Hint>, id: &str, a: &RawInvoke
 fn jq_maps_the_current_after_bind(expr: &str) -> bool {
     // The DOT binding is what puts the current value in question, so it stays
     // the trigger: no `. as $name`, no hint.
-    if bound_jq_names(expr).is_empty() || !expr.contains("map(") {
-        return false;
-    }
-    // ANY bound name names its input out loud. A law that walks several
-    // bindings (`($entries | map(...)) as $rows | ($rows | map(...))`) already
-    // does exactly what the advice prescribes, and stripping only the
-    // dot-bound name reported it as a defect (measured 2026-08-19).
-    // Each erased map keeps its opening brackets, so a binding's scope still
-    // closes where the expression closes it.
-    let mut rest = squash_ws(expr);
-    for name in &all_bound_jq_names(expr) {
-        rest = rest.replace(&format!("(${name} | map("), "((");
-        rest = rest.replace(&format!("(${name}|map("), "((");
-    }
-    // A map piped from a field access on the current value (`.paths | map(`)
-    // re-navigates, so map receives that array — the same class as a map
-    // piped from a bound name (issue 1038 remainder).
-    rest = erase_field_piped_maps(&rest);
-    rest.match_indices(". as $")
-        .filter_map(|(at, _)| rest.get(at..))
-        .any(scope_holds_a_bare_map)
+    let flat = squash_ws(expr);
+    flat.contains("map(")
+        && flat
+            .match_indices(". as $")
+            .filter_map(|(at, _)| flat.get(at..))
+            .any(scope_holds_a_bare_map)
 }
 
-/// Whether a bare `map(` follows a binding before its scope ends: the `)`,
-/// `]` or `}` that closes the construct the binding sits in. Brackets inside
-/// a string literal neither open nor close anything.
+/// How a construct opened inside a binding's scope closes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opener {
+    /// `(`, `[` or `{`, closed by its bracket.
+    Bracket,
+    /// `def NAME:`, closed by the `;` that ends its body.
+    Def,
+    /// `if`, closed by its `end`.
+    If,
+}
+
+/// Whether a bare `map(` follows a binding before its scope ends.
+///
+/// A map is bare when no stage of its own pipeline pipes into it: it maps
+/// whatever value its construct received. A map that a stage pipes into
+/// maps what that stage built, and its author wrote that input right before
+/// it: a bound name (`($rows | map(...))`, measured 2026-08-19), a field
+/// (`.paths | map(...)`, issue 1038 remainder), a longer pipeline
+/// (`.y | split("\n") | map(f)`, measured on 0.125.2). The pipe after a
+/// binding (`E as $x |`) pipes nothing in: it hands on the value the
+/// binding received.
+///
+/// The scope ends at the `)`, `]` or `}` that closes the construct the
+/// binding sits in, at the `;` that ends a `def` body or an argument, and at
+/// the `then`, `elif`, `else` or `end` of an `if` it sits in. A `def` or an
+/// `if` opened inside the scope closes at its own `;` or `end`. Brackets and
+/// words inside a string literal neither open nor close anything.
 fn scope_holds_a_bare_map(from_bind: &str) -> bool {
-    let mut depth = 0usize;
+    // Each construct opened since the binding, with whether a stage had
+    // piped into the level it opened in.
+    let mut open: Vec<(Opener, bool)> = Vec::new();
+    let mut piped = false;
     let mut in_string = false;
     let mut chars = from_bind.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -86,109 +98,102 @@ fn scope_holds_a_bare_map(from_bind: &str) -> bool {
             }
             '"' => in_string = !in_string,
             _ if in_string => {}
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => match depth.checked_sub(1) {
-                Some(inner) => depth = inner,
+            '(' | '[' | '{' => {
+                open.push((Opener::Bracket, piped));
+                piped = false;
+            }
+            ')' | ']' | '}' => match close(&mut open, Opener::Bracket) {
+                Some(outer) => piped = outer,
                 None => return false,
             },
-            'm' if from_bind
-                .get(at..)
-                .is_some_and(|tail| tail.starts_with("map(")) =>
+            ';' => match open.last().copied() {
+                Some((Opener::Def, outer)) => {
+                    open.pop();
+                    piped = outer;
+                }
+                Some(_) => piped = false,
+                None => return false,
+            },
+            ',' => piped = false,
+            '|' => piped |= !hands_on(from_bind.get(..at).unwrap_or_default()),
+            'm' if !piped
+                && from_bind
+                    .get(at..)
+                    .is_some_and(|tail| tail.starts_with("map(")) =>
             {
                 return true;
             }
-            _ => {}
+            _ => match keyword_at(from_bind, at) {
+                Some("def") => {
+                    open.push((Opener::Def, piped));
+                    piped = false;
+                }
+                Some("if") => {
+                    open.push((Opener::If, piped));
+                    piped = false;
+                }
+                Some("end") => match close(&mut open, Opener::If) {
+                    Some(outer) => piped = outer,
+                    None => return false,
+                },
+                // `then` · `elif` · `else`: a new branch of the `if`.
+                Some(_) if open.is_empty() => return false,
+                Some(_) => piped = false,
+                None => {}
+            },
         }
     }
     false
 }
 
-/// Drop `.IDENT | map(` / `(.IDENT | map(` so a remaining `map(` is bare,
-/// keeping the opening brackets the dropped text held.
-fn erase_field_piped_maps(s: &str) -> String {
-    let mut rest = s.to_owned();
-    while let Some((start, end)) = find_field_piped_map(&rest) {
-        let opens = if rest.get(start..).is_some_and(|t| t.starts_with('(')) {
-            "(("
-        } else {
-            "("
-        };
-        rest.replace_range(start..end, opens);
-    }
-    rest
-}
-
-fn find_field_piped_map(s: &str) -> Option<(usize, usize)> {
-    let mut i = 0usize;
-    while i < s.len() {
-        let rest = &s[i..];
-        let paren = rest.starts_with('(');
-        let body = if paren { &rest[1..] } else { rest };
-        if let Some(after_dot) = body.strip_prefix('.') {
-            let name_len = after_dot
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .count();
-            if name_len > 0 {
-                let after_name = &after_dot[name_len..];
-                let tail = if after_name.starts_with(" | map(") {
-                    " | map(".len()
-                } else if after_name.starts_with("|map(") {
-                    "|map(".len()
-                } else {
-                    0
-                };
-                if tail > 0 {
-                    let consumed = usize::from(paren) + 1 + name_len + tail;
-                    return Some((i, i + consumed));
-                }
-            }
+/// Pops what a closer ends, up to the innermost construct of `kind`: the
+/// `piped` of the level that construct opened in, or `None` when the closer
+/// ends a construct the binding itself sits in.
+fn close(open: &mut Vec<(Opener, bool)>, kind: Opener) -> Option<bool> {
+    while let Some((opener, outer)) = open.pop() {
+        if opener == kind {
+            return Some(outer);
         }
-        i += s[i..].chars().next()?.len_utf8();
     }
     None
 }
 
-/// Every `as $NAME` binding, dot-bound or not. A `map(` piped from one of
-/// them is explicit; only a BARE `map(` rides the current value.
-fn all_bound_jq_names(expr: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = expr;
-    while let Some(at) = rest.find(" as $") {
-        let after = &rest[at + 5..];
-        let name: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() {
-            rest = after;
-            continue;
-        }
-        let skip = name.len();
-        names.push(name);
-        rest = after.get(skip..).unwrap_or("");
-    }
-    names
+/// Whether the stage before a `|` binds a name (`E as $x`, `label $x`):
+/// that pipe hands on the value the stage received, and pipes nothing in.
+fn hands_on(before: &str) -> bool {
+    let Some(head) = before
+        .trim_end()
+        .trim_end_matches(is_word)
+        .strip_suffix('$')
+    else {
+        return false;
+    };
+    let head = head.trim_end();
+    ["as", "label"].into_iter().any(|word| {
+        head.strip_suffix(word)
+            .is_some_and(|rest| !rest.ends_with(is_word))
+    })
 }
 
-fn bound_jq_names(expr: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = expr;
-    while let Some(at) = rest.find(". as $") {
-        let after = &rest[at + 6..];
-        let name: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() {
-            rest = after;
-            continue;
-        }
-        let skip = name.len();
-        names.push(name);
-        rest = after.get(skip..).unwrap_or("");
+/// The jq keyword that opens or splits a construct at `at`, as a whole
+/// word: neither a field (`.end`) nor a name (`$if`, `send`).
+fn keyword_at(s: &str, at: usize) -> Option<&'static str> {
+    if s.get(..at)?
+        .ends_with(|c: char| is_word(c) || c == '$' || c == '.')
+    {
+        return None;
     }
-    names
+    let tail = s.get(at..)?;
+    ["def", "if", "then", "elif", "else", "end"]
+        .into_iter()
+        .find(|kw| {
+            tail.strip_prefix(kw)
+                .is_some_and(|after| !after.starts_with(is_word))
+        })
+}
+
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 fn squash_ws(s: &str) -> String {

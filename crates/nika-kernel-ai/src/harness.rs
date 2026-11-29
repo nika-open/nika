@@ -407,7 +407,12 @@ pub enum HarnessEvent {
     /// follow-up on the same session. Dropping the lane closes the session, and the same
     /// outcome then arrives as [`Self::Completed`]: a consumer that does not know this variant
     /// still receives its terminal beat. After a follow-up the session ends with
-    /// [`Self::Completed`].
+    /// [`Self::Completed`]. A follow-up sent once the request's stop was asked
+    /// ([`HarnessRequest::stop`]) may never go out: the same outcome then arrives as
+    /// [`Self::Completed`] too, and is that one turn, not a second. Once the lane is dropped,
+    /// or a follow-up is not sent because of the stop, the backend ends the stream within
+    /// [`HarnessStop::CLOSE_BOUND`]: the session's close is all it waits for, so a consumer
+    /// that reads on to the terminal beat waits no longer than that.
     TurnEnded {
         /// The outcome of the turn that ended.
         outcome: Box<HarnessOutcome>,

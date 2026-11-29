@@ -11,7 +11,7 @@ publish      = false  # Foundation crate — never on crates.io. See feedback_pu
 description  = "AI sibling of the split kernel — provider, memory, vision, context trait contracts — L0.5"
 
 [package.metadata.cargo-machete]
-ignored = ["insta"]  # dev-dep used in #[cfg(test)] blocks
+ignored = ["insta", "loom"]  # insta: dev-dep used in #[cfg(test)] blocks · loom: only under cfg(loom)
 
 [lints]
 workspace = true
@@ -30,4 +30,13 @@ uuid          = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
+
+# tokio does not compile under `cfg(loom)`: the tests that use it stay out of the Loom build.
+[target.'cfg(not(loom))'.dev-dependencies]
 tokio = { workspace = true }
+
+# The Loom model of `HarnessStop` (`harness/stop/loom_stop.rs`). `loom` becomes a real dep only
+# when `RUSTFLAGS="--cfg loom"` is set; the normal build and test never compile it. Invoke:
+#   RUSTFLAGS="--cfg loom" cargo test --locked -p nika-kernel-ai --lib loom_stop
+[target.'cfg(loom)'.dependencies]
+loom = { version = "0.7", features = ["futures"] }  # `futures`: `loom::future::block_on`

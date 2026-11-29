@@ -34,7 +34,7 @@ mod notice;
 pub use notice::{HarnessNotice, NoticeSeverity};
 
 mod stop;
-pub use stop::HarnessStop;
+pub use stop::{HarnessServing, HarnessStop};
 
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
@@ -387,6 +387,11 @@ pub enum HarnessEvent {
         /// The method the agent called, verbatim.
         method: String,
     },
+    /// The session's last turn ended and the client now closes the session
+    /// (`session/close`): whatever the harness asks from here comes after the turn, and is
+    /// answered `cancelled` or refused, never granted. Sent only when the client closes the
+    /// session, before the terminal beat.
+    SessionClosing,
     /// The harness told the person something apart from its answer: never message text and
     /// never a verdict, whatever its severity. At most
     /// [`HarnessNotice::MAX_SURFACED_PER_TURN`] arrive in one turn; the outcome counts every

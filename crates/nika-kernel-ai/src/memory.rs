@@ -468,7 +468,10 @@ pub async fn embed_batch_sequential(
     Ok(results)
 }
 
+// Not under `cfg(loom)`: the Loom model of the harness stop builds without tokio, which does
+// not compile under that cfg.
 #[cfg(test)]
+#[cfg(not(loom))]
 mod tests {
     use super::*;
     use uuid::Uuid;

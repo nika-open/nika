@@ -235,7 +235,7 @@ where
         .await?;
         Milestone::PromptWritten.reached(self.progress.as_ref());
         // A turn is in flight: the consumer's stop is this driver's to serve until it returns.
-        let _serving = stop::Serving::of(&request);
+        let _serving = stop::serving(&request);
 
         let ended = self.pump(&session.session_id, &request, ID_PROMPT).await;
         let ended = self.or_failed_turn(ended).await?;

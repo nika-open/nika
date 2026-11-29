@@ -5,7 +5,7 @@
 //! dropping the stream, which ends the session at once and loses the turn.
 //!
 //! The driver serves the stop from the moment a prompt is written until it returns, however
-//! it returns ([`Serving`](crate::client::stop::Serving)). Seen during a turn, the stop:
+//! it returns ([`serving`](crate::client::stop::serving)). Seen during a turn, the stop:
 //!
 //! - writes `session/cancel` once;
 //! - answers every permission ask still pending on the wire with the protocol's `cancelled`
@@ -25,7 +25,7 @@
 //! follow-up the consumer had not sent yet is never sent), the session is closed when the agent
 //! can close one (`close.rs`), and the outcome rides the terminal beat.
 
-use nika_kernel::ai::harness::{HarnessOutcome, HarnessRequest, HarnessStop};
+use nika_kernel::ai::harness::{HarnessOutcome, HarnessRequest, HarnessServing, HarnessStop};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
@@ -33,25 +33,11 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Driver, parse_payload, read_bounded_line, title};
 use crate::wire::{self, Incoming, PermissionResult, PromptResult};
 
-/// The request's stop, served while this value lives: released when the driver returns, on
-/// completion, on an error, when its task is dropped and while a panic unwinds.
-pub(super) struct Serving(Option<HarnessStop>);
-
-impl Serving {
-    pub(super) fn of(request: &HarnessRequest) -> Self {
-        if let Some(stop) = &request.stop {
-            stop.serve();
-        }
-        Self(request.stop.clone())
-    }
-}
-
-impl Drop for Serving {
-    fn drop(&mut self) {
-        if let Some(stop) = &self.0 {
-            stop.release();
-        }
-    }
+/// The request's stop, served while the guard lives: held by the driver until it returns, so
+/// it is released on completion, on an error, when its task is dropped and while a panic
+/// unwinds.
+pub(super) fn serving(request: &HarnessRequest) -> Option<HarnessServing> {
+    request.stop.as_ref().map(HarnessStop::serve)
 }
 
 /// Resolves once the request's stop is asked; never for a request that carries none.

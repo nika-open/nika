@@ -17,7 +17,8 @@ use std::task::{Context, Poll};
 use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::harness::{
     DynAgentBackend, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
-    HarnessRequest, HarnessStop, HarnessStopReason, PermissionDecision, PermissionReply,
+    HarnessRequest, HarnessServing, HarnessStop, HarnessStopReason, PermissionDecision,
+    PermissionReply,
 };
 use nika_kernel_mock::{MockProvider, MockToolDefinitionProvider, MockToolExecutor};
 
@@ -53,6 +54,8 @@ struct Script {
 struct Playback {
     beats: Vec<Beat>,
     stop: Option<HarnessStop>,
+    /// The seat serves the turn from the stop's beat on, as a backend that honours it does.
+    serving: Option<HarnessServing>,
     heard: Arc<Mutex<Heard>>,
 }
 
@@ -88,7 +91,7 @@ impl futures_core::Stream for Playback {
             let event = match this.beats.remove(0) {
                 Beat::Stop => {
                     let stop = this.stop.as_ref().expect("the request carries the stop");
-                    stop.serve();
+                    this.serving = Some(stop.serve());
                     assert!(stop.request(), "this seat serves the turn");
                     continue;
                 }
@@ -132,6 +135,7 @@ impl DynAgentBackend for Script {
         let playback = Playback {
             beats: self.beats.clone(),
             stop: request.stop.clone(),
+            serving: None,
             heard: Arc::clone(&self.heard),
         };
         self.requests.lock().unwrap().push(request);

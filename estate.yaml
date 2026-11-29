@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8349
+  classified_files: 8350
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5090
+    authored: 5091
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -151,8 +151,8 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2518
-  aggregate_sha256: 6aa8c3129c7b2e3f1770483c3bb83f6673b42a1e0afeca9f49ca2f6b4d1ba41a
+  match_count: 2519
+  aggregate_sha256: 7ad3102e3a06025148a2c6a75e33d469329a004a7ba927d8df25b597273d4339
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored

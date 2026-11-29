@@ -3,11 +3,17 @@
 
 //! A task's attempts are boxed where its attempt loop creates them, so the loop's future, and a
 //! fan-out item's future that holds it, carry a pointer to the attempts and never a dispatch
-//! future. While they were inline, a resident fanning out four `infer:` items overflowed the
-//! 2 MiB thread that polls them (`race_budget` says why the copies add up).
+//! future. While they were inline, two resident tests of `nika-serve` that fan `infer:` items
+//! out overflowed the 2 MiB thread that polls a job: in `server::provider_gate::resident_tests`,
+//! `three_fanned_out_jobs_share_the_provider_slots` and
+//! `a_cancelled_job_leaves_the_line_and_the_others_finish` (`race_budget` says why the copies
+//! add up).
 //!
-//! The sizes are read from the futures' types on the production runtime's spelling: no future
-//! is built or polled.
+//! This test measures sizes, not stack use. The sizes are read from the futures' types on the
+//! production runtime's spelling: no future is built or polled. Each is compared with one
+//! dispatch future, a relative yardstick. A passing run in the test profile reads, in bytes:
+//! dispatch 13040, attempt loop 1352, fan-out iteration 3016. With the attempts inline, the
+//! attempt loop was 41248 and the iteration 82816.
 
 use std::collections::BTreeMap;
 

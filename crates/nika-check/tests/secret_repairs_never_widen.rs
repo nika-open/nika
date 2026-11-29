@@ -958,7 +958,7 @@ fn no_repair_grants_a_host_the_owner_of_the_secret_has_not_decided() {
             let texts = printed(&sweep_file(egress, &permits, &url, pre, carried));
             assert!(
                 texts.iter().any(|t| grants(t, host)),
-                "{egress} · {url}: no repair grants a host the owner of the secret has not decided"
+                "{egress} · {url}: a rule that decides the destination is given the grant"
             );
         }
     }

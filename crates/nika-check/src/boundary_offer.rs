@@ -225,7 +225,7 @@ mod tests {
             pure.hints
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
-            "a rendered vision file is never called pure compute"
+            "the pure body keeps its pure-compute hint"
         );
     }
 

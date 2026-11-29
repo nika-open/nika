@@ -262,7 +262,7 @@ fn deeply_referenced_unschema_d_output_gets_a_typing_hint() {
     );
     assert!(
         h.iter().any(|x| x.kind == "typing" && x.task == "a"),
-        "deeply referenced unschema d output gets a typing hint"
+        "a deeply referenced output without a schema gets a typing hint"
     );
     // shallow consumption only → no typing hint
     let h2 = hints_of(
@@ -270,7 +270,7 @@ fn deeply_referenced_unschema_d_output_gets_a_typing_hint() {
     );
     assert!(
         !h2.iter().any(|x| x.kind == "typing"),
-        "deeply referenced unschema d output gets a typing hint"
+        "a shallow read of the output gets no typing hint"
     );
 }
 
@@ -388,7 +388,7 @@ fn open_object_schema_gets_the_strictness_hint() {
     );
     assert!(
         !closed.iter().any(|h| h.kind == "strictness"),
-        "open object schema gets the strictness hint"
+        "a closed object schema gets no strictness hint"
     );
 }
 
@@ -476,7 +476,7 @@ fn schema_d_task_gets_no_typing_hint() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "typing"),
-        "schema d task gets no typing hint"
+        "a task with a schema gets no typing hint"
     );
 }
 

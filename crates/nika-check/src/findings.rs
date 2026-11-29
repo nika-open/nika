@@ -1351,7 +1351,7 @@ tasks:
         let approved = composed(SPOTIFY_SEARCH, &mut files(true));
         assert!(
             !approved.hints.iter().any(|h| h.kind == "mcp-pins"),
-            "a registered but unapproved mcp server is advised never refused"
+            "an approved server is offered no mcp-pins hint"
         );
     }
 

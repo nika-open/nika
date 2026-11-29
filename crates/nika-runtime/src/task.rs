@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use nika_error::traits::NikaErrorCode;
+use nika_kernel::ai::harness::HarnessStop;
 use nika_kernel::ai::provider::{ProviderInferDyn, ProviderMeta};
 use nika_kernel::ai::tool_defs::ToolDefinitionProviderDyn;
 use nika_kernel::clock::ClockDyn;
@@ -887,8 +888,7 @@ where
         // The `mcp:` call a dropped attempt stopped leaves its name here; the
         // timeout reads it once the attempt is gone.
         let stopped = ledger.stopped_slot(&task.id.value).child();
-        // The stop the timeout asks of a seat's turn, one for every attempt (`seat_stop.rs`).
-        let seat_stop = nika_kernel::ai::harness::HarnessStop::new();
+        let seat_stop = HarnessStop::new(); // a seat turn's stop at the timeout (`seat_stop.rs`)
         let mut attempt_marks: Vec<usize> = Vec::new();
         let outcome = {
             // `budget` = the task's ONE `timeout:` — enforced below AND at dispatch (F1).
@@ -936,16 +936,14 @@ where
                             UsageSplit::join_calls(&mut ok.usage, &failed_calls, true);
                             return Ok(ok);
                         }
-                        Err(mut failed) => {
-                            // A stopped seat turn spent the budget: never retried.
-                            failed.retry_forbidden |= seat_stop.is_requested();
+                        Err(failed) => {
                             if let Some(u) = &failed.usage {
                                 failed_calls.extend_from_slice(&u.inference_calls);
                             }
                             let retry = self
                                 .failed_attempt_retry(
                                     task,
-                                    failed,
+                                    seat_stop::spent(failed, &seat_stop),
                                     ledger,
                                     &mut failed_cost,
                                     &mut failed_unpriced,
@@ -979,10 +977,7 @@ where
         &self,
         attempts: F,
         budget: Option<Duration>,
-        (stopped, seat_stop): (
-            &nika_verb_invoke::StoppedCallSlot,
-            &nika_kernel::ai::harness::HarnessStop,
-        ),
+        (stopped, seat_stop): (&nika_verb_invoke::StoppedCallSlot, &HarnessStop),
     ) -> Result<DispatchOk, FailedOutcome>
     where
         F: Future<Output = Result<DispatchOk, FailedOutcome>>,

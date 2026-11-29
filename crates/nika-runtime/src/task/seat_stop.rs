@@ -24,7 +24,7 @@ use nika_kernel::ai::harness::HarnessStop;
 use nika_kernel::clock::ClockDyn;
 use serde_json::{Map, Value};
 
-use crate::dispatch::DispatchOk;
+use crate::dispatch::{DispatchOk, FailedDispatch};
 use crate::task::FailedOutcome;
 
 /// What a stopped seat turn's failure keeps on the task's timeout record.
@@ -49,6 +49,13 @@ where
         futures_util::future::Either::Left((result, _)) => Some(result),
         futures_util::future::Either::Right(((), _)) => None,
     }
+}
+
+/// A failed attempt once the task's stop was asked: the stop spent the budget, so the attempt
+/// loop never retries it or backs off, whatever the task's `retry:` names.
+pub(super) fn spent(mut failed: FailedDispatch, seat_stop: &HarnessStop) -> FailedDispatch {
+    failed.retry_forbidden |= seat_stop.is_requested();
+    failed
 }
 
 /// The timeout record's details: the `mcp:` call the attempt's drop stopped, and what the

@@ -136,6 +136,8 @@ pub nika_verb_agent::errors::VerbAgentError::HarnessStopped
 pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn
+pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite::code: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite::detail: alloc::string::String
@@ -807,6 +809,8 @@ pub nika_verb_agent::VerbAgentError::HarnessStopped
 pub nika_verb_agent::VerbAgentError::HarnessStopped::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::HarnessStopped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
+pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn
+pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::ImageWrite
 pub nika_verb_agent::VerbAgentError::ImageWrite::code: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageWrite::detail: alloc::string::String
@@ -996,6 +1000,7 @@ pub nika_verb_agent::AgentInput::permits: core::option::Option<nika_cap::permits
 pub nika_verb_agent::AgentInput::prompt: alloc::string::String
 pub nika_verb_agent::AgentInput::requirement: core::option::Option<nika_types::access::selection::AccessRequirement>
 pub nika_verb_agent::AgentInput::schema: core::option::Option<serde_json::value::Value>
+pub nika_verb_agent::AgentInput::seat_stop: core::option::Option<nika_kernel_ai::harness::stop::HarnessStop>
 pub nika_verb_agent::AgentInput::stopped: core::option::Option<nika_verb_invoke::mcp::StoppedCallSlot>
 pub nika_verb_agent::AgentInput::system: core::option::Option<alloc::string::String>
 pub nika_verb_agent::AgentInput::temperature: core::option::Option<f32>

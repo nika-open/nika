@@ -25,8 +25,7 @@ fn a_structured_capture_nobody_branches_on_names_what_it_swallows() {
     assert_eq!(hit.task, "s");
     assert!(
         hit.advice.contains("NIKA-EXEC-001"),
-        "the hint names the failure the author gave up: {}",
-        hit.advice
+        "the hint names the failure the author gave up"
     );
 
     // Reading the branch IS the legitimate use — nothing to say.
@@ -53,7 +52,10 @@ fn a_reasoning_model_without_a_thinking_budget_gets_the_teaching() {
         .find(|h| h.kind == "thinking-budget")
         .expect("a reasoning seat with a bare cap gets the teaching");
     assert_eq!(hit.task, "t");
-    assert!(hit.advice.contains("thinking:"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("thinking:"),
+        "a reasoning model without a thinking budget gets the teaching"
+    );
 
     // Declared thinking · a no-think model · a templated seat · no cap:
     // nothing to teach in any of the four.
@@ -90,11 +92,7 @@ fn a_prompt_without_a_default_names_its_headless_cost() {
         "--answer confirm=<value>",
         "`default:`",
     ] {
-        assert!(
-            hit.advice.contains(lesson),
-            "the hint teaches `{lesson}`: {}",
-            hit.advice
-        );
+        assert!(hit.advice.contains(lesson), "the hint teaches `{lesson}`");
     }
 
     // A declared default IS the unattended path — nothing to say.
@@ -119,7 +117,10 @@ fn non_tightening_after_terminal_beside_value_edge_is_redundant() {
         .iter()
         .find(|x| x.kind == "redundant-gate" && x.task == "b")
         .expect("the /008 hint fires");
-    assert!(hit.advice.contains("tighten to `success`"), "{hit:?}");
+    assert!(
+        hit.advice.contains("tighten to `success`"),
+        "non tightening after terminal beside value edge is redundant"
+    );
 }
 
 #[test]
@@ -131,7 +132,10 @@ fn tightening_after_success_beside_value_edge_is_meaningful() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    exec: { shell: \"true\" }\n  b:\n    after: { a: success }\n    with: { data: \"${{ tasks.a.output }}\" }\n    exec: { shell: \"true\" }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "redundant-gate"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "redundant-gate"),
+        "tightening after success beside value edge is meaningful"
+    );
 }
 
 #[test]
@@ -145,14 +149,14 @@ fn after_terminal_without_a_value_edge_is_not_flagged() {
     );
     assert!(
         !always.iter().any(|x| x.kind == "redundant-gate"),
-        "{always:?}"
+        "after terminal without a value edge is not flagged"
     );
     let report = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    exec: { shell: \"true\" }\n  b:\n    after: { a: terminal }\n    with: { outcome: \"${{ tasks.a.status }}\" }\n    exec: { shell: \"true\" }\n",
     );
     assert!(
         !report.iter().any(|x| x.kind == "redundant-gate"),
-        "{report:?}"
+        "after terminal without a value edge is not flagged"
     );
 }
 
@@ -161,7 +165,10 @@ fn unbounded_infer_gets_a_cost_hint() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer: { prompt: \"x\" }\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
-    assert!(h.iter().any(|x| x.kind == "cost" && x.task == "a"), "{h:?}");
+    assert!(
+        h.iter().any(|x| x.kind == "cost" && x.task == "a"),
+        "unbounded infer gets a cost hint"
+    );
 }
 
 #[test]
@@ -174,7 +181,10 @@ fn unconsumed_infer_is_dead_spend() {
     let h2 = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer: { prompt: \"x\", max_tokens: 10 }\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
-    assert!(!h2.iter().any(|x| x.kind == "dead-spend"), "{h2:?}");
+    assert!(
+        !h2.iter().any(|x| x.kind == "dead-spend"),
+        "unconsumed infer is dead spend"
+    );
 }
 
 /// A `${{ group.<name> }}` fold reads every task that declares `group:
@@ -188,7 +198,7 @@ fn group_members_read_by_a_fold_are_not_dead_spend() {
     assert!(
         !h.iter()
             .any(|x| x.kind == "dead-spend" && (x.task == "a" || x.task == "b")),
-        "a group member read by a fold is consumed: {h:?}"
+        "a group member read by a fold is consumed"
     );
     // Control: a third infer outside the group, read by nobody, still
     // spends unread tokens — exactly one hint, on that task.
@@ -200,7 +210,11 @@ fn group_members_read_by_a_fold_are_not_dead_spend() {
         .filter(|x| x.kind == "dead-spend")
         .map(|x| x.task.as_str())
         .collect();
-    assert_eq!(dead, ["stray"], "{h:?}");
+    assert_eq!(
+        dead,
+        ["stray"],
+        "group members read by a fold are not dead spend"
+    );
 }
 
 /// The first-day trap, taught where it is born: `outputs.r: ${{
@@ -213,17 +227,23 @@ fn envelope_bound_output_teaches_and_silences_dead_spend() {
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer: { prompt: \"x\", max_tokens: 10 }\noutputs:\n  r: ${{ tasks.a }}\n",
     );
     let env: Vec<_> = h.iter().filter(|x| x.kind == "envelope-output").collect();
-    assert_eq!(env.len(), 1, "{h:?}");
+    assert_eq!(
+        env.len(),
+        1,
+        "envelope bound output teaches and silences dead spend"
+    );
     assert_eq!(env[0].task, "a");
-    assert!(env[0].advice.contains("outputs.r"), "{}", env[0].advice);
+    assert!(
+        env[0].advice.contains("outputs.r"),
+        "envelope bound output teaches and silences dead spend"
+    );
     assert!(
         env[0].advice.contains("${{ tasks.a.output }}"),
-        "the fix is spelled: {}",
-        env[0].advice
+        "the fix is spelled"
     );
     assert!(
         !h.iter().any(|x| x.kind == "dead-spend"),
-        "one voice — the envelope binding IS consumption: {h:?}"
+        "one voice — the envelope binding IS consumption"
     );
     // A bare envelope in a GATE is plumbing, not a trap — silent.
     let gate = hints_of(
@@ -231,7 +251,7 @@ fn envelope_bound_output_teaches_and_silences_dead_spend() {
     );
     assert!(
         !gate.iter().any(|x| x.kind == "envelope-output"),
-        "{gate:?}"
+        "envelope bound output teaches and silences dead spend"
     );
 }
 
@@ -242,13 +262,16 @@ fn deeply_referenced_unschema_d_output_gets_a_typing_hint() {
     );
     assert!(
         h.iter().any(|x| x.kind == "typing" && x.task == "a"),
-        "{h:?}"
+        "a deeply referenced output without a schema gets a typing hint"
     );
     // shallow consumption only → no typing hint
     let h2 = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer: { prompt: \"x\", max_tokens: 10 }\n  b:\n    with: { whole: \"${{ tasks.a.output }}\" }\n    exec: { shell: \"echo ${{ with.whole }}\" }\n",
     );
-    assert!(!h2.iter().any(|x| x.kind == "typing"), "{h2:?}");
+    assert!(
+        !h2.iter().any(|x| x.kind == "typing"),
+        "a shallow read of the output gets no typing hint"
+    );
 }
 
 #[test]
@@ -259,13 +282,16 @@ fn effectful_without_permits_gets_no_hint_the_error_owns_it() {
     let h = hints_of("nika: w\ntasks:\n  t:\n    exec: { shell: \"echo hi\" }\n");
     assert!(
         !h.iter().any(|x| x.kind == "permits"),
-        "the error owns the absent+effects case: {h:?}"
+        "the error owns the absent+effects case"
     );
     // boundary declared → no hint either (unchanged).
     let h2 = hints_of(
         "nika: w\npermits: { exec: true }\ntasks:\n  t:\n    exec: { shell: \"echo hi\" }\n",
     );
-    assert!(!h2.iter().any(|x| x.kind == "permits"), "{h2:?}");
+    assert!(
+        !h2.iter().any(|x| x.kind == "permits"),
+        "effectful without permits gets no hint the error owns it"
+    );
 }
 
 #[test]
@@ -277,15 +303,21 @@ fn structured_exec_parsing_stdout_json_gets_capture_hint() {
         .iter()
         .find(|x| x.kind == "exec-json-capture" && x.task == "crawl")
         .expect("capture hint");
-    assert!(hit.advice.contains("capture: stdout"), "{hit:?}");
-    assert!(hit.advice.contains("exit_code"), "{hit:?}");
+    assert!(
+        hit.advice.contains("capture: stdout"),
+        "structured exec parsing stdout json gets capture hint"
+    );
+    assert!(
+        hit.advice.contains("exit_code"),
+        "structured exec parsing stdout json gets capture hint"
+    );
 
     let intentional = hints_of(
         "nika: w\npermits: { exec: true }\ntasks:\n  probe:\n    exec:\n      command: [\"false\"]\n      capture: structured\n    extract:\n      exit_code: \".exit_code\"\n",
     );
     assert!(
         !intentional.iter().any(|x| x.kind == "exec-json-capture"),
-        "{intentional:?}"
+        "structured exec parsing stdout json gets capture hint"
     );
 
     // The MIXED task — one binding parses stdout JSON, ANOTHER branches on
@@ -296,7 +328,7 @@ fn structured_exec_parsing_stdout_json_gets_capture_hint() {
     );
     assert!(
         !mixed.iter().any(|x| x.kind == "exec-json-capture"),
-        "{mixed:?}"
+        "structured exec parsing stdout json gets capture hint"
     );
 
     // Substring lookalike — the binding CONTAINS both `.stdout` and
@@ -307,7 +339,7 @@ fn structured_exec_parsing_stdout_json_gets_capture_hint() {
     );
     assert!(
         !lookalike.iter().any(|x| x.kind == "exec-json-capture"),
-        "{lookalike:?}"
+        "structured exec parsing stdout json gets capture hint"
     );
 }
 
@@ -321,7 +353,7 @@ fn consumption_inside_nested_with_json_counts() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "dead-spend"),
-        "consumed via nested with JSON: {h:?}"
+        "consumed via nested with JSON"
     );
 }
 
@@ -333,7 +365,10 @@ fn pure_compute_hints_stay_silent_in_this_lane() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer: { prompt: \"x\", max_tokens: 10 }\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "permits"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "permits"),
+        "pure compute hints stay silent in this lane"
+    );
 }
 
 #[test]
@@ -345,13 +380,16 @@ fn open_object_schema_gets_the_strictness_hint() {
     );
     assert!(
         open.iter().any(|h| h.kind == "strictness" && h.task == "a"),
-        "{open:?}"
+        "open object schema gets the strictness hint"
     );
     // closed at every object node → no hint
     let closed = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: \"x\"\n      max_tokens: 10\n      schema:\n        type: object\n        additionalProperties: false\n        properties:\n          s: { type: string }\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
-    assert!(!closed.iter().any(|h| h.kind == "strictness"), "{closed:?}");
+    assert!(
+        !closed.iter().any(|h| h.kind == "strictness"),
+        "a closed object schema gets no strictness hint"
+    );
 }
 
 #[test]
@@ -364,7 +402,7 @@ fn nested_open_object_is_found_one_hint_per_task() {
     assert_eq!(
         h.iter().filter(|x| x.kind == "strictness").count(),
         1,
-        "{h:?}"
+        "nested open object is found one hint per task"
     );
 }
 
@@ -386,12 +424,12 @@ fn grammar_blind_keywords_get_the_portability_hint() {
     assert_eq!(hit.task, "a");
     assert!(
         hit.advice.contains("`uniqueItems`") && hit.advice.contains("`not`"),
-        "{hit:?}"
+        "grammar blind keywords get the portability hint"
     );
     assert_eq!(
         h.iter().filter(|x| x.kind == "schema-portability").count(),
         1,
-        "one hint per task: {h:?}"
+        "one hint per task"
     );
 }
 
@@ -406,14 +444,14 @@ fn conditional_family_flags_only_when_it_binds() {
         bound
             .iter()
             .any(|x| x.kind == "schema-portability" && x.advice.contains("`if/then/else`")),
-        "{bound:?}"
+        "conditional family flags only when it binds"
     );
     let bare = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: \"x\"\n      max_tokens: 10\n      schema:\n        type: object\n        additionalProperties: false\n        properties:\n          x: { type: string }\n        if:\n          required: [x]\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
     assert!(
         !bare.iter().any(|x| x.kind == "schema-portability"),
-        "{bare:?}"
+        "conditional family flags only when it binds"
     );
 }
 
@@ -425,7 +463,10 @@ fn portability_hint_reads_keywords_not_property_names() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: \"x\"\n      max_tokens: 10\n      schema:\n        type: object\n        additionalProperties: false\n        properties:\n          not: { type: string }\n          tags:\n            type: array\n            uniqueItems: false\n            items: { type: string }\noutputs:\n  r: ${{ tasks.a.output }}\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "schema-portability"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "schema-portability"),
+        "portability hint reads keywords not property names"
+    );
 }
 
 #[test]
@@ -433,7 +474,10 @@ fn schema_d_task_gets_no_typing_hint() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: \"x\"\n      max_tokens: 10\n      schema:\n        type: object\n        properties:\n          field: { type: string }\n  b:\n    with: { f: \"${{ tasks.a.output.field }}\" }\n    exec: { shell: \"echo ${{ with.f }}\" }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "typing"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "typing"),
+        "a task with a schema gets no typing hint"
+    );
 }
 
 #[test]
@@ -443,7 +487,10 @@ fn retried_exec_warns_at_least_once_semantics() {
     );
     let hit = h.iter().find(|x| x.kind == "retry-effects").expect("hint");
     assert_eq!(hit.task, "deploy");
-    assert!(hit.advice.contains("at-least-once"), "{hit:?}");
+    assert!(
+        hit.advice.contains("at-least-once"),
+        "retried exec warns at least once semantics"
+    );
 }
 
 #[test]
@@ -452,7 +499,10 @@ fn retried_mcp_tool_warns_no_idempotency_contract() {
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  post:\n    retry: { max_attempts: 2 }\n    invoke:\n      tool: mcp:slack/send\n      args: { text: \"hi\" }\n",
     );
     let hit = h.iter().find(|x| x.kind == "retry-effects").expect("hint");
-    assert!(hit.advice.contains("mcp:slack/send"), "{hit:?}");
+    assert!(
+        hit.advice.contains("mcp:slack/send"),
+        "retried mcp tool warns no idempotency contract"
+    );
 }
 
 #[test]
@@ -464,7 +514,10 @@ fn retried_notify_webhook_warns_duplicate_side_effect() {
     );
     let hit = h.iter().find(|x| x.kind == "retry-effects").expect("hint");
     assert_eq!(hit.task, "alert");
-    assert!(hit.advice.contains("nika:notify"), "{hit:?}");
+    assert!(
+        hit.advice.contains("nika:notify"),
+        "retried notify webhook warns duplicate side effect"
+    );
 }
 
 #[test]
@@ -478,7 +531,7 @@ fn retried_fetch_post_is_a_finding_not_a_hint() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "retry-effects"),
-        "the retired fetch arm emits no hint: {h:?}"
+        "the retired fetch arm emits no hint"
     );
 }
 
@@ -489,7 +542,10 @@ fn retried_fetch_post_with_idempotency_key_makes_no_claim() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  post:\n    retry: { max_attempts: 2 }\n    invoke:\n      tool: nika:fetch\n      args:\n        url: \"https://api.example.com/items\"\n        method: POST\n        headers: { idempotency-key: \"${{ inputs.order_id }}\" }\n        body: { a: 1 }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "retry-effects"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "retry-effects"),
+        "retried fetch post with idempotency key makes no claim"
+    );
 }
 
 #[test]
@@ -501,14 +557,14 @@ fn retried_fetch_get_makes_no_claim() {
     );
     assert!(
         !explicit.iter().any(|x| x.kind == "retry-effects"),
-        "{explicit:?}"
+        "retried fetch get makes no claim"
     );
     let defaulted = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  probe:\n    retry: { max_attempts: 3 }\n    invoke:\n      tool: nika:fetch\n      args: { url: \"https://api.example.com/health\" }\n",
     );
     assert!(
         !defaulted.iter().any(|x| x.kind == "retry-effects"),
-        "{defaulted:?}"
+        "retried fetch get makes no claim"
     );
 }
 
@@ -519,7 +575,10 @@ fn retried_write_makes_no_claim() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  save:\n    retry: { max_attempts: 2 }\n    invoke:\n      tool: nika:write\n      args: { path: out.md, content: \"x\" }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "retry-effects"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "retry-effects"),
+        "retried write makes no claim"
+    );
 }
 
 #[test]
@@ -534,7 +593,10 @@ fn retry_on_contracted_effects_makes_no_claim() {
     let h = hints_of(
         "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  ask:\n    retry: { max_attempts: 3 }\n    infer:\n      prompt: \"x\"\n      max_tokens: 10\n  save:\n    retry: { max_attempts: 3 }\n    with: { content: \"${{ tasks.ask.output }}\" }\n    invoke:\n      tool: nika:write\n      args: { path: out.md, content: \"${{ with.content }}\" }\n  once:\n    retry: { max_attempts: 1 }\n    after: { save: success }\n    exec: { shell: \"true\" }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "retry-effects"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "retry-effects"),
+        "retry on contracted effects makes no claim"
+    );
 }
 
 // ─── secrets-store hint pipeline ───────────────────────────────────
@@ -562,7 +624,10 @@ fn referenced_vault_secret_gets_the_secrets_store_hint() {
         .find(|x| x.kind == "secrets-store")
         .expect("secrets-store hint");
     assert_eq!(hit.task, "-");
-    assert!(hit.advice.contains("secrets.FOO"), "{hit:?}");
+    assert!(
+        hit.advice.contains("secrets.FOO"),
+        "referenced vault secret gets the secrets store hint"
+    );
 }
 
 /// The hint states the contract as it is: spec 01 §secrets withdrew `vault`,
@@ -580,10 +645,22 @@ fn the_vault_hint_names_the_withdrawal_and_the_run_code() {
         .expect("secrets-store hint");
     let help = crate::hints::hint_help("secrets-store").expect("catalog row");
     for said in [hit.advice.as_str(), help] {
-        assert!(said.contains("withdrawn from the contract"), "{said}");
-        assert!(said.contains("NIKA-VAR-001"), "{said}");
-        assert!(!said.contains("NIKA-1702"), "{said}");
-        assert!(!said.contains("until vault resolution ships"), "{said}");
+        assert!(
+            said.contains("withdrawn from the contract"),
+            "the vault hint names the withdrawal and the run code"
+        );
+        assert!(
+            said.contains("NIKA-VAR-001"),
+            "the vault hint names the withdrawal and the run code"
+        );
+        assert!(
+            !said.contains("NIKA-1702"),
+            "the vault hint names the withdrawal and the run code"
+        );
+        assert!(
+            !said.contains("until vault resolution ships"),
+            "the vault hint names the withdrawal and the run code"
+        );
     }
 }
 
@@ -597,7 +674,10 @@ fn unreferenced_vault_secret_gets_no_hint() {
     let h = hints_of(
         "nika: w\nsecrets:\n  FOO:\n    source: vault\n    key: prod/foo\ntasks:\n  t:\n    exec: { shell: \"echo hi\" }\n",
     );
-    assert!(!h.iter().any(|x| x.kind == "secrets-store"), "{h:?}");
+    assert!(
+        !h.iter().any(|x| x.kind == "secrets-store"),
+        "unreferenced vault secret gets no hint"
+    );
 }
 
 #[test]
@@ -639,7 +719,7 @@ fn secret_referenced_only_in_task_field_is_found() {
     assert!(
         h.iter()
             .any(|x| x.kind == "secrets-store" && x.advice.contains("secrets.FOO")),
-        "{h:?}"
+        "secret referenced only in task field is found"
     );
 }
 
@@ -748,7 +828,7 @@ fn secret_referenced_inside_invoke_args_json_is_found() {
     assert!(
         h.iter()
             .any(|x| x.kind == "secrets-store" && x.advice.contains("secrets.FOO")),
-        "{h:?}"
+        "secret referenced inside invoke args json is found"
     );
 }
 
@@ -764,13 +844,12 @@ fn unwrapped_output_ref_is_hinted_wrapped_is_silent() {
     let hit = h
         .iter()
         .find(|x| x.kind == "unwrapped-ref")
-        .unwrap_or_else(|| panic!("expected unwrapped-ref: {h:?}"));
+        .unwrap_or_else(|| panic!("expected unwrapped-ref"));
     assert_eq!(hit.task, "just_count");
     assert!(
         hit.advice.contains("literal string")
             && hit.advice.contains("${{ tasks.data.output.count }}"),
-        "{}",
-        hit.advice
+        "unwrapped output ref is hinted wrapped is silent"
     );
 
     // A properly wrapped output is SILENT (the common correct case).
@@ -779,7 +858,7 @@ fn unwrapped_output_ref_is_hinted_wrapped_is_silent() {
     );
     assert!(
         !wrapped.iter().any(|x| x.kind == "unwrapped-ref"),
-        "{wrapped:?}"
+        "unwrapped output ref is hinted wrapped is silent"
     );
 
     // A genuine string constant that is NOT a namespace path is silent.
@@ -788,7 +867,7 @@ fn unwrapped_output_ref_is_hinted_wrapped_is_silent() {
     );
     assert!(
         !plain.iter().any(|x| x.kind == "unwrapped-ref"),
-        "{plain:?}"
+        "unwrapped output ref is hinted wrapped is silent"
     );
 }
 
@@ -804,11 +883,13 @@ fn a_deadline_against_an_undeclared_clock_is_hinted() {
         .find(|x| x.kind == "run-clock")
         .expect("the undeclared-clock hint fires");
     assert_eq!(hit.task, "-", "one workflow-level row");
-    assert!(hit.advice.contains("1 task(s)"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("1 task(s)"),
+        "a deadline against an undeclared clock is hinted"
+    );
     assert!(
         hit.advice.contains("run: { clock: system }"),
-        "the fix is spelled: {}",
-        hit.advice
+        "the fix is spelled"
     );
 }
 
@@ -820,18 +901,21 @@ fn the_run_clock_hint_stays_silent_when_the_clock_is_named() {
     );
     assert!(
         !explicit.iter().any(|x| x.kind == "run-clock"),
-        "{explicit:?}"
+        "the run clock hint stays silent when the clock is named"
     );
     // Deterministic entropy binds the virtual clock by law — named too.
     let seeded = hints_of(
         "nika: w\nrun: { entropy: { seeded: 42 } }\ntasks:\n  slow:\n    exec: { command: [\"sleep\", \"1\"] }\n    timeout: \"5m\"\n",
     );
-    assert!(!seeded.iter().any(|x| x.kind == "run-clock"), "{seeded:?}");
+    assert!(
+        !seeded.iter().any(|x| x.kind == "run-clock"),
+        "the run clock hint stays silent when the clock is named"
+    );
     // No deadline at all — nothing to teach.
     let no_timeout = hints_of("nika: w\ntasks:\n  fast:\n    exec: { command: [\"true\"] }\n");
     assert!(
         !no_timeout.iter().any(|x| x.kind == "run-clock"),
-        "{no_timeout:?}"
+        "the run clock hint stays silent when the clock is named"
     );
 }
 
@@ -841,8 +925,11 @@ fn the_run_clock_hint_counts_every_deadline_once() {
         "nika: w\nrun: { entropy: ambient }\ntasks:\n  a:\n    exec: { command: [\"true\"] }\n    timeout: \"30s\"\n  b:\n    exec: { command: [\"true\"] }\n    timeout: \"30s\"\n",
     );
     let hits: Vec<_> = h.iter().filter(|x| x.kind == "run-clock").collect();
-    assert_eq!(hits.len(), 1, "one deduped row: {hits:?}");
-    assert!(hits[0].advice.contains("2 task(s)"), "{}", hits[0].advice);
+    assert_eq!(hits.len(), 1, "one deduped row");
+    assert!(
+        hits[0].advice.contains("2 task(s)"),
+        "the run clock hint counts every deadline once"
+    );
 }
 
 #[test]
@@ -855,14 +942,17 @@ fn digit_string_enum_is_hinted_words_are_silent() {
         .find(|x| x.kind == "digit-string-enum")
         .expect("digit-string-enum");
     assert_eq!(hit.task, "t");
-    assert!(hit.advice.contains("integer"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("integer"),
+        "digit string enum is hinted words are silent"
+    );
 
     let words = hints_of(
         "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer:\n      prompt: x\n      max_tokens: 10\n      schema:\n        type: object\n        properties:\n          n: { type: string, enum: [none, S, M] }\noutputs:\n  r: ${{ tasks.t.output }}\n",
     );
     assert!(
         !words.iter().any(|x| x.kind == "digit-string-enum"),
-        "{words:?}"
+        "digit string enum is hinted words are silent"
     );
 }
 
@@ -876,7 +966,7 @@ fn hash_of_an_object_task_output_does_not_hint_tojson() {
     assert!(
         !h.iter()
             .any(|x| x.advice.contains("tojson") || x.advice.contains("to_json")),
-        "object-shaped hash content must not be hinted to | tojson: {h:?}"
+        "object-shaped hash content must not be hinted to | tojson"
     );
 }
 
@@ -888,7 +978,7 @@ fn inspect_invoke_is_not_hinted_as_unwired() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "inspect-unwired"),
-        "inspect is wired: {h:?}"
+        "inspect is wired"
     );
 }
 
@@ -902,14 +992,17 @@ fn markdown_glob_without_readme_exclude_is_hinted() {
         .find(|x| x.kind == "glob-readme")
         .expect("glob-readme");
     assert_eq!(hit.task, "find");
-    assert!(hit.advice.contains("README"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("README"),
+        "markdown glob without readme exclude is hinted"
+    );
 
     let excluded = hints_of(
         "nika: w\npermits: { tools: [\"nika:glob\"], fs: { read: [\"held\"] } }\ntasks:\n  find:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"held/*.md\", exclude: \"**/README.md\" } }\n",
     );
     assert!(
         !excluded.iter().any(|x| x.kind == "glob-readme"),
-        "{excluded:?}"
+        "markdown glob without readme exclude is hinted"
     );
 }
 
@@ -920,19 +1013,25 @@ fn jq_as_then_bare_map_is_hinted() {
     );
     let hit = h.iter().find(|x| x.kind == "jq-as-map").expect("jq-as-map");
     assert_eq!(hit.task, "score");
-    assert!(hit.advice.contains("$name | map"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("$name | map"),
+        "jq as then bare map is hinted"
+    );
 
     let ok = hints_of(
         "nika: w\npermits: { tools: [\"nika:jq\"] }\ntasks:\n  score:\n    invoke:\n      tool: nika:jq\n      args:\n        input: []\n        expression: |\n          . as $c\n          | ($c | map(.n))\n",
     );
-    assert!(!ok.iter().any(|x| x.kind == "jq-as-map"), "{ok:?}");
+    assert!(
+        !ok.iter().any(|x| x.kind == "jq-as-map"),
+        "jq as then bare map is hinted"
+    );
 
     let oneline = hints_of(
         "nika: w\npermits: { tools: [\"nika:jq\"] }\ntasks:\n  score:\n    invoke: { tool: nika:jq, args: { input: [], expression: \". as $c | map(.n)\" } }\n",
     );
     assert!(
         oneline.iter().any(|x| x.kind == "jq-as-map"),
-        "one-liner . as $c | map( must hint: {oneline:?}"
+        "one-liner . as $c | map( must hint"
     );
 }
 
@@ -947,7 +1046,7 @@ fn jq_as_map_admits_a_map_from_any_bound_name() {
     );
     assert!(
         !chained.iter().any(|x| x.kind == "jq-as-map"),
-        "a map piped from a bound name is explicit: {chained:?}"
+        "a map piped from a bound name is explicit"
     );
 
     // A law that walks several bound names is the common shape of a ledger.
@@ -956,7 +1055,7 @@ fn jq_as_map_admits_a_map_from_any_bound_name() {
     );
     assert!(
         !ledger.iter().any(|x| x.kind == "jq-as-map"),
-        "a multi-name law is explicit throughout: {ledger:?}"
+        "a multi-name law is explicit throughout"
     );
 
     // The real defect still fires: a bare map( inside a later construct maps
@@ -966,7 +1065,7 @@ fn jq_as_map_admits_a_map_from_any_bound_name() {
     );
     assert!(
         bare.iter().any(|x| x.kind == "jq-as-map"),
-        "a bare map after a binding must still hint: {bare:?}"
+        "a bare map after a binding must still hint"
     );
 }
 
@@ -1000,10 +1099,7 @@ fn jq_as_map_admits_a_map_piped_from_a_field() {
         );
         let h = hints_of(&yaml);
         let fired = h.iter().any(|x| x.kind == "jq-as-map");
-        assert_eq!(
-            fired, *want_hint,
-            "shape `{expr}` want_hint={want_hint} hints={h:?}"
-        );
+        assert_eq!(fired, *want_hint, "shape `{expr}`: want_hint={want_hint}");
     }
 }
 
@@ -1035,10 +1131,7 @@ fn jq_as_map_ignores_a_binding_inside_the_map_body() {
         );
         let h = hints_of(&yaml);
         let fired = h.iter().any(|x| x.kind == "jq-as-map");
-        assert_eq!(
-            fired, *want_hint,
-            "shape `{expr}` want_hint={want_hint} hints={h:?}"
-        );
+        assert_eq!(fired, *want_hint, "shape `{expr}`: want_hint={want_hint}");
     }
 }
 
@@ -1052,7 +1145,10 @@ fn assert_after_a_write_names_the_quarantine() {
         .find(|x| x.kind == "assert-quarantine")
         .expect("assert-quarantine");
     assert_eq!(hit.task, "gate");
-    assert!(hit.advice.contains("quarantine"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("quarantine"),
+        "assert after a write names the quarantine"
+    );
 }
 
 #[test]
@@ -1065,14 +1161,17 @@ fn infer_that_assigns_a_belt_is_the_law_hint() {
         .find(|x| x.kind == "infer-as-law")
         .expect("infer-as-law");
     assert_eq!(hit.task, "judge");
-    assert!(hit.advice.contains("13-extract-then-law"), "{}", hit.advice);
+    assert!(
+        hit.advice.contains("13-extract-then-law"),
+        "infer that assigns a belt is the law hint"
+    );
 
     let extract = hints_of(
         "nika: w\nmodel: mock/echo\ntasks:\n  facts:\n    infer:\n      prompt: |\n        Extract facts only. Never assign a belt.\n      max_tokens: 64\noutputs:\n  r: ${{ tasks.facts.output }}\n",
     );
     assert!(
         !extract.iter().any(|x| x.kind == "infer-as-law"),
-        "a never-assign extract stays silent: {extract:?}"
+        "a never-assign extract stays silent"
     );
 }
 
@@ -1086,7 +1185,7 @@ fn a_locale_infer_after_extract_is_not_the_law() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "infer-as-law"),
-        "locale id is language, not the law: {h:?}"
+        "locale id is language, not the law"
     );
 }
 
@@ -1100,7 +1199,10 @@ fn infer_then_jq_without_a_const_assert_is_unproven_law() {
         .find(|x| x.kind == "unproven-law")
         .expect("unproven-law");
     assert_eq!(hit.task, "score");
-    assert!(!paid_ready(&h), "{h:?}");
+    assert!(
+        !paid_ready(&h),
+        "infer then jq without a const assert is unproven law"
+    );
 }
 
 #[test]
@@ -1110,7 +1212,7 @@ fn a_const_fixture_assert_compiles_the_law() {
     );
     assert!(
         !h.iter().any(|x| x.kind == "unproven-law"),
-        "const-fixture assert compiles the law: {h:?}"
+        "const-fixture assert compiles the law"
     );
 }
 
@@ -1134,7 +1236,7 @@ fn unproven_law_stamps_compiled_false_and_next() {
         next.get("advice")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|a| a.contains("13-extract-then-law")),
-        "{next}"
+        "unproven law stamps compiled false and next"
     );
 }
 
@@ -1144,7 +1246,10 @@ fn a_const_fixture_stamps_compiled_true() {
         "nika: w\nmodel: mock/echo\npermits: { tools: [\"nika:jq\", \"nika:assert\"] }\nconst:\n  cases: [null]\ntasks:\n  facts:\n    infer: { prompt: extract, max_tokens: 8 }\n  score:\n    with: { facts: \"${{ tasks.facts.output }}\" }\n    invoke: { tool: nika:jq, args: { input: \"${{ with.facts }}\", expression: \".\" } }\n  prove:\n    invoke: { tool: nika:jq, args: { input: \"${{ const.cases }}\", expression: \".\" } }\n  check:\n    with: { ok: \"${{ tasks.prove.output }}\" }\n    invoke: { tool: nika:assert, args: { condition: \"${{ with.ok != null }}\", message: compiled } }\noutputs:\n  r: ${{ tasks.score.output }}\n",
     );
     assert_eq!(obj.get("compiled"), Some(&serde_json::json!(true)));
-    assert!(obj.get("next").is_none(), "{obj:?}");
+    assert!(
+        obj.get("next").is_none(),
+        "a const fixture stamps compiled true"
+    );
 }
 
 /// B22 / issue 1277: a per-task `model:` pin is envelope-only.
@@ -1157,19 +1262,19 @@ fn envelope_model_hint_names_the_pin() {
         hints
             .iter()
             .any(|h| h.kind == "envelope-model" && h.task == "b"),
-        "task b's pin is named: {hints:?}"
+        "task b's pin is named"
     );
     assert!(
         !hints
             .iter()
             .any(|h| h.kind == "envelope-model" && h.task == "a"),
-        "envelope-only task a is silent: {hints:?}"
+        "envelope-only task a is silent"
     );
     assert!(
         hints
             .iter()
             .any(|h| h.kind == "envelope-model" && h.advice.contains("envelope-only")),
-        "{hints:?}"
+        "envelope model hint names the pin"
     );
 }
 
@@ -1225,12 +1330,14 @@ tasks:
         let h = hints
             .iter()
             .find(|h| h.kind == "fail-open-consent")
-            .unwrap_or_else(|| panic!("no fail-open hint: {hints:?}"));
-        assert!(h.advice.contains("default: false"), "{}", h.advice);
+            .unwrap_or_else(|| panic!("no fail-open hint"));
+        assert!(
+            h.advice.contains("default: false"),
+            "a fail open default over an effect is named"
+        );
         assert!(
             h.advice.contains('`') && h.advice.contains("ask"),
-            "{}",
-            h.advice
+            "a fail open default over an effect is named"
         );
     }
 
@@ -1241,7 +1348,7 @@ tasks:
         let hints = hints_of(&gate_over_an_effect(", default: false"));
         assert!(
             !hints.iter().any(|h| h.kind == "fail-open-consent"),
-            "fail-closed must not be flagged: {hints:?}"
+            "fail-closed must not be flagged"
         );
     }
 
@@ -1263,7 +1370,7 @@ tasks:
         );
         assert!(
             !hints.iter().any(|h| h.kind == "fail-open-consent"),
-            "no effect, nothing to open: {hints:?}"
+            "no effect, nothing to open"
         );
     }
 
@@ -1275,14 +1382,13 @@ tasks:
         let h = hints
             .iter()
             .find(|h| h.kind == "headless-prompt")
-            .unwrap_or_else(|| panic!("no headless hint: {hints:?}"));
+            .unwrap_or_else(|| panic!("no headless hint"));
         assert!(
             h.advice.contains("gate without `default:`")
                 && h.advice.contains("=false")
                 && h.advice.contains("does not pause for a human")
                 && !h.advice.contains("declare `default: false`"),
-            "over an effect the advice must preserve the human pause: {}",
-            h.advice
+            "over an effect the advice must preserve the human pause"
         );
     }
 
@@ -1305,11 +1411,10 @@ tasks:
         let h = hints
             .iter()
             .find(|h| h.kind == "headless-prompt")
-            .unwrap_or_else(|| panic!("no headless hint: {hints:?}"));
+            .unwrap_or_else(|| panic!("no headless hint"));
         assert!(
             !h.advice.contains("default: false"),
-            "nothing to fail closed over here: {}",
-            h.advice
+            "nothing to fail closed over here"
         );
     }
 }
@@ -1332,33 +1437,33 @@ fn a_mustache_island_or_a_shell_sigil_is_named_as_literal_text() {
     assert_eq!(
         silent.len(),
         3,
-        "prompt mustache · with sigil · with mustache: {silent:#?}"
+        "prompt mustache · with sigil · with mustache"
     );
     assert!(
         silent
             .iter()
             .any(|a| a.contains("`{{ inputs.topic }}` in `a`")
                 && a.contains("the reference form is `${{ inputs.topic }}`")),
-        "the prompt island names its reference form: {silent:#?}"
+        "the prompt island names its reference form"
     );
     assert!(
         silent
             .iter()
             .any(|a| a.contains("`$a` bound to `with.d` of `b`")
                 && a.contains("`${{ tasks.a.output }}`")),
-        "the sigil names the binding form: {silent:#?}"
+        "the sigil names the binding form"
     );
     assert!(
         silent
             .iter()
             .any(|a| a.contains("`{{ inputs.topic }}` bound to `with.g` of `b`")),
-        "the with-value island is named too: {silent:#?}"
+        "the with-value island is named too"
     );
     assert!(
         !silent
             .iter()
             .any(|a| a.contains("$100") || a.contains("tasks.a.output }}` bound")),
-        "a dollar amount and a real island stay silent: {silent:#?}"
+        "a dollar amount and a real island stay silent"
     );
 }
 
@@ -1369,7 +1474,7 @@ fn the_shells_own_sigils_and_prose_braces_stay_silent() {
     );
     assert!(
         !hints.iter().any(|h| h.kind == "silent-literal"),
-        "argv `$HOME` is the shell's business and `{{ not a ref }}` is prose: {hints:#?}"
+        "argv `$HOME` is the shell's business and `{{ not a ref }}` is prose"
     );
 }
 
@@ -1388,16 +1493,11 @@ fn a_literal_documentation_host_is_named_before_the_run_dials_it() {
         .expect("a documentation host is named before the run dials it");
     assert_eq!(hit.task, "page");
     for lesson in ["`example.com`", "NIKA-BUILTIN-FETCH-001", "on_error"] {
-        assert!(
-            hit.advice.contains(lesson),
-            "the hint teaches `{lesson}`: {}",
-            hit.advice
-        );
+        assert!(hit.advice.contains(lesson), "the hint teaches `{lesson}`");
     }
     assert!(
         !hit.advice.contains("mock/echo"),
-        "the model seat never governs the builtin plane, so no rehearsal clause: {}",
-        hit.advice
+        "the model seat never governs the builtin plane, so no rehearsal clause"
     );
 
     // The author who already owns the failure hears nothing (05-fetch-chain
@@ -1407,7 +1507,7 @@ fn a_literal_documentation_host_is_named_before_the_run_dials_it() {
     );
     assert!(
         !owned.iter().any(|h| h.kind == "documentation-host"),
-        "an owned failure is not previewed: {owned:?}"
+        "an owned failure is not previewed"
     );
 
     // `nika:notify` shares the net effect and fails with its own code.
@@ -1418,11 +1518,13 @@ fn a_literal_documentation_host_is_named_before_the_run_dials_it() {
         .iter()
         .find(|h| h.kind == "documentation-host")
         .expect("a webhook to a documentation host is named");
-    assert!(hook.advice.contains("notifies"), "{}", hook.advice);
+    assert!(
+        hook.advice.contains("notifies"),
+        "a literal documentation host is named before the run dials it"
+    );
     assert!(
         hook.advice.contains("NIKA-BUILTIN-NOTIFY-002"),
-        "{}",
-        hook.advice
+        "a literal documentation host is named before the run dials it"
     );
 
     // A real host is the run's business, not the check's.
@@ -1431,7 +1533,7 @@ fn a_literal_documentation_host_is_named_before_the_run_dials_it() {
     );
     assert!(
         !real.iter().any(|h| h.kind == "documentation-host"),
-        "a real host says nothing: {real:?}"
+        "a real host says nothing"
     );
 }
 
@@ -1439,4 +1541,5 @@ fn check_of(yaml: &str) -> crate::CheckReport {
     crate::check(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
 }
 
+mod advice_clears;
 mod credit_gates;

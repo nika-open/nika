@@ -4494,6 +4494,7 @@ dependencies = [
 name = "nika-cap"
 version = "0.125.2"
 dependencies = [
+ "jaq-core",
  "nika-types",
  "proptest",
  "serde",

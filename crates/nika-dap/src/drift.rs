@@ -409,6 +409,11 @@ impl BodyUsage {
         for task in &wf.tasks {
             u.eat_action(&task.value.action);
         }
+        // A `prompt` / `system` / `schema` `{ file: }` is read under `permits.fs.read`
+        // (spec 02 §Project files): the grant covering it is a USE.
+        for (_, _, reference) in nika_schema::project_file_refs(wf) {
+            offer(&mut u.reads, Some(reference.path.value.clone()));
+        }
         u
     }
 
@@ -483,7 +488,6 @@ impl BodyUsage {
                     }
                     None => {}
                 }
-                self.eat_multipart_parts(a);
                 self.eat_secondary_reads(a);
             }
             RawAction::Agent(a) => {
@@ -557,8 +561,9 @@ impl BodyUsage {
     }
 
     /// The read slots the single `path_arg` leaves out
-    /// ([`nika_cap::secondary_read_slots`] · `nika:image_compose`'s
-    /// `inputs[]`): each literal input is a read the run needs, so the grant
+    /// ([`nika_cap::secondary_read_slots`] · each `image_compose` input, each
+    /// `fetch` `multipart:` file part): each literal input is a read the run
+    /// needs, so the grant
     /// covering it is a USE — never `declared-but-unused` advice that would
     /// order the removal of a read the run requires (the gauntlet's C-D1
     /// class). A templated list or element poisons the set: no claim.
@@ -571,28 +576,6 @@ impl BodyUsage {
                     offer(&mut self.reads, Some(p.to_owned()));
                 }
                 _ => offer(&mut self.reads, None),
-            }
-        }
-    }
-
-    /// A `nika:fetch` `multipart:` file part's `path` is fs.read-gated at
-    /// run (the defs contract: "path is permits.fs.read-gated") — each
-    /// literal part path is a read; a `${{ }}` one poisons the set; a text
-    /// part (`{name, value}`) touches no fs.
-    fn eat_multipart_parts(&mut self, a: &RawInvokeAction) {
-        let Some(parts) = a
-            .args
-            .as_ref()
-            .and_then(|s| s.value.get("multipart"))
-            .and_then(serde_json::Value::as_array)
-        else {
-            return;
-        };
-        for part in parts {
-            match part.get("path").and_then(serde_json::Value::as_str) {
-                Some(p) if !p.contains("${{") => offer(&mut self.reads, Some(p.to_owned())),
-                Some(_) => offer(&mut self.reads, None),
-                None => {}
             }
         }
     }
@@ -827,11 +810,11 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|row| row.contains("`const.seed`")),
-            "{advice:?}"
+            "typo repair precedes deleting the referenced declaration"
         );
         assert!(
             advice.iter().any(|row| row.contains("`const.unused`")),
-            "{advice:?}"
+            "typo repair precedes deleting the referenced declaration"
         );
     }
 
@@ -842,7 +825,7 @@ mod tests {
         );
         assert!(
             advice.iter().any(|row| row.contains("`const.seed`")),
-            "{advice:?}"
+            "quoted lookalike is not a declaration use"
         );
     }
 
@@ -853,7 +836,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|row| row.contains("`const.seed`")),
-            "{advice:?}"
+            "unicode whitespace typo still withholds deletion advice"
         );
     }
 
@@ -862,18 +845,18 @@ mod tests {
         let advice = drifted(
             "nika: w\nconst:\n  topic: \"x\"\ninputs:\n  REGION: { type: string, required: false, default: \"eu\" }\nsecrets:\n  k: { source: env, key: K }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n",
         );
-        assert_eq!(advice.len(), 3, "{advice:?}");
+        assert_eq!(advice.len(), 3, "unused var env and secret are hinted");
         assert!(
             advice.iter().any(|a| a.contains("`const.topic`")),
-            "{advice:?}"
+            "unused var env and secret are hinted"
         );
         assert!(
             advice.iter().any(|a| a.contains("`inputs.REGION`")),
-            "{advice:?}"
+            "unused var env and secret are hinted"
         );
         assert!(
             advice.iter().any(|a| a.contains("`secrets.k`")),
-            "{advice:?}"
+            "unused var env and secret are hinted"
         );
     }
 
@@ -885,7 +868,7 @@ mod tests {
         let advice = drifted(
             "nika: w\nmodel: \"${{ inputs.backend }}\"\ninputs:\n  backend: { type: string, required: true }\n  gate: { type: string, required: true }\n  recovered: { type: string, required: true }\n  REGION: { type: string, required: false, default: \"eu\" }\nconst:\n  topic: \"x\"\nsecrets:\n  k: { source: env, key: K }\ntasks:\n  a:\n    when: ${{ inputs.gate == \"yes\" }}\n    with: { token: \"${{ secrets.k }}\" }\n    on_error: { recover: \"${{ inputs.recovered }}\" }\n    exec:\n      command: [\"echo\", \"${{ const.topic }}\"]\n      env: { R: \"${{ inputs.REGION }}\" }\noutputs:\n  out: \"${{ const.topic }}\"\n",
         );
-        assert!(advice.is_empty(), "{advice:?}");
+        assert!(advice.is_empty(), "used everything stays silent");
     }
 
     #[test]
@@ -896,10 +879,10 @@ mod tests {
         let second = drifted(
             "nika: w\nconst:\n  zeta: \"x\"\n  alpha: \"y\"\nsecrets:\n  k2: { source: env, key: K2 }\n  k1: { source: env, key: K1 }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n",
         );
-        assert_eq!(first, second, "same input → same order");
+        assert!(first == second, "same input → same order");
         let mut sorted = first.clone();
         sorted.sort();
-        assert_eq!(first, sorted, "emitted sorted: {first:?}");
+        assert!(first == sorted, "emitted sorted");
     }
 
     // ─── the boundary vs the hard diagnostics ────────────────────────
@@ -918,14 +901,9 @@ mod tests {
         let report = nika_check::check(&wf);
         assert!(
             report.conformance.iter().any(|c| c.code == "NIKA-VAR-001"),
-            "the hard diagnostic fires: {:?}",
-            report.conformance
+            "the hard diagnostic fires"
         );
-        assert!(
-            scan(&wf).is_empty(),
-            "no drift hint duplicates it: {:?}",
-            scan(&wf)
-        );
+        assert!(scan(&wf).is_empty(), "no drift hint duplicates it");
     }
 
     #[test]
@@ -946,12 +924,14 @@ mod tests {
                 .conformance
                 .iter()
                 .any(|c| c.code == "NIKA-VAR-001" && c.message.contains("inputs.topic")),
-            "{:?}",
-            report.conformance
+            "the typo pair names two different sites"
         );
         let drift = scan(&wf);
-        assert_eq!(drift.len(), 1, "{drift:?}");
-        assert!(drift[0].contains("`inputs.topik`"), "{drift:?}");
+        assert_eq!(drift.len(), 1, "the typo pair names two different sites");
+        assert!(
+            drift[0].contains("`inputs.topik`"),
+            "the typo pair names two different sites"
+        );
     }
 
     // ─── permits: exec ───────────────────────────────────────────────
@@ -963,7 +943,7 @@ mod tests {
         );
         assert!(
             advice.iter().any(|a| a.contains("`permits.exec: true`")),
-            "{advice:?}"
+            "exec true without any exec task is hinted"
         );
     }
 
@@ -974,7 +954,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("permits.exec")),
-            "{advice:?}"
+            "exec true with an exec task is silent"
         );
     }
 
@@ -985,7 +965,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("permits.exec")),
-            "{advice:?}"
+            "exec false is a posture never a drift"
         );
     }
 
@@ -999,11 +979,11 @@ mod tests {
             advice
                 .iter()
                 .any(|a| a.contains("`permits.exec` entry `make`")),
-            "{advice:?}"
+            "exec program list is judged per entry"
         );
         assert!(
             !advice.iter().any(|a| a.contains("entry `cargo`")),
-            "{advice:?}"
+            "exec program list is judged per entry"
         );
     }
 
@@ -1016,7 +996,11 @@ mod tests {
             .iter()
             .filter(|a| a.contains("`permits.exec` entry"))
             .collect();
-        assert_eq!(exec_hints.len(), 2, "{advice:?}");
+        assert_eq!(
+            exec_hints.len(),
+            2,
+            "exec program list with no exec task flags every entry"
+        );
     }
 
     #[test]
@@ -1028,7 +1012,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.exec` entry")),
-            "{advice:?}"
+            "shell form exec suppresses per entry program flags"
         );
     }
 
@@ -1043,11 +1027,11 @@ mod tests {
             advice
                 .iter()
                 .any(|a| a.contains("`permits.tools` entry `mcp:github/*`")),
-            "{advice:?}"
+            "tools entry nothing invokes is hinted"
         );
         assert!(
             !advice.iter().any(|a| a.contains("entry `nika:read`")),
-            "{advice:?}"
+            "tools entry nothing invokes is hinted"
         );
     }
 
@@ -1060,7 +1044,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.tools` entry")),
-            "{advice:?}"
+            "agent whitelist suppresses tools entry flags"
         );
     }
 
@@ -1092,7 +1076,7 @@ mod tests {
         for kept in ["`permits.exec` entry `cp`", "`permits.fs."] {
             assert!(
                 !advice.iter().any(|a| a.contains(kept)),
-                "{kept}: {advice:?}"
+                "{kept}: the bridge judges this grant, so it is kept"
             );
         }
         for judged in [
@@ -1101,13 +1085,16 @@ mod tests {
         ] {
             assert!(
                 advice.iter().any(|a| a.contains(judged)),
-                "{judged}: {advice:?}"
+                "{judged}: a grant no task uses still drifts"
             );
         }
         // An undeclared route a machine plan seats is bridged by the caller.
         let plain = bridged("");
         assert!(!declares_harness_access(&plain));
-        assert_eq!(scan_bridged(&plain, true), advice);
+        assert!(
+            scan_bridged(&plain, true) == advice,
+            "a harness agent keeps the exec and fs grants its bridge judges"
+        );
     }
 
     /// The negative control: not bridged, the same body still proves `cp` dead —
@@ -1120,7 +1107,7 @@ mod tests {
             unseated
                 .iter()
                 .any(|a| a.contains("`permits.exec` entry `cp` admits a program no task runs")),
-            "{unseated:?}"
+            "without a servable harness agent the exec drift stands"
         );
         for (body, servable) in [
             ("      tools: [\"nika:read\"]\n", false),
@@ -1170,11 +1157,11 @@ mod tests {
             advice
                 .iter()
                 .any(|a| a.contains("`permits.net.http` entry `other.example.com`")),
-            "{advice:?}"
+            "net entry matching no literal host is hinted"
         );
         assert!(
             !advice.iter().any(|a| a.contains("entry `api.example.com`")),
-            "{advice:?}"
+            "net entry matching no literal host is hinted"
         );
     }
 
@@ -1187,7 +1174,7 @@ mod tests {
             advice
                 .iter()
                 .any(|a| a.contains("`permits.net.http` entry `api.example.com`")),
-            "{advice:?}"
+            "net entries all unused when no net effect exists"
         );
     }
 
@@ -1200,7 +1187,7 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.net.http` entry")),
-            "{advice:?}"
+            "dynamic url suppresses net entry flags"
         );
     }
 
@@ -1217,7 +1204,7 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.net.http` entry")),
-            "the exec argv URL is a use: {advice:?}"
+            "the exec argv URL is a use"
         );
     }
 
@@ -1231,7 +1218,7 @@ mod tests {
         );
         assert!(
             !shell.iter().any(|a| a.contains("`permits.net.http` entry")),
-            "a shell line hides the host set: {shell:?}"
+            "a shell line hides the host set"
         );
         let dynamic = drifted(
             "nika: w\nconst:\n  u: \"https://acme.test\"\npermits:\n  exec: [\"curl\"]\n  net: { http: [\"acme.test\"] }\ntasks:\n  crawl:\n    exec: { command: [\"curl\", \"${{ const.u }}\"] }\n",
@@ -1240,7 +1227,7 @@ mod tests {
             !dynamic
                 .iter()
                 .any(|a| a.contains("`permits.net.http` entry")),
-            "a leading template hides the host set: {dynamic:?}"
+            "a leading template hides the host set"
         );
     }
 
@@ -1261,13 +1248,11 @@ mod tests {
                 .capability_escapes
                 .iter()
                 .any(|e| e.detail.contains("10.0.0.8")),
-            "the floor-dead escape fires: {:?}",
-            report.capability_escapes
+            "the floor-dead escape fires"
         );
         assert!(
             !scan(&wf).iter().any(|a| a.contains("10.0.0.8")),
-            "no second report for the same entry: {:?}",
-            scan(&wf)
+            "no second report for the same entry"
         );
     }
 
@@ -1284,11 +1269,11 @@ mod tests {
             advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry `./out/**`")),
-            "{advice:?}"
+            "fs entries are judged per direction"
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read`")),
-            "{advice:?}"
+            "fs entries are judged per direction"
         );
     }
 
@@ -1301,7 +1286,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.write`")),
-            "{advice:?}"
+            "fs write use via chart sibling counts"
         );
     }
 
@@ -1312,7 +1297,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "dynamic path suppresses fs entry flags"
         );
     }
 
@@ -1328,13 +1313,13 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.read` entry `./diagrams/**`")),
-            "{advice:?}"
+            "a vision file uses the read grant that covers it"
         );
         assert!(
             advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.read` entry `./other/**`")),
-            "{advice:?}"
+            "a vision file uses the read grant that covers it"
         );
         let rendered = drifted(
             "nika: w\ninputs:\n  pic: { type: string, required: true }\npermits:\n  fs: { read: [\"./diagrams/**\"] }\ntasks:\n  look:\n    infer:\n      prompt: \"describe ${{ inputs.pic }}\"\n      vision:\n        - { source: file, path: \"${{ inputs.pic }}\" }\n",
@@ -1343,7 +1328,7 @@ mod tests {
             !rendered
                 .iter()
                 .any(|a| a.contains("`permits.fs.read` entry")),
-            "{rendered:?}"
+            "a vision file uses the read grant that covers it"
         );
     }
 
@@ -1360,7 +1345,7 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`secrets.k` is declared but never referenced")),
-            "{advice:?}"
+            "a secret read only by images save is referenced"
         );
         let unread = drifted(
             "nika: w\nsecrets:\n  k: { source: env, key: K }\ntasks:\n  draw:\n    agent:\n      \
@@ -1370,7 +1355,7 @@ mod tests {
             unread
                 .iter()
                 .any(|a| a.contains("`secrets.k` is declared but never referenced")),
-            "a secret nothing reads is still unused: {unread:?}"
+            "a secret nothing reads is still unused"
         );
     }
 
@@ -1388,13 +1373,13 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry `./out/**`")),
-            "{advice:?}"
+            "an images save path uses the write grant that covers it"
         );
         assert!(
             advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry `./other/**`")),
-            "{advice:?}"
+            "an images save path uses the write grant that covers it"
         );
         // A grant that only an image after the first reaches is a use too: the check fits every
         // sibling, so removing it would refuse the save at check.
@@ -1407,7 +1392,7 @@ mod tests {
             !siblings
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry")),
-            "{siblings:?}"
+            "an images save path uses the write grant that covers it"
         );
         let rendered = drifted(
             "nika: w\ninputs:\n  name: { type: string, required: true }\npermits:\n  fs: { write: \
@@ -1418,14 +1403,14 @@ mod tests {
             !rendered
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry")),
-            "{rendered:?}"
+            "an images save path uses the write grant that covers it"
         );
     }
 
     #[test]
     fn no_permits_block_means_no_permits_drift() {
         let advice = drifted("nika: w\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n");
-        assert!(advice.is_empty(), "{advice:?}");
+        assert!(advice.is_empty(), "no permits block means no permits drift");
     }
 
     // ─── permits: fs — the opaque-exec + glob + multipart models ─────
@@ -1440,7 +1425,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.")),
-            "{advice:?}"
+            "an exec task poisons both fs sets"
         );
     }
 
@@ -1455,13 +1440,13 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.read` entry `./hiring/**`")),
-            "{advice:?}"
+            "glob walk root counts as a read"
         );
         assert!(
             advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.read` entry `./other/**`")),
-            "{advice:?}"
+            "glob walk root counts as a read"
         );
     }
 
@@ -1474,7 +1459,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "a bare directory grant covers a walk inside it"
         );
     }
 
@@ -1485,7 +1470,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "dynamic glob pattern poisons the read set"
         );
     }
 
@@ -1498,7 +1483,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "fetch multipart file parts count as reads"
         );
     }
 
@@ -1509,7 +1494,7 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "a dynamic multipart part poisons the read set"
         );
     }
 
@@ -1524,13 +1509,13 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "the read the inputs need is never drift: {advice:?}"
+            "the read the inputs need is never drift"
         );
         assert!(
             !advice
                 .iter()
                 .any(|a| a.contains("`permits.fs.write` entry")),
-            "{advice:?}"
+            "image compose inputs count as reads and out as a write"
         );
         // A read entry no input touches is still named.
         let spare = drifted(
@@ -1538,9 +1523,12 @@ mod tests {
         );
         assert!(
             spare.iter().any(|a| a.contains("`./private/**`")),
-            "{spare:?}"
+            "image compose inputs count as reads and out as a write"
         );
-        assert!(!spare.iter().any(|a| a.contains("`./fx/**`")), "{spare:?}");
+        assert!(
+            !spare.iter().any(|a| a.contains("`./fx/**`")),
+            "image compose inputs count as reads and out as a write"
+        );
     }
 
     /// A templated input list hides the read set: no claim, never wrong.
@@ -1551,7 +1539,54 @@ mod tests {
         );
         assert!(
             !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
-            "{advice:?}"
+            "a dynamic image compose list poisons the read set"
+        );
+    }
+
+    /// A `multipart:` list the scan cannot read (a `${{ }}` template, or a
+    /// part that is not an object) hides the files it sends: the read grant
+    /// that may cover them is never named for removal.
+    #[test]
+    fn a_multipart_list_the_scan_cannot_read_poisons_the_read_set() {
+        let advice = |multipart: &str| {
+            drifted(&format!(
+                "nika: w\nconst:\n  parts: []\n  part: x\npermits:\n  fs: {{ read: [\"./data/**\"] }}\n  tools: [\"nika:fetch\"]\n  net: {{ http: [\"api.example.com\"] }}\ntasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://api.example.com/up\", method: \"POST\", multipart: {multipart} }} }}\n"
+            ))
+        };
+        // A text part alone reads no file: the grant is named as unused.
+        let text = advice("[{ name: note, value: hi }]");
+        assert_eq!(
+            text.iter()
+                .filter(|a| a.contains("`permits.fs.read` entry") && a.contains("`./data/**`"))
+                .count(),
+            1,
+            "a multipart list the scan cannot read poisons the read set"
+        );
+        for multipart in ["\"${{ const.parts }}\"", "[\"${{ const.part }}\"]"] {
+            let hidden = advice(multipart);
+            assert!(
+                !hidden.iter().any(|a| a.contains("`permits.fs.read` entry")),
+                "{multipart}: a multipart list the scan cannot read poisons the read set"
+            );
+        }
+    }
+
+    /// A `prompt: { file: }` is read under `permits.fs.read`: the drift scan
+    /// told the author to remove that grant, and the check then refused the
+    /// file (NIKA-SEC-004).
+    #[test]
+    fn a_project_file_is_a_use_of_the_read_grant() {
+        let advice = drifted(
+            "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"prompts/brief.md\", \"spare/**\"] }\ntasks:\n  brief:\n    infer: { prompt: { file: \"prompts/brief.md\" }, max_tokens: 10 }\noutputs:\n  b: ${{ tasks.brief.output }}\n",
+        );
+        let reads: Vec<&String> = advice
+            .iter()
+            .filter(|a| a.contains("`permits.fs.read` entry"))
+            .collect();
+        assert_eq!(reads.len(), 1, "a project file is a use of the read grant");
+        assert!(
+            reads[0].contains("`spare/**`"),
+            "a project file is a use of the read grant"
         );
     }
 
@@ -1579,15 +1614,15 @@ mod tests {
             !advice
                 .iter()
                 .any(|a| a.contains("`git`") || a.contains("./repo/**")),
-            "the child's program and its subprocess's read are load-bearing: {advice:?}"
+            "the child's program and its subprocess's read are load-bearing"
         );
         assert!(
             advice.iter().any(|a| a.contains("`nika:glob`")),
-            "a grant nothing uses still drifts: {advice:?}"
+            "a grant nothing uses still drifts"
         );
         assert!(
             advice.iter().any(|a| a.contains("`const.spare`")),
-            "the declaration family is untouched: {advice:?}"
+            "the declaration family is untouched"
         );
     }
 
@@ -1597,11 +1632,11 @@ mod tests {
         let advice = scan(&wf);
         assert!(
             !advice.iter().any(|a| a.contains("`permits.")),
-            "an unread child may use any grant: {advice:?}"
+            "an unread child may use any grant"
         );
         assert!(
             advice.iter().any(|a| a.contains("`const.spare`")),
-            "{advice:?}"
+            "a child call no composed check resolved silences the permits drift"
         );
         // The same file with no child call is judged per entry, as before.
         let flat = CALLER.replace(
@@ -1612,7 +1647,7 @@ mod tests {
         let advice = drifted(&flat);
         assert!(
             advice.iter().any(|a| a.contains("`git`")),
-            "no child, no hold: {advice:?}"
+            "no child, no hold"
         );
     }
 
@@ -1629,16 +1664,13 @@ mod tests {
             "entry `unused.example.com`",
             "entry `nika:glob`",
         ] {
-            assert!(
-                advice.iter().any(|a| a.contains(dead)),
-                "`{dead}` is dead: {advice:?}"
-            );
+            assert!(advice.iter().any(|a| a.contains(dead)), "`{dead}` is dead");
         }
         assert!(
             !advice
                 .iter()
                 .any(|a| a.contains("entry `git`") || a.contains("entry `./repo/**`")),
-            "the child's program and read are held: {advice:?}"
+            "the child's program and read are held"
         );
     }
 }

@@ -31,6 +31,15 @@ pub(super) fn run_with(
     input: &Value,
     extra: impl IntoIterator<Item = jaq_core::native::Fun<Data>>,
 ) -> Result<Value, Refusal> {
+    // A seat writes this program: bounded before jaq lexes it, as the runtime builtin bounds it.
+    // A program jaq's lexer refuses is still one that does not parse.
+    nika_cap::jq_program_bound(program).map_err(|bound| {
+        Refusal(if matches!(bound, nika_cap::JqBound::Malformed { .. }) {
+            format!("the program does not parse: {bound}")
+        } else {
+            format!("jq program refused — {bound}")
+        })
+    })?;
     let val = to_val(input)?;
     let (names, vals) = variables(input)?;
     let corrections = jaq_core::load::parse(nika_cap::JQ_STD_SHADOWS, |p| p.defs())
@@ -206,6 +215,31 @@ mod tests {
                 run(program, &input),
                 run_with(program, &input, []),
                 "{program}"
+            );
+        }
+    }
+
+    /// A seat's program is bounded before jaq reads it: one that jaq's lexer refuses does not
+    /// parse, one past the depth is refused, and the verifier returns.
+    #[test]
+    fn a_program_past_the_jq_bound_is_refused_before_it_is_read() {
+        let parens = "(".repeat(60_000);
+        for (program, opens, says) in [
+            (
+                format!("\"\\(]\"{parens}"),
+                "the program does not parse: ",
+                "cannot be read at byte 3: expected a closing parenthesis, found ']'",
+            ),
+            (
+                "try ".repeat(1_000) + "1",
+                "jq program refused — ",
+                "nesting depth exceeds 256 levels",
+            ),
+        ] {
+            let refused = run(&program, &json!(null));
+            assert!(
+                refused.is_err_and(|r| r.0.starts_with(opens) && r.0.contains(says)),
+                "{says}"
             );
         }
     }

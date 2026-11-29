@@ -30,8 +30,10 @@ unaffected parts of the workflow.
 `for_each` + `item.field` is resume-eligible as a **whole fan** when
 the collection and definition did not change. A mid-wave crash still
 replays every item. After `. as $c` in jq, write `($c | map(...))`
-(hint `jq-as-map`). A red last `nika:assert` quarantines `out/`
-(`.nika/quarantine/<trace>/` — hint `assert-quarantine`).
+(hint `jq-as-map`). A red `nika:assert` fails the run, which moves the
+files its writes created into `.nika/quarantine/<run>/`; the hint
+`assert-quarantine` names the writers the assert does not gate (« An
+assert beside a write » in [engine behaviors](engine-behaviors.md)).
 
 ## Review applicable paid-inference findings
 

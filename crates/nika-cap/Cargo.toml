@@ -18,6 +18,7 @@ serde      = { workspace = true }
 [dev-dependencies]
 proptest    = { workspace = true }
 serde_json  = { workspace = true }
+jaq-core    = { workspace = true }   # the jq bound's estimate, held against the height of jaq's own parse
 
 [package.metadata.lore]
 daemon        = "gardien"

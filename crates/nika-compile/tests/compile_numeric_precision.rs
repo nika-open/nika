@@ -176,7 +176,7 @@ const A7_RANK_PLAN: &str = r#"{"bindings": [{"literal": "./top.json", "role": "p
 fn rule_after_laws(doc: &Value) -> String {
     let compute = expression(doc, "compute");
     carries_the_order_laws(&compute);
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 #[test]

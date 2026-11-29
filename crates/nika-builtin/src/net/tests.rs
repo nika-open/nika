@@ -168,6 +168,40 @@ async fn fetch_mode_jq_composes_the_one_jq_engine() {
     assert!(stream.message.contains("[ … ]"), "{}", stream.message);
 }
 
+/// The `jq:` of a fetch goes through the bound of the jq engine it composes: past it, the
+/// response is never handed to jaq, and the refusal is typed.
+#[tokio::test]
+async fn fetch_mode_jq_refuses_a_program_past_the_jq_bound() {
+    let parens = "(".repeat(60_000);
+    for (expression, says) in [
+        ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
+        (
+            "try ".repeat(1_000) + "1",
+            "nesting depth exceeds 256 levels",
+        ),
+        (
+            format!("\"\\(]\"{parens}"),
+            "cannot be read at byte 3: expected a closing parenthesis, found ']'",
+        ),
+    ] {
+        let http = MockHttp::new().enqueue_ok(200, br#"{"a": 1}"#.to_vec());
+        let err = fetch(
+            &http,
+            &args(serde_json::json!({
+                "url": "https://api.test", "mode": "jq", "jq": expression
+            })),
+        )
+        .await
+        .expect_err("bounded");
+        assert_eq!(err.code, "NIKA-BUILTIN-JQ-001", "{}", err.message);
+        assert!(
+            err.message.starts_with("jq program refused — ") && err.message.contains(says),
+            "{says} · {}",
+            err.message
+        );
+    }
+}
+
 #[tokio::test]
 async fn fetch_mode_jq_on_non_json_is_a_clear_error() {
     let http = MockHttp::new().enqueue_ok(200, b"<html>not json</html>".to_vec());

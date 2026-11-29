@@ -34,9 +34,10 @@ use std::collections::BTreeSet;
 
 use super::permits_fit::{
     BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, exec_url_host, exec_url_tokens,
-    judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace,
+    judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace, raw_arg,
     resolve_const_argv, templated_url_host, url_host,
 };
+use crate::flow::FlowFacts;
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawTask, RawWorkflow};
 use nika_schema::types::{ExecPermit, FsPermits, NetPermits, Permits};
 
@@ -145,6 +146,13 @@ struct Collector {
     programs: BTreeSet<String>,
     tools: BTreeSet<String>,
     hosts: BTreeSet<String>,
+    /// Which task asked for each host, so the printed block can leave out a host whose
+    /// destination the owner of a secret has not decided ([`infer_block`]).
+    host_requests: BTreeSet<(String, String)>,
+    /// Each note that tells the author to grant a host, with its task and the host it names
+    /// (`None`: a host the request computes at run): [`infer_block`] rewords it when that
+    /// destination is not decided.
+    host_notes: Vec<(usize, String, Option<String>)>,
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
     notes: Vec<String>,
@@ -158,6 +166,91 @@ struct Collector {
 // and the undeclared-read failure mode is the child tool's own
 // missing-variable error (the repair is one `env: [NAME]` line).
 pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
+    finish(collect_workflow(wf))
+}
+
+/// The block `nika check --infer-permits` prints: [`infer`], less every host a request would send a
+/// secret to when no `egress:` rule of that secret allows that tool and that host
+/// ([`crate::destination`]). Granting that host is a decision for the person who owns the secret,
+/// so the block leaves it out, the net face reads partial, and one note per request names the task,
+/// the secret, the host and the narrow ways. A request that sends to the URL in a secret itself,
+/// while `permits.net.http` bounds that URL, is noted as bounded
+/// ([`crate::destination::bounded_self_url_note`]) instead of asked for its host. The report's
+/// `permits.notes` are these notes too, and its `needed` and `partial` what [`infer`] states, from
+/// the same inference ([`infer_block_with`]); every other reader (the certificate, composition)
+/// keeps [`infer`]: what the body reaches is a fact.
+pub(super) fn infer_block(wf: &RawWorkflow) -> InferredPermits {
+    infer_block_with(wf, &crate::destination::facts_of(wf)).block
+}
+
+/// One inference of a workflow: the block `--infer-permits` prints, and what the body reaches as
+/// [`infer`] states it, from one collector.
+pub(super) struct Inference {
+    /// The block `nika check --infer-permits` prints ([`infer_block`]).
+    pub(super) block: InferredPermits,
+    /// The boundary of the block with every host it leaves out, [`infer`]'s `permits`.
+    pub(super) needed: Permits,
+    /// The faces incomplete before any host is left out, [`infer`]'s `partial`.
+    pub(super) partial: PartialFaces,
+}
+
+/// [`infer_block`] over `flow`, the facts a check already computed for `wf`, beside what the body
+/// reaches: the report's permits statement comes from this one inference over the check's own flow
+/// facts, and the certificate keeps its own [`infer`]. The hosts the block leaves out are kept and
+/// restored for `needed`.
+pub(super) fn infer_block_with(wf: &RawWorkflow, flow: &FlowFacts) -> Inference {
+    let mut c = collect_workflow(wf);
+    let partial = PartialFaces {
+        exec: c.exec_dynamic,
+        ..c.partial
+    };
+    let destinations = crate::destination::Destinations::of(wf, flow);
+    let mut withheld = BTreeSet::new();
+    for (task, host) in std::mem::take(&mut c.host_requests) {
+        if let Some(undecided) = destinations.undecided(&task) {
+            c.partial.net = true;
+            c.notes.push(crate::destination::withheld_host_note(
+                &task,
+                &undecided,
+                Some(&host),
+            ));
+            if c.hosts.remove(&host) {
+                withheld.insert(host);
+            }
+        }
+    }
+    for (idx, task, host) in std::mem::take(&mut c.host_notes) {
+        if let Some(undecided) = destinations.undecided(&task) {
+            c.notes[idx] =
+                crate::destination::withheld_host_note(&task, &undecided, host.as_deref());
+        } else if let Some(name) = destinations.bounded_self_url(&task) {
+            c.notes[idx] = crate::destination::bounded_self_url_note(&task, name);
+        }
+    }
+    let block = finish(c);
+    let mut needed = block.permits.clone();
+    if !withheld.is_empty() {
+        withheld.extend(needed.net.iter().flat_map(|net| net.http.iter().cloned()));
+        needed.net = build_net(withheld);
+    }
+    Inference {
+        block,
+        needed,
+        partial,
+    }
+}
+
+impl Collector {
+    /// Push a note that tells the author to grant a host, and remember which.
+    fn host_note(&mut self, id: &str, host: Option<&str>, note: String) {
+        self.host_notes
+            .push((self.notes.len(), id.to_owned(), host.map(str::to_owned)));
+        self.notes.push(note);
+    }
+}
+
+/// Fold every task's effect signature into one collector.
+fn collect_workflow(wf: &RawWorkflow) -> Collector {
     let mut c = Collector {
         consts: ConstStrings::of(wf),
         ..Collector::default()
@@ -166,7 +259,11 @@ pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
         let id = &task.value.id.value;
         collect_action(&mut c, id, &task.value.action);
     }
+    c
+}
 
+/// The boundary and its notes, from a filled collector.
+fn finish(c: Collector) -> InferredPermits {
     let exec = if !c.exec_used {
         Some(ExecPermit::No)
     } else if c.exec_dynamic {
@@ -362,13 +459,17 @@ fn collect_images_save(c: &mut Collector, id: &str, a: &nika_schema::raw::RawAge
 /// only `permits.net.http`, so a block silent on that host checks green and
 /// fails at run (measured on 0.124.0).
 fn collect_exec_net(c: &mut Collector, id: &str, command: &RawCommand) {
-    let urls = exec_url_tokens(command, &c.consts);
+    // Owned, so a note can be pushed while the tokens are walked.
+    let urls: Vec<String> = exec_url_tokens(command, &c.consts)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     for tok in &urls {
         let templated = tok.contains("${{");
         match exec_url_host(tok) {
             Some(host) if nika_types::net::host_is_blocked(&host) => {
                 c.partial.net = true;
-                c.notes.push(floor_note(id, &host));
+                floor_host_note(c, id, &host);
             }
             Some(host) => {
                 // A template ahead of the delimiter that closes the
@@ -377,13 +478,14 @@ fn collect_exec_net(c: &mut Collector, id: &str, command: &RawCommand) {
                 // and the face stays partial.
                 if templated && templated_url_host(tok).is_none() {
                     c.partial.net = true;
-                    c.notes.push(computed_host_note(id));
+                    c.host_note(id, None, computed_host_note(id));
                 }
+                c.host_requests.insert((id.to_owned(), host.clone()));
                 c.hosts.insert(host);
             }
             None if templated => {
                 c.partial.net = true;
-                c.notes.push(computed_host_note(id));
+                c.host_note(id, None, computed_host_note(id));
             }
             // No parseable host: nothing to grant, and the fit lane skips it.
             None => {}
@@ -405,11 +507,15 @@ fn collect_exec_net(c: &mut Collector, id: &str, command: &RawCommand) {
         .any(|p| judgeable_operand(&p.value, &c.consts).is_none());
     if computed && nika_cap::HTTP_CLIENT_PROGRAMS.contains(&base) {
         c.partial.net = true;
-        c.notes.push(format!(
-            "task `{id}` hands `{base}` a computed argument and no literal URL — the \
-             host it reaches is resolved at run, and the exec egress proxy admits only \
-             `permits.net.http`; add that host before running"
-        ));
+        c.host_note(
+            id,
+            None,
+            format!(
+                "task `{id}` hands `{base}` a computed argument and no literal URL — the \
+                 host it reaches is resolved at run, and the exec egress proxy admits only \
+                 `permits.net.http`; add that host before running"
+            ),
+        );
     }
 }
 
@@ -419,6 +525,15 @@ fn computed_host_note(id: &str) -> String {
         "task `{id}` runs a URL whose host is computed — `net.http` cannot express \
          'any host'; add the resolved host(s) before running"
     )
+}
+
+/// The floor note for `host`; a loopback host, the one an exact grant admits, is a host note.
+fn floor_host_note(c: &mut Collector, id: &str, host: &str) {
+    if nika_types::net::is_exact_loopback_literal(host) {
+        c.host_note(id, Some(host), floor_note(id, host));
+    } else {
+        c.notes.push(floor_note(id, host));
+    }
 }
 
 /// The note for a host the always-on SSRF floor refuses whatever the
@@ -467,7 +582,7 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
                 // the opt-in instead.
                 Some(host) if nika_types::net::host_is_blocked(&host) => {
                     c.partial.net = true;
-                    c.notes.push(floor_note(id, &host));
+                    floor_host_note(c, id, &host);
                 }
                 // A documentation host (RFC 2606/6761) is granted like any
                 // other boundary member. The runtime allowlist judges the
@@ -481,14 +596,23 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
                 // `documentation-host` hint's sentence (wave 3 · persona 04),
                 // not a hole in the block.
                 Some(host) => {
+                    c.host_requests.insert((id.to_owned(), host.clone()));
                     c.hosts.insert(host);
                 }
                 None => {
                     c.partial.net = true;
-                    c.notes.push(format!(
-                        "task `{id}` reaches a dynamic URL — `net.http` cannot express \
-                         'any host'; add the resolved host(s) before running"
-                    ));
+                    // A literal authority the template follows (`https://a.example/x?k=${{ … }}`)
+                    // names the host, as the escape scan and the leak law read it: whether the
+                    // destination is decided is asked of that host.
+                    let host = raw_arg(a, url_arg).and_then(templated_url_host);
+                    c.host_note(
+                        id,
+                        host.as_deref(),
+                        format!(
+                            "task `{id}` reaches a dynamic URL — `net.http` cannot express \
+                             'any host'; add the resolved host(s) before running"
+                        ),
+                    );
                 }
             }
         }
@@ -504,8 +628,9 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
     collect_secondary_reads(c, id, a);
 }
 
-/// The READ slots the single `path_arg` leaves out (`nika:image_compose`'s
-/// `inputs[]`): every judgeable path is a read the boundary grants — the
+/// The READ slots the single `path_arg` leaves out ([`nika_cap::secondary_read_slots`]: each
+/// `image_compose` input, each `fetch` `multipart:` file part): every judgeable path is a read
+/// the boundary grants — the
 /// same seam the escape scan judges, so the printed block never refuses the
 /// file it came from — and a hidden one names the fs face partial.
 fn collect_secondary_reads(c: &mut Collector, id: &str, a: &nika_schema::raw::RawInvokeAction) {

@@ -404,7 +404,8 @@ fn effects_of(wf: &RawWorkflow) -> CertEffects {
     CertEffects::new(
         wf.permits.is_some(),
         super::permits_infer::infer(wf).permits,
-        super::permits_fit::scan_escapes(wf).len(),
+        // The count reads no repair text: no flow facts are needed for it.
+        super::permits_fit::scan_escapes_with(wf, &crate::flow::FlowFacts::default()).len(),
     )
 }
 
@@ -912,9 +913,8 @@ mod tests {
             "  fan:\n    for_each: { items: \"${{ inputs.items }}\" }\n    infer: { prompt: \"x ${{ item }}\", max_tokens: 5 }\n",
         ));
         let json = serde_json::to_value(&c).expect("serializes");
-        assert_eq!(
-            json,
-            serde_json::json!({
+        assert!(
+            json == serde_json::json!({
                 "task_attempts": { "constant": 0, "terms": [{ "task": "fan", "coeff": 1 }] },
                 "llm_calls": { "constant": 0, "terms": [{ "task": "fan", "coeff": 1 }] },
                 "effect_calls": { "constant": 0, "terms": [] },
@@ -938,7 +938,8 @@ mod tests {
                     "needed": { "exec": false },
                     "escapes": 0,
                 },
-            })
+            }),
+            "the wire shape is pinned"
         );
     }
 
@@ -965,13 +966,13 @@ mod tests {
         assert_eq!(
             effects["needed"]["exec"],
             serde_json::json!(["git"]),
-            "needed IS the --infer-permits object: {effects}"
+            "needed IS the --infer-permits object"
         );
         assert!(
             effects["needed"]["fs"]["read"]
                 .as_array()
                 .is_some_and(|a| !a.is_empty()),
-            "{effects}"
+            "effects projection names the declared boundary"
         );
     }
 

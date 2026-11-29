@@ -256,6 +256,20 @@ pub(crate) fn compute(candidate: &str) -> String {
     )
 }
 
+/// The rule a task's jq runs, after the exact decimal laws (R4 A8) a rule that reads a number
+/// carries in front of it: the rule then stands in a group of its own, `(<rule>` on the line
+/// after the laws, an empty line, and `)` on a line of its own. A jq with no law in front is its
+/// own last line.
+pub(crate) fn rule_after_laws(jq: &str) -> &str {
+    match jq.strip_suffix("\n\n)") {
+        Some(grouped) => {
+            let last = grouped.rsplit('\n').next().unwrap_or_default();
+            last.strip_prefix('(').unwrap_or(last)
+        }
+        None => jq.rsplit('\n').next().unwrap_or_default(),
+    }
+}
+
 /// The number law's reads as the reader writes them (R4 A5), folded to `(key | num)` and its tests
 /// to `(key | isnum)`: a suite pins where a number is read, `nika-compile-reader` pins the law.
 pub(crate) fn short(jq: &str) -> String {

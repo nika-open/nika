@@ -127,8 +127,11 @@
 //! - **bare `map(` after `. as $`** (`jq-as-map`) — `nika:jq` binds
 //!   `. as $c` then `map(`s the *current* value (often a pair). Write
 //!   `($c | map(...))`.
-//! - **assert after a write** (`assert-quarantine`) — a red
-//!   `nika:assert` quarantines `out/` to `.nika/quarantine/<trace>/`.
+//! - **write the assert does not gate** (`assert-quarantine`) — a
+//!   `nika:write`/`nika:edit` that can still finish when a `nika:assert`
+//!   fails: a failed run moves each file such a writer created into
+//!   `.nika/quarantine/<run>/` (see the `quarantine` module). Silent when
+//!   the assert gates every writer.
 //! - **the model names the verdict** (`infer-as-law`) — an `infer:`
 //!   prompt asks the model to assign a belt / pick a level / score
 //!   the grade. Extract integer facts; `nika:jq` (or `nika:decide`)
@@ -613,32 +616,45 @@ fn push_fail_open_consent_hint(
 }
 
 fn push_redundant_gate_hints(hints: &mut Vec<Hint>, t: &RawTask, id: &str) {
+    use crate::analyzer::edges::{EdgeKind, role_of_field, task_refs_in_value};
     for (target, pred) in &t.after {
         if !matches!(pred.value, nika_schema::types::AfterPredicate::Terminal) {
             continue;
         }
-        let has_value_edge = t.with.iter().any(|(_k, v)| {
+        // The role of every `with:` read of the same producer: a value read
+        // passes {success, skipped}, an `.error` read {failure, skipped}.
+        let mut reads = Vec::new();
+        for (_k, v) in &t.with {
             let mut refs = Vec::new();
-            crate::analyzer::edges::task_refs_in_value(&v.value, &mut refs);
-            refs.iter().any(|(rid, field)| {
-                rid == &target.value
-                    && matches!(
-                        crate::analyzer::edges::role_of_field(field.as_deref()),
-                        crate::analyzer::edges::EdgeKind::Value
-                    )
-            })
-        });
-        if has_value_edge {
-            hints.push(Hint {
-                kind: "redundant-gate",
-                code: None,
-                task: id.to_owned(),
-                advice: format!(
-                    "`after: {{{t}: terminal}}` beside a value edge to `{t}` is a non-tightening restatement \u{2014} the composed gate is the value edge's {{success, skipped}} either way (spec 03 \u{a7}one obvious way /010); drop the entry or tighten to `success`",
-                    t = target.value
-                ),
-            });
+            task_refs_in_value(&v.value, &mut refs);
+            reads.extend(
+                refs.into_iter()
+                    .filter(|(rid, _)| rid == &target.value)
+                    .map(|(_, field)| role_of_field(field.as_deref())),
+            );
         }
+        let t = &target.value;
+        let advice = if reads.contains(&EdgeKind::Value) {
+            format!(
+                "`after: {{{t}: terminal}}` beside a value edge to `{t}` is a non-tightening restatement \u{2014} the composed gate is the value edge's {{success, skipped}} either way (spec 03 \u{a7}one obvious way /010); drop the entry or tighten to `success`. To run `{id}` whatever `{t}` did, read `tasks.{t}.status` in place of its output"
+            )
+        } else if reads.contains(&EdgeKind::FailureObservation) {
+            format!(
+                "`after: {{{t}: terminal}}` beside a read of `tasks.{t}.error` does not make `{id}` \
+                 run whatever `{t}` did: an `.error` read passes {{failure, skipped}}, so `{id}` is \
+                 cancelled when `{t}` succeeds (spec 03 \u{a7}with roles). To run in every case, \
+                 read `tasks.{t}.status` (any settled state passes) and leave the error out, or \
+                 move the error into a task of its own that runs only on failure"
+            )
+        } else {
+            continue;
+        };
+        hints.push(Hint {
+            kind: "redundant-gate",
+            code: None,
+            task: id.to_owned(),
+            advice,
+        });
     }
 }
 
@@ -1151,42 +1167,6 @@ fn push_glob_readme_hint(hints: &mut Vec<Hint>, id: &str, a: &nika_schema::raw::
     ));
 }
 
-/// A failed last `nika:assert` quarantines writes to
-/// `.nika/quarantine/<trace>/`. Say so when the DAG both writes and
-/// asserts — authors hunt an empty `out/` otherwise.
-fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
-    let mut asserts = Vec::new();
-    let mut writes = false;
-    for task in &wf.tasks {
-        let RawAction::Invoke(a) = &task.value.action else {
-            continue;
-        };
-        let Some(tool) = a.tool() else {
-            continue;
-        };
-        match tool.value.as_str() {
-            "nika:assert" => asserts.push(task.value.id.value.as_str()),
-            "nika:write" | "nika:edit" | "nika:chart" | "nika:emit" => writes = true,
-            _ => {}
-        }
-    }
-    if !writes {
-        return;
-    }
-    for id in asserts {
-        hints.push(hint(
-            "assert-quarantine",
-            id,
-            format!(
-                "`nika:assert` on `{id}` shares the DAG with a write — a red assert \
-                 moves `out/` into `.nika/quarantine/<trace>/`. Look there before \
-                 assuming the write never happened; keep the assert off the last \
-                 wave if you need the artifacts from a red run"
-            ),
-        ));
-    }
-}
-
 /// An `infer:` that asks the model to name the verdict (belt · level ·
 /// score). The cheaper one-way is facts-then-law (`13-extract-then-law`).
 /// A prompt that *forbids* the assignment (`never assign a belt`) is
@@ -1281,9 +1261,10 @@ fn push_unproven_law_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
             id,
             format!(
                 "`{id}` applies a jq/decide law to an infer extract — `is_clean` \
-                 does not prove the law. Feed known facts through the same law \
-                 and `nika:assert` (`condition` reads `with.`) against a const \
-                 map you computed by hand. Shape: `nika try 13-extract-then-law`"
+                 does not prove the law. Copy the law into its own `nika:jq`/`nika:decide` \
+                 task that reads known facts (a `const:` map, never the model's answer) \
+                 and `nika:assert` its output (`condition` reads `with.`) against the \
+                 result you computed by hand. Shape: `nika try 13-extract-then-law`"
             ),
         ));
     }
@@ -1297,11 +1278,20 @@ fn is_jq_or_decide(t: &RawTask) -> bool {
         .is_some_and(|tool| tool.value == "nika:jq" || tool.value == "nika:decide")
 }
 
+/// Whether `t` reads the ANSWER of an infer task — its output or a named
+/// binding. A record field the engine authors (`.status` · `.error` ·
+/// timings) is not a model answer, and a law over it scores no extract.
 fn task_mentions_infer(t: &RawTask, infer_ids: &BTreeSet<&str>) -> bool {
-    t.with
-        .iter()
-        .any(|(_, v)| value_mentions_tasks(&v.value, infer_ids))
-        || invoke_args(t).is_some_and(|args| value_mentions_tasks(args, infer_ids))
+    let reads_an_answer = |v: &serde_json::Value| {
+        let mut refs = Vec::new();
+        crate::analyzer::edges::task_refs_in_value(v, &mut refs);
+        refs.iter().any(|(id, field)| {
+            infer_ids.contains(id.as_str())
+                && crate::analyzer::edges::role_of_field(field.as_deref()).carries_value()
+        })
+    };
+    t.with.iter().any(|(_, v)| reads_an_answer(&v.value))
+        || invoke_args(t).is_some_and(reads_an_answer)
 }
 
 fn invoke_args(t: &RawTask) -> Option<&serde_json::Value> {
@@ -1374,12 +1364,6 @@ fn task_ids_in_value(v: &serde_json::Value) -> Vec<String> {
         serde_json::Value::Array(arr) => arr.iter().flat_map(task_ids_in_value).collect(),
         _ => Vec::new(),
     }
-}
-
-fn value_mentions_tasks(v: &serde_json::Value, ids: &BTreeSet<&str>) -> bool {
-    task_ids_in_value(v)
-        .iter()
-        .any(|id| ids.contains(id.as_str()))
 }
 
 /// A credited blocking gate must have no default: its headless behavior is
@@ -1488,10 +1472,12 @@ pub(crate) fn legal_zero_hint(
 mod catalog;
 mod jq_as_map;
 mod prompt_answer;
+mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
 use jq_as_map::push_jq_as_map_hint;
+use quarantine::push_assert_quarantine_hint;
 
 #[cfg(test)]
 mod tests;

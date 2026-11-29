@@ -26,7 +26,7 @@ fn ready_rule(intent: &str) -> String {
     let out = compiled(intent);
     assert_eq!(out.status, CompileStatus::Ready, "{intent}: {out:#?}");
     let compute = common::compute(out.candidate.as_deref().unwrap());
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 fn rule_record(out: &CompileOutcome) -> Value {
@@ -331,7 +331,7 @@ async fn cold((intent, plan): (String, Value)) -> CompileOutcome {
 fn bound_rule(out: &CompileOutcome) -> String {
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     let compute = common::compute(out.candidate.as_deref().unwrap());
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 fn filtering(clauses: &Value) -> Value {

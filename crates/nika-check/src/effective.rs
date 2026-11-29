@@ -17,6 +17,7 @@
 use serde::Serialize;
 
 use super::permits_infer;
+use crate::flow::FlowFacts;
 use nika_schema::raw::RawWorkflow;
 use nika_schema::types::{ExecPermit, Permits};
 
@@ -49,19 +50,26 @@ pub struct EffectivePermits {
     /// The declared `permits:` block, spec-shaped (`None` on
     /// [`PermitsSource::Absent`]).
     pub declared: Option<Permits>,
-    /// The TIGHTEST boundary the body statically needs — the
-    /// `--infer-permits` derivation (exec programs · net hosts · fs
-    /// paths · tools), independent of what is declared.
+    /// The TIGHTEST boundary the body statically needs (exec programs ·
+    /// net hosts · fs paths · tools), independent of what is declared:
+    /// what the body reaches. The block `--infer-permits` prints may
+    /// leave a host of it out, one whose grant is the decision of the
+    /// person who owns a secret, and [`notes`](Self::notes) names each
+    /// host left out.
     pub needed: Permits,
     /// Effects too dynamic to pin statically (a computed host, a
-    /// templated path) — the inference's honesty notes, verbatim — plus
-    /// the loopback-declassification statements (#395): each exact
-    /// loopback literal in the declared `net.http`, stated affirmatively
-    /// so a green check TEACHES that the SSRF floor is cleared for it.
+    /// templated path) — the inference's honesty notes, verbatim, as
+    /// `--infer-permits` prints them — plus the loopback-declassification
+    /// statements (#395): each exact loopback literal in the declared
+    /// `net.http`, stated affirmatively so a green check TEACHES that the
+    /// SSRF floor is cleared for it.
     pub notes: Vec<String>,
-    /// The machine-readable half of [`notes`](Self::notes) — which faces
-    /// of the derivation are INCOMPLETE. When any is set, `needed` is a
-    /// FLOOR and no consumer may present it as the tightest boundary.
+    /// Which faces of the derivation of `needed` are INCOMPLETE (a host
+    /// computed at run, a templated path), the machine-readable half of
+    /// the honesty notes. When any is set, `needed` is a FLOOR and no
+    /// consumer may present it as the tightest boundary. A host of
+    /// `needed` that `--infer-permits` leaves out sets no face here: it
+    /// is reached, and [`notes`](Self::notes) names it.
     pub partial: crate::permits_infer::PartialFaces,
 }
 
@@ -131,10 +139,15 @@ fn format_grants(p: &Permits) -> String {
 
 /// State the affirmative contract for one workflow (total — a
 /// half-broken workflow still states what it declares and needs).
-pub(super) fn collect(wf: &RawWorkflow) -> EffectivePermits {
-    let inferred = permits_infer::infer(wf);
+/// `needed` and `partial` are what the body reaches, a fact; the
+/// notes are the ones `--infer-permits` prints, so a host whose grant
+/// the owner of a secret decides is left to that owner here too. One
+/// inference over `flow`, the facts the check computed, states all
+/// three ([`permits_infer::infer_block_with`]).
+pub(super) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> EffectivePermits {
+    let inference = permits_infer::infer_block_with(wf, flow);
     let declared = wf.permits.as_ref().map(|p| p.value.clone());
-    let mut notes = inferred.notes;
+    let mut notes = inference.block.notes;
     // The loopback declassification, stated (#395 · ADR-092 egress
     // precedent): the exact literal is the author's explicit act — the
     // note is the informational surface that replaces the pre-#395
@@ -157,9 +170,9 @@ pub(super) fn collect(wf: &RawWorkflow) -> EffectivePermits {
             PermitsSource::Absent
         },
         declared,
-        needed: inferred.permits,
+        needed: inference.needed,
         notes,
-        partial: inferred.partial,
+        partial: inference.partial,
     }
 }
 
@@ -173,15 +186,21 @@ mod tests {
         parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses")
     }
 
+    /// The statement of `yaml`, over the flow facts of the workflow alone.
+    fn collected(yaml: &str) -> EffectivePermits {
+        let wf = wf(yaml);
+        collect(&wf, &crate::destination::facts_of(&wf))
+    }
+
     /// No `permits:` block → the F-O8 zero boundary, stated as such:
     /// `declared` is null on the wire and the derived need still names
     /// what the body touches (the renderer's affirmative line — and the
     /// NIKA-AUTH-006 repair surface when the need is non-empty).
     #[test]
     fn absent_states_the_zero_and_still_derives_the_need() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.github.com/repos\" } }\n",
-        ));
+        );
         assert_eq!(report.source, PermitsSource::Absent);
         assert!(report.declared.is_none());
         let json = serde_json::to_value(&report).expect("serializes");
@@ -192,7 +211,7 @@ mod tests {
             .expect("derived hosts");
         assert!(
             hosts.iter().any(|h| h == "api.github.com"),
-            "the need names the host: {json}"
+            "the need names the host"
         );
     }
 
@@ -200,9 +219,9 @@ mod tests {
     /// need stays independent of it (declared wide · needed tight).
     #[test]
     fn declared_boundary_rides_beside_the_derived_need() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\npermits: { exec: false, net: { http: [\"api.github.com\", \"example.com\"] } }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.github.com/repos\" } }\n",
-        ));
+        );
         assert_eq!(report.source, PermitsSource::Declared);
         let json = serde_json::to_value(&report).expect("serializes");
         assert_eq!(json["source"], "declared");
@@ -213,20 +232,55 @@ mod tests {
         let needed_hosts = json["needed"]["net"]["http"]
             .as_array()
             .expect("needed hosts");
-        assert_eq!(needed_hosts.len(), 1, "the need stays tight: {json}");
+        assert_eq!(needed_hosts.len(), 1, "the need stays tight");
     }
 
     /// A dynamic effect (templated URL) lands in `notes` — stated
     /// honesty, never a silently-missing grant.
     #[test]
     fn dynamic_effects_surface_as_notes() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\ninputs:\n  host: { type: string, default: \"https://x.dev\" }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"${{ inputs.host }}\" } }\n",
-        ));
+        );
+        assert!(!report.notes.is_empty(), "the un-pinnable fetch is named");
+    }
+
+    /// One inference states what the body reaches as [`permits_infer::infer`] does and carries
+    /// the notes [`permits_infer::infer_block`] prints: `send` carries `token` to
+    /// api.example.com, which the rule of `token` does not allow, so the block leaves that host
+    /// out and its note names it, while `needed` keeps it.
+    #[test]
+    fn a_host_the_block_leaves_out_stays_in_needed() {
+        let yaml = "nika: w\nsecrets:\n  token: { source: env, key: TOKEN, egress: [{ to: \
+                    \"nika:fetch\", host: \"crm.example.com\" }] }\npermits:\n  tools: \
+                    [\"nika:fetch\"]\ntasks:\n  send:\n    invoke: { tool: \"nika:fetch\", args: { \
+                    url: \"https://api.example.com/v1\", headers: { x-token: \
+                    \"${{ secrets.token }}\" } } }\n";
+        let workflow = wf(yaml);
+        let statement = collected(yaml);
+        let body = permits_infer::infer(&workflow);
+        let block = permits_infer::infer_block(&workflow);
+        assert_eq!(
+            statement.needed, body.permits,
+            "`needed` is what the body reaches"
+        );
+        assert_eq!(statement.partial, body.partial, "`partial` is the body's");
+        assert!(statement.notes == block.notes, "the notes are the block's");
+        let hosts = |permits: &Permits| -> Vec<String> {
+            permits
+                .net
+                .iter()
+                .flat_map(|net| net.http.iter().cloned())
+                .collect()
+        };
+        assert_eq!(hosts(&statement.needed), ["api.example.com"]);
+        assert_eq!(hosts(&block.permits), Vec::<String>::new());
         assert!(
-            !report.notes.is_empty(),
-            "the un-pinnable fetch is named: {:?}",
-            report.notes
+            statement
+                .notes
+                .iter()
+                .any(|n| n.ends_with("; `api.example.com` is not inferred")),
+            "a host the block leaves out stays in needed"
         );
     }
 
@@ -235,9 +289,9 @@ mod tests {
     /// and an ordinary public grant stays silent.
     #[test]
     fn loopback_declassification_is_stated_as_a_note() {
-        let report = collect(&wf(
+        let report = collected(
             "nika: w\npermits: { net: { http: [\"127.0.0.1\", \"api.x.com\"] }, tools: [\"nika:fetch\"], exec: false }\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"http://127.0.0.1:8971/price.json\" } }\n",
-        ));
+        );
         let loopback: Vec<&String> = report
             .notes
             .iter()

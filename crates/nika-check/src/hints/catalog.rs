@@ -286,8 +286,12 @@ const ROWS: &[(&str, &str)] = &[
     ),
     (
         "assert-quarantine",
-        "a red `nika:assert` quarantines writes to \
-         `.nika/quarantine/<trace>/` — authors hunt an empty `out/` otherwise",
+        "a `nika:write`/`nika:edit` that a `nika:assert` does not gate can \
+         still write when the assert fails, and a failed run (any failed task) \
+         moves each file such a writer created into `.nika/quarantine/<run>/`; \
+         a file that existed before stays in place and a writer admitted by \
+         `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
+         writer with `after: { <assert>: success }` and the hint clears",
     ),
     (
         "silent-literal",
@@ -329,6 +333,8 @@ const ROWS: &[(&str, &str)] = &[
          BEFORE the task's own `when:`, so a guard there comes too late: bind \
          the whole `tasks.X.output`, test it (`when: ${{ with.out != null }}` \
          or `has(with.out.field)`), then read `with.out.field` in the verb. \
+         Bind `tasks.X.status` and test `== 'success'` instead when untrusted \
+         content must not choose the branch (`branch-steering`). \
          Advisory (`is_clean` ignores it)",
     ),
     (

@@ -137,6 +137,8 @@ pub fn nika_tmpl::expression::Expr::from(t: T) -> T
 pub nika_tmpl::expression::ExprError::ChainedRelation
 pub nika_tmpl::expression::ExprError::ChainedRelation::offset: usize
 pub nika_tmpl::expression::ExprError::EmptyExpression
+pub nika_tmpl::expression::ExprError::IntegerOutOfRange
+pub nika_tmpl::expression::ExprError::IntegerOutOfRange::offset: usize
 pub nika_tmpl::expression::ExprError::TooDeep
 pub nika_tmpl::expression::ExprError::TooDeep::limit: usize
 pub nika_tmpl::expression::ExprError::TooDeep::offset: usize

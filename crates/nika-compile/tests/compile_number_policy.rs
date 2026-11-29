@@ -119,14 +119,14 @@ fn observed_non_numbers_are_asked_before_ready_and_never_run_on_lenient_jq() {
 }
 
 /// The rule a READY candidate's compute runs, its number law folded: the exact decimal laws (R4
-/// A8) ride in front of a rule that reads a number, the rule is their last line.
+/// A8) ride in front of a rule that reads a number, the rule in a group of its own after them.
 fn rule(candidate: &str) -> String {
     let compute = common::compute(candidate);
     assert!(
         compute.starts_with("# Exact decimal order laws (R4 A8)"),
         "{compute}"
     );
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 #[test]

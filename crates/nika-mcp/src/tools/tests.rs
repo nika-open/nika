@@ -58,6 +58,37 @@ fn inspect_refuses_findings_with_a_reason() {
     assert_eq!(got["reason"], "findings");
 }
 
+/// A jq program past the bound is a finding on this lane too: `nika_inspect` and `nika_check`
+/// answer, the server keeps serving.
+#[test]
+fn a_jq_program_past_its_bound_is_answered_not_fatal() {
+    let parens = "(".repeat(60_000);
+    let commas = "1,".repeat(30_000) + "1";
+    for expression in [
+        "-".repeat(100_000) + "1",
+        "try ".repeat(1_000) + "1",
+        format!("\"\\(]\"{parens}"),
+        format!("\"\\(^\"{parens}"),
+        format!("\"\\(if)\"{parens}"),
+        format!("{{a: label $x | {commas}}}"),
+        format!("{{a: def f: {commas}; f}}"),
+    ] {
+        let yaml = format!(
+            "nika: w\ntasks:\n  t:\n    invoke: {{ tool: \"nika:jq\", args: {{ input: 1, \
+             expression: '{expression}' }} }}\n"
+        );
+        let out = inspect(&serde_json::json!({ "workflow": yaml })).expect("answers");
+        let got: Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(got["reason"], "findings");
+        let checked =
+            execute("nika_check", &json!({ "workflow": yaml })).expect_err("the findings answer");
+        assert!(
+            checked.contains("NIKA-VAR-005") && checked.contains("jq program refused"),
+            "a jq program past its bound is answered not fatal"
+        );
+    }
+}
+
 /// #320 repro 3, closed: a hallucinated model over the MCP lane was
 /// the LAST surface still auditing green — the rung now reds it with
 /// the same payload keys the CLI --json lane carries.
@@ -65,14 +96,17 @@ fn inspect_refuses_findings_with_a_reason() {
 fn check_reds_a_bare_model_id_with_the_shared_rung() {
     let yaml = "nika: m\ntasks:\n  think:\n    infer: { prompt: hi, max_tokens: 10, model: \"gpt-5-turbo\" }\n";
     let err = check(&serde_json::json!({ "workflow": yaml })).expect_err("dirty");
-    assert!(err.contains("\"models_resolve\": false"), "{err}");
+    assert!(
+        err.contains("\"models_resolve\": false"),
+        "check reds a bare model id with the shared rung"
+    );
     assert!(
         err.contains("gpt-5-turbo") && err.contains("bare model id"),
-        "{err}"
+        "check reds a bare model id with the shared rung"
     );
     assert!(
         err.contains("\"code\": \"NIKA-PROVIDER\""),
-        "the prefix half stamps the FORM law: {err}"
+        "the prefix half stamps the FORM law"
     );
 }
 
@@ -82,11 +116,11 @@ fn check_reds_a_cataloged_but_unresolvable_provider() {
     let err = check(&serde_json::json!({ "workflow": yaml })).expect_err("dirty");
     assert!(
         err.contains("`azure` does not resolve") || err.contains("provider `azure`"),
-        "{err}"
+        "check reds a cataloged but unresolvable provider"
     );
     assert!(
         !err.contains("NIKA-PROVIDER"),
-        "azure class stays engine-local: {err}"
+        "azure class stays engine-local"
     );
 }
 
@@ -94,7 +128,10 @@ fn check_reds_a_cataloged_but_unresolvable_provider() {
 fn check_stays_clean_when_every_model_resolves() {
     let yaml = "nika: m\ntasks:\n  think:\n    infer: { prompt: hi, max_tokens: 10, model: \"mock/echo\" }\n";
     let ok = check(&serde_json::json!({ "workflow": yaml })).expect("clean");
-    assert!(ok.contains("clean"), "{ok}");
+    assert!(
+        ok.contains("clean"),
+        "check stays clean when every model resolves"
+    );
 }
 
 #[test]
@@ -220,7 +257,10 @@ fn the_catalog_tool_serves_the_mcp_shelf_on_request() {
     );
 
     let err = execute("nika_catalog", &json!({ "mcp": "yes" })).expect_err("a string is refused");
-    assert!(err.contains("`mcp` must be a boolean"), "{err}");
+    assert!(
+        err.contains("`mcp` must be a boolean"),
+        "the catalog tool serves the mcp shelf on request"
+    );
 }
 
 /// The shelf leaves compact, and `query` narrows it to the matching
@@ -265,7 +305,10 @@ fn the_mcp_shelf_is_compact_and_narrowed_by_a_query() {
     assert_eq!(blank, full, "a blank query keeps the whole shelf");
 
     let err = execute("nika_catalog", &json!({ "mcp": true, "query": 3 })).expect_err("refused");
-    assert!(err.contains("`query` must be a string"), "{err}");
+    assert!(
+        err.contains("`query` must be a string"),
+        "the mcp shelf is compact and narrowed by a query"
+    );
 }
 
 /// The advertised schema names the `mcp` switch, so a client can find it.
@@ -323,7 +366,7 @@ fn catalog_and_tools_payloads_are_the_versioned_wire_json() {
 fn a_green_answer_carries_the_affirmative_contract() {
     let wf = "nika: t\nmodel: mock/echo\npermits:\n  fs:\n    write: [\"./out.md\"]\n  tools: [nika:write]\ntasks:\n  a:\n    invoke:\n      tool: nika:write\n      args: { path: \"./out.md\", content: \"x\" }\n";
     let out = execute("nika_check", &json!({ "workflow": wf })).expect("ran");
-    assert!(out.contains("clean"), "still a green verdict · {out}");
+    assert!(out.contains("clean"), "still a green verdict");
     for fact in [
         "task(s)",
         "wave(s)",
@@ -332,7 +375,7 @@ fn a_green_answer_carries_the_affirmative_contract() {
         "destination(s)",
         "data ",
     ] {
-        assert!(out.contains(fact), "a green names `{fact}` · {out}");
+        assert!(out.contains(fact), "a green names `{fact}`");
     }
 
     // A file with NO boundary must say so in the same breath, because
@@ -363,7 +406,10 @@ fn the_contract_names_paid_media_beside_the_estimate() {
         )
         .expect("fixture parses");
         let report = nika_check::check(&wf);
-        assert!(report.conformance.is_empty(), "{:?}", report.conformance);
+        assert!(
+            report.conformance.is_empty(),
+            "the contract names paid media beside the estimate"
+        );
         let line = affirmative_contract(&report, &wf);
         (report, line)
     };
@@ -377,7 +423,7 @@ fn the_contract_names_paid_media_beside_the_estimate() {
     );
     assert!(
         line.contains("est out ≤$0.0000 + 1 paid media call(s) from $0.0001 ·"),
-        "{line}"
+        "the contract names paid media beside the estimate"
     );
     let (_, line) = contract(
         "nika: mixed\npermits:\n  tools: [\"nika:image_generate\", \"nika:tts_generate\"]\n  fs: { write: [\"./out/**\"] }\ntasks:\n  flare:\n    invoke: { tool: \"nika:image_generate\", args: { model: gpt-image-2.5-flare, prompt: a star, output_dir: ./out } }\n  say:\n    invoke: { tool: \"nika:tts_generate\", args: { model: gpt-4o-mini-tts, text: hi, output_dir: ./out } }\n",
@@ -386,7 +432,7 @@ fn the_contract_names_paid_media_beside_the_estimate() {
         line.contains(
             "est out ≤$0.0000 + 1 metered paid media call(s) + 1 unpriced paid media call(s) ·"
         ),
-        "{line}"
+        "the contract names paid media beside the estimate"
     );
     let say = "invoke: { tool: \"nika:tts_generate\", args: { model: tts-1, text: \"hello there, \
                this sentence is long enough to price\", output_dir: ./out } }";
@@ -403,7 +449,7 @@ fn the_contract_names_paid_media_beside_the_estimate() {
              run counts ·",
             3.0 * one
         )),
-        "{line}"
+        "the contract names paid media beside the estimate"
     );
 }
 
@@ -411,7 +457,7 @@ fn the_contract_names_paid_media_beside_the_estimate() {
 fn check_a_clean_workflow_is_ok() {
     let wf = "nika: t\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n";
     let out = execute("nika_check", &json!({ "workflow": wf })).expect("ran");
-    assert!(out.contains("clean"), "{out}");
+    assert!(out.contains("clean"), "check a clean workflow is ok");
 }
 
 /// The workflow that leaves the native path: every one of the TEN
@@ -433,11 +479,17 @@ fn check_is_strict_about_paid_ready_by_default() {
     let wf = "nika: t\nmodel: mock/echo\ntasks:\n  judge:\n    infer:\n      prompt: |\n        Read the note and assign a belt.\n      max_tokens: 32\noutputs:\n  r: ${{ tasks.judge.output }}\n";
     let err = execute("nika_check", &json!({ "workflow": wf }))
         .expect_err("an infer that names the law is not a green by default");
-    assert!(err.contains("paid-ready"), "{err}");
-    assert!(err.contains("infer-as-law"), "{err}");
+    assert!(
+        err.contains("paid-ready"),
+        "check is strict about paid ready by default"
+    );
+    assert!(
+        err.contains("infer-as-law"),
+        "check is strict about paid ready by default"
+    );
     assert!(
         err.contains("13-extract-then-law"),
-        "the refusal must name the one-way: {err}"
+        "the refusal must name the one-way"
     );
 }
 
@@ -445,10 +497,13 @@ fn check_is_strict_about_paid_ready_by_default() {
 fn check_is_strict_about_the_native_path_by_default() {
     let err = execute("nika_check", &json!({ "workflow": LEAVES_THE_NATIVE_PATH }))
         .expect_err("an exec a builtin covers is not a green by default");
-    assert!(err.contains("native-first"), "{err}");
+    assert!(
+        err.contains("native-first"),
+        "check is strict about the native path by default"
+    );
     assert!(
         err.contains("nika:fetch"),
-        "the refusal must name the builtin that replaces it: {err}"
+        "the refusal must name the builtin that replaces it"
     );
 }
 
@@ -462,11 +517,17 @@ fn advisory_mode_still_names_what_it_did_not_enforce() {
         &json!({ "workflow": LEAVES_THE_NATIVE_PATH, "native_strict": false }),
     )
     .expect("advisory mode returns a verdict");
-    assert!(out.contains("advisory"), "{out}");
-    assert!(out.contains("native-first"), "{out}");
+    assert!(
+        out.contains("advisory"),
+        "advisory mode still names what it did not enforce"
+    );
+    assert!(
+        out.contains("native-first"),
+        "advisory mode still names what it did not enforce"
+    );
     assert!(
         out.contains("--native-strict"),
-        "advisory mode must say which posture WOULD refuse it: {out}"
+        "advisory mode must say which posture WOULD refuse it"
     );
 }
 
@@ -495,7 +556,10 @@ fn check_a_broken_workflow_is_an_error_carrying_the_findings() {
     let wf =
         "nika: t\ntasks:\n  a:\n    after:\n      ghost: success\n    exec: { command: [\"x\"] }\n";
     let err = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
-    assert!(err.contains("findings") && err.contains("NIKA-"), "{err}");
+    assert!(
+        err.contains("findings") && err.contains("NIKA-"),
+        "check a broken workflow is an error carrying the findings"
+    );
 }
 
 fn dirty_payload(workflow: &str) -> (String, Value) {
@@ -512,7 +576,7 @@ fn empty_source_names_its_deduplicated_explain_action_exactly() {
     assert_eq!(
         payload["next_actions"],
         json!(["nika_explain NIKA-PARSE-002"]),
-        "{payload:#}"
+        "empty source names its deduplicated explain action exactly"
     );
     // Two PARSE-002 rows (missing `nika` · missing `tasks`) share one
     // next action. The row `message` also carries the diagnostic
@@ -522,18 +586,18 @@ fn empty_source_names_its_deduplicated_explain_action_exactly() {
     assert_eq!(
         findings.len(),
         2,
-        "empty source refuses both envelope fields: {payload:#}"
+        "empty source refuses both envelope fields"
     );
     assert!(
         findings
             .iter()
             .all(|f| f["gate"] == "PARSE" && f["kind"] == "parse"),
-        "PARSE codes must not wear the CONFORM ladder: {payload:#}"
+        "PARSE codes must not wear the CONFORM ladder"
     );
     assert_eq!(
         payload["next_actions"].as_array().map(Vec::len),
         Some(1),
-        "duplicate findings must not duplicate the next action: {payload:#}"
+        "duplicate findings must not duplicate the next action"
     );
 }
 
@@ -555,15 +619,16 @@ fn dirty_actions_match_the_distinct_serialized_codes_one_for_one() {
         .map(|code| format!("nika_explain {code}"))
         .collect::<Vec<_>>();
 
-    assert!(
-        codes.len() >= 2,
-        "fixture must carry multiple codes: {payload:#}"
-    );
+    assert!(codes.len() >= 2, "fixture must carry multiple codes");
     assert!(
         finding_count > codes.len(),
-        "fixture must carry a duplicate code: {payload:#}"
+        "fixture must carry a duplicate code"
     );
-    assert_eq!(payload["next_actions"], json!(expected), "{payload:#}");
+    assert_eq!(
+        payload["next_actions"],
+        json!(expected),
+        "dirty actions match the distinct serialized codes one for one"
+    );
 }
 
 #[test]
@@ -585,11 +650,10 @@ fn check_surfaces_non_conformance_findings_too() {
     // (the P1). The full-report render must surface it.
     let wf = "nika: t\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: x\n      max_tokens: 10\n      schema: { type: object, properties: { a: { type: string } }, required: [b] }\n";
     let out = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
-    assert!(out.contains("findings"), "flags not-clean: {out}");
+    assert!(out.contains("findings"), "flags not-clean");
     assert!(
         out.contains("schema_lints") && out.contains('b'),
-        "the non-conformance finding (required `b` not in properties) is rendered, \
-         not dropped: {out}"
+        "the non-conformance finding (required `b` not in properties) is rendered, not dropped"
     );
 }
 
@@ -602,7 +666,7 @@ fn check_surfaces_the_thinking_laws_like_the_cli_twin() {
         .expect_err("a thinking-law violation is dirty");
     assert!(
         out.contains("model_findings") && out.contains("budget_tokens"),
-        "the thinking finding rides model_findings, CLI-shaped: {out}"
+        "the thinking finding rides model_findings, CLI-shaped"
     );
 }
 /// the risk grade on EVERY audited card — a bare « ✔ clean » that
@@ -613,10 +677,13 @@ fn check_surfaces_the_thinking_laws_like_the_cli_twin() {
 fn the_clean_verdict_names_the_risk_grade() {
     let wf = "nika: t\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n";
     let out = execute("nika_check", &json!({ "workflow": wf })).expect("ran");
-    assert!(out.contains("clean"), "{out}");
+    assert!(
+        out.contains("clean"),
+        "the clean verdict names the risk grade"
+    );
     assert!(
         out.contains("risk supervised"),
-        "the grade rides the clean verdict: {out}"
+        "the grade rides the clean verdict"
     );
 }
 
@@ -636,7 +703,7 @@ fn the_findings_payload_carries_the_risk_grade_like_the_cli_json_lane() {
     assert_eq!(
         payload["risk_grade"],
         json!("low"),
-        "lowercase, like the CLI lane: {payload:#}"
+        "lowercase, like the CLI lane"
     );
 }
 
@@ -653,7 +720,7 @@ fn the_findings_payloads_grade_reflects_the_report() {
     assert_eq!(
         payload["risk_grade"],
         json!("unbounded"),
-        "max_turns bounds turns, never tokens: {payload:#}"
+        "max_turns bounds turns, never tokens"
     );
 }
 
@@ -662,7 +729,7 @@ fn explain_a_known_code_teaches_it() {
     let out = execute("nika_explain", &json!({ "code": "NIKA-VAR-001" })).expect("ran");
     assert!(!out.is_empty());
     let bare = execute("nika_explain", &json!({ "code": "VAR-001" })).expect("ran");
-    assert_eq!(out, bare, "the bare form normalizes to the same code");
+    assert!(out == bare, "the bare form normalizes to the same code");
 }
 
 #[test]
@@ -710,8 +777,14 @@ fn explain_an_unknown_code_is_a_tool_error() {
 #[test]
 fn explain_a_printed_hint_kind_teaches_like_the_cli() {
     let out = execute("nika_explain", &json!({ "code": "jq-as-map" })).expect("hint kind");
-    assert!(out.contains("jq-as-map · hint"), "{out}");
-    assert!(out.contains("($name | map"), "{out}");
+    assert!(
+        out.contains("jq-as-map · hint"),
+        "explain a printed hint kind teaches like the cli"
+    );
+    assert!(
+        out.contains("($name | map"),
+        "explain a printed hint kind teaches like the cli"
+    );
     let numbered = execute("nika_explain", &json!({ "code": "native-first/006" })).expect("006");
     assert!(numbered.contains("nika:wait"), "{numbered}");
 }
@@ -751,10 +824,16 @@ fn explain_teaches_jq_value_input_through_the_shared_lesson() {
         .expect("jq contract teaches");
     assert!(
         out.contains("Strings are valid input and stay strings"),
-        "{out}"
+        "explain teaches jq value input through the shared lesson"
     );
-    assert!(out.contains("expression: fromjson"), "{out}");
-    assert!(out.contains("specific cause"), "{out}");
+    assert!(
+        out.contains("expression: fromjson"),
+        "explain teaches jq value input through the shared lesson"
+    );
+    assert!(
+        out.contains("specific cause"),
+        "explain teaches jq value input through the shared lesson"
+    );
 }
 
 #[test]
@@ -839,7 +918,7 @@ fn examples_with_slug_returns_the_source() {
     let out = execute("nika_examples", &json!({ "slug": slug })).expect("ran");
     assert!(
         out.contains("nika: hello"),
-        "a real workflow source (nine-key identity): {out}"
+        "a real workflow source (nine-key identity)"
     );
 }
 
@@ -847,7 +926,10 @@ fn examples_with_slug_returns_the_source() {
 fn examples_with_unknown_slug_is_a_tool_error_naming_the_list() {
     let err =
         execute("nika_examples", &json!({ "slug": "no-such-example" })).expect_err("unknown slug");
-    assert!(err.contains("unknown example"), "{err}");
+    assert!(
+        err.contains("unknown example"),
+        "examples with unknown slug is a tool error naming the list"
+    );
 }
 
 /// RAMS-11: the oracle walks the CLI's routing door on plain words —
@@ -859,9 +941,9 @@ fn examples_route_plain_words_through_the_one_door() {
         execute("nika_examples", &json!({ "slug": "chase unpaid invoices" })).expect("routes");
     assert!(
         out.starts_with("# routed: `chase unpaid invoices` → example `invoice-chaser`"),
-        "the routing is said: {out}"
+        "the routing is said"
     );
-    assert!(out.contains("nika: "), "the body follows: {out}");
+    assert!(out.contains("nika: "), "the body follows");
 }
 
 /// RAMS-11, the honest floor: plain words below the confidence bar
@@ -870,8 +952,11 @@ fn examples_route_plain_words_through_the_one_door() {
 fn examples_clarify_below_the_bar_instead_of_guessing() {
     let err = execute("nika_examples", &json!({ "slug": "do stuff with things" }))
         .expect_err("vague words clarify");
-    assert!(err.contains("doesn't route confidently"), "{err}");
-    assert!(err.contains("·"), "names candidates: {err}");
+    assert!(
+        err.contains("doesn't route confidently"),
+        "examples clarify below the bar instead of guessing"
+    );
+    assert!(err.contains("·"), "names candidates");
 }
 
 /// The slug/name is a KEY into the compile-time embedded pack
@@ -907,7 +992,7 @@ fn examples_and_templates_reject_adversarial_keys_as_plain_lookups() {
 #[test]
 fn template_without_name_lists_the_skeletons() {
     let out = execute("nika_template", &json!({})).expect("ran");
-    assert!(out.contains("chain"), "the chain skeleton is listed: {out}");
+    assert!(out.contains("chain"), "the chain skeleton is listed");
 }
 
 #[test]
@@ -915,7 +1000,7 @@ fn template_with_name_returns_the_skeleton() {
     let out = execute("nika_template", &json!({ "name": "chain" })).expect("ran");
     assert!(
         out.contains("nika: ") && out.contains("SLOT"),
-        "a fillable skeleton with SLOT markers: {out}"
+        "a fillable skeleton with SLOT markers"
     );
 }
 
@@ -924,7 +1009,7 @@ fn canon_returns_the_ssot() {
     let out = execute("nika_canon", &json!({})).expect("ran");
     assert!(
         out.contains("verbs") && out.contains("builtins"),
-        "the canon SSOT covers verbs + builtins: {out}"
+        "the canon SSOT covers verbs + builtins"
     );
 }
 
@@ -937,11 +1022,14 @@ fn a_composed_workflows_clean_answer_names_its_unjudged_children() {
         "nika_check",
         &json!({ "workflow": parent, "native_strict": false }),
     )
-    .unwrap_or_else(|e| panic!("clean on the source: {e}"));
-    assert!(ok.contains("✔ clean"), "{ok}");
+    .unwrap_or_else(|_| panic!("the composed workflow is clean on the source"));
+    assert!(
+        ok.contains("✔ clean"),
+        "a composed workflows clean answer names its unjudged children"
+    );
     assert!(
         ok.contains("composition unjudged") && ok.contains("./child.nika"),
-        "the clean answer names what it did not read: {ok}"
+        "the clean answer names what it did not read"
     );
     let verbose = execute(
         "nika_check",
@@ -952,11 +1040,14 @@ fn a_composed_workflows_clean_answer_names_its_unjudged_children() {
         .find('{')
         .expect("the object rides the verbose answer");
     let obj: Value = serde_json::from_str(&verbose[start..]).expect("valid JSON");
-    assert_eq!(obj["judged"]["composition"], false, "{obj:#}");
+    assert_eq!(
+        obj["judged"]["composition"], false,
+        "a composed workflows clean answer names its unjudged children"
+    );
     assert_eq!(
         obj["judged"]["children"],
         json!(["./child.nika"]),
-        "{obj:#}"
+        "a composed workflows clean answer names its unjudged children"
     );
 }
 
@@ -967,16 +1058,22 @@ fn a_composed_workflows_clean_answer_names_its_unjudged_children() {
 fn verbose_returns_the_verdict_object_on_a_clean_answer() {
     let yaml = "nika: m\ntasks:\n  think:\n    infer: { prompt: hi, max_tokens: 10, model: \"mock/echo\" }\n";
     let terse = execute("nika_check", &json!({ "workflow": yaml })).expect("clean");
-    assert!(!terse.contains("\"verdicts\""), "terse by default: {terse}");
+    assert!(!terse.contains("\"verdicts\""), "terse by default");
     let verbose =
         execute("nika_check", &json!({ "workflow": yaml, "verbose": true })).expect("clean");
     let start = verbose.find('{').expect("object");
     let obj: Value = serde_json::from_str(&verbose[start..]).expect("valid JSON");
-    assert_eq!(obj["clean"], true, "{obj:#}");
-    assert_eq!(obj["verdicts"]["valid"], true, "{obj:#}");
+    assert_eq!(
+        obj["clean"], true,
+        "verbose returns the verdict object on a clean answer"
+    );
+    assert_eq!(
+        obj["verdicts"]["valid"], true,
+        "verbose returns the verdict object on a clean answer"
+    );
     assert!(
         obj.get("risk_grade").is_some() && obj.get("judged").is_some(),
-        "{obj:#}"
+        "verbose returns the verdict object on a clean answer"
     );
 }
 
@@ -986,7 +1083,10 @@ fn verbose_returns_the_verdict_object_on_a_clean_answer() {
 fn next_actions_name_the_oracles_own_door() {
     let (_, payload) = dirty_payload("nika: w\ntasks:\n  t:\n    exec: { command: [\"true\"] }\n");
     let actions = payload["next_actions"].as_array().expect("actions");
-    assert!(!actions.is_empty(), "{payload:#}");
+    assert!(
+        !actions.is_empty(),
+        "next actions name the oracles own door"
+    );
     assert!(
         actions
             .iter()

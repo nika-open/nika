@@ -115,7 +115,7 @@ fn compute_rule(doc: &Value) -> String {
         .as_str()
         .unwrap_or_default();
     let rule = if jq.starts_with("# Exact decimal") {
-        jq.rsplit('\n').next().unwrap_or_default()
+        common::rule_after_laws(jq)
     } else {
         jq
     };

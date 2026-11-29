@@ -40,6 +40,9 @@ const MAX_JQ_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) fn jq_with_clock(args: &Args, clock: JqClock) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-JQ-001";
     let program = req_str(args, "expression", C)?;
+    // jaq recurses once per nesting level with no limit of its own: bound the program first.
+    nika_cap::jq_program_bound(program)
+        .map_err(|bound| BuiltinFailure::new(C, format!("jq program refused — {bound}")))?;
     let input = args
         .get("input")
         .cloned()

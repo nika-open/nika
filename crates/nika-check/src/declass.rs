@@ -63,12 +63,28 @@
 //! keeps the carve-out (an infer/agent response is not a verbatim echo ·
 //! flow.rs §4).
 
-use nika_schema::raw::{RawAction, RawInvokeAction};
+use nika_schema::raw::{RawAction, RawCommand, RawInvokeAction};
 use nika_schema::types::{EgressRule, Permits};
 
 use super::permits_fit::{
     BuiltinEffect, builtin_effect, literal_arg, raw_arg, templated_url_host, url_host,
 };
+
+/// Whether `command` writes a URL and its host as they are: a token that opens with `http://` or
+/// `https://` and whose host check reads ([`super::permits_fit::exec_url_host`]). A host computed
+/// at run, or a URL that a `const:` operand holds, is not written so: sent with `nika:fetch`, the
+/// request would be refused on that host again.
+fn literal_exec_url(command: &RawCommand) -> bool {
+    let written = |tok: &str| {
+        (tok.starts_with("http://") || tok.starts_with("https://"))
+            && super::permits_fit::exec_url_host(tok).is_some()
+    };
+    match command {
+        RawCommand::Argv(parts) => parts.iter().any(|part| written(&part.value)),
+        RawCommand::Shell(line) => line.value.split_whitespace().any(written),
+        _ => false,
+    }
+}
 
 /// The set of `${{ secrets.X }}` islands referenced inside a string —
 /// reused to enforce the `host_from_self` non-occlusion guard (no OTHER
@@ -117,7 +133,8 @@ pub enum LeakReason {
     /// is not the rule's (robust declassification — a host clears only
     /// itself).
     HostMismatch {
-        /// The host the rule clears.
+        /// The host a rule on this sink clears, the first in sorted order when several do (the
+        /// fix names each).
         declared: String,
         /// The sink's actual literal destination.
         actual: String,
@@ -132,6 +149,17 @@ pub enum LeakReason {
     /// The destination is derived (`${{ }}`-built) — a sanction needs a
     /// static-literal destination, never an injectable one.
     DerivedDestination,
+    /// A `host:` rule names `exec`: check reads no host from a command, so
+    /// the rule clears no request the command sends.
+    ExecDestination,
+    /// A `host:` rule matches the sink, and the URL takes its host from
+    /// `const:`: a rule's host is compared only with a host written in the
+    /// URL itself.
+    ConstDestination,
+    /// A `host:` rule matches the sink, but the destination IS the secret
+    /// (`${{ secrets.<this> }}`, nothing else): no literal can equal it, and
+    /// `host_from_self: true` on that rule is the shape that admits it.
+    HostOnSelfDestination,
     /// A `host_from_self` rule whose shape is broken: the destination is
     /// not exactly the lone secret, or another secret co-occurs in the
     /// payload (the non-occlusion guard).
@@ -165,14 +193,19 @@ pub enum LeakReason {
 /// Compute the refusal reason for one refused edge — the caller asks
 /// only on edges `is_sanctioned` already refused, so the analysis
 /// reads the SAME rules with the SAME primitives (one seam, no drift).
-/// A full-clear match under a refused edge is a caller bug (`debug_assert`
-/// pins it in dev; production falls back to the full-sanction teach,
-/// the safe default).
+/// Every rule of the secret on the sink is read, in whatever order they are
+/// written: a rule that pins the destination makes the grant the one missing
+/// layer, and only when none does is the host a mismatch.
 pub(super) fn leak_reason(
+    secret: &str,
     egress: &[EgressRule],
     action: &RawAction,
     permits: Option<&Permits>,
 ) -> LeakReason {
+    debug_assert!(
+        !is_sanctioned(secret, egress, action, permits),
+        "leak_reason reached over a sanctioned edge"
+    );
     if egress.is_empty() {
         return LeakReason::NoEgress;
     }
@@ -181,34 +214,108 @@ pub(super) fn leak_reason(
     if matching.is_empty() {
         return LeakReason::SinkNotCleared { sink };
     }
-    for rule in matching {
-        if rule.host_from_self {
-            // A matching self-URL rule that refused can only have failed
-            // the non-occlusion shape (L2/L3 degrade to the runtime arm).
-            return LeakReason::SelfShapeBroken;
+    // A host-less rule on the sink would have cleared the edge, so each rule here pins a host or
+    // reads it from the secret (`host_from_self`).
+    let mut pinned: Vec<&str> = matching
+        .iter()
+        .filter(|rule| !rule.host_from_self)
+        .filter_map(|rule| rule.host.as_deref())
+        .collect();
+    pinned.sort_unstable();
+    pinned.dedup();
+    match (literal_dest_host(action), pinned.first()) {
+        // A rule pins the destination: only `permits.net.http` refuses it.
+        (Some(dest), Some(_)) if pinned.contains(&dest.as_str()) => {
+            LeakReason::CapabilityMissing { host: dest }
         }
-        let Some(host) = rule.host.as_deref() else {
-            // A host-less matching rule clears L2/L3 vacuously — the edge
-            // would be sanctioned, so it cannot be in this path.
-            continue;
-        };
-        let Some(dest) = literal_dest_host(action) else {
-            return LeakReason::DerivedDestination;
-        };
-        if dest != host {
-            return LeakReason::HostMismatch {
-                declared: host.to_owned(),
-                actual: dest,
-            };
-        }
-        if !host_within_permits(permits, host) {
-            return LeakReason::CapabilityMissing {
-                host: host.to_owned(),
-            };
+        (Some(dest), Some(first)) => LeakReason::HostMismatch {
+            declared: (*first).to_owned(),
+            actual: dest,
+        },
+        (None, Some(_)) if matches!(action, RawAction::Exec(_)) => LeakReason::ExecDestination,
+        (None, Some(_)) if self_url_ok(secret, action) => LeakReason::HostOnSelfDestination,
+        (None, Some(_)) if url_from_const(action) => LeakReason::ConstDestination,
+        (None, Some(_)) => LeakReason::DerivedDestination,
+        // Only `host_from_self` rules, and the destination is not the lone secret: the shape
+        // is the broken layer (L2/L3 degrade to the runtime arm).
+        (_, None) => LeakReason::SelfShapeBroken,
+    }
+}
+
+/// What the repair of a refused edge reads beside its reason: the hosts the secret's rules on the
+/// sink pin, the entries of `permits.net.http`, and the hosts the other repairs of the same report
+/// add there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SinkHosts {
+    /// The `host:` of every rule of the secret on this sink, in the order they are written.
+    pub(crate) pinned: Vec<String>,
+    /// The entries of `permits.net.http`; `None` when the file declares no `permits:` block.
+    pub(crate) net: Option<Vec<String>>,
+    /// The hosts the repairs of the same report grant in `permits.net.http`, in sorted order: a
+    /// capability escape's grant idiom, and the host a rule clears where only the grant refuses
+    /// it. Applied beside the self shape, each is a host the URL in the secret could reach.
+    pub(crate) granted: Vec<String>,
+    /// Whether the request is an `exec:` command that writes a URL and its host, as is, in one of
+    /// its tokens ([`literal_exec_url`]): only such a command has a URL the repair can speak of
+    /// sending with `nika:fetch`.
+    pub(crate) exec_url: bool,
+}
+
+impl SinkHosts {
+    /// Read the rules of `egress` on `action`'s sink, the network grant of `permits`, and whether
+    /// an `exec:` command writes a URL.
+    pub(crate) fn of(egress: &[EgressRule], action: &RawAction, permits: Option<&Permits>) -> Self {
+        let sink = sink_id(action);
+        Self {
+            pinned: egress
+                .iter()
+                .filter(|rule| rule.to == sink)
+                .filter_map(|rule| rule.host.clone())
+                .collect(),
+            net: permits.map(|p| p.net.as_ref().map(|n| n.http.clone()).unwrap_or_default()),
+            granted: Vec::new(),
+            exec_url: match action {
+                RawAction::Exec(exec) => literal_exec_url(&exec.command),
+                _ => false,
+            },
         }
     }
-    debug_assert!(false, "leak_reason reached over a sanctioned edge");
-    LeakReason::NoEgress
+
+    /// The entries of `permits.net.http`, and the hosts the same report grants there, that a URL
+    /// held in the secret could reach and no rule on the sink pins: a wildcard always, a host no
+    /// `host:` names. `None` when no `permits:` block bounds the URL at all. `host_from_self`
+    /// keeps the owner's pin only when this is empty and the grant names a host.
+    pub(crate) fn opened_by_self(&self) -> Option<Vec<&str>> {
+        let net = self.net.as_ref()?;
+        let mut opened: Vec<&str> = net
+            .iter()
+            .chain(self.granted.iter().filter(|host| !net.contains(host)))
+            .filter(|entry| {
+                entry.contains('*') || !self.pinned.iter().any(|p| p.eq_ignore_ascii_case(entry))
+            })
+            .map(String::as_str)
+            .collect();
+        opened.dedup();
+        Some(opened)
+    }
+
+    /// Whether the self shape keeps the owner's pin, so the repair of a `host:` rule on a request
+    /// whose destination is the secret itself teaches it: `permits.net.http` names a host, and no
+    /// entry of it, nor any host the same report grants there, is opened ([`Self::opened_by_self`]).
+    pub(crate) fn teaches_self(&self) -> bool {
+        self.net.as_ref().is_some_and(|net| !net.is_empty())
+            && self
+                .opened_by_self()
+                .is_some_and(|opened| opened.is_empty())
+    }
+
+    /// Whether `host` is one the same report grants, not an entry `permits.net.http` holds.
+    pub(crate) fn only_granted(&self, host: &str) -> bool {
+        self.net
+            .as_ref()
+            .is_some_and(|net| !net.iter().any(|entry| entry == host))
+            && self.granted.iter().any(|granted| granted == host)
+    }
 }
 
 /// The sink id of an effect-carrying action — the value an `egress.to:`
@@ -273,7 +380,7 @@ fn integrity_ok(
 /// L2 for `host_from_self` · the destination arg is EXACTLY
 /// `${{ secrets.<this> }}` (not concatenated with other refs/literals) AND
 /// no OTHER secret co-occurs anywhere in the effect payload (non-occlusion).
-fn self_url_ok(secret: &str, action: &RawAction) -> bool {
+pub(super) fn self_url_ok(secret: &str, action: &RawAction) -> bool {
     let RawAction::Invoke(a) = action else {
         // `host_from_self` is a network-tool notion (the secret is a URL);
         // an exec « self-URL » is not a modeled shape → not sanctioned.
@@ -398,6 +505,25 @@ pub(super) fn literal_dest_host(action: &RawAction) -> Option<String> {
         .as_deref()
         .and_then(url_host)
         .or_else(|| raw_arg(a, url_arg).and_then(templated_url_host))
+}
+
+/// Whether a net sink's URL is built from `const:` alone: every `${{ }}` island in it reads
+/// `const.*` and nothing else, so its host is known before the run, yet not written in the URL.
+fn url_from_const(action: &RawAction) -> bool {
+    let RawAction::Invoke(a) = action else {
+        return false;
+    };
+    let Some(BuiltinEffect::Net { url_arg }) = builtin_effect(a) else {
+        return false;
+    };
+    let Some(Ok(islands)) = raw_arg(a, url_arg).map(scan_templates) else {
+        return false;
+    };
+    !islands.is_empty()
+        && islands.iter().all(|island| {
+            let refs = expr_refs(&island.expr);
+            !refs.is_empty() && refs.iter().all(|r| matches!(r, NamespaceRef::Const(_)))
+        })
 }
 
 /// L3 · whether `host` is within the declared `permits.net.http` (or there

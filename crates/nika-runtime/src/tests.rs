@@ -23,6 +23,8 @@ mod fan_out_accounting;
 #[cfg(feature = "access-harness")]
 mod harness_confinement;
 #[cfg(feature = "access-harness")]
+mod harness_failed_usage;
+#[cfg(feature = "access-harness")]
 mod harness_image_room;
 #[cfg(feature = "access-harness")]
 mod harness_image_values;

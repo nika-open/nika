@@ -4892,6 +4892,7 @@ pub nika_types::prelude::TokenUsage::video_input_tokens: core::option::Option<u6
 impl nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::absorb(&mut self, other: &Self)
 pub fn nika_types::token_usage::TokenUsage::new(input_tokens: u64, output_tokens: u64) -> Self
+pub fn nika_types::token_usage::TokenUsage::shows_output(&self) -> bool
 impl core::clone::Clone for nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::clone(&self) -> nika_types::token_usage::TokenUsage
 impl core::cmp::Eq for nika_types::token_usage::TokenUsage
@@ -5906,6 +5907,7 @@ pub nika_types::token_usage::TokenUsage::video_input_tokens: core::option::Optio
 impl nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::absorb(&mut self, other: &Self)
 pub fn nika_types::token_usage::TokenUsage::new(input_tokens: u64, output_tokens: u64) -> Self
+pub fn nika_types::token_usage::TokenUsage::shows_output(&self) -> bool
 impl core::clone::Clone for nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::clone(&self) -> nika_types::token_usage::TokenUsage
 impl core::cmp::Eq for nika_types::token_usage::TokenUsage
@@ -8154,6 +8156,7 @@ pub nika_types::TokenUsage::video_input_tokens: core::option::Option<u64>
 impl nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::absorb(&mut self, other: &Self)
 pub fn nika_types::token_usage::TokenUsage::new(input_tokens: u64, output_tokens: u64) -> Self
+pub fn nika_types::token_usage::TokenUsage::shows_output(&self) -> bool
 impl core::clone::Clone for nika_types::token_usage::TokenUsage
 pub fn nika_types::token_usage::TokenUsage::clone(&self) -> nika_types::token_usage::TokenUsage
 impl core::cmp::Eq for nika_types::token_usage::TokenUsage

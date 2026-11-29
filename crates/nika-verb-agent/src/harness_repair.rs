@@ -202,7 +202,7 @@ fn counted_with(output: &mut AgentOutput, first: &AgentOutput, input: &AgentInpu
 /// Whether the counts an ACP prompt result can report (input, output, cache reads and writes,
 /// thought, total) add up across two turns within a count. A count only one turn reports is
 /// that turn's, so it cannot overflow.
-fn adds_up(a: &TokenUsage, b: &TokenUsage) -> bool {
+pub(crate) fn adds_up(a: &TokenUsage, b: &TokenUsage) -> bool {
     let fits =
         |x: Option<u64>, y: Option<u64>| x.zip(y).is_none_or(|(x, y)| x.checked_add(y).is_some());
     a.input_tokens.checked_add(b.input_tokens).is_some()

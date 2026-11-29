@@ -409,6 +409,22 @@ pub enum HarnessEvent {
         /// The one-shot follow-up lane.
         follow_up: FollowUpReply,
     },
+    /// A turn whose prompt went out failed: what the turn left, sent once just before the
+    /// error the stream ends with. The seat was asked and its cost is unknown (its adapter may
+    /// have failed before its model answered), so this is the asked turn's record: the text
+    /// received so far, the counts the prompt result carried ([`HarnessOutcome::usage`],
+    /// `None` when it carried none or the turn failed without one), the session's latest
+    /// context and cost estimate, the model the adapter reported, and the turn's notices. Its
+    /// stop reason is `None`: the error says how the turn ended. A session that fails before
+    /// its prompt goes out sends none. For a lost sign-in the rule is: a lost sign-in counts no
+    /// call unless the seat reported output with it; then it keeps its counts and counts one
+    /// call, so it sends this beat, and otherwise none. Only the turn path of an agent session
+    /// sends it; a one-shot completion profile never does, and the one-shot readers refuse a
+    /// beat they do not know.
+    TurnFailed {
+        /// What the failed turn left.
+        outcome: Box<HarnessOutcome>,
+    },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy
     /// large-variant law · one allocation at the single terminal beat).
@@ -775,10 +791,12 @@ impl HarnessImage {
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[non_exhaustive]
 pub enum HarnessError {
-    /// The adapter binary is absent or outside its version pin.
+    /// The adapter binary is absent or outside its version pin. The ACP client also gives it
+    /// for a lost sign-in, which no retry heals before the person signs in again.
     #[error("harness unavailable: {reason}")]
     Unavailable {
-        /// What the probe saw (binary absent · version outside pin).
+        /// What the probe saw (binary absent · version outside pin), or, from the ACP client,
+        /// that the app's sign-in expired or was revoked.
         reason: String,
     },
     /// The session died mid-run (process exit · wire breakdown).

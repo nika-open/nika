@@ -10,13 +10,13 @@ use nika_error::traits::NikaErrorCode;
 use nika_kernel::ai::harness::ModelProvenance;
 use nika_types::access::{AccessPlan, AccessRefused};
 use nika_types::cost::UnpricedReason;
-use nika_verb_agent::{AgentOutput, AgentValue};
+use nika_verb_agent::{AgentEvent, AgentOutput, AgentValue};
 #[cfg(feature = "access-harness")]
 use nika_verb_infer::HarnessInferOutput;
 use nika_verb_infer::{InferOutput, InferValue};
 use serde_json::Value;
 
-use super::{Dispatched, spend_for_model};
+use super::{Dispatched, failed_usage_split, price_failed_spend, spend_for_model};
 use crate::usage::UsageSplit;
 
 /// A one-shot `infer:` that answered — the resolved model prices the
@@ -217,6 +217,53 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
         ok.unpriced_inner_calls = u32::try_from(out.tools_unpriced.len()).unwrap_or(u32::MAX);
     }
     dispatched
+}
+
+/// The spend of a failed dispatch: its known USD, the model that priced it, why part of it is
+/// unpriced.
+type FailedSpend = (Option<f64>, Option<String>, Option<UnpricedReason>);
+
+/// A failed `agent:` dispatch's usage split and spend: a seat task that failed after a prompt
+/// went out was asked ([`seat_failure`], from the attempt's buffered events from `start` on);
+/// any other failure carries what the verb's error priced.
+pub(super) fn agent_failure_spend(
+    err: &nika_verb_agent::VerbAgentError,
+    buffer: &crate::agent_events::BufferingObserver,
+    start: usize,
+) -> (Option<Box<UsageSplit>>, FailedSpend) {
+    match buffer.failed_seat_turn(start) {
+        Some(turn) => seat_failure(turn),
+        None => (
+            failed_usage_split(err.spend()),
+            price_failed_spend(err.spend()),
+        ),
+    }
+}
+
+/// A seat task that failed after a prompt went out: the seat was asked and its cost is unknown,
+/// so the call is the subscription's, named unpriced as [`agent_success`] names it (never a
+/// fabricated $0), with the counts, their source, the seat's report and the model its adapter
+/// reported. Counts it did not report stay unknown, never a counted zero.
+fn seat_failure(turn: AgentEvent) -> (Option<Box<UsageSplit>>, FailedSpend) {
+    let unpriced = (None, None, Some(UnpricedReason::SubscriptionQuota));
+    let AgentEvent::HarnessTurnFailed {
+        usage,
+        seat,
+        model_reported,
+        model_reported_source,
+    } = turn
+    else {
+        return (None, unpriced);
+    };
+    let mut split = UsageSplit::of(&usage.unwrap_or_default());
+    split.model_reported = model_reported.map(|m| {
+        (
+            m,
+            model_reported_source.map_or("unspecified", ModelProvenance::as_str),
+        )
+    });
+    split.seat = Some(seat_facts(*seat));
+    (split.carried(), unpriced)
 }
 
 /// A seat's report as the terminal frame carries it (`crate::usage::SeatFacts`).

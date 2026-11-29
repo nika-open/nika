@@ -139,7 +139,8 @@ fn refuse_unenforceable(seat: &HarnessSeat, input: &AgentInput) -> Result<(), Ve
 }
 
 /// Run the task on the harness seat — the external half of
-/// `run_observed`.
+/// `run_observed`. A failure after a prompt went out leaves what the adapter reported of the
+/// task's prompts on the observer ([`crate::harness_turn::SessionSpent`]).
 pub(crate) async fn run_on_harness(
     seat: &HarnessSeat,
     input: AgentInput,
@@ -152,87 +153,144 @@ pub(crate) async fn run_on_harness(
         .as_ref()
         .map(crate::shape::compile)
         .transpose()?;
-    let mut received = Vec::new();
-    let mut reported_only = 0_usize;
-
     let typed = input.requirement.is_some();
-    let mut repair = crate::harness_repair::SchemaRepair::new(&input, validator.as_ref());
+    let repair = crate::harness_repair::SchemaRepair::new(&input, validator.as_ref());
     let request = repair.request(session_request(seat, &input));
-    // B5 · the operator's bound verdict is CONSUMED by the first
-    // out-of-grants ask it decides: the human answered ONE question, so
-    // a second ask (or a different one on a nondeterministic replay)
-    // pauses again instead of riding a stale grant. `GateAnswerSpent`
-    // carries the consumption past this attempt: a `retry:` replay of
-    // the task never receives the answer again.
-    let mut gate_answer = input.gate_answer.clone();
-
-    let mut stream = seat
+    let mut session = Session {
+        input: &input,
+        typed,
+        repair,
+        // B5 · the operator's bound verdict is CONSUMED by the first
+        // out-of-grants ask it decides: the human answered ONE question, so
+        // a second ask (or a different one on a nondeterministic replay)
+        // pauses again instead of riding a stale grant. `GateAnswerSpent`
+        // carries the consumption past this attempt: a `retry:` replay of
+        // the task never receives the answer again.
+        gate_answer: input.gate_answer.clone(),
+        received: Vec::new(),
+        reported_only: 0,
+        spent: crate::harness_turn::SessionSpent::default(),
+    };
+    let stream = seat
         .backend
         .run_agent_boxed(request)
         .await
         .map_err(|e| harness_err(e, typed))?;
+    let ran = session.read(stream, observer, images).await;
+    if let Err(error) = &ran {
+        session.spent.failed(error, &input, observer);
+    }
+    ran
+}
 
-    loop {
-        let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
-        match next {
-            Some(Ok(
-                ask @ (HarnessEvent::PermissionAsked { .. } | HarnessEvent::EscalationAsked { .. }),
-            )) => answer_ask(ask, &input, &mut gate_answer, observer)?,
-            Some(Ok(HarnessEvent::SessionConfined {
-                mode,
-                selected,
-                unasked,
-            })) => {
-                observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
-            }
-            Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
-                observer.on_event(&refused_call_witness(method));
-            }
-            Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
-                observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
-            }
-            Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
-            Some(Ok(HarnessEvent::ImageObserved { image })) => {
-                match store_image(*image, images, observer).await? {
-                    Some(image) => received.push(image),
-                    None => reported_only += 1,
+/// One seat session as its beats are read: the task, the schema repair it may spend, the
+/// operator's bound answer, the images received, and what its prompts reported.
+struct Session<'a> {
+    input: &'a AgentInput,
+    typed: bool,
+    repair: crate::harness_repair::SchemaRepair<'a>,
+    gate_answer: Option<serde_json::Value>,
+    received: Vec<crate::harness_images::ReceivedImage>,
+    reported_only: usize,
+    spent: crate::harness_turn::SessionSpent,
+}
+
+impl Session<'_> {
+    /// Read the session's beats to the task's output or its failure.
+    async fn read(
+        &mut self,
+        mut stream: nika_kernel::ai::harness::HarnessEventStream,
+        observer: &dyn AgentObserver,
+        images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
+    ) -> Result<HarnessRun, VerbAgentError> {
+        let (input, typed) = (self.input, self.typed);
+        loop {
+            let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
+            match next {
+                Some(Ok(
+                    ask @ (HarnessEvent::PermissionAsked { .. }
+                    | HarnessEvent::EscalationAsked { .. }),
+                )) => {
+                    self.spent.prompted();
+                    answer_ask(ask, input, &mut self.gate_answer, observer)?;
                 }
-            }
-            Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
-                if crate::harness_stop::asked(&input) {
-                    // No repair after a stop: the lane drops, and the session closes before its
-                    // terminal beat, which carries this turn.
-                    drop(follow_up);
-                    continue;
+                Some(Ok(HarnessEvent::SessionConfined {
+                    mode,
+                    selected,
+                    unasked,
+                })) => {
+                    observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
                 }
-                let ended = turn_output(*outcome, &input, typed, &repair)?;
-                if let Some(output) = repair.ended(ended, follow_up, observer)? {
-                    return Ok(HarnessRun::new(output, received, reported_only));
+                Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
+                    observer.on_event(&refused_call_witness(method));
                 }
-            }
-            Some(Ok(HarnessEvent::Completed { outcome })) => {
-                let output = repair.completed(turn_output(*outcome, &input, typed, &repair)?)?;
-                return Ok(HarnessRun::new(output, received, reported_only));
-            }
-            Some(Ok(_)) => {
-                // Chunks (the outcome carries the accumulated text) and any future event kind:
-                // observed, never fatal.
-            }
-            // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
-            Some(Err(e)) => {
-                return Err(repair
-                    .repair_failed(&e)
-                    .unwrap_or_else(|| harness_err(e, typed)));
-            }
-            None => {
-                let e = HarnessError::Session {
-                    reason: "the harness stream ended without a Completed beat".to_owned(),
-                };
-                return Err(repair
-                    .repair_failed(&e)
-                    .unwrap_or_else(|| harness_err(e, typed)));
+                Some(Ok(HarnessEvent::ImageActivityObserved { tool_call_id })) => {
+                    self.spent.prompted();
+                    observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
+                }
+                Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
+                Some(Ok(HarnessEvent::ImageObserved { image })) => {
+                    self.spent.prompted();
+                    match store_image(*image, images, observer).await? {
+                        Some(image) => self.received.push(image),
+                        None => self.reported_only += 1,
+                    }
+                }
+                Some(Ok(HarnessEvent::MessageChunk { .. })) => self.spent.prompted(),
+                Some(Ok(HarnessEvent::TurnFailed { outcome })) => self.spent.turn(&outcome, input),
+                Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                    self.spent.turn(&outcome, input);
+                    if crate::harness_stop::asked(input) {
+                        // No repair after a stop: the lane drops, and the session closes before
+                        // its terminal beat, which carries this turn.
+                        drop(follow_up);
+                        continue;
+                    }
+                    let ended = turn_output(*outcome, input, typed, &self.repair)?;
+                    match self.repair.ended(ended, follow_up, observer)? {
+                        Some(output) => return Ok(self.run(output)),
+                        None => self.spent.repaired(),
+                    }
+                }
+                Some(Ok(HarnessEvent::Completed { outcome })) => {
+                    self.spent.turn(&outcome, input);
+                    let output = turn_output(*outcome, input, typed, &self.repair)?;
+                    let output = self.repair.completed(output)?;
+                    return Ok(self.run(output));
+                }
+                Some(Ok(_)) => {
+                    // Any future event kind: observed, never fatal (the outcome carries the
+                    // accumulated text).
+                }
+                // A failure after the repair prompt keeps the first turn's work (NIKA-INFER-002).
+                Some(Err(e)) => {
+                    // After its prompt, the ACP client gives `Unavailable` only for a lost
+                    // sign-in (`signed_out`), so this reads any `Unavailable` as one.
+                    if matches!(e, HarnessError::Unavailable { .. }) {
+                        self.spent.unavailable();
+                    }
+                    return Err(self
+                        .repair
+                        .repair_failed(&e)
+                        .unwrap_or_else(|| harness_err(e, typed)));
+                }
+                None => {
+                    let e = HarnessError::Session {
+                        reason: "the harness stream ended without a Completed beat".to_owned(),
+                    };
+                    return Err(self
+                        .repair
+                        .repair_failed(&e)
+                        .unwrap_or_else(|| harness_err(e, typed)));
+                }
             }
         }
+    }
+
+    /// The task's run: its output and the images the session received.
+    fn run(&mut self, output: AgentOutput) -> HarnessRun {
+        let received = std::mem::take(&mut self.received);
+        HarnessRun::new(output, received, self.reported_only)
     }
 }
 
@@ -624,7 +682,9 @@ fn bridge_ask(
 
 /// Harness failures speak the verb's inference-family error — the
 /// provider seam's own class (a harness IS this task's provider). The
-/// spend box is empty-honest: a failed harness run reports no usage.
+/// spend box stays empty, as no meter priced the seat: what its adapter
+/// reported of a failed task's prompts rides the observer instead
+/// (`AgentEvent::HarnessTurnFailed`, [`crate::harness_turn::SessionSpent`]).
 ///
 /// TRANSIENCE SURVIVES THE WRAP (review 2026-08-06): collapsing every
 /// variant into `ProviderError::Other` lost it — `Other` is never

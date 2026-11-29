@@ -423,8 +423,14 @@ where
                     .await?;
             return match images {
                 Some(request) => {
-                    self.deliver_images(&request, permits.as_ref(), run, observer)
-                        .await
+                    // The turn completed: a delivery that fails keeps what it reported.
+                    let spent = harness_turn::TurnSpent::of_output(&run.output);
+                    let delivered =
+                        (self.deliver_images(&request, permits.as_ref(), run, observer)).await;
+                    if delivered.is_err() {
+                        observer.on_event(&spent.event());
+                    }
+                    delivered
                 }
                 None => Ok(run.output),
             };
@@ -1696,3 +1702,7 @@ mod tests_harness_stop;
 #[cfg(test)]
 #[cfg(feature = "access-harness")]
 mod tests_harness_limits;
+
+#[cfg(test)]
+#[cfg(feature = "access-harness")]
+mod tests_harness_failed;

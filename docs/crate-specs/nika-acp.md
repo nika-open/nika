@@ -187,11 +187,19 @@ A harness runs its OWN tools: Nika serves it no filesystem and no terminal.
 claude-agent-acp 0.81.1 both implement, so a turn the adapter could not complete
 (a rejected model, a retry limit exhausted on 429) is reported as a typed
 `sessionFailure` on the `session/prompt` result, and the client fails the call
-with the adapter's title. The adapter's actions classify it: `login`
-(`auth_required`) is the expired sign-in (`HarnessError::Unavailable`, in Nika's
-words), `retry` a transient session failure, any other a refusal; codex-acp offers
-`retry` on a 429 retry exhaustion and on a rejected model, whose 400 it reports as
-a `service` failure. This holds on `infer:` as on `agent:`. Without the extension
+with the adapter's title. On the agent path a turn whose prompt went out and
+failed, this way or otherwise, first sends `HarnessEvent::TurnFailed` with what
+it left, the `usage` claude-agent-acp sends beside its `sessionFailure`
+included: the seat was asked and its cost is unknown. For a lost sign-in (a
+`login` failure, an error answer `-32000`) the rule is: a lost sign-in counts
+no call unless the seat reported output with it; then it keeps its counts and
+counts one call, so the beat is sent with them, and otherwise none is sent.
+Counts such as 3 tokens in and 0 out beside a typed failure show no output.
+The adapter's actions classify the failure: `login` (`auth_required`) is the
+expired sign-in (`HarnessError::Unavailable`, in Nika's words), `retry` a
+transient session failure, any other a refusal; codex-acp offers `retry` on a
+429 retry exhaustion and on a rejected model, whose 400 it reports as a
+`service` failure. This holds on `infer:` as on `agent:`. Without the extension
 codex-acp returns that error as answer text and `end_turn`, which the client cannot
 tell from an answer and never pattern-matches; claude-agent-acp rejects the prompt
 with a JSON-RPC error instead. The prompt session also advertises session

@@ -19,12 +19,23 @@
 //!   task's tokens stay unknown, and a declared `max_tokens_total` reads `unjudged`.
 //! - The configured model, the transmitted one and the requested one are the selection's; the
 //!   model the adapter reported for its answer is the responder, with its own evidence.
+//! - A task that fails after a prompt went out keeps what the adapter reported of its prompts
+//!   (`AgentEvent::HarnessTurnFailed`): a turn stopped, a turn the adapter failed with or
+//!   without counts, a schema missed after the repair, a repair refused by the token budget,
+//!   images that could not be delivered. The counts are read as a completed turn's are, and
+//!   the two prompts of a repair add up as a repaired output's do. A turn that was prompted
+//!   and reported nothing is one call of unknown counts; a task whose session failed before
+//!   any prompt went out reports no call. For a turn that met an unavailable harness (a lost
+//!   sign-in) the rule is: a lost sign-in counts no call unless the seat reported output with
+//!   it (`TokenUsage::shows_output`); then it keeps its counts and counts one call. A repair
+//!   prompt that met one without output adds nothing to the answered first prompt, which is
+//!   reported alone.
 
 use nika_kernel::ai::harness::{
     AdapterReport, HarnessOutcome, HarnessStopReason, ModelProvenance, TokenUsage,
 };
 
-use crate::{AgentInput, SeatReport, VerbAgentError};
+use crate::{AgentEvent, AgentInput, AgentOutput, SeatReport, VerbAgentError};
 
 /// The source of counts a backend reported without naming the report they came from.
 const UNNAMED_REPORT: &str = "harness_reported";
@@ -123,4 +134,190 @@ pub(crate) fn attested(outcome: &HarnessOutcome) -> Option<String> {
     (outcome.observed_model_source == Some(ModelProvenance::AdapterUsageUpdate))
         .then(|| outcome.observed_model.clone())
         .flatten()
+}
+
+/// What one seat turn's adapter reported of it, as the record of a task that failed after it
+/// carries it: the counts when they can be weighed, the seat's report without the turn's text,
+/// and the model it reported.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TurnSpent {
+    usage: Option<TokenUsage>,
+    /// The counts the adapter reported show output ([`TokenUsage::shows_output`]), read before
+    /// they are weighed.
+    shows_output: bool,
+    seat: SeatReport,
+    model_reported: Option<String>,
+    model_reported_source: Option<ModelProvenance>,
+}
+
+impl TurnSpent {
+    /// A turn's outcome, read as a completed turn's output reads it: counts that cannot be
+    /// weighed are no counts.
+    pub(crate) fn of(outcome: &HarnessOutcome, input: &AgentInput) -> Self {
+        let weighed = weight_of(outcome.usage.as_ref()).is_some();
+        let mut seat = without_text(&report(outcome, input));
+        if !weighed {
+            seat.usage_source = None;
+            seat.token_ceiling = unjudged(input, None);
+        }
+        Self {
+            usage: outcome.usage.clone().filter(|_| weighed),
+            shows_output: outcome.usage.as_ref().is_some_and(TokenUsage::shows_output),
+            seat,
+            model_reported: outcome.observed_model.clone(),
+            model_reported_source: outcome.observed_model_source,
+        }
+    }
+
+    /// The output of a turn that completed, when the task failed after it.
+    pub(crate) fn of_output(output: &AgentOutput) -> Self {
+        let seat = output.seat.as_ref().map(without_text).unwrap_or_default();
+        Self {
+            usage: seat.usage_source.map(|_| output.usage.clone()),
+            shows_output: seat.usage_source.is_some() && output.usage.shows_output(),
+            seat,
+            model_reported: output.model_reported.clone(),
+            model_reported_source: output.model_reported_source,
+        }
+    }
+
+    /// A turn that was prompted and reported nothing of itself: unknown counts.
+    fn unreported(input: &AgentInput) -> Self {
+        let mut seat = SeatReport::new();
+        seat.token_ceiling = unjudged(input, None);
+        Self {
+            usage: None,
+            shows_output: false,
+            seat,
+            model_reported: None,
+            model_reported_source: None,
+        }
+    }
+
+    /// This turn, the session's second (a schema repair), counted with its `first`, by the
+    /// law a repaired output is counted by: the counts add up only when both turns reported
+    /// theirs and the sums fit a count, else they are unknown; the notices add up; the
+    /// context, the estimate and the model are this turn's, or the first's when this one
+    /// reported none.
+    fn after(mut self, first: Self, input: &AgentInput) -> Self {
+        self.seat.notices = self.seat.notices.saturating_add(first.seat.notices);
+        let summed = match (self.usage.take(), first.usage) {
+            (Some(mut usage), Some(earlier))
+                if crate::harness_repair::adds_up(&usage, &earlier) =>
+            {
+                usage.absorb(&earlier);
+                weight_of(Some(&usage)).map(|_| usage)
+            }
+            _ => None,
+        };
+        if summed.is_none() {
+            self.seat.usage_source = None;
+            self.seat.token_ceiling = unjudged(input, None);
+        }
+        self.usage = summed;
+        self.seat.context = self.seat.context.or(first.seat.context);
+        if self.seat.cost_estimate.is_none() {
+            self.seat.cost_estimate = first.seat.cost_estimate;
+        }
+        if self.model_reported.is_none() {
+            self.model_reported = first.model_reported;
+            self.model_reported_source = first.model_reported_source;
+        }
+        self
+    }
+
+    /// The observer's event of a task that failed after this turn.
+    pub(crate) fn event(self) -> AgentEvent {
+        AgentEvent::HarnessTurnFailed {
+            usage: self.usage,
+            seat: Box::new(self.seat),
+            model_reported: self.model_reported,
+            model_reported_source: self.model_reported_source,
+        }
+    }
+}
+
+/// A seat's report without the turn's text: the failure carries the text.
+fn without_text(seat: &SeatReport) -> SeatReport {
+    let mut bare = SeatReport::new();
+    bare.stop_reason.clone_from(&seat.stop_reason);
+    bare.usage_source = seat.usage_source;
+    bare.token_ceiling = seat.token_ceiling;
+    bare.context = seat.context;
+    bare.cost_estimate.clone_from(&seat.cost_estimate);
+    bare.notices = seat.notices;
+    bare
+}
+
+/// What one seat session's prompts reported as its beats are read, for the record of a task
+/// that fails after one went out. A turn shows it was prompted by its outcome (a completed or
+/// a failed one) or by a beat only a prompted turn sends: an answer chunk, an ask, an image.
+/// A failure with no such sign of its turn had no prompt out: the backend failed before it,
+/// or could not write it.
+#[derive(Debug, Default)]
+pub(crate) struct SessionSpent {
+    /// The first turn, once the repair prompt went out after it.
+    first: Option<TurnSpent>,
+    /// The turn in flight, once it has an outcome.
+    current: Option<TurnSpent>,
+    /// The turn in flight sent a beat only a prompted turn sends.
+    prompted: bool,
+    /// The harness became unavailable during the turn in flight.
+    unavailable: bool,
+}
+
+impl SessionSpent {
+    /// A beat only a prompted turn sends.
+    pub(crate) fn prompted(&mut self) {
+        self.prompted = true;
+    }
+
+    /// The turn in flight's outcome, completed or failed.
+    pub(crate) fn turn(&mut self, outcome: &HarnessOutcome, input: &AgentInput) {
+        self.current = Some(TurnSpent::of(outcome, input));
+        self.prompted = true;
+    }
+
+    /// The harness became unavailable during the turn in flight: a lost sign-in, as the ACP
+    /// client reports it. A lost sign-in counts no call unless the seat reported output with
+    /// it; then it keeps its counts and counts one call. So that turn adds nothing unless its
+    /// outcome's counts show output; an answered first prompt still counts.
+    pub(crate) fn unavailable(&mut self) {
+        self.unavailable = true;
+    }
+
+    /// The repair prompt went out after the turn in flight: that turn is now the first.
+    pub(crate) fn repaired(&mut self) {
+        self.first = self.current.take();
+        self.prompted = false;
+    }
+
+    /// The session's task failed with `error`: what its prompts reported rides `observer`,
+    /// once, unless no prompt went out. A turn that met an unavailable harness adds nothing
+    /// unless its counts show output, so a task whose only prompt met it reports nothing, and
+    /// a repair whose second prompt met it reports the first prompt alone; with output it
+    /// counts as any failed turn does. A pause at the permission gate reports nothing either:
+    /// the paused attempt's call is not counted yet, a known limit (the task runs again when
+    /// the person answers).
+    pub(crate) fn failed(
+        &mut self,
+        error: &VerbAgentError,
+        input: &AgentInput,
+        observer: &dyn crate::AgentObserver,
+    ) {
+        if matches!(error, VerbAgentError::HarnessGate { .. }) {
+            return;
+        }
+        let current = match (self.current.take(), self.prompted) {
+            (Some(turn), _) if !self.unavailable || turn.shows_output => Some(turn),
+            (None, true) if !self.unavailable => Some(TurnSpent::unreported(input)),
+            _ => None,
+        };
+        let spent = match (current, self.first.take()) {
+            (Some(turn), Some(first)) => turn.after(first, input),
+            (Some(turn), None) | (None, Some(turn)) => turn,
+            (None, None) => return,
+        };
+        observer.on_event(&spent.event());
+    }
 }

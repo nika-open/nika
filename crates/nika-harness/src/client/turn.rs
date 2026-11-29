@@ -29,12 +29,24 @@
 //!   is recorded as the route moving the model during the turn, which an exact selection refuses
 //!   (`HarnessSelection::moved_refusal`) and a model the client only held does not; a spelling
 //!   the rule cannot place is only recorded.
+//! - A turn whose prompt went out and failed asked the seat, at a cost no one reported (the
+//!   adapter may have failed before its model answered): before its error, the stream carries
+//!   `HarnessEvent::TurnFailed` with what the turn left, closed by the same rule as a completed
+//!   turn but with no stop reason. Its counts are those the prompt result reported beside the
+//!   failure (claude-agent-acp sends `usage` with a session failure) or carried when it was
+//!   refused on its stop reason or its shape, and none when the turn failed otherwise: an error
+//!   answer, a refusal on the way, a transport that died. A failure before the prompt went
+//!   out sends no such beat. For a lost sign-in (`client::signed_out`) the rule is: a lost
+//!   sign-in counts no call unless the seat reported output with it
+//!   (`TokenUsage::shows_output`); then it keeps its counts and counts one call, so the beat is
+//!   sent with them, and otherwise no such beat is sent.
 
 use nika_kernel::ai::harness::{
-    AdapterReport, HarnessContext, HarnessCostEstimate, HarnessError, HarnessOutcome,
+    AdapterReport, HarnessContext, HarnessCostEstimate, HarnessError, HarnessEvent, HarnessOutcome,
     ModelProvenance, TokenUsage,
 };
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Driver;
 use crate::wire;
@@ -67,6 +79,9 @@ pub(super) struct TurnLedger {
     notices: u32,
     /// The session `session/new` opened, once it answered: the one a notice must name.
     session: Option<String>,
+    /// The counts a prompt result reported beside a failure of its turn, kept for the failed
+    /// turn's beat.
+    failed_counts: Option<TokenUsage>,
 }
 
 /// What the rule that sets the messages of an agent turn apart reads of the turn before its next
@@ -173,6 +188,11 @@ impl TurnLedger {
     pub(super) fn notice(&mut self) -> u32 {
         self.notices = self.notices.saturating_add(1);
         self.notices
+    }
+
+    /// The counts the prompt result of a turn that fails reported, kept for its beat.
+    pub(super) fn counted(&mut self, usage: Option<TokenUsage>) {
+        self.failed_counts = usage;
     }
 
     /// The session `session/new` opened: from now on a notice naming another is not ours.
@@ -460,5 +480,38 @@ impl<R, W> Driver<R, W> {
     }
 }
 
+impl<R, W> Driver<R, W>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    /// A turn whose prompt went out, as it ended: a completed turn passes, and a failed one on
+    /// the agent path first sends what it left as `TurnFailed` (the module's rule), then fails
+    /// with its error; a lost sign-in whose counts show no output
+    /// ([`TokenUsage::shows_output`]) sends nothing. The beat is best effort, as every beat: a
+    /// stream no one reads drops it.
+    pub(super) async fn or_failed_turn(
+        &mut self,
+        turn: Result<HarnessOutcome, HarnessError>,
+    ) -> Result<HarnessOutcome, HarnessError> {
+        if turn.is_ok() || self.completion.is_some() {
+            return turn;
+        }
+        let counts = self.turn.failed_counts.take();
+        let answered = counts.as_ref().is_some_and(TokenUsage::shows_output);
+        if !answered && matches!(&turn, Err(error) if super::is_signed_out(error)) {
+            return turn;
+        }
+        let outcome = Box::new(self.turn_outcome(None, counts));
+        let _ = self
+            .event_tx
+            .send(Ok(HarnessEvent::TurnFailed { outcome }))
+            .await;
+        turn
+    }
+}
+
+#[cfg(test)]
+mod failed_tests;
 #[cfg(test)]
 mod tests;

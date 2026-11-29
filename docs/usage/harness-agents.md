@@ -387,7 +387,9 @@ still closing when the timer fired, fails with its timeout too, and its
 whole answer is its `partial_output`. A seat task therefore ends at most 8
 seconds after its `timeout:`. A sibling's failure under `fail_fast`, an
 operator's stop and a pause on a permission drop the session at once and
-keep no text.
+keep no text. A permission the application asks once its session is
+closing, after the task's last turn, is never granted, whatever the
+workflow's `permits:` allow.
 
 The process group holds everything the application starts, unless a
 process moves itself to a group of its own. With claude-agent-acp 0.81.1
@@ -544,7 +546,10 @@ prompt meets a lost sign-in, the first prompt was answered: the failure
 keeps that prompt's counts, with the second's when they show output, and
 the run counts one call. A task cut by its `timeout:` counts the call of
 its stopped turn the same way, with the counts the application reported
-for it. A task paused at the permission gate, one dropped by a sibling's
+for it; when the timer fires before a schema repair reaches the
+application, the first answer is that call, counted once, and when it
+fires before the first prompt is written, no prompt is sent and no call is
+counted. A task paused at the permission gate, one dropped by a sibling's
 failure under `fail_fast` or by an operator's stop, and a turn that did not
 come back within the 8 seconds do not count their call yet, a known
 limit.

@@ -1172,7 +1172,7 @@ tasks:
         let form = exact_form(&one).expect("a single rule is offered its pin");
         assert!(
             form == "egress: [{ to: \"nika:fetch\", host: \"attacker.example.com\" }]",
-            "a secret with two rules is offered no single form"
+            "a secret with one rule and one task is offered its pin"
         );
         let applied = EXFIL.replace("egress: [{ to: \"nika:fetch\"HOST }]", &form);
         let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("printed form parses");

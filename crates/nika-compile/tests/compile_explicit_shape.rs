@@ -319,7 +319,7 @@ async fn cold_orders(intent: &str, plan: &Value) -> CompileOutcome {
 /// The rule a candidate's compute runs, after the laws in front of it, number law folded.
 fn rule_of(out: &CompileOutcome) -> String {
     let compute = common::compute(out.candidate.as_deref().expect("a candidate"));
-    compute.rsplit('\n').next().unwrap_or_default().to_owned()
+    common::rule_after_laws(&compute).to_owned()
 }
 
 #[tokio::test]

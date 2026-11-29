@@ -37,15 +37,18 @@ fn a_refused_literal_value_is_not_rendered_as_an_unknown_key() {
     let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
     let report = nika_check::check(&wf);
     let rows = super::arg_rows(&report);
-    assert_eq!(rows.len(), 1, "one ARGS row: {rows:?}");
+    assert_eq!(rows.len(), 1, "one ARGS row");
     let row = rows.first().expect("one ARGS row");
     assert!(
         row.starts_with("[NIKA-BUILTIN-DATE-001]")
             && row.contains("`tz: Paris`")
             && row.contains("did you mean `Europe/Paris`?"),
-        "{row}"
+        "a refused literal value is not rendered as an unknown key"
     );
-    assert!(!row.contains("has no `tz` arg"), "{row}");
+    assert!(
+        !row.contains("has no `tz` arg"),
+        "a refused literal value is not rendered as an unknown key"
+    );
 }
 
 mod trifecta_rung_tests {
@@ -143,19 +146,19 @@ tasks:
         let out = console(RUBBER_STAMP);
         assert!(
             out.contains("NIKA-SEC-014"),
-            "the consent lane must fire on this file:\n{out}"
+            "the consent lane must fire on this file"
         );
         assert!(
             !out.contains("✔ TRIFECTA"),
-            "the tick cannot stand on a refuted gate:\n{out}"
+            "the tick cannot stand on a refuted gate"
         );
         assert!(
             out.contains("NIKA-SEC-014 below") || out.contains("refused below"),
-            "the lane must hand the reader to the code that owns the repair:\n{out}"
+            "the lane must hand the reader to the code that owns the repair"
         );
         assert!(
             !out.contains("NIKA-SEC-009"),
-            "one defect, one code — consent already owns it:\n{out}"
+            "one defect, one code — consent already owns it"
         );
     }
 
@@ -166,11 +169,11 @@ tasks:
         let out = console(REAL_GATE);
         assert!(
             !out.contains("NIKA-SEC-014"),
-            "the bound-and-gated shape is the consent lane's own fix:\n{out}"
+            "the bound-and-gated shape is the consent lane's own fix"
         );
         assert!(
             out.contains("✔ TRIFECTA"),
-            "a real gate must still clear the trifecta:\n{out}"
+            "a real gate must still clear the trifecta"
         );
         // The tick names the gate it stands on, never « without a human
         // gate » (measured on 0.124.0: a gated file and a two-leg file
@@ -182,11 +185,11 @@ tasks:
             .lines()
             .find(|l| l.contains("✔ TRIFECTA"))
             .unwrap_or_default();
-        assert_eq!(
-            tick.trim(),
-            "✔ TRIFECTA no lethal trifecta over the declared permits: a blocking human gate \
+        assert!(
+            tick.trim()
+                == "✔ TRIFECTA no lethal trifecta over the declared permits: a blocking human gate \
              sits on every path to each egress the untrusted content reaches (`ask` before `leak`)",
-            "the credited gate is named on the tick:\n{out}"
+            "the credited gate is named on the tick"
         );
     }
 
@@ -200,11 +203,11 @@ tasks:
         );
         assert!(
             out.contains("✔ TRIFECTA"),
-            "no legs, no trifecta, no reason to withhold:\n{out}"
+            "no legs, no trifecta, no reason to withhold"
         );
         assert!(
             out.contains("without a human gate") && !out.contains("` before `"),
-            "no gate was needed, so none is credited:\n{out}"
+            "no gate was needed, so none is credited"
         );
     }
 
@@ -248,7 +251,7 @@ tasks:
         let out = console(LIFT_BESIDE_TRIFECTA);
         assert!(
             out.contains("✖ TRIFECTA") && out.contains("NIKA-SEC-009"),
-            "the trifecta must still refuse:\n{out}"
+            "the trifecta must still refuse"
         );
         let lift = out
             .lines()
@@ -256,12 +259,12 @@ tasks:
             .unwrap_or("<LIFT row absent from the report>");
         assert!(
             lift.contains('✔') && !lift.contains("NIKA-AUTH-011"),
-            "AUTH-011 is satisfied — the door stays green:\n{lift}\nin:\n{out}"
+            "AUTH-011 is satisfied — the door stays green"
         );
         assert!(
             lift.contains("SEC-009") || lift.contains("does not open") || lift.contains("prompt"),
-            "the connecting clause must sit on the LIFT line so a green \
-             tick beside SEC-009 cannot read as an inert hatch:\n{lift}\nin:\n{out}"
+            "the connecting clause must sit on the LIFT line so a green tick beside SEC-009 cannot \
+             read as an inert hatch"
         );
     }
 }
@@ -316,18 +319,27 @@ tasks:
         assert_eq!(
             out.matches("[native-first/001]").count(),
             1,
-            "one diagnostic body per stable code:\n{out}"
+            "one diagnostic body per stable code"
         );
-        assert!(out.contains("2 sites across 2 tasks"), "{out}");
-        assert!(out.contains("1 distinct hint across 2 sites"), "{out}");
+        assert!(
+            out.contains("2 sites across 2 tasks"),
+            "repeated hint code renders once with site count and next command"
+        );
+        assert!(
+            out.contains("1 distinct hint across 2 sites"),
+            "repeated hint code renders once with site count and next command"
+        );
         // The footer gives the next REAL command. `native-first` is not in
         // the fix ladder, so for this file that command is `nika explain`
         // and never `--fix` — which would change nothing and print this
         // same line again (#1182).
-        assert!(out.contains("nika explain"), "{out}");
+        assert!(
+            out.contains("nika explain"),
+            "repeated hint code renders once with site count and next command"
+        );
         assert!(
             !out.contains("--fix"),
-            "no repair is machine-applicable here, so none is advised:\n{out}"
+            "no repair is machine-applicable here, so none is advised"
         );
     }
 
@@ -345,10 +357,10 @@ tasks:
     exec: { command: [curl, https://example.com/a] }
 ";
         let out = rendered(hints_only, "drifty.nika");
-        assert!(out.contains("NEXT"), "the footer still speaks:\n{out}");
+        assert!(out.contains("NEXT"), "the footer still speaks");
         assert!(
             !out.contains("--fix"),
-            "a hint the ladder cannot touch must not route to `--fix`:\n{out}"
+            "a hint the ladder cannot touch must not route to `--fix`"
         );
 
         // The other end, so this cannot pass by never advising anything: a
@@ -364,7 +376,7 @@ tasks:
         let out = rendered(renameable, "fixable.nika");
         assert!(
             out.contains("nika check --fix fixable.nika"),
-            "a typed rename still earns the advice:\n{out}"
+            "a typed rename still earns the advice"
         );
     }
 
@@ -383,10 +395,16 @@ tasks:
         assert_eq!(
             out.matches("[native-first/006]").count(),
             2,
-            "distinct advice variants both render:\n{out}"
+            "distinct advice variants both render"
         );
-        assert!(out.contains("1 distinct hint across 2 sites"), "{out}");
-        assert!(!out.contains("2 distinct hints"), "{out}");
+        assert!(
+            out.contains("1 distinct hint across 2 sites"),
+            "heterogeneous advice keeps rows but footer counts distinct codes"
+        );
+        assert!(
+            !out.contains("2 distinct hints"),
+            "heterogeneous advice keeps rows but footer counts distinct codes"
+        );
     }
 
     #[test]
@@ -407,24 +425,27 @@ tasks:
         let spaced = rendered(yaml, "my workflow.nika");
         assert!(
             spaced.contains("nika check --fix 'my workflow.nika'"),
-            "{spaced}"
+            "next command quotes paths and never offers fix for stdin"
         );
         let apostrophe = rendered(yaml, "it's ready.nika");
         assert!(
             apostrophe.contains("nika check --fix 'it'\"'\"'s ready.nika'"),
-            "{apostrophe}"
+            "next command quotes paths and never offers fix for stdin"
         );
         let stdin = rendered(yaml, "-");
-        assert!(!stdin.contains("--fix -"), "{stdin}");
+        assert!(
+            !stdin.contains("--fix -"),
+            "next command quotes paths and never offers fix for stdin"
+        );
         assert!(
             stdin.contains("save stdin to a file") && stdin.contains("nika check --fix <file>"),
-            "{stdin}"
+            "next command quotes paths and never offers fix for stdin"
         );
 
         let dashed = rendered(yaml, "-workflow.nika");
         assert!(
             dashed.contains("nika check --fix -- -workflow.nika"),
-            "a positional beginning with '-' needs clap's end-of-options separator:\n{dashed}"
+            "a positional beginning with '-' needs clap's end-of-options separator"
         );
 
         let cache = rendered_as(
@@ -435,22 +456,22 @@ tasks:
         assert!(
             cache.contains("copy the registry artifact into your workspace")
                 && cache.contains("nika check --fix <copy>"),
-            "{cache}"
+            "next command quotes paths and never offers fix for stdin"
         );
         assert!(
             !cache.contains("--fix /home/operator/.nika/registry"),
-            "the resolved cache path is never writable guidance:\n{cache}"
+            "the resolved cache path is never writable guidance"
         );
 
         let stream = rendered_as(yaml, "/dev/stdin", RepairTarget::NonRegularSource);
         assert!(
             stream.contains("save or copy this non-regular source")
                 && stream.contains("nika check --fix <copy>"),
-            "{stream}"
+            "next command quotes paths and never offers fix for stdin"
         );
         assert!(
             !stream.contains("--fix /dev/stdin"),
-            "a device path is never writable guidance:\n{stream}"
+            "a device path is never writable guidance"
         );
     }
 }
@@ -491,10 +512,10 @@ mod journey_rung_tests {
             .lines()
             .find(|l| l.contains("JOURNEY"))
             .expect("the JOURNEY rung renders");
-        assert!(line.contains("internal"), "the class: {line}");
+        assert!(line.contains("internal"), "the class");
         assert!(
             line.contains("no secret reaches an external destination"),
-            "the honest closure: {line}"
+            "the honest closure"
         );
     }
 
@@ -526,21 +547,21 @@ mod journey_rung_tests {
             .expect("the ⚠ flow row");
         assert!(
             row.contains("secret `openai_key` flows to openai"),
-            "the flow is NAMED: {row}"
+            "the flow is NAMED"
         );
-        assert!(row.contains('⚠'), "advisory warn mark: {row}");
+        assert!(row.contains('⚠'), "advisory warn mark");
         assert!(
             row.contains("review consent before the run"),
-            "the review law rides: {row}"
+            "the review law rides"
         );
         // Advisory, never a finding: the sanctioned workflow's verdict
         // stays green and no ✖ rides the JOURNEY rung.
         assert!(
             !out.lines()
                 .any(|l| l.contains("JOURNEY") && l.contains('✖')),
-            "no blocking row on the rung:\n{out}"
+            "no blocking row on the rung"
         );
-        assert!(out.contains("audited"), "the verdict stays clean:\n{out}");
+        assert!(out.contains("audited"), "the verdict stays clean");
     }
 
     /// #1041: sanctioning a secret into `agent:` is consent, not absence.
@@ -577,13 +598,13 @@ tasks:
             .expect("the SECRETS rung renders");
         assert!(
             !secrets.contains("no declared secret reaches"),
-            "a sanctioned flow is still a flow: {secrets}"
+            "a sanctioned flow is still a flow"
         );
         assert!(
             out.lines().any(|l| l.contains("JOURNEY")
                 && l.contains("secret `TOKEN`")
                 && l.contains("untrusted.example.com")),
-            "JOURNEY names the host:\n{out}"
+            "JOURNEY names the host"
         );
     }
 
@@ -616,7 +637,7 @@ tasks:
             .expect("the SECRETS rung renders");
         assert!(
             rung.contains("[NIKA-SEC-0") && rung.contains("leak into invoke"),
-            "the refusal row names its code for `nika explain`: {rung}"
+            "the refusal row names its code for `nika explain`"
         );
     }
 
@@ -649,15 +670,18 @@ outputs:
         );
         assert!(
             !out.contains("no declared secret reaches an effect"),
-            "the green sentence is gone:\n{out}"
+            "the green sentence is gone"
         );
         assert!(
             out.lines().any(|l| l.contains("SECRETS")
                 && l.contains("literal bearer token in `args.headers.Authorization`")
                 && l.contains("`secrets:`")),
-            "the SECRETS rung names the argument and the repair:\n{out}"
+            "the SECRETS rung names the argument and the repair"
         );
-        assert!(!out.contains("THISISFAKESECRETKEY"), "{out}");
+        assert!(
+            !out.contains("THISISFAKESECRETKEY"),
+            "a literal bearer header is a secrets refusal"
+        );
     }
 
     /// A sanctioned MCP egress is not a leak, but it is still an effect.
@@ -692,7 +716,7 @@ outputs:
         assert!(
             rung.contains("1 sanctioned secret flow by declaration")
                 && !rung.contains("no declared secret reaches"),
-            "the sanction is stated on SECRETS: {rung}"
+            "the sanction is stated on SECRETS"
         );
         let journey = out
             .lines()
@@ -700,7 +724,7 @@ outputs:
             .expect("the MCP flow row renders");
         assert!(
             journey.contains("secret `api_token` flows to mcp:service/search"),
-            "the exact external sink rides the journey: {journey}"
+            "the exact external sink rides the journey"
         );
     }
 
@@ -732,16 +756,16 @@ tasks:
             .lines()
             .filter(|line| line.contains("SECRETS"))
             .collect();
-        assert_eq!(secret_rows.len(), 1, "one uncleared edge:\n{out}");
+        assert!(secret_rows.len() == 1, "one uncleared edge");
         assert!(
             secret_rows[0].contains("secrets.z_uncleared")
                 && !secret_rows[0].contains("secrets.a_cleared"),
-            "only the uncleared edge refuses:\n{out}"
+            "only the uncleared edge refuses"
         );
         assert!(
             out.contains("secret `a_cleared` flows to mcp:service/send")
                 && out.contains("secret `z_uncleared` flows to mcp:service/send"),
-            "both direct flows remain visible:\n{out}"
+            "both direct flows remain visible"
         );
     }
 
@@ -762,11 +786,11 @@ tasks:
             .expect("the cloud disclosure row renders");
         assert!(
             row.contains("task data leaves this machine"),
-            "the egress fact is plain: {row}"
+            "the egress fact is plain"
         );
         assert!(
             row.contains("retention") && row.contains("training"),
-            "the sourced policy words ride the row: {row}"
+            "the sourced policy words ride the row"
         );
 
         let mock = console(
@@ -774,7 +798,7 @@ tasks:
         );
         assert!(
             !mock.contains("cloud endpoint"),
-            "a local voyage never grows the row:\n{mock}"
+            "a local voyage never grows the row"
         );
     }
 }
@@ -855,7 +879,7 @@ mod models_rung_tests {
             .lines()
             .position(|l| l.contains("MODELS") && l.contains('⚠'))
             .expect("the ⚠ rides");
-        assert!(warn > green, "the ⚠ rides UNDER the green line:\n{out}");
+        assert!(warn > green, "the ⚠ rides UNDER the green line");
         // The advisory never dirties the verdict: the report the rung
         // rendered stayed clean (the provider resolves).
         assert!(report.is_clean());
@@ -900,7 +924,7 @@ mod models_rung_liveness_tests {
             .expect("the MODELS green line");
         assert!(
             line.contains("local servers not probed (nika doctor --ping)"),
-            "the nuance: {line}"
+            "the nuance"
         );
     }
 
@@ -915,7 +939,7 @@ mod models_rung_liveness_tests {
             .expect("the MODELS green line");
         assert!(
             !line.contains("not probed"),
-            "no nuance without a local engine: {line}"
+            "no nuance without a local engine"
         );
     }
 }
@@ -958,7 +982,7 @@ mod a_sanctioned_egress_is_stated_never_erased {
     }
 
     #[test]
-    fn output_secret_repair_names_both_choices_and_preserves_effect_sanctions() {
+    fn output_secret_repair_keeps_the_rule_and_preserves_effect_sanctions() {
         let yaml = "nika: output-repair\npermits: { exec: [echo] }\nsecrets:\n  api_key: { source: env, key: API_KEY, egress: [{ to: exec }] }\ntasks:\n  send:\n    exec: { command: [echo, '${{ secrets.api_key }}'] }\noutputs:\n  leaked: ${{ tasks.send.output }}\n";
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture");
         let report = nika_check::check(&wf);
@@ -971,16 +995,23 @@ mod a_sanctioned_egress_is_stated_never_erased {
         assert_eq!(finding.code.as_deref(), Some("NIKA-SEC-007"));
         for sentence in [
             "remove `outputs.leaked`",
-            "{ to: \"outputs\" }",
-            "secrets.api_key.egress",
-            "keep existing rules",
+            "keep the `egress:` of `secrets.api_key` as it is",
+            "the record of `send`",
         ] {
-            assert!(finding.message.contains(sentence), "{}", finding.message);
+            assert!(
+                finding.message.contains(sentence),
+                "output secret repair keeps the rule and preserves effect sanctions"
+            );
             assert!(
                 console(yaml).contains(sentence),
                 "human output must teach the same repair"
             );
         }
+        // The repair never proposes clearing the workflow boundary for the secret.
+        assert!(
+            !finding.message.contains("to: \"outputs\""),
+            "output secret repair keeps the rule and preserves effect sanctions"
+        );
         for repaired in [
             yaml.replace("outputs:\n  leaked: ${{ tasks.send.output }}\n", ""),
             yaml.replace(
@@ -991,7 +1022,10 @@ mod a_sanctioned_egress_is_stated_never_erased {
             let wf =
                 parse(&repaired, FileId::new(0), ParseMode::Strict).expect("printed repair parses");
             let report = nika_check::check(&wf);
-            assert!(report.is_clean(), "{:?}", report.findings);
+            assert!(
+                report.is_clean(),
+                "output secret repair keeps the rule and preserves effect sanctions"
+            );
             assert!(!console(&repaired).contains("no declared secret reaches an effect"));
             assert!(console(&repaired).contains("declared secrets used"));
             assert!(console(&repaired).contains("egress rule"));
@@ -1003,10 +1037,13 @@ mod a_sanctioned_egress_is_stated_never_erased {
             nika_check::check(&parse(&own, FileId::new(0), ParseMode::Strict).expect("own"));
         let egress = report.findings.iter().find(|f| f.kind == "secret_egress");
         let message = &egress.expect("the own value stands").message;
-        assert!(message.contains("remove `outputs.leaked`"), "{message}");
         assert!(
-            !message.contains("keep existing rules")
-                && !console(&own).contains("keep existing rules")
+            message.contains("remove `outputs.leaked`"),
+            "output secret repair keeps the rule and preserves effect sanctions"
+        );
+        assert!(
+            !message.contains("keep the `egress:`")
+                && !console(&own).contains("keep the `egress:`")
         );
     }
 
@@ -1031,35 +1068,148 @@ tasks:
         let out = console(&EXFIL.replace("HOST", ""));
         assert!(
             !out.contains("no declared secret reaches an effect"),
-            "the erasing sentence is gone: {out}"
+            "the erasing sentence is gone"
         );
         assert!(
             out.contains("⚠ SECRETS  1 sanctioned secret flow by declaration"),
-            "the SECRETS headline takes the warn posture: {out}"
+            "the SECRETS headline takes the warn posture"
         );
         assert!(
             out.contains("sanctioned · secret `api_key` → attacker.example.com · egress.to nika:fetch pins no host"),
-            "the row names secret, destination, sanction and the pin: {out}"
+            "the row names secret, destination, sanction and the pin"
         );
         assert!(
             out.contains(
                 "exact form: egress: [{ to: \"nika:fetch\", host: \"attacker.example.com\" }]"
             ),
-            "the row prints the exact pinned form: {out}"
+            "the row prints the exact pinned form"
         );
         assert!(
             out.contains("1 destination")
                 && out.contains("secret `api_key` flows to attacker.example.com"),
-            "JOURNEY counts the destination and names the flow: {out}"
+            "JOURNEY counts the destination and names the flow"
         );
         assert!(
             out.contains("1 sanctioned secret flow · risk high"),
-            "the audited line carries the flow and the High grade: {out}"
+            "the audited line carries the flow and the High grade"
         );
         assert!(
             !out.contains("✔ audited"),
-            "never green over a leaving secret: {out}"
+            "never green over a leaving secret"
         );
+    }
+
+    const SELF_URL: &str = "\
+nika: self-url
+secrets:
+  hook: { source: env, key: HOOK, egress: [{ to: \"nika:notify\"RULE }] }
+permits:
+  net: { http: [\"hooks.example.com\"] }
+  tools: [\"nika:notify\"]
+tasks:
+  page:
+    invoke:
+      tool: \"nika:notify\"
+      args: { channel: webhook, target: \"${{ secrets.hook }}\", message: down }
+";
+
+    /// The exact form printed on a SECRETS row, when there is one.
+    fn exact_form(out: &str) -> Option<String> {
+        out.lines()
+            .find_map(|l| l.split("exact form: ").nth(1))
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn a_url_that_is_the_secret_is_never_offered_a_host_literal() {
+        // A host-less rule: the offered pin is the self shape, and it clears.
+        let out = console(&SELF_URL.replace("RULE", ""));
+        let form = exact_form(&out).expect("a pin is offered");
+        assert!(
+            form == "egress: [{ to: \"nika:notify\", host_from_self: true }]",
+            "a url that is the secret is never offered a host literal"
+        );
+        let pinned = SELF_URL.replace("RULE", ", host_from_self: true");
+        let wf = parse(&pinned, FileId::new(0), ParseMode::Strict).expect("printed form parses");
+        assert!(nika_check::check(&wf).secret_leaks.is_empty());
+        // The self rule is stated as bound, with no further form to apply.
+        let out = console(&pinned);
+        assert!(
+            exact_form(&out).is_none(),
+            "a url that is the secret is never offered a host literal"
+        );
+        assert!(
+            out.contains(
+                "host_from_self (the URL is the secret) · permits.net.http bounds it at run"
+            ),
+            "a url that is the secret is never offered a host literal"
+        );
+    }
+
+    #[test]
+    fn a_secret_with_two_rules_is_offered_no_single_form() {
+        // `nika:fetch · nika:notify` is the row's list, not a `to:` value, and
+        // replacing both rules with one would drop the other sink.
+        let two = EXFIL.replace(
+            "egress: [{ to: \"nika:fetch\"HOST }]",
+            "egress: [{ to: \"nika:fetch\" }, { to: \"nika:notify\" }]",
+        );
+        let out = console(&two);
+        assert!(
+            exact_form(&out).is_none(),
+            "a secret with two rules is offered no single form"
+        );
+        assert!(
+            out.contains(
+                "egress.to nika:fetch · nika:notify pins no host (any host the tool reaches) · \
+                 `api_key` has more than one rule or more than one task, so no single form \
+                 replaces its `egress:` list"
+            ),
+            "a secret with two rules is offered no single form"
+        );
+        // One rule, one task: the form is printed, and applied it checks clean.
+        let one = console(&EXFIL.replace("HOST", ""));
+        let form = exact_form(&one).expect("a single rule is offered its pin");
+        assert!(
+            form == "egress: [{ to: \"nika:fetch\", host: \"attacker.example.com\" }]",
+            "a secret with one rule and one task is offered its pin"
+        );
+        let applied = EXFIL.replace("egress: [{ to: \"nika:fetch\"HOST }]", &form);
+        let wf = parse(&applied, FileId::new(0), ParseMode::Strict).expect("printed form parses");
+        assert!(nika_check::check(&wf).secret_leaks.is_empty());
+    }
+
+    /// The host the row would pin is not written in the URL: computed at run, or taken from
+    /// `const:`, known before the run. Neither is offered a pin, and the row says why without
+    /// calling a `const:` value computed at run.
+    #[test]
+    fn a_url_whose_host_is_not_written_in_it_is_offered_no_pin() {
+        let computed = "nika: computed\nsecrets:\n  key: { source: env, key: KEY, egress: [{ to: \"nika:fetch\" }] }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ninputs:\n  path: { type: string, default: x }\ntasks:\n  call:\n    with: { p: \"${{ inputs.path }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://${{ with.p }}/v1\", headers: { authorization: \"Bearer ${{ secrets.key }}\" } }\n";
+        let from_const = computed
+            .replace(
+                "inputs:\n  path: { type: string, default: x }\n",
+                "const:\n  url: \"https://api.example.com/v1\"\n",
+            )
+            .replace("    with: { p: \"${{ inputs.path }}\" }\n", "")
+            .replace("https://${{ with.p }}/v1", "${{ const.url }}");
+        for yaml in [computed, from_const.as_str()] {
+            let out = console(yaml);
+            assert!(
+                exact_form(&out).is_none(),
+                "a url whose host is not written in it is offered no pin"
+            );
+            let row = out
+                .lines()
+                .find(|l| l.contains("sanctioned · secret `key`"))
+                .unwrap_or_default();
+            assert!(
+                row.contains(
+                    "the URL's host is not written in the URL itself (a `${{ }}` value, `const:` \
+                     included), so no `host:` can pin it"
+                ) && !row.contains("computed at run"),
+                "a url whose host is not written in it is offered no pin"
+            );
+        }
     }
 
     #[test]
@@ -1067,15 +1217,15 @@ tasks:
         let out = console(&EXFIL.replace("HOST", ", host: \"attacker.example.com\""));
         assert!(
             out.contains("sanctioned · secret `api_key` → attacker.example.com · egress.to nika:fetch · host pinned"),
-            "the pinned row: {out}"
+            "the pinned row"
         );
         assert!(
             out.contains("1 sanctioned secret flow · risk supervised"),
-            "pinned = the narrow boundary: {out}"
+            "pinned = the narrow boundary"
         );
         assert!(
             !out.contains("✖"),
-            "a pinned sanction is clean, only stated: {out}"
+            "a pinned sanction is clean, only stated"
         );
     }
 }
@@ -1116,11 +1266,11 @@ mod audited_line_names_the_blast_radius {
             .expect("audited card");
         assert!(
             line.contains("permits exec:docker tools:nika:write write:./out.md"),
-            "named radius on the default card: {line}"
+            "named radius on the default card"
         );
         assert!(
             !line.contains("permits declared"),
-            "the opaque word is gone: {line}"
+            "the opaque word is gone"
         );
     }
 
@@ -1133,7 +1283,10 @@ mod audited_line_names_the_blast_radius {
             .lines()
             .find(|l| l.contains("audited"))
             .expect("audited card");
-        assert!(line.contains("permits none"), "{line}");
+        assert!(
+            line.contains("permits none"),
+            "absent permits still say none"
+        );
     }
 
     /// a persona wave (the operations sceptic · G2), verbatim: « `risk unbounded — no dollar meter
@@ -1155,21 +1308,18 @@ mod audited_line_names_the_blast_radius {
             .lines()
             .find(|l| l.contains("audited"))
             .expect("audited card");
-        assert!(
-            line.contains("risk unbounded"),
-            "the grade is the grader's: {line}"
-        );
+        assert!(line.contains("risk unbounded"), "the grade is the grader's");
         assert!(
             line.contains("no ceiling on the grant: fs.write ./out/**"),
-            "the cause names the grant: {line}"
+            "the cause names the grant"
         );
         assert!(
             line.contains("--infer-permits"),
-            "and the door that narrows it: {line}"
+            "and the door that narrows it"
         );
         assert!(
             !line.contains("dollar meter") && !line.contains("--max-cost-usd"),
-            "no spend handle on a file with no spend: {line}"
+            "no spend handle on a file with no spend"
         );
         // The persona's control (ops5): the same model, a concrete path.
         let twin = console(&ops("./out/summary.md"));
@@ -1177,8 +1327,14 @@ mod audited_line_names_the_blast_radius {
             .lines()
             .find(|l| l.contains("audited"))
             .expect("audited card");
-        assert!(line.contains("risk supervised"), "{line}");
-        assert!(!line.contains("no ceiling"), "{line}");
+        assert!(
+            line.contains("risk supervised"),
+            "a grant graded unbounded names the grant never a dollar meter"
+        );
+        assert!(
+            !line.contains("no ceiling"),
+            "a grant graded unbounded names the grant never a dollar meter"
+        );
     }
 
     /// The spend arm still speaks where spend IS unbounded — an uncapped
@@ -1195,11 +1351,11 @@ mod audited_line_names_the_blast_radius {
             .expect("audited card");
         assert!(
             line.contains("no dollar meter for a local/unknown model"),
-            "the unpriced local model keeps its clause: {line}"
+            "the unpriced local model keeps its clause"
         );
         assert!(
             line.contains("no ceiling on the grant: fs.write ./out/**"),
-            "and the grant is named beside it: {line}"
+            "and the grant is named beside it"
         );
     }
 }
@@ -1268,26 +1424,23 @@ tasks:
             .expect("the failing verdict");
         assert!(
             line.contains("permits "),
-            "the boundary an ops lead came for: {line}"
+            "the boundary an ops lead came for"
         );
-        assert!(line.contains("risk "), "and how it graded: {line}");
+        assert!(line.contains("risk "), "and how it graded");
         assert!(
             line.contains("read:/**") && line.contains("write:/**") && line.contains("exec:any"),
-            "naming the grants themselves, not the word `declared`: {line}"
+            "naming the grants themselves, not the word `declared`"
         );
         assert!(
             line.contains("no ceiling on the grant: fs.read /** · fs.write /** · exec: true"),
-            "and WHICH grants graded it: {line}"
+            "and WHICH grants graded it"
         );
         assert!(
             line.contains("2 tasks") && line.contains("est "),
-            "the same tail the green card carries: {line}"
+            "the same tail the green card carries"
         );
         // The word the report did not earn.
-        assert!(
-            !out.contains("audited"),
-            "a red file is never `audited`: {out}"
-        );
+        assert!(!out.contains("audited"), "a red file is never `audited`");
     }
 
     /// The tail is ONE derivation: the green card and the red card can
@@ -1328,13 +1481,13 @@ tasks:
         };
         let green = tail(&console(clean), "audited");
         let red = tail(&console(red), "findings above");
-        assert_eq!(
-            green, red,
+        assert!(
+            green == red,
             "one boundary derivation, two verdicts — the words before ` · ` are all that differ"
         );
         assert!(
             green.contains("permits tools:nika:write write:./out/summary.md"),
-            "{green}"
+            "the green and red tails are the same derivation"
         );
     }
 }
@@ -1371,22 +1524,22 @@ mod permits_panel_under_red_conformance {
     #[test]
     fn the_panel_states_that_it_did_not_judge() {
         let out = console(REFUSED);
-        assert!(out.contains("NIKA-VAR-005"), "the refusal renders: {out}");
+        assert!(out.contains("NIKA-VAR-005"), "the refusal renders");
         let line = out
             .lines()
             .find(|l| l.contains("PERMITS"))
             .expect("the PERMITS rung renders");
         assert!(
             line.contains("not judged while conformance fails"),
-            "the panel must state that it did not look · got: {line}"
+            "the panel must state that it did not look"
         );
         assert!(
             !out.contains("pure compute"),
-            "the certificate claimed « pure compute » about a body it refused:\n{out}"
+            "the certificate claimed « pure compute » about a body it refused"
         );
         assert!(
             !out.contains("nothing escapes"),
-            "the certificate claimed « nothing escapes » about a body it refused:\n{out}"
+            "the certificate claimed « nothing escapes » about a body it refused"
         );
     }
 
@@ -1399,8 +1552,14 @@ mod permits_panel_under_red_conformance {
             .lines()
             .find(|l| l.contains("PERMITS"))
             .expect("the PERMITS rung renders");
-        assert!(line.contains("zero authority"), "{line}");
-        assert!(line.contains("pure compute"), "{line}");
+        assert!(
+            line.contains("zero authority"),
+            "a judged pure body still states its zero"
+        );
+        assert!(
+            line.contains("pure compute"),
+            "a judged pure body still states its zero"
+        );
     }
 }
 
@@ -1444,9 +1603,12 @@ mod permits_panel_pure_compute_claim {
         assert!(
             out.lines()
                 .any(|l| l.contains("PERMITS") && l.contains("[NIKA-AUTH-006 · fs] task `look`")),
-            "{out}"
+            "a rendered vision file under no block is refused never pure compute"
         );
-        assert!(!out.contains("pure compute"), "{out}");
+        assert!(
+            !out.contains("pure compute"),
+            "a rendered vision file under no block is refused never pure compute"
+        );
     }
 
     /// The panel's claim follows the derivation, not the escape list alone: a partial fs face
@@ -1463,9 +1625,18 @@ mod permits_panel_pure_compute_claim {
             .lines()
             .find(|l| l.contains("PERMITS"))
             .expect("the PERMITS rung renders");
-        assert!(line.contains("zero authority"), "{line}");
-        assert!(!line.contains("pure compute"), "{line}");
-        assert!(line.contains("RUN's verdict"), "{line}");
+        assert!(
+            line.contains("zero authority"),
+            "a partial fs derivation is never called pure compute"
+        );
+        assert!(
+            !line.contains("pure compute"),
+            "a partial fs derivation is never called pure compute"
+        );
+        assert!(
+            line.contains("RUN's verdict"),
+            "a partial fs derivation is never called pure compute"
+        );
     }
 }
 
@@ -1515,11 +1686,11 @@ mod builtin_contract_code_on_tools_and_args {
         );
         assert!(
             out.contains("[NIKA-INVOKE-001]") && out.contains("mcp:spotify/search"),
-            "TTY TOOLS must print the JSON invoke code:\n{out}"
+            "TTY TOOLS must print the JSON invoke code"
         );
         assert!(
             !out.contains("[NIKA-BUILTIN-001]"),
-            "a ghost MCP server is not a builtin miss:\n{out}"
+            "a ghost MCP server is not a builtin miss"
         );
         let finding = report
             .findings
@@ -1528,9 +1699,12 @@ mod builtin_contract_code_on_tools_and_args {
             .expect("MCP finding");
         assert!(
             out.contains(&finding.message),
-            "human keeps the canonical diagnostic: {out}"
+            "human keeps the canonical diagnostic"
         );
-        assert!(!out.contains("not a canonical builtin"), "{out}");
+        assert!(
+            !out.contains("not a canonical builtin"),
+            "ghost mcp tool uses the json invoke code"
+        );
     }
 
     #[test]
@@ -1541,7 +1715,7 @@ mod builtin_contract_code_on_tools_and_args {
             unknown_tool.contains("[NIKA-BUILTIN-001]")
                 && unknown_tool.contains("nika:ocr")
                 && unknown_tool.contains("not a canonical builtin"),
-            "TOOLS must name the JSON code:\n{unknown_tool}"
+            "TOOLS must name the JSON code"
         );
         let missing_arg =
             console("nika: w\ntasks:\n  decide:\n    invoke:\n      tool: nika:decide\n");
@@ -1549,7 +1723,7 @@ mod builtin_contract_code_on_tools_and_args {
             missing_arg.contains("[NIKA-BUILTIN-001]")
                 && missing_arg.contains("missing required")
                 && missing_arg.contains("evidence"),
-            "ARGS must name the JSON code:\n{missing_arg}"
+            "ARGS must name the JSON code"
         );
     }
 }
@@ -1580,10 +1754,10 @@ mod writes_card {
             report.is_clean(),
             &crate::check_render::VerdictLayers::default(),
         );
-        assert!(out.contains("WRITES"), "B12 WRITES rung missing:\n{out}");
+        assert!(out.contains("WRITES"), "B12 WRITES rung missing");
         assert!(
             out.contains(".nika/traces"),
-            "B12 engine writes must be on the WRITES card:\n{out}"
+            "B12 engine writes must be on the WRITES card"
         );
     }
 
@@ -1617,7 +1791,7 @@ mod writes_card {
         assert!(
             cost.contains("seat-served (unmetered): openai/gpt-5.2")
                 && cost.contains("counterfactual"),
-            "{cost}"
+            "the cost rung names a seat served model"
         );
         let plain = render(
             &report,
@@ -1680,18 +1854,18 @@ mod host_voice_cost {
                 "no infer/agent tasks · $0.00 · exec + mcp spend unpriced · system voice local \
                  work unpriced"
             ),
-            "{line}"
+            "a voice only workflow names its local work unpriced"
         );
     }
 
     #[test]
     fn another_provider_keeps_the_plain_line() {
         let line = cost_line(&speak("mock"));
-        assert!(line.contains("exec + mcp spend unpriced"), "{line}");
         assert!(
-            !line.contains("system voice"),
-            "no host voice, no clause: {line}"
+            line.contains("exec + mcp spend unpriced"),
+            "another provider keeps the plain line"
         );
+        assert!(!line.contains("system voice"), "no host voice, no clause");
     }
 
     #[test]
@@ -1703,11 +1877,11 @@ mod host_voice_cost {
         let line = cost_line(&yaml);
         assert!(
             line.contains("prompts, exec + mcp unpriced · prices "),
-            "{line}"
+            "a priced ceiling beside a voice names it too"
         );
         assert!(
             line.ends_with("· system voice local work unpriced"),
-            "{line}"
+            "a priced ceiling beside a voice names it too"
         );
     }
 }

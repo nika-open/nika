@@ -76,7 +76,7 @@ async fn an_alluded_value_is_asked_as_a_const_and_read_by_the_rule() {
         .as_str()
         .unwrap_or_default();
     // The exact decimal laws (R4 A8) ride in front; the rule itself binds the slots first.
-    let rule = compute.rsplit('\n').next().unwrap_or_default();
+    let rule = common::rule_after_laws(compute);
     assert!(rule.starts_with(". as $in | "), "{source}");
     assert!(
         compute.contains(&format!("($in.slots.{slug} | tonumber)")),

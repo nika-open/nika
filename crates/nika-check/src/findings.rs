@@ -124,34 +124,91 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 }
 
 /// The fix text for one refused edge — names the LAYER that failed (the
-/// 2026-07-29 audit · run 4): a full sanction teach only when no
-/// `egress:` exists; an author who already declassified gets the missing
-/// rung — the sink to add, the host to align, or the capability layer
-/// (`permits.net.http`) the sanction narrows against, never widens.
+/// 2026-07-29 audit · run 4) and never tells the author to widen the
+/// `egress:`: no new `to:` sink and no new host is given as the fix. Where a
+/// way out needs one (a request an `exec:` sends to the URL its command writes, moved to
+/// `nika:fetch`, or
+/// the URL in the secret beyond the hosts its rules pin), the repair names it
+/// as a decision for the person who owns the secret. A secret in a route (a
+/// `model:`, a `cwd:`, an
+/// `images.save:`) is refused whatever its `egress:`, however it got there,
+/// and its repair names the value to write in place of the secret. A secret
+/// reaches an effect in two ways, and the repair differs:
+///
+/// - **carried** — the task reads another task's record and the secret rides
+///   it (`carrier`). The author never sent the secret there; clearing the
+///   sink would let the secret itself reach it. The repair keeps the rule and
+///   moves the read: a guard is not an argument, an `after:` edge carries
+///   order and no value.
+/// - **named** — the task names the secret in its own arguments. The repair
+///   names the layer that failed: remove the reference, point the task at the
+///   host the rule clears, or use the `host_from_self` shape on a URL that IS
+///   the secret. When only `permits.net.http` refuses the host the rule
+///   clears, the destination is decided and the grant is the repair, unless
+///   another secret the request carries is not cleared for that host
+///   ([`crate::destination`]).
 fn leak_fix(l: &SecretLeak) -> String {
     use super::declass::LeakReason as R;
+    let secret = &l.secret;
+    let task = &l.task;
+    let route = matches!(
+        l.reason,
+        R::ModelRoute | R::WorkingDirectory | R::ImageSavePath | R::ToolPath
+    );
+    if let Some(carrier) = l.carrier.as_ref().filter(|_| !route) {
+        return carried_fix(task, secret, carrier);
+    }
     match &l.reason {
         R::NoEgress => format!(
-            "fix: sanction it — `egress: [{{ to: \"{}\" }}]` on `secrets.{}`",
-            l.sink_id, l.secret
+            "fix: `secrets.{secret}` declares no `egress:`, so it may reach no effect — remove \
+             the reference from `{task}`, or restructure; clearing a sink is a decision made \
+             on the secret itself (`nika explain NIKA-SEC-006`)"
         ),
         R::SinkNotCleared { sink } => format!(
-            "fix: add `\"{sink}\"` to the `to:` list of the existing `egress:` on `secrets.{}`",
-            l.secret
+            "fix: keep the `egress:` of `secrets.{secret}` as it is — it does not clear `{sink}`; \
+             remove the reference from `{task}`, or restructure so the secret reaches only the \
+             sinks it is cleared for"
         ),
-        R::HostMismatch { declared, actual } => format!(
-            "fix: the `egress:` `host:` ({declared}) must equal the sink's literal destination ({actual}) — a host clears only itself"
-        ),
+        R::HostMismatch { declared, actual } => host_mismatch_fix(l, declared, actual),
         R::CapabilityMissing { host } => format!(
-            "fix: the `egress:` exists — the missing layer is capability: add \"{host}\" to `permits.net.http` (the sanction narrows, never widens, permits)"
+            "fix: {}",
+            crate::destination::host_grant_repair(
+                task,
+                crate::destination::HostGrant::Literal(host),
+                l.undecided.as_ref(),
+            )
         ),
         R::DerivedDestination => {
-            "fix: the destination is derived (`${{ }}`-built) — a sanction needs a static-literal destination host"
+            "fix: the destination is derived (`${{ }}`-built), so the rule's `host:` cannot \
+             match it — write the cleared host literally in the URL, or restructure"
                 .to_owned()
         }
+        R::ExecDestination => {
+            // Only a command that writes a URL has one to send with `nika:fetch`.
+            let fetch = if l.hosts.exec_url {
+                format!(
+                    ". Sending the request with `nika:fetch` to its URL needs `nika:fetch` in \
+                     `permits.tools` and a rule of that secret on `nika:fetch` in place of the \
+                     one on `exec`: moving `secrets.{secret}` to that sink is a decision for the \
+                     person who owns it"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "fix: check reads no host from an `exec:` command, so the `host:` of a rule of \
+                 `secrets.{secret}` on `exec` clears no request `{task}` sends — keep the rule as \
+                 it is and take the secret out of `{task}`, or restructure{fetch}"
+            )
+        }
+        R::ConstDestination => format!(
+            "fix: the URL of `{task}` takes its host from `const:`, and a rule's `host:` is \
+             compared only with a host written in the URL — write the URL literally in `{task}`, \
+             or restructure"
+        ),
+        R::HostOnSelfDestination => self_destination_fix(l),
         R::SelfShapeBroken => format!(
-            "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{} }}}}` with no other secret in the payload (the non-occlusion guard)",
-            l.secret
+            "fix: `host_from_self` needs the destination to be exactly `${{{{ secrets.{secret} }}}}` with no other secret in the payload (the non-occlusion guard)"
         ),
         R::ModelRoute => format!(
             "fix: a model is a route, not a secret, and no `egress:` rule clears `secrets.{}` in `{}:` — name the model there, or read it from `inputs:` or `const:` (`model: \"${{{{ inputs.model }}}}\"`)",
@@ -180,6 +237,143 @@ fn leak_fix(l: &SecretLeak) -> String {
     }
 }
 
+/// The repair for a request to a host no rule of the secret on its sink pins: every host those
+/// rules clear, in sorted order, whatever order they are written in. A rule's `host:` is compared
+/// byte for byte with the host as the URL reads it, so a rule that names the destination in
+/// another form (case, a trailing dot, an international name) is told the form to write, and a
+/// rule with a wildcard that covers it is told that `host:` takes one literal host, for each
+/// host under the wildcard the task sends to. A wildcard rule that does not cover it is named
+/// apart: the request is pointed only at a literal host a rule clears, and with none the repair
+/// keeps the rule and leaves the host it names to the owner of the secret.
+fn host_mismatch_fix(l: &SecretLeak, declared: &str, actual: &str) -> String {
+    let (secret, task, sink) = (&l.secret, &l.task, &l.sink_id);
+    let written =
+        |rule: &str| format!("the rule of `secrets.{secret}` on `{sink}` that names `{rule}`");
+    if let Some(rule) = l.hosts.pinned.iter().find(|rule| {
+        super::permits_fit::url_host(&format!("https://{rule}/")).as_deref() == Some(actual)
+    }) {
+        return format!(
+            "fix: a rule's `host:` is compared with the host as the URL reads it (lowercase, no \
+             trailing dot, an international name in its ASCII form), and {} clears no request: \
+             write `host: \"{actual}\"` on that rule",
+            written(rule)
+        );
+    }
+    if let Some(rule) = l
+        .hosts
+        .pinned
+        .iter()
+        .find(|rule| rule.contains('*') && nika_types::net::host_glob_matches(rule, actual))
+    {
+        return format!(
+            "fix: `host:` names one literal host and takes no wildcard, so {} clears no \
+             request: write `host: \"{actual}\"` on that rule for `{task}`, one rule for each \
+             host under `{rule}` that `{task}` sends to",
+            written(rule)
+        );
+    }
+    let mut pinned: Vec<&str> = l.hosts.pinned.iter().map(String::as_str).collect();
+    if pinned.is_empty() {
+        pinned.push(declared);
+    }
+    pinned.sort_unstable();
+    pinned.dedup();
+    // A wildcard rule that does not cover the destination is no host to point the request at.
+    let (wild, literal): (Vec<&str>, Vec<&str>) = pinned.iter().partition(|h| h.contains('*'));
+    let quoted: Vec<String> = wild.iter().map(|w| format!("`{w}`")).collect();
+    let quoted: Vec<&str> = quoted.iter().map(String::as_str).collect();
+    let (rule, name, clear) = if wild.len() == 1 {
+        ("rule", "names", "clears")
+    } else {
+        ("rules", "name", "clear")
+    };
+    let wildcard = |of: &str| {
+        format!(
+            "`host:` names one literal host and takes no wildcard, so the {rule}{of} that {name} \
+             {} {clear} no request",
+            crate::destination::listed(&quoted)
+        )
+    };
+    if literal.is_empty() {
+        return format!(
+            "fix: `{task}` sends to {actual}, and {} — keep the rule as it is and take the secret \
+             out of `{task}`, or restructure; which literal host a rule names is a decision for \
+             the person who owns `secrets.{secret}`",
+            wildcard(&format!(" of `secrets.{secret}` on `{sink}`"))
+        );
+    }
+    let at = match literal.as_slice() {
+        [one] => (*one).to_owned(),
+        _ => "one of them".to_owned(),
+    };
+    let beside = if wild.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", wildcard(""))
+    };
+    format!(
+        "fix: `{task}` sends to {actual}, but the rules of `secrets.{secret}` on `{sink}` clear \
+         {} — point `{task}` at {at}, or restructure{beside}",
+        crate::destination::listed(&literal)
+    )
+}
+
+/// The repair for a `host:` rule on a request whose destination is the secret itself. The self
+/// shape lets the URL in the secret reach whatever `permits.net.http` admits, so it is taught only
+/// when that grant names the hosts the rules pin and nothing else
+/// ([`crate::declass::SinkHosts::teaches_self`]): then it keeps the owner's pin, and every grant
+/// site of the same report counts the secret as one whose URL the grant bounds
+/// ([`crate::destination::Destinations`]), so no grant beside it opens a host. Otherwise it would
+/// open the other entries, or every host under no `permits:` block, and the repair names them,
+/// with the hosts the same report grants, and leaves that to the person who owns the secret.
+fn self_destination_fix(l: &SecretLeak) -> String {
+    let secret = &l.secret;
+    if l.hosts.teaches_self() {
+        return format!(
+            "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match \
+             it — on that rule, write `host_from_self: true` in place of `host:` and keep the \
+             host in `permits.net.http`, which bounds the URL at run: a host added there later \
+             is one the URL in the secret can reach"
+        );
+    }
+    let opened = l.hosts.opened_by_self();
+    let granted = opened
+        .as_ref()
+        .is_some_and(|hosts| hosts.iter().any(|host| l.hosts.only_granted(host)));
+    let reach = match opened {
+        Some(opened) if opened.is_empty() => {
+            "whatever host `permits.net.http` comes to admit (it admits none)".to_owned()
+        }
+        Some(opened) => crate::destination::listed(&opened),
+        None => "any host (the file declares no `permits:` block)".to_owned(),
+    };
+    let task = &l.task;
+    let once = if granted {
+        " once the grants this check prints are added to `permits.net.http`"
+    } else {
+        ""
+    };
+    format!(
+        "fix: the destination is `secrets.{secret}` itself, so no `host:` literal can match it, \
+         and `host_from_self` on that rule would let the URL in the secret reach {reach}{once}, \
+         which no rule of that secret pins: keep the rule as it is and take the secret out of \
+         `{task}`, or restructure. Letting the URL in `secrets.{secret}` reach {reach} is a \
+         decision for the person who owns `secrets.{secret}`"
+    )
+}
+
+/// The repair for a secret that reaches `task` through `carrier`'s record:
+/// keep the rule, read the record only where no value crosses.
+fn carried_fix(task: &str, secret: &str, carrier: &str) -> String {
+    format!(
+        "fix: keep the `egress:` of `secrets.{secret}` as it is — `{task}` reads the record of \
+         `{carrier}`, which received the secret, and every field of that record (`.status` \
+         too) carries it. Bind it in `with:` and test it only in `when:` (a guard is not an \
+         argument), or order `{task}` with `after: {{ {carrier}: success }}` and pass a \
+         literal; otherwise restructure so `{task}` does not read `{carrier}`"
+    )
+}
+
 /// The secrets half of the fold (leaks + output egresses) — extracted
 /// under the fn-length law; one class, one wire code each.
 fn push_secret_rows(out: &mut Vec<UnifiedFinding>, report: &CheckReport) {
@@ -204,13 +398,15 @@ fn push_secret_rows(out: &mut Vec<UnifiedFinding>, report: &CheckReport) {
     }
     for e in &report.secret_egresses {
         // E39 N7: no egress rule exports a secret's own value (its trace says why).
-        let or_declassify = if crate::flow::is_own_value(&e.trace) {
-            String::new()
-        } else {
-            format!(
-                "; if exporting this secret is intended, add `{{ to: \"outputs\" }}` to `secrets.{}.egress` (keep existing rules)",
+        // A carried value keeps the rule too: the repair moves the read.
+        let or_declassify = match &e.carrier {
+            Some(carrier) if !crate::flow::is_own_value(&e.trace) => format!(
+                " and keep the `egress:` of `secrets.{}` as it is — the value is the record of \
+                 `{carrier}`, which received the secret; to report its outcome, return the \
+                 output of a task that tests that record only in `when:`",
                 e.secret
-            )
+            ),
+            _ => String::new(),
         };
         let mut f = UnifiedFinding::new(
             "secret_egress",
@@ -622,11 +818,17 @@ fn fold_unknown_arg(a: &crate::UnknownArg) -> UnifiedFinding {
             "NIKA-BUILTIN-{}-001",
             a.tool.trim_start_matches("nika:").to_ascii_uppercase()
         );
+        // A `nika:date` instant is not a member of a set: the run cannot parse it.
+        let verdict = if a.tool == "nika:date" && a.arg != "tz" {
+            "is not an instant the run can parse — write"
+        } else {
+            "is outside the closed set —"
+        };
         let mut f = UnifiedFinding::new(
             "unknown_arg",
             "ARGS",
             format!(
-                "`{}` `{}: {value}` is outside the closed set — {} (task `{}`)",
+                "`{}` `{}: {value}` {verdict} {} (task `{}`)",
                 a.tool,
                 a.arg,
                 a.declared.join(" · "),
@@ -702,6 +904,9 @@ pub fn typed_renames(report: &crate::CheckReport) -> Vec<(String, String, &'stat
 }
 
 #[cfg(test)]
+mod leak_repairs;
+
+#[cfg(test)]
 mod tests {
     use nika_schema::parser::{ParseMode, parse};
     use nika_schema::source::FileId;
@@ -720,7 +925,7 @@ mod tests {
             "nika: ok\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"x\"] }\n",
         );
         assert!(r.is_clean());
-        assert!(r.findings.is_empty(), "{:#?}", r.findings);
+        assert!(r.findings.is_empty(), "clean report has zero findings");
     }
 
     /// Per-class: every dirty fixture must surface in findings[] AND
@@ -795,7 +1000,7 @@ mod tests {
                 .findings
                 .iter()
                 .find(|f| f.kind == kind)
-                .unwrap_or_else(|| panic!("{kind} missing from findings: {:#?}", r.findings));
+                .unwrap_or_else(|| panic!("{kind} missing from findings"));
             assert_eq!(hit.gate, gate);
         }
     }
@@ -839,8 +1044,7 @@ mod tests {
         );
         assert!(
             leak.message.contains("secrets.k"),
-            "the taint trace stays the witness: {}",
-            leak.message
+            "the taint trace stays the witness"
         );
         let egress = r
             .findings
@@ -884,13 +1088,13 @@ mod tests {
         let row = &json[0];
         assert_eq!(row["kind"], "conformance");
         assert_eq!(row["severity"], "error");
-        assert!(row.get("task").is_none(), "absent, not null: {row}");
+        assert!(row.get("task").is_none(), "absent, not null");
         assert!(row.get("code").is_some());
         let code = row["code"].as_str().expect("code");
         let message = row["message"].as_str().expect("message");
         assert!(
             message.ends_with(&format!("· → nika explain {code}")),
-            "CONFORM JSON shares the diagnostic well: {row}"
+            "CONFORM JSON shares the diagnostic well"
         );
     }
 
@@ -910,7 +1114,10 @@ mod tests {
             .expect("the wildcard finding");
         assert_eq!(hit.code.as_deref(), Some("NIKA-AUTH-010"));
         assert_eq!(hit.severity, super::FindingSeverity::Error);
-        assert!(hit.message.contains("net.http[0]"), "{}", hit.message);
+        assert!(
+            hit.message.contains("net.http[0]"),
+            "a wildcard net http entry is an error finding"
+        );
     }
 
     /// F-P5 (d) · the dead-grant twin of NIKA-AUTH-009 (env): a
@@ -929,11 +1136,13 @@ mod tests {
             .find(|f| f.kind == "capability_escape" && f.task.as_deref() == Some("permits"))
             .expect("the dead-grant entry finding");
         assert_eq!(hit.code.as_deref(), Some("NIKA-SEC-005"));
-        assert!(hit.message.contains("169.254.169.254"), "{}", hit.message);
+        assert!(
+            hit.message.contains("169.254.169.254"),
+            "a floor blocked net http entry is a dead grant finding"
+        );
         assert!(
             hit.message.contains("can never take effect"),
-            "the dead-grant teaching: {}",
-            hit.message
+            "the dead-grant teaching"
         );
     }
 
@@ -947,18 +1156,16 @@ mod tests {
         let r = report(host);
         assert!(
             !r.is_clean(),
-            "check must fail-closed on a host passwd read: {:?}",
-            r.capability_escapes
+            "check must fail-closed on a host passwd read"
         );
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
-            .unwrap_or_else(|| panic!("expected NIKA-SEC-004, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected NIKA-SEC-004"));
         assert!(
             hit.message.contains("/etc/passwd"),
-            "the finding names the host path: {}",
-            hit.message
+            "the finding names the host path"
         );
         assert!(
             r.capability_escapes.iter().all(|e| {
@@ -966,39 +1173,31 @@ mod tests {
                     .as_deref()
                     .is_none_or(|f| !f.contains("passwd") && !f.contains("/etc/"))
             }),
-            "no shovel toward the host file: {:?}",
-            r.capability_escapes
+            "no shovel toward the host file"
         );
         assert!(
             r.capability_escapes.iter().any(|e| e
                 .detail
                 .contains("does not match permits.fs.read lexically")
                 && e.fix.is_none()),
-            "the host path is an escape, never a grant: {:?}",
-            r.capability_escapes
+            "the host path is an escape, never a grant"
         );
 
         let climb = "nika: passwd-climb\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    invoke: { tool: nika:read, args: { path: ../secret } }\n";
         let r = report(climb);
-        assert!(
-            !r.is_clean(),
-            "check must fail-closed on a relative climb: {:?}",
-            r.capability_escapes
-        );
+        assert!(!r.is_clean(), "check must fail-closed on a relative climb");
         assert!(
             r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-SEC-004")),
-            "the climb is NIKA-SEC-004: {:#?}",
-            r.findings
+            "the climb is NIKA-SEC-004"
         );
 
         let inside = "nika: in-tree\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    invoke: { tool: nika:read, args: { path: ./notes.md } }\n";
         let r = report(inside);
         assert!(
             !r.capability_escapes.iter().any(|e| e.category == "fs"),
-            "an in-tree read under ./** stays granted: {:?}",
-            r.capability_escapes
+            "an in-tree read under ./** stays granted"
         );
     }
 
@@ -1013,14 +1212,13 @@ mod tests {
         let r = report(host);
         assert!(
             !r.is_clean(),
-            "check must fail-closed on exec cat of a host path: {:?}",
-            r.capability_escapes
+            "check must fail-closed on exec cat of a host path"
         );
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-SEC-004"))
-            .unwrap_or_else(|| panic!("expected NIKA-SEC-004, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected NIKA-SEC-004"));
         assert_eq!(hit.kind, "capability_escape");
         assert!(
             r.capability_escapes.iter().all(|e| {
@@ -1028,8 +1226,7 @@ mod tests {
                     .as_deref()
                     .is_none_or(|f| !f.contains("/etc/") && !f.contains("passwd"))
             }),
-            "no shovel toward the host file: {:?}",
-            r.capability_escapes
+            "no shovel toward the host file"
         );
 
         let granted = "nika: in-cwd\npermits:\n  exec: [\"cat\"]\n  fs: { read: [\"./**\"] }\ntasks:\n  p:\n    exec: { command: [\"cat\", \"README.md\"] }\n";
@@ -1038,8 +1235,7 @@ mod tests {
             !r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-SEC-004")),
-            "cat of a cwd file the jail admits stays green: {:#?}",
-            r.findings
+            "cat of a cwd file the jail admits stays green"
         );
     }
 
@@ -1103,11 +1299,7 @@ tasks:
         let r = composed(SPOTIFY_SEARCH, &mut |_| {
             Err("no .nika/mcp_servers.json".to_owned())
         });
-        assert!(
-            !r.is_clean(),
-            "ghost MCP server must fail check, not skip: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "ghost MCP server must fail check, not skip");
         let hit = r
             .findings
             .iter()
@@ -1116,17 +1308,11 @@ tasks:
                     && f.message.contains("mcp_servers.json")
                     && f.code.as_deref() == Some("NIKA-INVOKE-001")
             })
-            .unwrap_or_else(|| {
-                panic!(
-                    "expected INVOKE-001 naming the registry, got {:#?}",
-                    r.findings
-                )
-            });
+            .unwrap_or_else(|| panic!("expected INVOKE-001 naming the registry"));
         assert_eq!(hit.gate, "TOOLS");
         assert!(
             !hit.message.contains("allow-unchecked-mcp"),
-            "do not invent an escape hatch: {}",
-            hit.message
+            "do not invent an escape hatch"
         );
     }
 
@@ -1145,18 +1331,27 @@ tasks:
             }
         };
         let unapproved = composed(SPOTIFY_SEARCH, &mut files(false));
-        assert!(unapproved.is_clean(), "{:#?}", unapproved.findings);
+        assert!(
+            unapproved.is_clean(),
+            "a registered but unapproved mcp server is advised never refused"
+        );
         let advice: Vec<&str> = (unapproved.hints.iter())
             .filter(|h| h.kind == "mcp-pins")
             .map(|h| h.advice.as_str())
             .collect();
-        assert_eq!(advice.len(), 1, "{advice:?}");
-        assert!(advice[0].contains("nika mcp approve spotify"), "{advice:?}");
+        assert_eq!(
+            advice.len(),
+            1,
+            "a registered but unapproved mcp server is advised never refused"
+        );
+        assert!(
+            advice[0].contains("nika mcp approve spotify"),
+            "a registered but unapproved mcp server is advised never refused"
+        );
         let approved = composed(SPOTIFY_SEARCH, &mut files(true));
         assert!(
             !approved.hints.iter().any(|h| h.kind == "mcp-pins"),
-            "{:#?}",
-            approved.hints
+            "an approved server is offered no mcp-pins hint"
         );
     }
 
@@ -1175,8 +1370,7 @@ tasks:
             !r.findings
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-INVOKE-001")),
-            "configured server is not a ghost: {:#?}",
-            r.findings
+            "configured server is not a ghost"
         );
     }
 
@@ -1192,8 +1386,7 @@ tasks:
                 .iter()
                 .any(|f| f.code.as_deref() == Some("NIKA-INVOKE-001")
                     && f.message.contains("spotify")),
-            "omitted server is still a ghost: {:#?}",
-            r.findings
+            "omitted server is still a ghost"
         );
     }
 
@@ -1202,20 +1395,15 @@ tasks:
     #[test]
     fn check_fails_closed_on_notify_slack_channel() {
         let r = report(NOTIFY_SLACK);
-        assert!(
-            !r.is_clean(),
-            "slack channel must fail check: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "slack channel must fail check");
         let hit = r
             .findings
             .iter()
             .find(|f| f.message.contains("v0.1") && f.message.contains("webhook"))
-            .unwrap_or_else(|| panic!("expected v0.1 webhook teaching, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected v0.1 webhook teaching"));
         assert!(
             hit.message.contains("slack"),
-            "the refused channel is named: {}",
-            hit.message
+            "the refused channel is named"
         );
         assert_eq!(hit.code.as_deref(), Some("NIKA-BUILTIN-NOTIFY-001"));
     }
@@ -1228,22 +1416,14 @@ tasks:
         let r = report(
             "nika: w\npermits: { tools: [\"nika:inspect\"] }\ntasks:\n  peek:\n    invoke: { tool: \"nika:inspect\", args: { view: permits } }\n",
         );
-        assert!(
-            !r.is_clean(),
-            "a dead view must fail check: {:#?}",
-            r.findings
-        );
+        assert!(!r.is_clean(), "a dead view must fail check");
         let hit = r
             .findings
             .iter()
             .find(|f| f.code.as_deref() == Some("NIKA-BUILTIN-INSPECT-001"))
-            .unwrap_or_else(|| panic!("expected the run's inspect code, got {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("expected the run's inspect code"));
         for word in ["permits", "cost", "records", "dag_info", "threads"] {
-            assert!(
-                hit.message.contains(word),
-                "`{word}` missing: {}",
-                hit.message
-            );
+            assert!(hit.message.contains(word), "`{word}` missing");
         }
         assert_eq!(hit.task.as_deref(), Some("peek"));
     }
@@ -1257,17 +1437,15 @@ tasks:
         );
         assert!(
             super::typed_renames(&r).is_empty(),
-            "{:?}",
-            super::typed_renames(&r)
+            "a near value is teaching never a typed rename"
         );
         let hit = (r.findings.iter())
             .find(|f| f.code.as_deref() == Some("NIKA-BUILTIN-INSPECT-001"))
-            .unwrap_or_else(|| panic!("the value finding: {:#?}", r.findings));
+            .unwrap_or_else(|| panic!("the value finding"));
         assert!(
             hit.message.contains("`view: record`")
                 && hit.message.contains("did you mean `records`?"),
-            "{}",
-            hit.message
+            "a near value is teaching never a typed rename"
         );
     }
 
@@ -1275,10 +1453,6 @@ tasks:
     #[test]
     fn webhook_notify_to_a_public_test_url_stays_check_green() {
         let r = report(NOTIFY_WEBHOOK);
-        assert!(
-            r.is_clean(),
-            "webhook channel must stay green: {:#?}",
-            r.findings
-        );
+        assert!(r.is_clean(), "webhook channel must stay green");
     }
 }

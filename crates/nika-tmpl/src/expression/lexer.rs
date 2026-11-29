@@ -250,10 +250,10 @@ fn lex_number(src: &str, start: usize) -> Result<(TokenKind, usize), ExprError> 
         Ok((TokenKind::Float(value), i - start))
     } else {
         let text = &src[start..i];
-        let value = text.parse::<i64>().map_err(|_| ExprError::UnexpectedChar {
-            ch: '-',
-            offset: start,
-        })?;
+        // Every byte is a digit after an optional `-`: only the range can refuse it.
+        let value = text
+            .parse::<i64>()
+            .map_err(|_| ExprError::IntegerOutOfRange { offset: start })?;
         Ok((TokenKind::Int(value), i - start))
     }
 }

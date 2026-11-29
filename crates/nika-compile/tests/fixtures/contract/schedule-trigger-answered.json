@@ -229,13 +229,7 @@
         "exec_floor_findings": [],
         "findings": [],
         "gate_findings": [],
-        "hints": [
-          {
-            "advice": "`nika:assert` on `compute_admit` shares the DAG with a write — a red assert moves `out/` into `.nika/quarantine/<trace>/`. Look there before assuming the write never happened; keep the assert off the last wave if you need the artifacts from a red run",
-            "kind": "assert-quarantine",
-            "task": "compute_admit"
-          }
-        ],
+        "hints": [],
         "lift_findings": [],
         "missing_args": [],
         "order_findings": [],

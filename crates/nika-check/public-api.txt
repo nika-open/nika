@@ -394,10 +394,13 @@ pub fn nika_check::GateFindingKind::as_out(&mut self) -> outref::Out<'_, T>
 #[non_exhaustive] pub enum nika_check::LeakReason
 pub nika_check::LeakReason::CapabilityMissing
 pub nika_check::LeakReason::CapabilityMissing::host: alloc::string::String
+pub nika_check::LeakReason::ConstDestination
 pub nika_check::LeakReason::DerivedDestination
+pub nika_check::LeakReason::ExecDestination
 pub nika_check::LeakReason::HostMismatch
 pub nika_check::LeakReason::HostMismatch::actual: alloc::string::String
 pub nika_check::LeakReason::HostMismatch::declared: alloc::string::String
+pub nika_check::LeakReason::HostOnSelfDestination
 pub nika_check::LeakReason::ImageSavePath
 pub nika_check::LeakReason::ModelRoute
 pub nika_check::LeakReason::NoEgress
@@ -1790,6 +1793,7 @@ impl<T> nika_error::traits::AsAny for nika_check::InferredPermits where T: 'stat
 pub fn nika_check::InferredPermits::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::JourneyConsent
 pub nika_check::JourneyConsent::host: core::option::Option<alloc::string::String>
+pub nika_check::JourneyConsent::host_from_self: bool
 pub nika_check::JourneyConsent::secret: alloc::string::String
 pub nika_check::JourneyConsent::to: alloc::string::String
 impl core::clone::Clone for nika_check::JourneyConsent
@@ -2641,6 +2645,7 @@ pub fn nika_check::SchemaTypeFinding::__clone_box(&self, _: dyn_clone::sealed::P
 impl<T> nika_error::traits::AsAny for nika_check::SchemaTypeFinding where T: 'static
 pub fn nika_check::SchemaTypeFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SecretEgress
+pub nika_check::SecretEgress::carrier: core::option::Option<alloc::string::String>
 pub nika_check::SecretEgress::output: alloc::string::String
 pub nika_check::SecretEgress::secret: alloc::string::String
 pub nika_check::SecretEgress::trace: alloc::string::String
@@ -2686,6 +2691,7 @@ pub fn nika_check::SecretEgress::__clone_box(&self, _: dyn_clone::sealed::Privat
 impl<T> nika_error::traits::AsAny for nika_check::SecretEgress where T: 'static
 pub fn nika_check::SecretEgress::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SecretLeak
+pub nika_check::SecretLeak::carrier: core::option::Option<alloc::string::String>
 pub nika_check::SecretLeak::reason: nika_check::LeakReason
 pub nika_check::SecretLeak::secret: alloc::string::String
 pub nika_check::SecretLeak::sink: &'static str
@@ -2782,6 +2788,7 @@ pub fn nika_check::SecretRequirement::as_any(&self) -> &(dyn core::any::Any + 's
 pub nika_check::SecretUse::consents: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::flows_to: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::name: alloc::string::String
+pub nika_check::SecretUse::pins: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::routes: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::tasks: alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for nika_check::SecretUse

@@ -51,6 +51,20 @@ pub struct SecretLeak {
     /// the layer that actually failed: no egress · sink · host ·
     /// capability · derived destination · broken self-URL shape).
     pub reason: super::declass::LeakReason,
+    /// The task whose captured output brought the secret here, when this
+    /// task does not name the secret itself (it reads that task's record).
+    /// Such a sink was never a destination the author chose for the
+    /// secret, so its repair never proposes an `egress:` rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<String>,
+    /// The first secret this request carries that no `egress:` rule lets reach the sink's host
+    /// ([`crate::destination`]): when it is set, a host grant is not the repair.
+    #[serde(skip)]
+    pub(crate) undecided: Option<crate::destination::Undecided>,
+    /// The hosts the secret's rules on this sink pin and the network grant, which the repair
+    /// names.
+    #[serde(skip)]
+    pub(crate) hosts: super::declass::SinkHosts,
 }
 
 /// The secret's declared egress rules by name (the scan's own lookup —
@@ -93,6 +107,9 @@ pub struct SecretEgress {
     pub secret: String,
     /// The full taint chain for diagnostics.
     pub trace: String,
+    /// The task whose captured output carries the secret into this entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<String>,
 }
 
 /// Report every effect-leak from the precomputed flow facts, one row per
@@ -102,7 +119,9 @@ pub struct SecretEgress {
 pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> {
     let mut leaks = Vec::new();
     let permits = wf.permits.as_ref().map(|s| &s.value);
+    let destinations = crate::destination::Destinations::of(wf, flow);
     for (idx, task) in wf.tasks.iter().enumerate() {
+        let id = task.value.id.value.as_str();
         // The flow facts are already sanction-filtered (declass · ADR-092):
         // `effect_leaks` holds only UNSANCTIONED secret→sink edges. A secret
         // whose `egress:` clears this sink does not appear here.
@@ -126,6 +145,14 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                 sink_id: sink_id_of(&task.value.action),
                 trace: trace.render(),
                 reason: super::declass::leak_reason(
+                    &trace.secret,
+                    egress_of(wf, &trace.secret),
+                    &task.value.action,
+                    permits,
+                ),
+                carrier: trace.carrier().map(str::to_owned),
+                undecided: destinations.undecided(id),
+                hosts: super::declass::SinkHosts::of(
                     egress_of(wf, &trace.secret),
                     &task.value.action,
                     permits,
@@ -133,6 +160,41 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
             });
         }
         leaks.extend(route_leaks(&task.value, idx, flow));
+    }
+    leaks
+}
+
+/// The leaks of [`scan_leaks`], each told the hosts the repairs of the same report grant in
+/// `permits.net.http` (`escapes` are that report's capability escapes): the grant idiom of an
+/// escape, and the host of every leak whose rule clears a host only the grant refuses, when that
+/// leak's repair prints the grant. Counted before a self-URL refusal is worded, they keep it from
+/// teaching a shape that, applied beside one of those grants, would let the URL in the secret
+/// reach a host no rule pins.
+#[must_use]
+pub(super) fn scan_leaks_beside(
+    wf: &RawWorkflow,
+    flow: &FlowFacts,
+    escapes: &[crate::permits_fit::CapabilityEscape],
+) -> Vec<SecretLeak> {
+    let mut leaks = scan_leaks(wf, flow);
+    let mut granted: Vec<String> = escapes
+        .iter()
+        .filter_map(|e| e.fix.as_deref().and_then(crate::destination::granted_host))
+        .map(str::to_owned)
+        // A leak's repair prints the grant only for a named secret whose destination is decided.
+        .chain(leaks.iter().filter_map(|l| match &l.reason {
+            super::declass::LeakReason::CapabilityMissing { host }
+                if l.undecided.is_none() && l.carrier.is_none() =>
+            {
+                Some(host.clone())
+            }
+            _ => None,
+        }))
+        .collect();
+    granted.sort_unstable();
+    granted.dedup();
+    for leak in &mut leaks {
+        leak.hosts.granted.clone_from(&granted);
     }
     leaks
 }
@@ -155,6 +217,11 @@ fn route_leaks<'f>(
             sink_id: sink_id_of(&task.action),
             trace: trace.render(),
             reason: route.reason(),
+            // A route is refused whatever its `egress:`, so no host is asked about; the record
+            // that carried the secret is still named.
+            carrier: trace.carrier().map(str::to_owned),
+            undecided: None,
+            hosts: super::declass::SinkHosts::default(),
         })
 }
 
@@ -201,6 +268,7 @@ pub(super) fn scan_egresses(flow: &FlowFacts) -> Vec<SecretEgress> {
             output: output.to_owned(),
             secret: trace.secret.clone(),
             trace: trace.render(),
+            carrier: trace.carrier().map(str::to_owned),
         })
         .collect()
 }
@@ -240,7 +308,7 @@ secrets:
         );
         let l = leaks_of(&yaml);
         assert_eq!(l.len(), 1);
-        assert_eq!(l[0].secret, "api_key");
+        assert!(l[0].secret == "api_key", "secret into exec command leaks");
         assert_eq!(l[0].sink, "exec");
     }
 
@@ -273,7 +341,10 @@ secrets:
         );
         let l = leaks_of(&yaml);
         assert_eq!(l.len(), 1, "the provider send is a leak");
-        assert_eq!(l[0].secret, "api_key");
+        assert!(
+            l[0].secret == "api_key",
+            "secret into infer prompt is a leak"
+        );
         assert_eq!(l[0].sink, "infer");
     }
 
@@ -311,7 +382,7 @@ secrets:
         );
         let l = leaks_of(&yaml);
         assert_eq!(l.len(), 1);
-        assert!(l[0].trace.contains("with.tok"), "trace: {}", l[0].trace);
+        assert!(l[0].trace.contains("with.tok"), "the trace names the alias");
     }
 
     #[test]
@@ -322,7 +393,10 @@ secrets:
         let e = egresses_of(&yaml);
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].output, "leaked");
-        assert_eq!(e[0].secret, "api_key");
+        assert!(
+            e[0].secret == "api_key",
+            "secret egress into outputs is reported"
+        );
     }
 
     #[test]
@@ -396,7 +470,7 @@ mod declassification {
                             .into_iter()
                             .filter_map(|(leaks, name)| leaks.then_some(name))
                             .collect();
-                    assert_eq!(actual, expected, "reverse={reverse} yaml={yaml}");
+                    assert!(actual == expected, "reverse={reverse} yaml={yaml}");
                     assert_eq!(
                         report.is_clean(),
                         expected.is_empty(),
@@ -425,7 +499,10 @@ tasks:
 "#,
         );
         let actual: BTreeSet<&str> = leaks.iter().map(|leak| leak.secret.as_str()).collect();
-        assert_eq!(actual, BTreeSet::from(["command_secret", "stdin_secret"]));
+        assert!(
+            actual == BTreeSet::from(["command_secret", "stdin_secret"]),
+            "distinct exec fields each contribute their secret"
+        );
     }
 
     #[test]
@@ -453,8 +530,15 @@ tasks:
           X-Other: "${{ secrets.uncleared }}"
 "#,
         );
-        assert_eq!(report.secret_leaks.len(), 1, "{report:?}");
-        assert_eq!(report.secret_leaks[0].secret, "uncleared");
+        assert_eq!(
+            report.secret_leaks.len(),
+            1,
+            "fetch host clearance is judged per secret"
+        );
+        assert!(
+            report.secret_leaks[0].secret == "uncleared",
+            "fetch host clearance is judged per secret"
+        );
     }
 
     #[test]
@@ -477,7 +561,10 @@ tasks:
 "#,
         );
         let actual: BTreeSet<&str> = leaks.iter().map(|leak| leak.secret.as_str()).collect();
-        assert_eq!(actual, BTreeSet::from(["alpha", "omega"]));
+        assert!(
+            actual == BTreeSet::from(["alpha", "omega"]),
+            "list item carries every secret to the sink"
+        );
     }
 
     #[test]
@@ -523,7 +610,10 @@ tasks:
 ";
         let l = leaks_of(yaml);
         assert_eq!(l.len(), 1, "a cleared host is not every host");
-        assert_eq!(l[0].secret, "stripe");
+        assert!(
+            l[0].secret == "stripe",
+            "sanctioned fetch to unlisted host still leaks"
+        );
     }
 
     #[test]
@@ -625,7 +715,7 @@ tasks:
         // but the body secret has no egress → it leaks).
         assert!(
             l.iter().any(|x| x.secret == "apikey"),
-            "the smuggled secret leaks: {l:?}"
+            "the smuggled secret leaks"
         );
     }
 
@@ -740,8 +830,15 @@ tasks:
         let file = "{ source: file, path: \"./cache/${{ secrets.k }}.png\" }";
         for entry in [url, file] {
             let leaks = leaks_of(&vision(entry, ""));
-            assert_eq!(leaks.len(), 1, "{entry}: {leaks:?}");
-            assert_eq!(leaks[0].secret, "k", "{entry}");
+            assert_eq!(
+                leaks.len(),
+                1,
+                "{entry}: a secret in a vision entry is an infer leak unless sanctioned"
+            );
+            assert!(
+                leaks[0].secret == "k",
+                "{entry}: a secret in a vision entry is an infer leak unless sanctioned"
+            );
             assert_eq!(leaks[0].sink, "infer", "{entry}");
             let sanctioned = vision(entry, "    egress:\n      - to: \"infer\"\n");
             assert!(
@@ -832,7 +929,7 @@ tasks:
         let l = leaks_of(yaml);
         assert!(
             l.iter().any(|x| x.secret == "raw" && x.sink == "exec"),
-            "the unsanctioned later cleanup leaks: {l:?}"
+            "the unsanctioned later cleanup leaks"
         );
     }
 
@@ -857,8 +954,7 @@ secrets:
         let l = leaks_of(&bare);
         assert!(
             matches!(l[0].reason, super::super::declass::LeakReason::NoEgress),
-            "{:?}",
-            l[0].reason
+            "the ladder distinguishes no egress from a wrong sink"
         );
 
         let wrong_sink = "\
@@ -887,8 +983,7 @@ tasks:
                 &l[0].reason,
                 super::super::declass::LeakReason::SinkNotCleared { sink } if sink == "nika:fetch"
             ),
-            "{:?}",
-            l[0].reason
+            "the ladder distinguishes no egress from a wrong sink"
         );
     }
 
@@ -926,8 +1021,7 @@ tasks:
                 super::super::declass::LeakReason::HostMismatch { declared, actual }
                     if declared == "other.example.com" && actual == "api.stripe.com"
             ),
-            "{:?}",
-            l[0].reason
+            "the ladder names the host and the capability layer"
         );
 
         let capability_missing = "\
@@ -956,17 +1050,17 @@ tasks:
                 super::super::declass::LeakReason::CapabilityMissing { host }
                     if host == "api.stripe.com"
             ),
-            "{:?}",
-            l[0].reason
+            "the ladder names the host and the capability layer"
         );
     }
 
-    /// A derived destination (templated URL) → `DerivedDestination`; a
-    /// broken `host_from_self` shape (a second secret co-occurs) →
+    /// A URL whose host comes from `const:` → `ConstDestination`, one whose
+    /// host comes from an input → `DerivedDestination`; a broken
+    /// `host_from_self` shape (a second secret co-occurs) →
     /// `SelfShapeBroken`. The sanctioned form stays clean throughout.
     #[test]
     fn the_ladder_names_derived_destinations_and_broken_self_shapes() {
-        let derived = "\
+        let from_const = "\
 nika: w
 const:
   host: \"api.stripe.com\"
@@ -989,14 +1083,27 @@ tasks:
         url: \"https://${{ const.host }}/v1/x\"
         headers: { Authorization: \"Bearer ${{ secrets.k }}\" }
 ";
-        let l = leaks_of(derived);
+        let l = leaks_of(from_const);
+        assert!(
+            matches!(
+                l[0].reason,
+                super::super::declass::LeakReason::ConstDestination
+            ),
+            "the ladder names derived destinations and broken self shapes"
+        );
+        let derived = from_const
+            .replace(
+                "const:\n  host: \"api.stripe.com\"\n",
+                "inputs:\n  host: { type: string, default: \"api.stripe.com\" }\n",
+            )
+            .replace("${{ const.host }}", "${{ inputs.host }}");
+        let l = leaks_of(&derived);
         assert!(
             matches!(
                 l[0].reason,
                 super::super::declass::LeakReason::DerivedDestination
             ),
-            "{:?}",
-            l[0].reason
+            "the ladder names derived destinations and broken self shapes"
         );
 
         let broken_self = "\
@@ -1025,7 +1132,7 @@ tasks:
         assert!(
             l.iter().any(|x| x.secret == "other"
                 && matches!(x.reason, super::super::declass::LeakReason::NoEgress)),
-            "the second secret is its own unsanctioned leak: {l:?}"
+            "the second secret is its own unsanctioned leak"
         );
     }
 
@@ -1063,8 +1170,7 @@ tasks:
         assert!(
             finding.message.contains("permits.net.http")
                 && !finding.message.contains("sanction it"),
-            "the capability layer is the teach: {}",
-            finding.message
+            "the capability layer is the teach"
         );
     }
 }

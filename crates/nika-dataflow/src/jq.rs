@@ -18,7 +18,7 @@
 //! - `NIKA-VAR-004` · the jq program errored at runtime (incl. a program
 //!   that does not compile · authoring error · single class at v0).
 
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{Compiler, Ctx, Vars, data as jaq_data};
 use jaq_json::{Val, read};
 use nika_cap::JqClock;
@@ -58,6 +58,9 @@ pub fn eval_binding(
     input: &Value,
     clock: JqClock,
 ) -> Result<Value, DataflowError> {
+    // jaq recurses once per nesting level with no limit of its own: bound the program first.
+    nika_cap::jq_program_bound(program)
+        .map_err(|bound| runtime_err(name, &format!("jq program refused — {bound}")))?;
     let bytes = serde_json::to_vec(input).map_err(|e| runtime_err(name, &e.to_string()))?;
     let val = read::parse_single(&bytes)
         .map_err(|e| runtime_err(name, &format!("input not JSON: {e:?}")))?;
@@ -88,7 +91,7 @@ pub fn eval_binding(
                 path: (),
             },
         )
-        .map_err(|errs| runtime_err(name, &format!("jq program error: {errs:?}")))?;
+        .map_err(|errs| runtime_err(name, &format!("jq program error: {}", render_load(&errs))))?;
     let filter = Compiler::default()
         .with_funs(funs)
         .with_global_vars([nika_cap::JQ_RUN_START_VAR])
@@ -167,6 +170,36 @@ fn unwrap_without_exit(name: &str, result: jaq_core::ValX<'_, Val>) -> Result<Va
     }
 }
 
+/// What jaq expected where it stopped reading the program, and the text there (at most 24
+/// characters): never the program itself, which jaq's error carries whole.
+fn render_load(errs: &[(File<&str, ()>, LoadError<&str>)]) -> String {
+    let Some((_, first)) = errs.first() else {
+        return "does not parse".to_owned();
+    };
+    let near = |expected: &str, at: &str| {
+        let at = at.trim();
+        if at.is_empty() {
+            format!("expected {expected} (unexpected end of input)")
+        } else {
+            let snippet: String = at.chars().take(24).collect();
+            format!("expected {expected} near `{snippet}`")
+        }
+    };
+    match first {
+        LoadError::Io(v) => v
+            .first()
+            .map_or_else(|| "io error".to_owned(), |(_, m)| format!("io: {m}")),
+        LoadError::Lex(v) => v.first().map_or_else(
+            || "lexing error".to_owned(),
+            |(exp, at)| near(exp.as_str(), at),
+        ),
+        LoadError::Parse(v) => v.first().map_or_else(
+            || "parse error".to_owned(),
+            |(exp, at)| near(exp.as_str(), at),
+        ),
+    }
+}
+
 /// Render a jaq COMPILE error set (undefined filters/variables) as ONE clean
 /// line — and, when the undefined name is one this engine WITHHELDS, say so
 /// and name the class it would have read (D-2026-08-11-N26) instead of letting
@@ -237,6 +270,30 @@ mod tests {
                     && message.contains("16777218 bytes")
                     && message.contains("ceiling is 16777216")
         ));
+    }
+
+    /// A program jaq does not parse is told what jaq expected where it stopped; the program itself
+    /// is never echoed back, however long it is.
+    #[test]
+    fn a_program_that_does_not_parse_is_told_where_it_stops_and_never_echoed() {
+        let long = format!(".{} | .a +", "marker".repeat(500));
+        let err = eval("broken", &long, &serde_json::json!({})).expect_err("does not parse");
+        let DataflowError::OutputBinding { code, message } = &err else {
+            panic!("a binding error: {err:?}");
+        };
+        assert_eq!(*code, "NIKA-VAR-004");
+        assert!(
+            message.starts_with("output binding `broken` · jq program error: expected ")
+                && !message.contains("markermarker")
+                && !message.contains("File"),
+            "{message:.300}"
+        );
+        let near = eval("near", ".a | | .b", &serde_json::json!({})).expect_err("a missing term");
+        assert!(
+            near.to_string()
+                .ends_with("jq program error: expected term near `|`"),
+            "{near}"
+        );
     }
 
     #[test]
@@ -381,6 +438,60 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("undefined filter or variable"), "{msg}");
         assert!(!msg.contains("withheld"), "{msg}");
+    }
+
+    /// The program is bounded before jaq lexes it, as `nika:jq` bounds its own: a long, deep
+    /// or malformed binding is a `NIKA-VAR-004` refusal that says what to do.
+    /// The malformed ones cut an interpolation with a byte jaq's lexer refuses, before nesting
+    /// that lexer would recurse on; the deep ones nest through a comma a `label` or `def` body
+    /// reads on, or through levels of left-nested chains.
+    #[test]
+    fn a_binding_past_the_jq_bound_is_refused_before_it_is_parsed() {
+        let input = serde_json::json!([1]);
+        let parens = "(".repeat(60_000);
+        let commas = "1,".repeat(30_000) + "1";
+        let mut nest = String::from("1");
+        for level in (0..60).rev() {
+            nest = format!(
+                "({nest}{})",
+                ",1".repeat(250_usize.saturating_sub(2 * level))
+            );
+        }
+        let deep = "nesting depth exceeds 256 levels";
+        for (program, says) in [
+            ("-".repeat(100_000) + "1", "over the 65536-byte bound"),
+            ("try ".repeat(1_000) + "1", deep),
+            (format!("\"\\(]\"{parens}"), "cannot be read at byte 3"),
+            (format!("\"\\(^\"{parens}"), "cannot be read at byte 3"),
+            (format!("\"\\(if)\"{parens}"), deep),
+            (format!("{{a: label $x | {commas}}}"), deep),
+            (format!("{{a: def f: {commas}; f}}"), deep),
+            (nest, deep),
+        ] {
+            let err = eval("deep", &program, &input).expect_err("bounded");
+            let DataflowError::OutputBinding { code, message } = &err else {
+                panic!("{err:?}");
+            };
+            assert_eq!(*code, "NIKA-VAR-004");
+            assert!(
+                message.contains("jq program refused — ") && message.contains(says),
+                "{says} · {message}"
+            );
+            if says.starts_with("over the") {
+                assert!(
+                    message.contains(
+                        "move the literal list into `const:` or an input, or split the \
+                         expression across tasks"
+                    ),
+                    "{message}"
+                );
+            } else if !says.starts_with("cannot be read") {
+                assert!(
+                    message.contains("group a long section in parentheses"),
+                    "{message}"
+                );
+            }
+        }
     }
 
     #[test]

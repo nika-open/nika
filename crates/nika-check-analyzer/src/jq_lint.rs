@@ -256,18 +256,16 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
         Some(None) => return,
         None => program,
     };
-    // THE PRE-FLIGHT DEPTH GUARD (Gate-11 security finding F1). jaq's parser
-    // recurses once per nesting level with no limit of its own: 470 nested
-    // brackets — a 1,047-byte paste — overflow a 1 MiB stack (the wasm32
-    // budget), and a trapped wasm instance never recovers. The house already
-    // caps recursion three times over (MAX_VALUE_DEPTH · nika-tmpl MAX_DEPTH ·
-    // the compact-dash cap), all at 128; the jq door gets the same ceiling,
-    // paid with one O(n) byte scan BEFORE the recursive compile.
-    if let Some(depth) = jq_nesting_over(program, MAX_JQ_NESTING) {
+    // THE PRE-FLIGHT BOUND (Gate-11 security finding F1). jaq lexes, parses and compiles by
+    // recursion with no limit of its own, and a trapped wasm instance (a 1 MiB stack) never
+    // recovers. The one bound `nika_cap::jq_program_bound` (the length, then an estimate of
+    // the parse depth, in one linear scan) runs BEFORE the recursive compile, here and at both
+    // runtime jq seams.
+    if let Err(bound) = nika_cap::jq_program_bound(program) {
         errors.push(SchemaError::ExpressionViolation {
             reason: format!(
-                "jq compile error — nesting depth exceeds {MAX_JQ_NESTING} (measured ≥{depth}); \
-                 the runtime enforces the same ceiling"
+                "jq program refused — {bound}; the run refuses this program too, before jaq \
+                 reads it"
             ),
             span: Some(span),
         });
@@ -282,8 +280,14 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
         Bindings::AtRun => compiles_but_for_run_variables(program).err(),
     };
     if let Some(reason) = refusal {
+        let teaching = if reason.starts_with("expected variable") && bare_label(program) {
+            " · `label` is a jq keyword that names a `$` variable (`label $out | … break \
+             $out`): to read a field called label, write `.label`"
+        } else {
+            ""
+        };
         errors.push(SchemaError::ExpressionViolation {
-            reason: format!("jq compile error — {reason}"),
+            reason: format!("jq compile error — {reason}{teaching}"),
             span: Some(span),
         });
         return;
@@ -350,37 +354,18 @@ fn unicode_class(program: &str) -> Option<String> {
     None
 }
 
-/// The nesting ceiling for a jq program at CHECK time — aligned with the
-/// house's other recursion caps (`MAX_VALUE_DEPTH` 128 · `nika-tmpl`
-/// `MAX_DEPTH` 128): deep enough for any real program, an order of magnitude
-/// under the ~470 levels that overflow a 1 MiB stack.
-const MAX_JQ_NESTING: usize = 128;
-
-/// One O(n) scan: the maximum bracket/paren nesting depth, string-aware
-/// (brackets inside jq string literals do not nest). Returns `Some(depth)`
-/// the moment the cap is crossed — the caller refuses without ever handing
-/// the program to a recursive parser.
-fn jq_nesting_over(program: &str, cap: usize) -> Option<usize> {
-    let (mut depth, mut in_str, mut escaped) = (0usize, false, false);
-    for c in program.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' if in_str => escaped = true,
-            '"' => in_str = !in_str,
-            '[' | '(' | '{' if !in_str => {
-                depth += 1;
-                if depth > cap {
-                    return Some(depth);
-                }
-            }
-            ']' | ')' | '}' if !in_str => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    None
+/// A `label` word the program does not follow with a `$` variable (and does not read as `.label`
+/// or `$label`): jq then reports « expected variable », which never names the keyword.
+fn bare_label(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    program.match_indices("label").any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(at + 5).copied();
+        let starts = before.is_none_or(|b| !word(b) && b != b'.' && b != b'$');
+        let ends = after.is_none_or(|b| !word(b));
+        starts && ends && !program[at + 5..].trim_start().starts_with('$')
+    })
 }
 
 #[cfg(test)]
@@ -746,6 +731,112 @@ tasks:
         assert_eq!(unicode_class(r#""C:\\Program Files""#), None);
         assert_eq!(unicode_class(r#"test("^[a-z]+$")"#), None);
         assert_eq!(unicode_class(r#"test("\\d+")"#), None);
+    }
+
+    /// On the 0.125.0 release, `(label)` was refused as « expected variable near `)` », which never
+    /// names `label` as the keyword. The refusal now says so; a real `label $x` form and a field
+    /// read stay as they were.
+    #[test]
+    fn a_bare_label_names_the_keyword() {
+        let reasons = |expression: &str| -> Vec<String> {
+            let wf = wf_of(&format!(
+                "nika: w\ntasks:\n  t:\n    invoke: {{ tool: \"nika:jq\", args: {{ expression: '{expression}', input: {{ x: 1 }} }} }}\n"
+            ));
+            let mut errors = Vec::new();
+            scan_jq(&wf, &mut errors);
+            errors
+                .iter()
+                .map(|e| match e {
+                    SchemaError::ExpressionViolation { reason, .. } => reason.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        for broken in ["(label)", "[.[] | label]"] {
+            let found = reasons(broken);
+            assert_eq!(found.len(), 1, "{broken}: {found:?}");
+            assert!(
+                found[0].contains("expected variable")
+                    && found[0].contains("`label` is a jq keyword")
+                    && found[0].contains("write `.label`"),
+                "{broken}: {found:?}"
+            );
+        }
+        for fine in ["label $out | 1, break $out", ".label", "{label: .x}"] {
+            assert_eq!(reasons(fine), Vec::<String>::new(), "{fine}");
+        }
+        assert!(!bare_label("$label") && !bare_label("labels") && !bare_label(".label"));
+    }
+
+    /// The deepest program of each construct the bound admits compiles on a thread no larger
+    /// than the 1 MiB wasm32 stack of the browser checker, measured with jaq-core 3.1.1
+    /// (24 November 2026). A debug build needs about seven times the stack of a release one, so
+    /// a debug test gets 4 MiB. The programs compile in this test's own process, on that
+    /// thread.
+    #[test]
+    fn the_deepest_program_the_bound_admits_compiles_on_a_wasm_stack() {
+        type Shape = (&'static str, fn(usize) -> String);
+        let shapes: [Shape; 16] = [
+            ("prefix minus", |n| "-".repeat(n) + "1"),
+            ("try catch", |n| {
+                "try ".repeat(n) + "1" + &" catch 0".repeat(n)
+            }),
+            ("reduce", |n| {
+                "reduce ".repeat(n) + ".[]" + &" as $x (0; 1)".repeat(n)
+            }),
+            ("pipe", |n| ". | ".repeat(n) + "."),
+            ("comma", |n| "1, ".repeat(n) + "1"),
+            ("label", |n| "label $a | ".repeat(n) + "1"),
+            ("def after a term", |n| "1 | def f: 1; ".repeat(n) + "1"),
+            ("if", |n| {
+                "if true then ".repeat(n) + "1" + &" else 0 end".repeat(n)
+            }),
+            ("array", |n| "[".repeat(n) + "1" + &"]".repeat(n)),
+            ("interpolation", |n| {
+                "\"\\(".repeat(n) + "1" + &")\"".repeat(n)
+            }),
+            ("left-nested chains", |n| {
+                let mut nest = String::from("1");
+                for _ in 0..n {
+                    nest = format!("({nest}{})", ",1".repeat(8));
+                }
+                nest
+            }),
+            ("a deep operand, then a chain", |n| {
+                "(".repeat(n) + "1" + &")".repeat(n) + &", 1".repeat(n)
+            }),
+            ("path steps", |n| ".a".repeat(n)),
+            ("object shorthand", |n| {
+                format!("{{{}}}", vec!["a"; n].join(", "))
+            }),
+            ("elif", |n| {
+                "if . then 0 ".to_owned() + &"elif . then 0 ".repeat(n) + "else 1 end"
+            }),
+            ("string escapes", |n| format!("\"{}\"", "\\n".repeat(n))),
+        ];
+        let deepest: Vec<(&'static str, String)> = shapes
+            .into_iter()
+            .map(|(name, shape)| {
+                let n = (1..4_096)
+                    .take_while(|&n| nika_cap::jq_program_bound(&shape(n)).is_ok())
+                    .last()
+                    .unwrap_or(0);
+                (name, shape(n))
+            })
+            .collect();
+        let stack = if cfg!(debug_assertions) { 4 } else { 1 } * 1024 * 1024;
+        let worker = std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(move || {
+                deepest
+                    .into_iter()
+                    .map(|(name, program)| (name, jq_compiles(&program, &[])))
+                    .collect::<Vec<_>>()
+            })
+            .expect("the worker starts");
+        for (name, compiled) in worker.join().expect("the worker returns") {
+            assert_eq!(compiled, Ok(()), "{name}");
+        }
     }
 }
 

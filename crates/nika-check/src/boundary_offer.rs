@@ -65,19 +65,28 @@ fn fold(set: &BTreeSet<String>) -> BTreeSet<String> {
 /// with zero headroom — so this replaces the `legal_zero_hint` line rather
 /// than adding beside it, and hands back the statement the report needs.
 /// Two concerns, one lane: both answer « what does this file's boundary
-/// look like », one when it is absent and one when it is too wide.
+/// look like », one when it is absent and one when it is too wide. It
+/// reads the flow facts and the escapes the check computed: the report's
+/// permits statement comes from one inference over the check's own flow
+/// facts, and the certificate keeps its own
+/// [`infer`](crate::permits_infer::infer).
 pub(super) fn lane(
     wf: &nika_schema::raw::RawWorkflow,
-    escapes_empty: bool,
+    flow: &crate::flow::FlowFacts,
+    escapes: &[crate::CapabilityEscape],
     judged: bool,
     hints: &mut Vec<Hint>,
 ) -> EffectivePermits {
-    let effective = crate::effective::collect(wf);
+    let escapes_empty = escapes.is_empty();
+    let effective = crate::effective::collect(wf, flow);
     // A read the derivation cannot pin (a rendered `vision:` file or `nika:read`
     // path) is the run's to judge, so the body is not pure compute whatever the
     // escape scan saw (spec 02 §Vision inputs): no legal-zero claim then. The
     // check card's PERMITS rung reads the same predicate.
-    let pure = effective.is_pure_compute(escapes_empty);
+    // A project file (`prompt` / `system` / `schema` `{ file: }`) is read under
+    // `permits.fs.read` (spec 02 §Project files): `permits: {}` would refuse it.
+    let pure =
+        effective.is_pure_compute(escapes_empty) && nika_schema::project_file_refs(wf).is_empty();
     crate::hints::legal_zero_hint(wf, pure, judged, hints);
     if judged && escapes_empty {
         offer_tightest(&effective, hints);
@@ -194,21 +203,19 @@ mod tests {
         let r = check_yaml(
             "nika: w\nmodel: mock/echo\ninputs:\n  pic: { type: string, required: true }\ntasks:\n  a:\n    infer:\n      prompt: \"hi\"\n      max_tokens: 5\n      vision:\n        - { source: file, path: \"${{ inputs.pic }}\" }\n",
         );
-        assert!(!r.is_clean(), "the empty boundary admits no read: {r:?}");
+        assert!(!r.is_clean(), "the empty boundary admits no read");
         assert!(
             r.capability_escapes
                 .iter()
                 .any(|e| e.task == "a" && e.category == "fs" && e.undeclared),
-            "{:?}",
-            r.capability_escapes
+            "a rendered vision file is never called pure compute"
         );
         assert!(!r.permits.is_pure_compute(r.capability_escapes.is_empty()));
         assert!(
             !r.hints
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
-            "{:?}",
-            r.hints
+            "a rendered vision file is never called pure compute"
         );
         // The pure body keeps its hint.
         let pure = check_yaml(
@@ -218,8 +225,7 @@ mod tests {
             pure.hints
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
-            "{:?}",
-            pure.hints
+            "the pure body keeps its pure-compute hint"
         );
     }
 
@@ -263,7 +269,7 @@ tasks:
             // the PATH, not its spelling: the offer normalizes the
             // derivation's leading `./` to the form authors write
             wide.contains("data/a.txt") && wide.contains("read:"),
-            "the offer names the derived boundary · {wide}"
+            "the offer names the derived boundary"
         );
 
         // ALREADY tight · nothing to say.

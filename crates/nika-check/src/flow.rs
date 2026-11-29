@@ -111,6 +111,13 @@ pub struct TaintTrace {
     head: Arc<Hop>,
     /// The hops between the source and `head`: what « most direct » compares.
     hops: usize,
+    /// The nearest task whose record (`tasks.<id>.output`) carried the secret
+    /// here, `None` while the chain names the secret itself (a direct
+    /// reference, or a task-local `with:`/`item` alias of one). A repair reads
+    /// it: a sink the secret reaches only through another task's record is not
+    /// a place the author sent the secret, so no `egress:` rule is proposed
+    /// for it.
+    carrier: Option<Arc<str>>,
 }
 
 impl TaintTrace {
@@ -123,6 +130,7 @@ impl TaintTrace {
                 prev: None,
             }),
             hops: 0,
+            carrier: None,
         }
     }
 
@@ -137,7 +145,22 @@ impl TaintTrace {
             }),
             // One allocated hop each: the count cannot outgrow memory, let alone `usize`.
             hops: self.hops.saturating_add(1),
+            carrier: self.carrier.clone(),
         }
+    }
+
+    /// Extend the chain onto `task`'s record (`output` is its
+    /// `tasks.<id>.output` hop): from here on the secret rides that record,
+    /// not a reference the reader wrote.
+    fn via_record(&self, task: &Arc<str>, output: &str) -> Self {
+        let mut next = self.via(output.to_owned());
+        next.carrier = Some(Arc::clone(task));
+        next
+    }
+
+    /// The nearest task whose record carried the secret, if any.
+    pub(crate) fn carrier(&self) -> Option<&str> {
+        self.carrier.as_deref()
     }
 
     /// The chain rendered for a diagnostic (`secrets.x → with.t → ...`),
@@ -757,16 +780,16 @@ fn evaluate(task: &RawTask, reads: &Reads<'_>, records: &Records) -> Evaluation 
     //    a recovered value replaces the output
     //    whatever the verb. Written to the record, not sent: no sink here,
     //    each later reader is judged as usual.
-    let output = format!("tasks.{id}.output");
+    let (output, carrier) = (format!("tasks.{id}.output"), Arc::<str>::from(id));
     let mut record = Taints::new();
     if matches!(task.action, RawAction::Exec(_) | RawAction::Invoke(_)) {
         for trace in effect.values() {
-            keep_most_direct(&mut record, trace.via(output.clone()));
+            keep_most_direct(&mut record, trace.via_record(&carrier, &output));
         }
     }
     for (_, taints) in routed.iter().filter(|(route, _)| route.is_effect_field()) {
         for trace in taints.values() {
-            keep_most_direct(&mut record, trace.via(output.clone()));
+            keep_most_direct(&mut record, trace.via_record(&carrier, &output));
         }
     }
     let route = routed
@@ -777,7 +800,8 @@ fn evaluate(task: &RawTask, reads: &Reads<'_>, records: &Records) -> Evaluation 
     if let Some(value) = &reads.recover {
         let recover = format!("on_error.recover @ {id}");
         for trace in carried(value, Some(&with), Some(&item), records).into_values() {
-            keep_most_direct(&mut record, trace.via(recover.clone()).via(output.clone()));
+            let recovered = trace.via(recover.clone());
+            keep_most_direct(&mut record, recovered.via_record(&carrier, &output));
         }
     }
     Evaluation {

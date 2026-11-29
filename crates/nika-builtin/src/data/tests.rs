@@ -1019,3 +1019,5 @@ fn serving_refuses_an_oversized_or_truncated_request_before_answering() {
     assert!(jq_serve(&mut truncated, &mut output, 1024).is_err());
     assert!(output.is_empty(), "nothing answered");
 }
+
+mod jq_bound;

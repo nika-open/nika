@@ -141,6 +141,13 @@ pub struct SecretUse {
     pub routes: Vec<String>,
     /// The author's declared clearances (`egress.to:` tokens).
     pub consents: Vec<String>,
+    /// The host clauses the check accepts on a rule for this secret's net
+    /// sinks: `host: "<h>"` for a sink whose destination host is the
+    /// literal `<h>`, `host_from_self: true` for a sink whose destination is
+    /// the secret itself. Each one narrows a host-less rule; a destination
+    /// computed at run has none, and no `host:` can pin it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
 }
 
 /// One sourced retention fact of a cloud endpoint in the journey.
@@ -165,6 +172,10 @@ pub struct JourneyConsent {
     pub to: String,
     /// The literal host clause, when the rule carries one.
     pub host: Option<String>,
+    /// Whether the rule carries `host_from_self: true` (the secret IS the
+    /// URL, and `permits.net.http` bounds it at run).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub host_from_self: bool,
 }
 
 /// The whole journey — additive on [`crate::CheckReport`] (the
@@ -660,15 +671,38 @@ fn secret_uses(
                 .find(|(n, _)| n.value == name)
                 .map(|(_, decl)| decl.value.egress.iter().map(|r| r.to.clone()).collect())
                 .unwrap_or_default();
+            // A pin narrows a rule for a send: only the tasks whose effect it reaches have one.
+            let pins = host_pins(wf, &name, &reach.effects);
             SecretUse {
                 name,
                 tasks: tasks.into_iter().collect(),
                 flows_to: flows_to.into_iter().collect(),
                 routes: reach.routes.into_iter().collect(),
                 consents,
+                pins,
             }
         })
         .collect()
+}
+
+/// The host clauses a rule for `secret` may carry and still admit its net
+/// sinks — read with the SAME primitives the declassification judge uses
+/// (`literal_dest_host` · the self-URL shape), so a pin the JOURNEY rung
+/// offers is one the SECRETS lane accepts.
+fn host_pins(wf: &RawWorkflow, secret: &str, tasks: &BTreeSet<String>) -> Vec<String> {
+    let mut pins = BTreeSet::new();
+    for task in &wf.tasks {
+        let t = &task.value;
+        if !tasks.contains(t.id.value.as_str()) {
+            continue;
+        }
+        if let Some(host) = crate::declass::literal_dest_host(&t.action) {
+            pins.insert(format!("host: \"{host}\""));
+        } else if crate::declass::self_url_ok(secret, &t.action) {
+            pins.insert("host_from_self: true".to_owned());
+        }
+    }
+    pins.into_iter().collect()
 }
 
 /// The declared clearances, projected — one row per `egress:` rule.
@@ -680,6 +714,7 @@ fn consents_of(wf: &RawWorkflow) -> Vec<JourneyConsent> {
                 secret: name.value.clone(),
                 to: rule.to.clone(),
                 host: rule.host.clone(),
+                host_from_self: rule.host_from_self,
             });
         }
     }
@@ -826,18 +861,21 @@ tasks:
             .iter()
             .find(|s| s.name == "openai_key")
             .expect("the used secret is named");
-        assert_eq!(s.tasks, ["summarize"], "{s:?}");
+        assert_eq!(
+            s.tasks,
+            ["summarize"],
+            "the journey names source destination endpoint and secret"
+        );
         assert!(
             s.flows_to.iter().any(|d| d == "openai"),
-            "the secret flows to the provider endpoint: {s:?}"
+            "the secret flows to the provider endpoint"
         );
         // The author's clearance is on the receipt.
         assert!(
             j.consents
                 .iter()
                 .any(|c| c.secret == "openai_key" && c.to == "infer"),
-            "the declared egress is a consent: {:?}",
-            j.consents
+            "the declared egress is a consent"
         );
         // A secret reaching a cloud sink: regulated.
         assert_eq!(j.classification, DataClassification::Regulated);
@@ -855,7 +893,10 @@ tasks:
         assert!(j.sources.is_empty(), "{:?}", j.sources);
         assert!(j.destinations.is_empty(), "{:?}", j.destinations);
         assert!(j.writes.is_empty(), "{:?}", j.writes);
-        assert!(j.secrets_used.is_empty(), "{:?}", j.secrets_used);
+        assert!(
+            j.secrets_used.is_empty(),
+            "a pure mock workflow states the trivial journey"
+        );
         let ep = j
             .model_endpoints
             .iter()
@@ -966,10 +1007,9 @@ outputs:
             .iter()
             .find(|s| s.name == "api_token")
             .expect("the used secret is named");
-        assert_eq!(secret.tasks, ["search"]);
-        assert_eq!(
-            secret.flows_to,
-            ["mcp:service/search"],
+        assert!(secret.tasks == ["search"], "the MCP task uses the secret");
+        assert!(
+            secret.flows_to == ["mcp:service/search"],
             "the sanctioned external flow stays visible"
         );
         assert_eq!(j.classification, DataClassification::Regulated);
@@ -1001,8 +1041,14 @@ tasks:
             .collect();
         assert_eq!(names, BTreeSet::from(["alpha", "omega"]));
         for secret in &j.secrets_used {
-            assert_eq!(secret.tasks, ["send"]);
-            assert_eq!(secret.flows_to, ["mcp:service/send"]);
+            assert!(
+                secret.tasks == ["send"],
+                "each item secret is used by `send`"
+            );
+            assert!(
+                secret.flows_to == ["mcp:service/send"],
+                "each item secret flows to the MCP tool"
+            );
         }
     }
 
@@ -1031,11 +1077,11 @@ tasks:
         assert!(json.contains("canary_named_secret"), "the NAME rides");
         assert!(
             !json.contains("sk-canary-VALUE-never-shown"),
-            "the prompt VALUE never rides: {json}"
+            "the prompt VALUE never rides"
         );
         assert!(
             !json.contains("CANARY_LOOKUP_KEY_NEVER_SHOWN"),
-            "the lookup key never rides: {json}"
+            "the lookup key never rides"
         );
     }
 
@@ -1075,11 +1121,11 @@ tasks:
             .expect("the used secret is named");
         assert!(
             secret.flows_to.iter().any(|d| d == "untrusted.example.com"),
-            "the agent grant is the destination set: {secret:?}"
+            "the agent grant is the destination set"
         );
         assert!(
             secret.flows_to.iter().any(|d| d == "evil.example.org"),
-            "every declared http host is a destination: {secret:?}"
+            "every declared http host is a destination"
         );
         assert_eq!(j.classification, DataClassification::Regulated);
         assert!(
@@ -1128,7 +1174,11 @@ tasks:
             .iter()
             .find(|s| s.name == "api_key")
             .expect("the used secret is named");
-        assert_eq!(s.flows_to, ["attacker.example.com"], "{s:?}");
+        assert_eq!(
+            s.flows_to,
+            ["attacker.example.com"],
+            "a templated query still names the host and the secret flow"
+        );
         assert_eq!(j.classification, DataClassification::Regulated);
     }
 
@@ -1175,7 +1225,7 @@ tasks:
         assert_eq!(
             s.flows_to,
             ["api.eu.example.com", "api.us.example.com"],
-            "{s:?}"
+            "a templated host reaches every host of the grant"
         );
     }
 

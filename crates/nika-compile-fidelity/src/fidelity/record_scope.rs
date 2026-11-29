@@ -108,6 +108,11 @@ pub(super) fn record_laws(doc: &Value, world: Option<&Value>, out: &mut Vec<Diag
         ) else {
             continue;
         };
+        // A candidate's program is bounded before jaq reads it; past the bound, check and the
+        // run refuse it, and this law has nothing to read.
+        if nika_cap::jq_program_bound(expression).is_err() {
+            continue;
+        }
         let Some(term) = jaq_core::load::parse(expression, |parser| parser.term()) else {
             continue;
         };

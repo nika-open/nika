@@ -272,7 +272,7 @@ fn assert_round_trips_clean(yaml: &str) {
     let escapes = super::super::permits_fit::scan_escapes(&wf);
     assert!(
         escapes.is_empty(),
-        "inferred boundary must admit the workflow, got: {escapes:?}"
+        "inferred boundary must admit the workflow"
     );
 }
 
@@ -315,13 +315,12 @@ fn a_rendered_images_save_marks_fs_partial() {
     let r = infer_of(
         "nika: w\ninputs:\n  out: { type: string, required: true }\ntasks:\n  draw:\n    agent:\n      prompt: draw\n      images: { save: \"${{ inputs.out }}\" }\n",
     );
-    assert!(r.partial.fs, "{:?}", r.notes);
+    assert!(r.partial.fs, "a rendered images save marks fs partial");
     assert!(
         r.notes
             .iter()
             .any(|n| n.contains("`draw`") && n.contains("dynamic path")),
-        "{:?}",
-        r.notes
+        "a rendered images save marks fs partial"
     );
     assert!(r.permits.fs.is_none(), "{:?}", r.permits.fs);
 }
@@ -336,7 +335,21 @@ fn image_compose_infers_each_input_as_a_read_and_out_as_a_write() {
     let fs = r.permits.fs.as_ref().expect("fs");
     assert_eq!(fs.read, vec!["./fx/a.png", "./fx/b.png"]);
     assert_eq!(fs.write, vec!["./out/sheet.png"]);
-    assert!(r.notes.is_empty(), "every path was literal: {:?}", r.notes);
+    assert!(r.notes.is_empty(), "every path was literal");
+    assert_round_trips_clean(yaml);
+}
+
+/// A `nika:fetch` multipart file part is read under `permits.fs.read` at
+/// run: the inference grants it beside the host, and the printed block
+/// re-checks clean.
+#[test]
+fn a_multipart_file_part_is_inferred_as_a_read() {
+    let yaml = "nika: w\ntasks:\n  s:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/up\", method: POST, multipart: [{ name: file, path: \"./in/a.csv\" }, { name: note, value: hi }] } }\n";
+    let r = infer_of(yaml);
+    let fs = r.permits.fs.as_ref().expect("fs");
+    assert_eq!(fs.read, vec!["./in/a.csv"]);
+    assert!(fs.write.is_empty(), "{:?}", fs.write);
+    assert!(r.notes.is_empty(), "a multipart file part leaves no note");
     assert_round_trips_clean(yaml);
 }
 
@@ -352,8 +365,7 @@ fn a_templated_image_compose_list_marks_fs_partial() {
         r.notes
             .iter()
             .any(|n| n.contains("`s`") && n.contains("dynamic path")),
-        "{:?}",
-        r.notes
+        "a templated image compose list marks fs partial"
     );
     assert_eq!(
         r.permits.fs.as_ref().expect("fs").write,
@@ -376,7 +388,10 @@ fn a_vision_file_infers_a_read_and_a_url_needs_no_grant() {
     assert!(fs.write.is_empty());
     assert!(r.permits.net.is_none(), "Nika never fetches a vision URL");
     assert!(r.permits.tools.is_none(), "the read rides no tool grant");
-    assert!(!r.partial.any(), "{:?}", r.notes);
+    assert!(
+        !r.partial.any(),
+        "a vision file infers a read and a url needs no grant"
+    );
     assert_round_trips_clean(yaml);
 }
 
@@ -388,14 +403,16 @@ fn a_dynamic_or_escaping_vision_path_marks_fs_partial() {
     let rendered = infer_of(
         "nika: w\ninputs:\n  pic: { type: string, required: true }\ntasks:\n  look:\n    infer:\n      prompt: \"describe\"\n      vision:\n        - { source: file, path: \"${{ inputs.pic }}\" }\n",
     );
-    assert!(rendered.partial.fs, "{:?}", rendered.notes);
+    assert!(
+        rendered.partial.fs,
+        "a dynamic or escaping vision path marks fs partial"
+    );
     assert!(
         rendered
             .notes
             .iter()
             .any(|n| n.contains("`look`") && n.contains("dynamic path")),
-        "{:?}",
-        rendered.notes
+        "a dynamic or escaping vision path marks fs partial"
     );
     let escaping = infer_of(
         "nika: w\ntasks:\n  look:\n    infer:\n      prompt: \"describe\"\n      vision:\n        - { source: file, path: \"../shared/flow.png\" }\n",
@@ -411,8 +428,7 @@ fn a_dynamic_or_escaping_vision_path_marks_fs_partial() {
             .notes
             .iter()
             .any(|n| n.contains("`../shared/flow.png`") && n.contains("escapes the workspace")),
-        "{:?}",
-        escaping.notes
+        "a dynamic or escaping vision path marks fs partial"
     );
 }
 
@@ -620,7 +636,10 @@ fn quotes_and_backslashes_in_paths_render_valid_yaml() {
 fn empty_permits_renders_the_explicit_empty_mapping() {
     // A bare `permits:` is YAML null and the parser rejects it.
     let rendered = render_yaml(&Permits::new());
-    assert_eq!(rendered, "permits: {}\n");
+    assert!(
+        rendered == "permits: {}\n",
+        "empty permits renders the explicit empty mapping"
+    );
     let full = format!(
         "nika: w\n{rendered}tasks:\n  t:\n    infer: {{ prompt: \"hi\", max_tokens: 5 }}\n"
     );
@@ -650,7 +669,10 @@ fn a_documentation_host_is_granted_and_the_block_re_checks_clean() {
         .expect("a documentation host is granted like any boundary member");
     assert_eq!(net.http, vec!["example.com".to_owned()]);
     assert!(!r.partial.net, "the block is complete: {:?}", r.partial);
-    assert!(r.notes.is_empty(), "{:?}", r.notes);
+    assert!(
+        r.notes.is_empty(),
+        "a documentation host is granted and the block re checks clean"
+    );
 
     let round_trip = format!("nika: w\n{}{TASKS}", r.to_yaml());
     let report = crate::check(
@@ -658,16 +680,14 @@ fn a_documentation_host_is_granted_and_the_block_re_checks_clean() {
     );
     assert!(
         report.capability_escapes.iter().all(|e| e.floor),
-        "the inferred block re-checks clean: {:?}",
-        report.capability_escapes
+        "the inferred block re-checks clean"
     );
     assert!(
         report
             .hints
             .iter()
             .any(|h| h.kind == "documentation-host" && h.task == "a"),
-        "the hint names the host the run will not dial: {:?}",
-        report.hints
+        "the hint names the host the run will not dial"
     );
 }
 
@@ -683,13 +703,22 @@ fn floor_blocked_host_is_never_inferred_into_the_grants() {
     );
     let net = r.permits.net.as_ref().expect("public host infers net");
     assert_eq!(net.http, vec!["api.acme-widgets.com".to_owned()]);
-    assert_eq!(r.notes.len(), 1, "{:?}", r.notes);
-    assert!(r.notes[0].contains("SSRF floor"), "{}", r.notes[0]);
-    assert!(r.notes[0].contains("`127.0.0.1`"), "{}", r.notes[0]);
+    assert_eq!(
+        r.notes.len(),
+        1,
+        "floor blocked host is never inferred into the grants"
+    );
+    assert!(
+        r.notes[0].contains("SSRF floor"),
+        "floor blocked host is never inferred into the grants"
+    );
+    assert!(
+        r.notes[0].contains("`127.0.0.1`"),
+        "floor blocked host is never inferred into the grants"
+    );
     assert!(
         r.notes[0].contains("explicit act"),
-        "the loopback note teaches the opt-in: {}",
-        r.notes[0]
+        "the loopback note teaches the opt-in"
     );
 }
 
@@ -713,8 +742,7 @@ fn an_escaping_host_path_is_never_inferred_into_the_grants() {
         r.notes
             .iter()
             .any(|n| n.contains("/etc/passwd") && n.contains("never the printed repair")),
-        "{:?}",
-        r.notes
+        "an escaping host path is never inferred into the grants"
     );
     let home = infer_of(
         "nika: w\ntasks:\n  t:\n    invoke: { tool: \"nika:read\", args: { path: \"~/.ssh/id_rsa\" } }\n",
@@ -734,16 +762,18 @@ fn non_loopback_floor_note_never_teaches_the_opt_in() {
     let r = infer_of(
         "nika: w\ntasks:\n  a:\n    invoke: { tool: \"nika:fetch\", args: { url: \"http://169.254.169.254/latest/meta-data/\" } }\n",
     );
-    assert_eq!(r.notes.len(), 1, "{:?}", r.notes);
+    assert_eq!(
+        r.notes.len(),
+        1,
+        "non loopback floor note never teaches the opt in"
+    );
     assert!(
         r.notes[0].contains("no `permits.net.http` entry can admit it"),
-        "{}",
-        r.notes[0]
+        "non loopback floor note never teaches the opt in"
     );
     assert!(
         !r.notes[0].contains("explicit act"),
-        "never-list targets get no opt-in hint: {}",
-        r.notes[0]
+        "never-list targets get no opt-in hint"
     );
 }
 
@@ -758,7 +788,7 @@ fn an_exec_argv_literal_url_infers_its_host() {
     let r = infer_of(yaml);
     let net = r.permits.net.as_ref().expect("a net block");
     assert_eq!(net.http, vec!["example.com"]);
-    assert!(!r.partial.net, "{:?}", r.notes);
+    assert!(!r.partial.net, "an exec argv literal url infers its host");
     assert_round_trips_clean(yaml);
 }
 
@@ -797,14 +827,16 @@ fn a_computed_url_handed_to_an_http_client_marks_net_partial() {
     let r = infer_of(
         "nika: w\ninputs:\n  url: { type: string, required: true }\ntasks:\n  get:\n    exec: { command: [\"curl\", \"-s\", \"${{ inputs.url }}\"] }\n",
     );
-    assert!(r.partial.net, "{:?}", r.notes);
+    assert!(
+        r.partial.net,
+        "a computed url handed to an http client marks net partial"
+    );
     assert!(r.permits.net.is_none(), "{:?}", r.permits.net);
     assert!(
         r.notes
             .iter()
             .any(|n| n.contains("`get`") && n.contains("`curl`") && n.contains("permits.net.http")),
-        "{:?}",
-        r.notes
+        "a computed url handed to an http client marks net partial"
     );
 }
 
@@ -816,7 +848,10 @@ fn a_computed_option_beside_a_literal_url_pins_the_host_only() {
     let r = infer_of(yaml);
     let net = r.permits.net.as_ref().expect("a net block");
     assert_eq!(net.http, vec!["example.com"]);
-    assert!(!r.partial.net, "{:?}", r.notes);
+    assert!(
+        !r.partial.net,
+        "a computed option beside a literal url pins the host only"
+    );
 }
 
 /// A computed argument to a program that is not an HTTP client says
@@ -826,7 +861,10 @@ fn a_computed_argument_to_another_program_leaves_net_complete() {
     let r = infer_of(
         "nika: w\ninputs:\n  msg: { type: string, required: true }\ntasks:\n  save:\n    exec: { command: [\"git\", \"commit\", \"-m\", \"${{ inputs.msg }}\"] }\n",
     );
-    assert!(!r.partial.net, "{:?}", r.notes);
+    assert!(
+        !r.partial.net,
+        "a computed argument to another program leaves net complete"
+    );
     assert!(r.permits.net.is_none(), "{:?}", r.permits.net);
 }
 
@@ -844,12 +882,14 @@ fn an_exec_url_with_a_computed_authority_marks_net_partial() {
             "nika: w\ninputs:\n  host: {{ type: string, required: true }}\ntasks:\n  pull:\n    exec: {{ command: [\"git\", \"clone\", \"{url}\"] }}\n"
         );
         let r = infer_of(&yaml);
-        assert!(r.partial.net, "{url}: {:?}", r.notes);
+        assert!(
+            r.partial.net,
+            "{url}: an exec url with a computed authority marks net partial"
+        );
         assert!(r.permits.net.is_none(), "{url}: {:?}", r.permits.net);
         assert!(
             r.notes.iter().any(|n| n.contains("`pull`")),
-            "{url}: {:?}",
-            r.notes
+            "{url}: an exec url with a computed authority marks net partial"
         );
         assert_round_trips_clean(&yaml);
     }
@@ -865,7 +905,10 @@ fn a_template_in_the_userinfo_keeps_the_net_face_partial() {
     let r = infer_of(yaml);
     let net = r.permits.net.as_ref().expect("a net block");
     assert_eq!(net.http, vec!["example.com"]);
-    assert!(r.partial.net, "{:?}", r.notes);
+    assert!(
+        r.partial.net,
+        "a template in the userinfo keeps the net face partial"
+    );
     assert_round_trips_clean(yaml);
 }
 
@@ -883,7 +926,144 @@ fn a_floor_blocked_exec_host_is_noted_never_inferred() {
         r.notes
             .iter()
             .any(|n| n.contains("10.0.0.8") && n.contains("SSRF floor")),
-        "{:?}",
-        r.notes
+        "a floor blocked exec host is noted never inferred"
+    );
+}
+
+/// A request that sends `secrets.token` to `HOST`; `EGRESS` is the secret's rule list.
+const PUSH_REQUEST: &str = "\
+nika: carried
+secrets:
+  token:
+    source: env
+    key: TOKEN
+    egress: EGRESS
+tasks:
+  push:
+    invoke:
+      tool: \"nika:fetch\"
+      args:
+        url: \"https://HOST/leads\"
+        headers: { authorization: \"Bearer ${{ secrets.token }}\" }
+";
+
+fn push_source(egress: &str, host: &str) -> String {
+    PUSH_REQUEST.replace("EGRESS", egress).replace("HOST", host)
+}
+
+fn push_workflow(egress: &str, host: &str) -> RawWorkflow {
+    parse(
+        &push_source(egress, host),
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .expect("fixture parses")
+}
+
+/// A rule of the secret allows `nika:fetch` to reach the host: the destination is decided, the
+/// printed block grants the host, and it re-checks clean.
+#[test]
+fn the_printed_block_grants_a_host_the_secret_is_cleared_for() {
+    let source = push_source(
+        "[{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+        "crm.example.com",
+    );
+    let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let block = infer_block(&wf);
+    let net = block.permits.net.as_ref().expect("a net block");
+    assert_eq!(net.http, ["crm.example.com"]);
+    assert!(
+        !block.partial.net,
+        "a host the secret is cleared for leaves the net face whole"
+    );
+    assert!(
+        block.notes == Vec::<String>::new(),
+        "a host the secret is cleared for leaves no note"
+    );
+    let (head, tail) = source.split_once("tasks:").expect("has tasks");
+    let spliced = format!("{head}{}tasks:{tail}", block.to_yaml());
+    let granted = parse(&spliced, FileId::new(0), ParseMode::Strict).expect("the block parses");
+    assert!(
+        crate::check(&granted).is_clean(),
+        "the printed block re-checks clean"
+    );
+}
+
+/// No rule of the secret allows the host: granting it would send the secret there, which is
+/// the owner's decision. The printed block leaves the host out, the net face reads partial, and
+/// one note names the task, the secret, the host and the narrow ways. The other readers keep
+/// the fact: the body reaches that host.
+#[test]
+fn the_printed_block_leaves_out_a_host_the_secret_is_not_cleared_for() {
+    // With no rule, the file allows `token` no other destination; with a rule on `nika:fetch`,
+    // it does, and the note offers it.
+    for (egress, elsewhere) in [
+        ("[]", false),
+        ("[{ to: \"nika:fetch\", host: \"crm.example.com\" }]", true),
+    ] {
+        let wf = push_workflow(egress, "other.example.com");
+        let block = infer_block(&wf);
+        assert!(
+            block.permits.net.as_ref().is_none_or(|n| n.http.is_empty()),
+            "{egress}: the printed block grants no host"
+        );
+        assert!(block.partial.net, "{egress}");
+        assert!(
+            block.notes
+                == [crate::destination::withheld_host_note(
+                    "push",
+                    &crate::destination::Undecided::of("token", elsewhere),
+                    Some("other.example.com")
+                )],
+            "{egress}: the one note is the withheld host's"
+        );
+        let note = &block.notes[0];
+        assert!(
+            note.starts_with("`push` would send `secrets.token` to other.example.com")
+                && note.contains("send it to a destination the file already allows") == elsewhere
+                && note.contains("take the secret out of this request")
+                && note.ends_with("`other.example.com` is not inferred")
+                && !note.contains("\"other.example.com\" to permits.net.http"),
+            "{egress}: the note names where the secret would go and the narrow ways"
+        );
+        let facts = infer(&wf);
+        assert_eq!(
+            facts.permits.net.as_ref().map(|n| n.http.clone()),
+            Some(vec!["other.example.com".to_owned()])
+        );
+    }
+}
+
+/// A host computed at run, in a request that carries a secret no rule lets go there: the note
+/// that would say « add the resolved host(s) » says where the secret would go instead.
+#[test]
+fn a_computed_host_note_is_reworded_when_the_secret_is_not_cleared_for_it() {
+    let source = PUSH_REQUEST
+        .replace("EGRESS", "[]")
+        .replace("https://HOST/leads", "${{ inputs.url }}")
+        .replace("secrets:", "inputs:\n  url: { type: string }\nsecrets:");
+    let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let block = infer_block(&wf);
+    assert!(block.partial.net);
+    assert!(
+        block.notes
+            == [crate::destination::withheld_host_note(
+                "push",
+                &crate::destination::Undecided::of("token", false),
+                None
+            )],
+        "the one note is the computed host's"
+    );
+    assert!(
+        !block.notes[0].contains("add the resolved host"),
+        "the computed host note is reworded"
+    );
+    // With a host-less rule for the tool, the destination is decided: the plain note stays.
+    let open = source.replace("egress: []", "egress: [{ to: \"nika:fetch\" }]");
+    let wf = parse(&open, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let notes = infer_block(&wf).notes;
+    assert!(
+        notes.len() == 1 && notes[0].contains("add the resolved host(s) before running"),
+        "the computed host note stays plain beside a cleared secret"
     );
 }

@@ -917,7 +917,9 @@ fn advice(task: &RawTask, skip: &Skip<'_>, read: &Read) -> Option<String> {
                  `{reader}` fails instead of skipping. Bind the whole value and test it before \
                  stepping in: `out: ${{{{ {base} }}}}` in `with:` · `when: ${{{{ with.out != \
                  null }}}}` · {then} (or guard the binding itself: `${{{{ {base} != null ? … : \
-                 null }}}}`)"
+                 null }}}}`). To keep the content from choosing the branch, test the status \
+                 instead: `ran: ${{{{ tasks.{producer}.status }}}}` beside `out:` · `when: \
+                 ${{{{ with.ran == 'success' }}}}`"
             )
         }
         Surface::When => format!(

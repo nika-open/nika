@@ -67,11 +67,14 @@ tasks:
 "#,
     );
     let task = idx(&wf, "send");
-    assert_eq!(
-        f.effect_taint(task).expect("taint").render(),
-        "secrets.token"
+    assert!(
+        f.effect_taint(task).expect("taint").render() == "secrets.token",
+        "plural sink judgment preserves the historical first trace"
     );
-    assert_eq!(f.effect_leak(task).expect("leak").render(), "secrets.token");
+    assert!(
+        f.effect_leak(task).expect("leak").render() == "secrets.token",
+        "plural sink judgment preserves the historical first trace"
+    );
     assert_eq!(f.effect_leaks(task).count(), 1);
 }
 
@@ -95,8 +98,14 @@ tasks:
 "#,
     );
     let task = idx(&wf, "send");
-    assert_eq!(f.effect_taint(task).expect("taint").secret, "alpha");
-    assert_eq!(f.effect_leak(task).expect("uncleared edge").secret, "omega");
+    assert!(
+        f.effect_taint(task).expect("taint").secret == "alpha",
+        "first leak accessor falls through a sanctioned first edge"
+    );
+    assert!(
+        f.effect_leak(task).expect("uncleared edge").secret == "omega",
+        "first leak accessor falls through a sanctioned first edge"
+    );
 }
 
 #[test]
@@ -126,7 +135,10 @@ fn long_secret_chain_stays_linear_not_quadratic() {
     let tail = f
         .effect_taint(idx(&wf, &format!("t{}", N - 1)))
         .expect("the secret must propagate through the whole chain");
-    assert_eq!(tail.secret, "api_key");
+    assert!(
+        tail.secret == "api_key",
+        "long secret chain stays linear not quadratic"
+    );
     assert_eq!(
         tail.hops,
         2 * (N - 1),
@@ -135,7 +147,7 @@ fn long_secret_chain_stays_linear_not_quadratic() {
     let rendered = tail.render();
     assert!(
         rendered.starts_with("secrets.api_key"),
-        "trace must be source-first: {rendered:.40}"
+        "trace must be source-first"
     );
     assert!(
         rendered.contains("tasks.t0.output"),
@@ -192,7 +204,7 @@ fn a_backward_recover_chain_settles_in_linear_work() {
             N - 1,
             N - 2
         )),
-        "trace must be source-first: {rendered:.80}"
+        "trace must be source-first"
     );
     assert!(
         rendered.ends_with("on_error.recover @ t0 → tasks.t0.output"),
@@ -220,9 +232,8 @@ fn a_flow_stopped_at_its_bound_fails_closed() {
     let y = "nika: w\nsecrets:\n  api_key: { source: env, key: K, egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }] }\npermits:\n  tools: [\"nika:fetch\"]\n  net: { http: [\"crm.example.com\", \"other.example.com\"] }\ntasks:\n  t0:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/a\" } }\n    on_error: { recover: \"${{ tasks.t1.output }}\" }\n  t1:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/b\", headers: { authorization: \"Bearer ${{ secrets.api_key }}\" } } }\n  sink:\n    with: { x: \"${{ tasks.t0.output }}\" }\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://other.example.com/in\", method: POST, body: \"${{ with.x }}\" } }\noutputs:\n  r: \"${{ tasks.t0.output }}\"\n";
     let real = "secrets.api_key → tasks.t1.output → on_error.recover @ t0 → tasks.t0.output";
     let (wf, settled, _) = facts_within(y, |_, _| 2);
-    assert_eq!(
-        leak_rows(&wf, &settled),
-        [("sink".to_owned(), format!("{real} → with.x @ sink"))],
+    assert!(
+        leak_rows(&wf, &settled) == [("sink".to_owned(), format!("{real} → with.x @ sink"))],
         "two sweeps settle it: the real path"
     );
     let real_egress = [(
@@ -230,28 +241,31 @@ fn a_flow_stopped_at_its_bound_fails_closed() {
         "api_key".to_owned(),
         format!("{real} → outputs"),
     )];
-    assert_eq!(egress_rows(&settled), real_egress);
+    assert!(
+        egress_rows(&settled) == real_egress,
+        "a flow stopped at its bound fails closed"
+    );
     let mut report = crate::check(&wf);
     let reported: Vec<_> = report
         .secret_egresses
         .iter()
         .map(|e| (e.output.clone(), e.secret.clone(), e.trace.clone()))
         .collect();
-    assert_eq!(reported, real_egress, "the real bound settles it too");
+    assert!(reported == real_egress, "the real bound settles it too");
 
     let (wf, stopped, _) = facts_within(y, |_, _| 1);
-    assert_eq!(
-        leak_rows(&wf, &stopped),
-        [("sink".to_owned(), STOPPED.to_owned())],
+    assert!(
+        leak_rows(&wf, &stopped) == [("sink".to_owned(), STOPPED.to_owned())],
         "one sweep leaves work: every task carries every secret, the allowed sends stay allowed"
     );
-    assert_eq!(
-        egress_rows(&stopped),
-        [(
-            "r".to_owned(),
-            "api_key".to_owned(),
-            format!("{STOPPED} → outputs")
-        )]
+    assert!(
+        egress_rows(&stopped)
+            == [(
+                "r".to_owned(),
+                "api_key".to_owned(),
+                format!("{STOPPED} → outputs")
+            )],
+        "a flow stopped at its bound fails closed"
     );
     // The incomplete facts refuse through the report's one voice: the rows the report would
     // hold under the stopped facts, folded as `check` folds them.
@@ -262,7 +276,7 @@ fn a_flow_stopped_at_its_bound_fails_closed() {
         .filter(|f| matches!(f.kind, "secret_leak" | "secret_egress"))
         .map(|f| (f.kind, f.code, f.task, f.message))
         .collect();
-    assert_eq!(refused.len(), 2, "{refused:#?}");
+    assert_eq!(refused.len(), 2, "a flow stopped at its bound fails closed");
     assert_eq!(
         (
             refused[0].0,
@@ -275,21 +289,19 @@ fn a_flow_stopped_at_its_bound_fails_closed() {
         refused[0]
             .3
             .starts_with(&format!("leak into invoke (task `sink`) — {STOPPED} · ")),
-        "{}",
-        refused[0].3
+        "a flow stopped at its bound fails closed"
     );
-    assert_eq!(
-        refused[1],
-        (
-            "secret_egress",
-            Some("NIKA-SEC-007".to_owned()),
-            None,
-            format!(
-                "EGRESS via outputs.r — {STOPPED} → outputs · fix: remove `outputs.r`; if \
-                     exporting this secret is intended, add `{{ to: \"outputs\" }}` to \
-                     `secrets.api_key.egress` (keep existing rules)"
-            )
-        )
+    assert!(
+        refused[1]
+            == (
+                "secret_egress",
+                Some("NIKA-SEC-007".to_owned()),
+                None,
+                // A secret's repair never widens where it may go: no `to: "outputs"` rule is
+                // proposed.
+                format!("EGRESS via outputs.r — {STOPPED} → outputs · fix: remove `outputs.r`")
+            ),
+        "a flow stopped at its bound fails closed"
     );
 }
 
@@ -310,16 +322,20 @@ fn route_rows(wf: &RawWorkflow, f: &FlowFacts) -> Vec<(String, String)> {
 fn a_flow_stopped_at_its_bound_fails_closed_on_routes() {
     let y = "nika: w\nsecrets:\n  api_key: { source: env, key: K }\ninputs:\n  m: { type: string, required: false, default: mock/echo }\ntasks:\n  lit:\n    infer: { prompt: hi, model: mock/echo, max_tokens: 8 }\n  inp:\n    infer: { prompt: hi, model: \"${{ inputs.m }}\", max_tokens: 8 }\n  slot:\n    with: { m: \"${{ inputs.m }}\" }\n    infer: { prompt: hi, model: \"${{ with.m }}\", max_tokens: 8 }\n";
     let (wf, settled, _) = facts_within(y, sweep_bound);
-    assert_eq!(route_rows(&wf, &settled), Vec::<(String, String)>::new());
+    assert!(
+        route_rows(&wf, &settled) == Vec::<(String, String)>::new(),
+        "a flow stopped at its bound fails closed on routes"
+    );
     let (wf, stopped, _) = facts_within(y, |_, _| 0);
-    assert_eq!(
-        route_rows(&wf, &stopped),
-        [(
-            "slot".to_owned(),
-            "secrets.api_key → the secret flow stopped at its sweep bound (0) before \
+    assert!(
+        route_rows(&wf, &stopped)
+            == [(
+                "slot".to_owned(),
+                "secrets.api_key → the secret flow stopped at its sweep bound (0) before \
                  settling: judged as if every declared secret reached this task → model @ slot"
-                .to_owned()
-        )]
+                    .to_owned()
+            )],
+        "a flow stopped at its bound fails closed on routes"
     );
 }
 
@@ -330,17 +346,21 @@ fn a_flow_stopped_at_its_bound_fails_closed_on_routes() {
 fn a_flow_stopped_at_its_bound_fails_closed_on_every_route_of_a_task() {
     let y = "nika: w\nsecrets:\n  api_key: { source: env, key: K }\ninputs:\n  m: { type: string, required: false, default: mock/echo }\ntasks:\n  draw:\n    with: { m: \"${{ inputs.m }}\", n: \"${{ inputs.m }}\" }\n    agent: { prompt: hi, model: \"${{ with.m }}\", images: { save: \"./out/${{ with.n }}.png\" } }\n  say:\n    with: { m: \"${{ inputs.m }}\" }\n    invoke: { tool: \"nika:tts_generate\", args: { model: \"${{ with.m }}\", text: hi } }\n";
     let (wf, settled, _) = facts_within(y, sweep_bound);
-    assert_eq!(route_rows(&wf, &settled), Vec::<(String, String)>::new());
+    assert!(
+        route_rows(&wf, &settled) == Vec::<(String, String)>::new(),
+        "a flow stopped at its bound fails closed on every route of a task"
+    );
     let (wf, stopped, _) = facts_within(y, |_, _| 0);
     let stop = "secrets.api_key → the secret flow stopped at its sweep bound (0) before settling: \
                 judged as if every declared secret reached this task";
-    assert_eq!(
-        route_rows(&wf, &stopped),
-        [
-            ("draw".to_owned(), format!("{stop} → model @ draw")),
-            ("draw".to_owned(), format!("{stop} → images.save @ draw")),
-            ("say".to_owned(), format!("{stop} → args.model @ say")),
-        ]
+    assert!(
+        route_rows(&wf, &stopped)
+            == [
+                ("draw".to_owned(), format!("{stop} → model @ draw")),
+                ("draw".to_owned(), format!("{stop} → images.save @ draw")),
+                ("say".to_owned(), format!("{stop} → args.model @ say")),
+            ],
+        "a flow stopped at its bound fails closed on every route of a task"
     );
 }
 
@@ -363,12 +383,11 @@ fn with_aliased_secret_is_traced_to_the_effect() {
     let trace = f
         .effect_taint(idx(&wf, "t"))
         .expect("with-aliased taint caught");
-    assert_eq!(trace.secret, "api_key");
     assert!(
-        trace.render().contains("with.tok"),
-        "trace shows the alias: {}",
-        trace.render()
+        trace.secret == "api_key",
+        "with aliased secret is traced to the effect"
     );
+    assert!(trace.render().contains("with.tok"), "trace shows the alias");
 }
 
 #[test]
@@ -380,12 +399,11 @@ fn taint_propagates_transitively_through_task_output() {
     );
     let (wf, f) = facts(&y);
     let tb = f.effect_taint(idx(&wf, "b")).expect("transitive taint");
-    assert_eq!(tb.secret, "api_key");
     assert!(
-        tb.render().contains("tasks.a.output"),
-        "trace: {}",
-        tb.render()
+        tb.secret == "api_key",
+        "taint propagates transitively through task output"
     );
+    assert!(tb.render().contains("tasks.a.output"), "trace");
 }
 
 #[test]
@@ -521,7 +539,10 @@ fn secret_reaching_outputs_is_an_egress() {
     let eg = f.egresses();
     assert_eq!(eg.len(), 1);
     assert_eq!(eg[0].0, "leaked");
-    assert_eq!(eg[0].1.secret, "api_key");
+    assert!(
+        eg[0].1.secret == "api_key",
+        "secret reaching outputs is an egress"
+    );
 }
 
 #[test]
@@ -559,7 +580,10 @@ fn unsanctioned_secret_into_a_provider_call_is_a_leak() {
     let leak = f
         .effect_leak(idx(&wf, "t"))
         .expect("unsanctioned provider send is a leak");
-    assert_eq!(leak.secret, "api_key");
+    assert!(
+        leak.secret == "api_key",
+        "unsanctioned secret into a provider call is a leak"
+    );
     // No workflow `outputs:` egress (the prompt sink is the leak, not
     // a return-value exfiltration).
     assert!(f.egresses().is_empty());
@@ -607,7 +631,10 @@ fn secret_nested_in_invoke_args_array_is_a_sink() {
     let trace = f
         .effect_taint(idx(&wf, "t"))
         .expect("secret nested in the invoke args ARRAY must be seen by the effect");
-    assert_eq!(trace.secret, "api_key");
+    assert!(
+        trace.secret == "api_key",
+        "secret nested in invoke args array is a sink"
+    );
 }
 
 #[test]
@@ -630,9 +657,8 @@ fn undeclared_secret_ref_is_not_tainted() {
 
     // Undeclared name → the guard fails → no taint.
     let undeclared = scope.resolve(vec![NamespaceRef::Secrets("unknown".to_owned())]);
-    assert_eq!(
-        carried(&undeclared, None, None, &no_records),
-        Taints::new(),
+    assert!(
+        carried(&undeclared, None, None, &no_records) == Taints::new(),
         "an undeclared secret name must NOT be classified as a live secret"
     );
 
@@ -644,7 +670,10 @@ fn undeclared_secret_ref_is_not_tainted() {
         .iter()
         .map(|(secret, trace)| (secret.as_str(), trace.render()))
         .collect();
-    assert_eq!(rendered, [("api_key", "secrets.api_key".to_owned())]);
+    assert!(
+        rendered == [("api_key", "secrets.api_key".to_owned())],
+        "undeclared secret ref is not tainted"
+    );
 }
 
 /// E39 10C case F5-P03 (N7), its program verbatim: `egress: [{ to: outputs }]` and an outputs
@@ -656,18 +685,85 @@ fn a_secrets_own_value_is_never_declassified_to_outputs() {
     let y = "nika: \"e10c-f5-p03\"\nsecrets:\n  token:\n    source: \"env\"\n    key: \"E10C_TOKEN\"\n    egress:\n      - to: \"outputs\"\npermits:\n  tools:\n    - \"nika:log\"\ntasks:\n  noop:\n    invoke:\n      tool: \"nika:log\"\n      args:\n        message: \"outputs case\"\n        level: \"info\"\noutputs:\n  tok: \"${{ secrets.token }}\"\n";
     let (_wf, f) = facts(y);
     let egress = f.egresses();
-    assert_eq!(egress.len(), 1, "the report stands: {egress:?}");
-    assert_eq!((egress[0].0, egress[0].1.secret.as_str()), ("tok", "token"));
+    assert_eq!(egress.len(), 1, "the report stands");
+    assert!(
+        (egress[0].0, egress[0].1.secret.as_str()) == ("tok", "token"),
+        "a secrets own value is never declassified to outputs"
+    );
     let report = crate::check(&parse(y, FileId::new(0), ParseMode::Strict).expect("parse"));
-    assert!(!report.is_clean(), "{report:?}");
+    assert!(
+        !report.is_clean(),
+        "a secrets own value is never declassified to outputs"
+    );
     assert!(
         report
             .findings
             .iter()
             .any(|f| f.code.as_deref() == Some("NIKA-SEC-007")),
-        "{:#?}",
-        report.findings
+        "a secrets own value is never declassified to outputs"
     );
+}
+
+const GROUP_RELAY: &str = "nika: group-relay
+secrets:
+  token: { source: env, key: T, egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }] }
+permits:
+  tools: [\"nika:fetch\"]
+  net: { http: [\"crm.example.com\", \"other.example.com\"] }
+tasks:
+  call_a:
+    group: calls
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/a\", headers: { authorization: \"Bearer ${{ secrets.token }}\" } } }
+  call_b:
+    group: calls
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://crm.example.com/b\" } }
+  relay:
+    with: { legs: \"READ\" }
+    invoke: { tool: \"nika:fetch\", args: { url: \"https://other.example.com/in\", method: POST, body: \"${{ with.legs }}\" } }
+";
+
+/// A record read, by its task or through a `group.<name>` fold, names the task whose record
+/// carried the secret: the repair keeps the rule and moves the read. A secret the task names
+/// itself has no carrier.
+#[test]
+fn a_record_read_names_the_task_whose_record_carried_the_secret() {
+    for read in ["${{ group.calls }}", "${{ tasks.call_a.output }}"] {
+        let (wf, f) = facts(&GROUP_RELAY.replace("READ", read));
+        let relay = idx(&wf, "relay");
+        let leak = f
+            .effect_leak(relay)
+            .expect("the read carries the secret to `relay`");
+        assert!(
+            leak.secret == "token",
+            "{read}: a record read names the task whose record carried the secret"
+        );
+        assert_eq!(leak.carrier(), Some("call_a"), "{read}");
+        assert!(
+            leak.render() == "secrets.token → tasks.call_a.output → with.legs @ relay",
+            "{read}: a record read names the task whose record carried the secret"
+        );
+        assert!(
+            f.effect_taints(relay)
+                .map(|t| t.secret.as_str())
+                .collect::<Vec<_>>()
+                == ["token"],
+            "{read}: a record read names the task whose record carried the secret"
+        );
+        // The members' own sends are cleared by the rule, and `call_b` received nothing.
+        assert!(f.effect_leak(idx(&wf, "call_a")).is_none(), "{read}");
+        assert_eq!(
+            f.effect_taint(idx(&wf, "call_a")).map(TaintTrace::carrier),
+            Some(None),
+            "{read}"
+        );
+        assert_eq!(f.effect_taints(idx(&wf, "call_b")).count(), 0, "{read}");
+    }
+    let named = GROUP_RELAY.replace("READ", "${{ secrets.token }}");
+    let (wf, f) = facts(&named);
+    let leak = f
+        .effect_leak(idx(&wf, "relay"))
+        .expect("a named secret leaks");
+    assert_eq!(leak.carrier(), None);
 }
 
 /// Every slot `nika_cap::path_arguments` can name, for every builtin that has one, is a field of

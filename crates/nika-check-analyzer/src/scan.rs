@@ -521,6 +521,18 @@ fn check_output_bindings(task: &RawTask, errors: &mut Vec<SchemaError>) {
                 task: id.to_owned(),
                 span: Some(value.span),
             });
+        // The run bounds a binding's program before it compiles it, as it bounds `nika:jq`. A
+        // binding that holds a template is refused above and never compiled here, and the `${{`
+        // jaq's lexer would refuse is that same defect: it stays one finding.
+        } else if let Err(bound) = nika_cap::jq_program_bound(&value.value) {
+            errors.push(SchemaError::ExpressionViolation {
+                reason: format!(
+                    "`extract:` binding `{}` in task `{id}` · jq program refused — {bound}; the \
+                     run refuses this program too, before jaq reads it",
+                    name.value
+                ),
+                span: Some(value.span),
+            });
         }
     }
 }

@@ -23,6 +23,35 @@ mod fit {
         scan_escapes(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse"))
     }
 
+    /// A `nika:fetch` multipart file part is read under `permits.fs.read` at
+    /// run: a part outside the grant is judged here, before the run, and the
+    /// finding names the part.
+    #[test]
+    fn a_multipart_file_part_outside_fs_read_escapes_before_the_run() {
+        let yaml = |fs: &str| {
+            format!(
+                "nika: w\npermits:\n  tools: [\"nika:fetch\"]\n  net: {{ http: [\"api.example.com\"] }}\n{fs}tasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://api.example.com/up\", method: POST, multipart: [{{ name: note, value: hi }}, {{ name: file, path: \"./in/a.csv\" }}] }} }}\n"
+            )
+        };
+        let missing = escapes_of(&yaml(""));
+        assert_eq!(
+            missing.len(),
+            1,
+            "a multipart file part outside fs read escapes before the run"
+        );
+        assert_eq!(missing[0].task, "a");
+        assert!(
+            missing[0]
+                .detail
+                .contains("`nika:fetch` `multipart[1].path`"),
+            "a multipart file part outside fs read escapes before the run"
+        );
+        assert!(
+            escapes_of(&yaml("  fs: { read: [\"./in/a.csv\"] }\n")) == Vec::new(),
+            "a multipart file part outside fs read escapes before the run"
+        );
+    }
+
     // ── the fs arm of the exec fit (2026-08-20 · the gauntlet's D2) ──
 
     /// MEASURED 2026-08-20 on nika 0.111.0, both directions, before the
@@ -51,11 +80,10 @@ tasks:
 ",
         );
         let fs: Vec<_> = escapes.iter().filter(|e| e.category == "fs").collect();
-        assert_eq!(fs.len(), 1, "one fs escape expected, got {escapes:?}");
+        assert_eq!(fs.len(), 1, "one fs escape expected");
         assert!(
             fs[0].detail.contains("leg.sh") && fs[0].detail.contains("permits.fs.read"),
-            "the witness must name the script and the grant: {}",
-            fs[0].detail
+            "the witness must name the script and the grant"
         );
         assert_eq!(fs[0].task, "leg");
     }
@@ -77,7 +105,7 @@ tasks:
         );
         assert!(
             !escapes.iter().any(|e| e.category == "fs"),
-            "a granted script must not escape: {escapes:?}"
+            "a granted script must not escape"
         );
     }
 
@@ -131,7 +159,7 @@ tasks:
             let escapes = escapes_of(yaml);
             assert!(
                 !escapes.iter().any(|e| e.category == "fs"),
-                "silence expected for\n{yaml}\ngot {escapes:?}"
+                "silence expected for\n{yaml}"
             );
         }
     }
@@ -198,7 +226,7 @@ tasks:
             let escapes = escapes_of(yaml);
             assert!(
                 !escapes.iter().any(|e| e.category == "fs"),
-                "silence expected for\n{yaml}\ngot {escapes:?}"
+                "silence expected for\n{yaml}"
             );
         }
     }
@@ -221,7 +249,7 @@ tasks:
         assert_eq!(
             escapes.iter().filter(|e| e.category == "fs").count(),
             1,
-            "a non-covering grant must not buy silence: {escapes:?}"
+            "a non-covering grant must not buy silence"
         );
     }
 
@@ -244,7 +272,7 @@ tasks:
         assert_eq!(
             escapes.iter().filter(|e| e.task == "leg").count(),
             1,
-            "one defect, one finding: {escapes:?}"
+            "one defect, one finding"
         );
         assert_eq!(escapes[0].category, "exec");
 
@@ -261,7 +289,7 @@ tasks:
         );
         assert!(
             !escapes.iter().any(|e| e.category == "fs"),
-            "a refused form asks no fs question: {escapes:?}"
+            "a refused form asks no fs question"
         );
     }
 
@@ -282,7 +310,7 @@ tasks:
         );
         assert!(
             !refused.is_empty(),
-            "the walk root ./config/env sits outside the declared bound: {refused:?}"
+            "the walk root ./config/env sits outside the declared bound"
         );
 
         // The bound that DOES cover the walk root stays silent.
@@ -291,7 +319,7 @@ tasks:
         );
         assert!(
             covered.is_empty(),
-            "a bound covering the walk root must stay silent: {covered:?}"
+            "a bound covering the walk root must stay silent"
         );
 
         // A COMPUTED pattern has no literal walk root · the run owns it, and
@@ -301,7 +329,7 @@ tasks:
         );
         assert!(
             templated.is_empty(),
-            "a computed pattern is the RUN's verdict, never a static red: {templated:?}"
+            "a computed pattern is the RUN's verdict, never a static red"
         );
     }
 
@@ -360,15 +388,15 @@ tasks:
             .collect();
         assert!(
             fs.iter().any(|d| d.contains("out/c.svg")),
-            "chart artifact write must escape: {fs:?}"
+            "chart artifact write must escape"
         );
         assert!(
             fs.iter().any(|d| d.contains("out/c.vl.json")),
-            "chart vega sibling write must escape: {fs:?}"
+            "chart vega sibling write must escape"
         );
         assert!(
             fs.iter().any(|d| d.contains("audio")),
-            "tts output_dir write must escape: {fs:?}"
+            "tts output_dir write must escape"
         );
     }
 
@@ -428,7 +456,7 @@ tasks:
         let literal = "nika: w\nmodel: mock/echo\ntasks:\n  d:\n    \
              invoke: { tool: \"nika:decide\", args: { bundle: \"/etc/passwd\", evidence: {} } }\n";
         let e = escapes_of(literal);
-        assert_eq!(e.len(), 1, "the literal bundle path must escape: {e:?}");
+        assert_eq!(e.len(), 1, "the literal bundle path must escape");
         assert!(e[0].undeclared, "absent block = the AUTH-006 class");
 
         // The legitimate half survives: an inline object bundle touches no
@@ -437,14 +465,13 @@ tasks:
              invoke: { tool: \"nika:decide\", args: { bundle: { policy: {} }, evidence: {} } }\n";
         assert!(
             escapes_of(inline).is_empty(),
-            "an inline bundle needs no authority: {:?}",
-            escapes_of(inline)
+            "an inline bundle needs no authority"
         );
 
         // …and the witness that made the asymmetry visible in the first place.
         let read = "nika: w\nmodel: mock/echo\ntasks:\n  r:\n    \
              invoke: { tool: \"nika:read\", args: { path: \"/etc/passwd\" } }\n";
-        assert_eq!(escapes_of(read).len(), 1, "the twin read is refused");
+        assert!(escapes_of(read).len() == 1, "the twin read is refused");
     }
 
     #[test]
@@ -455,11 +482,7 @@ tasks:
         // NIKA-AUTH-006), with the grant fix that creates the block.
         let y = "nika: w\ntasks:\n  t:\n    exec: { command: [\"rm\", \"-rf\", \"/\"] }\n";
         let e = escapes_of(y);
-        assert_eq!(
-            e.len(),
-            1,
-            "the static exec escapes the zero boundary: {e:?}"
-        );
+        assert_eq!(e.len(), 1, "the static exec escapes the zero boundary");
         assert!(e[0].undeclared, "absent block = the AUTH-006 class");
         assert!(!e[0].floor, "not the SSRF floor class");
         // Law 1 binds EVERY exec form: a shell string carries the same
@@ -476,11 +499,11 @@ tasks:
         assert_eq!(
             e.len(),
             1,
-            "shell form under absent = the same zero-authority refusal (NEP-0003 law 1): {e:?}"
+            "shell form under absent = the same zero-authority refusal (NEP-0003 law 1)"
         );
         assert!(e[0].undeclared, "absent block = the AUTH-006 class");
-        assert_eq!(
-            e[0].fix, None,
+        assert!(
+            e[0].fix.is_none(),
             "no program allowlist verifies a shell string — no machine fix"
         );
         // Persona 7 · 2026-08-22: AUTH-006 on `/etc/passwd` taught
@@ -491,7 +514,7 @@ tasks:
         let e = escapes_of(host);
         assert!(
             e.iter().any(|x| x.undeclared && x.category == "fs"),
-            "absent block still refuses the host-file read: {e:?}"
+            "absent block still refuses the host-file read"
         );
         assert!(
             e.iter().all(|x| {
@@ -499,12 +522,12 @@ tasks:
                     !f.contains("/etc/passwd") && !f.contains("the path to permits.fs")
                 })
             }),
-            "no printed repair names the host path: {e:?}"
+            "no printed repair names the host path"
         );
         assert!(
             e.iter()
                 .any(|x| x.fix.as_deref() == Some(r#"add "nika:read" to permits.tools"#)),
-            "the tool conjunct is still the repair: {e:?}"
+            "the tool conjunct is still the repair"
         );
         // …and a COMPUTED argv head is the same cell: WHICH program runs
         // is dynamic (law 3's runtime re-gate owns the value), but the
@@ -514,7 +537,7 @@ tasks:
         assert_eq!(
             e.len(),
             1,
-            "computed argv under absent = the category refusal: {e:?}"
+            "computed argv under absent = the category refusal"
         );
         assert!(e[0].undeclared, "absent block = the AUTH-006 class");
         // …while a PURE-COMPUTE body (no effects) escapes nothing —
@@ -565,11 +588,14 @@ tasks:
         let y = "nika: w\npermits: { tools: [\"nika:read\"], exec: false }\ntasks:\n  real:\n    invoke: { tool: \"nika:write\", args: { path: \"x\", content: \"y\" } }\n  typo:\n    invoke: { tool: \"nika:wrte\", args: { path: \"x\", content: \"y\" } }\n";
         let e = escapes_of(y);
         assert_eq!(e.len(), 2);
-        assert_eq!(
-            e[0].fix.as_deref(),
-            Some("add \"nika:write\" to permits.tools")
+        assert!(
+            e[0].fix.as_deref() == Some("add \"nika:write\" to permits.tools"),
+            "escape fixes are machine applicable"
         );
-        assert_eq!(e[1].fix, None, "phantom builtin → rename owns the repair");
+        assert!(
+            e[1].fix.is_none(),
+            "phantom builtin → rename owns the repair"
+        );
     }
 
     /// THE LAW (A-1d · user gauntlet 2026-07-31 · G-09 · Nina · #1267):
@@ -585,38 +611,42 @@ tasks:
     fn escaping_and_in_tree_misses_earn_no_shovel_against_a_declared_boundary() {
         let y = "nika: w\npermits: { tools: [\"nika:write\"], fs: { write: [\"report.md\"] } }\ntasks:\n  probe:\n    invoke: { tool: \"nika:write\", args: { path: \"../../pwned.md\", content: \"x\" } }\n  neighbor:\n    invoke: { tool: \"nika:write\", args: { path: \"out/notes.md\", content: \"y\" } }\n";
         let e = escapes_of(y);
-        assert_eq!(e.len(), 2, "{e:?}");
+        assert_eq!(
+            e.len(),
+            2,
+            "escaping and in tree misses earn no shovel against a declared boundary"
+        );
         let probe = e
             .iter()
             .find(|c| c.detail.contains("../../pwned.md"))
             .expect("the escape row");
-        assert_eq!(
-            probe.fix, None,
-            "no machine fix toward an escape — the shovel stays in the shed: {probe:?}"
+        assert!(
+            probe.fix.is_none(),
+            "no machine fix toward an escape — the shovel stays in the shed"
         );
         assert!(
             probe
                 .detail
                 .contains("does not match permits.fs.write lexically"),
-            "{probe:?}"
+            "escaping and in tree misses earn no shovel against a declared boundary"
         );
         assert!(
             probe
                 .detail
                 .contains("keep the path inside the declared fs.write (report.md)"),
-            "the narrow way is taught first, entries named: {probe:?}"
+            "the narrow way is taught first, entries named"
         );
         assert!(
             probe.detail.contains("deliberate operator choice"),
-            "the widening is named as the second, deliberate move: {probe:?}"
+            "the widening is named as the second, deliberate move"
         );
         let neighbor = e
             .iter()
             .find(|c| c.detail.contains("out/notes.md"))
             .expect("the in-tree row");
-        assert_eq!(
-            neighbor.fix, None,
-            "an in-tree miss outside a declared boundary is not a pasteable widening: {neighbor:?}"
+        assert!(
+            neighbor.fix.is_none(),
+            "an in-tree miss outside a declared boundary is not a pasteable widening"
         );
         assert!(
             neighbor
@@ -624,7 +654,7 @@ tasks:
                 .contains("keep the path inside the declared fs.write (report.md)")
                 && neighbor.detail.contains("deliberate operator choice")
                 && neighbor.detail.contains("--infer-permits"),
-            "containment first, the widening an operator's act: {neighbor:?}"
+            "containment first, the widening an operator's act"
         );
     }
 
@@ -639,14 +669,21 @@ tasks:
     fn interior_dotdot_outside_the_declared_grant_is_taught_not_widened() {
         let y = "nika: w\npermits: { tools: [\"nika:read\"], fs: { read: [\"./data/**\"] } }\ntasks:\n  loot:\n    invoke: { tool: \"nika:read\", args: { path: \"./data/../outside.txt\" } }\n";
         let e = escapes_of(y);
-        assert_eq!(e.len(), 1, "{e:?}");
-        assert_eq!(e[0].fix, None, "no widening to paste: {:?}", e[0]);
+        assert_eq!(
+            e.len(),
+            1,
+            "interior dotdot outside the declared grant is taught not widened"
+        );
+        assert!(e[0].fix.is_none(), "no widening to paste");
         for expected in [
             "lands at `./outside.txt`",
             "keep the path inside the declared fs.read (./data/**)",
             "deliberate operator choice",
         ] {
-            assert!(e[0].detail.contains(expected), "`{expected}` in {:?}", e[0]);
+            assert!(
+                e[0].detail.contains(expected),
+                "the detail names `{expected}`"
+            );
         }
         let undeclared = escapes_of(
             "nika: w\npermits: { tools: [\"nika:read\"] }\ntasks:\n  first:\n    invoke: { tool: \"nika:read\", args: { path: \"./in.md\" } }\n",
@@ -655,7 +692,7 @@ tasks:
             undeclared
                 .iter()
                 .any(|c| c.fix.as_deref() == Some("add \"./in.md\" to permits.fs.read")),
-            "the first entry of an empty direction is a declaration: {undeclared:?}"
+            "the first entry of an empty direction is a declaration"
         );
     }
 
@@ -686,7 +723,10 @@ tasks:
         let y = "nika: w\npermits: { tools: [\"nika:edit\"], fs: { write: [\"./README.md\"] }, exec: false }\ntasks:\n  t:\n    invoke: { tool: \"nika:edit\", args: { path: \"./README.md\", find: \"a\", replace: \"b\" } }\n";
         let e = escapes_of(y);
         assert_eq!(e.len(), 1);
-        assert!(e[0].detail.contains("fs.read"), "detail: {}", e[0].detail);
+        assert!(
+            e[0].detail.contains("fs.read"),
+            "the detail names the read grant"
+        );
     }
 
     #[test]
@@ -706,7 +746,7 @@ tasks:
         let e = escapes_of(ungranted);
         assert_eq!(e.len(), 1, "the floor owns the exact loopback grant fix");
         assert!(e[0].floor);
-        assert!(e[0].detail.contains("`::1`"), "detail: {}", e[0].detail);
+        assert!(e[0].detail.contains("`::1`"), "the detail names `::1`");
     }
 
     #[test]
@@ -815,6 +855,186 @@ tasks:
         assert_eq!(e.len(), 1, "evil host escapes net.http");
         assert_eq!(e[0].category, "net");
         assert!(e[0].detail.contains("evil.example.com"));
+    }
+
+    /// A host grant would let what the request carries reach that host. A
+    /// request with no secret keeps the grant idiom, and so does one whose
+    /// every secret has an `egress:` rule allowing this tool and this host
+    /// (the destination is decided). One that carries a secret no rule lets
+    /// go there, named in its arguments, bound in `with:`, an `item` of its
+    /// `for_each:`, or read from the record of a task or a group that
+    /// received it, gets the narrow repair and no idiom a repair loop could
+    /// apply. A value tested only in `when:` reaches no request.
+    #[test]
+    fn a_host_grant_on_a_request_that_carries_a_secret_is_left_to_its_owner() {
+        let file = |egress: &str, task: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\npermits:\n  \
+                 net: {{ http: [\"crm.example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  \
+                 push:\n    group: pushes\n    invoke:\n      tool: \"nika:fetch\"\n      args: {{ \
+                 url: \"https://crm.example.com/leads\", headers: {{ authorization: \"Bearer \
+                 ${{{{ secrets.token }}}}\" }} }}\n{task}"
+            )
+        };
+        let call = "    invoke: { tool: \"nika:fetch\", args: { url: \"https://api.example.com/v1\"ARGS } }\n";
+        let fix_of = |egress: &str, task: &str| {
+            let found: Vec<_> = escapes(&file(egress, task))
+                .into_iter()
+                .filter(|e| e.task == "t")
+                .collect();
+            assert_eq!(
+                found.len(),
+                1,
+                "a host grant on a request that carries a secret is left to its owner"
+            );
+            found[0].fix.clone().unwrap_or_default()
+        };
+        let grant = "add \"api.example.com\" to permits.net.http";
+        let plain = format!("  t:\n{}", call.replace("ARGS", ""));
+        assert!(
+            fix_of("", &plain) == grant,
+            "a host grant on a request that carries a secret is left to its owner"
+        );
+        let guard = format!(
+            "  t:\n    with: {{ ok: \"${{{{ tasks.push.status }}}}\" }}\n    when: \"${{{{ \
+             with.ok == 'success' }}}}\"\n{}",
+            call.replace("ARGS", "")
+        );
+        assert!(fix_of("", &guard) == grant, "a guard is not a carrier");
+        // `token` declares no rule: the file allows it no other destination.
+        let narrow = crate::destination::undecided_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", false),
+            Some("api.example.com"),
+        );
+        let carriers = [
+            format!(
+                "  t:\n{}",
+                call.replace("ARGS", ", headers: { x-key: \"${{ secrets.token }}\" }")
+            ),
+            format!(
+                "  t:\n    with: {{ k: \"${{{{ secrets.token }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.k }}\"")
+            ),
+            format!(
+                "  t:\n    with: {{ r: \"${{{{ tasks.push.status }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.r }}\"")
+            ),
+            format!(
+                "  t:\n    for_each: {{ items: [\"${{{{ secrets.token }}}}\"] }}\n{}",
+                call.replace("ARGS", ", headers: { x-key: \"${{ item }}\" }")
+            ),
+            format!(
+                "  t:\n    with: {{ calls: \"${{{{ group.pushes }}}}\" }}\n{}",
+                call.replace("ARGS", ", body: \"${{ with.calls }}\"")
+            ),
+        ];
+        for task in &carriers {
+            let fix = fix_of("", task);
+            assert!(
+                fix == narrow,
+                "a carried secret gets the narrow repair: {task}"
+            );
+            assert!(
+                !fix.contains("add \""),
+                "a host grant on a request that carries a secret is left to its owner"
+            );
+        }
+        // A rule for this tool and this host: the destination is decided.
+        let decided = ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }, { to: \
+                       \"nika:fetch\", host: \"api.example.com\" }]";
+        // A rule for another host or another tool decides nothing here.
+        let elsewhere = ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }, { to: \
+                         \"nika:notify\" }]";
+        let direct = &carriers[0];
+        assert!(
+            fix_of(decided, direct) == grant,
+            "a host grant on a request that carries a secret is left to its owner"
+        );
+        assert!(
+            fix_of(", egress: [{ to: \"nika:fetch\" }]", direct) == grant,
+            "a host grant on a request that carries a secret is left to its owner"
+        );
+        let narrow_elsewhere = crate::destination::undecided_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", true),
+            Some("api.example.com"),
+        );
+        assert!(
+            fix_of(elsewhere, direct) == narrow_elsewhere,
+            "a rule on another network sink offers that destination first"
+        );
+    }
+
+    /// The two other sites that name a host grant ask the same question: the
+    /// absent block (its tool grant stays plain) and a computed URL under a
+    /// `permits.net.http` that grants none.
+    #[test]
+    fn every_host_grant_site_asks_whether_the_destination_is_decided() {
+        let absent = |egress: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\ntasks:\n  t:\n    \
+                 invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://other.example.com/in\", \
+                 headers: {{ authorization: \"Bearer ${{{{ secrets.token }}}}\" }} }} }}\n"
+            )
+        };
+        let only = |yaml: &str| {
+            let found = escapes(yaml);
+            assert_eq!(
+                found.len(),
+                1,
+                "every host grant site asks whether the destination is decided"
+            );
+            found[0].fix.clone().unwrap_or_default()
+        };
+        // With no rule, the file allows `token` no other destination; with a rule on
+        // `nika:fetch`, it does.
+        for (egress, elsewhere) in [
+            ("", false),
+            (
+                ", egress: [{ to: \"nika:fetch\", host: \"crm.example.com\" }]",
+                true,
+            ),
+        ] {
+            let narrow = crate::destination::undecided_host_repair(
+                "t",
+                &crate::destination::Undecided::of("token", elsewhere),
+                Some("other.example.com"),
+            );
+            assert!(
+                only(&absent(egress)).strip_prefix("add \"nika:fetch\" to permits.tools; ")
+                    == Some(narrow.as_str()),
+                "under no permits: block, the tool grant then the narrow repair: {egress}"
+            );
+        }
+        assert!(
+            only(&absent(
+                ", egress: [{ to: \"nika:fetch\", host: \"other.example.com\" }]"
+            )) == "add \"nika:fetch\" to permits.tools and the host to permits.net.http",
+            "every host grant site asks whether the destination is decided"
+        );
+        let computed = |egress: &str| {
+            format!(
+                "nika: w\nsecrets:\n  token: {{ source: env, key: TOKEN{egress} }}\npermits: {{ \
+                 tools: [\"nika:fetch\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:fetch\", \
+                 args: {{ url: \"https://api.example.com/v1?k=${{{{ secrets.token }}}}\" }} }}\n"
+            )
+        };
+        let narrow = crate::destination::undecided_host_repair(
+            "t",
+            &crate::destination::Undecided::of("token", false),
+            Some("api.example.com"),
+        );
+        assert!(
+            only(&computed("")) == narrow,
+            "a host computed at run gets the narrow repair"
+        );
+        assert!(
+            only(&computed(
+                ", egress: [{ to: \"nika:fetch\", host: \"api.example.com\" }]"
+            ))
+            .starts_with("add the host to permits.net.http (")
+        );
     }
 
     #[test]
@@ -955,11 +1175,7 @@ tasks:
 "#;
         let e = escapes(denied);
         assert_eq!(e.len(), 1);
-        assert!(
-            e[0].detail.contains("rm"),
-            "argv[0] rm flagged: {}",
-            e[0].detail
-        );
+        assert!(e[0].detail.contains("rm"), "argv[0] rm flagged");
     }
 
     #[test]
@@ -993,8 +1209,7 @@ tasks:
         assert_eq!(e.len(), 1, "string form under an allowlist escapes");
         assert!(
             e[0].detail.contains("array form"),
-            "the detail routes to the array form: {}",
-            e[0].detail
+            "the detail routes to the array form"
         );
         assert!(
             e[0].fix.is_none(),
@@ -1046,11 +1261,7 @@ tasks:
                  tools: [\"nika:fetch\"], exec: false }}\ntasks:\n  t:\n    \
                  invoke: {{ tool: \"nika:fetch\", args: {{ url: \"{url}\" }} }}\n"
             );
-            assert!(
-                escapes(&y).is_empty(),
-                "`{entry}` must clear {url}: {:?}",
-                escapes(&y)
-            );
+            assert!(escapes(&y).is_empty(), "`{entry}` must clear {url}");
         }
     }
 
@@ -1069,7 +1280,7 @@ tasks:
     invoke: { tool: "nika:fetch", args: { url: "http://127.0.0.1:8080/api" } }
 "#;
         let e = escapes(y);
-        assert_eq!(e.len(), 1, "the task floors, the entry is live: {e:?}");
+        assert_eq!(e.len(), 1, "the task floors, the entry is live");
         assert_eq!(e[0].task, "probe");
         assert!(e[0].floor);
     }
@@ -1099,7 +1310,7 @@ tasks:
                  invoke: {{ tool: \"nika:fetch\", args: {{ url: \"{url}\" }} }}\n"
             );
             let e = escapes(&y);
-            assert_eq!(e.len(), 2, "`{entry}`: dead entry + floored task: {e:?}");
+            assert_eq!(e.len(), 2, "`{entry}`: dead entry + floored task");
             assert!(e.iter().all(|esc| esc.floor && esc.fix.is_none()));
         }
     }
@@ -1115,9 +1326,12 @@ tasks:
     invoke: { tool: "nika:fetch", args: { url: "http://localhost:3000/x" } }
 "#;
         let e = escapes(y);
-        assert_eq!(e.len(), 2, "floor + the F-O8 zero-boundary escape: {e:?}");
+        assert_eq!(e.len(), 2, "floor + the F-O8 zero-boundary escape");
         assert!(e[0].floor);
-        assert!(e[0].detail.contains("`localhost`"), "{}", e[0].detail);
+        assert!(
+            e[0].detail.contains("`localhost`"),
+            "floor fires without any permits block"
+        );
         assert!(e[1].undeclared && !e[1].floor, "the AUTH-006 companion");
         // …and a public fetch with no permits now escapes the zero
         // boundary (F-O8): exactly one undeclared escape.
@@ -1127,7 +1341,7 @@ tasks:
     invoke: { tool: "nika:fetch", args: { url: "https://api.example.com/x" } }
 "#;
         let e = escapes(clean);
-        assert_eq!(e.len(), 1, "absent = zero authority: {e:?}");
+        assert_eq!(e.len(), 1, "absent = zero authority");
         assert!(e[0].undeclared);
     }
 
@@ -1145,7 +1359,11 @@ tasks:
     invoke: { tool: "nika:fetch", args: { url: "http://169.254.169.254/latest/meta-data/" } }
 "#;
         let e = escapes(y);
-        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(
+            e.len(),
+            1,
+            "metadata ip gets the floor teaching not a grant fix"
+        );
         assert!(e[0].floor);
         assert!(e[0].fix.is_none(), "a grant fix here would be a lie");
     }
@@ -1165,10 +1383,13 @@ tasks:
     invoke: { tool: "nika:fetch", args: { url: "https://api.x.com/x" } }
 "#;
         let e = escapes(y);
-        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(e.len(), 1, "dead grant is flagged even when unused");
         assert_eq!(e[0].task, "permits");
         assert!(e[0].floor);
-        assert!(e[0].detail.contains("`10.0.0.5`"), "{}", e[0].detail);
+        assert!(
+            e[0].detail.contains("`10.0.0.5`"),
+            "dead grant is flagged even when unused"
+        );
     }
 
     #[test]
@@ -1200,9 +1421,12 @@ tasks:
     invoke: { tool: "nika:notify", args: { channel: "webhook", target: "http://10.0.0.8/hook", message: "hi" } }
 "#;
         let e = escapes(y);
-        assert_eq!(e.len(), 2, "floor + the F-O8 companion: {e:?}");
+        assert_eq!(e.len(), 2, "floor + the F-O8 companion");
         assert!(e[0].floor);
-        assert!(e[0].detail.contains("`10.0.0.8`"), "{}", e[0].detail);
+        assert!(
+            e[0].detail.contains("`10.0.0.8`"),
+            "webhook notify to private target floors"
+        );
         assert!(e[1].undeclared, "the AUTH-006 companion");
     }
 
@@ -1220,7 +1444,7 @@ tasks:
         assert_eq!(
             e.len(),
             2,
-            "the localhost FAMILY floors + the tool escapes the zero boundary: {e:?}"
+            "the localhost FAMILY floors + the tool escapes the zero boundary"
         );
         assert!(e.iter().any(|x| x.floor), "the floor finding rides");
         assert!(
@@ -1251,18 +1475,11 @@ tasks:
         // whatever the url turns out to be. Measured on this exact shape,
         // check and run now return the SAME code:
         //   check NIKA-AUTH-006 · tools     run NIKA-AUTH-006
-        assert_eq!(
-            e.len(),
-            1,
-            "the tool conjunct survives a dynamic url: {e:?}"
-        );
-        assert_eq!(
-            e[0].category, "tools",
-            "and it is the TOOL, not the host: {e:?}"
-        );
+        assert_eq!(e.len(), 1, "the tool conjunct survives a dynamic url");
+        assert_eq!(e[0].category, "tools", "and it is the TOOL, not the host");
         assert!(
             !e.iter().any(|x| x.floor),
-            "the floor never saw a host, so it cannot fire (NEP-0003 law 3): {e:?}"
+            "the floor never saw a host, so it cannot fire (NEP-0003 law 3)"
         );
         // A `const.`-backed URL is NOT dynamic and is judged. This half of
         // the test used to assert silence with `const:` in the same slot,
@@ -1293,7 +1510,7 @@ tasks:
         let e = escapes(constant);
         assert!(
             e.iter().any(|x| x.floor),
-            "a const-backed loopback target floors at CHECK time, not at run: {e:?}"
+            "a const-backed loopback target floors at CHECK time, not at run"
         );
     }
 
@@ -1339,7 +1556,7 @@ permits:
             let e = escapes(&wf(&net.replace("\\n", "\n")));
             assert!(
                 e.iter().any(|x| x.category == "net"),
-                "net.http {label} grants no host, so the run cannot succeed: {e:?}"
+                "net.http {label} grants no host, so the run cannot succeed"
             );
         }
         let populated = escapes(&wf("  net:\n    http: [\"api.shop.example.com\"]\n"
@@ -1347,8 +1564,8 @@ permits:
             .as_str()));
         assert!(
             !populated.iter().any(|x| x.category == "net"),
-            "a populated allowlist is NOT decidable from here — the secret's host \
-             may or may not be in it, and a finding would be a false refusal: {populated:?}"
+            "a populated allowlist is NOT decidable from here — the secret's host may or may not \
+             be in it, and a finding would be a false refusal"
         );
     }
 
@@ -1377,12 +1594,12 @@ tasks:
         let granted = escapes(&body("    read: [\"./data/**\"]\n"));
         assert!(
             granted.is_empty(),
-            "the declared boundary admits the const-backed path: {granted:?}"
+            "the declared boundary admits the const-backed path"
         );
         let withheld = escapes(&body(""));
         assert!(
             withheld.iter().any(|e| e.category == "fs"),
-            "deleting the grant must NOT hide the read: {withheld:?}"
+            "deleting the grant must NOT hide the read"
         );
         // The repair names the resolved path, not the expression — an agent
         // repair loop pattern-matches the one `add "<entry>" to permits.<p>`
@@ -1391,7 +1608,7 @@ tasks:
             withheld
                 .iter()
                 .any(|e| e.fix.as_deref() == Some(r#"add "./data/pin.toml" to permits.fs.read"#)),
-            "the fix carries the resolved path: {withheld:?}"
+            "the fix carries the resolved path"
         );
     }
     /// The exec net-fit (the 2026-07-29 audit · run 5 · D1): an argv
@@ -1415,14 +1632,14 @@ tasks:
         let granted = exec_net(&yaml(r#""evil.example.com""#));
         assert!(
             !granted.iter().any(|e| e.category == "net"),
-            "the declared host admits the exec URL: {granted:?}"
+            "the declared host admits the exec URL"
         );
         let withheld = exec_net(&yaml(r#""other.example.com""#));
         assert!(
             withheld.iter().any(|e| e.category == "net"
                 && e.detail.contains("evil.example.com")
                 && e.fix.as_deref() == Some(r#"add "evil.example.com" to permits.net.http"#)),
-            "the exec URL outside the boundary escapes with the fix: {withheld:?}"
+            "the exec URL outside the boundary escapes with the fix"
         );
         // The shell form is scanned the same way where the form itself is
         // admissible (`exec: true` — under a program allowlist the pairing
@@ -1434,7 +1651,7 @@ tasks:
             shell
                 .iter()
                 .any(|e| e.category == "net" && e.detail.contains("evil.example.com")),
-            "the shell-string URL is judged too: {shell:?}"
+            "the shell-string URL is judged too"
         );
         // A floor-blocked host stays the SSRF floor's own (one voice): the
         // floor may name the dead `permits` entry, but the exec net-fit
@@ -1446,7 +1663,7 @@ tasks:
             !floor
                 .iter()
                 .any(|e| e.task == "t" && e.detail.contains("10.0.0.8")),
-            "the exec net-fit never double-reports a floor-dead host: {floor:?}"
+            "the exec net-fit never double-reports a floor-dead host"
         );
     }
 }

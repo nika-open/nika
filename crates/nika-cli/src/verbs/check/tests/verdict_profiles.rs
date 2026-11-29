@@ -541,7 +541,7 @@ fn dag_gated_lanes_announce_the_skip_instead_of_a_verdict() {
     let analyzable = checked_text("lanes-analyzable.nika", LEAK, false);
     assert!(
         analyzable.contains("leak into exec (task `send`)"),
-        "the lane really does find this leak when the DAG resolves: {analyzable}"
+        "the lane really does find this leak when the DAG resolves"
     );
 
     // The SAME body plus one task depending on a name that does not exist.
@@ -558,12 +558,11 @@ fn dag_gated_lanes_announce_the_skip_instead_of_a_verdict() {
             .unwrap_or("<lane absent from the report>");
         assert!(
             line.contains("(skipped — no valid DAG order while conformance fails)"),
-            "{lane} must announce the skip, never a verdict it did not \
-                 compute — got `{line}` in: {text}"
+            "{lane} must announce the skip, never a verdict it did not compute"
         );
         assert!(
             !line.contains('✔'),
-            "{lane} must not carry a verdict glyph while skipped: {line}"
+            "{lane} must not carry a verdict glyph while skipped"
         );
     }
 }
@@ -786,16 +785,18 @@ fn infer_permits_output_cannot_depend_on_the_disk() {
     // The fixture really names the read path — the pin is not vacuous.
     assert_eq!(
         present.code, absent.code,
-        "the exit is filesystem-independent: present={} absent={}",
-        present.text, absent.text
+        "the exit is filesystem-independent"
     );
-    assert!(present.text.contains("news.json"), "{}", present.text);
-    assert_eq!(
-        present.text, absent.text,
+    assert!(
+        present.text.contains("news.json"),
+        "infer permits output cannot depend on the disk"
+    );
+    assert!(
+        present.text == absent.text,
         "the plain bytes are filesystem-independent"
     );
-    assert_eq!(
-        present_json.text, absent_json.text,
+    assert!(
+        present_json.text == absent_json.text,
         "the json bytes are filesystem-independent"
     );
 }

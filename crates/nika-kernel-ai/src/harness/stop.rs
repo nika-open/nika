@@ -247,7 +247,7 @@ mod tests {
     }
 
     /// The waiting future is woken by the request and then resolves, and resolves at once once
-    /// the request was made.
+    /// the request was made. The request takes the wakers it wakes, and a ready poll stores none.
     #[test]
     fn the_request_wakes_what_waits_for_it() {
         let stop = HarnessStop::new();
@@ -264,21 +264,61 @@ mod tests {
         assert!(!stop.request());
         assert_eq!(woken(&tally), 1, "the request woke the waiting future");
         assert!(
+            stop.state().wakers.is_empty(),
+            "the request took the wakers it woke"
+        );
+        assert!(
             waiting.as_mut().poll(&mut cx).is_ready(),
             "woken, it resolves"
         );
         let asked = std::pin::pin!(stop.requested()).poll(&mut cx);
         assert!(asked.is_ready(), "an asked stop resolves at once");
-        assert_eq!(woken(&tally), 1, "a ready poll registers nothing");
+        assert!(
+            stop.state().wakers.is_empty(),
+            "a ready poll registers nothing"
+        );
+        assert_eq!(woken(&tally), 1, "nothing woke it again");
     }
 
-    /// When the last guard goes, the stored wakers are woken and dropped; a waiter that is still
-    /// pending registers again and is still woken by the request.
+    /// A waiter polled again while pending, as a select loop does, is stored once; another
+    /// waiter is stored beside it, and the request wakes each of them once.
+    #[test]
+    fn a_waiter_is_stored_once_however_often_it_is_polled() {
+        let stop = HarnessStop::new();
+        let (tally, waker) = counted();
+        let mut cx = Context::from_waker(&waker);
+        let mut waiting = std::pin::pin!(stop.requested());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(
+            stop.state().wakers.len(),
+            1,
+            "polled twice, it is stored once"
+        );
+
+        let (other_tally, other_waker) = counted();
+        let mut other_cx = Context::from_waker(&other_waker);
+        let mut other = std::pin::pin!(stop.requested());
+        assert!(other.as_mut().poll(&mut other_cx).is_pending());
+        assert_eq!(
+            stop.state().wakers.len(),
+            2,
+            "another waiter is stored beside it"
+        );
+
+        assert!(!stop.request());
+        assert_eq!(woken(&tally), 1, "the request woke the first waiter once");
+        assert_eq!(woken(&other_tally), 1, "and the other once");
+    }
+
+    /// When the last guard goes, the stored wakers are woken and dropped; a guard that is not the
+    /// last leaves them stored and asleep. A waiter that is still pending registers again and is
+    /// still woken by the request.
     #[test]
     fn the_last_guard_forgets_the_wakers_without_losing_a_waiter() {
         let stop = HarnessStop::new();
         let backend = stop.clone();
-        let guard = stop.serve();
+        let (first, last) = (stop.serve(), stop.serve());
         let (tally, waker) = counted();
         let mut cx = Context::from_waker(&waker);
         let mut waiting = std::pin::pin!(backend.requested());
@@ -287,7 +327,14 @@ mod tests {
             "nothing was asked yet"
         );
         assert_eq!(stop.state().wakers.len(), 1, "the waiter registered");
-        drop(guard);
+        drop(first);
+        assert_eq!(
+            stop.state().wakers.len(),
+            1,
+            "a guard of two leaves it stored"
+        );
+        assert_eq!(woken(&tally), 0, "a guard of two leaves it asleep");
+        drop(last);
         assert_eq!(stop.state().wakers.len(), 0, "the last guard forgot it");
         assert_eq!(woken(&tally), 1, "the last guard woke it as it forgot it");
         assert!(

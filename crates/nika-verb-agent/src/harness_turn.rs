@@ -29,7 +29,8 @@
 //!   sign-in) the rule is: a lost sign-in counts no call unless the seat reported output with
 //!   it (`TokenUsage::shows_output`); then it keeps its counts and counts one call. A repair
 //!   prompt that met one without output adds nothing to the answered first prompt, which is
-//!   reported alone.
+//!   reported alone. A terminal turn equal to the first is the first handed back, the repair
+//!   prompt never written (a stop the backend saw before it wrote it), and is not counted again.
 
 use nika_kernel::ai::harness::{
     AdapterReport, HarnessOutcome, HarnessStopReason, ModelProvenance, TokenUsage,
@@ -258,6 +259,10 @@ fn without_text(seat: &SeatReport) -> SeatReport {
 pub(crate) struct SessionSpent {
     /// The first turn, once the repair prompt went out after it.
     first: Option<TurnSpent>,
+    /// The first turn's outcome, once the repair prompt went out after it: a backend that wrote
+    /// no repair prompt (it saw the stop first) hands this very outcome back as its terminal
+    /// beat, where a turn the prompt ran is a new one, whose counts and context grew.
+    first_outcome: Option<HarnessOutcome>,
     /// The turn in flight, once it has an outcome.
     current: Option<TurnSpent>,
     /// The turn in flight sent a beat only a prompted turn sends.
@@ -272,8 +277,15 @@ impl SessionSpent {
         self.prompted = true;
     }
 
-    /// The turn in flight's outcome, completed or failed.
+    /// The turn in flight's outcome, completed or failed. The first turn's outcome handed back
+    /// after its repair prompt is no turn of its own: the backend never wrote that prompt, so
+    /// the session ran one turn, already counted as the first.
     pub(crate) fn turn(&mut self, outcome: &HarnessOutcome, input: &AgentInput) {
+        if self.first_outcome.as_ref() == Some(outcome) {
+            self.current = None;
+            self.prompted = false;
+            return;
+        }
         self.current = Some(TurnSpent::of(outcome, input));
         self.prompted = true;
     }
@@ -286,9 +298,11 @@ impl SessionSpent {
         self.unavailable = true;
     }
 
-    /// The repair prompt went out after the turn in flight: that turn is now the first.
-    pub(crate) fn repaired(&mut self) {
+    /// The repair prompt went out on the lane after the turn in flight, whose outcome was
+    /// `first`: that turn is now the first.
+    pub(crate) fn repaired(&mut self, first: HarnessOutcome) {
         self.first = self.current.take();
+        self.first_outcome = Some(first);
         self.prompted = false;
     }
 

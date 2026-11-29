@@ -220,10 +220,7 @@ impl Session<'_> {
                 Some(Ok(
                     ask @ (HarnessEvent::PermissionAsked { .. }
                     | HarnessEvent::EscalationAsked { .. }),
-                )) => {
-                    self.spent.prompted();
-                    answer_ask(ask, input, &mut self.gate_answer, observer)?;
-                }
+                )) => self.ask(ask, observer)?,
                 Some(Ok(HarnessEvent::SessionConfined {
                     mode,
                     selected,
@@ -298,6 +295,22 @@ impl Session<'_> {
                 }
             }
         }
+    }
+
+    /// One ask beat. Once the session closes, after its last turn, it is never judged against
+    /// the grants nor granted: its lane drops and it is journaled as asked after the turn
+    /// (`settle`). During a turn it is a sign the turn was prompted, answered by [`answer_ask`].
+    fn ask(
+        &mut self,
+        ask: HarnessEvent,
+        observer: &dyn AgentObserver,
+    ) -> Result<(), VerbAgentError> {
+        if self.closing {
+            settle::refuse_after_the_turn(ask, self.input, observer);
+            return Ok(());
+        }
+        self.spent.prompted();
+        answer_ask(ask, self.input, &mut self.gate_answer, observer)
     }
 
     /// The task's run: its output and the images the session received.

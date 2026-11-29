@@ -468,12 +468,20 @@ runtime asked the stop (`AgentInput::seat_stop`), no ask is judged or granted,
 no repair is sent and the terminal turn is never a value; an attempt that would
 open a session under an asked stop fails at once with
 `HarnessStoppedBeforeTurn` (wire `NIKA-INFER-001`, no `partial_output`, no
-stop reason, nothing sent). A task settled at its first turn's end, by an
-answer or a failure, reads the session on to its terminal beat, so the backend
-closes the session first; an ask during that close is journaled `deny` as one
-asked after the turn, and a stop asked meanwhile turns a settled answer into
-the turn's `HarnessStopped`, with its word (`end_turn` when it gave none) and
-its whole text.
+stop reason, nothing sent), which the runtime replaces with the task's timeout
+record; a caller that asks the stop itself receives it as it is. A task settled
+at its first turn's end, by an answer or a failure, reads the session on to its
+terminal beat, so the backend closes the session first (the backend bounds that
+wait, the verb keeps no timer); an ask during that close, and any ask a backend
+hands over after `HarnessEvent::SessionClosing`, is never judged against the
+grants nor granted: its lane drops and it is journaled `deny` as one asked
+after the turn. A stop asked meanwhile turns a settled answer into the turn's
+`HarnessStopped`, with its word (`end_turn` when it gave none) and its whole
+text; with `end_turn`, the agent's word for a stop during the turn too, the
+message says the turn ended and the stop came before the session completed. A
+repair prompt the verb sent that the backend never wrote, because it saw the
+stop first, comes back as the first turn's very outcome: the task counts that
+turn once.
 A turn's counts weigh like a native turn's (fresh input and output), by checked
 arithmetic: counts whose weight overflows are unknown. The token gate refuses a
 repair the first turn already met.

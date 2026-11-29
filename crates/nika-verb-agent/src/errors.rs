@@ -114,14 +114,15 @@ pub enum VerbAgentError {
     /// harness's own), called off (`cancelled`: by the harness, on a permission request Nika
     /// could only cancel because the harness offered no way to refuse it and go on, or at the
     /// task's `timeout:`, whose stop also reads `unanswered` when the agent did not end its turn
-    /// in time, and `end_turn` when the turn had ended and its session was still closing), or
-    /// with a word this engine does not know, which is never read as a completion.
+    /// in time), or with a word this engine does not know, which is never read as a
+    /// completion. A stop asked at the task's `timeout:` also fails a turn that ended
+    /// (`end_turn`): the agent ended it after the stop was asked, or it had ended and its
+    /// session was still closing; the task returns no value either way.
     /// The text received rides `partial_output`, masked like every failed record. A seat stopped
     /// at its output cap is [`Self::FinalCut`].
     #[error(
-        "agent harness ended its turn without completing it (stop reason `{stop_reason}`): \
-         {}; recover the text received through on_error:",
-        harness_stop_meaning(.stop_reason)
+        "{}; recover the text received through on_error:",
+        harness_stopped_words(.stop_reason)
     )]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStopped {
@@ -134,13 +135,14 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
-    /// The task's `timeout:` stopped a seat's task before its session opened (wire
-    /// `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop was asked
-    /// opens no session, so no turn ran, nothing was sent, and it carries no `partial_output`
-    /// and no stop reason. The runtime fails the task with its timeout.
+    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before its session opened
+    /// (wire `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop was
+    /// asked opens no session, so no turn ran, nothing was sent, and it carries no
+    /// `partial_output` and no stop reason. Inside the engine the stop is the task's `timeout:`,
+    /// and the runtime replaces this failure with the task's timeout record; a caller that asks
+    /// the stop itself receives it as it is.
     #[error(
-        "the task's `timeout:` stopped the seat before its session opened: no turn ran and \
-         nothing was sent"
+        "the seat's stop was asked before its session opened: no turn ran and nothing was sent"
     )]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStoppedBeforeTurn {
@@ -488,6 +490,22 @@ impl VerbAgentError {
     }
 }
 
+/// A stopped seat turn's message, before its recovery hint: what the turn's word means. A turn
+/// that ended (`end_turn`) fails only on a stop the task's `timeout:` asked, during the turn or
+/// while the session was still closing.
+fn harness_stopped_words(stop_reason: &str) -> String {
+    if stop_reason == "end_turn" {
+        return "agent harness ended its turn (stop reason `end_turn`), but the task's \
+                `timeout:` stopped the task before its session completed, so the task returns \
+                no value"
+            .to_owned();
+    }
+    format!(
+        "agent harness ended its turn without completing it (stop reason `{stop_reason}`): {}",
+        harness_stop_meaning(stop_reason)
+    )
+}
+
 /// What a seat's stop word means, for the failure's message.
 fn harness_stop_meaning(stop_reason: &str) -> &'static str {
     match stop_reason {
@@ -503,10 +521,6 @@ fn harness_stop_meaning(stop_reason: &str) -> &'static str {
         "unanswered" => {
             "the task's `timeout:` stopped the turn and the agent did not end it within the stop \
              bound"
-        }
-        "end_turn" => {
-            "the turn ended, and the task's `timeout:` stopped the task while its session was \
-             still closing"
         }
         _ => "a stop reason this engine does not know is never read as a completion",
     }

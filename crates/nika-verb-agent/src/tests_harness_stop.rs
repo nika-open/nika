@@ -7,7 +7,9 @@
 //! journaled refused; no repair prompt is sent; the turn fails with its stop reason and its
 //! text, `unanswered` when the agent gave none, and a stop during the repair turn keeps the
 //! first turn's message. An answer settled at its turn's end is read on to the terminal beat
-//! (the session closes first), and an attempt under an asked stop opens no session.
+//! (the session closes first), an ask during the close is never granted, an attempt under an
+//! asked stop opens no session, and a repair the stop kept the backend from writing does not
+//! count the first turn twice.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -17,9 +19,9 @@ use std::task::{Context, Poll};
 
 use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::harness::{
-    DynAgentBackend, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
-    HarnessRequest, HarnessServing, HarnessStop, HarnessStopReason, PermissionDecision,
-    PermissionReply,
+    AdapterReport, DynAgentBackend, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream,
+    HarnessOutcome, HarnessRequest, HarnessServing, HarnessStop, HarnessStopReason,
+    PermissionDecision, PermissionReply, TokenUsage,
 };
 use nika_kernel_mock::{MockProvider, MockToolDefinitionProvider, MockToolExecutor};
 
@@ -39,6 +41,10 @@ enum Beat {
     Refuses(&'static str),
     /// The session's terminal beat, with the agent's stop reason if it gave one.
     Completed(&'static str, Option<HarnessStopReason>),
+    /// The turn ends with its lane open, on this whole outcome.
+    EndedOn(Box<HarnessOutcome>),
+    /// The session's terminal beat, on this whole outcome.
+    CompletedOn(Box<HarnessOutcome>),
     /// The backend starts closing the session.
     Closing,
     /// The backend refused a permission itself (a pre-prompt or a close-time ask).
@@ -91,6 +97,17 @@ fn recorded(heard: &Arc<Mutex<Heard>>) -> PermissionReply {
     }))
 }
 
+/// A turn that ended on `outcome` with its lane open: a follow-up prompt on it is recorded.
+fn ended(outcome: Box<HarnessOutcome>, heard: &Arc<Mutex<Heard>>) -> HarnessEvent {
+    let heard = Arc::clone(heard);
+    HarnessEvent::TurnEnded {
+        outcome,
+        follow_up: FollowUpReply::new(Box::new(move |prompt| {
+            heard.lock().unwrap().prompts.push(prompt);
+        })),
+    }
+}
+
 impl futures_core::Stream for Playback {
     type Item = Result<HarnessEvent, HarnessError>;
     fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -124,19 +141,14 @@ impl futures_core::Stream for Playback {
                     command: Vec::new(),
                     url: None,
                 },
-                Beat::Ended(text) | Beat::Refuses(text) => {
-                    let heard = Arc::clone(&this.heard);
+                Beat::Ended(text) => ended(HarnessOutcome::new(text).into(), &this.heard),
+                Beat::Refuses(text) => {
                     let mut outcome = HarnessOutcome::new(text);
-                    if matches!(beat, Beat::Refuses(_)) {
-                        outcome.stop_reason = Some(HarnessStopReason::Refusal);
-                    }
-                    HarnessEvent::TurnEnded {
-                        outcome: Box::new(outcome),
-                        follow_up: FollowUpReply::new(Box::new(move |prompt| {
-                            heard.lock().unwrap().prompts.push(prompt);
-                        })),
-                    }
+                    outcome.stop_reason = Some(HarnessStopReason::Refusal);
+                    ended(outcome.into(), &this.heard)
                 }
+                Beat::EndedOn(outcome) => ended(outcome, &this.heard),
+                Beat::CompletedOn(outcome) => HarnessEvent::Completed { outcome },
                 Beat::Completed(text, stop) => {
                     let mut outcome = HarnessOutcome::new(text);
                     outcome.stop_reason = stop;
@@ -424,8 +436,115 @@ async fn a_stop_while_the_session_closes_returns_no_value() {
         VerbAgentError::details_of(&err),
         Some(serde_json::json!({"partial_output": SETTLED, "stop_reason": "end_turn"}))
     );
-    assert!(err.to_string().contains("still closing"), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "agent harness ended its turn (stop reason `end_turn`), but the task's `timeout:` \
+         stopped the task before its session completed, so the task returns no value; recover \
+         the text received through on_error:"
+    );
     assert_eq!(script.heard.lock().unwrap().prompts, Vec::<String>::new());
+}
+
+/// An agent that answers a stop asked during its turn with `end_turn` fails in the same words:
+/// the turn ended, and the task returns no value.
+#[tokio::test]
+async fn a_stop_the_agent_answered_with_end_turn_returns_no_value() {
+    let stop = HarnessStop::new();
+    let (verb, _) = seated(vec![
+        Beat::Stop,
+        Beat::Completed("so far", Some(HarnessStopReason::EndTurn)),
+    ]);
+    let err = (verb.run(stoppable("work", &stop)).await).expect_err("stopped");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"partial_output": "so far", "stop_reason": "end_turn"}))
+    );
+    let words = err.to_string();
+    let ended = "agent harness ended its turn (stop reason `end_turn`), but the task's `timeout:` \
+                 stopped the task before its session completed";
+    assert!(words.starts_with(ended), "{words}");
+    assert!(!words.contains("without completing"), "{words}");
+}
+
+/// On a task without `schema:`, an ask the backend hands over once the session closes is never
+/// judged against the grants, even one they cover: its lane drops and it is journaled as asked
+/// after the turn.
+#[tokio::test]
+async fn an_ask_during_the_close_is_never_granted() {
+    let stop = HarnessStop::new();
+    let (verb, script) = seated(vec![
+        Beat::Ask,
+        Beat::Closing,
+        Beat::Ask,
+        Beat::Completed("done", Some(HarnessStopReason::EndTurn)),
+    ]);
+    let seen = Seen::default();
+    let out = (verb.run_observed(stoppable("work", &stop), &seen).await).expect("completes");
+    assert_eq!(out.output, AgentValue::Text("done".to_owned()));
+    assert_eq!(
+        script.heard.lock().unwrap().answers,
+        ["allow_once", "dropped"],
+        "the ask before the close is granted, the one during it is not"
+    );
+    assert_eq!(decisions(&seen), [("agent", "allow"), ("agent", "deny")]);
+    let refusals = refusals(&seen);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(
+        refusals[0].contains("asked after the turn ended"),
+        "{}",
+        refusals[0]
+    );
+}
+
+/// A turn's outcome with the counts its adapter reported.
+fn counted(text: &str, stop: HarnessStopReason, input: u64, output: u64) -> Box<HarnessOutcome> {
+    let mut outcome = HarnessOutcome::new(text).with_usage(TokenUsage::new(input, output));
+    outcome.stop_reason = Some(stop);
+    outcome.usage_source = Some(AdapterReport::PromptResult);
+    Box::new(outcome)
+}
+
+/// The counts each failed-turn report carries, in order.
+fn failed_counts(seen: &Seen) -> Vec<Option<(u64, u64)>> {
+    let log = seen.0.lock().unwrap();
+    (log.iter())
+        .filter_map(|event| match event {
+            AgentEvent::HarnessTurnFailed { usage, .. } => {
+                Some((usage.as_ref()).map(|usage| (usage.input_tokens, usage.output_tokens)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A repair the verb sent that the backend never wrote (it saw the stop first) hands the first
+/// turn back as the terminal beat: the task counts that one turn once. A repair that did go out
+/// and came back stopped counts both turns.
+#[tokio::test]
+async fn a_repair_the_stop_kept_from_the_wire_counts_the_first_turn_once() {
+    let missed = || counted(r#"{"note": "first"}"#, HarnessStopReason::EndTurn, 1000, 40);
+    let second = counted(r#"{"tit"#, HarnessStopReason::Cancelled, 1300, 7);
+    for (n, (terminal, counts)) in [(missed(), (1000, 40)), (second, (2300, 47))]
+        .into_iter()
+        .enumerate()
+    {
+        let stop = HarnessStop::new();
+        let (verb, script) = seated(vec![
+            Beat::EndedOn(missed()),
+            Beat::Stop,
+            Beat::CompletedOn(terminal),
+        ]);
+        let seen = Seen::default();
+        let err = (verb.run_observed(typed(&stop), &seen).await).expect_err("stopped");
+        assert_eq!(err.spec_code(), "NIKA-INFER-002", "case {n}");
+        let details = VerbAgentError::details_of(&err).expect("details");
+        assert_eq!(
+            details["partial_output"], r#"{"note": "first"}"#,
+            "case {n}"
+        );
+        assert_eq!(script.heard.lock().unwrap().prompts.len(), 1, "case {n}");
+        assert_eq!(failed_counts(&seen), [Some(counts)], "case {n}");
+    }
 }
 
 /// On a task without `schema:` the backend closes the session before its terminal beat: a
@@ -476,6 +595,10 @@ async fn an_asked_stop_opens_no_session() {
         "no text, no stop reason"
     );
     assert!(!err.is_transient(), "a retry does not rerun it");
+    assert_eq!(
+        err.to_string(),
+        "the seat's stop was asked before its session opened: no turn ran and nothing was sent"
+    );
     assert!(
         script.requests.lock().unwrap().is_empty(),
         "no backend call"

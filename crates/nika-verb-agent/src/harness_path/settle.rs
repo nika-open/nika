@@ -18,7 +18,10 @@
 //!   its lane is dropped, so the harness hears `cancelled`, and it is journaled `deny` in words
 //!   that say it came after the turn
 //!   ([`AFTER_THE_TURN`](crate::harness_path::settle::AFTER_THE_TURN)), as is a permission the
-//!   backend refused itself during the close;
+//!   backend refused itself during the close. An ask the backend hands over once the session
+//!   closes ([`HarnessEvent::SessionClosing`]) goes the same way when the task is settled at
+//!   its terminal beat instead (a task without `schema:`, a repair turn), and counts as no
+//!   sign of a prompted turn;
 //! - anything else the session sends is passed over;
 //! - a stop the runtime asks before the terminal beat still holds: the task returns no value
 //!   and fails with the turn's stopped failure, whose `partial_output` is the settled turn's
@@ -32,7 +35,7 @@ use nika_kernel::ai::harness::{
 
 use super::{Session, asked, gate_label, noticed, refused_call_witness};
 use crate::harness_images::HarnessRun;
-use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, VerbAgentError};
+use crate::{AgentInput, AgentObserver, AgentOutput, VerbAgentError};
 
 /// Why a permission asked after the turn ended is refused.
 pub(super) const AFTER_THE_TURN: &str = "a permission asked after the turn ended is answered \
@@ -48,11 +51,13 @@ impl Session<'_> {
         follow_up: FollowUpReply,
         observer: &dyn AgentObserver,
     ) -> Option<Result<AgentOutput, VerbAgentError>> {
+        // Kept for the session's spend: a backend that writes no repair hands it back.
+        let first = outcome.clone();
         let settled = super::turn_output(outcome, self.input, self.typed, &self.repair)
             .and_then(|ended| self.repair.ended(ended, follow_up, observer))
             .transpose();
         if settled.is_none() {
-            self.spent.repaired();
+            self.spent.repaired(first);
         }
         settled
     }
@@ -73,11 +78,7 @@ impl Session<'_> {
                 Some(Ok(
                     ask @ (HarnessEvent::PermissionAsked { .. }
                     | HarnessEvent::EscalationAsked { .. }),
-                )) => {
-                    if let Some(refused) = after_the_turn(ask, self.input) {
-                        observer.on_event(&refused);
-                    }
-                }
+                )) => refuse_after_the_turn(ask, self.input, observer),
                 Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
                     observer.on_event(&refused_call_witness(method, true));
                 }
@@ -113,15 +114,19 @@ pub(super) fn on_stop(outcome: &HarnessOutcome) -> VerbAgentError {
     }
 }
 
-/// The witness of an ask handed over after the turn, its lane dropped: refused on the plane the
-/// judge names, never judged against the grants and never granted.
-fn after_the_turn(ask: HarnessEvent, input: &AgentInput) -> Option<AgentEvent> {
-    let (facts, _question, reply) = asked(ask)?;
+/// An ask handed over after the turn: its lane drops, so the harness hears `cancelled`, and its
+/// witness is refused on the plane the judge names, never judged against the grants and never
+/// granted.
+pub(super) fn refuse_after_the_turn(
+    ask: HarnessEvent,
+    input: &AgentInput,
+    observer: &dyn AgentObserver,
+) {
+    let Some((facts, _question, reply)) = asked(ask) else {
+        return;
+    };
     drop(reply);
     let judged = judge_harness_ask(&facts, input.permits.as_ref());
-    Some(crate::harness_stop::refused(
-        gate_label(&facts),
-        &judged,
-        AFTER_THE_TURN,
-    ))
+    let refused = crate::harness_stop::refused(gate_label(&facts), &judged, AFTER_THE_TURN);
+    observer.on_event(&refused);
 }

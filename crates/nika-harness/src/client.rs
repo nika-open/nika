@@ -139,6 +139,7 @@ where
             confined: None,
             turn: turn::TurnLedger::default(),
             title_offered: false,
+            close_offered: false,
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -203,6 +204,8 @@ struct Driver<R, W> {
     /// Whether the adapter's `initialize` answer lets a client set the session's title
     /// (`title.rs`).
     title_offered: bool,
+    /// Whether the adapter's `initialize` answer lets a client close the session (`close.rs`).
+    close_offered: bool,
 }
 
 impl<R, W> Driver<R, W>
@@ -224,6 +227,13 @@ where
             Some(system) => format!("{system}\n\n{}", request.prompt),
             None => request.prompt.clone(),
         };
+        // A turn starts: the consumer's stop is this driver's to serve until it returns. A stop
+        // asked before the prompt is written sends none, and the session ends with no turn.
+        let _serving = stop::serving(&request);
+        if stop::is_asked(&request) {
+            self.close_session(&session.session_id).await;
+            return Err(stop::before_the_prompt());
+        }
         self.send_request(
             ID_PROMPT,
             wire::METHOD_SESSION_PROMPT,
@@ -234,7 +244,13 @@ where
 
         let ended = self.pump(&session.session_id, &request, ID_PROMPT).await;
         let ended = self.or_failed_turn(ended).await?;
-        let outcome = self.follow_up(&session.session_id, &request, ended).await?;
+        // A stopped turn is the session's last: no follow-up after it (`stop.rs`).
+        let outcome = if stop::is_asked(&request) {
+            ended
+        } else {
+            self.follow_up(&session.session_id, &request, ended).await?
+        };
+        self.close_session(&session.session_id).await;
         let _ = self
             .event_tx
             .send(Ok(HarnessEvent::Completed {
@@ -270,9 +286,14 @@ where
         if self.event_tx.send(Ok(beat)).await.is_err() {
             return Ok(ended);
         }
-        let Ok(prompt) = rx.await else {
+        let Some(prompt) = stop::follow_up_or_stop(rx, request.stop.as_ref()).await else {
             return Ok(ended);
         };
+        // The stop can be asked from another thread after the lane won the race: read it again
+        // at the last moment before the write, so no repair prompt goes out after a stop.
+        if stop::is_asked(request) {
+            return Ok(ended);
+        }
         let params = prompt::params(session_id, &prompt, &[]);
         self.send_request(ID_FOLLOW_UP, wire::METHOD_SESSION_PROMPT, &params)
             .await?;
@@ -288,10 +309,24 @@ where
         request: &HarnessRequest,
         prompt_id: u64,
     ) -> Result<HarnessOutcome, HarnessError> {
-        let (ptx, prx) = mpsc::unbounded_channel();
+        let (ptx, prx) =
+            mpsc::unbounded_channel::<(Value, PermissionDecision, Vec<wire::PermissionOptionIn>)>();
         let mut reply_rx = prx;
+        let mut asks = stop::Pending::default();
         loop {
+            // Replies first: an answer the engine gave before a stop is written as given. Then
+            // the stop, which answers what is still pending `cancelled` (`stop.rs`).
             tokio::select! {
+                biased;
+                Some((id, decision, options)) = reply_rx.recv() => {
+                    asks.answered(&id);
+                    let result = permission_outcome(decision, &options);
+                    let line = wire::response_line(&id, &result).map_err(session_err)?;
+                    self.write_line(&line).await?;
+                }
+                () = stop::asked(request.stop.as_ref()) => {
+                    return Ok(self.stop_turn(session_id, request, prompt_id, asks).await);
+                }
                 line = read_bounded_line(&mut self.reader, &mut self.pending, self.idle) => {
                     let read = line.map(|line| wire::parse_line(&line));
                     activity::received(self.progress.as_ref(), &read, session_id, prompt_id);
@@ -350,6 +385,7 @@ where
                                     completion.label()
                                 )));
                             }
+                            asks.asked(id.clone());
                             self.on_permission_ask(id, params, &request.cwd, &ptx).await?;
                         }
                         Incoming::Request { id, method, .. } => {
@@ -362,11 +398,6 @@ where
                             self.refuse_client_call(&id, method).await?;
                         }
                     }
-                }
-                Some((id, decision, options)) = reply_rx.recv() => {
-                    let result = permission_outcome(decision, &options);
-                    let line = wire::response_line(&id, &result).map_err(session_err)?;
-                    self.write_line(&line).await?;
                 }
             }
         }
@@ -836,8 +867,9 @@ where
                             completion.label()
                         )));
                     }
-                    // Nothing is granted before the prompt either: a permission ask this early
-                    // precedes the confinement and hears `cancelled`, any other call is refused;
+                    // Nothing is granted outside a turn: a permission ask before the prompt
+                    // precedes the confinement, one during the close comes after the turn
+                    // (`close.rs`); either hears `cancelled`, any other call is refused, and
                     // both are witnessed.
                     if method == wire::METHOD_REQUEST_PERMISSION {
                         let cancelled = PermissionResult::cancelled();
@@ -889,6 +921,13 @@ pub(crate) use offer::read_offer;
 /// The session's own `initialize`, judged by the spawner when it lent its judgment.
 mod start;
 pub(crate) use start::StartJudge;
+
+/// The consumer's stop of a turn: `session/cancel` once, the pending asks `cancelled`, the turn
+/// read to its end within a bound.
+mod stop;
+
+/// The close of an agent session after its last turn, when the adapter advertised one.
+mod close;
 
 /// The session's title, given before any selection and any prompt on a codex-acp that lets a
 /// client set it.

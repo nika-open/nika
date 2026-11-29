@@ -88,9 +88,25 @@ Rejected — it is 2026 and we are building a workflow engine. Inexcusable.
 The `nika-types` cancellation model runs in Diamond CI's existing tests leg
 through `scripts/ci/check-loom-cancel.sh`. Its small state space is suitable
 for each PR; broader models still follow the scheduling budget above. The
-gate refuses a missing payload test, and uses library targets locally and
-in CI. The model checks a separate relaxed payload before joining its
-writer; independently weakening Acquire or Release makes the assertion fail.
+gate refuses a missing payload test, and runs this model from the crate's
+library target, locally and in CI. The model checks a separate relaxed
+payload before joining its writer; independently weakening Acquire or
+Release makes the assertion fail.
 It covers that publication edge only, not the runtime scheduler or shutdown.
+
+The same gate proves the harness stop of `nika-kernel-ai` (`HarnessStop`, the
+`loom_stop` models). Those live in the crate's integration test
+`tests/loom_stop.rs`, and the gate runs that target (`--test loom_stop`).
+The target is built with the crate's other test targets and is empty
+without `cfg(loom)`: its models need that cfg. They are kept out of `src`
+because `nika-kernel-ai` is L0.5, whose `src` spawns nothing, its tests
+included (hygiene vector 26), and a model needs its threads. The gate
+names every model of both crates, the five of `nika-types` and the four of
+`nika-kernel-ai`, and refuses a listing that lacks any one of them. In the
+stop's models a request races a serving guard's creation and drop and a
+future waiting on the stop. The models check
+that a request answers `true` only while a guard is alive and that a waiting
+future is always woken, also when the last guard forgets the stored wakers.
+They cover the stop's own state only, not what a backend does on a request.
 
 If weekly Loom run takes > 30 minutes, switch the Loom job to nightly-only and Shuttle per-PR. Both tools pay their keep at this tier of quality.

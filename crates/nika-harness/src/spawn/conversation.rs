@@ -78,7 +78,7 @@ impl SpawnedHarness {
         // The scratch is new and empty, but a parent of it may hold a project configuration
         // (a temporary directory inside a repository): the spawn judges it like any session
         // directory.
-        let mut child = self.spawn_child(scratch.path(), true, &profile_env)?;
+        let mut child = self.spawn_child(scratch.path(), &profile_env)?;
         let unpiped = |pipe: &str| HarnessError::Session {
             reason: format!("the child's {pipe} was not piped"),
         };

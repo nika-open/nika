@@ -59,6 +59,11 @@ pub struct AgentInput {
     pub cancel: Option<nika_kernel::CancelCtx>,
     /// Typed MCP witnesses kept outside a dropped agent/task attempt.
     pub stopped: Option<nika_verb_invoke::StoppedCallSlot>,
+    /// The stop the runtime asks of a seat's turn when the task's `timeout:` expires, instead
+    /// of dropping its session: the seat path carries it on its session request, and once it is
+    /// asked the turn is called off and the task fails with the text it received. `None`: a
+    /// seat's session ends by completing or by being dropped. The native loop never reads it.
+    pub seat_stop: Option<nika_kernel::ai::harness::HarnessStop>,
     /// The run's USD left under its cost cap when this task dispatched (a
     /// snapshot of the run's ledger) · `None` = the run has no cap. The loop
     /// charges against it what it spends before the task returns (its model
@@ -110,6 +115,7 @@ impl AgentInput {
             requirement: None,
             cancel: None,
             stopped: None,
+            seat_stop: None,
             cost_remaining_usd: None,
             images: None,
         }

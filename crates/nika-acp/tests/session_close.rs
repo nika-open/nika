@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! `session/close` against an agent that advertises it, judged by the official SDK.
+//! `session/close` against an agent that advertises it, and one that does not, judged by the
+//! official SDK.
 //!
-//! The SDK agent advertises `sessionCapabilities.close` on `initialize` and logs every
+//! The SDK agent advertises `sessionCapabilities.close` on `initialize` (or not) and logs every
 //! `session/close` and `session/cancel` it parses. The engine's own client drives one turn
-//! against it. The same agent is first proven able to hear a close at all: the SDK's own client
+//! against it and, once the turn is read, closes the session only when the agent advertised the
+//! close. The same agent is first proven able to hear a close at all: the SDK's own client
 //! closes a session on it, so a log that stays empty under the engine means the engine sent
 //! none.
 
@@ -77,10 +79,16 @@ fn closable() -> AgentCapabilities {
         .session_capabilities(SessionCapabilities::new().close(SessionCloseCapabilities::new()))
 }
 
-/// The SDK agent: a one-chunk `end_turn` turn, and a `session/close` it answers and logs.
-async fn serve(sdk_in: DuplexStream, sdk_out: DuplexStream, log: Arc<Log>) {
+/// The SDK agent: a one-chunk `end_turn` turn, and a `session/close` it answers and logs. It
+/// advertises the close when `advertised`, and answers one either way.
+async fn serve(sdk_in: DuplexStream, sdk_out: DuplexStream, log: Arc<Log>, advertised: bool) {
     let log_on_cancel = Arc::clone(&log);
     let log_on_close = log;
+    let capabilities = if advertised {
+        closable()
+    } else {
+        AgentCapabilities::new()
+    };
     let _ = Agent
         .v1()
         .name("sdk-closable-agent")
@@ -88,7 +96,7 @@ async fn serve(sdk_in: DuplexStream, sdk_out: DuplexStream, log: Arc<Log>) {
             async move |initialize: InitializeRequest, responder, _connection| {
                 responder.respond(
                     InitializeResponse::new(initialize.protocol_version)
-                        .agent_capabilities(closable()),
+                        .agent_capabilities(capabilities.clone()),
                 )
             },
             agent_client_protocol::on_receive_request!(),
@@ -173,7 +181,7 @@ async fn the_agent_hears_a_close_from_the_sdks_own_client() {
     let (client_out, sdk_in) = tokio::io::duplex(64 * 1024);
     let (sdk_out, client_in) = tokio::io::duplex(64 * 1024);
     let log = Arc::new(Log::default());
-    let agent = tokio::spawn(serve(sdk_in, sdk_out, Arc::clone(&log)));
+    let agent = tokio::spawn(serve(sdk_in, sdk_out, Arc::clone(&log), true));
 
     let answered = tokio::time::timeout(
         LIMIT,
@@ -209,17 +217,14 @@ async fn the_agent_hears_a_close_from_the_sdks_own_client() {
     assert_eq!(log.cancels(), Vec::<SessionId>::new());
 }
 
-// documents today's behaviour: the engine never sends `session/close`, even to an agent that
-// advertises it; the session is left to end with the pipe. Expected to change: once the turn
-// is read, the engine closes a session the agent advertised as closable, and sends no close to
-// an agent that did not advertise it.
-#[tokio::test]
-async fn the_engine_sends_no_close_to_an_agent_that_advertises_it() {
+/// One turn of the engine's own client against the SDK agent: the engine's beats, what the agent
+/// logged, and the `sessionCapabilities` the agent advertised, as the engine read them.
+async fn engine_turn(advertised: bool) -> (Vec<Seen>, Arc<Log>, Vec<Value>) {
     let (engine_out, sdk_in) = tokio::io::duplex(64 * 1024);
     let (sdk_out, tap_in) = tokio::io::duplex(64 * 1024);
     let (tap_out, engine_in) = tokio::io::duplex(64 * 1024);
     let log = Arc::new(Log::default());
-    let agent = tokio::spawn(serve(sdk_in, sdk_out, Arc::clone(&log)));
+    let agent = tokio::spawn(serve(sdk_in, sdk_out, Arc::clone(&log), advertised));
     let tapped = tokio::spawn(tap(tap_in, tap_out));
 
     let stream = nika_harness::drive(
@@ -238,23 +243,43 @@ async fn the_engine_sends_no_close_to_an_agent_that_advertises_it() {
         .await
         .expect("the tap ends with the agent")
         .expect("the tap task does not panic");
-
-    // The engine was told the session is closable.
-    let advertised: Vec<&Value> = frames
-        .iter()
+    let capabilities = (frames.iter())
         .filter_map(|frame| frame.pointer("/result/agentCapabilities/sessionCapabilities"))
+        .cloned()
         .collect();
-    assert_eq!(advertised, vec![&json!({"close": {}})]);
-    // The turn completed, and the agent heard neither a close nor a cancel.
-    assert_eq!(
-        seen,
-        vec![
-            Seen::Chunk(CHUNK.to_owned()),
-            Seen::Completed(Box::new(
-                HarnessOutcome::new(CHUNK).with_stop_reason(HarnessStopReason::EndTurn),
-            )),
-        ]
-    );
+    (seen, log, capabilities)
+}
+
+/// The turn the agent answers, as the engine hands it over.
+fn answered_turn() -> Vec<Seen> {
+    vec![
+        Seen::Chunk(CHUNK.to_owned()),
+        Seen::Completed(Box::new(
+            HarnessOutcome::new(CHUNK).with_stop_reason(HarnessStopReason::EndTurn),
+        )),
+    ]
+}
+
+/// Once the turn is read, the engine closes a session the agent advertised as closable: ONE
+/// close for the engine's session, no cancel, the closing beat before it, and the turn handed
+/// over unchanged after it.
+#[tokio::test]
+async fn the_engine_closes_a_session_the_agent_advertised_as_closable() {
+    let (seen, log, capabilities) = engine_turn(true).await;
+    assert_eq!(capabilities, vec![json!({"close": {}})]);
+    let mut closed = answered_turn();
+    closed.insert(1, Seen::Other("SessionClosing".to_owned()));
+    assert_eq!(seen, closed);
+    assert_eq!(log.closes(), vec![SessionId::new(SESSION)]);
+    assert_eq!(log.cancels(), Vec::<SessionId>::new());
+}
+
+/// An agent that does not advertise the close hears none: the session ends with the pipe.
+#[tokio::test]
+async fn the_engine_sends_no_close_to_an_agent_that_does_not_advertise_it() {
+    let (seen, log, capabilities) = engine_turn(false).await;
+    assert_eq!(capabilities, vec![json!({})], "no close among them");
+    assert_eq!(seen, answered_turn());
     assert_eq!(log.closes(), Vec::<SessionId>::new());
     assert_eq!(log.cancels(), Vec::<SessionId>::new());
 }

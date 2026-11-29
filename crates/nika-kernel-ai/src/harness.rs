@@ -33,6 +33,9 @@ pub use turn::{AdapterReport, HarnessContext, HarnessCostEstimate, HarnessStopRe
 mod notice;
 pub use notice::{HarnessNotice, NoticeSeverity};
 
+mod stop;
+pub use stop::{HarnessServing, HarnessStop};
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +88,11 @@ pub struct HarnessRequest {
     /// is never dropped, and the session counts the turns, not Nika. `None` sends no limit: the
     /// session keeps its own loop.
     pub max_turns: Option<u32>,
+    /// The stop the caller may ask of this run instead of dropping its stream: the turn is
+    /// called off and handed back with what it received (see [`HarnessStop`]). A backend that
+    /// does not honour it serves nothing, and the caller's request then says so. `None` asks
+    /// for no stop: the run ends only when it ends or its stream is dropped.
+    pub stop: Option<HarnessStop>,
 }
 
 impl HarnessRequest {
@@ -103,7 +111,15 @@ impl HarnessRequest {
             images: Vec::new(),
             follow_up: false,
             max_turns: None,
+            stop: None,
         }
+    }
+
+    /// Let the caller ask `stop` of this run (see [`Self::stop`]).
+    #[must_use]
+    pub fn with_stop(mut self, stop: HarnessStop) -> Self {
+        self.stop = Some(stop);
+        self
     }
 
     /// Carry a declared turn limit to the session (see [`Self::max_turns`]).
@@ -371,6 +387,11 @@ pub enum HarnessEvent {
         /// The method the agent called, verbatim.
         method: String,
     },
+    /// The session's last turn ended and the client now closes the session
+    /// (`session/close`): whatever the harness asks from here comes after the turn, and is
+    /// answered `cancelled` or refused, never granted. Sent only when the client closes the
+    /// session, before the terminal beat.
+    SessionClosing,
     /// The harness told the person something apart from its answer: never message text and
     /// never a verdict, whatever its severity. At most
     /// [`HarnessNotice::MAX_SURFACED_PER_TURN`] arrive in one turn; the outcome counts every
@@ -386,7 +407,12 @@ pub enum HarnessEvent {
     /// follow-up on the same session. Dropping the lane closes the session, and the same
     /// outcome then arrives as [`Self::Completed`]: a consumer that does not know this variant
     /// still receives its terminal beat. After a follow-up the session ends with
-    /// [`Self::Completed`].
+    /// [`Self::Completed`]. A follow-up sent once the request's stop was asked
+    /// ([`HarnessRequest::stop`]) may never go out: the same outcome then arrives as
+    /// [`Self::Completed`] too, and is that one turn, not a second. Once the lane is dropped,
+    /// or a follow-up is not sent because of the stop, the backend ends the stream within
+    /// [`HarnessStop::CLOSE_BOUND`]: the session's close is all it waits for, so a consumer
+    /// that reads on to the terminal beat waits no longer than that.
     TurnEnded {
         /// The outcome of the turn that ended.
         outcome: Box<HarnessOutcome>,
@@ -891,6 +917,16 @@ mod tests {
         assert!(rx.try_recv().is_err(), "one prompt, never two");
         assert!(!HarnessRequest::new("p", "/tmp").follow_up);
         assert!(HarnessRequest::new("p", "/tmp").with_follow_up().follow_up);
+    }
+
+    /// A request asks no stop unless given one, and carries the very stop it was given.
+    #[test]
+    fn a_request_carries_the_stop_it_was_given() {
+        assert!(HarnessRequest::new("p", "/tmp").stop.is_none());
+        let stop = HarnessStop::new();
+        let request = HarnessRequest::new("p", "/tmp").with_stop(stop.clone());
+        assert_eq!(request.stop.as_ref(), Some(&stop));
+        assert_ne!(request, HarnessRequest::new("p", "/tmp"));
     }
 
     /// Under an exact selection only a move of an APPLIED dimension refuses;

@@ -71,6 +71,7 @@ where
         confined: None,
         turn: super::turn::TurnLedger::default(),
         title_offered: false,
+        close_offered: false,
     };
     driver.offer(&request).await
 }

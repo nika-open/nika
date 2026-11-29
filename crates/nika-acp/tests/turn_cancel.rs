@@ -3,15 +3,15 @@
 
 //! `session/cancel` and the `cancelled` stop, judged by the official SDK.
 //!
-//! The engine's one-turn client (`nika_harness::drive`) never sends `session/cancel` itself:
-//! only its conversation driver does, and that driver opens only on a spawned adapter
-//! (`SpawnedHarness::converse`). So the cases here take two routes. One relays the engine's
-//! own cancel frame, rendered by `nika_harness::wire` exactly as the conversation driver
-//! renders it, into a `drive` turn: the SDK agent parses it and answers with a `cancelled`
-//! stop. The other drops the engine's event stream mid-turn, then has the agent ask the client
-//! something only a client still reading its pipe can answer, and counts the cancels the agent
-//! heard. The agent runs the prompt in a task of its own (`cx.spawn`), because a handler blocks
-//! the SDK's dispatch loop and the cancel must get in.
+//! The engine's one-turn client (`nika_harness::drive`) sends `session/cancel` when its
+//! consumer asks the request's stop (`HarnessRequest::stop`), as the agent verb does at a task's
+//! `timeout:`. So the cases here take two routes. One asks that stop mid-turn: the SDK agent
+//! parses one cancel for the engine's session, reads the ask it left pending answered with the
+//! protocol's `cancelled` outcome, and answers its prompt with a `cancelled` stop. The other
+//! drops the engine's event stream mid-turn, then has the agent ask the client something only a
+//! client still reading its pipe can answer, and counts the cancels the agent heard: a drop is
+//! not a stop. The agent runs the prompt in a task of its own (`cx.spawn`), because a handler
+//! blocks the SDK's dispatch loop and the cancel must get in.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -22,18 +22,20 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{
     AGENT_METHOD_NAMES, AgentCapabilities, CancelNotification, ContentBlock, ContentChunk,
-    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, ReadTextFileRequest, SessionId, SessionNotification, SessionUpdate, StopReason,
-    TextContent,
+    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PermissionOption,
+    PermissionOptionKind, PromptRequest, PromptResponse, ReadTextFileRequest,
+    RequestPermissionRequest, SessionId, SessionNotification, SessionUpdate, StopReason,
+    TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use agent_client_protocol::{Agent, ByteStreams};
 use futures_core::Stream as _;
 use nika_harness::wire;
 use nika_kernel::ai::harness::{
-    HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason,
+    HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStop,
+    HarnessStopReason,
 };
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
+use tokio::io::DuplexStream;
 use tokio::sync::Notify;
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
@@ -63,6 +65,9 @@ enum Seen {
 enum Ending {
     /// Wait for `session/cancel`, then answer `cancelled`.
     OnCancel,
+    /// Ask a permission and log its answer, then wait for `session/cancel` and answer
+    /// `cancelled`.
+    AsksThenOnCancel,
     /// Wait for the test's own signal, then answer `end_turn`.
     OnRelease,
 }
@@ -76,6 +81,8 @@ struct Ears {
     prompts: AtomicUsize,
     /// What the client answered to the agent's `fs/read_text_file` request, in order.
     answers: Mutex<Vec<String>>,
+    /// What the client answered to the agent's permission request, in order.
+    outcomes: Mutex<Vec<String>>,
     /// Raised by the agent's cancel handler.
     cancelled: Notify,
     /// Raised by the test.
@@ -116,6 +123,21 @@ fn chunk(session_id: SessionId, text: &str) -> SessionNotification {
     )
 }
 
+/// A permission request for a command, offering a one-time allow and a one-time refusal.
+fn permission(session_id: SessionId) -> RequestPermissionRequest {
+    let call = ToolCallUpdateFields::new()
+        .title("run `ls`".to_owned())
+        .kind(ToolKind::Execute);
+    RequestPermissionRequest::new(
+        session_id,
+        ToolCallUpdate::new("call-1", call),
+        vec![
+            PermissionOption::new("once", "Once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("no", "No", PermissionOptionKind::RejectOnce),
+        ],
+    )
+}
+
 /// The SDK agent: speaks `PARTIAL`, then ends its turn the way `ending` says. On release it
 /// first asks the client to read `PROBE`, twice and one after the other, and logs each answer.
 async fn serve(sdk_in: DuplexStream, sdk_out: DuplexStream, ears: Arc<Ears>, ending: Ending) {
@@ -149,6 +171,22 @@ async fn serve(sdk_in: DuplexStream, sdk_out: DuplexStream, ears: Arc<Ears>, end
                     speaker.send_notification(chunk(session_id.clone(), PARTIAL))?;
                     let stop = match ending {
                         Ending::OnCancel => {
+                            ears.cancelled.notified().await;
+                            StopReason::Cancelled
+                        }
+                        Ending::AsksThenOnCancel => {
+                            let answered = speaker
+                                .send_request(permission(session_id.clone()))
+                                .block_task()
+                                .await;
+                            let outcome = match answered {
+                                Ok(response) => format!("{:?}", response.outcome),
+                                Err(error) => format!("failed: {}", error.message),
+                            };
+                            ears.outcomes
+                                .lock()
+                                .expect("the outcome log is never poisoned")
+                                .push(outcome);
                             ears.cancelled.notified().await;
                             StopReason::Cancelled
                         }
@@ -215,7 +253,8 @@ async fn next_beat(stream: &mut HarnessEventStream) -> Option<Seen> {
     })
 }
 
-/// The cancel frame the engine's conversation driver writes for `SESSION`.
+/// The cancel frame the engine writes for `SESSION`, on a requested stop as on the
+/// conversation driver's Stop.
 fn engine_cancel_frame() -> String {
     wire::notification_line(
         wire::METHOD_SESSION_CANCEL,
@@ -224,25 +263,6 @@ fn engine_cancel_frame() -> String {
         },
     )
     .expect("the engine renders its cancel frame")
-}
-
-/// Forward every line the engine writes to the agent, and put `cancel` right behind the
-/// engine's `session/prompt`, as a client that cancels at once would.
-async fn relay(from_engine: DuplexStream, mut to_agent: DuplexStream, cancel: String) {
-    let mut lines = BufReader::new(from_engine).lines();
-    while let Some(line) = lines.next_line().await.expect("the engine's pipe reads") {
-        let frame: Value = serde_json::from_str(&line).expect("the engine writes JSON lines");
-        to_agent
-            .write_all(format!("{line}\n").as_bytes())
-            .await
-            .expect("the agent reads while the engine writes");
-        if frame["method"] == wire::METHOD_SESSION_PROMPT {
-            to_agent
-                .write_all(format!("{cancel}\n").as_bytes())
-                .await
-                .expect("the agent reads the cancel");
-        }
-    }
 }
 
 /// The engine's cancel frame names the method the SDK routes as `session/cancel`.
@@ -263,65 +283,110 @@ fn the_engine_and_the_sdk_name_cancel_alike() {
     );
 }
 
-// The SDK parses the engine's own `session/cancel` frame for the engine's session, and its agent
-// then stops with `cancelled`. The engine names that stop on the outcome, as in the `cancelled`
-// case of `turn_stop.rs`: plain `drive` hands over the partial text with the stop, and judging it
-// is its caller's part (the agent verb fails such a task).
-// documents today's behaviour: the cancel is relayed by this test, not sent by `drive`.
-// Expected to change: the engine's conversation driver already sends this cancel on Stop
-// (`Driver::cancel` in `crates/nika-harness/src/client/conversation.rs`), and `Turn::end` (same
-// file) ends the turn with `TurnEvent::Ended`: its `end` is the `TurnEnd` value read from the
-// agent's stop, `TurnEnd::Cancelled` here, and the record written beside it carries the word
-// "cancelled" under `end` and the sent cancel as `cancel_sent` under `stop`. This case is to
-// judge that driver instead of the relay once it can run over pipes.
+/// A stop asked mid-turn: the SDK parses ONE `session/cancel` for the engine's session, and its
+/// agent then stops with `cancelled`. The engine names that stop on the outcome with the text
+/// received, as in the `cancelled` case of `turn_stop.rs`; judging it is the caller's part (the
+/// agent verb fails such a task, at its `timeout:` with the task's timeout).
 #[tokio::test]
-async fn a_cancelled_turn_completes_with_the_partial_text() {
-    let (engine_out, relay_in) = tokio::io::duplex(64 * 1024);
-    let (relay_out, sdk_in) = tokio::io::duplex(64 * 1024);
+async fn a_stopped_turn_cancels_once_and_completes_with_the_partial_text() {
+    let (engine_out, sdk_in) = tokio::io::duplex(64 * 1024);
     let (sdk_out, engine_in) = tokio::io::duplex(64 * 1024);
     let ears = Arc::new(Ears::default());
     let agent = tokio::spawn(serve(sdk_in, sdk_out, Arc::clone(&ears), Ending::OnCancel));
-    let relayed = tokio::spawn(relay(relay_in, relay_out, engine_cancel_frame()));
 
-    let stream = nika_harness::drive(
-        engine_in,
-        engine_out,
-        HarnessRequest::new("start, then stop when told", "/tmp"),
-    );
-    let seen = tokio::time::timeout(LIMIT, collect(stream))
+    let stop = HarnessStop::new();
+    let request = HarnessRequest::new("start, then stop when told", "/tmp").with_stop(stop.clone());
+    let mut stream = nika_harness::drive(engine_in, engine_out, request);
+    let first = tokio::time::timeout(LIMIT, next_beat(&mut stream))
+        .await
+        .expect("the first beat arrives");
+    assert_eq!(first, Some(Seen::Chunk(PARTIAL.to_owned())));
+    assert!(stop.request(), "the engine serves the turn in flight");
+    let rest = tokio::time::timeout(LIMIT, collect(stream))
         .await
         .expect("the engine's stream ends");
-    tokio::time::timeout(LIMIT, relayed)
-        .await
-        .expect("the relay ends with the engine")
-        .expect("the relay task does not panic");
     tokio::time::timeout(LIMIT, agent)
         .await
-        .expect("the agent ends once the relay hangs up")
+        .expect("the agent ends once the engine hangs up")
         .expect("the agent task does not panic");
 
-    // The SDK parsed the engine's frame as a CancelNotification for the engine's session.
     assert_eq!(ears.cancels(), vec![SessionId::new(SESSION)]);
     assert_eq!(ears.prompts.load(Ordering::SeqCst), 1);
     assert_eq!(
-        seen,
-        vec![
-            Seen::Chunk(PARTIAL.to_owned()),
-            Seen::Completed(Box::new(
-                HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
-            )),
-        ]
+        rest,
+        vec![Seen::Completed(Box::new(
+            HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
+        ))]
     );
 }
 
-// documents today's behaviour: over bare `drive` on pipes, dropping the event stream mid-turn sends
-// no `session/cancel`, and the driver reads on after the drop: it still answers both of the agent's
-// requests. That it then reads the agent's final answer and returns is not asserted here; it
-// follows from the engine's code (`drive` ignores its failed sends to the dropped stream and
-// returns at the prompt result). The spawned path differs: dropping its stream kills the adapter
-// (`kill_on_drop`, and its whole process group under a completion profile), so a shipped turn does
-// not run on. Expected to change: a drop sends `session/cancel` for its session and waits, bounded,
-// for the `cancelled` stop, and that cancel has to coexist with the spawned path's kill on drop.
+/// A stop asked while a permission request is pending: the SDK reads that request answered with
+/// the protocol's `cancelled` outcome, never an option (a refusal was offered), and the turn
+/// ends `cancelled` after one `session/cancel`.
+#[tokio::test]
+async fn a_stop_answers_the_pending_permission_cancelled() {
+    let (engine_out, sdk_in) = tokio::io::duplex(64 * 1024);
+    let (sdk_out, engine_in) = tokio::io::duplex(64 * 1024);
+    let ears = Arc::new(Ears::default());
+    let agent = tokio::spawn(serve(
+        sdk_in,
+        sdk_out,
+        Arc::clone(&ears),
+        Ending::AsksThenOnCancel,
+    ));
+
+    let stop = HarnessStop::new();
+    let request = HarnessRequest::new("start, ask, be stopped", "/tmp").with_stop(stop.clone());
+    let mut stream = nika_harness::drive(engine_in, engine_out, request);
+    // The ask's reply lane is held, unanswered, while the stop is asked.
+    let held = loop {
+        let next = tokio::time::timeout(
+            LIMIT,
+            std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)),
+        )
+        .await
+        .expect("the ask arrives");
+        match next {
+            Some(Ok(
+                HarnessEvent::PermissionAsked { reply, .. }
+                | HarnessEvent::EscalationAsked { reply, .. },
+            )) => break reply,
+            Some(Ok(_)) => {}
+            other => panic!("the ask arrives before the end: {other:?}"),
+        }
+    };
+    assert!(stop.request(), "the engine serves the turn in flight");
+    let rest = tokio::time::timeout(LIMIT, collect(stream))
+        .await
+        .expect("the engine's stream ends");
+    drop(held);
+    tokio::time::timeout(LIMIT, agent)
+        .await
+        .expect("the agent ends once the engine hangs up")
+        .expect("the agent task does not panic");
+
+    let outcomes = ears
+        .outcomes
+        .lock()
+        .expect("the outcome log is never poisoned")
+        .clone();
+    assert_eq!(outcomes, vec!["Cancelled".to_owned()]);
+    assert_eq!(ears.cancels(), vec![SessionId::new(SESSION)]);
+    assert_eq!(
+        rest,
+        vec![Seen::Completed(Box::new(
+            HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
+        ))]
+    );
+}
+
+/// A drop is not a stop: over bare `drive` on pipes, dropping the event stream mid-turn sends no
+/// `session/cancel`, and the driver reads on after the drop: it still answers both of the
+/// agent's requests. That it then reads the agent's final answer and returns is not asserted
+/// here; it follows from the engine's code (`drive` ignores its failed sends to the dropped
+/// stream and returns at the prompt result). The spawned path differs: dropping its stream ends
+/// the adapter's whole process group at once, so a shipped turn does not run on. A caller that
+/// wants the turn back asks the request's stop instead (the cases above); `Drop` cannot wait.
 #[tokio::test]
 async fn dropping_the_stream_mid_turn_sends_no_cancel() {
     let (engine_out, sdk_in) = tokio::io::duplex(64 * 1024);

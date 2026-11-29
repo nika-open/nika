@@ -111,15 +111,19 @@ pub enum VerbAgentError {
     /// `NIKA-INFER-001`, the code of a provider that refused or failed the response): the
     /// agent stopped on a refusal (`refusal`), at its limit of model requests for the turn
     /// (`max_turn_requests`: the task's `max_turns:` when the seat was sent one, otherwise the
-    /// harness's own), called off (`cancelled`: by the harness, or on a permission
-    /// request Nika could only cancel because the harness offered no way to refuse it and go
-    /// on), or with a word this engine does not know, which is never read as a completion. The
-    /// text received rides `partial_output`, masked like every failed record. A seat stopped at
-    /// its output cap is [`Self::FinalCut`].
+    /// harness's own), called off (`cancelled`: by the harness, on a permission request Nika
+    /// could only cancel because the harness offered no way to refuse it and go on, or at the
+    /// task's `timeout:`), or with a word this engine does not know, which is never read as a
+    /// completion. The seat's stop ([`crate::AgentInput::seat_stop`], in the engine asked at the
+    /// task's `timeout:`, whose record then replaces this failure) also fails a turn the agent
+    /// did not end within the stop bound (`unanswered`) and a turn that ended (`end_turn`)
+    /// when the stop was asked before its session completed: the task returns no value. Their
+    /// words say what happened after the fact, naming no `timeout:`.
+    /// The text received rides `partial_output`, masked like every failed record. A seat stopped
+    /// at its output cap is [`Self::FinalCut`].
     #[error(
-        "agent harness ended its turn without completing it (stop reason `{stop_reason}`): \
-         {}; recover the text received through on_error:",
-        harness_stop_meaning(.stop_reason)
+        "{}; recover the text received through on_error:",
+        harness_stopped_words(.stop_reason)
     )]
     #[diagnostic(code(nika::verb::agent_harness_stopped))]
     HarnessStopped {
@@ -129,6 +133,23 @@ pub enum VerbAgentError {
         /// Every message the turn received, in order (the spec's `partial_output`).
         partial_output: String,
         /// Empty-honest: no billed spend is metered on a seat.
+        spend: Box<SpendOnFailure>,
+    },
+
+    /// The seat's stop ([`crate::AgentInput::seat_stop`]) was asked before the seat answered
+    /// anything (wire `NIKA-INFER-001`, as a stopped turn): an attempt that starts once the stop
+    /// was asked opens no session, and a session that fails, its stop asked, before any sign of
+    /// a prompt came back (the ACP client refuses to write its first prompt once the stop is
+    /// asked, or the session failed once that prompt was written) hands back no turn either. It
+    /// carries no `partial_output` and no stop reason. Inside the engine the stop is the task's
+    /// `timeout:`, and the runtime replaces this failure with the task's timeout record; a
+    /// caller that asks the stop itself receives it as it is.
+    #[error("the seat's stop was asked before the seat answered anything: no turn came back")]
+    #[diagnostic(code(nika::verb::agent_harness_stopped))]
+    HarnessStoppedBeforeTurn {
+        /// Empty-honest: the seat answered nothing, so no call is counted; a prompt written
+        /// before the session failed showed no sign of itself and counts none, as a session
+        /// with no sign of its prompt never did.
         spend: Box<SpendOnFailure>,
     },
 
@@ -372,6 +393,7 @@ impl VerbAgentError {
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
             | Self::HarnessStopped { spend, .. }
+            | Self::HarnessStoppedBeforeTurn { spend }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -399,6 +421,7 @@ impl VerbAgentError {
             | Self::MaxTokens { spend, .. }
             | Self::FinalCut { spend, .. }
             | Self::HarnessStopped { spend, .. }
+            | Self::HarnessStoppedBeforeTurn { spend }
             | Self::TurnInterrupted { spend, .. }
             | Self::UsageUnmetered { spend, .. }
             | Self::WhitelistViolation { spend, .. }
@@ -470,6 +493,26 @@ impl VerbAgentError {
     }
 }
 
+/// A stopped seat turn's message, before its recovery hint: what the turn's word means. The two
+/// words only the seat's stop gives (`end_turn`, `unanswered`) say what happened once it was
+/// asked, before the session completed; they name no `timeout:`, since a caller may ask the
+/// stop without one.
+fn harness_stopped_words(stop_reason: &str) -> String {
+    match stop_reason {
+        "end_turn" => "agent harness ended its turn (stop reason `end_turn`), and its stop was \
+                       asked before its session completed, so the task returns no value"
+            .to_owned(),
+        "unanswered" => "agent harness did not answer its stop (stop reason `unanswered`): the \
+                         stop was asked before its session completed and the agent did not end \
+                         the turn within the stop bound, so the task returns no value"
+            .to_owned(),
+        _ => format!(
+            "agent harness ended its turn without completing it (stop reason `{stop_reason}`): {}",
+            harness_stop_meaning(stop_reason)
+        ),
+    }
+}
+
 /// What a seat's stop word means, for the failure's message.
 fn harness_stop_meaning(stop_reason: &str) -> &'static str {
     match stop_reason {
@@ -479,8 +522,8 @@ fn harness_stop_meaning(stop_reason: &str) -> &'static str {
              `max_turns:` when the seat was sent one, otherwise the harness's own)"
         }
         "cancelled" => {
-            "the turn was called off, by the harness or on a permission request it offered no \
-             way to refuse and go on"
+            "the turn was called off, by the harness, on a permission request it offered no way \
+             to refuse and go on, or when the task's `timeout:` stopped it"
         }
         _ => "a stop reason this engine does not know is never read as a completion",
     }
@@ -496,9 +539,10 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => NIKA_471,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
-            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
-                NIKA_463
-            }
+            Self::Inference { .. }
+            | Self::TurnInterrupted { .. }
+            | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. } => NIKA_463,
             Self::SchemaValidation { .. } => NIKA_464,
             Self::InvalidParam { .. } => NIKA_465,
             Self::ToolDefs { .. } => NIKA_466,
@@ -539,9 +583,10 @@ impl NikaErrorCode for VerbAgentError {
             Self::NoImage { .. } => "NIKA-AGENT-007".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
-            Self::Inference { .. } | Self::TurnInterrupted { .. } | Self::HarnessStopped { .. } => {
-                "NIKA-INFER-001".to_owned()
-            }
+            Self::Inference { .. }
+            | Self::TurnInterrupted { .. }
+            | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. } => "NIKA-INFER-001".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
@@ -563,6 +608,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::MaxTokens { .. }
             | Self::FinalCut { .. }
             | Self::HarnessStopped { .. }
+            | Self::HarnessStoppedBeforeTurn { .. }
             | Self::NoImage { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }

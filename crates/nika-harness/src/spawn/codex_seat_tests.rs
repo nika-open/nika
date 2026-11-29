@@ -168,7 +168,7 @@ async fn a_scratch_inside_a_configured_repository_refuses_every_kind() {
     let (python, log) = seat(tree.path(), "codex");
     let one_shot = (python.clone().for_completion(Completion::Infer)).expect("audited");
     let profile = [("CODEX_CONFIG".to_owned(), "{}".to_owned())];
-    let reason = refused(one_shot.spawn_child(&scratch, true, &profile));
+    let reason = refused(one_shot.spawn_child(&scratch, &profile));
     assert_eq!(reason, refusal_naming(&config), "one-shot");
     let reason = refused(
         python
@@ -220,7 +220,7 @@ async fn every_codex_session_kind_starts_with_suggestions_off() {
     assert_eq!(starts(&codex_log), ["false", "false"], "offer");
     let one_shot = (codex.clone().for_completion(Completion::Infer)).expect("audited");
     let profile = [("CODEX_CONFIG".to_owned(), "{}".to_owned())];
-    let mut child = (one_shot.spawn_child(&clean, true, &profile)).expect("the spawn");
+    let mut child = (one_shot.spawn_child(&clean, &profile)).expect("the spawn");
     let _ = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
     assert_eq!(starts(&codex_log), ["false", "false", "false"], "one-shot");
 

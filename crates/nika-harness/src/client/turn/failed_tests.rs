@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A failed agent turn's beat, over a scripted duplex peer: a turn whose prompt went out and
+//! failed sends what it left (`TurnFailed`) just before its error, with the counts its prompt
+//! result carried, or none; a session that fails before its prompt, and a turn whose sign-in
+//! was lost, send no such beat.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::pin::Pin;
+
+use futures_core::Stream;
+use nika_kernel::ai::harness::{HarnessEvent, HarnessRequest};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
+
+use super::*;
+
+type PeerReader = BufReader<ReadHalf<DuplexStream>>;
+type PeerWriter = WriteHalf<DuplexStream>;
+
+const SESSION: &str = "s-failed";
+
+async fn read(peer: &mut PeerReader) -> Option<Value> {
+    let mut line = String::new();
+    let read = tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line));
+    match read.await.expect("the client speaks within the deadline") {
+        Ok(n) if n > 0 => Some(serde_json::from_str(&line).expect("the client writes JSON lines")),
+        _ => None,
+    }
+}
+
+async fn write(peer: &mut PeerWriter, message: &Value) {
+    let mut bytes = serde_json::to_vec(message).expect("JSON");
+    bytes.push(b'\n');
+    let _ = peer.write_all(&bytes).await;
+    let _ = peer.flush().await;
+}
+
+fn update(update: Value) -> Value {
+    let mut frame = json!({"jsonrpc":"2.0","method":"session/update",
+        "params":{"sessionId":SESSION}});
+    frame["params"]["update"] = update;
+    frame
+}
+
+/// One scripted session: `session/new` answered with `opened` (a `result` or an `error`
+/// member), then the prompt answered with `frames` and `answer`. Every method read is kept.
+async fn session(opened: Value, frames: Vec<Value>, answer: Value) -> Played {
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (peer_read, mut w) = tokio::io::split(theirs);
+    let peer = tokio::spawn(async move {
+        let mut r = BufReader::new(peer_read);
+        let mut methods = Vec::new();
+        while let Some(request) = read(&mut r).await {
+            let method = request["method"].as_str().unwrap_or_default().to_owned();
+            methods.push(method.clone());
+            let mut reply = json!({"jsonrpc":"2.0","id":request["id"]});
+            let member = match method.as_str() {
+                "initialize" => json!({"result":{"protocolVersion":1,"agentCapabilities":{}}}),
+                "session/new" => opened.clone(),
+                "session/prompt" => {
+                    for frame in &frames {
+                        write(&mut w, frame).await;
+                    }
+                    answer.clone()
+                }
+                _ => continue,
+            };
+            for (key, value) in member.as_object().expect("a result or an error member") {
+                reply[key] = value.clone();
+            }
+            write(&mut w, &reply).await;
+        }
+        methods
+    });
+    let mut stream = crate::client::drive(
+        client_read,
+        client_write,
+        HarnessRequest::new("audit", "/tmp"),
+    );
+    let (mut beats, mut error) = (Vec::new(), None);
+    while let Some(next) = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+        match next {
+            Ok(HarnessEvent::MessageChunk { text }) => beats.push(Beat::Chunk(text)),
+            Ok(HarnessEvent::TurnFailed { outcome }) => beats.push(Beat::Failed(outcome)),
+            Ok(HarnessEvent::Completed { .. }) => beats.push(Beat::Completed),
+            Ok(_) => {}
+            Err(failure) => error = Some(failure),
+        }
+    }
+    drop(stream);
+    let methods = peer.await.expect("the scripted peer");
+    Played {
+        beats,
+        error,
+        methods,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Beat {
+    Chunk(String),
+    Failed(Box<HarnessOutcome>),
+    Completed,
+}
+
+struct Played {
+    beats: Vec<Beat>,
+    error: Option<HarnessError>,
+    methods: Vec<String>,
+}
+
+fn opened() -> Value {
+    json!({"result":{"sessionId":SESSION}})
+}
+
+/// The outcome a failed turn leaves: its text, no stop reason, and `usage` when reported.
+fn failed_outcome(text: &str, usage: Option<TokenUsage>) -> HarnessOutcome {
+    let mut outcome = HarnessOutcome::new(text);
+    outcome.usage_source = usage.as_ref().map(|_| AdapterReport::PromptResult);
+    outcome.usage = usage;
+    outcome
+}
+
+/// claude-agent-acp 0.81.1's failed turn at its turn limit: `usage` beside a `limit` session
+/// failure. The beat keeps the text, the exact counts, the context, the estimate and the
+/// model the adapter reported, with no stop reason, then the turn fails as before.
+#[tokio::test]
+async fn a_turn_the_adapter_fails_sends_what_it_left_before_its_error() {
+    let frames = vec![
+        update(json!({"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"{\"partial\": true}"}})),
+        update(
+            json!({"sessionUpdate":"usage_update","used":1300,"size":200_000,
+            "cost":{"amount":0.0123,"currency":"USD"},
+            "_meta":{"_claude/model":"claude-opus-4-5-20251101"}}),
+        ),
+    ];
+    let answer = json!({"result":{"stopReason":"end_turn",
+        "usage":{"inputTokens":336,"outputTokens":150,"cachedReadTokens":2000,
+                 "cachedWriteTokens":64,"totalTokens":2550},
+        "_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"turn-1:error",
+            "revision":1,"category":"limit","severity":"error",
+            "title":"Reached maximum number of turns (1)","actions":["new_session"]}}}}}});
+    let played = session(opened(), frames, answer).await;
+    let mut counts = TokenUsage::new(2400, 150);
+    counts.cache_read_tokens = Some(2000);
+    counts.cache_write_tokens = Some(64);
+    counts.total_tokens = Some(2550);
+    let mut expected = failed_outcome("{\"partial\": true}", Some(counts));
+    expected.context = Some(HarnessContext::new(1300, 200_000));
+    expected.cost_estimate = HarnessCostEstimate::new(0.0123, "USD");
+    expected.observed_model = Some("claude-opus-4-5-20251101".to_owned());
+    expected.observed_model_source = Some(ModelProvenance::AdapterUsageUpdate);
+    assert_eq!(
+        played.beats,
+        vec![
+            Beat::Chunk("{\"partial\": true}".to_owned()),
+            Beat::Failed(Box::new(expected)),
+        ]
+    );
+    let Some(HarnessError::Refused { reason }) = played.error else {
+        panic!("the turn fails as before, got {:?}", played.error);
+    };
+    assert_eq!(
+        reason,
+        "the harness reported a failed turn (error · limit): Reached maximum number of turns (1)"
+    );
+}
+
+/// An error answer to the prompt: the turn was prompted, so it still sends what it left, with
+/// no counts (unknown, never zero), then the error.
+#[tokio::test]
+async fn an_error_answer_to_the_prompt_sends_the_turn_without_counts() {
+    let frames = vec![update(json!({"sessionUpdate":"agent_message_chunk",
+        "content":{"type":"text","text":"working"}}))];
+    let answer = json!({"error":{"code":-32603,"message":"the session ended"}});
+    let played = session(opened(), frames, answer).await;
+    assert_eq!(
+        played.beats,
+        vec![
+            Beat::Chunk("working".to_owned()),
+            Beat::Failed(Box::new(failed_outcome("working", None))),
+        ]
+    );
+    let Some(HarnessError::Session { reason }) = played.error else {
+        panic!(
+            "an internal error is a session death, got {:?}",
+            played.error
+        );
+    };
+    assert_eq!(reason, "the session ended (jsonrpc -32603)");
+}
+
+/// The exact counts claude-agent-acp's `usage` names: `inputTokens` 336 beside 2000 read from
+/// the cache and 64 written to it, 150 out.
+fn reported_counts() -> TokenUsage {
+    let mut counts = TokenUsage::new(2400, 150);
+    counts.cache_read_tokens = Some(2000);
+    counts.cache_write_tokens = Some(64);
+    counts.total_tokens = Some(2550);
+    counts
+}
+
+const USAGE: &str = r#"{"inputTokens":336,"outputTokens":150,"cachedReadTokens":2000,
+    "cachedWriteTokens":64,"totalTokens":2550}"#;
+
+/// What a turn whose sign-in was lost and that reported no output plays: its answer chunk, no
+/// failed turn, and the lost sign-in as before.
+fn signed_out(played: Played) {
+    assert_eq!(played.beats, vec![Beat::Chunk("working".to_owned())]);
+    let Some(HarnessError::Unavailable { reason }) = played.error else {
+        panic!("the lost sign-in, got {:?}", played.error);
+    };
+    assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
+}
+
+fn working() -> Vec<Value> {
+    vec![update(json!({"sessionUpdate":"agent_message_chunk",
+        "content":{"type":"text","text":"working"}}))]
+}
+
+/// A prompt result whose session failure offers `login` (the app's sign-in is gone), with its
+/// `usage` when it sends one.
+fn login(usage: Option<Value>) -> Value {
+    let mut result = json!({"stopReason":"end_turn",
+        "_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"turn-1:error",
+            "revision":1,"category":"auth","severity":"error",
+            "title":"Please run /login","actions":["login"]}}}}});
+    if let Some(usage) = usage {
+        result["usage"] = usage;
+    }
+    json!({ "result": result })
+}
+
+/// A session failure that offers `login` with counts beside it that show output: the lost
+/// sign-in keeps them, so the failed turn carries those exact counts, then the lost sign-in as
+/// before.
+#[tokio::test]
+async fn a_login_failure_with_counts_sends_the_turn_with_them() {
+    let usage: Value = serde_json::from_str(USAGE).expect("JSON");
+    let played = session(opened(), working(), login(Some(usage))).await;
+    assert_eq!(
+        played.beats,
+        vec![
+            Beat::Chunk("working".to_owned()),
+            Beat::Failed(Box::new(failed_outcome("working", Some(reported_counts())))),
+        ]
+    );
+    let Some(HarnessError::Unavailable { reason }) = played.error else {
+        panic!("the lost sign-in, got {:?}", played.error);
+    };
+    assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
+}
+
+/// claude-agent-acp 0.81.1's lost sign-in, as the wire's model of its typed failures has it:
+/// `usage` 3 in, 0 out beside the `login` failure, its quota and its details.
+fn claude_code_login() -> Value {
+    json!({"result":{"stopReason":"end_turn",
+        "usage":{"inputTokens":3,"outputTokens":0,"cachedReadTokens":0,
+            "cachedWriteTokens":0,"totalTokens":3},
+        "_meta":{"quota":{"token_count":{"input_tokens":3},"model_usage":[]},
+            "jetbrains":{"air":{"version":1,"sessionFailure":{"id":"turn-7:error",
+                "revision":1,"category":"access","severity":"error",
+                "title":"Sign in to continue using Claude.","details":"request id req_1",
+                "reason":"provider","actions":["login"]}}}}}})
+}
+
+/// Claude Code's lost sign-in: its counts show no output, so the seat reported no answer and
+/// the client sends no failed turn; the lost sign-in is unchanged.
+#[tokio::test]
+async fn a_claude_code_login_failure_without_output_sends_no_failed_turn() {
+    signed_out(session(opened(), working(), claude_code_login()).await);
+}
+
+/// A session failure that offers `login` and reports no counts.
+#[tokio::test]
+async fn a_login_failure_without_counts_sends_no_failed_turn() {
+    signed_out(session(opened(), working(), login(None)).await);
+}
+
+/// An error answer `-32000` (authentication required) to the prompt: the sign-in is gone.
+#[tokio::test]
+async fn an_authentication_error_answer_sends_no_failed_turn() {
+    let required = json!({"error":{"code":-32000,"message":"Authentication required"}});
+    signed_out(session(opened(), working(), required).await);
+}
+
+/// A prompt result that names no stop reason is malformed and fails the turn as before; the
+/// failed turn keeps the exact counts it carried.
+#[tokio::test]
+async fn a_malformed_prompt_result_keeps_the_counts_it_carried() {
+    let usage: Value = serde_json::from_str(USAGE).expect("JSON");
+    let played = session(opened(), Vec::new(), json!({"result":{"usage":usage}})).await;
+    assert_eq!(
+        played.beats,
+        vec![Beat::Failed(Box::new(failed_outcome(
+            "",
+            Some(reported_counts())
+        )))]
+    );
+    let Some(HarnessError::Session { reason }) = played.error else {
+        panic!(
+            "the malformed result fails the turn, got {:?}",
+            played.error
+        );
+    };
+    assert_eq!(
+        reason,
+        "session/prompt: malformed payload: missing field `stopReason`"
+    );
+}
+
+/// An image operation that started and never completed, then a turn that ended `end_turn` with
+/// its counts: the image turn is refused as before, and the failed turn keeps those exact counts.
+#[tokio::test]
+async fn an_image_turn_refused_at_its_end_keeps_the_counts_it_carried() {
+    let frames = vec![update(
+        json!({"sessionUpdate":"tool_call","toolCallId":"img-1",
+        "title":"Image generation","status":"in_progress"}),
+    )];
+    let usage: Value = serde_json::from_str(USAGE).expect("JSON");
+    let answer = json!({"result":{"stopReason":"end_turn","usage":usage}});
+    let played = session(opened(), frames, answer).await;
+    assert_eq!(
+        played.beats,
+        vec![Beat::Failed(Box::new(failed_outcome(
+            "",
+            Some(reported_counts())
+        )))]
+    );
+    let Some(HarnessError::Refused { reason }) = played.error else {
+        panic!("the image turn is refused, got {:?}", played.error);
+    };
+    assert_eq!(
+        reason,
+        "harness refused: image turn ended as `end_turn` without a complete result for every \
+         observed image operation; image activity was observed, no automatic replay; inspect \
+         the receipt"
+    );
+}
+
+/// A session refused before its prompt: the seat was never asked, so no failed turn is sent, and
+/// the prompt was never written.
+#[tokio::test]
+async fn a_session_refused_before_its_prompt_sends_no_failed_turn() {
+    let refused = json!({"error":{"code":-32602,"message":"this session cannot be opened"}});
+    let played = session(refused, Vec::new(), json!({"result":{}})).await;
+    assert_eq!(played.beats, Vec::new());
+    let Some(HarnessError::Refused { reason }) = played.error else {
+        panic!(
+            "an invalid-params answer is a refusal, got {:?}",
+            played.error
+        );
+    };
+    assert_eq!(reason, "this session cannot be opened (jsonrpc -32602)");
+    assert_eq!(played.methods, ["initialize", "session/new"]);
+}
+
+/// A turn that completes sends no failed turn: its outcome is the terminal beat.
+#[tokio::test]
+async fn a_completed_turn_sends_no_failed_turn() {
+    let played = session(
+        opened(),
+        Vec::new(),
+        json!({"result":{"stopReason":"end_turn"}}),
+    )
+    .await;
+    assert_eq!(played.beats, vec![Beat::Completed]);
+    assert!(played.error.is_none(), "the turn completes");
+}

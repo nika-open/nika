@@ -591,6 +591,8 @@ pub nika_kernel_ai::harness::HarnessEvent::SessionConfined::unasked: alloc::stri
 pub nika_kernel_ai::harness::HarnessEvent::TurnEnded
 pub nika_kernel_ai::harness::HarnessEvent::TurnEnded::follow_up: nika_kernel_ai::harness::FollowUpReply
 pub nika_kernel_ai::harness::HarnessEvent::TurnEnded::outcome: alloc::boxed::Box<nika_kernel_ai::harness::HarnessOutcome>
+pub nika_kernel_ai::harness::HarnessEvent::TurnFailed
+pub nika_kernel_ai::harness::HarnessEvent::TurnFailed::outcome: alloc::boxed::Box<nika_kernel_ai::harness::HarnessOutcome>
 impl core::fmt::Debug for nika_kernel_ai::harness::HarnessEvent
 pub fn nika_kernel_ai::harness::HarnessEvent::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::HarnessEvent

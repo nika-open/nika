@@ -16,8 +16,8 @@ use std::task::{Context, Poll};
 use base64::Engine as _;
 use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::harness::{
-    DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessImage, HarnessOutcome,
-    HarnessRequest,
+    AdapterReport, DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessImage,
+    HarnessOutcome, HarnessRequest, HarnessStopReason, TokenUsage,
 };
 use nika_kernel::blob::{BlobError, BlobMetadata, BlobStoreDyn};
 use nika_kernel::{ToolErrorMeta, ToolResult};
@@ -296,6 +296,43 @@ async fn a_reported_path_alone_is_never_saved_and_the_task_fails_agent_007() {
     assert!(
         tools.captured_calls().is_empty(),
         "the reported path is never a source"
+    );
+}
+
+/// A turn that completed and reported its counts, whose declared save then fails
+/// NIKA-AGENT-007: the seat was asked, so the failure keeps what the adapter reported
+/// (`AgentEvent::HarnessTurnFailed`), once.
+#[tokio::test]
+async fn a_save_that_fails_after_the_turn_keeps_what_the_turn_reported() {
+    let mut outcome = HarnessOutcome::new("saved to ~/.codex/generated_images/x.png")
+        .with_stop_reason(HarnessStopReason::EndTurn);
+    outcome.usage = Some(TokenUsage::new(12, 5));
+    outcome.usage_source = Some(AdapterReport::PromptResult);
+    let turn = HarnessEvent::Completed {
+        outcome: Box::new(outcome),
+    };
+    let (verb, _, _) = seated(vec![reported("ig-1"), turn], MockToolExecutor::new());
+    let seen = Seen::default();
+    let err = verb
+        .run_observed(saving("./out/banner.png"), &seen)
+        .await
+        .expect_err("nothing received");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    let mut seat = SeatReport::new();
+    seat.stop_reason = Some("end_turn".to_owned());
+    seat.usage_source = Some("adapter_prompt_result");
+    let failed: Vec<AgentEvent> = (seen.0.lock().unwrap().iter())
+        .filter(|event| matches!(event, AgentEvent::HarnessTurnFailed { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        failed,
+        [AgentEvent::HarnessTurnFailed {
+            usage: Some(TokenUsage::new(12, 5)),
+            seat: Box::new(seat),
+            model_reported: None,
+            model_reported_source: None,
+        }]
     );
 }
 

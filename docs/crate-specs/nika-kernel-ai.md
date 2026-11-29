@@ -71,6 +71,19 @@ no store answer observed — pending or cancelled; a blob may or may not exist).
 is a response attestation: ACP prompt results name no model. `None` means the
 source is unspecified and is never treated as attested.
 
+`HarnessEvent::TurnFailed { outcome }` is a turn whose prompt went out and
+failed, sent once just before the error the stream ends with: the seat was
+asked and its cost is unknown (its adapter may have failed before its model
+answered), so the outcome is the asked turn's record (the text so far, the
+counts the prompt result carried or `None`, the latest context and cost
+estimate, the reported model, the notices), with no stop reason. A session
+that fails before its prompt sends none. For a lost sign-in the rule is: a lost
+sign-in counts no call unless the seat reported output with it; then it keeps
+its counts and counts one call, so it sends this beat, and otherwise none.
+`HarnessError::Unavailable` carries the lost sign-in as well as an absent or
+unpinned binary. Only the turn path of an agent session sends it; a one-shot
+completion profile never does, and its readers refuse a beat they do not know.
+
 `HarnessRequest.requested_service_tier` carries a declared
 `run.access.service_tier` as the file's own word (`standard` · `fast`). The
 session binds it to its adapter's native speed option; this crate names no

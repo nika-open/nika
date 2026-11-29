@@ -232,7 +232,8 @@ where
         .await?;
         Milestone::PromptWritten.reached(self.progress.as_ref());
 
-        let ended = self.pump(&session.session_id, &request, ID_PROMPT).await?;
+        let ended = self.pump(&session.session_id, &request, ID_PROMPT).await;
+        let ended = self.or_failed_turn(ended).await?;
         let outcome = self.follow_up(&session.session_id, &request, ended).await?;
         let _ = self
             .event_tx
@@ -275,7 +276,8 @@ where
         let params = prompt::params(session_id, &prompt, &[]);
         self.send_request(ID_FOLLOW_UP, wire::METHOD_SESSION_PROMPT, &params)
             .await?;
-        self.pump(session_id, request, ID_FOLLOW_UP).await
+        let ended = self.pump(session_id, request, ID_FOLLOW_UP).await;
+        self.or_failed_turn(ended).await
     }
 
     /// The main pump: route beats until the response to the prompt `prompt_id` closes the
@@ -297,13 +299,18 @@ where
                         reason: e.to_string(),
                     })? {
                         Incoming::Response { id, result } if id == prompt_id => {
+                            let usage = wire::prompt_usage(&result);
                             // NIK-275: a failed turn the adapter reports is never an answer.
+                            // The counts it sent beside the failure stay the turn's (`turn.rs`).
                             if let Some(failure) = wire::turn_failure(&result) {
+                                self.turn.counted(usage);
                                 return Err(failure);
                             }
-                            let usage = wire::prompt_usage(&result);
-                            let done: PromptResult = parse_payload(result, "session/prompt")?;
-                            self.media.check_stop(&done.stop_reason)?;
+                            let done: PromptResult = parse_payload(result, "session/prompt")
+                                .inspect_err(|_| self.turn.counted(usage.clone()))?;
+                            self.media
+                                .check_stop(&done.stop_reason)
+                                .inspect_err(|_| self.turn.counted(usage.clone()))?;
                             if let Some(completion) = self.completion
                                 && done.stop_reason != crate::authoring::acp::ACCEPTED_STOP
                             {
@@ -518,8 +525,21 @@ where
     /// agent path the ledger adds the last message, the reported counts, context, cost and
     /// model (`turn.rs`); a one-shot profile reads none of them.
     fn close_turn(&mut self, done: &PromptResult, usage: Option<TokenUsage>) -> HarnessOutcome {
-        let mut outcome = HarnessOutcome::new(std::mem::take(&mut self.output))
-            .with_stop_reason(HarnessStopReason::parse(&done.stop_reason));
+        let stop = HarnessStopReason::parse(&done.stop_reason);
+        self.turn_outcome(Some(stop), usage)
+    }
+
+    /// [`Self::close_turn`]'s outcome, with the stop reason the turn ended with, if it named
+    /// one: a failed turn names none (`turn.rs`).
+    fn turn_outcome(
+        &mut self,
+        stop: Option<HarnessStopReason>,
+        usage: Option<TokenUsage>,
+    ) -> HarnessOutcome {
+        let mut outcome = HarnessOutcome::new(std::mem::take(&mut self.output));
+        if let Some(stop) = stop {
+            outcome = outcome.with_stop_reason(stop);
+        }
         outcome.observed_model.clone_from(&self.observed_model);
         outcome.observed_model_source = self.observed_source;
         outcome.images = self.media.images();
@@ -1047,6 +1067,13 @@ pub(crate) fn signed_out() -> HarnessError {
     HarnessError::Unavailable {
         reason: SIGN_IN_EXPIRED.to_owned(),
     }
+}
+
+/// Whether `error` is the lost sign-in [`signed_out`] gives. The rule for a turn that fails
+/// with it (`turn.rs`): a lost sign-in counts no call unless the seat reported output with it;
+/// then it keeps its counts and counts one call.
+pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
+    matches!(error, HarnessError::Unavailable { reason } if reason == SIGN_IN_EXPIRED)
 }
 
 /// The failure an error answer to the prompt is. The adapter's typed kind it knows keeps its

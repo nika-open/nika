@@ -734,15 +734,23 @@ fn seat_tool_calls(raw: Option<&str>, voice: Voice) -> Vec<(String, Role)> {
     rows
 }
 
+/// One reported call on one line. Every text the row holds is escaped here, at display: the
+/// sink writes closed words for the kind and the status, but a journal another writer made may
+/// hold any string, and the row is shown as the trace holds it.
 fn tool_call_row(call: &serde_json::Value, voice: Voice) -> (String, Role) {
     let unknown = voice.say("unknown");
-    let kind = call["kind"].as_str().unwrap_or(unknown);
-    let status = call["status"].as_str().unwrap_or(unknown);
-    let title = call["title"]
-        .as_str()
-        .unwrap_or_default()
-        .escape_debug()
-        .to_string();
+    let shown = |key: &str, absent: &str| {
+        call[key]
+            .as_str()
+            .unwrap_or(absent)
+            .escape_debug()
+            .to_string()
+    };
+    let (kind, status, title) = (
+        shown("kind", unknown),
+        shown("status", unknown),
+        shown("title", ""),
+    );
     let asked = if call["asked"] == true {
         voice.say("asked")
     } else {
@@ -752,8 +760,8 @@ fn tool_call_row(call: &serde_json::Value, voice: Voice) -> (String, Role) {
     let text = fill(
         words,
         &[
-            ("{kind}", kind),
-            ("{status}", status),
+            ("{kind}", &kind),
+            ("{status}", &status),
             ("{asked}", asked),
             ("{title}", &title),
         ],
@@ -803,6 +811,24 @@ mod tool_call_detail_tests {
                 .contains("unreadable")
         );
         assert!(seat_tool_calls(None, Voice::default()).is_empty());
+    }
+
+    /// A row's kind, status and title reach the one-line display escaped: a journal another
+    /// writer made can hold a control character in any of them.
+    #[test]
+    fn a_rows_texts_are_escaped_on_their_line() {
+        let call = serde_json::json!({"kind": "exec\u{1b}[2J", "status": "done\r\n",
+            "asked": false, "title": "ls\u{7}"});
+        let raw = serde_json::json!({"calls": [{"call": call}], "recorded": 1});
+        let rendered = text(&raw);
+        assert!(
+            !rendered.chars().any(char::is_control),
+            "a control character reached the line"
+        );
+        assert!(
+            rendered.contains("· exec\\u{1b}[2J · done\\r\\n · not asked · ls\\u{7}"),
+            "{rendered}"
+        );
     }
 }
 

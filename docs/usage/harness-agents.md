@@ -896,22 +896,30 @@ Each harness `agent:` task journals, in order:
   still open). Its `harness_tool_call` holds the call's id, kind, title and
   status, the first 8 paths it named and the count of the others, the size in
   bytes of its raw input and output (never their content), how many updates
-  followed, and `asked`; an asked call joins its decision's row by
-  `tool_call_id`. The run's secrets are masked in the id, the title and each
-  path. A title is put on one line and kept up to 16 KiB as received; past
-  1 KiB it shows its first and last 512 bytes around the number of bytes left
-  out (`title_cut: true`), with no digest. A task records at most 256 calls;
-  past that, its last such row carries `harness_tool_calls_not_recorded`, the
-  exact number left out. The row is **the adapter's own report**, not
+  followed, and `asked`; an asked call joins its decision's row by `task`,
+  `attempt`, `iteration` and `tool_call_id`. A title is put on one line and
+  kept up to 16 KiB as received, an id up to 256 bytes and a path up to
+  4 KiB; the run's secrets are then masked in the id, the title and each path
+  (the head of a secret the 16 KiB or 4 KiB bound cut is masked from 4 bytes,
+  a shorter head stays), and only then is a title past 1 KiB cut to its first
+  and last 512 bytes around the number of bytes left out (`title_cut: true`),
+  with no digest. A token in a command line that the workflow never declared
+  as a secret is not masked. A `think` call keeps its row but not its title
+  (the thought): its `title` is empty and `title_bytes` keeps its size. A
+  task records at most 256 rows across its attempts and items; past that, one
+  last row carries `harness_tool_calls_not_recorded`, the number of rows left
+  out (a call reported again after Nika stopped remembering it, past 65,536
+  ended calls, counts again). A row the run's sink cannot read is written as
+  `***`, never a call. The row is **the adapter's own report**, not
   something Nika observed or judged: a call the adapter does not report has no
   row, and `permits:` still decides only what is asked. In particular, an
   adapter's own start-up is not a tool call: on 29 November 2026, a codex-acp
   1.13.1 session whose prompt forbade every tool still started 55 processes
   (a login shell and its children, MCP servers, `git` fetches), and a
   claude-agent-acp 0.81.1 session 14, none of them in a row. The rows are not
-  a list of every process a seat runs. No thought, plan or mode change is
-  recorded. The run's live view shows a task's latest 8 rows; the trace keeps
-  every recorded one;
+  a list of every process a seat runs. No thought chunk, plan update or mode
+  change of the session is recorded. The run's live view shows a task's
+  latest 8 rows; the trace keeps every recorded one;
 - one `agent_image_observed` per image: the digest and size of the received
   bytes, the local blob, the path the harness reported (never opened) and,
   under `images: { save: }`, the `saved_path` Nika wrote. `nika serve` lists

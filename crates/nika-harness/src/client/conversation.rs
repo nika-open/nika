@@ -102,7 +102,9 @@ where
             confined: None,
             turn: super::turn::TurnLedger::default(),
             title_offered: false,
+            title_call: None,
             close_offered: false,
+            tool_calls: super::tool_calls::ToolCalls::default(),
         };
         match driver.handshake(&setup, &offer, one_shot, &cwd).await {
             Err(error) => {

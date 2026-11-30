@@ -91,6 +91,36 @@ where
             || (self.agent_name.as_deref()).is_some_and(codex::reports_as_codex_acp)
     }
 
+    /// What the witness of what the harness does without asking says of the session's title on
+    /// codex-acp, once per session: whether Nika set it, or that the adapter names the session
+    /// itself with a second model call Nika does not see. `None` on any other adapter.
+    pub(super) fn unasked_title(&self) -> Option<String> {
+        if !self.on_codex_acp() {
+            return None;
+        }
+        let names_itself = "codex-acp then names the session itself after its first completed \
+             turn: 1.13.1, as read in its source, sends the first prompt's text to a second model \
+             of the same account for that, a call Nika does not see or prevent and the run's \
+             counts do not include.";
+        Some(match self.title_call {
+            Some(TitleCall::Accepted) => "Nika set the session's title before the first prompt \
+                 (`session/set_title` accepted)."
+                .to_owned(),
+            Some(TitleCall::Refused) => format!(
+                "The adapter refused the session title Nika offered (`session/set_title`); \
+                 {names_itself}"
+            ),
+            Some(TitleCall::Unanswered) => format!(
+                "The adapter did not answer the session title Nika offered \
+                 (`session/set_title`) in time; {names_itself}"
+            ),
+            None => format!(
+                "The adapter offers a client no session title \
+                 (`sessionCapabilities.title`); {names_itself}"
+            ),
+        })
+    }
+
     /// Give the session `session_id` its title when its adapter is codex-acp and advertised the
     /// capability. `None` otherwise: nothing is sent.
     ///

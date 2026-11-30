@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The tool calls an agent session's harness reports (ACP: a `tool_call` update creates one, the
+//! `tool_call_update`s that share its `toolCallId` change it), each sent once as
+//! `HarnessEvent::ToolCallObserved`: when it reaches a final status (`completed` or `failed`),
+//! or when the turn ends with it still open, at the last status it reported. A permission ask
+//! that names a call (`toolCall.toolCallId`) marks it asked, and its reply lane carries the id,
+//! so the ask's record and the call's join.
+//!
+//! What is kept of a call is what the kernel's `HarnessToolCall` keeps: its kind, title,
+//! status and paths, bounded in bytes, and the sizes of its raw input and output, never the
+//! values. Its content (diffs, terminals, text) and the plan and thought updates are not read.
+//!
+//! Bounds against a harness that reports without end: at most [`MAX_OPEN`] calls are followed at
+//! once (a new call past it sends the oldest one as it stands), and at most [`MAX_DONE`] ended
+//! calls are remembered, so that an update after a call's end sends nothing; past that bound a
+//! late update of a call not remembered reads as a new call. Only the turn path of an agent
+//! session follows calls; a one-shot completion profile reads none of this.
+
+use std::collections::BTreeSet;
+
+use nika_kernel::ai::harness::{HarnessEvent, HarnessToolCall};
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use super::Driver;
+
+/// The most calls followed at once.
+pub(super) const MAX_OPEN: usize = 256;
+/// The most ended calls remembered.
+pub(super) const MAX_DONE: usize = 65_536;
+
+/// The calls of the session, open and ended.
+#[derive(Debug, Default)]
+pub(super) struct ToolCalls {
+    /// The open calls, in the order they were created.
+    open: Vec<HarnessToolCall>,
+    /// The ids of the calls already sent.
+    done: BTreeSet<String>,
+}
+
+/// The id a tool call or an update names, when it names one.
+pub(super) fn id_of(fields: &Value) -> Option<&str> {
+    fields.get("toolCallId").and_then(Value::as_str)
+}
+
+impl ToolCalls {
+    /// What a session update changes: the calls it ends, and the oldest open one when a new
+    /// call is past [`MAX_OPEN`]. Any other update changes nothing.
+    pub(super) fn observe(&mut self, update: &Value) -> Vec<HarnessToolCall> {
+        let word = update.get("sessionUpdate").and_then(Value::as_str);
+        if !matches!(word, Some("tool_call" | "tool_call_update")) {
+            return Vec::new();
+        }
+        let Some(id) = id_of(update) else {
+            return Vec::new();
+        };
+        let (mut sent, at) = self.follow(id);
+        let Some(call) = at.and_then(|at| self.open.get_mut(at)) else {
+            return sent;
+        };
+        if word == Some("tool_call_update") {
+            call.count_update();
+        }
+        apply(call, update);
+        if call.status().is_final()
+            && let Some(at) = at
+        {
+            let call = self.open.remove(at);
+            self.remember(&call);
+            sent.push(call);
+        }
+        sent
+    }
+
+    /// A permission ask about the call `tool_call` names: the call is marked asked (followed
+    /// from here when it was not yet), with what the ask says of it. Returns the oldest open
+    /// call when following this one goes past [`MAX_OPEN`].
+    pub(super) fn asked(&mut self, tool_call: &Value) -> Vec<HarnessToolCall> {
+        let Some(id) = id_of(tool_call) else {
+            return Vec::new();
+        };
+        let (sent, at) = self.follow(id);
+        if let Some(call) = at.and_then(|at| self.open.get_mut(at)) {
+            apply(call, tool_call);
+            call.mark_asked();
+        }
+        sent
+    }
+
+    /// Every open call, in the order they were created, at the turn's end.
+    pub(super) fn drain(&mut self) -> Vec<HarnessToolCall> {
+        let open = std::mem::take(&mut self.open);
+        for call in &open {
+            self.remember(call);
+        }
+        open
+    }
+
+    /// Where the call `id` is followed (`None` once it was sent), followed from here when it
+    /// is new; and the oldest open call, when a new one is past [`MAX_OPEN`].
+    fn follow(&mut self, id: &str) -> (Vec<HarnessToolCall>, Option<usize>) {
+        let call = HarnessToolCall::new(id);
+        if self.done.contains(call.tool_call_id()) {
+            return (Vec::new(), None);
+        }
+        if let Some(at) =
+            (self.open.iter()).position(|open| open.tool_call_id() == call.tool_call_id())
+        {
+            return (Vec::new(), Some(at));
+        }
+        let mut sent = Vec::new();
+        if self.open.len() >= MAX_OPEN {
+            let oldest = self.open.remove(0);
+            self.remember(&oldest);
+            sent.push(oldest);
+        }
+        self.open.push(call);
+        (sent, Some(self.open.len() - 1))
+    }
+
+    /// Remember that `call` was sent, while the bound leaves room.
+    fn remember(&mut self, call: &HarnessToolCall) {
+        if self.done.len() < MAX_DONE {
+            self.done.insert(call.tool_call_id().to_owned());
+        }
+    }
+}
+
+/// Fold the fields a creation, an update or an ask carries into `call`: a field present
+/// replaces the earlier value, an absent or `null` one leaves it.
+fn apply(call: &mut HarnessToolCall, fields: &Value) {
+    if let Some(title) = fields.get("title").and_then(Value::as_str) {
+        call.set_title(title);
+    }
+    if let Some(kind) = fields.get("kind").and_then(Value::as_str) {
+        call.set_kind(kind);
+    }
+    if let Some(status) = fields.get("status").and_then(Value::as_str) {
+        call.set_status(status);
+    }
+    if let Some(locations) = fields.get("locations").and_then(Value::as_array) {
+        let paths = locations
+            .iter()
+            .filter_map(|location| location.get("path").and_then(Value::as_str));
+        call.set_locations(paths);
+    }
+    if let Some(bytes) = fields.get("rawInput").and_then(size_of) {
+        call.set_raw_input_bytes(bytes);
+    }
+    if let Some(bytes) = fields.get("rawOutput").and_then(size_of) {
+        call.set_raw_output_bytes(bytes);
+    }
+}
+
+/// The size of `value` written as compact JSON, in bytes, counted without keeping the text;
+/// `None` for `null`.
+fn size_of(value: &Value) -> Option<u64> {
+    if value.is_null() {
+        return None;
+    }
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, value).ok()?;
+    Some(count.0)
+}
+
+/// A writer that only counts the bytes written to it.
+struct ByteCount(u64);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.0 = self.0.saturating_add(n);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<R, W> Driver<R, W>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    /// Send each call, in order (best effort, as every beat: a stream no one reads drops it).
+    pub(super) async fn send_tool_calls(&mut self, calls: Vec<HarnessToolCall>) {
+        for call in calls {
+            let beat = HarnessEvent::ToolCallObserved {
+                call: Box::new(call),
+            };
+            let _ = self.event_tx.send(Ok(beat)).await;
+        }
+    }
+
+    /// At a turn's end, on the agent path: send every call still open, at its last status.
+    pub(super) async fn end_tool_calls(&mut self) {
+        if self.completion.is_none() {
+            let open = self.tool_calls.drain();
+            self.send_tool_calls(open).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

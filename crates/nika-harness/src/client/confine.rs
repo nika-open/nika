@@ -159,7 +159,7 @@ where
         let release = self.agent_version.as_deref();
         let boundary = (self.agent_name.as_deref())
             .and_then(|name| HarnessBoundary::for_release(name, release));
-        let (mode, selected, unasked) = if let Some(boundary) = boundary {
+        let (mode, selected, mut unasked) = if let Some(boundary) = boundary {
             let writes = confinement == HarnessConfinement::WorkspaceWrite;
             let wanted = boundary.row().mode_for_writes(writes);
             self.select_confined(sid, session, config, wanted, &boundary)
@@ -174,6 +174,12 @@ where
             );
             (current, false, unasked)
         };
+        // On codex-acp: whether Nika set the session's title, or that the adapter names it with a
+        // second model call (`title.rs`).
+        if let Some(title) = self.unasked_title() {
+            unasked.push(' ');
+            unasked.push_str(&title);
+        }
         self.confined.clone_from(&mode);
         let _ = self
             .event_tx

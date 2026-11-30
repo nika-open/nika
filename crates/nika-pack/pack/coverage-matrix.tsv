@@ -368,6 +368,8 @@ verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime
 verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime/trace/028-tool-call-open-at-turn-end
 verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime/trace/029-tool-call-cap-row
 verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime/trace/030-tool-call-row-withheld
+verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime/trace/031-tool-call-cut-inside-a-character
+verbs	(harness-tool-call-observation)	journal-evidence	conformance/tests/runtime/trace/032-tool-call-fan-out-join-and-cap
 composition	NIKA-COMP-001	check-reject	conformance/tests/deep/composition/013-pinned-registry-child-refused
 composition	(positive)	positive-check	conformance/tests/deep/composition/014-relative-child-accepted
 verbs	(positive)	positive-check	conformance/tests/core/prompt-files/001-prompt-file-inside-the-read-boundary-passes

@@ -63,6 +63,19 @@ cut to its shown line (`HarnessToolCall::shown_title`), setting `title_cut`.
 A `think` row's title (the agent's thought) is emptied first, whoever wrote the
 row, `title_cut` false and `title_bytes` kept.
 
+The rule is one rule, not an order of steps, and `secret/tool_calls/tests/sweep.rs`
+holds it the way the notices' sweep does: five canaries, each written as given,
+JSON-escaped and with its blanks broken over lines, at every offset across the
+shown title's head end and tail start and the title's and a path's receive
+bounds (1,037 cases, pinned), with one oracle: no 4 bytes in a row of any
+form of the canary in any text of the row, the row still read, its filler in
+view and a cut text still marked, and a near miss kept whole. Three mutants die
+by it: no head rule at a receive bound, the display cut before the mask, and a
+path folded but not masked. The id is outside the sweep: it has no head rule,
+so an id the kernel's 256-byte bound cut may keep the head of a secret, and a
+short secret can mask two ids into one (spec 17 states the first, the usage
+page both).
+
 ### Native input capability
 
 The shared engine identity advertises `inputsLiteral` for the CLI's bounded

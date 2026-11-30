@@ -152,8 +152,9 @@ pub enum AgentEvent {
         /// The call, its texts bounded by the harness client.
         call: Box<nika_kernel::ai::harness::HarnessToolCall>,
     },
-    /// How many more tool calls the seat reported than a task records: a consumer's bound
-    /// (the runtime's per-task cap) left them out. The verb never sends it.
+    /// How many more tool calls the seat reported than a consumer records: its bound left them
+    /// out (the runtime's buffer, one per task or per `for_each` item, writes it where the first
+    /// one would have been). The verb never sends it.
     HarnessToolCallsNotRecorded {
         /// The calls left out.
         count: u64,

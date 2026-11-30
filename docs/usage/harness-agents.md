@@ -867,7 +867,14 @@ bold words.
 
 ## Reading the trace
 
-Each harness `agent:` task journals, in order:
+Each harness `agent:` task journals the frames below when it settles, after
+its `task_retrying` frames and before its terminal frame (or, for a run paused
+at an ask, its `workflow_paused` frame). They come in the order the adapter's
+events arrived, each attempt's session mode first: a decision, a refused call,
+a tool call's row and an image are interleaved as they happened, not grouped
+by kind.
+Each carries the attempt it came from, so a row is placed by its `attempt`,
+never by the `task_retrying` frames before it:
 
 - one `permit_checked` with plane `agent`, gate `session mode · <mode>` and
   decision `confine` (the measured mode was selected) or `unmeasured` (the
@@ -887,7 +894,8 @@ Each harness `agent:` task journals, in order:
   otherwise the ask's kind with its program or paths (an unresolvable path
   reads `<unresolved>`). When the ask names its tool call, the row carries
   that call's `tool_call_id`. A run paused on that question still journals the
-  task's decisions, just before its `workflow_paused` frame;
+  task's decisions, just before its `workflow_paused` frame, the paused one
+  naming its call;
 - one `permit_checked` with decision `deny` for each file or terminal method the
   harness called and Nika refused;
 - one `agent_tool_call_observed` per tool call the adapter reported, asked or
@@ -897,22 +905,33 @@ Each harness `agent:` task journals, in order:
   status, the first 8 paths it named and the count of the others, the size in
   bytes of its raw input and output (never their content), how many updates
   followed, and `asked`; an asked call joins its decision's row by `task`,
-  `attempt`, `iteration` and `tool_call_id`. A title is put on one line and
-  kept up to 16 KiB as received, an id up to 256 bytes and a path up to
-  4 KiB; the run's secrets are then masked in the id, the title and each path
-  (the head of a secret the 16 KiB or 4 KiB bound cut is masked from 4 bytes,
-  a shorter head stays), and only then is a title past 1 KiB cut to its first
-  and last 512 bytes around the number of bytes left out (`title_cut: true`),
-  with no digest. A token in a command line that the workflow never declared
-  as a secret is not masked. A `think` call keeps its row but not its title
-  (the thought): its `title` is empty and `title_bytes` keeps its size. A
+  `attempt`, `iteration` and `tool_call_id`. A title is kept up to 16 KiB as
+  received, an id up to 256 bytes and a path up to 4 KiB; then the title and
+  each path are put on one line (the id is not) and the run's secrets are
+  masked in the id, the title and each path. In a title or a path, the head of
+  a secret the 16 KiB or 4 KiB bound cut is masked from 4 bytes (a shorter
+  head stays). An id has no such rule: an id past 256 bytes may keep the head
+  of a secret its bound cut. Masking a short secret can also make two ids
+  equal: with a secret `1`, `call_1` and `call_11` both read `call_***`, and a
+  decision about either then joins both rows. Only then is a title past
+  1 KiB cut to its longest head and tail of at most 512 bytes around the
+  number of bytes left out (`title_cut: true`), with no digest. A token in a
+  command line that the workflow never declared as a secret is not masked. A
+  `think` call keeps its row but not its title (the thought): its `title` is
+  empty and `title_bytes` keeps its size. A
   task records at most 256 rows across its attempts and items; past that, one
   last row carries `harness_tool_calls_not_recorded`, the number of rows left
   out (a call reported again after Nika stopped remembering it, past 65,536
-  ended calls, counts again). A row the run's sink cannot read is written as
-  `***`, never a call. The row is **the adapter's own report**, not
-  something Nika observed or judged: a call the adapter does not report has no
-  row, and `permits:` still decides only what is asked. In particular, an
+  ended calls, counts again). In memory the bound is per item: Nika keeps up
+  to 256 rows for each item of a `for_each` task until the items join, so a
+  task of n items holds up to n × 256 while its trace keeps 256, always the
+  same rows whichever item finished first. A call whose ask paused the run has
+  no row, nor has any call still open then: the turn did not end, so the
+  adapter's last statuses were never read; its decision still names it, and
+  the calls that ended before the ask have their rows. A row the run's sink
+  cannot read is written as `***`, never a call. The row is **the adapter's
+  own report**, not something Nika observed or judged: a call the adapter does
+  not report has no row, and `permits:` still decides only what is asked. In particular, an
   adapter's own start-up is not a tool call: on 29 November 2026, a codex-acp
   1.13.1 session whose prompt forbade every tool still started 55 processes
   (a login shell and its children, MCP servers, `git` fetches), and a

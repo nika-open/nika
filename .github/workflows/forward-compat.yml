@@ -1,4 +1,4 @@
-name: Forward-compat — API surface + semver
+name: Forward-compat — semver
 
 on:
   pull_request:
@@ -13,52 +13,26 @@ permissions:
   contents: read
 
 jobs:
-  public-api:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
-        with:
-          toolchain: nightly
-
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
-
-      - name: Install cargo-public-api
-        run: cargo install cargo-public-api --locked
-
-      - name: Detect public API changes (diff vs base)
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          for crate in crates/*/Cargo.toml; do
-            name=$(basename "$(dirname "$crate")")
-            echo "::group::$name public API diff"
-            cargo public-api --package "$name" \
-              --diff-git-checkouts "$BASE_SHA" "$HEAD_SHA" \
-              --deny added --deny changed --deny removed || {
-                echo "::warning title=API change::$name has unannotated public API change"
-              }
-            echo "::endgroup::"
-          done
-
+  # The public API itself is compared by public-api.yml: every covered crate against its
+  # committed public-api.txt, with a pinned cargo-public-api, failing on any difference.
+  # A second, diff-against-base copy of that check here stopped comparing anything when an
+  # unpinned cargo-public-api dropped the option it used, so it was removed.
   semver-checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
       - uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2
         with:
-          # nika-fx, nika-onboard and nika-store are publish=true (nika-bm25
-          # class) but have no crates.io release yet — the action hard-errors
+          # nika-fx and nika-store are publish=true (nika-bm25 class), and nika-graph
+          # and nika-onboard declare no `publish` key, so cargo treats them as
+          # publishable; none has a crates.io release yet — the action hard-errors
           # on the registry lookup for a never-published crate. Remove each at
           # its first release.
           exclude: nika-fx,nika-onboard,nika-graph,nika-store

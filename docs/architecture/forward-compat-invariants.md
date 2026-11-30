@@ -75,8 +75,10 @@ can never construct via `MyStruct { a, b }` literal — must use
 **Impact**: Adding a field (e.g., `pub memory: Option<MemoryDirective>` to
 `InferRequest` in the 2.0 Connectome era) is NOT a breaking change.
 
-**Rule**: If you forget `#[non_exhaustive]` on a public type, CI fails via
-`cargo public-api --diff-git-checkouts`.
+**Rule**: If you forget `#[non_exhaustive]` on a public type, the public API
+snapshot shows it: on every PR, `public-api.yml` compares each covered crate's
+`cargo public-api` output with its committed `public-api.txt` and fails on any
+difference.
 
 ### 3. Versioned file formats with explicit `schema:` field <!-- FCI-003 -->
 
@@ -212,12 +214,13 @@ features follow strict semver.
 
 ### 8. Public API discipline via CI <!-- FCI-008 -->
 
-**Pattern**: Every PR runs `cargo public-api --diff-git-checkouts` and
-`cargo semver-checks check-release` to catch accidental breaking changes
+**Pattern**: Every PR compares each covered crate's public API with its
+committed `public-api.txt` (`public-api.yml`, a pinned `cargo public-api`) and
+runs `cargo semver-checks check-release`, to catch accidental breaking changes
 before merge.
 
 **CI gates**:
-- `cargo public-api` — alerts on any public API surface change
+- `cargo public-api` — fails on any difference from the committed `public-api.txt`
 - `cargo semver-checks` — detects breaking changes (SemVer-checked)
 - `cargo deny check` — license + advisories + workspace layer rules
 - `cargo machete` — unused dependencies
@@ -463,8 +466,9 @@ minors additive-only releases.
   default `None` today
 - `lib.rs` — `pub mod cancel; pub mod plugin; pub mod sandbox; pub mod observability;`
 
-**Verification**: CI runs `cargo public-api --diff-git-checkouts` plus
-`cargo semver-checks check-release` on every PR. Any change to a reserved
+**Verification**: on every PR, CI compares each covered crate's public API with
+its committed `public-api.txt` (`public-api.yml`) and runs
+`cargo semver-checks check-release`. Any change to a reserved
 trait or DTO that is not strictly additive fails the gate.
 
 **Rationale**: once the 2.0 Connectome and the later-1.x WASM plugins start landing,
@@ -518,7 +522,8 @@ Every crate admitted to the Diamond workspace passes Gate 12 verification:
 - [ ] Public fields only on `#[non_exhaustive]` structs (FCI-016) — surface-locked
       by `cargo public-api` for the covered crates
 - [ ] `schema:` on all file formats
-- [ ] `cargo public-api --diff-git-checkouts main HEAD` green
+- [ ] `public-api.yml` green: `cargo public-api -p <crate> --omit auto-trait-impls`
+      equals the crate's committed `public-api.txt`
 - [ ] `cargo semver-checks check-release` green
 - [ ] Reserved error code ranges respected
 

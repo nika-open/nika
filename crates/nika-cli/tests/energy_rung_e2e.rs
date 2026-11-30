@@ -25,7 +25,9 @@
 //! refresh.
 
 use std::io::Write as _;
-use std::process::Command;
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 fn check(yaml: &str) -> (i32, String) {
     // Tests run in-parallel in ONE process: the dir must be unique per
@@ -42,7 +44,7 @@ fn check(yaml: &str) -> (i32, String) {
     let path = dir.join("wf.nika");
     let mut f = std::fs::File::create(&path).expect("fixture file");
     f.write_all(yaml.as_bytes()).expect("fixture body");
-    let out = Command::new(env!("CARGO_BIN_EXE_nika"))
+    let out = hostless::command(env!("CARGO_BIN_EXE_nika"))
         .current_dir(&dir)
         .args(["check", path.to_str().expect("utf8")])
         .output()

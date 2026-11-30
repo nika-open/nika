@@ -117,6 +117,7 @@ uuid     = { workspace = true }   # test fixtures mint EventIds (the last prod u
 expectrl = { workspace = true }   # PTY e2e · the wizard conversation is TTY-gated — unreachable
                                   # from piped harnesses by construction (tests/wizard_pty.rs · unix)
 unicode-width = "0.2"             # the VT screen the workspace PTY suite reads (tests/workspace_pty.rs reuses nika-tui's tests/qa_support/vt.rs)
+signal-hook   = "0.3"             # the plain PTY proofs catch SIGINT with its default action kept, so their children start with it at default whatever launched the suite (already in the tree through crossterm)
 serde         = { workspace = true } # the pack_examples_family manifest rows (derive)
 serde_yaml_bw = { workspace = true } # parsing that manifest — the panic-free fork already in the tree (nika-builtin)
 

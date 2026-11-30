@@ -19,7 +19,9 @@
 //! guard-blind class.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 fn spec_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("NIKA_SPEC_DIR") {
@@ -41,7 +43,7 @@ fn spec_dir() -> PathBuf {
 /// stream — the same projection reference/differential.py reads) plus
 /// the run's verdict bit.
 fn run_observed(workflow: &Path) -> (std::collections::BTreeMap<String, String>, bool) {
-    let out = Command::new(env!("CARGO_BIN_EXE_nika"))
+    let out = hostless::command(env!("CARGO_BIN_EXE_nika"))
         .arg("run")
         .arg(workflow)
         .arg("--json")

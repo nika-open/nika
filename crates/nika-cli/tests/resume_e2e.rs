@@ -35,12 +35,15 @@
 use std::io::Write as _;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
     let home = std::env::temp_dir()
         .join("nika-resume-e2e")
         .join(format!("home-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("isolated home");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut command = hostless::command(env!("CARGO_BIN_EXE_nika"));
     command.env("HOME", home);
     command
 }

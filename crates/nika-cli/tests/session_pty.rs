@@ -26,6 +26,9 @@ use expectrl::{Eof, Expect};
 mod loopback_model;
 use loopback_model::{CHOICE, Model, SAID};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 type LoggedSession = Session<UnixProcess, LogStream<PtyStream, std::io::Stderr>>;
 
 fn bin() -> &'static str {
@@ -69,7 +72,7 @@ fn rig(name: &str) -> (tempfile::TempDir, tempfile::TempDir) {
 #[test]
 fn a_pipe_is_the_concierge_and_the_tty_is_the_session() {
     let (project, home) = rig("door");
-    let piped = Command::new(bin())
+    let piped = hostless::command(bin())
         .current_dir(project.path())
         .env("NO_COLOR", "1")
         .env("TERM", "dumb")
@@ -100,7 +103,7 @@ fn a_pipe_is_the_concierge_and_the_tty_is_the_session() {
     // question; a fact answers with no choice made; the first line only an
     // intelligence answers asks the first screen in context; the choice
     // « 4 » (no conversational AI) resumes that line; the close.
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.current_dir(project.path())
         .env("NO_COLOR", "1")
         .env("TERM", "xterm-256color")
@@ -171,7 +174,7 @@ fn the_kept_choice_opens_the_session_without_asking() {
         "{\"kind\":{\"kind\":\"none\"},\"model\":null,\"chosen_at\":\"2026-09-03T00:00:00Z\"}",
     )
     .expect("preference");
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.current_dir(project.path())
         .env("NO_COLOR", "1")
         .env("TERM", "xterm-256color")
@@ -263,7 +266,7 @@ fn a_refused_knowledge_override_waits_then_resumes_on_the_plain_loop() {
 #[test]
 fn nika_thread_is_an_unrecognized_subcommand() {
     let (project, home) = rig("thread");
-    let out = Command::new(bin())
+    let out = hostless::command(bin())
         .arg("thread")
         .current_dir(project.path())
         .env("NO_COLOR", "1")
@@ -299,7 +302,7 @@ fn bare_nika_opens_the_renderer_and_nika_tui_zero_keeps_the_plain_loop() {
     let (project, home) = rig("bare-door");
     let model = Model::start();
     Model::chosen_in(home.path());
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.current_dir(project.path())
         .env_remove("NIKA_TUI")
         .env("NO_COLOR", "1")
@@ -325,7 +328,7 @@ fn bare_nika_opens_the_renderer_and_nika_tui_zero_keeps_the_plain_loop() {
     session.expect(Eof).expect("closes");
     assert_eq!(exit_code(&mut session), 0);
 
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.current_dir(project.path())
         .env("NIKA_TUI", "0")
         .env("NO_COLOR", "1")

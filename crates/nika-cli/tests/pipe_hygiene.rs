@@ -13,11 +13,15 @@
 //! every unix tool in a pipeline says.
 
 #[cfg(unix)]
+#[path = "support/hostless.rs"]
+mod hostless;
+
+#[cfg(unix)]
 #[test]
 fn a_closed_pipe_dies_clean_with_the_unix_code() {
     use std::fmt::Write as _;
     use std::io::{BufRead as _, BufReader, Write as _};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -42,7 +46,7 @@ fn a_closed_pipe_dies_clean_with_the_unix_code() {
         .write_all(yaml.as_bytes())
         .expect("fixture body");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nika"))
+    let mut child = hostless::command(env!("CARGO_BIN_EXE_nika"))
         .arg("run")
         .arg(&wf)
         .args(["--model", "mock/echo"])

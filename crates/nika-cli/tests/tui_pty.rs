@@ -54,6 +54,9 @@ use expectrl::stream::log::LogStream;
 use expectrl::{Eof, Expect};
 use loopback_model::{Model, SAID};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 type LoggedSession = Session<UnixProcess, LogStream<PtyStream, std::io::Stderr>>;
 
 const CURSOR_QUERY: &str = "\x1b[6n";
@@ -148,7 +151,7 @@ fn exit_code<W: std::io::Write>(
 /// The candidate the compiler returns for this intent through its own
 /// machine document — the parity oracle for the bytes the session landed.
 fn compiled_candidate(project: &Path, intent: &str) -> String {
-    let out = Command::new(bin())
+    let out = hostless::command(bin())
         .current_dir(project)
         .env("NIKA_KEYCHAIN", "off")
         .args(["compile", intent, "--json", "--fresh"])
@@ -264,7 +267,7 @@ fn help_is_answered_by_the_engine_inside_the_viewport() {
 #[test]
 fn tui_on_a_pipe_keeps_the_concierge_and_writes_no_escape_sequence() {
     let (project, home, _model) = rig("pipe");
-    let out = Command::new(bin())
+    let out = hostless::command(bin())
         .current_dir(project.path())
         .env("NO_COLOR", "1")
         .env("TERM", "xterm-256color")
@@ -343,7 +346,7 @@ type TeeSession = Session<UnixProcess, LogStream<PtyStream, Tee>>;
 /// The bare `nika` command on a PTY in `project` with `home`, `model` serving
 /// its kept intelligence (the `vllm` route's base URL override).
 fn tui_command(project: &Path, home: &Path, model: &Model, term: &str) -> Command {
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.current_dir(project)
         .env_remove("CLICOLOR")
         .env_remove("CLICOLOR_FORCE")

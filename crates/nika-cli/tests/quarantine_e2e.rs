@@ -33,8 +33,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// A hermetic run-signing key pair on disk (minisign is a dev-dep): the

@@ -474,6 +474,12 @@ fn the_typed_choice_reads_without_colour_and_in_ascii() {
 /// `Enter` on a command keeps it in the box for the human's turn, the hint
 /// saying so, and `Ctrl+C` says the Run is not stopped here. Once the Run
 /// settles the command still waits; the human's own `Enter` sends it.
+///
+/// The Run's settled card is painted while its turn still closes, and an
+/// `Enter` read then is the busy one: the command waits again. The human's
+/// turn is the idle row the press heard during the Run left armed (« any key
+/// stays »), which the busy row never says; only then is `Enter` pressed, and
+/// it disarms that row and sends the command.
 #[test]
 fn a_command_chosen_while_a_run_works_waits_for_the_turn() {
     let rig = Rig::new("open-ux-busy");
@@ -506,12 +512,14 @@ fn a_command_chosen_while_a_run_works_waits_for_the_turn() {
         screen.contains("a Run is under way and is not stopped")
     });
     term.wait_workspace_frame("the Run settled, the command still waiting", |screen| {
-        screen.contains("settled · succeeded") && screen.contains("nika › /status")
+        screen.contains("settled · succeeded")
+            && screen.contains("nika › /status")
+            && screen.contains("any key stays")
     });
     term.send("\r");
     // Sent, the box is empty again (the conversation echoes the line).
     term.wait_workspace_frame("the command sent by the human's own Enter", |screen| {
-        screen.contains("Ask, change, or run")
+        screen.contains("Ask, change, or run") && !screen.contains("any key stays")
     });
     terminate(&mut term);
     rig.no_model_call("a run, the palette and a waiting command");

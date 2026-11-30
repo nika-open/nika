@@ -20,13 +20,18 @@
 //! compiler makes of a sentence is the Arena's business.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use expectrl::process::unix::{PtyStream, UnixProcess, WaitStatus};
 use expectrl::session::{OsSession, Session};
 use expectrl::stream::log::LogStream;
 use expectrl::{Eof, Expect};
+
+#[path = "support/hostless.rs"]
+mod hostless;
+
+#[path = "support/foreground_interrupt.rs"]
+mod foreground_interrupt;
 
 type LoggedSession = Session<UnixProcess, LogStream<PtyStream, std::io::Stderr>>;
 
@@ -61,7 +66,7 @@ fn open_session(project: &Path, home: &Path) -> LoggedSession {
 
 /// [`open_session`] with extra environment (a seat's endpoint and key).
 fn open_session_with(project: &Path, home: &Path, env: &[(&str, &str)]) -> LoggedSession {
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -73,6 +78,9 @@ fn open_session_with(project: &Path, home: &Path, env: &[(&str, &str)]) -> Logge
         .env("NIKA_TUI", "0")
         .env("HOME", home)
         .env("NIKA_KEYCHAIN", "off");
+    // `Ctrl+C` reaches the session as the line discipline's SIGINT, whatever
+    // started this suite.
+    foreground_interrupt::for_children();
     let session = OsSession::spawn(cmd).expect("pty spawn");
     let mut session = expectrl::session::log(session, std::io::stderr()).expect("log tee");
     session.set_expect_timeout(Some(Duration::from_secs(120)));
@@ -93,7 +101,7 @@ fn exit_code(session: &mut LoggedSession) -> i32 {
 /// The candidate the compiler returns for this intent through its own
 /// machine document — the parity oracle for the bytes the session landed.
 fn compiled_candidate(project: &Path, intent: &str) -> String {
-    let out = Command::new(bin())
+    let out = hostless::command(bin())
         .current_dir(project)
         .env("NIKA_KEYCHAIN", "off")
         .args(["compile", intent, "--json", "--fresh"])
@@ -708,7 +716,7 @@ fn a_stated_schedule_is_declared_only_when_activated() {
     session.send_line("/quit").expect("quit");
     session.expect(Eof).expect("closes");
     assert_eq!(exit_code(&mut session), 0);
-    let arm = Command::new(bin())
+    let arm = hostless::command(bin())
         .arg("arm")
         .current_dir(project.path())
         .env("NO_COLOR", "1")
@@ -803,34 +811,41 @@ fn a_composite_paste_at_the_consent_prompt_is_one_datum() {
 
 /// A loopback endpoint that accepts and never answers: the seat call it
 /// receives stalls until the door gives up (or the caller leaves). Returns
-/// the base URL an openai-compatible route reads from `NIKA_OPENAI_BASE_URL`.
-fn stall_server() -> String {
+/// the base URL an openai-compatible route reads from `NIKA_OPENAI_BASE_URL`,
+/// and one message per `POST` it holds, sent once its first bytes are read.
+fn stall_server() -> (String, std::sync::mpsc::Receiver<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let port = listener.local_addr().expect("addr").port();
+    let (posted, held) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("stall".to_owned())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
+                let posted = posted.clone();
                 let _ = std::thread::Builder::new()
                     .name("stall-conn".to_owned())
                     .spawn(move || {
                         let mut sink = [0u8; 4096];
-                        let _ = std::io::Read::read(&mut &stream, &mut sink);
+                        let read = std::io::Read::read(&mut &stream, &mut sink).unwrap_or(0);
+                        if sink[..read].starts_with(b"POST ") {
+                            let _ = posted.send(());
+                        }
                         std::thread::sleep(Duration::from_secs(120));
                         drop(stream);
                     });
             }
         });
-    format!("http://127.0.0.1:{port}")
+    (format!("http://127.0.0.1:{port}"), held)
 }
 
 /// K · the plain session during a seat call that never returns: `Ctrl+C`
 /// (the line discipline's SIGINT, the plain loop keeps no raw mode) ends
-/// the door at once; nothing was written.
+/// the door at once; nothing was written. The press waits for the call to
+/// reach the endpoint, never a fixed time a loaded machine may not cover.
 #[test]
 fn ctrl_c_during_a_stalled_seat_call_leaves_the_plain_session() {
     let (project, home) = rig("stall-plain");
-    let base = stall_server();
+    let (base, held) = stall_server();
     let mut session = open_session_with(
         project.path(),
         home.path(),
@@ -854,7 +869,8 @@ fn ctrl_c_during_a_stalled_seat_call_leaves_the_plain_session() {
     session
         .send_line("Que penses-tu de ce projet ?")
         .expect("a line only a seat answers");
-    std::thread::sleep(Duration::from_millis(1500));
+    held.recv_timeout(Duration::from_secs(120))
+        .expect("the seat call reaches the stalling endpoint");
     let pressed = Instant::now();
     session.send("\x03").expect("Ctrl+C");
     session.expect(Eof).expect("the door ends");

@@ -3,13 +3,17 @@
 
 //! Typing over a long settings list stays instant. Each keystroke's own work
 //! (the edit, the rows its filter shows, the selection, and one whole frame
-//! derived and painted from them) is timed alone, never the suite around it,
-//! in the debug build a developer preview ships. The sentence is typed in a
-//! few rounds and the quickest round is judged: another build on the machine
-//! only ever slows a round down, while a per-row search that allocates, or a
+//! derived and painted from them) is measured alone, never the suite around
+//! it, in the debug build a developer preview ships. It is measured on this
+//! thread's CPU clock, which leaves out the time other processes take (a wall
+//! clock counted it, and a gate at a load of 14 saw 30 ms in the quickest
+//! round). A busy machine can still raise that clock somewhat (the work lands
+//! on an efficiency core, or the frequency throttles), and it does not count
+//! time a keystroke spends blocked or on another thread, which this path does
+//! not do; the failure prints the wall time beside it. The sentence is typed in
+//! a few rounds and the quickest round is judged, as a core shared with
+//! another process can still slow one; a per-row search that allocates, or a
 //! check that walks the list once per row, slows every round past the budget.
-//! Under nextest this module runs alone (`.config/nextest.toml` gives it every
-//! test slot): beside the whole suite, all three rounds could miss the budget.
 
 #![allow(clippy::expect_used)]
 
@@ -58,9 +62,18 @@ fn catalogue() -> Waiting {
     ))
 }
 
+/// The CPU time this thread has used so far: the work done on it, without the
+/// time it waited for a core.
+fn thread_cpu() -> Duration {
+    nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID)
+        .expect("this thread's CPU clock")
+        .into()
+}
+
 /// One round: the sentence typed over a fresh list, each keystroke's work
-/// timed alone; its average and median per keystroke.
-fn round(waiting: &Waiting) -> (Duration, Duration) {
+/// measured alone; its CPU average and median per keystroke, and its wall
+/// average.
+fn round(waiting: &Waiting) -> (Duration, Duration, Duration) {
     let mut state = UiState::new(Presentation::Focus, false, (120, 40));
     state.waiting = waiting.clone();
     let mut composer = Composer::new();
@@ -68,13 +81,16 @@ fn round(waiting: &Waiting) -> (Duration, Duration) {
     composer.follow(waiting);
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
     let mut took = Vec::new();
+    let mut wall = Duration::ZERO;
     for c in TYPED.chars() {
-        let started = Instant::now();
+        let began = Instant::now();
+        let started = thread_cpu();
         assert!(composer.own_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
         terminal
             .draw(|frame| crate::render::draw_focus(frame, &state, &composer))
             .expect("draw");
-        took.push(started.elapsed());
+        took.push(thread_cpu().saturating_sub(started));
+        wall += began.elapsed();
     }
     assert_eq!(took.len(), 40, "forty keystrokes");
     assert_eq!(composer.own_reply(), TYPED, "every key reached the field");
@@ -84,20 +100,21 @@ fn round(waiting: &Waiting) -> (Duration, Duration) {
     );
     let average = took.iter().sum::<Duration>() / 40;
     took.sort_unstable();
-    (average, took[took.len() / 2])
+    (average, took[took.len() / 2], wall / 40)
 }
 
 #[test]
 fn typing_over_a_long_list_keeps_each_keystroke_under_its_budget() {
     let waiting = catalogue();
-    let rounds: Vec<(Duration, Duration)> = (0..ROUNDS).map(|_| round(&waiting)).collect();
-    let (average, median) = rounds
+    let rounds: Vec<(Duration, Duration, Duration)> =
+        (0..ROUNDS).map(|_| round(&waiting)).collect();
+    let (average, median, wall) = rounds
         .iter()
         .copied()
-        .min_by_key(|(average, _)| *average)
+        .min_by_key(|(average, _, _)| *average)
         .expect("rounds");
     assert!(
         average <= BUDGET && median <= BUDGET,
-        "per keystroke in the quickest round: average {average:?}, median {median:?} (budget {BUDGET:?}); every round: {rounds:?}"
+        "CPU per keystroke in the quickest round: average {average:?}, median {median:?}, wall average {wall:?} (budget {BUDGET:?}); every round (CPU average, CPU median, wall average): {rounds:?}"
     );
 }

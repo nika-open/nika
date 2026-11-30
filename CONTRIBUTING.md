@@ -79,7 +79,11 @@ No test starts a real host program. `.cargo/config.toml` sets
 `gemini` and the other harness programs read as absent and never run. Set
 `NIKA_HARNESS_HOSTS=on` only for a live suite or a `cargo run` that must reach
 them. A test that calls `env_clear()` and then hands a real PATH back to a
-child process must set `NIKA_HARNESS_HOSTS=off` on that child itself.
+child process must set `NIKA_HARNESS_HOSTS=off` on that child itself. A
+`nika-cli` integration test that spawns `nika` with the inherited environment
+builds the command with `crates/nika-cli/tests/support/hostless.rs`, so the
+`nika` it starts reads every host as absent outside Cargo too; a probe inside
+the test binary itself still reads hosts there.
 
 ### Useful extras
 

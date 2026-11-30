@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8353
+  classified_files: 8365
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5094
+    authored: 5106
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 669c58466f6cee4f4974f4435e4cb0d40343907584ab6322900370720a6609ef
+  sha256: 9342802c77b7fd3566d421786d654c44487d65896602f390326d002e1a69c5a7
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: ba411b9523c15ae0da73aa650eeb91d4b9c6f91fde5778aad69fe2eaa570f42b
+  sha256: c3c6e3de3f3b93e39c3d09e4f62f51c1870fbe9497b0b4d7a8c1786b8e97e699
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: ac4b816478c90651a4ce097d0b3c3a22aabd6a23202956acef7adab0471994fe
+  aggregate_sha256: d8d76f0117b33959af4daad50fc37c193ee21eb54be8b9ee6a7e71dd4099cdb7
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 251c1506d24347a60efb90cc1b12928fea2d6ca985292a144fd083858b37c064
+  aggregate_sha256: dcba3282037a17c82cfa526a59b6ecb8f581a1dbf122286ce3ed4c0d8bae9a92
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2518
-  aggregate_sha256: 33cca2da35dd2f9cd17b9649dc37926e0876d35e16ecaa7e1b95e8c86406a57a
+  match_count: 2528
+  aggregate_sha256: f303673ae2eab23e7c0e668a3b43c72487901731d7266296073a26c41950b557
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 895
-  aggregate_sha256: 273960c9c7c89853fe0c42cb0e5e8f3a884b76994daa26ce825476604c8ab6b7
+  match_count: 896
+  aggregate_sha256: 95cf7325e35bc1698b1a042c9d3808d55fcb2f88e745e88b8223d79deb71d066
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 714
-  aggregate_sha256: 20916e0f18175b7e8c494fb05d8540bdd303ba2867f4f3cef53191099ec41357
+  aggregate_sha256: 9ff68c080899d4a814924b0c2b3bc73fbefd27b5095a5a27e92977ca9b515fe6
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 1f7660e7ba72aeca21d481fba93042bd9d0e4800616903cdb774d8a04310a172
+  aggregate_sha256: dc9a54dc0a9260eec3c88171fa3c739318d3685d7eb0c67c6d6f0844ac98d42e
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 32
-  aggregate_sha256: 74ec6f44f0ba6bf4b0d9bf07eb35c3bd89d9b22023d5bc5712b0d93a7cecdf58
+  match_count: 33
+  aggregate_sha256: 247cc8829348056f43ea92fd7d5baa49323d81e050957dd0c6473bb8bed04802
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

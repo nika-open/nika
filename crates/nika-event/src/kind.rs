@@ -116,6 +116,11 @@ pub enum EventKind {
     /// One received harness image observation; bounded metadata, never inline bytes.
     /// Task terminal `harness_media_count` closes the observation sequence.
     AgentImageObserved,
+    /// One tool call a harness seat reported, asked or not (`harness_tool_call`: kind, masked
+    /// title, last status, paths, raw sizes); or the task's last such row, counting the calls
+    /// past its bound (`harness_tool_calls_not_recorded`). The adapter's report, never a
+    /// judgment: the decisions ride `PermitChecked`.
+    AgentToolCallObserved,
     // ── additive cohort 2026-07-05 · ADR-099 durable-lite resume —
     //    the skip is VISIBLE, never silent. MINOR-bump additive per
     //    the header law. ──
@@ -254,6 +259,7 @@ impl EventKind {
             Self::AgentComposeChecked => "agent_compose_checked",
             Self::AgentBudgetCheckpoint => "agent_budget_checkpoint",
             Self::AgentImageObserved => "agent_image_observed",
+            Self::AgentToolCallObserved => "agent_tool_call_observed",
             Self::TaskCacheHit => "task_cache_hit",
             Self::WorkflowPaused => "workflow_paused",
             Self::RunSealed => "run_sealed",
@@ -349,7 +355,8 @@ impl EventKind {
             | Self::AgentStalled
             | Self::AgentComposeChecked
             | Self::AgentBudgetCheckpoint
-            | Self::AgentImageObserved => EventClass::Agent,
+            | Self::AgentImageObserved
+            | Self::AgentToolCallObserved => EventClass::Agent,
         }
     }
 }
@@ -423,6 +430,7 @@ mod tests {
         EventKind::AgentComposeChecked,
         EventKind::AgentBudgetCheckpoint,
         EventKind::AgentImageObserved,
+        EventKind::AgentToolCallObserved,
         EventKind::TaskCacheHit,
         EventKind::WorkflowPaused,
         EventKind::RunSealed,
@@ -467,6 +475,7 @@ mod tests {
                 | EventKind::AgentComposeChecked
                 | EventKind::AgentBudgetCheckpoint
                 | EventKind::AgentImageObserved
+                | EventKind::AgentToolCallObserved
                 | EventKind::TaskCacheHit
                 | EventKind::WorkflowPaused
                 | EventKind::RunSealed
@@ -479,7 +488,7 @@ mod tests {
                 | EventKind::QuarantineRecorded => {}
             }
         }
-        assert_eq!(ALL.len(), 35, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 36, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -585,6 +594,7 @@ mod tests {
             EventKind::AgentComposeChecked,
             EventKind::AgentBudgetCheckpoint,
             EventKind::AgentImageObserved,
+            EventKind::AgentToolCallObserved,
         ] {
             assert!(!k.is_terminal(), "{k:?} must not be terminal");
             assert!(!k.is_failure(), "{k:?} must not be a lifecycle failure");

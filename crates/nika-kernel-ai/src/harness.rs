@@ -36,6 +36,9 @@ pub use notice::{HarnessNotice, NoticeSeverity};
 mod stop;
 pub use stop::{HarnessServing, HarnessStop};
 
+mod tool_call;
+pub use tool_call::{HarnessToolCall, ToolCallKind, ToolCallStatus};
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -243,13 +246,32 @@ impl HarnessConfinement {
 /// own tests, the only place a drop can be observed).
 pub struct PermissionReply {
     respond: Box<dyn FnOnce(PermissionDecision) + Send>,
+    tool_call_id: Option<String>,
 }
 
 impl PermissionReply {
     /// Wrap the adapter's answer lane (INV-019).
     #[must_use]
     pub fn new(respond: Box<dyn FnOnce(PermissionDecision) + Send>) -> Self {
-        Self { respond }
+        Self {
+            respond,
+            tool_call_id: None,
+        }
+    }
+
+    /// The lane answers the ask about the tool call the harness named `tool_call_id`
+    /// (`toolCall.toolCallId`), bounded like [`HarnessToolCall::tool_call_id`]: the key that
+    /// joins the ask's record to the call's ([`HarnessEvent::ToolCallObserved`]).
+    #[must_use]
+    pub fn about(mut self, tool_call_id: &str) -> Self {
+        self.tool_call_id = Some(HarnessToolCall::new(tool_call_id).tool_call_id().to_owned());
+        self
+    }
+
+    /// The id of the tool call the ask is about, when the harness named one.
+    #[must_use]
+    pub fn tool_call_id(&self) -> Option<&str> {
+        self.tool_call_id.as_deref()
     }
 
     /// Deliver the engine's verdict — consumes the lane (one question,
@@ -434,6 +456,17 @@ pub enum HarnessEvent {
     TurnFailed {
         /// What the failed turn left.
         outcome: Box<HarnessOutcome>,
+    },
+    /// A tool call the harness reported (ACP `tool_call`, then its `tool_call_update`s), sent
+    /// once per call: when it reaches a final status, or when the turn ends with it still open,
+    /// at the last status it reported. A report, never a permission nor a judgment; a harness
+    /// may run what it never reports. Its texts are received text, unmasked: a consumer folds
+    /// each, masks the run's secrets in it, and cuts the title with
+    /// [`HarnessToolCall::shown_title`], before it shows or records them. Only the turn path of
+    /// an agent session sends it.
+    ToolCallObserved {
+        /// The call, folded from its creation and its updates.
+        call: Box<HarnessToolCall>,
     },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy

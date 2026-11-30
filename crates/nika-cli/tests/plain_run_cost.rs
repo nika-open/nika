@@ -22,6 +22,9 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[path = "support/foreground_interrupt.rs"]
+mod foreground_interrupt;
+
 const MODEL: &str = "deepseek/s94-unpriced-fixture";
 const SOURCE: &str = "nika: fresh-run\nmodel: deepseek/s94-unpriced-fixture\ntasks:\n  answer:\n    infer: { prompt: Say OK, max_tokens: 32 }\noutputs:\n  result: ${{ tasks.answer.output }}\n";
 
@@ -170,6 +173,8 @@ fn child(root: &Path) -> Command {
 }
 
 fn spawn(root: &Path) -> LoggedPty {
+    // `Ctrl+C` at the prompt is the line discipline's SIGINT, whatever started this suite.
+    foreground_interrupt::for_children();
     let raw = expectrl::session::OsSession::spawn(child(root)).unwrap();
     let mut p = expectrl::session::log(raw, std::io::stderr()).unwrap();
     p.set_expect_timeout(Some(Duration::from_secs(30)));

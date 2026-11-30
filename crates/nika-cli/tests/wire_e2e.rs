@@ -15,8 +15,11 @@
 
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// `wire all` with stdin piped closed: no terminal, no `--yes` → the

@@ -11,9 +11,12 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 /// The compiled binary under test (the cargo-provided path).
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// A unique scratch dir per test-process (workspace-independent).

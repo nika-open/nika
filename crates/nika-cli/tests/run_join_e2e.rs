@@ -16,10 +16,13 @@ use std::process::Command;
 
 use nika_trace::run_view::{ComponentRun, KeptRun, RunFacts};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 const COMPONENT: [&str; 2] = ["log_line", "write_line"];
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 fn write_fixture(dir: &Path, name: &str, yaml: &str) {

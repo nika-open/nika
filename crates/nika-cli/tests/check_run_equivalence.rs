@@ -37,7 +37,9 @@
 //! legs counted at execution, never hand-written.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 fn spec_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("NIKA_SPEC_DIR") {
@@ -89,7 +91,7 @@ fn stage_live_program(src: &Path) -> (Option<tempfile::TempDir>, PathBuf) {
 
 fn run_observed(workflow: &Path, envs: &[(String, String)], vars: &[(String, String)]) -> Observed {
     let (tmp, program) = stage_live_program(workflow);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
     if let Some(ref dir) = tmp {
         cmd.current_dir(dir.path());
         cmd.arg("run").arg("input.nika").arg("--json");
@@ -487,7 +489,7 @@ fn deferred_fixtures_match_their_run_contract_and_are_witnessed() {
         // resolved-host argument cannot mask it), so the refusal is
         // asserted to be a NAMED static finding (never a crash, never
         // an empty mouth) and the pre-emption is counted and told.
-        let check = Command::new(env!("CARGO_BIN_EXE_nika"))
+        let check = hostless::command(env!("CARGO_BIN_EXE_nika"))
             .arg("check")
             .arg(&input)
             .output()
@@ -604,7 +606,7 @@ fn e_diff_runtime_fs_leg() {
         );
         let wf = root.join(format!("{name}.nika"));
         std::fs::write(&wf, yaml).expect("write workflow");
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
+        let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
         cmd.arg("run").arg(&wf).arg("--json").current_dir(&root);
         let out = cmd.output().expect("binary runs");
         let ok = out.status.success();

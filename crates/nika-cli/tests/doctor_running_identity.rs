@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 /// A scratch machine: a home, a link to the built binary in `self/`, and
 /// stub copies in their own directories.
 struct Machine {
@@ -109,7 +112,7 @@ fn resolved_bin() -> String {
 
 /// What the built binary says of itself: `nika <version> (<commit>)`.
 fn own_version_line() -> String {
-    let out = Command::new(bin())
+    let out = hostless::command(bin())
         .arg("--version")
         .output()
         .expect("--version");

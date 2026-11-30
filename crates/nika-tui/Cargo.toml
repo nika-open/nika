@@ -43,6 +43,7 @@ sha2     = { workspace = true }   # the logomark provenance proof: the rendition
 nika-arm = { path = "../nika-arm", version = "0.125.2", features = ["test-support"] } # the ledger fixtures a schedule's fired runs are read back from, through the Session's own history reader
 nika-runtime = { path = "../nika-runtime", version = "0.125.2" } # the project key a launchd unit is named by, so a test host's units carry the names the Session journals a disarm by
 nika-cadence = { path = "../nika-cadence", version = "0.125.2" } # the unit name `arm --emit` gives a beat, for that test host
+nix          = { workspace = true, features = ["time"] } # the keystroke budget reads this thread's CPU clock (safe clock_gettime), which another process cannot inflate
 
 [[bin]]
 name = "nika-tui-proto"

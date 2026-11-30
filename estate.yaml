@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8351
+  classified_files: 8353
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5092
+    authored: 5094
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 39128378850155269130911d4884dacb7efc52805e908d03384b563a62304c61
+  sha256: 669c58466f6cee4f4974f4435e4cb0d40343907584ab6322900370720a6609ef
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -152,17 +152,17 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2518
-  aggregate_sha256: 537ba812a57b209a211a49a485fd76bb90835f3475428d83f53d4a302e0c5575
+  aggregate_sha256: 33cca2da35dd2f9cd17b9649dc37926e0876d35e16ecaa7e1b95e8c86406a57a
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 893
-  aggregate_sha256: 217e0422e86969873d48c727400a3413fd151fb2b972b2565a708e5052d0683b
+  match_count: 895
+  aggregate_sha256: 273960c9c7c89853fe0c42cb0e5e8f3a884b76994daa26ce825476604c8ab6b7
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 714
-  aggregate_sha256: c852ca80ee2516298efc66bc89f4be21fb83c593e02de576311488fddf7ec3fd
+  aggregate_sha256: 20916e0f18175b7e8c494fb05d8540bdd303ba2867f4f3cef53191099ec41357
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -248,12 +248,12 @@ patterns:
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: 4ecea9b9d970ee48f52c5d6e9f0a30966da03ca1bdcefe72aeab108413001e50
+  aggregate_sha256: b7bbd9f928f5412ab89fbb6f6b28dc6984508a66e69aafef5309001443761c42
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored
   match_count: 8
-  aggregate_sha256: 6c6572b5870c5ba248740caeaccb1e2bec2398e38feb4189b884343a82cede43
+  aggregate_sha256: ba38297f3e447470a1136afd1afa184cebae532293a63dd3785c37ff069c0ee4
   evidence: "no evidence gathered — honesty over completeness (the catchall; anything landing here is reported under unverified:)"
   note: "unverified-default"
 unverified:

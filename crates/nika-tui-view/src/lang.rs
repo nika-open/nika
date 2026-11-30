@@ -1719,6 +1719,10 @@ const FR: &[(&str, &str)] = &[
         "{n} appels d'outils de plus annoncés et non enregistrés (la borne de la tâche)",
     ),
     (
+        "{n} tool call rows withheld by the run's sink, not shown",
+        "{n} lignes d'appels d'outils retenues par le filtre du run, non affichées",
+    ),
+    (
         "A tool call row is unreadable; the trace holds it as written",
         "Une ligne d'appel d'outil est illisible ; la trace la garde telle quelle",
     ),

@@ -242,8 +242,9 @@ fn assert_item_projection(
 }
 
 /// The engine's own fold of a seat's tool-call rows (the run view a live task detail reads)
-/// agrees with the fixture: the rows it holds, the latest ones it keeps, the calls the last
-/// row says were not recorded, and an unreadable row.
+/// agrees with the fixture: the rows it holds, the latest ones it keeps with their attempt and
+/// item, the rows the sink withheld, the calls the last row says were not recorded, and an
+/// unreadable row.
 fn assert_tool_call_projection(
     trace: &std::path::Path,
     name: &str,
@@ -262,9 +263,13 @@ fn assert_tool_call_projection(
             .harness_tool_calls(task)
             .unwrap_or_else(|| panic!("{name}: {task} has no folded tool calls"));
         let folded: serde_json::Value = serde_json::from_str(folded).expect("fold JSON");
+        // A claimed row is a call, `"withheld"` (the sink's `***`, never a call) or `null`
+        // (a row a reader cannot read).
         let rows = claim["calls"].as_array().expect("claimed rows");
-        let calls: Vec<_> = rows.iter().filter(|row| !row.is_null()).collect();
+        let calls: Vec<_> = rows.iter().filter(|row| row.is_object()).collect();
+        let withheld = rows.iter().filter(|row| *row == "withheld").count();
         assert_eq!(folded["recorded"], calls.len(), "{name}: {task} rows");
+        assert_eq!(folded["withheld"], withheld, "{name}: {task} withheld rows");
         assert_eq!(
             folded["malformed"],
             rows.iter().any(serde_json::Value::is_null)
@@ -280,8 +285,9 @@ fn assert_tool_call_projection(
         for (kept, claimed) in kept.iter().zip(latest) {
             assert_eq!(kept["call"], claimed["call"], "{name}: {task} row");
             assert_eq!(
-                kept["attempt"], claimed["attempt"],
-                "{name}: {task} attempt"
+                (&kept["attempt"], &kept["iteration"]),
+                (&claimed["attempt"], &claimed["iteration"]),
+                "{name}: {task} attempt and item"
             );
         }
     }

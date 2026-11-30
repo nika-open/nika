@@ -717,6 +717,11 @@ fn seat_tool_calls(raw: Option<&str>, voice: Voice) -> Vec<(String, Role)> {
         let words = fill(words, &[("{shown}", &shown), ("{recorded}", &recorded_n)]);
         rows.push((words, Role::Dim));
     }
+    let withheld = value["withheld"].as_u64().unwrap_or(0);
+    if withheld > 0 {
+        let words = voice.say("{n} tool call rows withheld by the run's sink, not shown");
+        rows.push((fill(words, &[("{n}", &withheld.to_string())]), Role::Dim));
+    }
     let left_out = value["not_recorded"].as_u64().unwrap_or(0);
     if left_out > 0 {
         let words = voice.say("{n} more tool calls reported and not recorded (the task's bound)");
@@ -773,7 +778,7 @@ mod tool_call_detail_tests {
         let call = serde_json::json!({"kind": "execute", "status": "completed", "asked": true,
             "title": "cargo test"});
         let raw = serde_json::json!({"calls": [{"call": call}], "recorded": 3, "asked": 1,
-            "not_recorded": 2, "malformed": false});
+            "withheld": 1, "not_recorded": 2, "malformed": false});
         let rendered = text(&raw);
         assert!(
             rendered
@@ -786,6 +791,10 @@ mod tool_call_detail_tests {
         );
         assert!(
             rendered.contains("2 more tool calls reported and not recorded"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("1 tool call rows withheld by the run's sink"),
             "{rendered}"
         );
         assert!(

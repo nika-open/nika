@@ -844,8 +844,8 @@ A task's live detail lists, after its other rows, the latest tool calls its
 seat reported (`RunView::harness_tool_calls`): one line per call with its kind,
 status, whether it was asked and its title (escaped, so a recorded control
 character prints as text), then how many rows the trace holds beyond those
-shown, how many calls the task's bound left out, and an unreadable row when the
-fold met one. A row is the seat's report, named as such: never a permission or
+shown, how many rows the run's sink withheld, how many calls the task's bound
+left out, and an unreadable row when the fold met one. A row is the seat's report, named as such: never a permission or
 a verdict.
 
 ### Turn worker stack

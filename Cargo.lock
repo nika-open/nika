@@ -4627,6 +4627,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "expectrl",
+ "futures-core",
  "insta",
  "jiff",
  "minisign",

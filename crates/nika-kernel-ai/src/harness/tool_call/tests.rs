@@ -136,3 +136,43 @@ fn the_row_holds_the_fields_and_only_sizes_for_the_raw_values() {
         })
     );
 }
+
+/// A `think` call keeps its row (kind, status, sizes, updates) and the size of its title, never
+/// the title: the agent's thought is not recorded, even cut. A `switch_mode` call keeps its
+/// title, and a call whose kind turns `think` in a later update loses it from the row.
+#[test]
+fn a_thought_keeps_its_row_and_its_size_but_not_its_title() {
+    let thought = "x".repeat(HarnessToolCall::MAX_TITLE_BYTES + 10);
+    let mut call = HarnessToolCall::new("think-1");
+    call.set_kind("think");
+    call.set_title(&thought);
+    call.set_raw_output_bytes(9);
+    call.count_update();
+    call.set_status("completed");
+    let row = call.observation();
+    assert_eq!(row["kind"], "think");
+    assert_eq!(row["title"], "", "a thought's text is never on its row");
+    assert_eq!(row["title_bytes"], thought.len());
+    assert_eq!(row["title_cut"], false, "an empty title is not a cut one");
+    assert_eq!(
+        (&row["status"], &row["raw_output_bytes"], &row["updates"]),
+        (
+            &serde_json::json!("completed"),
+            &serde_json::json!(9),
+            &serde_json::json!(1)
+        )
+    );
+    let mut mode = HarnessToolCall::new("mode-1");
+    mode.set_kind("switch_mode");
+    mode.set_title("Switch to plan mode");
+    assert_eq!(mode.observation()["title"], "Switch to plan mode");
+    let mut turned = HarnessToolCall::new("turned-1");
+    turned.set_kind("read");
+    turned.set_title("weighing the next step");
+    turned.set_kind("think");
+    assert_eq!(
+        turned.observation()["title"],
+        "",
+        "the last reported kind decides"
+    );
+}

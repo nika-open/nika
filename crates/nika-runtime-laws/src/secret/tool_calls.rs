@@ -21,7 +21,8 @@
 //!
 //! The id is masked as the `tool_call_id` field of an ask's decision is, by the scrub of every
 //! field (as written, not folded), so the two still join. A path is never cut beyond the kernel's
-//! bound.
+//! bound. A `think` call's title, the agent's thought, is emptied before any of this, whoever
+//! wrote the row (`title_bytes` keeps its size).
 
 use nika_kernel::ai::harness::{HarnessToolCall, ToolCallKind, ToolCallStatus};
 use nika_kernel::ai::text::one_line;
@@ -69,8 +70,13 @@ impl RedactingSink<'_> {
     }
 
     /// The row's id masked as a field is, its title and paths folded and masked, and its title
-    /// cut to its line.
+    /// cut to its line. A `think` call's title, the agent's thought, is emptied whoever wrote
+    /// the row: its size stays in `title_bytes`.
     fn mask_row(&self, row: &mut Map<String, Value>) {
+        if row.get("kind").and_then(Value::as_str) == Some(ToolCallKind::Think.as_str()) {
+            row.insert("title".to_owned(), Value::String(String::new()));
+            row.insert("title_cut".to_owned(), Value::Bool(false));
+        }
         if let Some(Value::String(id)) = row.get_mut("tool_call_id") {
             let masked = self.scrub("tool_call_id", id).into_owned();
             *id = masked;

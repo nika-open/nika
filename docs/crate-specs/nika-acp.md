@@ -621,7 +621,8 @@ ask whose `toolCall` names it marks it asked. Each call is sent once as
 before `TurnFailed`) with the last status it reported. What is kept is its
 kind, title, status and paths, each bounded in bytes by the kernel, the
 compact-JSON sizes of its raw input and output (never the values) and its
-update count; its content, the plan and the thoughts are not read. At most
+update count; its content, the plan and the thought updates are not read, and
+a `think` call's row has an empty title (the kernel's `observation`). At most
 256 calls are followed at once (a new call past it sends the oldest one as it
 stands), and at most 65,536 ended calls are remembered, so an update after a
 call's end sends nothing. The ask's reply lane carries the call's id

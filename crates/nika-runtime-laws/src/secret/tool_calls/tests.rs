@@ -221,3 +221,30 @@ fn the_decision_and_the_row_name_the_same_masked_id() {
         row["tool_call_id"].as_str()
     );
 }
+
+/// A `think` row's title is emptied whoever wrote it, never cut, its size kept: a thought that
+/// holds a planted value reaches no line.
+#[test]
+fn a_thought_title_reaches_no_line() {
+    let row = json!({"schema": HarnessToolCall::SCHEMA, "source": "harness_reported",
+        "tool_call_id": "think-1", "kind": "think",
+        "title": format!("weighing whether {PLANTED} still works"), "title_bytes": 44,
+        "title_cut": false, "status": "completed", "locations": [], "locations_more": 0,
+        "raw_input_bytes": null, "raw_output_bytes": null, "updates": 0, "asked": false});
+    let event = frame(
+        nika_event::EventKind::AgentToolCallObserved,
+        &[("harness_tool_call", Field::String(row.to_string()))],
+    );
+    let event = through_the_sink(&[], event);
+    let line = serde_json::to_string(&event).expect("line");
+    assert!(
+        !line.contains(PLANTED),
+        "a thought's planted value reached the line"
+    );
+    let row: Value = serde_json::from_str(event.str_field("harness_tool_call").expect("the row"))
+        .expect("the row is JSON");
+    assert_eq!(
+        (&row["title"], &row["title_cut"], &row["title_bytes"]),
+        (&json!(""), &json!(false), &json!(44))
+    );
+}

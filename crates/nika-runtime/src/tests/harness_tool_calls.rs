@@ -429,3 +429,70 @@ async fn past_the_bound_one_last_row_counts_the_calls_not_recorded() {
         "the count is the last row"
     );
 }
+
+/// A `think` call keeps its row (kind, status, sizes, updates) and its title's size, never its
+/// title: the thought, here holding a planted value, reaches no frame. A `switch_mode` call keeps
+/// its title, masked.
+#[tokio::test]
+async fn a_thought_keeps_its_row_but_not_its_title() {
+    let thought = format!("weighing whether {PLANTED} still opens the forge");
+    let steps = vec![
+        created(
+            json!({"toolCallId":"think-1","kind":"think","title":thought,
+            "status":"in_progress"}),
+        ),
+        changed(json!({"toolCallId":"think-1","status":"completed"})),
+        created(json!({"toolCallId":"mode-1","kind":"switch_mode",
+            "title":format!("Switch mode for {PLANTED}"),"status":"completed"})),
+    ];
+    let (outcome, events) = run_seat(steps).await;
+    assert!(outcome.ok);
+    let journal = serde_json::to_string(&events).expect("the frames serialize");
+    assert!(
+        !journal.contains(PLANTED),
+        "a thought's or a mode title's planted value reached a frame"
+    );
+    let (rows, _) = rows(&events);
+    let at = |n: usize, key: &str| rows[n][key].clone();
+    assert_eq!(
+        (at(0, "kind"), at(0, "title"), at(0, "title_bytes")),
+        (json!("think"), json!(""), json!(thought.len()))
+    );
+    assert_eq!(
+        (at(0, "status"), at(0, "updates"), at(0, "title_cut")),
+        (json!("completed"), json!(1), json!(false))
+    );
+    assert_eq!(at(1, "title"), json!("Switch mode for ***"));
+}
+
+/// An id longer than its bound still joins: the client bounds the call's id and the ask's the
+/// same way, so the decision and the row hold the same 256 bytes, and the decision carries the
+/// attempt the row does.
+#[tokio::test]
+async fn an_id_past_its_bound_still_joins_its_decision() {
+    let id = format!("call-{}", "x".repeat(295));
+    assert_eq!(id.len(), 300);
+    let steps = vec![
+        created(
+            json!({"toolCallId":id,"kind":"execute","title":"git status",
+            "status":"pending"}),
+        ),
+        Step::Ask(
+            json!({"toolCallId":id,"kind":"execute","title":"git status",
+            "rawInput":{"command":["git","status"]}}),
+        ),
+        changed(json!({"toolCallId":id,"status":"completed"})),
+    ];
+    let (outcome, events) = run_seat(steps).await;
+    assert!(outcome.ok, "{events:?}");
+    let (rows, _) = rows(&events);
+    let kept = rows[0]["tool_call_id"].as_str().expect("an id");
+    assert_eq!(kept.len(), 256, "the id is bounded as received");
+    assert!(kept.ends_with('\u{2026}'));
+    assert_eq!(rows[0]["asked"], true);
+    let decision = (events.iter())
+        .find(|e| e.kind == EventKind::PermitChecked && e.str_field("plane") == Some("exec"))
+        .expect("the ask's decision");
+    assert_eq!(decision.str_field("tool_call_id"), Some(kept));
+    assert_eq!(decision.int_field("attempt"), Some(1));
+}

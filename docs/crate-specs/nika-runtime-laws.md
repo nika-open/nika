@@ -60,6 +60,8 @@ and each path are folded onto one line, every hit of every run secret, as
 written and JSON-escaped, and the head of a secret before the kernel's cut
 marker (from 4 bytes) are merged and masked once, and only then is the title
 cut to its shown line (`HarnessToolCall::shown_title`), setting `title_cut`.
+A `think` row's title (the agent's thought) is emptied first, whoever wrote the
+row, `title_cut` false and `title_bytes` kept.
 
 ### Native input capability
 

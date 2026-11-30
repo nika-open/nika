@@ -309,17 +309,20 @@ impl HarnessToolCall {
     /// The row a trace records (`nika/harness-tool-call-observation@1`), its texts as received:
     /// the run's sink folds, masks and cuts them before any lane sees the row. `title_cut`
     /// says here whether the byte bound cut the title; the sink also sets it when its own cut
-    /// leaves bytes out.
+    /// leaves bytes out. A `think` call's title is the agent's thought: the row keeps its size
+    /// (`title_bytes`) and never its text (an empty title, never cut).
     #[must_use]
     pub fn observation(&self) -> serde_json::Value {
+        let thought = self.kind == ToolCallKind::Think;
+        let title = if thought { "" } else { self.title.as_str() };
         serde_json::json!({
             "schema": Self::SCHEMA,
             "source": "harness_reported",
             "tool_call_id": self.tool_call_id,
             "kind": self.kind.as_str(),
-            "title": self.title,
+            "title": title,
             "title_bytes": self.title_bytes,
-            "title_cut": self.title.len() < self.title_bytes_kept(),
+            "title_cut": !thought && self.title.len() < self.title_bytes_kept(),
             "status": self.status.as_str(),
             "locations": self.locations,
             "locations_more": self.locations_more,

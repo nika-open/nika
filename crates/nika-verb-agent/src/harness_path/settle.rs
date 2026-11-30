@@ -133,8 +133,11 @@ pub(super) fn refuse_after_the_turn(
     let Some((facts, _question, reply)) = asked(ask) else {
         return;
     };
+    let tool_call_id = reply.tool_call_id().map(str::to_owned);
     drop(reply);
     let judged = judge_harness_ask(&facts, input.permits.as_ref());
-    let refused = crate::harness_stop::refused(gate_label(&facts), &judged, AFTER_THE_TURN);
+    let gate = gate_label(&facts);
+    let refused =
+        crate::harness_stop::refused(gate, &judged, AFTER_THE_TURN, tool_call_id.as_deref());
     observer.on_event(&refused);
 }

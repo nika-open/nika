@@ -237,6 +237,9 @@ impl Session<'_> {
                     observer.on_event(&AgentEvent::HarnessImageActivity { tool_call_id });
                 }
                 Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
+                Some(Ok(HarnessEvent::ToolCallObserved { call })) => {
+                    observer.on_event(&AgentEvent::HarnessToolCallObserved { call });
+                }
                 Some(Ok(HarnessEvent::ImageObserved { image })) => {
                     self.spent.prompted();
                     match store_image(*image, images, observer).await? {
@@ -346,6 +349,7 @@ fn answer_ask(
         observer.on_event(&crate::harness_stop::refused_ask(
             gate_label(&facts),
             &judged,
+            reply.tool_call_id(),
         ));
         drop(reply);
         return Ok(());
@@ -421,6 +425,7 @@ fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> A
         gate: format!("session mode · {}", mode.unwrap_or("<none advertised>")),
         decision: if selected { "confine" } else { "unmeasured" },
         why: unasked,
+        tool_call_id: None,
     }
 }
 
@@ -435,6 +440,7 @@ fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
             gate: method,
             decision: "deny",
             why: settle::REFUSED_AFTER_THE_TURN.to_owned(),
+            tool_call_id: None,
         };
     }
     if method == "session/request_permission" {
@@ -445,6 +451,7 @@ fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
             why: "a permission asked before the prompt is answered `cancelled`: nothing is \
                   granted before the session holds its confinement"
                 .to_owned(),
+            tool_call_id: None,
         };
     }
     let plane = if method.starts_with("fs/") {
@@ -461,6 +468,7 @@ fn refused_call_witness(method: String, after_the_turn: bool) -> AgentEvent {
         why: "Nika offers the harness no client fs or terminal method: the call is refused \
               on the wire (JSON-RPC method not found), never served"
             .to_owned(),
+        tool_call_id: None,
     }
 }
 
@@ -665,6 +673,7 @@ fn bridge_ask(
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
     let gate = gate_label(facts);
+    let tool_call_id = reply.tool_call_id().map(str::to_owned);
     match judge_harness_ask(facts, permits) {
         HarnessGate::Inside { plane, why } => {
             observer.on_event(&AgentEvent::PermissionJudged {
@@ -672,6 +681,7 @@ fn bridge_ask(
                 gate,
                 decision: "allow",
                 why,
+                tool_call_id: tool_call_id.clone(),
             });
             reply.respond(PermissionDecision::AllowOnce);
         }
@@ -688,6 +698,7 @@ fn bridge_ask(
                         gate,
                         decision: "allow",
                         why: format!("operator granted at the gate (--answer) · {why}"),
+                        tool_call_id: tool_call_id.clone(),
                     });
                     reply.respond(PermissionDecision::AllowOnce);
                 }
@@ -697,6 +708,7 @@ fn bridge_ask(
                         gate,
                         decision: "deny",
                         why: format!("operator denied at the gate (--answer) · {why}"),
+                        tool_call_id: tool_call_id.clone(),
                     });
                     reply.respond(PermissionDecision::Deny);
                 }
@@ -706,6 +718,7 @@ fn bridge_ask(
                         gate,
                         decision: "escalate",
                         why: why.clone(),
+                        tool_call_id: tool_call_id.clone(),
                     });
                     drop(reply);
                     return Err(VerbAgentError::HarnessGate {
@@ -1237,6 +1250,7 @@ mod tests {
                     gate,
                     decision,
                     why,
+                    ..
                 } => Some((*plane, gate.clone(), *decision, why.clone())),
                 _ => None,
             })

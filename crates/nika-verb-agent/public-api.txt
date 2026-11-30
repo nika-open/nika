@@ -259,6 +259,10 @@ pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::stored: core::resu
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::observe::AgentEvent::HarnessToolCallObserved
+pub nika_verb_agent::observe::AgentEvent::HarnessToolCallObserved::call: alloc::boxed::Box<nika_kernel_ai::harness::tool_call::HarnessToolCall>
+pub nika_verb_agent::observe::AgentEvent::HarnessToolCallsNotRecorded
+pub nika_verb_agent::observe::AgentEvent::HarnessToolCallsNotRecorded::count: u64
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported: core::option::Option<alloc::string::String>
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
@@ -272,6 +276,7 @@ pub nika_verb_agent::observe::AgentEvent::PermissionJudged
 pub nika_verb_agent::observe::AgentEvent::PermissionJudged::decision: &'static str
 pub nika_verb_agent::observe::AgentEvent::PermissionJudged::gate: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::PermissionJudged::plane: &'static str
+pub nika_verb_agent::observe::AgentEvent::PermissionJudged::tool_call_id: core::option::Option<alloc::string::String>
 pub nika_verb_agent::observe::AgentEvent::PermissionJudged::why: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::RunStarted
 pub nika_verb_agent::observe::AgentEvent::RunStarted::model: alloc::string::String
@@ -587,6 +592,10 @@ pub nika_verb_agent::AgentEvent::HarnessImageStored::stored: core::result::Resul
 pub nika_verb_agent::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::AgentEvent::HarnessNotice
 pub nika_verb_agent::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::AgentEvent::HarnessToolCallObserved
+pub nika_verb_agent::AgentEvent::HarnessToolCallObserved::call: alloc::boxed::Box<nika_kernel_ai::harness::tool_call::HarnessToolCall>
+pub nika_verb_agent::AgentEvent::HarnessToolCallsNotRecorded
+pub nika_verb_agent::AgentEvent::HarnessToolCallsNotRecorded::count: u64
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported: core::option::Option<alloc::string::String>
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
@@ -600,6 +609,7 @@ pub nika_verb_agent::AgentEvent::PermissionJudged
 pub nika_verb_agent::AgentEvent::PermissionJudged::decision: &'static str
 pub nika_verb_agent::AgentEvent::PermissionJudged::gate: alloc::string::String
 pub nika_verb_agent::AgentEvent::PermissionJudged::plane: &'static str
+pub nika_verb_agent::AgentEvent::PermissionJudged::tool_call_id: core::option::Option<alloc::string::String>
 pub nika_verb_agent::AgentEvent::PermissionJudged::why: alloc::string::String
 pub nika_verb_agent::AgentEvent::RunStarted
 pub nika_verb_agent::AgentEvent::RunStarted::model: alloc::string::String

@@ -143,6 +143,21 @@ pub enum AgentEvent {
         /// The notice, bounded by the harness client.
         notice: nika_kernel::ai::harness::HarnessNotice,
     },
+    /// A tool call the seat's harness reported, at its final status or at the end of the turn
+    /// that left it open: what the adapter said it did, never a permission nor a judgment
+    /// (`permits:` stays the only authority, and a harness may run what it never reports). Its
+    /// texts are the harness's own and unmasked: whatever shows or records them folds, masks
+    /// and cuts them.
+    HarnessToolCallObserved {
+        /// The call, its texts bounded by the harness client.
+        call: Box<nika_kernel::ai::harness::HarnessToolCall>,
+    },
+    /// How many more tool calls the seat reported than a task records: a consumer's bound
+    /// (the runtime's per-task cap) left them out. The verb never sends it.
+    HarnessToolCallsNotRecorded {
+        /// The calls left out.
+        count: u64,
+    },
     /// A seat task failed after a prompt went out: the seat was asked and its cost is unknown,
     /// and this is what its adapter reported of the task's prompts, as a completed turn's
     /// output carries it (both prompts of a schema repair counted together). Sent once, just
@@ -269,6 +284,11 @@ pub enum AgentEvent {
         decision: &'static str,
         /// The grant law applied (the teaching one-liner).
         why: String,
+        /// The id of the tool call the ask was about, as the harness named it
+        /// (`toolCall.toolCallId`): the key that joins this decision to the call's
+        /// [`Self::HarnessToolCallObserved`] row. `None` for a decision no ask carried an id
+        /// for (a session's confinement, a refused client call, an ask that named none).
+        tool_call_id: Option<String>,
     },
     /// The operator's bound `--answer` decided an ask (P3 B5): it is spent for the task. The
     /// human answered ONE question, so a later attempt of the same task (a `retry:` replay)

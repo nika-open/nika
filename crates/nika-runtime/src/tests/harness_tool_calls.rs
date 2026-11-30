@@ -5,14 +5,19 @@
 //! peer (no host program, no adapter): each reaches the run's stream as one
 //! `agent_tool_call_observed` frame, its title and paths masked, its raw values present only as
 //! sizes; a call the seat asked about joins its decision's `permit_checked` frame by its id;
-//! past the task's bound, one last frame counts the calls not recorded. Every assertion that a
-//! planted value is gone names the case, never the value.
+//! past the task's bound, across its attempts too, one last frame counts the calls not recorded;
+//! a call whose ask pauses the run has no row. Every assertion that a planted value is gone names
+//! the case, never the value, and comes before any assertion that prints the frames.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
-use nika_kernel::ai::harness::{DynAgentBackend, HarnessError, HarnessEventStream, HarnessRequest};
+use nika_kernel::ai::harness::{
+    DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
+    HarnessRequest, HarnessToolCall,
+};
 use nika_kernel_mock::{
     MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
 };
@@ -103,7 +108,10 @@ async fn peer(mut r: Reader, mut w: Writer, steps: Vec<Step>) {
                                     {"optionId":"once","name":"Once","kind":"allow_once"},
                                     {"optionId":"no","name":"No","kind":"reject_once"}]}});
                             send(&mut w, &ask).await;
-                            let answered = read(&mut r).await.expect("the client answers");
+                            // A run paused on the ask drops the client: the peer stops there.
+                            let Some(answered) = read(&mut r).await else {
+                                return;
+                            };
                             assert_eq!(answered["id"], format!("ask-{n}"));
                         }
                     }
@@ -162,11 +170,23 @@ impl WorkflowSecretResolver for Resolver {
 
 /// One run of the agent task `ask` on a seat that plays `steps`: the outcome and the frames.
 async fn run_seat(steps: Vec<Step>) -> (RunOutcome, Vec<Event>) {
-    let yaml = "nika: seat-tool-calls\nmodel: mock/echo\npermits: { exec: [\"git\"] }\nsecrets:\n  \
-                tok: { source: env, key: NIKA_TOK }\n  path: { source: env, key: NIKA_PATH }\n\
-                tasks:\n  ask:\n    agent:\n      prompt: \"tidy the repository\"\n";
+    run_on("", Arc::new(Seat(steps)), false).await
+}
+
+/// One run of the agent task `ask`, its `extra` lines before `agent:`, on `backend`; with
+/// `pause`, an ask outside the grants pauses the run.
+async fn run_on(
+    extra: &str,
+    backend: Arc<dyn DynAgentBackend>,
+    pause: bool,
+) -> (RunOutcome, Vec<Event>) {
+    let yaml = format!(
+        "nika: seat-tool-calls\nmodel: mock/echo\npermits: {{ exec: [\"git\"] }}\nsecrets:\n  \
+         tok: {{ source: env, key: NIKA_TOK }}\n  path: {{ source: env, key: NIKA_PATH }}\n\
+         tasks:\n  ask:\n{extra}    agent:\n      prompt: \"tidy the repository\"\n"
+    );
     let wf = nika_schema::parse(
-        yaml,
+        &yaml,
         nika_schema::FileId::new(0),
         nika_schema::ParseMode::Strict,
     )
@@ -194,7 +214,8 @@ async fn run_seat(steps: Vec<Step>) -> (RunOutcome, Vec<Event>) {
         RuntimeConfig::default(),
     )
     .with_secret_resolver(Arc::new(Resolver))
-    .with_harness_backend(Arc::new(Seat(steps)), "claude-code".into())
+    .with_prompt_pause(pause)
+    .with_harness_backend(backend, "claude-code".into())
     .expect("seated");
     let mut sink = VecSink::new();
     let outcome = runtime
@@ -254,7 +275,6 @@ fn rows(events: &[Event]) -> (Vec<Value>, Option<i64>) {
 async fn each_reported_call_is_one_masked_row_and_an_asked_one_joins_its_decision() {
     let raw_command = json!({"command": format!("git push --token {TOKEN_LIKE}")});
     let (outcome, events) = run_seat(mixed_session(&raw_command)).await;
-    assert!(outcome.ok, "{events:?}");
     let journal = serde_json::to_string(&events).expect("the frames serialize");
     assert!(
         !journal.contains(PLANTED),
@@ -264,6 +284,8 @@ async fn each_reported_call_is_one_masked_row_and_an_asked_one_joins_its_decisio
         !journal.contains(TOKEN_LIKE),
         "the path's or raw input's planted value reached a frame"
     );
+    // Only now may a failure print the frames: they hold neither planted value.
+    assert!(outcome.ok, "{events:?}");
     let (rows, left_out) = rows(&events);
     assert_eq!(
         left_out, None,
@@ -495,4 +517,156 @@ async fn an_id_past_its_bound_still_joins_its_decision() {
         .expect("the ask's decision");
     assert_eq!(decision.str_field("tool_call_id"), Some(kept));
     assert_eq!(decision.int_field("attempt"), Some(1));
+}
+
+/// A command the seat asks about outside the task's grants pauses the run. The decision names
+/// the call and precedes the pause frame; the asked call and a call still open at the pause
+/// have no row, since the turn never ends and the client never sends them; a call that ended
+/// earlier has its row before the pause frame.
+#[tokio::test]
+async fn a_call_whose_ask_pauses_the_run_has_no_row() {
+    let steps = vec![
+        created(
+            json!({"toolCallId":"read-1","kind":"read","title":"Read src/lib.rs",
+            "status":"completed"}),
+        ),
+        created(
+            json!({"toolCallId":"open-1","kind":"search","title":"Search TODO",
+            "status":"in_progress"}),
+        ),
+        created(
+            json!({"toolCallId":"cmd-x","kind":"execute","title":"rm -rf build",
+            "status":"pending"}),
+        ),
+        Step::Ask(
+            json!({"toolCallId":"cmd-x","kind":"execute","title":"rm -rf build",
+            "rawInput":{"command":["rm","-rf","build"]}}),
+        ),
+    ];
+    let (outcome, events) = run_on("", Arc::new(Seat(steps)), true).await;
+    let pause = outcome.paused.as_ref().expect("the ask paused the run");
+    assert_eq!(pause.task, "ask");
+    let at = |kind: EventKind, plane: Option<&str>| {
+        (events.iter())
+            .position(|e| e.kind == kind && (plane.is_none() || e.str_field("plane") == plane))
+    };
+    let paused_at = at(EventKind::WorkflowPaused, None).expect("the pause frame");
+    let decision_at = at(EventKind::PermitChecked, Some("exec")).expect("the ask's decision");
+    let decision = &events[decision_at];
+    assert_eq!(
+        (
+            decision.str_field("decision"),
+            decision.str_field("tool_call_id")
+        ),
+        (Some("escalate"), Some("cmd-x")),
+        "the escalation names the call"
+    );
+    assert!(decision_at < paused_at, "the decision precedes the pause");
+    let (rows, left_out) = rows(&events);
+    let ids: Vec<&str> = (rows.iter())
+        .filter_map(|row| row["tool_call_id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["read-1"],
+        "the asked call and the open call have no row"
+    );
+    assert_eq!(left_out, None);
+    let row_at = at(EventKind::AgentToolCallObserved, None).expect("the ended call's row");
+    assert!(
+        row_at < paused_at,
+        "the ended call's row precedes the pause"
+    );
+}
+
+/// A seat that reports from a direct stream: on its first session `first` completed calls,
+/// then a failed turn that `retry:` replays (a typed 429 retry exhaustion); on its second,
+/// `second` completed calls, then its answer.
+struct Retried {
+    sessions: AtomicUsize,
+    first: usize,
+    second: usize,
+}
+
+impl DynAgentBackend for Retried {
+    fn run_agent_boxed(
+        &self,
+        _request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        let session = self.sessions.fetch_add(1, AtomicOrdering::SeqCst);
+        let calls = if session == 0 {
+            self.first
+        } else {
+            self.second
+        };
+        let mut events: Vec<Result<HarnessEvent, HarnessError>> = (0..calls)
+            .map(|n| {
+                let mut call = HarnessToolCall::new(&format!("s{session}-r{n}"));
+                call.set_kind("read");
+                call.set_title("Read");
+                call.set_status("completed");
+                Ok(HarnessEvent::ToolCallObserved {
+                    call: Box::new(call),
+                })
+            })
+            .collect();
+        events.push(if session == 0 {
+            Err(HarnessError::Session {
+                reason: "the harness reported a failed turn (error · limit): exceeded retry \
+                         limit, last status: 429 Too Many Requests"
+                    .to_owned(),
+            })
+        } else {
+            Ok(HarnessEvent::Completed {
+                outcome: Box::new(HarnessOutcome::new("done")),
+            })
+        });
+        Box::pin(
+            async move { Ok(Box::pin(futures_util::stream::iter(events)) as HarnessEventStream) },
+        )
+    }
+}
+
+/// The task's bound holds across its attempts: a first attempt reports 200 calls and fails, the
+/// replay reports 100 and answers. The trace keeps 256 rows, 200 of the first attempt and the
+/// first 56 of the second, and the frame that counts the 44 left out carries the attempt of the
+/// first one it counts.
+#[tokio::test]
+async fn the_bound_holds_across_attempts_and_the_count_names_its_attempt() {
+    let seat = Arc::new(Retried {
+        sessions: AtomicUsize::new(0),
+        first: 200,
+        second: 100,
+    });
+    let retry = "    retry: { max_attempts: 2, backoff_ms: 1 }\n";
+    let (outcome, events) =
+        run_on(retry, Arc::clone(&seat) as Arc<dyn DynAgentBackend>, false).await;
+    assert!(outcome.ok, "the replay answers");
+    assert_eq!(seat.sessions.load(AtomicOrdering::SeqCst), 2, "one replay");
+    let frames: Vec<&Event> = (events.iter())
+        .filter(|e| {
+            e.kind == EventKind::AgentToolCallObserved && e.str_field("task") == Some("ask")
+        })
+        .collect();
+    let rows: Vec<(Option<i64>, String)> = (frames.iter())
+        .filter_map(|frame| {
+            let row: Value = serde_json::from_str(frame.str_field("harness_tool_call")?).ok()?;
+            Some((
+                frame.int_field("attempt"),
+                row["tool_call_id"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    assert_eq!(rows.len(), crate::agent_events::TOOL_CALLS_RECORDED);
+    let of = |attempt: i64| rows.iter().filter(|(a, _)| *a == Some(attempt)).count();
+    assert_eq!((of(1), of(2)), (200, 56));
+    assert_eq!(rows.last().map(|(_, id)| id.as_str()), Some("s1-r55"));
+    let count = frames.last().expect("the count frame");
+    assert_eq!(
+        (
+            count.int_field("harness_tool_calls_not_recorded"),
+            count.int_field("attempt")
+        ),
+        (Some(44), Some(2))
+    );
 }

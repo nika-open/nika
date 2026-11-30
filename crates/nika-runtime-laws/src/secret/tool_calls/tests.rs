@@ -248,3 +248,39 @@ fn a_thought_title_reaches_no_line() {
         (&json!(""), &json!(false), &json!(44))
     );
 }
+
+/// The id has no head rule (spec 17): an id the kernel's 256-byte bound cut inside a planted
+/// value keeps the head it cut, which no hit finds. A head rule for the id is a spec change.
+#[test]
+fn an_id_cut_inside_a_secret_keeps_the_head_its_bound_cut() {
+    let before = HarnessToolCall::MAX_ID_BYTES - 3 - 10;
+    let call = HarnessToolCall::new(&format!("{}{PLANTED}", "c".repeat(before)));
+    assert!(
+        call.tool_call_id().ends_with('\u{2026}'),
+        "the kernel cut the id"
+    );
+    let (_, row) = row_through_the_sink(&[("api", PLANTED)], &call);
+    let kept = format!("{}{}\u{2026}", "c".repeat(before), &PLANTED[..10]);
+    assert!(
+        row["tool_call_id"] == Value::String(kept),
+        "the id keeps the 10-byte head its bound cut"
+    );
+}
+
+/// A short secret masked in two ids can make them one: with a secret `1`, `call_1` and
+/// `call_11` both become `call_***` (touching hits merge), so a decision about either joins
+/// both rows.
+#[test]
+fn a_short_secret_can_mask_two_ids_into_one() {
+    let masked = |id: &str| row_through_the_sink(&[("digit", "1")], &HarnessToolCall::new(id)).1;
+    assert!(
+        masked("call_1")["tool_call_id"] == "call_***",
+        "the shorter id's one hit is masked"
+    );
+    assert!(
+        masked("call_11")["tool_call_id"] == "call_***",
+        "the longer id's two touching hits merge into one mask"
+    );
+}
+
+mod sweep;

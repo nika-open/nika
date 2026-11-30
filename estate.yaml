@@ -157,7 +157,7 @@ patterns:
 - glob: "crates/**/tests/**"
   class: authored
   match_count: 896
-  aggregate_sha256: 95cf7325e35bc1698b1a042c9d3808d55fcb2f88e745e88b8223d79deb71d066
+  aggregate_sha256: 38a74f7a9b11d0dcdc76e56ac7d9df8807fafaafcb747dd8229799d43dc6b6c0
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored

@@ -998,10 +998,12 @@ A task records at most `TOOL_CALLS_RECORDED` (256) rows across its attempts and
 items, in arrival order. The buffer only counts calls past that bound, so a
 seat that reports without end does not grow the task's memory, and the
 emission writes one last frame carrying `harness_tool_calls_not_recorded`, the
-exact count, stamped with the first left-out call's attempt and item. The run's
+number of rows left out, stamped with the first left-out call's attempt and
+item. The run's
 redacting sink masks and cuts the row on every run (`nika-runtime-laws`). An
 ask's `permit_checked` frame carries the call's `tool_call_id` when the ask
-named one. The rows do not reach `TaskRecord`, the outcome or the expression
+named one, and, like every decision the agent buffer writes, the attempt and
+item the row carries, so the two join by task, attempt, item and id. The rows do not reach `TaskRecord`, the outcome or the expression
 fields, and they do not change whether a failed attempt is retried.
 
 ## Operator Stop and stopped-call provenance

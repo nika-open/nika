@@ -802,4 +802,80 @@ mod tests {
             "item 1's 56th call is the last kept"
         );
     }
+    /// Two items of a `for_each` task whose seats both name their call `call_0`: each ask's
+    /// decision and each call's row carry the task, the attempt and the item, so the pairs join
+    /// by (attempt, iteration, id) and never across items.
+    #[test]
+    fn two_items_naming_the_same_call_never_join_across() {
+        let item = |iteration: u32| {
+            let mut asked = nika_kernel::ai::harness::HarnessToolCall::new("call_0");
+            asked.set_kind("execute");
+            asked.set_title(&format!("git push item {iteration}"));
+            asked.mark_asked();
+            [
+                AgentEvent::PermissionJudged {
+                    plane: "exec",
+                    gate: format!("execute · git push item {iteration}"),
+                    decision: if iteration == 0 { "allow" } else { "deny" },
+                    why: "permits.exec".to_owned(),
+                    tool_call_id: Some("call_0".to_owned()),
+                },
+                AgentEvent::HarnessToolCallObserved {
+                    call: Box::new(asked),
+                },
+            ]
+            .map(|event| StampedAgentEvent {
+                attempt: 1,
+                iteration: Some(iteration),
+                event,
+            })
+        };
+        let events: Vec<_> = item(0).into_iter().chain(item(1)).collect();
+        let mut sink = crate::VecSink::new();
+        emit_agent_events(
+            "fan",
+            &events,
+            &mut crate::DeterministicStamper::new(),
+            &mut sink,
+        );
+        let frames = sink.into_events();
+        let key = |f: &nika_event::Event| {
+            (
+                f.str_field("task").map(str::to_owned),
+                f.int_field("attempt"),
+                f.int_field("iteration"),
+            )
+        };
+        let decisions: Vec<_> = (frames.iter())
+            .filter(|f| f.kind == EventKind::PermitChecked)
+            .collect();
+        let rows: Vec<_> = (frames.iter())
+            .filter(|f| f.kind == EventKind::AgentToolCallObserved)
+            .collect();
+        assert_eq!((decisions.len(), rows.len()), (2, 2));
+        for (decision, row) in decisions.iter().zip(&rows) {
+            assert_eq!(
+                key(decision),
+                key(row),
+                "a decision and its row share their keys"
+            );
+            assert_eq!(decision.str_field("tool_call_id"), Some("call_0"));
+            let call: serde_json::Value =
+                serde_json::from_str(row.str_field("harness_tool_call").expect("a row"))
+                    .expect("JSON");
+            assert_eq!(call["tool_call_id"], "call_0");
+        }
+        assert_ne!(
+            key(decisions[0]),
+            key(decisions[1]),
+            "the two items' decisions differ by their item"
+        );
+        assert_eq!(
+            (
+                decisions[0].int_field("iteration"),
+                decisions[1].int_field("iteration")
+            ),
+            (Some(0), Some(1))
+        );
+    }
 }

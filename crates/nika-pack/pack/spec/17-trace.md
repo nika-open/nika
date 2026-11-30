@@ -328,8 +328,9 @@ title, masked and cut like any other.
    decision (below) is the same received id under the same receive bound and
    the same id rule, so the same call has the same id on both frames.
 4. *The display cut.* Only then, a title of more than 1,024 bytes becomes its
-   head of at most 512 bytes, ending on a UTF-8 scalar boundary, the marker,
-   and its tail of at most 512 bytes, starting on a UTF-8 scalar boundary. The
+   longest head of at most 512 bytes that ends on a UTF-8 scalar boundary, the
+   marker, and its longest tail of at most 512 bytes that starts on a UTF-8
+   scalar boundary (so each holds 509 to 512 bytes). The
    marker is, byte by byte: a space, U+2026, a space, `[`, `<n>`, a space,
    `bytes not shown]`, a space, U+2026, a space; `<n>` is the number of bytes
    of the masked title left out, in decimal digits with no sign, no leading
@@ -344,18 +345,27 @@ secret split across two calls, and a credential the run does not hold as a
 secret (an `execute` title is usually the command line: a token typed into it
 that the workflow never declared stays in the title). No digest of the title is
 given: a digest of a text that held a secret would let a guess of the secret
-be checked. `***` can lengthen a text where a hit is shorter than 3 bytes, so a
-masked id or path holds at most three times its bound. With JSON escaping (at
-most 6 bytes for a byte of an id, which is not folded; 2 for a byte of a title
-or path), these bounds keep a row's JSON text under 102,400 bytes (100 KiB). A
-reader treats a `harness_tool_call` longer than 131,072 bytes (128 KiB) as
-malformed.
+be checked.
+
+**The size of a row.** `***` can lengthen a text where a hit is shorter than 3
+bytes, and needs no JSON escaping; JSON escaping makes a byte of a folded title
+or path at most 2 bytes, and a byte of an id, which is not folded and can hold
+control characters, at most 6. So a byte of a title or path grows to at most
+max(3, 2) = 3 bytes in the row's JSON text, and a byte of an id to at most
+max(3, 6) = 6: an upper bound, since hits that overlap or touch are merged into
+one `***`. Every integer of a row is at most 2^64 − 1 (20 digits), and a reader
+refuses a larger one. With every bound reached (8 paths of 4,096 bytes, an id
+of 256, a cut title whose head and tail hold 512 bytes each), a row's JSON text
+holds at most 102,323 bytes, under 100 KiB. A reader treats a
+`harness_tool_call` longer than 131,072 bytes (128 KiB) as malformed.
 
 **A withheld row.** A producer that cannot write a row it understands writes
 `harness_tool_call` with the exact value `***` instead (the reference engine's
 sink, for a row of another shape). A reader treats that frame as a withheld
-row: never a call, never malformed, never joined to a decision. It is one of
-the task's rows for the bound below.
+row: never a call, never malformed, never joined to a decision. Its frame
+carries `task`, `attempt` and optional `iteration` as any row's does; one
+without a well-formed `attempt`, or with an ill-formed `iteration`, is a row a
+reader cannot read. It is one of the task's rows for the bound below.
 
 **The bound per task.** A task records at most 256 rows, withheld ones
 included, in the order its producer writes them across its attempts and items.
@@ -369,14 +379,21 @@ is not a count of distinct calls. A call the harness never reported is in no
 count. A task has at most one such frame, and only after 256 rows.
 
 **Where the rows are.** A task's rows and its count frame lie after its
-`task_started` and before its terminal frame (or, for a paused task, its
-`workflow_paused` frame). The reference engine writes them when the task
-settles, after its `task_retrying` frames, so a reader takes a row's attempt
-from its `attempt` field, never from its place among the retry frames. A
-reader names as breaking this law, whatever it expected, a frame of this kind
-before its task's start or after its terminal, a 257th row, a count frame
-before the 256th row or after another, and a frame with both
-`harness_tool_call` and `harness_tool_calls_not_recorded` or neither.
+`task_started` and before its terminal frame: `task_completed`,
+`task_failed`, `task_skipped` or `task_cancelled`. A paused task has no
+terminal frame: its rows lie before the run's `workflow_paused` frame, which
+names it in its `task` field. No row lies after the run's terminal workflow
+frame (`workflow_completed` · `workflow_failed` · `workflow_cancelled` ·
+`workflow_paused`) until a new `workflow_started`. The reference engine
+writes the rows when the task settles, after its `task_retrying` frames, so a
+reader takes a row's attempt from its `attempt` field, never from its place
+among the retry frames. A reader names as breaking this law, whatever it
+expected, a frame of this kind before its task's start, after its terminal
+frame or after the run's terminal workflow frame, a 257th row, a count frame
+before the 256th row, after another or without its `attempt`, a row after the
+count frame, and a frame with both `harness_tool_call` and
+`harness_tool_calls_not_recorded` or neither. A later start of the task, or a
+later run in the same journal, does not clear what it named.
 
 **The join with a decision.** When the harness asked about a call, the ask's
 `permit_checked` frame carries `tool_call_id`, and the row has `asked: true`.

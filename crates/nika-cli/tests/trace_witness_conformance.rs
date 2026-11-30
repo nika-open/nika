@@ -14,9 +14,10 @@
 //! `cost_replay` expectations pin replayed/refused/unrecorded rendering. The
 //! expectation is READ from the fixture, never hand-written here — the golden
 //! swap that flips 001 from `finding` to `clean` flips this suite with it.
-//! `harness_media` also invokes the Spec's canonical runtime/trace reader once
-//! against this test's exact binary. An intact chain alone never discharges a
-//! media assertion; unknown assertion names refuse before native verification.
+//! `harness_media` and `harness_tool_calls` also invoke the Spec's canonical
+//! runtime/trace reader once against this test's exact binary. An intact chain
+//! alone never discharges a media or tool-call assertion; unknown assertion
+//! names refuse before native verification.
 //!
 //! The spec dir resolves from `$NIKA_SPEC_DIR` or the sibling checkout
 //! (`<engine>/../spec`) — the suite HARD-FAILS when missing (the
@@ -71,60 +72,14 @@ fn runtime_trace_fixtures_hold_their_verify_verdict() {
         }
         let verdict = expected["verdict"].as_str().expect("a verdict string");
         let out = nika_cli::verbs::trace_verify::verify(&trace.to_string_lossy());
-        match verdict {
-            "clean" => {
-                assert_eq!(out.code, 0, "{name}: clean verdict exits OK: {}", out.text);
-                assert!(
-                    !out.text.contains("FINDING"),
-                    "{name}: clean carries no finding line: {}",
-                    out.text
-                );
-            }
-            "finding" => {
-                assert_eq!(out.code, 0, "{name}: a finding never fails: {}", out.text);
-                assert!(
-                    out.text.contains("FINDING"),
-                    "{name}: the REQUIRED-witness finding rides: {}",
-                    out.text
-                );
-            }
-            "forged" => {
-                assert_eq!(
-                    out.code, 2,
-                    "{name}: forged is the FILE class: {}",
-                    out.text
-                );
-            }
-            "incomplete" => {
-                assert_eq!(
-                    out.code, 5,
-                    "{name}: incomplete exits its own class (ADR-129) — never OK, never tampered: {}",
-                    out.text
-                );
-                assert!(
-                    out.text.contains("INCOMPLETE"),
-                    "{name}: the reader names the missing end: {}",
-                    out.text
-                );
-            }
-            "refused" => {
-                assert_eq!(
-                    out.code, 2,
-                    "{name}: a refusal exits nonzero, before any walk: {}",
-                    out.text
-                );
-                assert!(
-                    !out.text.contains("chain intact"),
-                    "{name}: a refused journal has no walk verdict: {}",
-                    out.text
-                );
-            }
-            other => panic!("{name}: unknown fixture verdict {other}"),
-        }
+        assert_verdict(&name, verdict, &out);
         assert_cost_projection(&expected, &out.text, &name);
         assert_prologue_projection(&expected, &trace, &name);
         if let Some(items) = expected["items"].as_object() {
             assert_item_projection(&trace, &name, items);
+        }
+        if let Some(calls) = expected["harness_tool_calls"].as_object() {
+            assert_tool_call_projection(&trace, &name, calls);
         }
     }
     if !media.is_empty() {
@@ -136,6 +91,60 @@ fn runtime_trace_fixtures_hold_their_verify_verdict() {
     );
 }
 
+/// The native verifier's exit and text on a fixture agree with its declared verdict.
+fn assert_verdict(name: &str, verdict: &str, out: &nika_cli::verbs::VerbOutput) {
+    match verdict {
+        "clean" => {
+            assert_eq!(out.code, 0, "{name}: clean verdict exits OK: {}", out.text);
+            assert!(
+                !out.text.contains("FINDING"),
+                "{name}: clean carries no finding line: {}",
+                out.text
+            );
+        }
+        "finding" => {
+            assert_eq!(out.code, 0, "{name}: a finding never fails: {}", out.text);
+            assert!(
+                out.text.contains("FINDING"),
+                "{name}: the REQUIRED-witness finding rides: {}",
+                out.text
+            );
+        }
+        "forged" => {
+            assert_eq!(
+                out.code, 2,
+                "{name}: forged is the FILE class: {}",
+                out.text
+            );
+        }
+        "incomplete" => {
+            assert_eq!(
+                out.code, 5,
+                "{name}: incomplete exits its own class (ADR-129) — never OK, never tampered: {}",
+                out.text
+            );
+            assert!(
+                out.text.contains("INCOMPLETE"),
+                "{name}: the reader names the missing end: {}",
+                out.text
+            );
+        }
+        "refused" => {
+            assert_eq!(
+                out.code, 2,
+                "{name}: a refusal exits nonzero, before any walk: {}",
+                out.text
+            );
+            assert!(
+                !out.text.contains("chain intact"),
+                "{name}: a refused journal has no walk verdict: {}",
+                out.text
+            );
+        }
+        other => panic!("{name}: unknown fixture verdict {other}"),
+    }
+}
+
 /// New claims are either explicitly delegated or refused, never covered by the chain alone.
 fn canonical_needed(expected: &serde_json::Value) -> Result<bool, String> {
     let object = expected
@@ -144,14 +153,20 @@ fn canonical_needed(expected: &serde_json::Value) -> Result<bool, String> {
     for key in object.keys() {
         if !matches!(
             key.as_str(),
-            "verdict" | "cost_replay" | "prologue" | "items" | "note" | "harness_media"
+            "verdict"
+                | "cost_replay"
+                | "prologue"
+                | "items"
+                | "note"
+                | "harness_media"
+                | "harness_tool_calls"
         ) {
             return Err(format!(
                 "UNSUPPORTED trace assertion `{key}`: no verdict was measured"
             ));
         }
     }
-    Ok(object.contains_key("harness_media"))
+    Ok(object.contains_key("harness_media") || object.contains_key("harness_tool_calls"))
 }
 
 #[test]
@@ -172,6 +187,15 @@ fn media_claims_always_reach_the_canonical_reader_and_unknown_claims_refuse() {
     ] {
         let mut expected = supported.clone();
         expected["harness_media"] = media;
+        assert_eq!(canonical_needed(&expected), Ok(true));
+    }
+    for calls in [
+        json!(null),
+        json!({}),
+        json!({"task": {"calls": [], "not_recorded": null, "decisions": []}}),
+    ] {
+        let mut expected = supported.clone();
+        expected["harness_tool_calls"] = calls;
         assert_eq!(canonical_needed(&expected), Ok(true));
     }
     let unknown = json!({"verdict": "clean", "future_receipts": {"complete": true}});
@@ -214,6 +238,52 @@ fn assert_item_projection(
     for (id, rows) in items {
         let task = tasks.iter().find(|task| task["id"] == *id).expect("task");
         assert_eq!(&task["items"], rows, "{name}: {id} item evidence");
+    }
+}
+
+/// The engine's own fold of a seat's tool-call rows (the run view a live task detail reads)
+/// agrees with the fixture: the rows it holds, the latest ones it keeps, the calls the last
+/// row says were not recorded, and an unreadable row.
+fn assert_tool_call_projection(
+    trace: &std::path::Path,
+    name: &str,
+    claims: &serde_json::Map<String, serde_json::Value>,
+) {
+    let raw = std::fs::read_to_string(trace).expect("readable journal");
+    let events = nika_dap::recover::recover_events(&raw, name)
+        .expect("a journal the reader recovers")
+        .events;
+    let mut view = nika_cli::RunView::new();
+    for event in &events {
+        view.apply(event);
+    }
+    for (task, claim) in claims {
+        let folded = view
+            .harness_tool_calls(task)
+            .unwrap_or_else(|| panic!("{name}: {task} has no folded tool calls"));
+        let folded: serde_json::Value = serde_json::from_str(folded).expect("fold JSON");
+        let rows = claim["calls"].as_array().expect("claimed rows");
+        let calls: Vec<_> = rows.iter().filter(|row| !row.is_null()).collect();
+        assert_eq!(folded["recorded"], calls.len(), "{name}: {task} rows");
+        assert_eq!(
+            folded["malformed"],
+            rows.iter().any(serde_json::Value::is_null)
+        );
+        assert_eq!(
+            folded["not_recorded"],
+            claim["not_recorded"].as_u64().unwrap_or(0),
+            "{name}: {task} calls not recorded"
+        );
+        let kept = folded["calls"].as_array().expect("kept rows");
+        let latest = &calls[calls.len().saturating_sub(kept.len())..];
+        assert_eq!(kept.len(), calls.len().min(8), "{name}: {task} kept rows");
+        for (kept, claimed) in kept.iter().zip(latest) {
+            assert_eq!(kept["call"], claimed["call"], "{name}: {task} row");
+            assert_eq!(
+                kept["attempt"], claimed["attempt"],
+                "{name}: {task} attempt"
+            );
+        }
     }
 }
 

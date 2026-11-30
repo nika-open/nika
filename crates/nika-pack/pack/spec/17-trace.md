@@ -122,7 +122,8 @@ re-meant:
 `checkpoint_written` · `cost_incurred` · `infer_chunk` ·
 `permit_checked` · `lift` · `run_sealed` ·
 `agent_tools_selected` · `agent_nudge` · `agent_stalled` ·
-`agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed`
+`agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed` ·
+`agent_tool_call_observed`
 
 Per-task terminal frames carry the task's witness fields (the observed
 `task_completed`: `task` · `note` · `duration_ms` · `def_hash` ·
@@ -243,6 +244,87 @@ A reader claiming complete image evidence checks the count against the frames
 it folded; a missing count after frames, a mismatch or a malformed frame leaves
 the evidence incomplete. A UI sample names the exact total and any missing
 evidence. Existing 1 MiB journal-line limits are unchanged.
+
+### Harness tool-call observations (additive)
+
+`agent_tool_call_observed` is diagnostic Agent-class evidence: a tool call a
+harness seat reported in its turn (ACP: a `tool_call` session update, then the
+`tool_call_update`s that share its `toolCallId`), whether or not the harness
+asked the client about it. A row is the adapter's own report. It is never a
+permission decision, never a judgment of the call, and never proof that the
+seat reported every call it made or that a reported call did what its title
+says: a harness may run what it never reports, and `permits:` stays the only
+authority. Decisions ride `permit_checked`.
+
+A producer writes one frame per reported call, when the call reaches a final
+status (`completed` · `failed`), or when the turn ends with the call still
+open, at the last status it reported. A producer that follows a bounded number
+of open calls (the reference engine: 256) writes the oldest one early, at its
+last status, when a new call passes that bound. An update of a call already
+written adds nothing while the producer remembers the call; that memory is
+bounded too (the reference engine: 65,536 calls), and past it a late update
+can read as a new call. Each frame carries `task`, `attempt`, optional
+`iteration`, and `harness_tool_call`: one compact JSON object with exactly
+these keys.
+
+| Key | Meaning |
+|---|---|
+| `schema` | `nika/harness-tool-call-observation@1` |
+| `source` | `harness_reported` |
+| `tool_call_id` | the id the harness gave the call, bounded to 256 bytes (below), masked |
+| `kind` | `read` · `edit` · `delete` · `move` · `search` · `execute` · `think` · `fetch` · `switch_mode` · `other` (any other word, or none) |
+| `title` | the harness's title, on one line, masked, then cut (below); empty when it gave none |
+| `title_bytes` | the size of the title as the harness sent it, in bytes |
+| `title_cut` | `true` when a bound cut the title (below); masking alone does not set it |
+| `status` | the last status reported: `pending` · `in_progress` · `completed` · `failed` |
+| `locations` | the first 8 paths the harness named last, each bounded to 4,096 bytes, on one line, masked |
+| `locations_more` | how many more paths it named |
+| `raw_input_bytes` | the size of the last raw input written as compact UTF-8 JSON, in bytes, or `null` when none was sent |
+| `raw_output_bytes` | the same for the raw output |
+| `updates` | how many `tool_call_update`s followed the creation |
+| `asked` | whether the harness asked the client's permission for this call |
+
+A row never holds the raw input, the raw output or the call's content (diffs,
+terminals, text), and no frame holds a thought, a plan or a mode change.
+
+**Masking and bounds (normative).** A producer bounds each text as received:
+an id to 256 bytes, a title to 16,384, a path to 4,096; a longer text becomes
+its head, cut on a character boundary, and `…`, within the bound. It folds the
+title and each path onto one line (every run of control characters and
+whitespace becomes one space, invisible format characters are dropped, and the
+line is trimmed). In each folded text it masks every occurrence of a run
+secret, folded the same way, as written or JSON-escaped, and, before the `…`
+of a text its bound cut, the longest tail of 4 bytes or more that begins a
+secret; the id is masked as written, the way the `tool_call_id` of a decision
+is (below). Only then does it cut a title of more than 1,024 bytes to its
+first and last 512 bytes, each on a character boundary, around
+` … [<n> bytes not shown] … `, where `<n>` counts the bytes of the masked text
+left out. A cut never precedes the masking, so it never halves a secret the
+masking found.
+No digest of the title is given: a digest of a text that held a secret would
+let a guess of the secret be checked. A secret head shorter than 4 bytes at a
+bound's cut, a secret the harness rewrote, and a secret split across two calls
+stay outside what the masking finds.
+
+**The bound per task.** A task records at most 256 rows, in arrival order
+across its attempts and items. Past that, the calls are counted, and the
+task's last `agent_tool_call_observed` frame carries
+`harness_tool_calls_not_recorded`, the exact number of calls left out, in
+place of `harness_tool_call`, with the `attempt` (and `iteration`) of the
+first call it counts. The count covers calls the harness reported; a call it
+never reported is in no count.
+
+**The join with a decision.** When the harness asked about a call, the ask's
+`permit_checked` frame carries `tool_call_id` too, masked the same way as the
+row's, and the row has `asked: true`. A reader joins the two by `task`,
+`attempt`, `iteration` and that id. A decision no ask named an id for carries
+none. The join says only that the same call was asked about and reported;
+the decision stays the `permit_checked` frame's.
+
+No terminal count closes the rows: nothing in the journal can prove the seat
+reported every call, so a reader names the rows it folded and the count the
+last row gives, and never calls the sequence complete. A reader that does not
+know the kind ignores it and still checks the chain.
 
 A harness task terminal MAY carry `model_reported` and `model_reported_source`
 (`session_config` · `confirmed_selection` · `accepted_request` ·

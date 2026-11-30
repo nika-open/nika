@@ -12,11 +12,12 @@
 //! status and paths, bounded in bytes, and the sizes of its raw input and output, never the
 //! values. Its content (diffs, terminals, text) and the plan and thought updates are not read.
 //!
-//! Bounds against a harness that reports without end: at most [`MAX_OPEN`] calls are followed at
-//! once (a new call past it sends the oldest one as it stands), and at most [`MAX_DONE`] ended
-//! calls are remembered, so that an update after a call's end sends nothing; past that bound a
-//! late update of a call not remembered reads as a new call. Only the turn path of an agent
-//! session follows calls; a one-shot completion profile reads none of this.
+//! Bounds against a harness that reports without end: at most `MAX_OPEN` (256) calls are
+//! followed at once (a new call past it sends the oldest one as it stands), and at most
+//! `MAX_DONE` (65,536) ended calls are remembered, so that an update after a call's end sends
+//! nothing; past that bound a late update of a call not remembered reads as a new call. Only
+//! the turn path of an agent session follows calls; a one-shot completion profile reads none of
+//! this.
 
 use std::collections::BTreeSet;
 

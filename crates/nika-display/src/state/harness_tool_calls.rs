@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use super::{BTreeMap, Event, EventKind, int_field, str_field};
+use super::{BTreeMap, Event, EventKind, RunView, int_field, str_field};
 
 /// Rows a task detail shows, the latest; the trace keeps every recorded one.
 const SAMPLE: usize = 8;
@@ -23,7 +23,7 @@ pub(super) struct ToolCalls {
     malformed: bool,
     /// The view's JSON: `calls` (the latest rows) · `recorded` · `asked` · `not_recorded` ·
     /// `malformed`.
-    pub(super) json: String,
+    json: String,
 }
 
 impl ToolCalls {
@@ -36,6 +36,19 @@ impl ToolCalls {
             "malformed": self.malformed,
         })
         .to_string();
+    }
+}
+
+impl RunView {
+    /// The tool calls task `task`'s seat reported, as JSON: `calls` (the latest rows, each
+    /// `{call, attempt, iteration}`), `recorded` (every row the trace holds), `asked`,
+    /// `not_recorded` (the calls past the task's bound) and `malformed`. The seat's own report:
+    /// never a permission, never a verdict.
+    #[must_use]
+    pub fn harness_tool_calls(&self, task: &str) -> Option<&str> {
+        self.harness_tool_calls
+            .get(task)
+            .map(|calls| calls.json.as_str())
     }
 }
 

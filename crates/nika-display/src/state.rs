@@ -346,17 +346,6 @@ impl RunView {
         harness_tool_calls::apply(&mut self.harness_tool_calls, event);
     }
 
-    /// The tool calls task `id`'s seat reported, as JSON: `calls` (the latest rows, each
-    /// `{call, attempt, iteration}`), `recorded` (every row the trace holds), `asked`,
-    /// `not_recorded` (the calls past the task's bound) and `malformed`. The seat's own report:
-    /// never a permission, never a verdict.
-    #[must_use]
-    pub fn harness_tool_calls(&self, task: &str) -> Option<&str> {
-        self.harness_tool_calls
-            .get(task)
-            .map(|calls| calls.json.as_str())
-    }
-
     /// Keep the child relation a task's settle names. Its start (a new
     /// attempt), a settle naming none and a cache hit (a resume, never
     /// run here) leave none.

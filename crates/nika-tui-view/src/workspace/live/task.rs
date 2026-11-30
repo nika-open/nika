@@ -328,6 +328,7 @@ impl LiveRun {
         rows.push(measured(row, sep, voice));
         rows.extend(said(row, sep, voice));
         rows.extend(harness_media(self.view.harness_media(id), voice));
+        rows.extend(seat_tool_calls(self.view.harness_tool_calls(id), voice));
         rows.extend(self.child_section(id, sep, voice));
         let mut body = lines_of(&rows, cells, canvas.ascii, canvas.color);
         body.push(Line::default());
@@ -688,6 +689,112 @@ fn image_row(item: &serde_json::Value, voice: Voice) -> (String, Role) {
         ],
     );
     (text, Role::Dim)
+}
+
+/// The tool calls the seat reported, as the fold keeps them: the latest rows, then how many
+/// the trace holds and how many more the task's bound left out. Each row is the seat's own
+/// report, never a permission: the decisions are the `permit_checked` rows.
+fn seat_tool_calls(raw: Option<&str>, voice: Voice) -> Vec<(String, Role)> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    let value = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+    let (Some(items), Some(recorded)) = (value["calls"].as_array(), value["recorded"].as_u64())
+    else {
+        let unreadable = voice.say("Tool call report unreadable");
+        return vec![(unreadable.to_owned(), Role::Warn)];
+    };
+    let mut rows: Vec<_> = items
+        .iter()
+        .map(|item| tool_call_row(&item["call"], voice))
+        .collect();
+    let recorded_n = recorded.to_string();
+    if recorded > rows.len() as u64 {
+        let shown = rows.len().to_string();
+        let words = voice.say(
+            "Showing the latest {shown} of {recorded} tool calls the seat reported; the rest are in the trace",
+        );
+        let words = fill(words, &[("{shown}", &shown), ("{recorded}", &recorded_n)]);
+        rows.push((words, Role::Dim));
+    }
+    let left_out = value["not_recorded"].as_u64().unwrap_or(0);
+    if left_out > 0 {
+        let words = voice.say("{n} more tool calls reported and not recorded (the task's bound)");
+        rows.push((fill(words, &[("{n}", &left_out.to_string())]), Role::Warn));
+    }
+    if value["malformed"] == true {
+        let words = voice.say("A tool call row is unreadable; the trace holds it as written");
+        rows.push((words.to_owned(), Role::Warn));
+    }
+    rows
+}
+
+fn tool_call_row(call: &serde_json::Value, voice: Voice) -> (String, Role) {
+    let unknown = voice.say("unknown");
+    let kind = call["kind"].as_str().unwrap_or(unknown);
+    let status = call["status"].as_str().unwrap_or(unknown);
+    let title = call["title"]
+        .as_str()
+        .unwrap_or_default()
+        .escape_debug()
+        .to_string();
+    let asked = if call["asked"] == true {
+        voice.say("asked")
+    } else {
+        voice.say("not asked")
+    };
+    let words = voice.say("Tool call the seat reported · {kind} · {status} · {asked} · {title}");
+    let text = fill(
+        words,
+        &[
+            ("{kind}", kind),
+            ("{status}", status),
+            ("{asked}", asked),
+            ("{title}", &title),
+        ],
+    );
+    (text, Role::Dim)
+}
+
+#[cfg(test)]
+mod tool_call_detail_tests {
+    use super::*;
+
+    fn text(raw: &serde_json::Value) -> String {
+        let rows = seat_tool_calls(Some(&raw.to_string()), Voice::default());
+        rows.into_iter()
+            .map(|row| row.0)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_reported_call_reads_as_the_seats_report_with_its_counts() {
+        let call = serde_json::json!({"kind": "execute", "status": "completed", "asked": true,
+            "title": "cargo test"});
+        let raw = serde_json::json!({"calls": [{"call": call}], "recorded": 3, "asked": 1,
+            "not_recorded": 2, "malformed": false});
+        let rendered = text(&raw);
+        assert!(
+            rendered
+                .contains("Tool call the seat reported · execute · completed · asked · cargo test"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Showing the latest 1 of 3 tool calls"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("2 more tool calls reported and not recorded"),
+            "{rendered}"
+        );
+        assert!(
+            seat_tool_calls(Some("broken"), Voice::default())[0]
+                .0
+                .contains("unreadable")
+        );
+        assert!(seat_tool_calls(None, Voice::default()).is_empty());
+    }
 }
 
 #[cfg(test)]

@@ -988,6 +988,22 @@ the permission gate, a dispatch cut by `fail_fast` or an operator stop, and an
 attempt the timeout dropped (no seat served a turn, or the grace passed)
 leave no event, so their call is not counted yet, a known limit.
 
+## Seat tool-call rows
+
+`agent_events::BufferingObserver` buffers each `AgentEvent::HarnessToolCallObserved`
+of a seat task with its attempt and item, and `emit_agent_events`, the one
+emission site, writes it as an `agent_tool_call_observed` frame whose
+`harness_tool_call` field is the kernel row (`HarnessToolCall::observation`).
+A task records at most `TOOL_CALLS_RECORDED` (256) rows across its attempts and
+items, in arrival order. The buffer only counts calls past that bound, so a
+seat that reports without end does not grow the task's memory, and the
+emission writes one last frame carrying `harness_tool_calls_not_recorded`, the
+exact count, stamped with the first left-out call's attempt and item. The run's
+redacting sink masks and cuts the row on every run (`nika-runtime-laws`). An
+ask's `permit_checked` frame carries the call's `tool_call_id` when the ask
+named one. The rows do not reach `TaskRecord`, the outcome or the expression
+fields, and they do not change whether a failed attempt is retried.
+
 ## Operator Stop and stopped-call provenance
 
 A genuine caller cancellation and a typed stopped dispatch settle a started task as

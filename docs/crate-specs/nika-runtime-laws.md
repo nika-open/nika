@@ -48,6 +48,19 @@ wave and before `run` returns. It takes received bytes only, never a
 peer-reported path. It dispatches nothing and composes nothing: seating stays in
 `nika-runtime`. The edges are L3 → L1 (`nika-fs`, `nika-blob`).
 
+### Seat tool-call rows in the sink
+
+`RedactingSink` treats an `agent_tool_call_observed` frame's
+`harness_tool_call` as the seat notices are treated (`secret/tool_calls.rs`):
+the generic scrub skips it and a pass that runs on every run, secrets or not,
+rewrites it. The row must be the kernel's shape, key by key, or it is withheld
+whole as `***`. The id is masked as a field is (`tool_call_id` is a payload
+field, so an ask's decision and the row name the same masked id). The title
+and each path are folded onto one line, every hit of every run secret, as
+written and JSON-escaped, and the head of a secret before the kernel's cut
+marker (from 4 bytes) are merged and masked once, and only then is the title
+cut to its shown line (`HarnessToolCall::shown_title`), setting `title_cut`.
+
 ### Native input capability
 
 The shared engine identity advertises `inputsLiteral` for the CLI's bounded

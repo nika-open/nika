@@ -87,8 +87,10 @@ every such task as a `[harness]` hint (`nika explain harness`).
 
 ## What `permits:` does not cover
 
-What the selected mode lets the harness do **without asking** never reaches
-Nika, so `permits:` does not bound it:
+What the selected mode lets the harness do **without asking** is not judged by
+Nika, so `permits:` does not bound it. The tool calls the adapter reports are
+recorded in the trace, asked or not ([Reading the trace](#reading-the-trace)),
+but a record is not a decision:
 
 | Seat (measured on) | Its default | Mode Nika holds | Still done without asking |
 |---|---|---|---|
@@ -265,7 +267,8 @@ session: it starts in Nika's own directory and ends before any session
 exists, so it is not looked at.
 
 codex-acp also makes model calls of its own that are not in the run's
-token counts or cost and are not recorded in the trace:
+token counts or cost, and that it does not report as tool calls, so the trace
+has no row for them:
 
 - **The session title.** codex-acp 1.13.1, the release this seat is measured
   on, names each new session itself. After the session's first completed
@@ -273,8 +276,10 @@ token counts or cost and are not recorded in the trace:
   Codex account (`gpt-5.6-luna` in that release), in a separate temporary
   thread. That thread starts without the seat's profile, on your own Codex
   configuration, in the session's directory. This release offers a client
-  no way to set a title, so Nika cannot prevent that call. The seat admits
-  codex-acp 0.16 to 1.x for `agent:` tasks and exactly 1.13.1 for ACP
+  no way to set a title, so Nika cannot prevent that call; an `agent:` task
+  on it says so once per session, in the `why` of its session-mode
+  `permit_checked` row ([Reading the trace](#reading-the-trace)). The seat
+  admits codex-acp 0.16 to 1.x for `agent:` tasks and exactly 1.13.1 for ACP
   `infer:` turns, authoring and conversations; the other releases in that
   range were not read for this.
 - A release that lets a client set the title (`sessionCapabilities.title` in
@@ -290,7 +295,9 @@ token counts or cost and are not recorded in the trace:
   arrives after the wait, a result or an error, is passed over. A
   conversation's opening record says what the adapter did (`title_call`:
   `accepted`; `refused` for an error answer; `unanswered` when no answer
-  came in that time), and the other session kinds record nothing. By
+  came in that time); an `agent:` task says the same in the `why` of its
+  session-mode `permit_checked` row, and the other session kinds record
+  nothing. By
   2.12.0's documentation, an accepted title stops the adapter's own title
   writes. The same documentation says Codex may refuse to title a session
   that has no first message yet: the record then says `refused`, and the
@@ -867,7 +874,8 @@ Each harness `agent:` task journals, in order:
   harness's own mode was only observed),
   whose `why` states what the harness still does without asking (on a
   release its row was not measured on, followed by the sentence naming the
-  release measured and the one the adapter reports);
+  release measured and the one the adapter reports; on the `codex` seat, then
+  what became of the session's title);
 - one `permit_checked` per ask, with decision `allow`, `deny` (your answer) or
   `escalate` (paused for you). Its gate names what was judged: `mcp · <server
   or tool call>` for an MCP tool approval, `network · <target>` for a network
@@ -877,10 +885,33 @@ Each harness `agent:` task journals, in order:
   to 16 KiB, then its beginning and end around the bytes left out and their
   SHA-256),
   otherwise the ask's kind with its program or paths (an unresolvable path
-  reads `<unresolved>`). A run paused on that question still journals the
+  reads `<unresolved>`). When the ask names its tool call, the row carries
+  that call's `tool_call_id`. A run paused on that question still journals the
   task's decisions, just before its `workflow_paused` frame;
 - one `permit_checked` with decision `deny` for each file or terminal method the
   harness called and Nika refused;
+- one `agent_tool_call_observed` per tool call the adapter reported, asked or
+  not, written when the call ends (`completed` or `failed`), or at the turn's
+  end with the last status it reported (`pending` or `in_progress` for a call
+  still open). Its `harness_tool_call` holds the call's id, kind, title and
+  status, the first 8 paths it named and the count of the others, the size in
+  bytes of its raw input and output (never their content), how many updates
+  followed, and `asked`; an asked call joins its decision's row by
+  `tool_call_id`. The run's secrets are masked in the id, the title and each
+  path. A title is put on one line and kept up to 16 KiB as received; past
+  1 KiB it shows its first and last 512 bytes around the number of bytes left
+  out (`title_cut: true`), with no digest. A task records at most 256 calls;
+  past that, its last such row carries `harness_tool_calls_not_recorded`, the
+  exact number left out. The row is **the adapter's own report**, not
+  something Nika observed or judged: a call the adapter does not report has no
+  row, and `permits:` still decides only what is asked. In particular, an
+  adapter's own start-up is not a tool call: on 29 November 2026, a codex-acp
+  1.13.1 session whose prompt forbade every tool still started 55 processes
+  (a login shell and its children, MCP servers, `git` fetches), and a
+  claude-agent-acp 0.81.1 session 14, none of them in a row. The rows are not
+  a list of every process a seat runs. No thought, plan or mode change is
+  recorded. The run's live view shows a task's latest 8 rows; the trace keeps
+  every recorded one;
 - one `agent_image_observed` per image: the digest and size of the received
   bytes, the local blob, the path the harness reported (never opened) and,
   under `images: { save: }`, the `saved_path` Nika wrote. `nika serve` lists

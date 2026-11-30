@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 const WORKFLOW: &str = "nika: locale-report\ninputs:\n  locale: {type: string, required: true}\npermits:\n  tools: [nika:write]\n  fs: {write: [./locale.txt]}\ntasks:\n  save:\n    invoke:\n      tool: nika:write\n      args:\n        path: ./locale.txt\n        content: '${{ inputs.locale }}'\n        create_dirs: false\n";
 
 fn registry(binding: &str) -> String {
@@ -28,7 +31,7 @@ fn command(root: &Path) -> Command {
     // A fire may probe harness CLIs that write into HOME: keep it the fixture's.
     let home = root.join(".home");
     std::fs::create_dir_all(&home).expect("fixture home");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
     cmd.current_dir(root)
         .stdin(Stdio::null())
         .env("HOME", home)

@@ -8,8 +8,11 @@
 
 use std::process::{Command, Stdio};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {

@@ -31,8 +31,11 @@
 use std::io::Write as _;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 fn write_fixture(dir: &std::path::Path, name: &str, yaml: &str) -> std::path::PathBuf {

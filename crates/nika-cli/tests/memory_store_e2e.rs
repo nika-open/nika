@@ -39,8 +39,11 @@ use nika_store::{
     seal_fold, store_dir,
 };
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// A hermetic run-signing key pair on disk: the `NIKA_RUN_*_FILE` custody

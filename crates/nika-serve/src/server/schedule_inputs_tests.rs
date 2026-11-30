@@ -330,12 +330,16 @@ async fn a_fire_that_finds_the_queue_full_is_deferred_and_the_resident_lives() {
     .expect("project nika.yaml");
     let backend = Arc::new(super::tests::TestBackend::hangs());
     let clock = Arc::new(ManualClock::new("2026-09-01T08:00:30Z[UTC]"));
-    // One running job, a queue of one, room for four records.
+    // One running job, a queue of one, room for four records. Here the grace
+    // only bounds the clean stop at the end, which returns once drained, as in
+    // `limits()`: with every job already settled, that stop took up to 184 ms
+    // beside a loaded machine and once ran past a 200 ms grace. A drain that
+    // never ends still fails, at 10 s.
     let tight = super::ServerLimits::new(
         1024,
         Duration::from_secs(2),
         Duration::from_secs(2),
-        Duration::from_millis(200),
+        Duration::from_secs(10),
         1,
         1,
         8,
@@ -348,33 +352,37 @@ async fn a_fire_that_finds_the_queue_full_is_deferred_and_the_resident_lives() {
     clock.wait_for_sleeps(1).await;
     clock.advance_to("2026-09-01T08:01:01Z[UTC]");
     // One tick, five first fires: those the queue or the store cannot take
-    // are deferred, named on their beat, contained; the resident lives.
-    let deferred = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let mut named = 0;
-            for id in beats {
-                let response = server
-                    .request(&get_request(&format!("/v1/schedules/{id}")))
-                    .await;
-                if response.status == 200 {
-                    let body = response.json();
-                    if body["finding"]["detail"]
-                        .as_str()
-                        .is_some_and(|m| m.contains("is full at fire time"))
-                    {
-                        named += 1;
-                    }
-                }
-            }
-            if named >= 1 {
-                break named;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    // are deferred, named on their beat, contained; the resident lives. The
+    // scan has judged all five once the scheduler asks its next sleep, and
+    // the store keeps four records, so one beat at least is deferred then and
+    // stays so. That sleep is the event waited on, never a window of wall
+    // time: the five admissions take 0.6 s alone and went past a 5 s window
+    // beside a loaded machine. The guard only names a scheduler that never
+    // asks again (a resident that died on the full queue).
+    clock
+        .wait_for_sleeps_within(
+            2,
+            Duration::from_secs(60),
+            "the resident did not ask its next sleep after the full-queue tick",
+        )
+        .await;
+    let mut deferred = 0;
+    for id in beats {
+        let response = server
+            .request(&get_request(&format!("/v1/schedules/{id}")))
+            .await;
+        if response.status == 200
+            && response.json()["finding"]["detail"]
+                .as_str()
+                .is_some_and(|m| m.contains("is full at fire time"))
+        {
+            deferred += 1;
         }
-    })
-    .await
-    .expect("the deferred fire is named on its beat");
-    assert!(deferred >= 1, "at least one beat found the queue full");
+    }
+    assert!(
+        deferred >= 1,
+        "at least one beat found the queue or the store full"
+    );
     let alive = server.request(&get_request("/v1/workflows")).await;
     assert_eq!(alive.status, 200, "the resident is alive: {}", alive.body);
     server.stop().await.expect("a deferred fire stops clean");

@@ -23,13 +23,15 @@
 //! (`tempfile`) and `ptyprocess::Drop` force-exits a still-alive child,
 //! so a failing assertion leaks neither files nor processes.
 
-use std::process::Command;
 use std::time::Duration;
 
 use expectrl::process::unix::{PtyStream, UnixProcess, WaitStatus};
 use expectrl::session::{OsSession, Session};
 use expectrl::stream::log::LogStream;
 use expectrl::{ControlCode, Eof, Expect};
+
+#[path = "support/hostless.rs"]
+mod hostless;
 
 /// The session type with its transcript teed to the test's stderr —
 /// invisible on success (the harness captures it), PRICELESS on a CI
@@ -59,7 +61,7 @@ fn fresh_dir(tag: &str) -> tempfile::TempDir {
 /// flip the wizard's `--color auto` resolution — the two halves must pin
 /// the four knobs the resolver reads (`main.rs`), never inherit them.
 fn spawn_pty(dir: &std::path::Path, args: &[&str], plain: bool) -> LoggedSession {
-    let mut cmd = Command::new(bin());
+    let mut cmd = hostless::command(bin());
     cmd.args(args).current_dir(dir);
     cmd.env_remove("NO_COLOR")
         .env_remove("CLICOLOR")

@@ -29,12 +29,15 @@ use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 /// Generous: the watchdog polls on a 2s tick, CI runners stall, and a
 /// flaky-red here would teach the next reader to distrust the gate.
 const DEADLINE: Duration = Duration::from_secs(30);
 
 fn nika() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// A process that will sit still until somebody kills it — the stand-in

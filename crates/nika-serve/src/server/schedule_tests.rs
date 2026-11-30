@@ -76,7 +76,21 @@ impl ManualClock {
     }
 
     pub(super) async fn wait_for_sleeps(&self, minimum: usize) {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        self.wait_for_sleeps_within(minimum, Duration::from_secs(5), "scheduler clock wait")
+            .await;
+    }
+
+    /// [`Self::wait_for_sleeps`] after a scan whose own work grows with the
+    /// machine's load (several fires, each admitting its workflow and writing
+    /// its record): `guard` only names a scheduler that never asks again, and
+    /// `label` is the failure that names it.
+    pub(super) async fn wait_for_sleeps_within(
+        &self,
+        minimum: usize,
+        guard: Duration,
+        label: &str,
+    ) {
+        tokio::time::timeout(guard, async {
             loop {
                 let started = self.sleep_started.notified();
                 if self.sleeps.load(Ordering::SeqCst) >= minimum {
@@ -86,7 +100,7 @@ impl ManualClock {
             }
         })
         .await
-        .expect("scheduler clock wait");
+        .expect(label);
     }
 }
 

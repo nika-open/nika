@@ -26,8 +26,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
+    let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
     cmd.stdin(std::process::Stdio::null());
     cmd
 }

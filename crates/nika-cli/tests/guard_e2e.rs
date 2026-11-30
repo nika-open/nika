@@ -17,8 +17,11 @@
 use std::io::Write as _;
 use std::process::Command;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// The clean shape (the same one-task infer the guard's lib matrix

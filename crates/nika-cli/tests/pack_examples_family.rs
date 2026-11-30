@@ -48,6 +48,9 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+#[path = "support/hostless.rs"]
+mod hostless;
+
 #[path = "support/pack_radar_http.rs"]
 mod radar_http;
 
@@ -311,7 +314,7 @@ struct Outcome {
 }
 
 fn nika() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_nika"))
+    hostless::command(env!("CARGO_BIN_EXE_nika"))
 }
 
 /// Spawn and wait with the row's ceiling — stdout/stderr land in FILES

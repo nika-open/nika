@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 97990608b16907b8116f4bc42b569183b2d266b6ef86f227d0c8b281f45725d7
+  aggregate_sha256: 1f7660e7ba72aeca21d481fba93042bd9d0e4800616903cdb774d8a04310a172
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -193,7 +193,7 @@ patterns:
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: 0d6f05a147da22860d53ff2fdff2c53faa7227d484f589def28f83528ee2af43
+  aggregate_sha256: c947dd195908908b7d7923036d2f9efcbafe3d85c63f6412c34c598a7f1d9136
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored
@@ -219,7 +219,7 @@ patterns:
 - glob: ".cargo/**"
   class: authored
   match_count: 3
-  aggregate_sha256: 1217befdc857e475b4bdcbd08f1c79cb491338aac568964d9ecf24267596a048
+  aggregate_sha256: b2fc1188ecab270c9a597242574c9e47a54f3afe2c62418bff83d825bf733679
   evidence: "cargo config · audit.toml · mutants.toml — hand-kept workspace policy"
 - glob: "media/**"
   class: generated
@@ -248,7 +248,7 @@ patterns:
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: b7bbd9f928f5412ab89fbb6f6b28dc6984508a66e69aafef5309001443761c42
+  aggregate_sha256: df17a748d31b08a4b5e705a4933d883943320c66ddd93525e7dcdfb7c183132d
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored

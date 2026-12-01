@@ -631,7 +631,9 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              resume line taught on the frame.\n\n  \
              exits (pick one):\n    \
              · answer it at launch:       nika run <file> --answer <task>=<value>\n    \
-             · resume the paused trace:   nika run <file> --resume <trace> --answer <task>=<value>\n    \
+             · resume the paused trace:   nika run <file> --resume <trace> --answer <task>=<value>\n      \
+             with every --var the paused run was given: a resume that leaves one out \
+             refuses (exit 3) and names it\n    \
              · declare the unattended answer:  args: { …, default: <value> }\n    \
              · at a terminal, just run it — the gate asks you directly.\n",
         ),

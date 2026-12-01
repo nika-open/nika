@@ -422,8 +422,11 @@ fn answered_leg(
         Some(request),
         wf,
         source,
-        model_override,
-        (&plan, access_pin),
+        resume_setup::Declared {
+            model_override,
+            access: (&plan, access_pin),
+            inputs: &inputs.origins,
+        },
         output_json || json,
     ) {
         Ok(setup) => setup,

@@ -15,6 +15,8 @@ use nika_types::timestamp::Timestamp;
 
 use super::*;
 
+mod inputs;
+
 const ENGINE: &str = "9.9.9";
 const HELLO: &str =
     "nika: hello\nmodel: mock/echo\ntasks:\n  greet:\n    infer:\n      prompt: hi\n";

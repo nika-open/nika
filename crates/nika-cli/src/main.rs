@@ -481,8 +481,12 @@ struct RunArgs {
     /// Resume from a prior run's NDJSON trace (`nika run … --json >
     /// trace.ndjson`): every task whose identity matches a journaled
     /// success is skipped with a visible `task_cache_hit` — an edited
-    /// task or a changed input always re-runs (ADR-099). A trace without
-    /// resume keys runs everything live (a notice, never an error). The
+    /// task or a changed input always re-runs (ADR-099). The trace keeps
+    /// where each input came from, never its value: pass again every
+    /// `--var` (or `--inputs-json`) the recorded run was given. A resume
+    /// that leaves one out refuses (exit 3) and names it, before any task
+    /// runs. A trace without resume keys runs everything live (a notice,
+    /// never an error). The
     /// trace's tamper-evidence chain is VERIFIED before any record is
     /// trusted: a broken chain refuses (exit 2), naming `nika trace
     /// verify` and the `--resume-unverified` opt-out. The trace's

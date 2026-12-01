@@ -100,6 +100,11 @@
 //!   is not one, and the content still picks the branch. Not judged: an
 //!   `inputs.*` guard, a guard inside a child workflow (the lane's doc
 //!   lists the rest).
+//! - **wildcard-looking characters in a grant** (`fs-literal-chars`) — a
+//!   `permits.fs` entry that holds `?`, `[` or `]`: an entry reads them as
+//!   the characters themselves (only `*` and `**` are wildcards), so the
+//!   hint names the entry, the characters and the text a path must hold
+//!   for the entry to match it (see the `fs_literal_chars` module).
 //! - **exec JSON stdout capture** (`exec-json-capture`) — an `exec:` task
 //!   declares `capture: structured`, a binding parses `.stdout | fromjson`,
 //!   and NO binding reads `exit_code`/`stderr`; use `capture: stdout` for
@@ -168,6 +173,7 @@ pub struct Hint {
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
     /// · `exec-read-path` · `mcp-pins` · `mcp-roles` · `skipped-read` · `branch-steering`
+    /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —
     /// [`Hint::harness`] — since this crate has no notion of a seat)
     /// (additive · agents route on it; the module doc describes each).
@@ -363,6 +369,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
     push_assert_quarantine_hint(&mut hints, wf);
     push_unproven_law_hints(&mut hints, wf);
     push_reasoning_cap_hints(&mut hints, wf);
+    push_fs_literal_chars_hints(&mut hints, wf);
     hints
 }
 
@@ -1470,6 +1477,7 @@ pub(crate) fn legal_zero_hint(
 }
 
 mod catalog;
+mod fs_literal_chars;
 mod invoke;
 mod jq_as_map;
 mod jq_read;
@@ -1479,6 +1487,7 @@ mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
+use fs_literal_chars::push_fs_literal_chars_hints;
 use invoke::push_invoke_hints;
 use jq_status_word::push_jq_status_word_hints;
 use quarantine::push_assert_quarantine_hint;

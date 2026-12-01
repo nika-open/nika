@@ -359,6 +359,17 @@ const ROWS: &[(&str, &str)] = &[
          Advisory (`is_clean` ignores it)",
     ),
     (
+        "fs-literal-chars",
+        "a `permits.fs` entry that holds `?`, `[` or `]`. An entry has two \
+         wildcards: `*` (any characters inside one name) and `**` (any number \
+         of folders). `?` and `[`…`]` are read as the characters themselves, at \
+         check and at run, so `./[0-9]*/**` matches a folder whose name starts \
+         with the text `[0-9]`, not with a digit. To match a set of names write \
+         `*`, or one entry per name; a name that really holds these characters \
+         is granted as written and needs no change. Advisory (`is_clean` \
+         ignores it)",
+    ),
+    (
         "branch-steering",
         "a task's `when:` reads, through a `with:` binding, the output of a \
          task that carries untrusted content (a fetch, an exec, an MCP result, \

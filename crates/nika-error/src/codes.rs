@@ -933,6 +933,8 @@ fn boundary_contract_help(code: &str) -> Option<&'static str> {
              covers `data` itself, not `data/a.csv`\n    \
              · `data/*` covers ONE level (`*` never crosses `/`) · \
              `data/**` covers the subtree\n    \
+             · `*` and `**` are the only wildcards — `?`, `[` and `]` are \
+             read as the characters themselves\n    \
              · `net.http` entries are exact host names, never globs · \
              `exec:` lists program names\n\n  \
              exits (pick one):\n    \
@@ -1802,6 +1804,20 @@ mod tests {
         );
         // The sentence before it still stands for every other computed path.
         assert!(help.contains("is judged HERE, at run. Two tools"), "{help}");
+    }
+
+    /// The grant grammar names its wildcards: `?`, `[` and `]` are read as
+    /// the characters themselves, and nothing in the lesson said so.
+    #[test]
+    fn sec_004_lesson_says_which_characters_are_wildcards() {
+        let help = spec_contract_help("NIKA-SEC-004").expect("teaches");
+        assert!(
+            help.contains(
+                "\n    · `*` and `**` are the only wildcards — `?`, `[` and `]` are read as \
+                 the characters themselves\n"
+            ),
+            "{help}"
+        );
     }
 
     #[test]

@@ -26,8 +26,8 @@ tokio      = { workspace = true } # bounded authoring timeout
 # The transform verifier runs a seat's program on the seat's own example with the SAME jaq
 # stack and capability policy the runtime `nika:jq` installs (mirrored, as nika-check-analyzer
 # mirrors it: the layering hosts no shared engine below both). What it does share is the
-# guarded stack an evaluation runs on (`nika_dataflow::jq::guarded`, L0): a seat's program that
-# recurses past it is a refusal, never the end of the process that asked.
+# guarded stack an evaluation runs on (`nika_dataflow::jq::guarded`, L0): a seat's program whose
+# terms recurse past it is a refusal, where it used to end the process that asked.
 jaq-core = { workspace = true }
 jaq-std  = { workspace = true }
 jaq-json = { workspace = true }

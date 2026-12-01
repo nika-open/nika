@@ -101,7 +101,7 @@
 //! The bound judges the program's text, not its evaluation: how deep a program goes when it runs
 //! is not what it judges. A program that passes can still call itself without end, or as deep as
 //! its input. That is [`JqEvalBound`]'s part: the seam that evaluates a program gives it a fixed
-//! stack and stops it when the stack is spent (the guard lives with the evaluators, in
+//! stack and stops it when its terms spend that stack (the guard lives with the evaluators, in
 //! `nika-dataflow`; this crate holds the refusal and its words).
 
 /// The longest jq program a seam compiles, in bytes.

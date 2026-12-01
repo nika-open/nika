@@ -5,8 +5,8 @@
 //! fixed run-start clock and the input-bound variables), assembled once. [`run`] judges a seat's
 //! program; [`run_with`] runs the same language with natives only a private probe copy may call.
 //! Both evaluate on the guarded stack every jq evaluation of the engine runs on
-//! (`nika_dataflow::jq::guarded`): a seat's program that recurses past it is a refusal the seat
-//! repairs from, never the end of the process that asked.
+//! (`nika_dataflow::jq::guarded`): a seat's program whose terms recurse past it is a refusal the
+//! seat repairs from, where it used to end the process that asked.
 
 use super::Refusal;
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};

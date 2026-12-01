@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 7eec707730b76e0700acbd14b41fefa5bf64aeeed2121c255147f686bc065e31
+  aggregate_sha256: d2f239430369d08e5fd07febe1bdb4817c6b8d1c9d476299781a1b59049c268e
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -242,7 +242,7 @@ patterns:
 - glob: "changelog.d/**"
   class: authored
   match_count: 44
-  aggregate_sha256: d74c76609b8568c01c20ac565801be440ca53c4415ffa0e6209c5d8d81361dc2
+  aggregate_sha256: c9ec647d4b26557010af3609e6112d28c2f9be3279bca401e73fe093e19633f9
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

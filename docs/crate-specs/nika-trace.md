@@ -80,9 +80,10 @@ Two reasons, one mechanism (the same two as every descent):
   prose. This projection makes no trace-trust or approval claim.
 - **What a resume runs again (C10 · Q8).** `run_view::resumed_live(trace)` names
   the completed tasks a resume of a paused journal is sure to run again, live:
-  each completion the resume plan does not carry (no resume identity, or an
-  output that does not read back), judged by `nika_dap::resume::fold_plan`
-  itself, in journal order and once each. `live_again` is the host-neutral line
+  each completion the resume plan does not carry (no resume identity, an
+  output that does not read back, or one that withholds opaque bytes), judged
+  by `nika_dap::resume::fold_plan` itself, in journal order and once each.
+  `live_again` is the host-neutral line
   a host says before the answer that resumes, `None` when the plan carries every
   completion; the gate view says it too. Silence promises nothing more: the run
   serves a carried completion only while its definition and inputs are

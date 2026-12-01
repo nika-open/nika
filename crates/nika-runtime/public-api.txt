@@ -842,6 +842,7 @@ impl<T> typenum::type_operators::Same for nika_runtime::resume::ResumeKey
 pub type nika_runtime::resume::ResumeKey::Output = T
 pub const nika_runtime::resume::KEY_VERSION: u32
 pub fn nika_runtime::resume::referenced_upstreams(task: &nika_schema::raw::task::RawTask) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub fn nika_runtime::resume::withholds_bytes(output: &serde_json::value::Value) -> bool
 pub type nika_runtime::resume::ResumePlan = alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_runtime::resume::PriorSuccess>
 pub mod nika_runtime::simulated
 pub struct nika_runtime::simulated::SimulatedDispatcher<D>

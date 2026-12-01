@@ -65,7 +65,7 @@ pub mod reproduce  { Verdict · Row · Report · compare · workflow_of }
 pub mod store      { TRACE_DIR · TraceState · TraceMeta (· with_identity) · scan · survey · Survey · Skipped · SkipWhy · Doubt · DoubtWhy · fold_facts · locate_trace }
 pub mod retention  { RetentionConfig · Reason · GcReport · plan · newest_per_workflow · collect }
 pub mod journal    { TraceFileSink (· settle_sealed · interrupt) · JsonSink · Tee · seal_journal }   // the WRITE half (descended 2026-07-22)
-pub mod resume     { ResumeRequest · PlanFold · fold_plan · apply_from · parse_answers · summary_line }   // ADR-099 (descended 2026-07-22)
+pub mod resume     { ResumeRequest · PlanFold (· withheld) · fold_plan · apply_from · parse_answers · summary_line }   // ADR-099 (descended 2026-07-22)
 pub mod cost_journal { JOURNAL · Writer · Lease · Taken · take · Exposure · Blocker · Exposures · fold · refusal · append_row · clear · Cleared · Blocked · JournalWitness · RunAccount · RunJournal }   // billing evidence (descended 2026-09-28 · Run custody C6)
 ```
 

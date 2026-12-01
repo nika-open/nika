@@ -32,6 +32,46 @@ oversized record. No item is silently truncated, and journal bounds are not
 raised. The wire contract is spec 17's paged item evidence section.
 
 
+## Opaque bytes in the journal
+
+A success value can carry opaque bytes: an object whose `bytes_base64` is a
+string (`nika:read` with `binary: true` returns `{bytes_base64, len}`, and
+`nika:write` writes such an object back as bytes). The journal records that
+bytes moved and which, never the bytes. `emit_task::journaled` is the one
+projection: every such object, at any depth of the value and whatever
+produced it, is journaled as the same object with `bytes_base64: null` and
+`bytes_withheld: {"len", "sha256"}`, the length and the sha256 (hex) of the
+decoded bytes; text that is not standard padded base64 gets
+`bytes_withheld: {}`. A value that holds no such object is journaled as the
+text it always was.
+
+The projection feeds every journaled copy of a value: `output` and the
+outcome's `payload.value` on `task_completed` and on `task_cache_hit`, and
+the resolved `outputs` map on the run's terminal frame (projected before its
+64 KiB bound is measured). The frames of the `--json` stream are the
+journal's, so they carry the same text. The run's own values are not
+projected: `tasks.<id>.output`, `RunOutcome.records` and `RunOutcome.outputs`
+keep the bytes, so a later task of the same run reads them, and the run's
+result returns them (`--output json`, and the `run_settled` line that closes
+a `--json` stream).
+
+A record that withholds bytes cannot stand for its task's value, so a resume
+never serves it. `resume::withholds_bytes` reads a journaled `output` (an
+object carrying `bytes_withheld`, at any depth); `nika-dap`'s fold leaves such
+a record out of the plan and counts it (`PlanFold.withheld`, said with the
+records whose tasks run live), and `Runtime::with_resume_plan` drops any that
+another fold let through. The task runs again; a task that reads it is still
+served from the journal while its input hash is unchanged, which the same
+bytes give. A journal that holds bytes inline (an earlier engine) has no such
+record: it is served as before, and the cache hit that serves it journals the
+projection, so the resumed run's own journal withholds them. The reading is
+by key: a task whose own value carries a `bytes_withheld` key is run again
+too, which costs that run and nothing else.
+
+`trace_format` is unchanged: the frame grammar and the payload keys are the
+same, and the value names what it withholds.
+
+
 ## Pending approval rendering
 
 A direct `nika:prompt` pause renders its message and choices using the same

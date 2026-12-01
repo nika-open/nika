@@ -4396,6 +4396,7 @@ pub nika_dap::resume::PlanFold::keyless: usize
 pub nika_dap::resume::PlanFold::paused: core::option::Option<nika_runtime::approval::PausedApproval>
 pub nika_dap::resume::PlanFold::plan: nika_runtime::resume::ResumePlan
 pub nika_dap::resume::PlanFold::unreadable: usize
+pub nika_dap::resume::PlanFold::withheld: usize
 impl<D> owo_colors::OwoColorize for nika_dap::resume::PlanFold
 impl<T, U> core::convert::Into<U> for nika_dap::resume::PlanFold where U: core::convert::From<T>
 pub fn nika_dap::resume::PlanFold::into(self) -> U

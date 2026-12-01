@@ -98,7 +98,7 @@ pub fn jq::guarded                       // one evaluation on a stack segment of
 #[non_exhaustive] pub struct TaskRecord · TaskErrorRecord
 pub const fn legal
 pub const TIMEOUT_CODE
-pub fn record::{failure_cause, outcome_json, render_value}
+pub fn record::{failure_cause, outcome_json, outcome_json_with, render_value}
 ```
 
 `Scope::workflow` and `Scope::workflow_with_secrets` remain empty-namespace

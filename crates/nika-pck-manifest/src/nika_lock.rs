@@ -19,8 +19,9 @@
 //!
 //! - **Pin by default**: a run resolves ONLY what the lock pins; an unpinned
 //!   dependency is a refusal ([`NIKA_LOCK_001`]). Nothing floats.
-//! - Generated (`nika lock`), never hand-authored — hand-editing a digest is
-//!   a lie the check catches (the lock's own hash covers it · the integrity
+//! - Generated, never hand-authored. No command writes it yet (there is no
+//!   `nika lock`), and hand-editing a digest is a lie the check catches
+//!   (the lock's own hash covers it · the integrity
 //!   digest is computed where blake3 lives, the `crate::proof`-style
 //!   self-digest pattern; L0 here stays pure — no hasher — so [`NikaLock::validate`]
 //!   pins the DIGEST-REQUIRED + PIN-BY-DEFAULT laws, byte-parity with the

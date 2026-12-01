@@ -35,6 +35,8 @@ struct TierRow {
     min_ram_gb: u32,
     download_gb: f64,
     pull: String,
+    /// The `general.architecture` of the pull's GGUF, as its row states it.
+    arch: String,
     #[serde(default)]
     #[allow(dead_code, reason = "models.yaml bit, not a runtime gate yet")]
     verified: bool,
@@ -363,12 +365,15 @@ fn chosen_model_for(
     }
 }
 
+/// The largest row the machine's memory fits, among the rows whose file is of
+/// the family the built-in server loads: a pull of another family lands in
+/// the models dir and that server refuses it.
 fn resolve_tier(table: &Table, ram: Option<u32>) -> Option<&TierRow> {
     let ram = ram.unwrap_or(16);
     table
         .gear_one
         .iter()
-        .filter(|t| ram >= t.min_ram_gb)
+        .filter(|t| t.arch == nika_models::SERVE_FAMILY && ram >= t.min_ram_gb)
         .max_by_key(|t| t.min_ram_gb)
 }
 

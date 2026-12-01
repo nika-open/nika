@@ -46,7 +46,17 @@ fn hello_scaffold_runs_offline_and_teaches_the_local_timeout_override() {
     let explain = call(&["explain", "NIKA-INFER-001"]);
     assert!(explain.status.success());
     let help = String::from_utf8(explain.stdout).expect("help");
-    for expected in ["600s, local or cloud", "timeout: 7m", "next to infer:"] {
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Where the override goes, what a task without one gets, and the two
+    // cases: a longer `timeout:` helps a provider that sends bytes while it
+    // works, never a connection that stays silent.
+    for expected in [
+        "600s, local or cloud",
+        "next to infer:",
+        "so a longer `timeout:` gives the call that long",
+        "there a `timeout:` above 600s changes nothing",
+    ] {
         assert!(help.contains(expected), "{help}");
     }
+    assert!(!help.contains("timeout: 7m"), "{help}");
 }

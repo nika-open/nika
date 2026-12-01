@@ -117,8 +117,11 @@ const ROWS: &[(&str, &str)] = &[
     (
         "native-first/002",
         "`exec:` of `cat`/`tee`/`cp`/`mv`/`mkdir`/`touch`/`head`/`tail`/`ls` \
-         — use `nika:read` / `nika:write` (`create_dirs: true`) / `nika:glob`. \
-         `nika check --native-strict` promotes this to a finding",
+         — use `nika:read` / `nika:write` (`create_dirs: true`) / `nika:glob`; \
+         one file moves with `nika:read` (`binary: true`), `nika:write`, then \
+         `nika:remove_file`. No builtin moves or copies a directory: that `mv` or \
+         `cp` stays an `exec:`, its paths written as literals. \
+         `nika check --native-strict` promotes this to a finding, that `exec:` included",
     ),
     (
         "native-first/003",
@@ -413,6 +416,25 @@ mod tests {
         let help = hint_help("native-first/006").expect("006 is a printed identity");
         assert!(help.contains("nika:wait"), "{help}");
         assert!(help.contains("duration:"), "{help}");
+    }
+
+    /// `nika explain native-first/002` gave `nika:read`/`nika:write`/
+    /// `nika:glob` as the answer for every program of the rule, `mv` and
+    /// `cp` of a folder included, which no builtin does. The whole row is
+    /// pinned, word for word: a reworded teaching fails here.
+    #[test]
+    fn the_file_plumbing_teaching_claims_no_folder_move() {
+        assert_eq!(
+            hint_help("native-first/002"),
+            Some(
+                "`exec:` of `cat`/`tee`/`cp`/`mv`/`mkdir`/`touch`/`head`/`tail`/`ls` — use \
+                 `nika:read` / `nika:write` (`create_dirs: true`) / `nika:glob`; one file moves \
+                 with `nika:read` (`binary: true`), `nika:write`, then `nika:remove_file`. No \
+                 builtin moves or copies a directory: that `mv` or `cp` stays an `exec:`, its \
+                 paths written as literals. `nika check --native-strict` promotes this to a \
+                 finding, that `exec:` included"
+            )
+        );
     }
 
     #[test]

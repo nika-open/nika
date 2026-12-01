@@ -84,17 +84,25 @@ fn segments_contain(wide: &[&str], narrow: &[&str]) -> bool {
 }
 
 /// Whether every segment `narrow` matches is matched by `wide`, in
-/// [`segment_matches`]'s reading (the first `*` is the wildcard, a later
-/// one is literal). `pre*post` covers `pre'*post'` exactly when the narrow
-/// fixed halves extend the wide ones: every value keeps them, and its length
-/// already leaves room for both.
+/// [`segment_matches`]'s reading (every `*` is a wildcard). `pre*post`
+/// covers a starred narrow segment exactly when the text before narrow's
+/// first star extends `pre` and the text after its last star extends `post`:
+/// every value keeps both, and its length already leaves room for both. A
+/// wide segment with several stars covers only its own spelling, which
+/// keeps the answer `false` wherever the reading is not proven.
 fn segment_contains(wide: &str, narrow: &str) -> bool {
-    match (wide.split_once('*'), narrow.split_once('*')) {
-        (_, None) => segment_matches(wide, narrow),
-        (Some((w_pre, w_post)), Some((n_pre, n_post))) => {
+    if wide == narrow {
+        return true;
+    }
+    let (Some((n_pre, _)), Some((_, n_post))) = (narrow.split_once('*'), narrow.rsplit_once('*'))
+    else {
+        return segment_matches(wide, narrow); // narrow is one literal value
+    };
+    match wide.split_once('*') {
+        Some((w_pre, w_post)) if !w_post.contains('*') => {
             n_pre.starts_with(w_pre) && n_post.ends_with(w_post)
         }
-        (None, Some(_)) => false,
+        _ => false,
     }
 }
 
@@ -172,6 +180,29 @@ mod tests {
         assert!(!path_glob_contains("./data/report*", "./data/*.csv"));
     }
 
+    /// Every `*` of a segment is a wildcard on both sides of the comparison.
+    /// Two rows changed their answer with that reading and say so; the
+    /// others hold in both and pin the shape of the rule.
+    #[test]
+    fn a_segment_with_several_stars_is_compared_in_that_reading() {
+        assert!(path_glob_contains("./*Part*/**", "./*Part*/**"));
+        assert!(path_glob_contains("./*Part*/**", "./*Part*/*/*.webp"));
+        assert!(path_glob_contains("./*/**", "./*Part*/**"));
+        assert!(path_glob_contains("./a*/**", "./ab*c*/**"));
+        assert!(path_glob_contains("./*.webp", "./c*-*.webp"));
+        // was `false`: the wide segment asked for a literal `Part*` suffix
+        assert!(path_glob_contains("./*Part*/**", "./1 - Part One/x"));
+        // a narrow star's text is not a literal suffix
+        assert!(!path_glob_contains("./*c", "./a*b*"));
+        assert!(!path_glob_contains("./a*", "./*a*"));
+        // a wide segment with several stars covers only its own spelling
+        assert!(!path_glob_contains("./*Part*/**", "./*Part One*/**"));
+        assert!(!path_glob_contains("./*Part*/**", "./*/**"));
+        // was `true`, both sides read as ending in a literal `Part*`: the
+        // containment is not proven in the wildcard reading, so it is refused
+        assert!(!path_glob_contains("./*Part*/**", "./x*Part*/**"));
+    }
+
     /// A pattern that leaves the workspace or names `..` is resolved at run
     /// (host · operator home · symlinks), which lexical folding cannot see:
     /// only the identical spelling is contained — the string-equal meet.
@@ -230,7 +261,7 @@ mod tests {
 
     fn path_seg() -> impl Strategy<Value = String> {
         prop::sample::select(vec![
-            "a", "b", "ab", "x.csv", "*", "a*", "*.csv", "**", ".", "..",
+            "a", "b", "ab", "x.csv", "*", "a*", "*.csv", "**", ".", "..", "*a*", "a*b*", "*.c*v",
         ])
         .prop_map(String::from)
     }
@@ -244,7 +275,7 @@ mod tests {
     }
 
     /// A concrete path drawn FROM `glob`'s own shape: each `**` becomes zero
-    /// to two segments and each starred segment a filled value, so the
+    /// to two segments and each star of a segment a filled value, so the
     /// probe lands in the narrow language the containment speaks about.
     fn instance(glob: &str, fill: &[u8]) -> String {
         let mut out: Vec<String> = Vec::new();
@@ -252,9 +283,9 @@ mod tests {
             let pick = fill.get(k % fill.len().max(1)).copied().unwrap_or(0);
             if seg == "**" {
                 out.extend((0..pick % 3).map(|d| format!("d{d}")));
-            } else if let Some((pre, post)) = seg.split_once('*') {
+            } else if seg.contains('*') {
                 let mid = ["", "z", "a", "q.csv"][usize::from(pick % 4)];
-                out.push(format!("{pre}{mid}{post}"));
+                out.push(seg.replace('*', mid));
             } else {
                 out.push(seg.to_owned());
             }

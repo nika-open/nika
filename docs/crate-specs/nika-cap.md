@@ -165,9 +165,11 @@ impl Permits {
     #[must_use] pub fn allows_path(&self, path: &str, write: bool) -> bool;
 }
 
-/// Gitignore-style path glob match — supports a trailing `/**` (any
-/// descendant) and a single `*` (any tail within a segment). Conservative:
-/// when in doubt it does NOT match.
+/// Gitignore-style path glob match — supports `**` (any number of
+/// segments) and `*` (any run of characters within one segment, as many
+/// times as the segment writes it). A one-segment pattern (`*`, `*.*`,
+/// `v*`) never matches the parent segment `..`. `?` and `[`…`]` are
+/// literal characters. Conservative: when in doubt it does NOT match.
 #[must_use] pub fn path_glob_matches(glob: &str, path: &str) -> bool;
 
 /// Fold `.`/`..` segments textually, preserving a leading `/` or `./`.

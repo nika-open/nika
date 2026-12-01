@@ -482,13 +482,15 @@ impl LiveRun {
 
     /// The state task `id` reads in, `state` as the fold has it: a gate the person refused
     /// reads as where the run stopped (the stop glyph), never as done (`✔`), though the task
-    /// itself ended: it asked, and their « no » stopped the run there.
+    /// itself ended: it asked, and their « no » stopped the run there. A task cancelled only
+    /// because the task it waited on was skipped by its own gate reads as that skip, as the
+    /// run's storyboard prints it ([`RunView::skipped_upstream`]).
     #[must_use]
     pub fn reads_as(&self, id: &str, state: TaskState) -> TaskState {
-        if state == TaskState::Ok && self.refused_at(id) {
-            TaskState::Cancelled
-        } else {
-            state
+        match state {
+            TaskState::Ok if self.refused_at(id) => TaskState::Cancelled,
+            TaskState::Cancelled if self.view.skipped_upstream(id).is_some() => TaskState::Skipped,
+            _ => state,
         }
     }
 
@@ -969,6 +971,7 @@ impl LiveRun {
                 TaskState::Failed => "failed",
                 TaskState::Retrying => "retrying",
                 TaskState::Skipped => "skipped",
+                TaskState::Cancelled if self.view.skipped_upstream(id).is_some() => "skipped",
                 TaskState::Cancelled => "cancelled",
                 TaskState::Paused => "paused",
             };

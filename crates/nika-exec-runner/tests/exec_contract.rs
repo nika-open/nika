@@ -311,6 +311,33 @@ async fn confined_cat_of_a_host_path_is_blocked_before_spawn() {
 }
 
 #[tokio::test]
+async fn a_starred_grant_segment_is_not_the_parent_segment_of_a_cat_operand() {
+    // A starred segment of a grant (`*.*` here) is never the parent
+    // segment `..`: the starred segment of the grant meets the `..` of this
+    // operand and is not it, so the grant does not admit the operand and
+    // the door refuses before the backend runs.
+    let grant = || {
+        let mut spec = SandboxSpec::new();
+        spec.fs_read = vec!["/srv/data/*.*/**".into()];
+        spec
+    };
+    let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
+    let mut climbing = cmd("cat", &["/srv/data/../../etc/passwd"]);
+    climbing.sandbox = Some(grant());
+    match shell.run(climbing).await {
+        Err(ShellError::Blocked { reason }) => {
+            assert!(reason.contains("NIKA-SEC-004"), "{reason}");
+        }
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+    // The folder the grant names still reaches the backend.
+    let mut named = cmd("cat", &["/srv/data/v1.2/notes.txt"]);
+    named.sandbox = Some(grant());
+    let r = shell.run(named).await.unwrap();
+    assert_eq!(r.stdout.trim(), "CONFINED", "the named folder is admitted");
+}
+
+#[tokio::test]
 async fn confined_cat_of_a_cwd_file_still_reaches_the_backend() {
     // The mutation: a relative in-cwd operand is not this door.
     let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));

@@ -661,8 +661,15 @@ fn context_overflow_line(limit: Option<u64>, details: Option<&ProviderHttpError>
     )
 }
 
+/// What an authentication failure appends: the part of the `NIKA-INFER-001`
+/// lesson about reaching the model and its key, which is its first
+/// paragraph. The paragraph after it teaches the deadline of a buffered
+/// call and says nothing to a refused key.
 fn auth_failure_help() -> &'static str {
     nika_error::codes::spec_contract_help("NIKA-INFER-001")
+        .unwrap_or_default()
+        .split("\n\n")
+        .next()
         .unwrap_or_default()
         .trim()
 }
@@ -875,6 +882,44 @@ mod tests {
             .is_transient()
         );
         assert!(!ProviderError::ModelNotFound { model: "x".into() }.is_transient());
+    }
+
+    /// An authentication failure ends with the reach and key part of the
+    /// `NIKA-INFER-001` lesson, whole, and with none of its sentences about
+    /// the deadline of a buffered call: a refused key is no timeout.
+    #[test]
+    fn an_authentication_failure_teaches_reach_and_key_and_no_deadline() {
+        let lesson = nika_error::codes::spec_contract_help("NIKA-INFER-001").expect("a lesson");
+        let (reach, deadline) = lesson.split_once("\n\n").expect("two paragraphs");
+        let failed = ProviderError::AuthFailed {
+            reason: "bad key".into(),
+        }
+        .to_string();
+        assert_eq!(
+            failed,
+            format!("authentication failed: bad key — {}", reach.trim())
+        );
+        let refused = ProviderHttpError::new(401, None, None, None).to_string();
+        assert!(
+            refused.ends_with(&format!(" — {}", reach.trim())),
+            "{refused}"
+        );
+        assert!(
+            failed.starts_with(
+                "authentication failed: bad key — The run could not reach that model. \
+                 Key presence does not prove validity"
+            ),
+            "{failed}"
+        );
+        for message in [&failed, &refused] {
+            assert!(
+                message.ends_with("uses that seat's key (`XAI_API_KEY`)."),
+                "{message}"
+            );
+            for word in ["timeout", "600s", "deadline", deadline.trim()] {
+                assert!(!message.contains(word), "`{word}` in: {message}");
+            }
+        }
     }
 
     #[test]

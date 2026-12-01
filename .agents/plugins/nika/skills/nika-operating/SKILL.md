@@ -161,7 +161,9 @@ fsync durability or that a detached write has stopped.
   real: a fetch still reaches its host, and `nika try` names those hosts
   before it runs.
 - Local models: `--model ollama/<model>` runs on the machine — same
-  file, same check, same trace. Give local providers `timeout: "300s"`+.
+  file, same check, same trace. A model call gets 600s when its task
+  states no `timeout:`, local or cloud: a shorter one cuts a slow local
+  model sooner.
 - The file does not hardcode a vendor: swapping cloud↔local is a
   `--model` flag or one line in the YAML, never a rewrite.
 

@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod journal_grants;
+mod user_temp;
 use super::*;
 
 fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {

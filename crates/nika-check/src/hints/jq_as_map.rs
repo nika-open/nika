@@ -5,6 +5,10 @@
 //!
 //! Split from `hints.rs` at the 1500-LOC ceiling so the field-pipe
 //! admission (issue 1038 remainder) has somewhere to live.
+//!
+//! The program is read once, left to right, token by token as jaq's lexer
+//! delimits them: a comment is no code, a string is no code except inside
+//! its `\( … )`, and a word is a keyword only where jaq's parser reads one.
 
 use super::{Hint, hint};
 use nika_schema::raw::RawInvokeAction;
@@ -47,163 +51,531 @@ pub(super) fn push_jq_as_map_hint(hints: &mut Vec<Hint>, id: &str, a: &RawInvoke
 /// at that body's `)`, so neither the map that encloses it nor a later map
 /// that maps its output is in question (measured on 0.123.2).
 fn jq_maps_the_current_after_bind(expr: &str) -> bool {
-    // The DOT binding is what puts the current value in question, so it stays
-    // the trigger: no `. as $name`, no hint.
-    if bound_jq_names(expr).is_empty() || !expr.contains("map(") {
-        return false;
-    }
-    // ANY bound name names its input out loud. A law that walks several
-    // bindings (`($entries | map(...)) as $rows | ($rows | map(...))`) already
-    // does exactly what the advice prescribes, and stripping only the
-    // dot-bound name reported it as a defect (measured 2026-08-19).
-    // Each erased map keeps its opening brackets, so a binding's scope still
-    // closes where the expression closes it.
-    let mut rest = squash_ws(expr);
-    for name in &all_bound_jq_names(expr) {
-        rest = rest.replace(&format!("(${name} | map("), "((");
-        rest = rest.replace(&format!("(${name}|map("), "((");
-    }
-    // A map piped from a field access on the current value (`.paths | map(`)
-    // re-navigates, so map receives that array — the same class as a map
-    // piped from a bound name (issue 1038 remainder).
-    rest = erase_field_piped_maps(&rest);
-    rest.match_indices(". as $")
-        .filter_map(|(at, _)| rest.get(at..))
-        .any(scope_holds_a_bare_map)
+    is_read(expr) && bare_map_after_bind(expr, || {})
 }
 
-/// Whether a bare `map(` follows a binding before its scope ends: the `)`,
-/// `]` or `}` that closes the construct the binding sits in. Brackets inside
-/// a string literal neither open nor close anything.
-fn scope_holds_a_bare_map(from_bind: &str) -> bool {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut chars = from_bind.char_indices();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '\\' if in_string => {
-                chars.next();
-            }
-            '"' => in_string = !in_string,
-            _ if in_string => {}
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => match depth.checked_sub(1) {
-                Some(inner) => depth = inner,
-                None => return false,
-            },
-            'm' if from_bind
-                .get(at..)
-                .is_some_and(|tail| tail.starts_with("map(")) =>
-            {
-                return true;
-            }
-            _ => {}
+/// Whether the scan reads the program: one the bound the run applies
+/// admits (`nika_cap::jq_program_bound`), so never more than its byte bound.
+/// A program that bound refuses is a finding of its own, and no hint is
+/// added to it. One refusal is read all the same: the `${{` of a template,
+/// which is no jq (the bound stops there as at any byte jaq refuses) and
+/// which the run replaces before jaq reads the program. The text around it
+/// is what the author wrote, and its length was judged first. Its depth was
+/// not, and costs the scan nothing: it keeps its open levels in a list and
+/// never recurses.
+fn is_read(expr: &str) -> bool {
+    match nika_cap::jq_program_bound(expr) {
+        Ok(()) => true,
+        Err(nika_cap::JqBound::Malformed { offset, .. }) => expr
+            .get(offset.saturating_sub(1)..)
+            .is_some_and(|rest| rest.starts_with("${{")),
+        Err(_) => false,
+    }
+}
+
+/// Whether a bare `map(` follows a `. as $name` before that binding's scope
+/// ends. `tick` is called once for each byte the scan reads and for each
+/// level it closes: a test counts them and holds the scan to linear work.
+///
+/// A map is bare when no stage pipes a value into it between the binding
+/// and the map: it maps the value the binding named. A map that a stage
+/// pipes into maps what that stage built, and its author wrote that input
+/// right before it: a bound name (`($rows | map(...))`, measured 2026-08-19), a field
+/// (`.paths | map(...)`, issue 1038 remainder), a longer pipeline
+/// (`.y | split("\n") | map(f)`, measured on 0.125.2). Four stages build
+/// nothing and hand on the value they received, so their pipe pipes nothing
+/// in: a binding (`E as $x |`, `E as [$a, $b] |`, `E as {a: $x} |`), a
+/// `label $x |`, a `select(...) |` and a lone `. |`. Any other stage counts
+/// as one that builds, a filter that returns its input included (`debug`,
+/// `values`, `(.)`, a function of the program's own).
+///
+/// A pipeline starts where a construct opens (`(`, `[`, `{`, the `\(` of a
+/// string, a `def` body, an `if`), after a `;`, after the `then`, `elif` or
+/// `else` of an `if`, and at each entry of an object, whose commas separate
+/// entries. Any other comma is the operator: both of its sides read what
+/// was piped to them (`.rows | length, map(.n)` maps `.rows`).
+///
+/// A construct reads what its stage received, so each pipeline of a group,
+/// of an object or of an `if` starts from what was piped to the stage the
+/// construct stands in: in `.items | {total: (map(.price) | add)}` the map
+/// maps `.items`, and it is no bare map. A `def` body is read as before,
+/// from nothing piped: what its caller pipes is not written where it is
+/// defined.
+///
+/// The binding is the `as $name` that follows a lone `.` (or `..`); `. as
+/// [$a, $b]` binds no name to the whole value and is not one. Its scope ends
+/// at the closer of the construct it sits in: a `)`, `]` or `}`, the `;`
+/// that ends a `def` body or an argument, the `then`, `elif`, `else` or
+/// `end` of an `if`, and the `,` that ends an object entry. A `def` or an
+/// `if` opened inside the scope closes at its own `;` or `end`.
+///
+/// A word is no keyword where jaq reads a name: after a `.` or a `$` (a
+/// field, a variable), as the key that opens an object entry (`{end: .e}`,
+/// `{start, end}`), as the name after `def`, with a module path
+/// (`m::end`), and, for the words of an `if`, wherever no `if` is the
+/// innermost open construct. Not read apart: a call to a function the
+/// program itself names `then`, `elif`, `else` or `end`, inside an `if`.
+pub(super) fn bare_map_after_bind(expr: &str, tick: impl FnMut()) -> bool {
+    let mut scan = Scan {
+        text: expr,
+        at: 0,
+        levels: vec![Level::new(Opener::Top, Stage::Builds, Fed::Bare)],
+        strings: Vec::new(),
+        bound: 0,
+        prev: Prev::Other,
+        tick,
+    };
+    while scan.peek(0).is_some() {
+        let found = if scan.strings.last() == Some(&scan.levels.len()) {
+            scan.string_part();
+            false
+        } else {
+            scan.token()
+        };
+        if found {
+            return true;
         }
     }
     false
 }
 
-/// Drop `.IDENT | map(` / `(.IDENT | map(` so a remaining `map(` is bare,
-/// keeping the opening brackets the dropped text held.
-fn erase_field_piped_maps(s: &str) -> String {
-    let mut rest = s.to_owned();
-    while let Some((start, end)) = find_field_piped_map(&rest) {
-        let opens = if rest.get(start..).is_some_and(|t| t.starts_with('(')) {
-            "(("
-        } else {
-            "("
-        };
-        rest.replace_range(start..end, opens);
-    }
-    rest
+/// What opened a level of the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opener {
+    /// The program itself: nothing closes it.
+    Top,
+    /// `(`, `[`, or the `\(` of a string, closed by a bracket.
+    Group,
+    /// `{`, closed by a bracket: its commas separate entries, and the word
+    /// that opens an entry is its key.
+    Object,
+    /// `def`, closed by the `;` that ends its body.
+    Def,
+    /// `if`, closed by its `end`.
+    If,
 }
 
-fn find_field_piped_map(s: &str) -> Option<(usize, usize)> {
-    let mut i = 0usize;
-    while i < s.len() {
-        let rest = &s[i..];
-        let paren = rest.starts_with('(');
-        let body = if paren { &rest[1..] } else { rest };
-        if let Some(after_dot) = body.strip_prefix('.') {
-            let name_len = after_dot
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .count();
-            if name_len > 0 {
-                let after_name = &after_dot[name_len..];
-                let tail = if after_name.starts_with(" | map(") {
-                    " | map(".len()
-                } else if after_name.starts_with("|map(") {
-                    "|map(".len()
+/// What the stage being read is so far: what its `|` will do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Nothing of it is read yet.
+    Start,
+    /// It hands on the value it received and builds none.
+    Passes,
+    /// `as` was read, after a lone `.` when `dot`: a pattern follows.
+    As { dot: bool },
+    /// `label` was read: a name follows.
+    Label,
+    /// `select` opened it: its argument follows.
+    Select,
+    /// It builds a value of its own.
+    Builds,
+}
+
+/// The token before the one being read, where the next one depends on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prev {
+    Other,
+    /// A lone `.` or `..`: an `as $name` after it is the binding.
+    Dot,
+    /// The word `map`, read as a call: a `(` after it opens its argument.
+    Map,
+}
+
+/// What a stage reads: whether a value built by an earlier stage was piped
+/// to it since the binding in scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fed {
+    /// Nothing was piped in: a `map(` here maps what the binding named.
+    Bare,
+    /// A stage piped in a value it built.
+    Piped,
+}
+
+/// One open construct, and the pipeline being read in it.
+struct Level {
+    opener: Opener,
+    /// What the stage this construct stands in was fed: what each pipeline
+    /// of the level starts from.
+    received: Fed,
+    /// What the stage being read is fed: `received`, until a stage of the
+    /// pipeline pipes a value it built or a binding starts over.
+    fed: Fed,
+    stage: Stage,
+    /// Whether a `. as $name` of this level is in scope.
+    bound: bool,
+    /// Whether the next token is a name and never a keyword: the key that
+    /// opens an object entry, the name of a definition.
+    name: bool,
+    /// What the stage this level stands in is once the level closes.
+    closed: Stage,
+}
+
+impl Level {
+    fn new(opener: Opener, closed: Stage, received: Fed) -> Self {
+        Self {
+            opener,
+            received,
+            fed: received,
+            stage: Stage::Start,
+            bound: false,
+            name: matches!(opener, Opener::Object | Opener::Def),
+            closed,
+        }
+    }
+}
+
+struct Scan<'a, F> {
+    text: &'a str,
+    at: usize,
+    /// The open constructs, the program first. It is never closed.
+    levels: Vec<Level>,
+    /// For each open string, how many levels were open where it began: the
+    /// scan reads text while that many are open, and code inside its `\(`.
+    strings: Vec<usize>,
+    /// How many levels hold a binding in scope.
+    bound: usize,
+    prev: Prev,
+    tick: F,
+}
+
+impl<F: FnMut()> Scan<'_, F> {
+    /// The byte `ahead` of where the scan stands. Every read of the program
+    /// goes through here, and counts.
+    fn peek(&mut self, ahead: usize) -> Option<u8> {
+        (self.tick)();
+        self.text
+            .as_bytes()
+            .get(self.at.saturating_add(ahead))
+            .copied()
+    }
+
+    /// Advance past the bytes `keep` admits.
+    fn run(&mut self, keep: impl Fn(u8) -> bool) {
+        while self.peek(0).is_some_and(&keep) {
+            self.at += 1;
+        }
+    }
+
+    fn set(&mut self, stage: Stage) {
+        if let Some(level) = self.levels.last_mut() {
+            level.stage = stage;
+        }
+    }
+
+    fn stage(&self) -> Stage {
+        self.levels.last().map_or(Stage::Builds, |l| l.stage)
+    }
+
+    fn opener(&self) -> Opener {
+        self.levels.last().map_or(Opener::Top, |l| l.opener)
+    }
+
+    /// What the stage being read is fed.
+    fn fed(&self) -> Fed {
+        self.levels.last().map_or(Fed::Bare, |l| l.fed)
+    }
+
+    /// One token of code, or one byte of space. Whether it is the `(` of a
+    /// bare `map(` under a binding in scope.
+    fn token(&mut self) -> bool {
+        let Some(first) = self.peek(0) else {
+            return false;
+        };
+        let (text, start) = (self.text, self.at);
+        self.at += 1;
+        if first.is_ascii_whitespace() || first == 0x0B {
+            return false;
+        }
+        // jaq trims every Unicode space, not only the ASCII ones.
+        if first >= 0x80
+            && let Some(space) = text.get(start..).and_then(|rest| rest.chars().next())
+            && space.is_whitespace()
+        {
+            self.at = start.saturating_add(space.len_utf8());
+            return false;
+        }
+        if first == b'#' {
+            self.comment();
+            return false;
+        }
+        let prev = std::mem::replace(&mut self.prev, Prev::Other);
+        let named = self
+            .levels
+            .last_mut()
+            .is_some_and(|level| std::mem::take(&mut level.name));
+        let stage = self.stage();
+        match first {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                self.word_tail();
+                let word = text.get(start..self.at).unwrap_or_default();
+                if named {
+                    self.set(Stage::Builds);
                 } else {
-                    0
-                };
-                if tail > 0 {
-                    let consumed = usize::from(paren) + 1 + name_len + tail;
-                    return Some((i, i + consumed));
+                    self.word(word, prev);
                 }
             }
-        }
-        i += s[i..].chars().next()?.len_utf8();
-    }
-    None
-}
-
-/// Every `as $NAME` binding, dot-bound or not. A `map(` piped from one of
-/// them is explicit; only a BARE `map(` rides the current value.
-fn all_bound_jq_names(expr: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = expr;
-    while let Some(at) = rest.find(" as $") {
-        let after = &rest[at + 5..];
-        let name: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() {
-            rest = after;
-            continue;
-        }
-        let skip = name.len();
-        names.push(name);
-        rest = after.get(skip..).unwrap_or("");
-    }
-    names
-}
-
-fn bound_jq_names(expr: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut rest = expr;
-    while let Some(at) = rest.find(". as $") {
-        let after = &rest[at + 6..];
-        let name: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() {
-            rest = after;
-            continue;
-        }
-        let skip = name.len();
-        names.push(name);
-        rest = after.get(skip..).unwrap_or("");
-    }
-    names
-}
-
-fn squash_ws(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut gap = false;
-    for c in s.chars() {
-        if c.is_whitespace() {
-            gap = true;
-        } else {
-            if gap && !out.is_empty() {
-                out.push(' ');
+            b'$' => {
+                self.run(is_word);
+                let named_one = self.at > start.saturating_add(1);
+                match stage {
+                    Stage::As { dot } if named_one => {
+                        if dot {
+                            self.bind();
+                        }
+                        self.set(Stage::Passes);
+                    }
+                    Stage::Label if named_one => self.set(Stage::Passes),
+                    _ => self.set(Stage::Builds),
+                }
             }
-            gap = false;
-            out.push(c);
+            b'.' => self.dot(stage),
+            b'|' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' => {
+                self.run(|b| b"|=!<>+*/%".contains(&b));
+                self.symbol(text.get(start..self.at).unwrap_or_default(), stage);
+            }
+            b':' => self.set(Stage::Start),
+            b';' if self.opener() == Opener::Def => self.close_one(),
+            b';' => self.restart(),
+            b',' if self.opener() == Opener::Object => {
+                self.restart();
+                if let Some(level) = self.levels.last_mut() {
+                    level.name = true;
+                }
+            }
+            b'"' => {
+                self.strings.push(self.levels.len());
+                self.set(Stage::Builds);
+            }
+            b'(' | b'[' | b'{' => return self.open(first, prev, stage),
+            b')' | b']' | b'}' => self.close(),
+            b'0'..=b'9' | b'@' => {
+                self.number_or_format();
+                self.set(Stage::Builds);
+            }
+            // `,` as an operator, `?`, or a byte that is no jq: none of them
+            // starts or ends anything read here.
+            _ => self.set(Stage::Builds),
+        }
+        false
+    }
+
+    /// The rest of a word after its first byte, with one `::` module step,
+    /// as jaq's lexer reads it: `m::end` is one word, and no keyword.
+    fn word_tail(&mut self) {
+        self.run(is_word);
+        if self.peek(0) == Some(b':') && self.peek(1) == Some(b':') {
+            self.at += 2;
+            if matches!(self.peek(0), Some(b'@' | b'$')) {
+                self.at += 1;
+            }
+            self.run(is_word);
         }
     }
-    out
+
+    /// The rest of a number or of a format after its first byte. A number
+    /// keeps the `.` of its fraction, which is no path.
+    fn number_or_format(&mut self) {
+        self.run(is_word);
+        if self.peek(0) == Some(b'.') && self.peek(1).is_some_and(|b| b.is_ascii_digit()) {
+            self.at += 1;
+            self.run(is_word);
+        }
+    }
+
+    /// A word that is no name: the keyword it is, or a call.
+    fn word(&mut self, word: &str, prev: Prev) {
+        let (stage, fed) = (self.stage(), self.fed());
+        let in_if = self.opener() == Opener::If;
+        match word {
+            "def" => self.levels.push(Level::new(Opener::Def, stage, Fed::Bare)),
+            "if" => self.levels.push(Level::new(Opener::If, Stage::Builds, fed)),
+            "then" | "elif" | "else" if in_if => self.restart(),
+            "end" if in_if => self.close_one(),
+            "as" => self.set(Stage::As {
+                dot: prev == Prev::Dot,
+            }),
+            "label" => self.set(Stage::Label),
+            "select" if stage == Stage::Start => self.set(Stage::Select),
+            _ => {
+                if word == "map" {
+                    self.prev = Prev::Map;
+                }
+                self.set(Stage::Builds);
+            }
+        }
+    }
+
+    /// `..`, `.key` or a lone `.`, which opens a stage that hands on.
+    fn dot(&mut self, stage: Stage) {
+        match self.peek(0) {
+            Some(b'.') => {
+                self.at += 1;
+                self.prev = Prev::Dot;
+                self.set(Stage::Builds);
+            }
+            Some(b) if b.is_ascii_alphabetic() || b == b'_' => {
+                self.run(is_word);
+                self.set(Stage::Builds);
+            }
+            _ => {
+                self.prev = Prev::Dot;
+                self.set(if stage == Stage::Start {
+                    Stage::Passes
+                } else {
+                    Stage::Builds
+                });
+            }
+        }
+    }
+
+    /// An operator. `|` ends a stage, which pipes what it built unless it
+    /// hands on; `|=` pipes each value its left side names.
+    fn symbol(&mut self, symbol: &str, stage: Stage) {
+        let Some(level) = self.levels.last_mut() else {
+            return;
+        };
+        match symbol {
+            "|" => {
+                if stage != Stage::Passes {
+                    level.fed = Fed::Piped;
+                }
+                level.stage = Stage::Start;
+            }
+            "|=" => {
+                level.fed = Fed::Piped;
+                level.stage = Stage::Start;
+            }
+            _ => level.stage = Stage::Builds,
+        }
+    }
+
+    /// `(`, `[` or `{`. Whether it opens the argument of a bare `map` under
+    /// a binding in scope.
+    fn open(&mut self, bracket: u8, prev: Prev, stage: Stage) -> bool {
+        let fed = self.fed();
+        if bracket == b'(' && prev == Prev::Map && fed == Fed::Bare && self.bound > 0 {
+            return true;
+        }
+        // The pattern of a binding and the argument of a `select` belong to
+        // a stage that hands on; any other group is a value the stage builds.
+        let closed = match (bracket, stage) {
+            (b'[' | b'{', Stage::As { .. }) | (b'(', Stage::Select) => Stage::Passes,
+            _ => Stage::Builds,
+        };
+        let opener = if bracket == b'{' {
+            Opener::Object
+        } else {
+            Opener::Group
+        };
+        self.levels.push(Level::new(opener, closed, fed));
+        false
+    }
+
+    /// A closing bracket: it closes the group or object it ends, and with it
+    /// every `def` and `if` left open inside.
+    fn close(&mut self) {
+        while self.levels.len() > 1 {
+            let opener = self.opener();
+            self.close_one();
+            if matches!(opener, Opener::Group | Opener::Object) {
+                return;
+            }
+        }
+    }
+
+    /// Close the innermost level: what it bound is out of scope, a string
+    /// that began inside it is gone, and the stage it stood in goes on. A
+    /// `def` is no part of a stage: it leaves the one it stood in as it was.
+    fn close_one(&mut self) {
+        if self.levels.len() < 2 {
+            return;
+        }
+        let Some(level) = self.levels.pop() else {
+            return;
+        };
+        (self.tick)();
+        if level.bound {
+            self.bound = self.bound.saturating_sub(1);
+        }
+        while self
+            .strings
+            .last()
+            .is_some_and(|&home| home > self.levels.len())
+        {
+            self.strings.pop();
+        }
+        self.set(level.closed);
+    }
+
+    /// A new pipeline starts in the innermost level, from what the level's
+    /// construct received, and what that level bound is out of scope.
+    fn restart(&mut self) {
+        let Some(level) = self.levels.last_mut() else {
+            return;
+        };
+        if std::mem::take(&mut level.bound) {
+            self.bound = self.bound.saturating_sub(1);
+        }
+        level.fed = level.received;
+        level.stage = Stage::Start;
+    }
+
+    /// `. as $name`: the innermost level holds a binding from here, and the
+    /// pipeline after it starts with the value the binding received.
+    fn bind(&mut self) {
+        let Some(level) = self.levels.last_mut() else {
+            return;
+        };
+        if !std::mem::replace(&mut level.bound, true) {
+            self.bound = self.bound.saturating_add(1);
+        }
+        level.fed = Fed::Bare;
+    }
+
+    /// A `#` comment: to the end of its line, and on past each line that
+    /// ends with an odd number of backslashes (read before the line's one
+    /// carriage return), where jaq continues the comment.
+    fn comment(&mut self) {
+        let (mut odd, mut cr) = (false, false);
+        while let Some(byte) = self.peek(0) {
+            self.at += 1;
+            match byte {
+                b'\n' if !odd => return,
+                b'\\' => {
+                    odd = cr || !odd;
+                    cr = false;
+                }
+                b'\r' => {
+                    odd &= !cr;
+                    cr = true;
+                }
+                _ => (odd, cr) = (false, false),
+            }
+        }
+    }
+
+    /// One byte of an open string, an escape, its closing quote, or the
+    /// `\(` that opens code inside it.
+    fn string_part(&mut self) {
+        match self.peek(0) {
+            Some(b'"') => {
+                self.at += 1;
+                self.strings.pop();
+            }
+            Some(b'\\') => {
+                if self.peek(1) == Some(b'(') {
+                    let fed = self.fed();
+                    self.levels
+                        .push(Level::new(Opener::Group, Stage::Builds, fed));
+                }
+                self.at += 2;
+            }
+            _ => self.at += 1,
+        }
+    }
+}
+
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }

@@ -22,7 +22,8 @@
 //! - A task that fails after a prompt went out keeps what the adapter reported of its prompts
 //!   (`AgentEvent::HarnessTurnFailed`): a turn stopped, a turn the adapter failed with or
 //!   without counts, a schema missed after the repair, a repair refused by the token budget,
-//!   images that could not be delivered. The counts are read as a completed turn's are, and
+//!   images that could not be delivered, a turn paused at the permission gate (`NIKA-1806`,
+//!   whose ask shows its prompt went out). The counts are read as a completed turn's are, and
 //!   the two prompts of a repair add up as a repaired output's do. A turn that was prompted
 //!   and reported nothing is one call of unknown counts; a task whose session failed before
 //!   any prompt went out reports no call. For a turn that met an unavailable harness (a lost
@@ -312,22 +313,15 @@ impl SessionSpent {
         self.prompted = false;
     }
 
-    /// The session's task failed with `error`: what its prompts reported rides `observer`,
+    /// The session's task failed, whatever with: what its prompts reported rides `observer`,
     /// once, unless no prompt went out. A turn that met an unavailable harness adds nothing
     /// unless its counts show output, so a task whose only prompt met it reports nothing, and
     /// a repair whose second prompt met it reports the first prompt alone; with output it
-    /// counts as any failed turn does. A pause at the permission gate reports nothing either:
-    /// the paused attempt's call is not counted yet, a known limit (the task runs again when
-    /// the person answers).
-    pub(crate) fn failed(
-        &mut self,
-        error: &VerbAgentError,
-        input: &AgentInput,
-        observer: &dyn crate::AgentObserver,
-    ) {
-        if matches!(error, VerbAgentError::HarnessGate { .. }) {
-            return;
-        }
+    /// counts as any failed turn does. A pause at the permission gate is read the same way:
+    /// its ask is a beat only a prompted turn sends, so the paused attempt is one call, of
+    /// unknown counts unless the turn reported some before it asked (the attempt that runs
+    /// when the person answers counts its own).
+    pub(crate) fn failed(&mut self, input: &AgentInput, observer: &dyn crate::AgentObserver) {
         let current = match (self.current.take(), self.prompted) {
             (Some(turn), _) if !self.unavailable || turn.shows_output => Some(turn),
             (None, true) if !self.unavailable => Some(TurnSpent::unreported(input)),

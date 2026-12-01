@@ -544,8 +544,11 @@ gets, so that turn adds nothing, whatever it sent before: a task whose only
 prompt met it reports none, and a repair whose second prompt met it reports
 the answered first prompt alone. With output its `TurnFailed` reads as any
 failed turn's, and a repair adds it to the first prompt's. A pause at the
-permission gate reports none either: its call is not counted yet, a known
-limit. The runtime counts the call unpriced from this event.
+permission gate (`HarnessGate`) reports its turn as well: the ask that paused
+it is a beat only a prompted turn sends, and the turn ended there with no
+outcome, so it is one call of unknown counts (during a schema repair, one
+call with the first prompt, its counts unknown). The runtime counts the call
+unpriced from this event.
 
 ## Native operator Stop
 

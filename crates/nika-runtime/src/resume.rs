@@ -333,6 +333,30 @@ impl PriorSuccess {
 /// [`crate::Runtime::with_resume_plan`].
 pub type ResumePlan = BTreeMap<String, PriorSuccess>;
 
+/// Whether a journaled `output` withholds opaque bytes: an object carrying
+/// [`fields::BYTES_WITHHELD`], at any depth. The journal kept the length and
+/// digest of those bytes, never the bytes, so the record cannot stand for
+/// the task's value: a resume runs that task again. A journal that holds the
+/// bytes inline (an earlier engine) carries no such object and is served as
+/// it always was.
+#[must_use]
+pub fn withholds_bytes(output: &Value) -> bool {
+    match output {
+        Value::Array(items) => items.iter().any(withholds_bytes),
+        Value::Object(map) => {
+            map.contains_key(fields::BYTES_WITHHELD) || map.values().any(withholds_bytes)
+        }
+        _ => false,
+    }
+}
+
+/// `plan` without the records that withhold bytes ([`withholds_bytes`]):
+/// what the run may serve, whoever folded the plan.
+pub(crate) fn servable(mut plan: ResumePlan) -> ResumePlan {
+    plan.retain(|_, prior| !withholds_bytes(&prior.output));
+    plan
+}
+
 /// The task ids a task's definition can observe — its incoming edges
 /// (`with:` refs + `after:` targets · the boundary) plus every
 /// `tasks.<id>` token in its raw template text. The `--from <task_id>`
@@ -1085,5 +1109,7 @@ fn agent_value(a: &RawAgentAction, scope: Option<&Scope<'_>>) -> Option<Value> {
     Some(value)
 }
 
+#[cfg(test)]
+mod bytes_tests;
 #[cfg(test)]
 mod tests;

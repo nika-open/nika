@@ -3,7 +3,8 @@
 
 //! A native binary copy (`nika:read` with `binary: true` into `nika:write`)
 //! through the real builtins: the journal records the bytes it moved by
-//! length and digest, and the live record keeps them for the write.
+//! length and digest, the live record keeps them for the write, and a resume
+//! never serves a record that withholds them.
 
 use base64::Engine as _;
 use nika_kernel::fs::FsReadDyn as _;
@@ -142,6 +143,34 @@ fn carried(frame: &Event, key: &str) -> Value {
     serde_json::from_str(text).expect("JSON text")
 }
 
+/// Every success a journal records with its identity, as a resume folds
+/// them, with no judgment of what their output holds.
+fn folded(events: &[Event]) -> ResumePlan {
+    let mut plan = ResumePlan::new();
+    for event in events {
+        if !matches!(
+            event.kind,
+            EventKind::TaskCompleted | EventKind::TaskCacheHit
+        ) {
+            continue;
+        }
+        let (Some(task), Some(def), Some(input)) = (
+            event.str_field("task"),
+            event.str_field(fields::DEF_HASH),
+            event.str_field(fields::INPUT_HASH),
+        ) else {
+            continue;
+        };
+        let prior = PriorSuccess::new(
+            def.to_owned(),
+            input.to_owned(),
+            carried(event, fields::OUTPUT),
+        );
+        plan.insert(task.to_owned(), prior);
+    }
+    plan
+}
+
 async fn stored(fs: &MockFs, path: &str) -> Vec<u8> {
     fs.read(std::path::Path::new(path))
         .await
@@ -210,6 +239,49 @@ async fn every_length_of_file_is_measured_as_the_bytes_it_holds() {
     }
 }
 
+#[tokio::test]
+async fn a_resume_reads_the_bytes_again_and_serves_the_write() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (first, events) = run(&fs, None).await;
+    assert!(first.ok, "{events:?}");
+    let plan = folded(&events);
+    assert!(plan.contains_key("r") && plan.contains_key("w"));
+
+    // Unchanged source: the read runs again, and the same bytes give the
+    // write the same input, so the journal still serves it.
+    let (resumed, events) = run(&fs, Some(plan.clone())).await;
+    assert!(resumed.ok, "{events:?}");
+    let read = kinds(&events, "r");
+    assert!(
+        read.contains(&EventKind::TaskStarted)
+            && read.contains(&EventKind::TaskCompleted)
+            && !read.contains(&EventKind::TaskCacheHit),
+        "a record that withholds bytes is never served: {read:?}"
+    );
+    let write = kinds(&events, "w");
+    assert!(
+        write.contains(&EventKind::TaskCacheHit) && !write.contains(&EventKind::TaskStarted),
+        "the write is served: {write:?}"
+    );
+    assert_eq!(resumed.cache_hits, ["w"]);
+    assert_eq!(resumed.records["r"].output, first.records["r"].output);
+
+    // An edited source: the read hands other bytes over, so the write runs
+    // again and the destination holds them.
+    let edited = page(2000, 31);
+    fs.seed(SOURCE, edited.clone());
+    let (again, events) = run(&fs, Some(plan)).await;
+    assert!(again.ok, "{events:?}");
+    let write = kinds(&events, "w");
+    assert!(
+        write.contains(&EventKind::TaskStarted) && !write.contains(&EventKind::TaskCacheHit),
+        "other bytes are another input: {write:?}"
+    );
+    assert!(again.cache_hits.is_empty());
+    assert!(stored(&fs, COPY).await == edited, "the copy holds the edit");
+}
+
 /// The record of the read as an earlier engine journaled it: its bytes inline.
 fn inline_read(first: &RunOutcome, events: &[Event]) -> ResumePlan {
     let read = frame(events, EventKind::TaskCompleted, "r");
@@ -252,4 +324,28 @@ async fn cache_hit_withholds_inline_bytes() {
     let hit = frame(&events, EventKind::TaskCacheHit, "r");
     assert_eq!(carried(hit, fields::OUTPUT), marker(&bytes));
     assert_eq!(carried(hit, "outcome")["payload"]["value"], marker(&bytes));
+}
+
+/// The journal of a resumed run withholds the bytes it served: the resume
+/// after it reads the file again.
+#[tokio::test]
+async fn bytes_a_resume_served_are_read_again_by_the_next_one() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (first, events) = run(&fs, None).await;
+    assert!(first.ok, "{events:?}");
+    let (resumed, events) = run(&fs, Some(inline_read(&first, &events))).await;
+    assert!(resumed.ok, "{events:?}");
+    assert!(kinds(&events, "r").contains(&EventKind::TaskCacheHit));
+
+    let next = folded(&events);
+    assert!(crate::resume::withholds_bytes(&next["r"].output));
+    let (third, events) = run(&fs, Some(next)).await;
+    assert!(third.ok, "{events:?}");
+    let read = kinds(&events, "r");
+    assert!(
+        read.contains(&EventKind::TaskStarted) && !read.contains(&EventKind::TaskCacheHit),
+        "a served record that withholds bytes is read again: {read:?}"
+    );
+    assert_eq!(third.cache_hits, ["w"]);
 }

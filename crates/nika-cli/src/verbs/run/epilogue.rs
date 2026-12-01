@@ -134,9 +134,13 @@ pub(super) fn fruit_notes(
             notes.push(format!("… +{} more files", files.len() - 3));
         }
         if trace_recorded {
+            // The trace is the one engine file this run is known to have
+            // written when the frame prints. Nothing else under `.nika/`
+            // is named here: a folder that exists says nothing about this
+            // run (`.nika/quarantine` stays from an earlier failed run),
+            // and the teardown that quarantines runs after the frame and
+            // says on stderr what it moved (`teardown::say_quarantine`).
             notes.push("wrote .nika/traces".to_owned());
-            push_if_written(&mut notes, ".nika/quarantine");
-            push_if_written(&mut notes, ".nika/inference-choice.json");
             // #1651 · the card taught `trace outputs` and never the proof.
             // Zero-arg, the verb judges the workspace's latest trace (this
             // run's) and prints the head the `trace:` line names.
@@ -167,12 +171,6 @@ pub(super) fn fruit_notes(
         }
     }
     notes
-}
-
-fn push_if_written(notes: &mut Vec<String>, path: &str) {
-    if std::path::Path::new(path).exists() {
-        notes.push(format!("wrote {path}"));
-    }
 }
 
 /// Widest the `said` quote grows (display cells) — fits the verdict

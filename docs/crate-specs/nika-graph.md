@@ -7,8 +7,8 @@ with the workspace train.
 ## What it is
 
 ONE projector: `project(&RawWorkflow, &CheckReport) -> GraphDoc` — the
-versioned `graph_format: 3` document (spec 03 §graph projection format 2 ·
-typed edges). Every
+versioned `graph_format: 3` document (spec 03 §graph projection · typed
+edges since format 2). Every
 surface that draws or reasons about a workflow graph consumes THIS
 document, never a private re-derivation:
 

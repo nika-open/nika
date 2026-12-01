@@ -223,12 +223,36 @@ never a fork in truth.
 | skipped (when: false · empty for_each · on_error skip) | `↷` | `~>` | dim |
 | cache hit (resume rehydration · Ok in the fold, skip family on screen) | `↷` | `~>` | dim |
 | cancelled (blocked · upstream failed) | `⊘` | `x` | dim |
+| cancelled at its gate by a producer its own gate skipped (when: false · empty for_each), down a chain too, with nothing failed, error-skipped or blocked in the run by then · Cancelled in the fold and the record, skip family on screen | `↷` | `~>` | dim |
 
 Skip reasons speak (the comprehension pass): `↷ cache hit (resume)` ·
 `↷ when: false` · `⊘ blocked · <task> failed` (the failed upstream is
 named when the run has exactly ONE failed task — with several, the
 stream alone cannot prove ancestry, so the generic `blocked · upstream
-failed` stays honest).
+failed` stays honest) · `↷ skipped · <task> was skipped` (a gate
+cancellation whose named producer was skipped by its own gate: the skip
+frame's typed outcome says `skipped` / `gate`. The meter does not count
+that row as blocked).
+
+A producer that `on_error: { skip: true }` settled skipped errored first
+(outcome `skipped` / `error_skip`): what waits on it stays `⊘ blocked ·
+<task> settled skipped · no binding here admits that` and is counted. So
+does a skip whose frame carries no typed outcome. The runtime names ONE
+producer per gate cancellation (the first edge, in declaration order,
+that did not admit), and no frame lists a task's producers: a task that
+waits on a skipped producer AND on a failed one is named either, by the
+order it declares them in. Every producer settled before the gate
+closed (but one whose `on_error.recover` still awaits a later task: it
+has no frame yet, and its failure afterwards changes nothing for the
+row), so the row reads `↷ skipped` only when, as its cancellation
+folds, no task of the run has settled failed, skipped over an error or
+blocked. Otherwise it stays `⊘ blocked` and is counted, in both orders,
+with the sentence about the producer the frame names (`<task> settled
+skipped · no binding here admits that`, or `settled failed` when the
+failed one is declared first). The stream alone cannot prove ancestry,
+so a failure elsewhere in the run that settled earlier keeps the row
+blocked too. The reading is decided once, as the frame folds: what
+settles later changes nothing for that row.
 
 The ASCII column is a **first-class theme** (CI logs, legacy conhost, screen
 readers via `--no-progress`), not a degraded mode — snapshot tests pin BOTH.

@@ -225,6 +225,9 @@ fn closer_line(code: &str) -> &'static str {
         // predicate the run judges) — a `${{ }}` island is the RUN's verdict.
         // #1592: the OS sandbox is named as `nika-runtime-laws`
         // `select_command_sandbox` picks it (the seatbelt and landlock crates).
+        // The per-user temp folder class is the seatbelt crate's
+        // `user_temp_failure`; the capture sentence is `ExecVerb::run`, which
+        // consumes an authority refusal before its capture split.
         "NIKA-SEC-001" => {
             "`nika check` catches a literal argv before a run (the same \
              floor predicate the run judges with); a templated command — \
@@ -239,7 +242,16 @@ fn closer_line(code: &str) -> &'static str {
              names the path when stderr carries it. Check the relevant \
              `permits.fs.read` / `permits.fs.write` and OS access, the file's \
              own permissions included; an unknown operation stays unknown (a \
-             path on stderr is not proof a grant is missing)."
+             path on stderr is not proof a grant is missing). On macOS, a \
+             failure line that names a file directly in the per-user temp \
+             folder (`/var/folders/…/T/<name>`) is classified the same way, \
+             with no denial word on it: `sips` writes its scratch file there \
+             whatever `TMPDIR` says, and the sandbox admits that folder only \
+             through `permits.fs`. A line that states another cause (`No such \
+             file or directory`, `No space left on device` and the like) is \
+             not classified. A classified exit fails the \
+             task under `capture: structured` too: it is never read as \
+             `exit_code` data."
         }
         // #1396: check's own EXEC row says « a templated argv is the
         // RUN's verdict », and an exit status can never be a check-time
@@ -1040,6 +1052,31 @@ mod tests {
             "a stderr match is a classification, never proof:\n{}",
             floor.text
         );
+    }
+
+    /// The Seatbelt backend also classifies a failure line that names a file
+    /// directly in the macOS per-user temp folder, with no denial word on
+    /// it. The page says so in the words the refusal uses (a classification,
+    /// `permits.fs` with no access class), and that `capture: structured`
+    /// never reads a classified exit as data.
+    #[test]
+    fn the_sec_001_page_names_the_per_user_temp_folder_class() {
+        let floor = run("NIKA-SEC-001");
+        for fact in [
+            "directly in the per-user temp folder (`/var/folders/…/T/<name>`)",
+            "is classified the same way",
+            "whatever `TMPDIR` says",
+            "only through `permits.fs`",
+            "A line that states another cause (`No such file or directory`",
+            "is not classified",
+            "under `capture: structured` too",
+        ] {
+            assert!(
+                floor.text.contains(fact),
+                "`{fact}` missing:\n{}",
+                floor.text
+            );
+        }
     }
 
     /// #1582 · a `nika:fetch` 3xx onto another host died SEC-004 (or SEC-005

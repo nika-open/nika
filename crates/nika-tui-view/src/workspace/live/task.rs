@@ -282,10 +282,10 @@ impl LiveRun {
                 format!("{sep}{}", voice.say(closed.words(false)))
             });
             // The stop glyph alone would not say whose stop: the person's « no » is named.
-            let refused = if reads == shown {
-                String::new()
-            } else {
+            let refused = if shown == TaskState::Ok && self.refused_at(id) {
                 format!("{sep}{}", voice.say("answered no"))
+            } else {
+                String::new()
             };
             (format!("{mark}{glyph} {id}{ms}{open}{refused}{unit}"), tone)
         } else {
@@ -345,6 +345,7 @@ impl LiveRun {
             return vec![(fill(words, &[("{id}", id), ("{sep}", sep)]), Role::Dim)];
         };
         let (shown, closed) = self.shown(row.state);
+        let waited_on = self.view.skipped_upstream(id);
         let words = match row.state {
             _ if closed.is_some() => closed.map_or("", |closed| closed.words(true)),
             TaskState::Pending => "scheduled, not started",
@@ -355,10 +356,13 @@ impl LiveRun {
             TaskState::Failed => "failed",
             TaskState::Retrying => "an attempt failed, a retry is scheduled",
             TaskState::Skipped => "skipped: its condition was false",
+            TaskState::Cancelled if waited_on.is_some() => "skipped: {up} was skipped",
             TaskState::Cancelled => "cancelled: it never ran to its end",
             TaskState::Paused => "paused: a gate asks a human",
         };
-        let words = voice.say(words);
+        let words = voice
+            .say(words)
+            .replace("{up}", waited_on.unwrap_or_default());
         let repaired = if row.recovered {
             format!("{sep}{}", voice.say("repaired by its on_error recovery"))
         } else {

@@ -654,3 +654,142 @@ fn the_live_line_of_a_resumed_leg_counts_the_leg_before_its_gate() {
     let alone = super::super::pulse::ran(&resumed, ASCII).expect("settled");
     assert!(!alone.contains('$'), "{alone}");
 }
+
+/// The typed outcome of a skip the task's own gate decided, as a frame field.
+const GATE_SKIP: &str = r#",{"key":"note","value":"when: closed (post-gate)"},{"key":"outcome","value":"{\"cause\":\"gate\",\"class\":\"skipped\",\"payload\":{}}"}"#;
+/// The typed outcome of an error `on_error: { skip: true }` passed over.
+const ERROR_SKIP: &str = r#",{"key":"note","value":"on_error · skip"},{"key":"detail","value":"NIKA-EXEC-002 · program not found: boom"},{"key":"outcome","value":"{\"cause\":\"error_skip\",\"class\":\"skipped\",\"payload\":{\"error\":{\"code\":\"NIKA-EXEC-002\",\"message\":\"program not found: boom\"}}}"}"#;
+
+/// A run whose `plan` called a model, whose `a` settled skipped (`skip`, the
+/// fields of its frame) and whose `b`, waiting `after: { a: success }`, the
+/// runtime cancelled at its gate; settled succeeded.
+fn waits_on_a_skip(skip: &str) -> LiveRun {
+    let mut leg = LiveRun::asked("import.nika".to_owned(), false, true, None);
+    let model = r#",{"key":"model","value":"anthropic/claude-sonnet-5-5"}"#;
+    let gate =
+        r#",{"key":"note","value":"gate: an edge did not admit"},{"key":"blocked_by","value":"a"}"#;
+    let frames = [
+        event(
+            1,
+            "workflow_started",
+            r#"{"key":"workflow","value":"import"}"#,
+        ),
+        event(2, "task_started", &task("plan", model)),
+        event(
+            3,
+            "task_completed",
+            &task(
+                "plan",
+                r#",{"key":"duration_ms","value":900},{"key":"cost_usd","value":0.0046}"#,
+            ),
+        ),
+        event(4, "task_skipped", &task("a", skip)),
+        event(5, "task_cancelled", &task("b", gate)),
+    ];
+    for frame in frames {
+        leg.apply(frame);
+    }
+    let settled = format!(
+        r#"{{"kind":"run_settled","status":"succeeded","cause":"normal","elapsed_ms":1300,"execution":{{"uuid":"{EXEC}"}},"evidence":"unsealed","spend":{{"total_cost_usd":0.0046,"priced_calls":1,"qualifier":"priced","unpriced_calls":0}},"tasks":{{"cancelled":1,"failed":0,"never_started":1,"ok":1,"recovered":0,"skipped":1,"total":3}},"outputs":{{}}}}"#
+    );
+    leg.apply(RunFrame::decode(&settled).expect("a settlement"));
+    leg
+}
+
+/// A step that only waited on a task its own `when:` skipped reads as that skip on the card
+/// and in the run's count, as `nika run` prints it; a step that waited on an error `on_error:
+/// { skip: true }` passed over stays a step that did not run.
+#[test]
+fn a_step_that_waited_on_a_skipped_step_reads_as_skipped() {
+    let leg = waits_on_a_skip(GATE_SKIP);
+    let gated = card(&leg, Voice::default()).expect("a model was called");
+    let lines: Vec<&str> = gated.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "✔ plan · 0.9s · claude-sonnet-5-5 · $0.0046",
+            "↷ a · skipped",
+            "↷ b · skipped",
+        ],
+        "{gated}"
+    );
+    let ascii = card_ascii(&leg);
+    assert!(ascii.ends_with("~> a · skipped\n~> b · skipped"), "{ascii}");
+    let ran = super::super::pulse::ran(&leg, Voice::default()).expect("settled");
+    assert_eq!(
+        ran,
+        "Ran in 1.3s · 1 task ran · 2 skipped · $0.0046 · 1 model call"
+    );
+
+    let leg = waits_on_a_skip(ERROR_SKIP);
+    let errored = card(&leg, Voice::default()).expect("a model was called");
+    let lines: Vec<&str> = errored.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "✔ plan · 0.9s · claude-sonnet-5-5 · $0.0046",
+            "↷ a · skipped",
+            "⊘ b · not run",
+        ],
+        "{errored}"
+    );
+    let ran = super::super::pulse::ran(&leg, Voice::default()).expect("settled");
+    assert_eq!(
+        ran,
+        "Ran in 1.3s · 1 task ran · 1 skipped · 1 not run · $0.0046 · 1 model call"
+    );
+}
+
+/// A step that waited on a task its own `when:` skipped AND on a step that failed is a step
+/// that did not run, whichever of the two its frame names (the one it declares first): the
+/// card and the run's count read the same in both orders.
+#[test]
+fn a_step_that_waited_on_a_skip_and_a_failure_did_not_run_in_both_orders() {
+    for named in ["a", "f"] {
+        let mut leg = LiveRun::asked("import.nika".to_owned(), false, true, None);
+        let gate = format!(
+            r#",{{"key":"note","value":"gate: an edge did not admit"}},{{"key":"blocked_by","value":"{named}"}}"#
+        );
+        let frames = [
+            event(
+                1,
+                "workflow_started",
+                r#"{"key":"workflow","value":"import"}"#,
+            ),
+            event(2, "task_skipped", &task("a", GATE_SKIP)),
+            event(3, "task_started", &task("f", "")),
+            event(
+                4,
+                "task_failed",
+                &task(
+                    "f",
+                    r#",{"key":"detail","value":"the source answered 500"}"#,
+                ),
+            ),
+            event(5, "task_cancelled", &task("d", &gate)),
+        ];
+        for frame in frames {
+            leg.apply(frame);
+        }
+        let settled = format!(
+            r#"{{"kind":"run_settled","status":"failed","cause":"normal","elapsed_ms":1300,"execution":{{"uuid":"{EXEC}"}},"evidence":"unsealed","spend":{{"total_cost_usd":0.0,"priced_calls":0,"qualifier":"priced","unpriced_calls":0}},"tasks":{{"cancelled":1,"failed":1,"never_started":1,"ok":0,"recovered":0,"skipped":1,"total":3}},"outputs":{{}}}}"#
+        );
+        leg.apply(RunFrame::decode(&settled).expect("a settlement"));
+        let shown = card(&leg, Voice::default()).expect("a failed step");
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "✖ f · 0.0s · failed: the source answered 500",
+                "↷ a · skipped",
+                "⊘ d · not run",
+            ],
+            "named {named}: {shown}"
+        );
+        let ran = super::super::pulse::ran(&leg, Voice::default()).expect("settled");
+        assert!(
+            ran.contains("1 skipped") && ran.contains("1 not run"),
+            "named {named}: {ran}"
+        );
+    }
+}

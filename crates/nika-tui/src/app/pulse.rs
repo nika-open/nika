@@ -308,14 +308,13 @@ pub(super) fn ran_after(leg: &LiveRun, before: Spent, voice: Voice) -> Option<St
         ),
         None => voice.say(word).to_owned(),
     }];
-    let rows = view.rows();
-    if rows.is_empty() {
+    if view.rows().is_empty() {
         let tasks = (settled.tasks.as_ref()).map_or(0, |tally| tally.total);
         if tasks > 0 {
             facts.push(voice.count(counted(tasks), "task"));
         }
     } else {
-        facts.extend(tally(rows, voice));
+        facts.extend(tally(view, voice));
     }
     let spend = &settled.spend;
     let usd = (spend.total_cost_usd).or_else(|| (view.priced_calls > 0).then_some(view.cost_usd));
@@ -455,9 +454,13 @@ fn run_facts(view: &RunView, facts: &mut Vec<String>, voice: Voice) {
 /// A run's tasks as its result counts them (« 9 tasks ran (6 from cache) · 2 skipped »): the
 /// tasks that ran, those a cache answered, then those skipped, failed or never run, one count
 /// per state, never the settlement's records beside them (live gauntlet r02: « 20 tasks » on
-/// the card against « 9 tasks ran (6 from cache) · 2 skipped » in its result).
-pub(super) fn tally(rows: &[TaskRow], voice: Voice) -> Vec<String> {
+/// the card against « 9 tasks ran (6 from cache) · 2 skipped » in its result). A task
+/// cancelled only because the task it waited on was skipped by its own gate counts with the
+/// skipped, as its row reads ([`RunView::skipped_upstream`]).
+pub(super) fn tally(view: &RunView, voice: Voice) -> Vec<String> {
+    let rows = view.rows();
     let count = |keep: &dyn Fn(&TaskRow) -> bool| rows.iter().filter(|row| keep(row)).count();
+    let waited = |row: &TaskRow| view.skipped_upstream(&row.id).is_some();
     let ran = count(&|row| row.state == TaskState::Ok && !row.cached);
     let cached = count(&|row| row.state == TaskState::Ok && row.cached);
     let mut head = voice.count(ran, "task ran");
@@ -467,9 +470,11 @@ pub(super) fn tally(rows: &[TaskRow], voice: Voice) -> Vec<String> {
             .replace("{cached}", &cached.to_string());
         head = format!("{head} {from}");
     }
-    let skipped = count(&|row| row.state == TaskState::Skipped);
+    let skipped = count(&|row| row.state == TaskState::Skipped || waited(row));
     let failed = count(&|row| row.state == TaskState::Failed);
-    let unrun = count(&|row| matches!(row.state, TaskState::Cancelled | TaskState::Pending));
+    let unrun = count(&|row| {
+        matches!(row.state, TaskState::Cancelled | TaskState::Pending) && !waited(row)
+    });
     let mut facts = vec![head];
     for (counted, unit) in [(skipped, "skipped"), (failed, "failed"), (unrun, "not run")] {
         if counted > 0 {

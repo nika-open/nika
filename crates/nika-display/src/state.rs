@@ -20,7 +20,9 @@ use nika_types::resource::Value;
 mod harness_media;
 mod harness_tool_calls;
 mod seat_notices;
+mod skip_cascade;
 pub(crate) use seat_notices::NOTICES_LISTED;
+pub(crate) use skip_cascade::GATE_CLOSED_NOTE;
 
 /// What the stream has said about one task so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,6 +288,8 @@ pub struct RunView {
     harness_media: BTreeMap<String, harness_media::Images>,
     harness_tool_calls: BTreeMap<String, harness_tool_calls::ToolCalls>,
     blocked_by: BTreeMap<String, String>,
+    /// Which skips were a task's own, and which cancellations they explain.
+    skips: skip_cascade::Ledger,
     cleanup: BTreeMap<String, Vec<cleanup::Attachment>>,
 }
 
@@ -439,18 +443,6 @@ impl RunView {
             .count()
     }
 
-    /// CANCELLED main-lane rows · rides the final meter beside `failed` (the same
-    /// #393 honesty style): one root failure cancelling 22 downstream
-    /// tasks used to read `23/23 done · 1 failed` — the fallout count
-    /// stayed invisible and the wall of `⊘` rows had no summary voice.
-    #[must_use]
-    pub fn cancelled_count(&self) -> usize {
-        self.rows
-            .iter()
-            .filter(|r| !self.cleanup.contains_key(&r.id) && r.state == TaskState::Cancelled)
-            .count()
-    }
-
     /// Fold one event into the view (the ONLY mutation path).
     pub fn apply(&mut self, event: &Event) {
         let ts = event.timestamp.unix_ms();
@@ -494,6 +486,7 @@ impl RunView {
                 let usd = float_field(event, "cost_usd");
                 if let Some(i) = self.touch(event, TaskState::Failed) {
                     self.stamp_terminal(i, ts, event, usd);
+                    self.settle_failed(i);
                 }
             }
             EventKind::TaskSkipped => self.skip_row(event, ts),
@@ -545,15 +538,6 @@ impl RunView {
             // today. `#[non_exhaustive]` future kinds render nothing
             // rather than lying.
             _ => {}
-        }
-    }
-
-    /// A skipped task's row settles and keeps the notices its seat sent before the skip (a
-    /// failure its policy skips), like every other terminal.
-    fn skip_row(&mut self, event: &Event, ts: i64) {
-        if let Some(i) = self.touch(event, TaskState::Skipped) {
-            self.rows[i].ended_ms = Some(ts);
-            self.rows[i].seat_notices = seat_notices::SeatNotices::of(event);
         }
     }
 
@@ -775,6 +759,7 @@ impl RunView {
             } else {
                 self.blocked_by.remove(&task_id);
             }
+            self.settle_cancelled(i);
         }
     }
 

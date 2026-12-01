@@ -298,7 +298,7 @@ layers.nika-vocab = "L0"
 # precedent) — pure std, zero deps, consumed by nika-cli's fix verb.
 layers.nika-migrate = "L0"
 layers.nika-lints = "L0"
-# nika-graph · the canonical graph projection (graph_format: 2 · spec 03
+# nika-graph · the canonical graph projection (graph_format: 3 · spec 03
 # §graph-projection) · split from nika-schema 2026-07-13 (the crate-size
 # cap · the nika-dap/nika-models precedents) — one projector, every surface.
 layers.nika-graph = "L0"

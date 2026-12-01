@@ -263,3 +263,24 @@ fn the_kit_teaches_the_cost_wording_the_engine_prints() {
         assert!(folded.contains(printed), "the reference names {printed}");
     }
 }
+
+/// A model call gets 600 s when its task states no `timeout:`, local or
+/// cloud (the wire layer's buffered default). The kit advised
+/// `timeout: "300s"` and `"7m"` for a local provider: each cuts a slow
+/// local model sooner than leaving the field out.
+#[test]
+fn the_kit_advises_no_local_timeout_under_the_buffered_default() {
+    for rel in [
+        "skills/nika-operating/SKILL.md",
+        "skills/nika-authoring/references/native-and-artifacts.md",
+    ] {
+        let folded = read(rel).split_whitespace().collect::<Vec<_>>().join(" ");
+        for retired in ["`timeout: \"300s\"`+", "≥300s", "`timeout: \"7m\"`"] {
+            assert!(!folded.contains(retired), "`{rel}` still advises {retired}");
+        }
+        assert!(
+            folded.contains("A model call gets 600s when its task states no"),
+            "`{rel}` names the default a model call gets"
+        );
+    }
+}

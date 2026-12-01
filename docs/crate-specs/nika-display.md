@@ -93,7 +93,10 @@ pub mod repair_render { Repair · StopNotes · Refusal · render_refusals · ren
   re-render, never re-execute (the same law the `nika-dap` replayer holds).
 - **Meter honesty** — a failing or repaired run's summary line never
   reads byte-identical to a clean one (`N failed · ` / `N recovered · `
-  ride the meter).
+  ride the meter). The fold takes the run's call counts and total from
+  every frame that settles it, the `workflow_paused` frame included: a run
+  paused after a call of unknown cost reads `unpriced (1 call)`, never
+  `unmetered`.
 - **One-voice rendering** — the surface formats upstream codes and never
   mints its own.
 

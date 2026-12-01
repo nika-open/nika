@@ -4,8 +4,9 @@
 //! A seat task that fails after a prompt went out reports what its adapter reported of its
 //! prompts (`AgentEvent::HarnessTurnFailed`), once, before the failure: a stopped turn, a turn
 //! the client failed with or without counts, a prompted turn that reported nothing, both
-//! prompts of a repair, a repair refused by the token budget. A task refused before any prompt,
-//! and a task that succeeds, report none. The failures themselves are unchanged.
+//! prompts of a repair, a repair refused by the token budget, a turn paused at the permission
+//! gate. A task refused before any prompt, and a task that succeeds, report none. The failures
+//! themselves are unchanged.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -467,13 +468,52 @@ async fn a_repair_that_lost_its_sign_in_reports_the_first_prompt() {
     );
 }
 
-/// A pause at the permission gate (`NIKA-1806`), the task's first ask outside its grants with no
-/// answer bound: the task runs again when the person answers, so it reports no call.
+/// A pause at the permission gate (`NIKA-1806`), an ask outside the task's grants with no answer
+/// bound: the ask is a beat only a prompted turn sends, so the paused turn is one call of
+/// unknown counts, reported once, after an answer chunk or with the ask alone; a declared
+/// ceiling reads unjudged. The attempt that runs once the person answers counts its own call.
 #[tokio::test]
-async fn a_pause_at_the_permission_gate_reports_no_call() {
-    let (err, reports) = failed(AgentInput::new("audit"), vec![Beat::Chunk, Beat::Ask]).await;
+async fn a_pause_at_the_permission_gate_is_one_call_of_unknown_counts() {
+    let unknown = |ceiling: Option<&'static str>| {
+        let mut seat = SeatReport::new();
+        seat.token_ceiling = ceiling;
+        AgentEvent::HarnessTurnFailed {
+            usage: None,
+            seat: Box::new(seat),
+            model_reported: None,
+            model_reported_source: None,
+        }
+    };
+    for (n, beats) in [vec![Beat::Chunk, Beat::Ask], vec![Beat::Ask]]
+        .into_iter()
+        .enumerate()
+    {
+        let (err, reports) = failed(AgentInput::new("audit"), beats).await;
+        assert_eq!(err.spec_code(), "NIKA-1806", "case {n}");
+        assert_eq!(reports, [unknown(None)], "case {n}");
+    }
+    let mut input = AgentInput::new("audit");
+    input.max_tokens_total = Some(500);
+    let (err, reports) = failed(input, vec![Beat::Ask]).await;
     assert_eq!(err.spec_code(), "NIKA-1806");
-    assert_eq!(reports, Vec::<AgentEvent>::new());
+    assert_eq!(reports, [unknown(Some(SeatReport::CEILING_UNJUDGED))]);
+}
+
+/// A schema repair whose second prompt pauses at the permission gate: the first prompt was
+/// answered and the repair prompt went out, so the task reports both as one call, as a repair
+/// that failed any other way; the paused prompt reported no counts, so the counts are unknown,
+/// and the context, the notices and the model are the first prompt's.
+#[tokio::test]
+async fn a_repair_paused_at_the_permission_gate_is_one_call_of_unknown_counts() {
+    let mut first = turn(
+        "not an object",
+        Some("end_turn"),
+        Some(counts(100, 40, 900, 0)),
+    );
+    first.notices = 1;
+    let (err, reports) = failed(typed(), vec![Beat::Open(first), Beat::Ask]).await;
+    assert_eq!(err.spec_code(), "NIKA-1806");
+    assert_eq!(reports, [report(None, None, 1)]);
 }
 
 /// A turn that failed after only an ask the operator's bound answer decided, only an image

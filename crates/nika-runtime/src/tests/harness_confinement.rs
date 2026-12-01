@@ -24,6 +24,8 @@ use nika_verb_invoke::InvokeVerb;
 
 use super::*;
 
+mod gate_calls;
+
 /// Records each request, then plays the client's beats for it: the confinement it settled,
 /// the seat's notice when it has one, one edit ask on `location`, the terminal outcome.
 struct BridgeTape {
@@ -311,6 +313,119 @@ async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pa
         paused.str_field("seat_notices"),
         Some(r#"[{"attempt":1,"severity":"warning","title":"Auto mode unavailable"}]"#)
     );
+}
+
+/// A disposable project named `name` and the tape whose one ask edits `out/report.md` in it.
+fn project(name: &str) -> (World, Arc<BridgeTape>) {
+    let base = std::env::temp_dir().join(format!(
+        "nika-harness-confinement-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let backend = Arc::new(BridgeTape {
+        location: "out/report.md".to_owned(),
+        notice: None,
+        requests: Mutex::new(Vec::new()),
+        verdicts: Arc::new(Mutex::new(Vec::new())),
+    });
+    (World(std::fs::canonicalize(&base).unwrap()), backend)
+}
+
+/// The prompt of a turn paused at the permission gate went out: the run counts that call, of
+/// unknown cost, when it pauses. The pause frame settles from the ledger read after the paused
+/// attempt's debit, so the frame and the outcome carry one unpriced call and no total. The
+/// paused task never settles, so no task frame carries the call.
+#[tokio::test]
+async fn a_turn_paused_at_the_gate_counts_one_unpriced_call_on_the_pause() {
+    let (world, backend) = project("paused-call");
+    let runtime = runtime(&world.0)
+        .with_prompt_pause(true)
+        .with_harness_backend(backend.clone(), "tape".into())
+        .expect("the project holds the seat");
+    let (outcome, events) = run(&runtime, "{}").await;
+    let pause = outcome.paused.as_ref().expect("the run paused on the gate");
+    assert_eq!(pause.task, "draw");
+    assert_eq!(backend.requests.lock().unwrap().len(), 1, "one session");
+    let spend = &outcome.settlement.spend;
+    assert_eq!(
+        (
+            spend.priced_calls,
+            spend.unpriced_calls,
+            spend.total_cost_usd,
+            spend.qualifier
+        ),
+        (0, 1, None, nika_event::settlement::CostQualifier::Unpriced)
+    );
+    assert_eq!(
+        (
+            outcome.priced_calls,
+            outcome.unpriced_calls,
+            outcome.total_cost_usd
+        ),
+        (0, 1, None),
+        "the outcome projects its settlement"
+    );
+    let paused = (events.iter())
+        .find(|e| e.kind == EventKind::WorkflowPaused)
+        .expect("the pause frame");
+    assert_eq!(
+        (
+            paused.int_field("priced_calls"),
+            paused.int_field("unpriced_calls"),
+            paused.str_field("cost_qualifier"),
+        ),
+        (Some(0), Some(1), Some("unpriced"))
+    );
+    assert_eq!(
+        paused.field("total_cost_usd"),
+        None,
+        "unknown is never a total"
+    );
+    let settled = (events.iter())
+        .filter(|e| matches!(e.kind, EventKind::TaskFailed | EventKind::TaskCompleted))
+        .count();
+    assert_eq!(settled, 0, "the paused task never settles");
+}
+
+/// Where the gate fails its task instead of pausing the run (no pause rider), the failure frame
+/// names the call: the subscription's, its counts not reported, no cost; the run's terminal
+/// frame counts it.
+#[tokio::test]
+async fn a_gate_that_fails_its_task_names_the_call_on_the_failure_frame() {
+    let (world, backend) = project("failed-call");
+    let runtime = runtime(&world.0)
+        .with_harness_backend(backend.clone(), "tape".into())
+        .expect("the project holds the seat");
+    let (outcome, events) = run(&runtime, "{}").await;
+    assert!(outcome.paused.is_none() && !outcome.ok);
+    let error = outcome.records["draw"].error.as_ref().expect("a failure");
+    assert_eq!(error.code, "NIKA-1806");
+    let failed = (events.iter())
+        .find(|e| e.kind == EventKind::TaskFailed && e.str_field("task") == Some("draw"))
+        .expect("the task's failure frame");
+    assert_eq!(
+        (
+            failed.str_field("cost_unpriced"),
+            failed.str_field("usage_source"),
+            failed.int_field("tokens_in"),
+            failed.int_field("tokens_out"),
+        ),
+        (Some("subscription_quota"), Some("unreported"), None, None)
+    );
+    assert_eq!(failed.field("cost_usd"), None, "unknown is never a cost");
+    let end = (events.iter())
+        .find(|e| e.kind == EventKind::WorkflowFailed)
+        .expect("the run's terminal frame");
+    assert_eq!(
+        (
+            end.int_field("priced_calls"),
+            end.int_field("unpriced_calls"),
+            end.str_field("cost_qualifier"),
+        ),
+        (Some(0), Some(1), Some("unpriced"))
+    );
+    assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (0, 1));
 }
 
 /// One escalated command ask per session, each verdict recorded with the command it answered.

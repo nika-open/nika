@@ -941,11 +941,13 @@ impl RunFacts {
     /// What the run cost, its legs a gate split included, and why any call stayed unpriced, said
     /// in French when `french`.
     fn cost_line_in(&self, french: bool) -> String {
-        // A run a gate split is one run: its earlier legs' calls count with this one's.
+        // A run a gate split is one run: its earlier legs' calls count with this one's, and a
+        // leg that stopped at a gate counts what its pause frame settled.
         let before = &self.before;
-        let priced = self.priced_calls.unwrap_or(0) + before.priced_calls;
-        let unpriced = self.unpriced_calls.unwrap_or(0) + before.unpriced_calls;
-        let total = summed(self.total_cost_usd, before.total_cost_usd);
+        let (own_priced, own_unpriced, own_total) = self.spend();
+        let priced = own_priced + before.priced_calls;
+        let unpriced = own_unpriced + before.unpriced_calls;
+        let total = summed(own_total, before.total_cost_usd);
         if french {
             return self.cost_line_fr(total, priced, unpriced);
         }

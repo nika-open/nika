@@ -162,8 +162,9 @@ pub enum AgentEvent {
     /// A seat task failed after a prompt went out: the seat was asked and its cost is unknown,
     /// and this is what its adapter reported of the task's prompts, as a completed turn's
     /// output carries it (both prompts of a schema repair counted together). Sent once, just
-    /// before the failure; a task refused before its prompt sends none, nor a pause at the
-    /// permission gate, whose call is not counted yet. A lost sign-in counts no call unless the
+    /// before the failure; a task refused before its prompt sends none. A pause at the
+    /// permission gate sends it too: the ask that paused the turn shows its prompt went out,
+    /// so the turn is one call, its counts unknown. A lost sign-in counts no call unless the
     /// seat reported output with it (a task whose only prompt met one without output sends
     /// none); then it keeps its counts and counts one call. Not journaled itself: the task's
     /// failure frame carries it.

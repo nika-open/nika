@@ -371,8 +371,10 @@ pub enum VerbAgentError {
         question: String,
         /// The bridge judge's why (the grant the ask missed).
         detail: String,
-        /// Empty-honest: a gated run never reached the harness's
-        /// usage report, so there is nothing to meter.
+        /// Empty: the turn paused before the harness reported its usage, so
+        /// no meter priced it. Its prompt went out all the same: the paused
+        /// turn rides the observer as one call of unknown counts
+        /// (`AgentEvent::HarnessTurnFailed`).
         spend: Box<SpendOnFailure>,
     },
 }

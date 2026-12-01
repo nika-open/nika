@@ -873,3 +873,41 @@ fn a_task_warning_is_projected_per_task() {
         "a clean task projects no warning"
     );
 }
+
+/// A journal that stopped at a seat's permission gate. The paused task has no frame of its
+/// own; the pause frame counts the one call of the turn that asked, at an unknown cost.
+/// `nika trace outputs` says it in its own words, a floor on the known total beside the count
+/// (`≥ $0.00 (1 unpriced)`), where the run's storyboard says `unpriced (1 call)`. Both read
+/// the same counts; neither reads `unmetered`, and the table never leaves the spend out.
+#[test]
+fn outputs_totals_count_the_call_of_a_run_paused_at_a_seat_gate() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let text = |key: &str, value: &str| KeyValue::new(key, Value::String(value.into()));
+    let events = vec![
+        demo::bare_event(EventKind::WorkflowStarted, 0).with_field(text("workflow", "draw")),
+        demo::bare_event(EventKind::TaskStarted, 1)
+            .with_field(text("task", "draw"))
+            .with_field(text("note", "agent · scripted-seat")),
+        demo::bare_event(EventKind::WorkflowPaused, 2)
+            .with_field(text("task", "draw"))
+            .with_field(text("mode", "confirm"))
+            .with_field(text("message", "Edit files"))
+            .with_field(KeyValue::new("priced_calls", Value::Int(0)))
+            .with_field(KeyValue::new("unpriced_calls", Value::Int(1)))
+            .with_field(text("cost_qualifier", "unpriced")),
+    ];
+    let path = stage("outputs-seat-gate.ndjson", &events);
+    let trace = path.to_string_lossy();
+    let out = outputs(&trace, plain());
+    assert_eq!(out.code, exit::OK);
+    let totals: Vec<&str> = (out.text.lines())
+        .filter(|line| line.contains("full value: "))
+        .collect();
+    assert_eq!(
+        totals,
+        [format!(
+            "  1 task · 2ms · ≥ $0.00 (1 unpriced) · full value: nika trace peek {trace} <task>"
+        )]
+    );
+}

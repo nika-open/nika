@@ -1268,6 +1268,8 @@ pub nika_dap::continuation::ResumeNotice::AccessChanged::now: alloc::string::Str
 pub nika_dap::continuation::ResumeNotice::AccessChanged::was: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::BrokenChainWaived
 pub nika_dap::continuation::ResumeNotice::BrokenChainWaived::finding: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::BytesWithheld
+pub nika_dap::continuation::ResumeNotice::BytesWithheld::count: usize
 pub nika_dap::continuation::ResumeNotice::CrossVersion
 pub nika_dap::continuation::ResumeNotice::CrossVersion::recorded: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::GatesAskAgain

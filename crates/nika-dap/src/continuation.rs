@@ -182,9 +182,15 @@ pub enum ResumeNotice {
     },
     /// The journal carries no resume key: everything runs.
     NoKeys,
-    /// Records without a usable resume key, or whose output withholds
-    /// opaque bytes: those tasks run.
+    /// Records without a usable resume key: those tasks run.
     Keyless {
+        /// How many.
+        count: usize,
+    },
+    /// Records whose output holds bytes by their length and digest only:
+    /// the journal cannot hand those bytes back, so those tasks run again.
+    /// Said whatever the plan keeps, also when it keeps nothing.
+    BytesWithheld {
         /// How many.
         count: usize,
     },
@@ -269,13 +275,16 @@ pub fn continue_from(
     // Facts fold only after the trust, project, source and access judgments.
     let run_facts = recorded_facts(&events).map_err(ResumeRefusal::Refused)?;
     let fold = crate::resume::fold_plan(&events);
-    if fold.plan.is_empty() {
-        notice(ResumeNotice::NoKeys);
-    } else if fold.keyless + fold.unreadable + fold.withheld > 0 {
-        // A record that withholds opaque bytes has no usable key either.
-        notice(ResumeNotice::Keyless {
-            count: fold.keyless + fold.unreadable + fold.withheld,
+    if fold.withheld > 0 {
+        notice(ResumeNotice::BytesWithheld {
+            count: fold.withheld,
         });
+    }
+    let keyless = fold.keyless + fold.unreadable;
+    if fold.plan.is_empty() && fold.withheld == 0 {
+        notice(ResumeNotice::NoKeys);
+    } else if keyless > 0 {
+        notice(ResumeNotice::Keyless { count: keyless });
     }
     let mut plan = fold.plan;
     if unverified.is_some() {

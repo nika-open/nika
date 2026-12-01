@@ -419,6 +419,10 @@ fn bytes_a_run_returns_stay_in_its_result_and_leave_its_journal() {
     assert_eq!(settled["outputs"]["page"]["bytes_base64"], encoded.as_str());
 }
 
+/// What a resume says of one record that holds bytes by length and digest.
+const BYTES_NOTICE: &str = "nika run: --resume: 1 record(s) hold bytes by length and digest, not \
+                            the bytes themselves — those tasks run again";
+
 #[test]
 fn a_resumed_binary_copy_reads_the_file_again_and_serves_the_write() {
     let bytes = seeded_bytes(96 * 1024 + 1, 0x7265_6164);
@@ -456,8 +460,7 @@ fn a_resumed_binary_copy_reads_the_file_again_and_serves_the_write() {
         "the same bytes give the same input: the write is served: {write:?}"
     );
     assert!(
-        String::from_utf8_lossy(&resumed.stderr)
-            .contains("1 record(s) without a usable resume key — those tasks run live"),
+        String::from_utf8_lossy(&resumed.stderr).contains(BYTES_NOTICE),
         "{}",
         said(&resumed)
     );
@@ -482,6 +485,42 @@ fn a_resumed_binary_copy_reads_the_file_again_and_serves_the_write() {
     assert!(
         std::fs::read(room.join("out/page.bin")).expect("the copy") == edited,
         "the destination holds the edited bytes"
+    );
+}
+
+/// A read whose write failed leaves a journal with nothing to serve: the
+/// resume says why the read runs again, not that the journal has no keys.
+#[test]
+fn a_resume_with_nothing_to_serve_still_says_which_records_hold_bytes_by_digest() {
+    let bytes = seeded_bytes(4 * 1024, 0x6e6f_7465);
+    let room = copy_room(&bytes);
+    let room = room.path();
+    // The write has nowhere to go: its destination is a directory.
+    std::fs::create_dir_all(room.join("out/page.bin")).expect("a directory in the way");
+    let first = nika(room, &["run", "copy.nika", "--json", "--color", "never"]);
+    assert_ne!(first.status.code(), Some(0), "{}", said(&first));
+    let (read, write) = (kinds_for(&first, "r"), kinds_for(&first, "w"));
+    assert!(
+        read.contains(&"task_completed".to_owned()) && write.contains(&"task_failed".to_owned()),
+        "the read settles, the write fails: {read:?} · {write:?} · {}",
+        said(&first)
+    );
+    let trace = journal(room).to_string_lossy().into_owned();
+
+    std::fs::remove_dir(room.join("out/page.bin")).expect("the way is cleared");
+    let resume = ["run", "copy.nika", "--resume", trace.as_str(), "--json"];
+    let resumed = nika(room, &[&resume[..], &["--color", "never"]].concat());
+    assert_eq!(resumed.status.code(), Some(0), "{}", said(&resumed));
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert!(stderr.contains(BYTES_NOTICE), "{}", said(&resumed));
+    assert!(
+        !stderr.contains("carries no resume keys"),
+        "the journal carries keys: {}",
+        said(&resumed)
+    );
+    assert!(
+        std::fs::read(room.join("out/page.bin")).expect("the copy") == bytes,
+        "the resumed run copies the file"
     );
 }
 

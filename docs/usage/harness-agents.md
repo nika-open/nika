@@ -557,10 +557,14 @@ its stopped turn the same way, with the counts the application reported
 for it; when the timer fires before a schema repair reaches the
 application, the first answer is that call, counted once, and when it
 fires before the first prompt is written, no prompt is sent and no call is
-counted. A task paused at the permission gate, one dropped by a sibling's
-failure under `fail_fast` or by an operator's stop, and a turn that did not
-come back within the 8 seconds do not count their call yet, a known
-limit.
+counted. A task paused at the permission gate counts the call of the turn
+that asked, with no counts: the `workflow_paused` frame carries it
+(`unpriced_calls: 1`), so the paused run reads `unpriced (1 call)`, never
+`unmetered`. The paused task has no frame of its own, and the attempt that
+runs after your answer is a new turn, counted by the resumed run: one call
+on each side of the gate. A task dropped by a sibling's failure under
+`fail_fast` or by an operator's stop, and a turn that did not come back
+within the 8 seconds do not count their call yet, a known limit.
 
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and

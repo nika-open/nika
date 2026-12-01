@@ -525,6 +525,7 @@ impl RunView {
             // and the paused card names the awaiting task, so a live
             // frame AND a replayed trace both read honestly (the frame
             // used to stay mute — a paused run looked merely unfinished).
+            // Its frame settles the run so far: the counts ride as a terminal's.
             EventKind::WorkflowPaused => {
                 let task = str_field(event, "task").unwrap_or("a prompt").to_owned();
                 self.workflow_detail = Some(format!("paused · awaiting an answer for `{task}`"));
@@ -532,6 +533,7 @@ impl RunView {
                 self.paused_task = Some(task);
                 self.paused_mode = str_field(event, "mode").map(str::to_owned);
                 self.paused_message = str_field(event, "message").map(str::to_owned);
+                self.absorb_terminal_cost(event);
             }
             EventKind::AgentBudgetCheckpoint => self.apply_agent_checkpoint(event),
             // Dispatch + cost/stream/permit kinds carry no row state
@@ -617,7 +619,9 @@ impl RunView {
     /// spend the task frames cannot carry (a billed attempt whose task
     /// later settled FAILED emits no `cost_usd` on `task_failed` — only
     /// the run total remembers it; ignoring it would be the exact
-    /// partial-as-total lie this arc bans).
+    /// partial-as-total lie this arc bans). A `workflow_paused` frame
+    /// carries the same summary of the run so far: the call of a task
+    /// paused at its gate rides only there, as that task never settles.
     fn absorb_terminal_cost(&mut self, event: &Event) {
         if let Some(n) = int_field(event, "unpriced_calls") {
             self.unpriced_calls = u64::try_from(n).unwrap_or(self.unpriced_calls);
@@ -897,6 +901,7 @@ fn recovered_items(row: &TaskRow) -> usize {
 #[cfg(test)]
 mod tests {
     mod media_tests;
+    mod pause_spend_tests;
     mod tool_call_tests;
 
     use super::*;

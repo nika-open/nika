@@ -368,8 +368,14 @@ pub(super) fn fan_note(
 
 const ITEM_IDENTITY_MAX: usize = 80;
 
+/// The name an item goes by on the fan-out's rows, on its notes and in the
+/// error of an item that failed: the text the journal keeps of the item
+/// ([`crate::emit_task::journaled`]), cut at [`ITEM_IDENTITY_MAX`]
+/// characters. An item that carries opaque bytes is named by their length
+/// and digest.
 pub(super) fn item_identity(item: &Value) -> String {
-    truncate_identity(&crate::record::render_value(item))
+    let journaled = crate::emit_task::journaled(item);
+    truncate_identity(&crate::record::render_value(&journaled))
 }
 
 fn truncate_identity(raw: &str) -> String {

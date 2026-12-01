@@ -183,6 +183,31 @@ async fn stored(fs: &MockFs, path: &str) -> Vec<u8> {
         .to_vec()
 }
 
+/// The length of a run of a file's base64 text no frame may carry.
+const RUN: usize = 24;
+
+/// The frame fields that carry a [`RUN`]-long run of one of `encoded`.
+fn holding(events: &[Event], encoded: &[&str]) -> Vec<String> {
+    let runs: std::collections::BTreeSet<&[u8]> = (encoded.iter())
+        .flat_map(|text| text.as_bytes().windows(RUN))
+        .collect();
+    let mut found = Vec::new();
+    for event in events {
+        for kv in &event.fields {
+            if let FieldValue::String(text) = &kv.value
+                && text.as_bytes().windows(RUN).any(|run| runs.contains(run))
+            {
+                found.push(format!("{:?}.{}", event.kind, kv.key));
+            }
+        }
+    }
+    found
+}
+
+fn encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 #[tokio::test]
 async fn a_binary_copy_journals_its_bytes_by_length_and_digest_and_still_writes_them() {
     let bytes = page(3000, 7);
@@ -213,19 +238,7 @@ async fn a_binary_copy_journals_its_bytes_by_length_and_digest_and_still_writes_
         carried(terminal, "outputs"),
         json!({"page": marker(&bytes), "written": COPY})
     );
-    let run_of_bytes = &encoded[..64];
-    for event in &events {
-        for kv in &event.fields {
-            if let FieldValue::String(text) = &kv.value {
-                assert!(
-                    !text.contains(run_of_bytes),
-                    "{:?} carries the bytes in `{}`",
-                    event.kind,
-                    kv.key
-                );
-            }
-        }
-    }
+    assert_eq!(holding(&events, &[&encoded]), Vec::<String>::new());
 }
 
 /// The digest is the file's, whatever its length: the journal's measure
@@ -389,5 +402,87 @@ async fn a_write_refuses_what_the_journal_carries_in_place_of_bytes() {
     assert!(
         fs.read(std::path::Path::new(COPY)).await.is_err(),
         "nothing is written"
+    );
+}
+
+/// A read per file, then a write per page it read: the items of the second
+/// fan-out are the pages themselves. One page is torn on the way, so its
+/// write is refused and the batch stops there.
+const FAN: &str = r#"nika: copy-each
+permits:
+  tools: ["nika:read", "nika:jq", "nika:write"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+tasks:
+  pages:
+    for_each: { items: ["a.bin", "b.bin", "c.bin"], max_parallel: 1 }
+    invoke: { tool: "nika:read", args: { path: "./in/${{ item }}", binary: true } }
+  torn:
+    with: { pages: "${{ tasks.pages.output }}" }
+    invoke: { tool: "nika:jq", args: { input: "${{ with.pages }}", expression: ".[1].bytes_base64 += \"!\"" } }
+  copies:
+    with: { pages: "${{ tasks.torn.output }}" }
+    for_each: { items: "${{ with.pages }}", max_parallel: 1, fail_fast: true }
+    invoke: { tool: "nika:write", args: { path: "./out/${{ index }}.bin", content: "${{ item }}", create_dirs: true } }
+"#;
+
+/// A fan-out's name for an item: its journaled text, cut at 80 characters.
+fn named(item: &Value) -> String {
+    let text = item.to_string();
+    if text.chars().count() <= 80 {
+        return text;
+    }
+    let mut cut: String = text.chars().take(79).collect();
+    cut.push('…');
+    cut
+}
+
+/// A fan-out names each item on its rows, on its note and in the error of
+/// the item that failed. An item that carries bytes is named by what the
+/// journal keeps of it: no frame holds a run of the file.
+#[tokio::test]
+async fn a_fan_out_over_bytes_names_its_items_by_length_and_digest() {
+    let (a, b, c) = (page(3000, 1), page(3000, 2), page(3000, 3));
+    let fs = MockFs::new()
+        .with_file("./in/a.bin", a.clone())
+        .with_file("./in/b.bin", b.clone())
+        .with_file("./in/c.bin", c.clone());
+    let (outcome, events) = run_yaml(FAN, &fs, None).await;
+    assert!(!outcome.ok, "the torn page is refused: {events:?}");
+    assert!(
+        stored(&fs, "./out/0.bin").await == a,
+        "the first page is copied"
+    );
+
+    let found = holding(&events, &[&encode(&a), &encode(&b), &encode(&c)]);
+    assert_eq!(found, Vec::<String>::new(), "frames hold a run of a file");
+
+    let torn = json!({"bytes_base64": null, "bytes_withheld": {}, "len": 3000});
+    let terminal = (events.iter())
+        .find(|event| {
+            event.str_field("task") == Some("copies") && event.str_field("items").is_some()
+        })
+        .expect("the fan-out's terminal frame");
+    let rows = carried(terminal, "items");
+    let told: Vec<(&str, &str)> = (rows.as_array().expect("rows").iter())
+        .map(|row| {
+            (
+                row["status"].as_str().expect("status"),
+                row["item"].as_str().expect("item"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("ok", named(&marker(&a)).as_str()),
+            ("failed", torn.to_string().as_str()),
+            ("never_started", named(&marker(&c)).as_str()),
+        ]
+    );
+    let error = (outcome.records["copies"].error.as_ref()).expect("the batch failed");
+    assert!(
+        (error.message).starts_with(&format!("for_each item [1] {torn}: ")),
+        "{}",
+        error.message
     );
 }

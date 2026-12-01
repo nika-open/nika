@@ -38,11 +38,9 @@
 //! - The crate must unwind: built with `panic = "abort"` the stop would end the process, so
 //!   that build does not compile.
 //!
-//! What it checks is the stack left at the entry of each term, and nothing else. A recursion
-//! that enters no term is not seen: over a deep VALUE, namely `..` and `.. |= f` on deeply
-//! nested input, the JSON reader behind `fromjson`, and printing, comparing or dropping such a
-//! value; and in the drop of what an evaluation built, beyond the chains the tests above
-//! measure. Nor does it bound the time and the memory an evaluation takes.
+//! What it checks is the stack left at the entry of each term, and nothing else. A program can
+//! still end the process by building a structure nested deeper than the stack can release;
+//! evaluation time and memory are not bounded here either.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 

@@ -25,12 +25,11 @@ use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str, strict_bool}
 /// INTERNAL cost, the stack its terms recurse on IS checked: the evaluation
 /// runs on a guarded stack of its own (`nika_dataflow::jq::guarded`), and a
 /// program whose terms recurse past it is a typed failure where it used to end
-/// the process. Its time and its memory are NOT bounded here (jaq-core 3.1 has
-/// no eval-budget hook + `spawn_blocking` can't be cancelled): the streaming
-/// case is caught by the exactly-one-value law below, but `[range(1e12)]`
-/// materializes in-jaq first, and a recursion that enters no term (over a
-/// deeply nested VALUE: `..`, `fromjson`, printing; or in a drop) is not seen
-/// by the guard.
+/// the process. A program can still end the process by building a structure
+/// nested deeper than the stack can release; evaluation time and memory are
+/// not bounded here either (jaq-core 3.1 has no eval-budget hook +
+/// `spawn_blocking` can't be cancelled): the streaming case is caught by the
+/// exactly-one-value law below, but `[range(1e12)]` materializes in-jaq first.
 /// Real fix = jaq step-budget or subprocess rlimit (deferred · spec §4 gaps).
 const MAX_JQ_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 

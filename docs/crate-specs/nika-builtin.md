@@ -174,10 +174,10 @@ after an uncertain result.
   (`nika_dataflow::jq::guarded`), and a program whose terms recurse past
   it (a definition or a closure that calls itself without end, or as deep
   as its input) fails with `NIKA-BUILTIN-JQ-001` (`jq evaluation stopped
-  — …`, not transient) where it used to end the process. A recursion that
-  enters no term is not seen (over a deeply nested VALUE: `..`,
-  `fromjson`, printing, comparing or dropping such a value; or in the
-  drop of what an evaluation built).
+  — …`, not transient) where it used to end the process. A program can
+  still end the process by building a structure nested deeper than the
+  stack can release; evaluation time and memory are not bounded here
+  either.
 - **`BuiltinFailure.transient`** is typed at the failure plane and projects
   onto the wire `ToolResult.error_meta` (`ToolErrorMeta`) with the spec code.
   **`BuiltinFailure.details`** stays a free-form object at the failure plane;

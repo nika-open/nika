@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 pub(super) const THREAD_STACKS: [usize; 3] = [256 * 1024, 1024 * 1024, 2 * 1024 * 1024];
 
 /// Programs whose recursion never ends, or goes as deep as their input: a definition, a
-/// closure, a recursion over the input and a generator. None is a call in tail position (jaq
-/// runs those as a loop), and each passes the bound on a program's text.
+/// closure, a recursion over the input and a generator. None is a call in tail position, and
+/// each passes the bound on a program's text.
 pub(super) fn deep_shapes() -> [(&'static str, &'static str, Value); 4] {
     [
         (

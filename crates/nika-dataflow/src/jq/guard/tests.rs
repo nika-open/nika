@@ -368,8 +368,8 @@ fn deep() -> Fun<Guarded> {
 
 /// A lazy chain that ends by itself just above the red zone, so that no check trips, and is
 /// then dropped from its top: the consumer takes the first value and lets go of the rest, and
-/// jaq's own drop goes down the chain in one recursion, with no term entered and so nothing to
-/// stop it. Measured here, in a child: the chain is as deep as the stack lets a recursion go,
+/// jaq's own drop goes down the chain in one recursion, where no check runs.
+/// Measured here, in a child: the chain is as deep as the stack lets a recursion go,
 /// the first value arrives, every level is dropped once, from the top down, and the drop takes
 /// less stack than building the chain took. With a later jaq whose drop of such a chain costs
 /// more than building it, this test fails or its child ends, here and not in a running engine.

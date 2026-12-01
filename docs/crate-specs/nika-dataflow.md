@@ -228,12 +228,9 @@ with `panic = "abort"`. A segment that cannot be mapped is `stacker`'s
 panic, not a typed failure.
 
 What is checked is the stack left at the entry of each term, and nothing
-else. Not seen: a recursion that enters no term, over a deeply nested VALUE
-(`..` and `.. |= f`, the JSON reader behind `fromjson`, printing, comparing
-or dropping such a value) or in the drop of what an evaluation built (two
-tests measure the drop of the lazy chain a recursive generator builds, on a
-stop and from its top; nothing bounds a drop in general). Not bounded
-either: the time and the memory an evaluation takes.
+else. A program can still end the process by building a structure nested
+deeper than the stack can release; evaluation time and memory are not
+bounded here either.
 
 ## 7. Related
 

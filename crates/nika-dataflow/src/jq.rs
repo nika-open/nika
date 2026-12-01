@@ -44,9 +44,10 @@ const VAR_RUNTIME: &str = "NIKA-VAR-004";
 /// The rendered-output ceiling for one binding value (16 MiB · the same
 /// bound the `nika:jq` builtin applies · a model-controlled `output:` jq
 /// must not balloon the settle pass). Of jaq's INTERNAL evaluation cost,
-/// the stack its terms recurse on is checked by [`guarded`]; its time and its
-/// memory are not bounded, and stay the engine's task-supervision concern (same
-/// delegation as the builtin).
+/// the stack its terms recurse on is checked by [`guarded`]. A program can
+/// still end the process by building a structure nested deeper than the stack
+/// can release; evaluation time and memory are not bounded here either, and
+/// stay the engine's task-supervision concern (same delegation as the builtin).
 const MAX_BINDING_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 fn exceeds_binding_output_limit(len: usize) -> bool {

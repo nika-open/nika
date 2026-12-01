@@ -811,12 +811,17 @@ fn canonical_system_roots() -> &'static Vec<String> {
     })
 }
 
-/// The literal directory prefix of a gitignore-style glob — everything before
-/// the first glob metacharacter, trimmed back to the last path separator so a
-/// directory boundary is kept. `./output/**` -> `./output`; `/data/lo*` ->
-/// `/data`; `/data/x.txt` -> `/data/x.txt`; `**/y` -> empty (no literal prefix).
+/// The literal directory prefix of a `permits.fs` entry — everything before
+/// the first `*`, trimmed back to the last path separator so a directory
+/// boundary is kept. `./output/**` -> `./output`; `/data/lo*` -> `/data`;
+/// `/data/x.txt` -> `/data/x.txt`; `**/y` -> empty (no literal prefix).
+///
+/// `*` is the one wildcard character of an entry: the grant matcher
+/// (`nika_cap::glob_admits`) reads `?` and `[`…`]` as literal characters, so
+/// the prefix runs through them. `/data/[Group] Title/**` -> `/data/[Group]
+/// Title`, the folder the entry names, never the folder above it.
 fn literal_prefix(glob: &str) -> String {
-    let cut = glob.find(['*', '?', '[']).unwrap_or(glob.len());
+    let cut = glob.find('*').unwrap_or(glob.len());
     let head = &glob[..cut];
     match head.rfind('/') {
         Some(slash) if cut < glob.len() => head[..slash].to_owned(),

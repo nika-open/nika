@@ -61,8 +61,10 @@ impl Permits {
     ///
     /// This is NOT [`Self::allows_path`]. The jail does not glob: the
     /// launchers take each grant's LITERAL PREFIX — everything before the
-    /// first `*`/`?`/`[`, trimmed back to a directory boundary — and bind
-    /// that subtree (`nika-sandbox-*::grant_subpath`). So the jail admits
+    /// first `*`, trimmed back to a directory boundary — and bind that
+    /// subtree (`nika-sandbox-*::grant_subpath`). `?` and `[`…`]` are
+    /// literal characters of a grant on both readings, so a folder whose
+    /// name holds one is bound by its own name. So the jail admits
     /// strictly MORE than the lexical walk, and the difference is
     /// measured, not assumed (2026-08-20, seatbelt, `nika 0.111.0`):
     ///
@@ -175,12 +177,21 @@ pub(crate) fn path_glob_matches(glob: &str, path: &str) -> bool {
 /// lexically, both sides folded. An empty prefix grants nothing, matching
 /// the launchers' `Ok(None)` skip.
 ///
+/// The prefix ends where the matcher sees a wildcard, at the first `*`:
+/// [`segment_matches`] reads `?` and `[`…`]` as literal characters, and so
+/// does the prefix.
+///
+/// A path is under the prefix when it IS the prefix or continues it with a
+/// name. A path that folds to a folder above the prefix (`../../x` against
+/// a grant on `..`) continues it with `..`, and is not under it: the jail
+/// binds the folder the grant names, never what is above that folder.
+///
 /// NOTE · this is a THIRD copy of the prefix rule (the two launchers carry
 /// byte-identical siblings, so the unification is a named follow-on, not a
 /// regression introduced here). The rule is four lines and pinned by this
 /// module's tests against the launchers' own examples.
 fn bound_subtree_admits(glob: &str, path: &str) -> bool {
-    let cut = glob.find(['*', '?', '[']).unwrap_or(glob.len());
+    let cut = glob.find('*').unwrap_or(glob.len());
     let head = &glob[..cut];
     let prefix = match head.rfind('/') {
         Some(slash) if cut < glob.len() => &head[..slash],
@@ -207,7 +218,8 @@ fn bound_subtree_admits(glob: &str, path: &str) -> bool {
     path == prefix
         || path
             .strip_prefix(&prefix)
-            .is_some_and(|tail| tail.starts_with('/'))
+            .and_then(|tail| tail.strip_prefix('/'))
+            .is_some_and(|tail| tail.split('/').next() != Some(".."))
 }
 
 /// Whether one path SEGMENT matches one glob segment. Every `*` matches any
@@ -310,6 +322,10 @@ pub(crate) fn segments(s: &str) -> Vec<&str> {
 /// a silently inert grant.
 ///
 /// Both are one function now, and `*` stops at a separator on both sides.
+///
+/// Both arguments are read segment by segment, as written: a caller holding
+/// a path someone spelled (an `exec:` operand, a tool argument) folds it
+/// first ([`lexically_normalize`]), as [`Permits::allows_path`] does.
 #[must_use]
 pub fn glob_admits(glob: &str, path: &str) -> bool {
     // Absolute vs relative is a different tree. Segment walking drops the
@@ -488,6 +504,76 @@ mod tests {
         assert!(!p.jail_admits_read("../secret"));
         assert!(!p.jail_admits_read("leg.sh"), "granted something, not this");
         assert!(p.jail_admits_read("data/a/b.txt"), "the subtree is bound");
+    }
+
+    /// A grant on a folder above the workspace stops at that folder: a
+    /// path that folds to a folder further up is not under it.
+    #[test]
+    fn the_jail_reading_stops_at_the_folder_a_grant_names() {
+        for grant in ["..", "../", "../**", "../*"] {
+            let p = home_grant(grant);
+            assert!(p.jail_admits_read("../x"), "`{grant}` binds one folder up");
+            assert!(p.jail_admits_read(".."), "`{grant}` and the folder itself");
+            assert!(
+                !p.jail_admits_read("../../x"),
+                "`{grant}` is one folder up, not two"
+            );
+            assert!(!p.jail_admits_read("../.."), "`{grant}` and ../..");
+            assert!(
+                !p.jail_admits_read("a/../../../x"),
+                "`{grant}` and a path that folds two folders up"
+            );
+        }
+        let shared = home_grant("../shared/**");
+        assert!(shared.jail_admits_read("../shared/a/b.txt"));
+        assert!(shared.jail_admits_read("../shared/a/../b.txt"));
+        assert!(!shared.jail_admits_read("../shared/../../x"));
+        assert!(!shared.jail_admits_read("../other/x"));
+        // An absolute grant: the fold of an absolute path never climbs, so
+        // the folded path is under the folder or it is not.
+        let host = home_grant("/srv/data/**");
+        assert!(host.jail_admits_read("/srv/data/sub/../notes.txt"));
+        assert!(!host.jail_admits_read("/srv/data/../other/notes.txt"));
+        assert!(!host.jail_admits_read("/srv/data/.."));
+    }
+
+    /// The jail's prefix ends where the matcher sees a wildcard: at the
+    /// first `*`. `?` and `[`…`]` are literal characters of a grant
+    /// ([`segment_matches`]), so a folder whose name holds one is bound by
+    /// its own name.
+    #[test]
+    fn the_jail_prefix_ends_at_the_first_star_and_nowhere_else() {
+        let titled = home_grant("./[Group] Title/**");
+        assert!(titled.jail_admits_read("[Group] Title/c1/01.webp"));
+        assert!(titled.jail_admits_read("./[Group] Title"));
+        assert!(
+            !titled.jail_admits_read("notes.md"),
+            "the grant names one folder, not the workspace"
+        );
+        assert!(!titled.jail_admits_read("other/01.webp"));
+
+        let asked = home_grant("data/what?/**");
+        assert!(asked.jail_admits_read("data/what?/a.txt"));
+        assert!(!asked.jail_admits_read("data/other/a.txt"));
+
+        // An entry with no `*` is one exact path, whatever it holds.
+        let exact = home_grant("data/a[1].txt");
+        assert!(exact.jail_admits_read("data/a[1].txt"));
+        assert!(!exact.jail_admits_read("data/b.txt"));
+
+        let host = home_grant("/srv/[x]/*.txt");
+        assert!(host.jail_admits_read("/srv/[x]/a.txt"));
+        assert!(!host.jail_admits_read("/srv/other/a.txt"));
+
+        // Both readings of one grant agree on which folder it names.
+        for (grant, inside, outside) in [
+            ("./[Group] Title/**", "./[Group] Title/a", "./other/a"),
+            ("data/what?/**", "data/what?/a", "data/whats/a"),
+        ] {
+            let p = home_grant(grant);
+            assert!(p.allows_path(inside, false) && p.jail_admits_read(inside));
+            assert!(!p.allows_path(outside, false) && !p.jail_admits_read(outside));
+        }
     }
 
     /// An omitted `fs:` block is zero authority on this reading too — the

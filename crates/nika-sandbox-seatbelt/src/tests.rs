@@ -195,6 +195,53 @@ fn literal_prefix_extracts_the_directory_head() {
     assert_eq!(literal_prefix("./output/**"), "./output");
 }
 
+/// The prefix ends where the grant matcher sees a wildcard, at the first
+/// `*`. `?` and `[`…`]` are literal characters of a `permits.fs` entry, so
+/// a folder whose name holds one is granted by its own name, and an entry
+/// without a `*` is one exact path.
+#[test]
+fn literal_prefix_ends_at_the_first_star_and_nowhere_else() {
+    assert_eq!(
+        literal_prefix("/data/[Group] Title/**"),
+        "/data/[Group] Title"
+    );
+    assert_eq!(literal_prefix("/data/what?/*.txt"), "/data/what?");
+    assert_eq!(literal_prefix("/data/a[1].txt"), "/data/a[1].txt");
+    assert_eq!(literal_prefix("/data/what?"), "/data/what?");
+    assert_eq!(literal_prefix("/data/[x]*/y"), "/data");
+    assert_eq!(literal_prefix("[x]/**"), "[x]");
+}
+
+/// A grant on a folder whose name holds `[`, `]` or `?` reaches the
+/// profile as that folder, never as the folder above it.
+#[test]
+fn a_grant_with_literal_brackets_is_bound_by_its_own_folder() {
+    assert_eq!(
+        grant_subpath("/data/project/[Group] Title/**").unwrap(),
+        Some("/data/project/[Group] Title".to_owned())
+    );
+    assert_eq!(
+        grant_subpath("/data/project/what?/**").unwrap(),
+        Some("/data/project/what?".to_owned())
+    );
+    let mut spec = SandboxSpec::new();
+    spec.fs_read = vec!["/data/project/[Group] Title/**".to_owned()];
+    spec.fs_write = vec!["/data/project/out [v2]/**".to_owned()];
+    let p = build_profile(&spec, None).expect("profile");
+    assert!(
+        p.contains("(allow file-read* (subpath \"/data/project/[Group] Title\"))\n"),
+        "the read grant is its own folder:\n{p}"
+    );
+    assert!(
+        p.contains("(allow file-write* file-read* (subpath \"/data/project/out [v2]\"))\n"),
+        "the write grant is its own folder:\n{p}"
+    );
+    assert!(
+        !p.contains("(subpath \"/data/project\")"),
+        "the folder above is granted by no rule:\n{p}"
+    );
+}
+
 #[test]
 fn sbpl_string_escapes_quote_and_backslash() {
     assert_eq!(sbpl_string("/a/b").unwrap(), "\"/a/b\"");

@@ -337,6 +337,216 @@ async fn a_starred_grant_segment_is_not_the_parent_segment_of_a_cat_operand() {
     assert_eq!(r.stdout.trim(), "CONFINED", "the named folder is admitted");
 }
 
+/// The refusal of the file-plumbing door, word for word.
+fn door_refusal(operand: &str) -> String {
+    format!("file-plumbing `{operand}` is outside the declared fs jail (NIKA-SEC-004)")
+}
+
+#[tokio::test]
+async fn a_path_operand_is_folded_before_the_grant_judges_it() {
+    // The door judges the path an operand names. Each row is one confined
+    // command: the grant side, the grant, the cwd, the argv, and the operand
+    // the door refuses (`None`: the command reaches the backend).
+    type Row = (
+        bool,
+        &'static str,
+        Option<&'static str>,
+        &'static [&'static str],
+        Option<&'static str>,
+    );
+    let read = false;
+    let write = true;
+    let rows: &[Row] = &[
+        (
+            read,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/data/../other/notes.txt"],
+            Some("/srv/data/../other/notes.txt"),
+        ),
+        (
+            read,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/data/sub/../../other/notes.txt"],
+            Some("/srv/data/sub/../../other/notes.txt"),
+        ),
+        (
+            write,
+            "/srv/out/**",
+            None,
+            &["cp", "notes.txt", "/srv/out/../other/notes.txt"],
+            Some("/srv/out/../other/notes.txt"),
+        ),
+        (
+            write,
+            "/srv/out/**",
+            None,
+            &["tee", "/srv/out/../other/notes.txt"],
+            Some("/srv/out/../other/notes.txt"),
+        ),
+        (
+            read,
+            "/srv/ws/data/**",
+            Some("/srv/ws"),
+            &["cat", "data/../../x"],
+            Some("data/../../x"),
+        ),
+        (
+            read,
+            "/srv/ws/a/**",
+            Some("/srv/ws"),
+            &["cat", "./a/../../x"],
+            Some("./a/../../x"),
+        ),
+        (
+            read,
+            "/srv/ws/data/**",
+            None,
+            &["cat", "data/../../x"],
+            Some("data/../../x"),
+        ),
+        (
+            read,
+            "/srv/ws/a/**",
+            None,
+            &["cat", "./a/../../x"],
+            Some("./a/../../x"),
+        ),
+        // An operand that folds inside its grant still reaches the backend.
+        (
+            read,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/data/sub/../notes.txt"],
+            None,
+        ),
+        (
+            write,
+            "/srv/out/**",
+            None,
+            &["cp", "notes.txt", "/srv/out/sub/../notes.txt"],
+            None,
+        ),
+        (
+            read,
+            "/srv/ws/data/**",
+            Some("/srv/ws"),
+            &["cat", "data/sub/../x"],
+            None,
+        ),
+    ];
+    let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
+    for (side, grant, cwd, argv, refused) in rows {
+        let spec = || {
+            let mut spec = SandboxSpec::new();
+            if *side == write {
+                spec.fs_write = vec![(*grant).into()];
+            } else {
+                spec.fs_read = vec![(*grant).into()];
+            }
+            spec
+        };
+        // The argv form, then the same words as one `exec.shell` line.
+        for form in ["argv", "shell"] {
+            let mut command = if form == "argv" {
+                cmd(argv[0], &argv[1..])
+            } else {
+                let mut line = cmd(&argv.join(" "), &[]);
+                line.shell = true;
+                line
+            };
+            command.cwd = cwd.map(std::path::PathBuf::from);
+            command.sandbox = Some(spec());
+            match (refused, shell.run(command).await) {
+                (Some(operand), Err(ShellError::Blocked { reason })) => {
+                    assert_eq!(reason, door_refusal(operand), "{form} {argv:?}");
+                }
+                (None, Ok(result)) => {
+                    assert_eq!(result.stdout.trim(), "CONFINED", "{form} {argv:?}");
+                }
+                (expected, other) => {
+                    panic!("{form} {argv:?} under `{grant}`: expected {expected:?}, got {other:?}")
+                }
+            }
+        }
+    }
+}
+
+/// What the OS jail itself does with a read that folds outside its grant,
+/// measured on files this test creates in a temp folder. `wc -c` is the
+/// reader: the file-plumbing door does not judge it, so the answer is the
+/// jail's, and it prints a byte count, never the bytes. `cat` of the same
+/// operand is the door's to refuse, before the jail is asked.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_macos_jail_refuses_a_read_that_folds_outside_its_grant() {
+    use nika_sandbox_seatbelt::SeatbeltSandbox;
+
+    assert!(SeatbeltSandbox::available(), "macOS must ship sandbox-exec");
+    let root = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!("nika-fold-jail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("granted/sub")).unwrap();
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    std::fs::write(root.join("granted/inside.txt"), b"12345").unwrap();
+    std::fs::write(root.join("outside/target.txt"), b"1234567").unwrap();
+    let root = root.to_string_lossy().into_owned();
+    let spec = || {
+        let mut spec = SandboxSpec::new();
+        spec.fs_read = vec![format!("{root}/granted/**")];
+        spec
+    };
+    let shell = TokioShell::with_sandbox(Arc::new(SeatbeltSandbox::new()));
+    let inside = format!("{root}/granted/inside.txt");
+    let folds_outside = format!("{root}/granted/../outside/target.txt");
+
+    // The control: the jail opens a file under the grant.
+    let mut granted = cmd("/usr/bin/wc", &["-c", &inside]);
+    granted.sandbox = Some(spec());
+    let counted = shell.run(granted).await.unwrap();
+    assert_eq!(counted.status, 0, "a granted file is read");
+    assert_eq!(counted.stdout.split_whitespace().next(), Some("5"));
+
+    // The measured row: the same reader, an operand that folds outside.
+    let mut climbing = cmd("/usr/bin/wc", &["-c", &folds_outside]);
+    climbing.sandbox = Some(spec());
+    let refused = shell.run(climbing).await.unwrap();
+    assert_ne!(refused.status, 0, "the jail does not open the file");
+    assert_ne!(
+        refused.stdout.split_whitespace().next(),
+        Some("7"),
+        "no byte of the file was counted"
+    );
+    match refused.into_process_result() {
+        Err(ShellError::Blocked { reason }) => {
+            assert!(
+                reason.starts_with("seatbelt refused the confined process (status 1)"),
+                "the refusal is the jail's: {reason}"
+            );
+        }
+        other => panic!("expected the jail's refusal, got {other:?}"),
+    }
+
+    // `cat` of the same operand never reaches the jail: the door refuses
+    // it before the spawn, and a file under the grant is still read.
+    let mut plumbing = cmd("/bin/cat", &[&folds_outside]);
+    plumbing.sandbox = Some(spec());
+    match shell.run(plumbing).await {
+        Err(ShellError::Blocked { reason }) => {
+            assert_eq!(reason, door_refusal(&folds_outside));
+        }
+        other => panic!("expected the door's refusal, got {other:?}"),
+    }
+    let mut read = cmd("/bin/cat", &[&format!("{root}/granted/sub/../inside.txt")]);
+    read.sandbox = Some(spec());
+    let read = shell.run(read).await.unwrap();
+    assert_eq!(read.status, 0, "an operand that folds inside the grant");
+    assert_eq!(read.stdout, "12345");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn confined_cat_of_a_cwd_file_still_reaches_the_backend() {
     // The mutation: a relative in-cwd operand is not this door.

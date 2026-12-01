@@ -79,6 +79,11 @@ pub fn path_leaves_workspace(path: &str) -> bool {
 /// The first file-plumbing operand that leaves the workspace and the
 /// jail does not admit. `None` is silence: not file plumbing, an in-tree
 /// relative, a templated island, or an explicit host grant.
+///
+/// `admits` is asked about the path an operand NAMES, never about its
+/// spelling: the operand is resolved against a literal `cwd`, then folded
+/// ([`crate::lexically_normalize`]). The operand returned is the one the
+/// author wrote.
 #[must_use]
 pub fn file_plumbing_host_escape<'a>(
     program: &str,
@@ -86,22 +91,24 @@ pub fn file_plumbing_host_escape<'a>(
     cwd: Option<&str>,
     admits: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
-    for operand in file_plumbing_path_operands(program, args) {
-        if operand.contains("${{") {
-            continue;
-        }
-        let Some(resolved) = resolve_file_operand(operand, cwd) else {
-            continue;
-        };
-        if !path_leaves_workspace(&resolved) {
-            continue;
-        }
-        if admits(&resolved) {
-            continue;
-        }
-        return Some(operand);
+    file_plumbing_path_operands(program, args)
+        .into_iter()
+        .find(|operand| leaves_every_grant(operand, cwd, &admits))
+}
+
+/// Does `operand` name a path that leaves the workspace and that `admits`
+/// refuses? `admits` receives the path resolved against a literal `cwd`
+/// and folded, so every spelling of one path gets one answer. `false` is
+/// silence: a templated island, an identity that is not statically
+/// knowable (a templated cwd), an in-tree relative, or an admitted path.
+fn leaves_every_grant(operand: &str, cwd: Option<&str>, admits: &impl Fn(&str) -> bool) -> bool {
+    if operand.contains("${{") {
+        return false;
     }
-    None
+    let Some(resolved) = resolve_file_operand(operand, cwd) else {
+        return false;
+    };
+    path_leaves_workspace(&resolved) && !admits(&crate::lexically_normalize(&resolved))
 }
 
 /// One simple-command of an `exec.shell` line (`|` `;` `&` `` ` `` split).
@@ -151,7 +158,8 @@ pub fn file_plumbing_computed_shell(line: &str) -> bool {
 /// `cat /etc/passwd` was the remaining confused-deputy after B05 closed
 /// the argv form (persona 07 · 2026-08-31). A templated *operand* stays
 /// the runtime's; a literal host path next to `${{ }}` elsewhere on the
-/// line is still this door (`cat /etc/passwd; echo ${{ x }}`).
+/// line is still this door (`cat /etc/passwd; echo ${{ x }}`). `admits`
+/// is asked about the folded path, as in [`file_plumbing_host_escape`].
 #[must_use]
 pub fn file_plumbing_host_escape_shell<'a>(
     line: &'a str,
@@ -168,22 +176,12 @@ pub fn file_plumbing_host_escape_shell<'a>(
             continue;
         }
         for operand in &tokens[1..] {
-            if operand.contains("${{") {
-                continue;
-            }
             if operand.starts_with('-') && *operand != "-" {
                 continue;
             }
-            let Some(resolved) = resolve_file_operand(operand, cwd) else {
-                continue;
-            };
-            if !path_leaves_workspace(&resolved) {
-                continue;
+            if leaves_every_grant(operand, cwd, &admits) {
+                return Some(*operand);
             }
-            if admits(&resolved) {
-                continue;
-            }
-            return Some(*operand);
         }
     }
     None
@@ -287,6 +285,117 @@ mod tests {
             }),
             Some("/etc/passwd"),
             "a literal host path is this door even when the line also templates"
+        );
+    }
+
+    /// What `admits` is handed for each operand of an argv, in order.
+    fn judged_argv(args: &[&str], cwd: Option<&str>) -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let hit = file_plumbing_host_escape("cat", args, cwd, |p| {
+            seen.borrow_mut().push(p.to_owned());
+            true
+        });
+        assert_eq!(hit, None, "an admitted operand is no escape");
+        seen.into_inner()
+    }
+
+    /// The same for an `exec.shell` line.
+    fn judged_shell(line: &str, cwd: Option<&str>) -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let hit = file_plumbing_host_escape_shell(line, cwd, |p| {
+            seen.borrow_mut().push(p.to_owned());
+            true
+        });
+        assert_eq!(hit, None, "an admitted operand is no escape");
+        seen.into_inner()
+    }
+
+    /// A path operand is folded before it is judged: `admits` receives the
+    /// path the operand names, never the way it is spelled.
+    #[test]
+    fn a_path_operand_is_folded_before_it_is_judged() {
+        // (operand, cwd, what `admits` receives)
+        let rows: &[(&str, Option<&str>, &str)] = &[
+            ("/srv/data/../other/notes.txt", None, "/srv/other/notes.txt"),
+            ("/srv/data/sub/../notes.txt", None, "/srv/data/notes.txt"),
+            ("/srv/data/./notes.txt", None, "/srv/data/notes.txt"),
+            ("/srv//data/notes.txt", None, "/srv/data/notes.txt"),
+            ("/srv/data/notes.txt", None, "/srv/data/notes.txt"),
+            ("data/../../x", None, "../x"),
+            ("./a/../../x", None, "../x"),
+            ("data/../../x", Some("/srv/ws"), "/srv/x"),
+            ("./a/../../x", Some("/srv/ws"), "/srv/x"),
+            ("data/notes.txt", Some("/srv/ws/"), "/srv/ws/data/notes.txt"),
+        ];
+        for (operand, cwd, folded) in rows {
+            assert_eq!(
+                judged_argv(&[operand], *cwd),
+                vec![(*folded).to_owned()],
+                "argv operand {operand:?} under cwd {cwd:?}"
+            );
+            assert_eq!(
+                judged_shell(&format!("cat {operand}"), *cwd),
+                vec![(*folded).to_owned()],
+                "shell operand {operand:?} under cwd {cwd:?}"
+            );
+        }
+        // Every operand of one command is folded, each on its own.
+        assert_eq!(
+            judged_argv(&["/srv/a/../b", "/srv/c/./d"], None),
+            vec!["/srv/b".to_owned(), "/srv/c/d".to_owned()]
+        );
+        assert_eq!(
+            judged_shell("cp /srv/a/../b /srv/c/./d", None),
+            vec!["/srv/b".to_owned(), "/srv/c/d".to_owned()]
+        );
+    }
+
+    /// A grant judges the folded operand, on the read and on the write side
+    /// alike: the matcher both gates share is asked about the path the
+    /// operand names.
+    #[test]
+    fn a_grant_judges_the_path_an_operand_names() {
+        let grant = "/srv/data/**";
+        let admits = |p: &str| crate::glob_admits(grant, p);
+        // (operand, the grant admits it)
+        let rows: &[(&str, bool)] = &[
+            ("/srv/data/notes.txt", true),
+            ("/srv/data/sub/../notes.txt", true),
+            ("/srv/data/../other/notes.txt", false),
+            ("/srv/data/sub/../../other/notes.txt", false),
+            ("/srv/data/..", false),
+            ("/srv/other/../data/notes.txt", true),
+        ];
+        for (operand, admitted) in rows {
+            let refused = (!admitted).then_some(*operand);
+            assert_eq!(
+                file_plumbing_host_escape("cat", &[operand], None, admits),
+                refused,
+                "argv operand {operand:?}"
+            );
+            assert_eq!(
+                file_plumbing_host_escape_shell(&format!("tee {operand}"), None, admits),
+                refused,
+                "shell operand {operand:?}"
+            );
+        }
+        // A relative operand is resolved against an absolute cwd, then folded.
+        let ws = "/srv/ws/data/**";
+        let in_ws = |p: &str| crate::glob_admits(ws, p);
+        for operand in ["data/../../x", "./data/../../x"] {
+            assert_eq!(
+                file_plumbing_host_escape("cat", &[operand], Some("/srv/ws"), in_ws),
+                Some(operand)
+            );
+            assert_eq!(
+                file_plumbing_host_escape_shell(&format!("cat {operand}"), Some("/srv/ws"), in_ws),
+                Some(operand)
+            );
+        }
+        assert_eq!(
+            file_plumbing_host_escape("cat", &["data/sub/../x"], Some("/srv/ws"), in_ws),
+            None,
+            "an operand that folds inside the grant is admitted"
         );
     }
 

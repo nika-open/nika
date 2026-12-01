@@ -358,6 +358,110 @@ fn unresolved_arguments_are_retained_in_place_without_a_placeholder() {
     assert!(scan_escapes(&wf).is_empty());
 }
 
+/// A path operand of a file command is folded before it is judged: the
+/// finding is about the path the operand names, in the argv form and on a
+/// shell line, and an operand that folds inside a grant raises none. A grant
+/// on a folder above the workspace stops at that folder.
+#[test]
+fn a_file_command_operand_is_judged_on_the_path_it_names() {
+    let wf = |exec: &str, fs: &str, body: String| {
+        let yaml = format!(
+            "nika: folded-operands\ninputs: {{tool: {{type: string, default: cat}}}}\npermits:\n  exec: {exec}\n  fs: {fs}\ntasks:\n  work:\n    exec:\n      {body}\n"
+        );
+        parse(&yaml, FileId::new(0), ParseMode::Strict).expect("valid folded-operand fixture")
+    };
+    let argv = |fs: &str, words: &[&str]| {
+        wf(
+            "[cat, tee]",
+            fs,
+            format!("command: {}", serde_json::json!(words)),
+        )
+    };
+    let shell = |fs: &str, words: &[&str]| {
+        wf(
+            "true",
+            fs,
+            format!("shell: {}", serde_json::json!(words.join(" "))),
+        )
+    };
+    // (permits.fs, the command, the operand the finding names)
+    let refused: &[(&str, &[&str], &str)] = &[
+        (
+            "{read: ['/srv/data/**']}",
+            &["cat", "/srv/data/../other/notes.txt"],
+            "/srv/data/../other/notes.txt",
+        ),
+        (
+            "{read: ['/srv/data/**']}",
+            &["cat", "/srv/data/sub/../../other/notes.txt"],
+            "/srv/data/sub/../../other/notes.txt",
+        ),
+        (
+            "{read: ['/srv/data/**'], write: ['/srv/out/**']}",
+            &["tee", "/srv/out/../other/notes.txt"],
+            "/srv/out/../other/notes.txt",
+        ),
+        (
+            "{read: ['data/**']}",
+            &["cat", "data/../../x"],
+            "data/../../x",
+        ),
+        ("{read: ['./a/**']}", &["cat", "./a/../../x"], "./a/../../x"),
+        ("{read: ['..']}", &["cat", "../../x"], "../../x"),
+        (
+            "{read: ['../**']}",
+            &["cat", "a/../../../x"],
+            "a/../../../x",
+        ),
+        (
+            "{read: ['../shared/**']}",
+            &["cat", "../shared/../../x"],
+            "../shared/../../x",
+        ),
+    ];
+    for (fs, words, operand) in refused {
+        for (tool, wf) in [(words[0], argv(fs, words)), ("shell", shell(fs, words))] {
+            let found = scan_escapes(&wf);
+            assert_eq!(found.len(), 1, "{tool} {words:?} under {fs}: {found:?}");
+            assert_eq!(found[0].task, "work");
+            assert_eq!(found[0].category, "fs");
+            let names = format!(
+                "`{tool}` requested path `{operand}` does not match permits.fs.read lexically"
+            );
+            assert!(
+                found[0].detail.starts_with(&names),
+                "{tool} {words:?} under {fs}: {found:?}"
+            );
+            assert_eq!(found[0].fix, None, "no entry is offered for a path outside");
+        }
+    }
+    let admitted: &[(&str, &[&str])] = &[
+        (
+            "{read: ['/srv/data/**']}",
+            &["cat", "/srv/data/sub/../notes.txt"],
+        ),
+        ("{read: ['..']}", &["cat", "../x"]),
+        ("{read: ['../shared/**']}", &["cat", "../shared/a/../b.txt"]),
+    ];
+    for (fs, words) in admitted {
+        for wf in [argv(fs, words), shell(fs, words)] {
+            let found = scan_escapes(&wf);
+            assert!(found.is_empty(), "{words:?} under {fs}: {found:?}");
+        }
+    }
+    // A computed program is the run's verdict: this lane says nothing of
+    // its operands, and the run gate judges the resolved argv.
+    let computed = wf(
+        "true",
+        "{read: ['/srv/data/**']}",
+        format!(
+            "command: {}",
+            serde_json::json!(["${{ inputs.tool }}", "/srv/data/../other/notes.txt"])
+        ),
+    );
+    assert!(scan_escapes(&computed).is_empty());
+}
+
 /// `native-first/002` leaves a folder rename to an `exec:` and says how to
 /// write it: both paths literal, and in a `command:` argv each may be one
 /// whole `const` reference. This lane judges exactly those. It refuses any

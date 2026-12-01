@@ -74,8 +74,13 @@ fn marker(bytes: &[u8]) -> Value {
 
 /// Run the copy over `fs`, serving `plan` when a resume hands one.
 async fn run(fs: &MockFs, plan: Option<ResumePlan>) -> (RunOutcome, Vec<Event>) {
+    run_yaml(WORKFLOW, fs, plan).await
+}
+
+/// Run `yaml` over `fs` through the real builtins.
+async fn run_yaml(yaml: &str, fs: &MockFs, plan: Option<ResumePlan>) -> (RunOutcome, Vec<Event>) {
     let wf = nika_schema::parse(
-        WORKFLOW,
+        yaml,
         nika_schema::FileId::new(0),
         nika_schema::ParseMode::Strict,
     )
@@ -348,4 +353,41 @@ async fn bytes_a_resume_served_are_read_again_by_the_next_one() {
         "a served record that withholds bytes is read again: {read:?}"
     );
     assert_eq!(third.cache_hits, ["w"]);
+}
+
+/// A task hands `nika:write` what the journal carries in place of bytes, as
+/// an engine that serves such a record on a resume would.
+const MARKER_WRITE: &str = r#"nika: write-marker
+permits:
+  tools: ["nika:jq", "nika:write"]
+  fs: { write: ["./out/**"] }
+tasks:
+  m:
+    invoke:
+      tool: "nika:jq"
+      args: { input: 4, expression: "{bytes_base64: null, bytes_withheld: {len: .}, len: .}" }
+  w:
+    with: { b: "${{ tasks.m.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}", create_dirs: true } }
+"#;
+
+/// What the journal carries is not a file. `nika:write` refuses it and
+/// writes nothing: a resume that served such a record could not leave a
+/// wrong file behind.
+#[tokio::test]
+async fn a_write_refuses_what_the_journal_carries_in_place_of_bytes() {
+    let fs = MockFs::new();
+    let (outcome, events) = run_yaml(MARKER_WRITE, &fs, None).await;
+    assert!(!outcome.ok, "{events:?}");
+    assert_eq!(
+        outcome.records["m"].output,
+        json!({"bytes_base64": null, "bytes_withheld": {"len": 4}, "len": 4})
+    );
+    let error = (outcome.records["w"].error.as_ref()).expect("the write is refused");
+    assert_eq!(error.code, "NIKA-BUILTIN-WRITE-001", "{}", error.message);
+    assert!(error.message.contains("bytes_base64"), "{}", error.message);
+    assert!(
+        fs.read(std::path::Path::new(COPY)).await.is_err(),
+        "nothing is written"
+    );
 }

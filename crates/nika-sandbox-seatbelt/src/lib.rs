@@ -128,6 +128,10 @@ impl CommandSandbox for SeatbeltSandbox {
 /// Status 126 is reserved fail-closed (launcher/exec refusal, indistinguishable
 /// from an inner 126). A `sandbox-exec:` line or an inner kernel EPERM/EACCES
 /// (#1068 · `cat` denied by the jail) is authority at any other non-zero.
+/// After those proven denials, a failure line that names a direct child of
+/// the macOS per-user temp folder ([`user_temp_failure`]) is classified as
+/// the confinement's refusal too: the profile admits that folder only
+/// through `permits.fs`.
 /// Remaining non-zero statuses stay authored process outcomes so
 /// `capture: structured` can still branch on a program's own failure.
 fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
@@ -140,6 +144,8 @@ fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
         .any(|line| line.starts_with("sandbox-exec:"));
     if status == 126 || launcher_diagnostic || stderr_signals_confinement_denial(stderr) {
         ShellAdapterOutcome::authority_refusal(confinement_refusal_reason(status, stderr))
+    } else if let Some((path, folder)) = user_temp_failure(stderr) {
+        ShellAdapterOutcome::authority_refusal(user_temp_refusal_reason(status, path, folder))
     } else {
         ShellAdapterOutcome::process()
     }
@@ -164,6 +170,146 @@ fn confinement_refusal_reason(status: i32, stderr: &str) -> String {
         ),
         Denial::Unknown => format!("seatbelt refused the confined process (status {status})"),
     }
+}
+
+/// The reason of a per-user temp folder classification. The classifier reads
+/// stderr and never the grants, so the text is a classification: it names no
+/// access class and claims no missing grant.
+fn user_temp_refusal_reason(status: i32, path: &str, folder: &str) -> String {
+    format!(
+        "classified as a seatbelt refusal (status {status}): a failure line on stderr names \
+         `{path}`, directly in the macOS per-user temp folder `{folder}`. The confinement \
+         admits that folder only through `permits.fs`, and `sips` puts its scratch file \
+         there whatever `TMPDIR` says: check `permits.fs` and OS access (an entry for that \
+         folder opens every file in it to the task). The engine reads only stderr, so the \
+         tool's own failure on that file reads the same"
+    )
+}
+
+/// The roots of the macOS per-user folders: `confstr(_CS_DARWIN_USER_TEMP_DIR)`
+/// is `<root><xx>/<id>/T/`. Its sibling `C/` is the per-user cache folder,
+/// which is not matched: nothing was measured there. The resolved spelling
+/// comes first, since it holds the other.
+const USER_FOLDER_ROOTS: [&str; 2] = ["/private/var/folders/", "/var/folders/"];
+
+/// The words that make a stderr line a failure line.
+const FAILURE_WORDS: [&str; 9] = [
+    "cannot",
+    "can't",
+    "could not",
+    "couldn't",
+    "unable",
+    "denied",
+    "not permitted",
+    "error",
+    "failed",
+];
+
+/// The standard texts by which a line states a cause that is no denial, in
+/// lower case. A line that holds one is not classified: the tool says why
+/// it failed, and no entry of `permits.fs` would change that. The list is
+/// closed. `Read-only file system` is not in it: the engine's shared
+/// denial signal reads that text as a denial, at any path, before this
+/// class is consulted.
+const OTHER_CAUSES: [&str; 7] = [
+    "no such file or directory",
+    "no space left on device",
+    "is a directory",
+    "not a directory",
+    "file exists",
+    "file name too long",
+    "too many open files",
+];
+
+/// The first failure line of `stderr` that names a DIRECT child of a macOS
+/// per-user temp folder, as `(path, folder)`: `…/T/<name>` and `…/T`.
+///
+/// `sips` takes its scratch path from `confstr`, never from `TMPDIR`:
+/// measured on macOS 27.3 with `sips -s format jpeg … --out ./out/t.jpg`
+/// under a deny-default profile, which exits 13 with `Error: Cannot write
+/// to file /var/folders/…/T/<uuid>` although `TMPDIR` names a granted
+/// folder, and exits 0 once that folder is granted. The line names no
+/// denial, so the exit read as the tool's own failure (`NIKA-EXEC-001`).
+///
+/// Only that shape is matched. A path deeper in the folder is in a
+/// directory someone made there (a rehearsal room, a `mktemp -d` workspace,
+/// the runner's per-spawn `nika-scratch-…`), and a failure on it is the
+/// tool's own. So is a line that states its own cause ([`OTHER_CAUSES`]):
+/// `can't open file '…/T/m.py': [Errno 2] No such file or directory` is a
+/// missing script. The grants are not visible here: a match is a
+/// classification, never proof.
+fn user_temp_failure(stderr: &str) -> Option<(&str, &str)> {
+    stderr.lines().find_map(user_temp_failure_line)
+}
+
+fn user_temp_failure_line(line: &str) -> Option<(&str, &str)> {
+    let (root, at) = USER_FOLDER_ROOTS.iter().find_map(|root| {
+        line.match_indices(root)
+            .map(|(at, _)| at)
+            .find(|&at| starts_a_path(line, at))
+            .map(|at| (*root, at))
+    })?;
+    let (path, after) = path_at(line, at)?;
+    // What the line says about the path, never what the path's name holds.
+    let said = [line.get(..at)?, after].map(str::to_ascii_lowercase);
+    let says = |words: &[&str]| {
+        words
+            .iter()
+            .any(|word| said.iter().any(|text| text.contains(word)))
+    };
+    if !says(&FAILURE_WORDS) || says(&OTHER_CAUSES) {
+        return None;
+    }
+    let mut parts = path.strip_prefix(root)?.split('/');
+    let (Some(bucket), Some(id), Some("T"), Some(name), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return None;
+    };
+    // An empty component, `.` or `..`: the path names another folder than
+    // it spells. A component of dots only is none of the measured shape.
+    let dots = |part: &str| part.bytes().all(|byte| byte == b'.');
+    if dots(bucket) || dots(id) || dots(name) || name.starts_with("nika-scratch-") {
+        return None;
+    }
+    let folder = path.strip_suffix(name)?.strip_suffix('/')?;
+    Some((path, folder))
+}
+
+/// Whether a path can start at byte `at` of `line`: at its head, or after a
+/// space or an opening mark, never in the middle of another path.
+fn starts_a_path(line: &str, at: usize) -> bool {
+    line.get(..at)
+        .and_then(|before| before.chars().next_back())
+        .is_none_or(|c| {
+            c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '(' | '[' | '<' | ':')
+        })
+}
+
+/// The path that starts at byte `at` of `line`, and the text after it. A
+/// quoted path runs to its closing quote, spaces included. An unquoted one
+/// runs to the first space; a name holding a space would then hide a deeper
+/// path, so no `/` may follow on the line.
+fn path_at(line: &str, at: usize) -> Option<(&str, &str)> {
+    let (before, tail) = line.split_at_checked(at)?;
+    let quote = before
+        .chars()
+        .next_back()
+        .filter(|c| matches!(c, '"' | '\'' | '`'));
+    if let Some(quote) = quote {
+        return tail.split_once(quote);
+    }
+    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+    let (token, after) = tail.split_at_checked(end)?;
+    if after.contains('/') {
+        return None;
+    }
+    let path = token.trim_end_matches([':', ',', ';', ')', '.', '"', '\'', '`']);
+    Some((path, after))
 }
 
 enum Denial<'a> {

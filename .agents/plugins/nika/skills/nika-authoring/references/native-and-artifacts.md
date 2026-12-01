@@ -200,8 +200,10 @@ the human at handoff, not to expect a green.
   and `nika check` own the accepted spellings (`NIKA-DAG-005` otherwise).
 - Models are `provider/name` (`ollama/llama3.2:3b` local ·
   `mock/echo` simulated inference).
-- Timeouts are quoted Go-durations (`timeout: "7m"`) — give local
-  providers ≥300s: thinking models routinely think past 30s.
+- Timeouts are quoted Go-durations (`timeout: "90s"`). A model call
+  gets 600s when its task states none, local or cloud. A `timeout:`
+  under 600s cuts it sooner; one above helps only a provider that sends
+  bytes while the model works, a silent connection is closed at 600s.
 - Determinism is declared, not hoped: `run:` carries `entropy:`
   (`ambient` — the default when `run:` is absent — · `none` ·
   `{ seeded: <n> }`) and `clock:` (`system` · `virtual`). A

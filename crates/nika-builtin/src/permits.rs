@@ -914,6 +914,66 @@ mod fs_security_tests {
         );
     }
 
+    /// Every `*` of a grant segment is a wildcard at run, as it is at check.
+    /// Measured on 0.125.2: `./*Part*/**` refused a folder named
+    /// `1 - Part One (001-032)` (`NIKA-SEC-004`), only the first star being
+    /// read.
+    #[tokio::test]
+    async fn a_grant_segment_with_several_stars_admits_the_folder_it_names() {
+        let s = Scratch::new();
+        let part = "1 - Part One (001-032)";
+        std::fs::create_dir_all(s.root.join(part).join("c1")).unwrap();
+        std::fs::write(s.root.join(part).join("c1/01.webp"), b"webp").unwrap();
+        let boundary =
+            FsBoundary::declared(vec![format!("{}/*Part*/**", s.root.display())], vec![]);
+        let fs = TokioFs;
+        for rel in [part.to_owned(), format!("{part}/c1/01.webp")] {
+            assert!(
+                boundary
+                    .enforce(&fs, &s.path(&rel), FsAccess::Read)
+                    .await
+                    .is_ok(),
+                "`*Part*/**` admits {rel}"
+            );
+        }
+        let outside = boundary
+            .enforce(&fs, &s.path("allowed/in.txt"), FsAccess::Read)
+            .await;
+        assert!(
+            matches!(outside, Err(ref f) if f.code == super::SEC_DENIED),
+            "a folder without `Part` stays outside: {outside:?}"
+        );
+    }
+
+    /// A starred segment of a grant (`*.*`, `*`) is never the parent
+    /// segment `..`. A grant that declares one level up (`../*.*/**`) names
+    /// the dotted folders beside the working directory: the run resolves
+    /// `../../x` two levels up and refuses it, and the check's predicate,
+    /// where the second `..` meets the starred segment, answers the same.
+    /// The paths are only resolved, never opened.
+    #[tokio::test]
+    async fn check_and_run_agree_that_a_starred_segment_is_not_the_parent_segment() {
+        let fs = TokioFs;
+        for grant in ["../*.*/**", "../*/**"] {
+            let mut permits = nika_cap::Permits::new();
+            permits.fs = Some(nika_cap::FsPermits::new(vec![grant.to_owned()], vec![]));
+            let boundary = FsBoundary::declared(vec![grant.to_owned()], vec![]);
+            for (path, admitted) in [
+                ("../../x", false),
+                ("../../v1.2/x", false),
+                ("../v1.2/x", true),
+            ] {
+                let run = boundary.enforce(&fs, path, FsAccess::Read).await;
+                assert_eq!(run.is_ok(), admitted, "run: `{grant}` and {path}: {run:?}");
+                assert_eq!(
+                    permits.allows_path(path, false),
+                    admitted,
+                    "check: `{grant}` and {path}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn legit_new_file_write_inside_boundary_is_allowed() {
         // The not-yet-existing write target must be ADMITTED when it lands
@@ -1097,6 +1157,8 @@ mod fs_boundary_differential {
             Just(Some("*.csv".to_owned())), // one segment, by extension
             Just(Some("*/x".to_owned())),   // MID-PATTERN · the excluded class
             Just(Some("*/**".to_owned())),  // one segment, then any depth
+            Just(Some("*u*".to_owned())),   // two stars in one segment
+            Just(Some("s*b*".to_owned())),  // two stars, the last one final
         ]
     }
 

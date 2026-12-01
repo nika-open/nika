@@ -8,8 +8,9 @@
 //! document. The edges are DERIVED from the Graph IR
 //! (`nika_check::analyzer::edges` — the one computation the checker
 //! and the runtime gate also consume). Format 1 is dead (no producer ·
-//! no consumer · no fallback); within format 2, evolution is additive
-//! and spec-first (a new field lands in 03-dag first, then here).
+//! no consumer · no fallback) and so is format 2 (spec 03); within
+//! format 3, evolution is additive and spec-first (a new field lands in
+//! 03-dag first, then here).
 //!
 //! The source enums are `#[non_exhaustive]` upstream, so every match
 //! carries a fail-loud wildcard: a future verb / gate form / error
@@ -41,7 +42,7 @@ pub const GRAPH_FORMAT: u32 = 3;
 /// The versioned projection envelope (spec 03 §graph-projection · `graph_format: 3`).
 #[derive(Debug, Serialize)]
 pub struct GraphDoc {
-    /// Envelope version — additive evolution only within 2.
+    /// Envelope version — additive evolution only within 3.
     pub graph_format: u32,
     /// Workflow id (kebab-case).
     pub workflow: String,

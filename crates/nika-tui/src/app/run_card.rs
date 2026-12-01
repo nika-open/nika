@@ -64,8 +64,9 @@ fn steps(leg: &LiveRun, rows: &[&TaskRow], voice: Voice) -> Vec<String> {
 }
 
 /// A step: its glyph and id, its wall time, its model and its cost when
-/// known, why it failed, that it never ran, or that the person answered its
-/// gate no (`reads`, the state it reads in: the run's stop, never done).
+/// known, why it failed, that it never ran, that it was skipped (its own
+/// skip, or the skip of the step it waited on), or that the person answered
+/// its gate no (`reads`, the state it reads in: the run's stop, never done).
 fn step(row: &TaskRow, reads: TaskState, voice: Voice) -> String {
     let mut facts = vec![format!("{} {}", state::cell(reads, voice.ascii).0, row.id)];
     facts.extend(
@@ -87,7 +88,7 @@ fn step(row: &TaskRow, reads: TaskState, voice: Voice) -> String {
                 voice.say("failed: {why}").replace("{why}", why)
             });
         }
-        TaskState::Skipped => facts.push(voice.say("skipped").to_owned()),
+        _ if reads == TaskState::Skipped => facts.push(voice.say("skipped").to_owned()),
         TaskState::Cancelled | TaskState::Pending => facts.push(voice.say("not run").to_owned()),
         _ if reads != row.state => facts.push(voice.say("answered no").to_owned()),
         _ => {}

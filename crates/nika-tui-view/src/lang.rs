@@ -1575,6 +1575,7 @@ const FR: &[(&str, &str)] = &[
         "skipped: its condition was false",
         "ignorée : sa condition était fausse",
     ),
+    ("skipped: {up} was skipped", "ignorée : {up} a été ignorée"),
     (
         "cancelled: it never ran to its end",
         "annulée : elle n'est jamais allée au bout",

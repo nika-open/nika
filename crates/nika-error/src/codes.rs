@@ -553,9 +553,10 @@ pub fn namespace_help(code: &str, docs: &str) -> Option<String> {
             "{code} · builtin · runtime error from the `nika:{name}` builtin\n\n  \
              A per-builtin runtime diagnostic (each builtin owns \
              NIKA-BUILTIN-<NAME>-001..099). Valid in `retry.on_codes:` and \
-             `on_error.on_codes:`. The specific cause is the builtin's own \
-             arg/runtime contract — see spec stdlib (builtins) · \
-             {docs}.\n"
+             `on_error.on_codes:`. `nika explain` holds no lesson for this \
+             code, so it cannot say what the number means: the runtime \
+             message names the cause, and spec stdlib (builtins) lists the \
+             codes each builtin documents · {docs}.\n"
         ));
     }
     if code == "NIKA-PROVIDER" {
@@ -621,17 +622,7 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              Data that does not match the schema returns `{valid: false, errors}` \
              instead of this decoding error.\n",
         ),
-        ("read", "001") => Some(
-            "  `nika:read` found no file at the path it was given. Paths resolve \
-             from the RUN's working directory (never the workflow file's own \
-             dir) — the usual causes are a missing ingredient or a run \
-             launched from the wrong directory.\n\n  \
-             exits (pick one):\n    \
-             · see what IS there:          ls <the path's parent>\n    \
-             · run beside the file:        cd <the workflow's dir> && nika run <file>\n    \
-             · an example's ingredients:   `nika compile <slug>` lands its \
-             `examples/fixtures/` files beside the recipe.\n",
-        ),
+        ("read" | "remove_file", _) => file_help(name, num),
         ("prompt", "001") => Some(
             "  The gate asked a human (`confirm` · `input` · `choice`) where no \
              human can answer and no `default:` is declared. The engine never \
@@ -687,6 +678,84 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              · rehearse offline:           args: { provider: mock, … } (a real WAV, no key)\n",
         ),
         ("image_compose", num) => image_compose_help(num),
+        _ => None,
+    }
+}
+
+/// The `nika:read` and `nika:remove_file` codes the stdlib documents, each
+/// with its cause: which number means « no file there » is what an author
+/// needs to know before writing an `on_codes:` recovery.
+fn file_help(name: &str, num: &str) -> Option<&'static str> {
+    match (name, num) {
+        ("read", "001") => Some(
+            "  `nika:read` found no file at the path it was given. Paths resolve \
+             from the RUN's working directory (never the workflow file's own \
+             dir) — the usual causes are a missing ingredient or a run \
+             launched from the wrong directory.\n\n  \
+             exits (pick one):\n    \
+             · see what IS there:          ls <the path's parent>\n    \
+             · run beside the file:        cd <the workflow's dir> && nika run <file>\n    \
+             · an example's ingredients:   `nika compile <slug>` lands its \
+             `examples/fixtures/` files beside the recipe.\n",
+        ),
+        ("read", "002") => Some(
+            "  `nika:read` could not read the path, and the cause is not a missing \
+             file (that is `NIKA-BUILTIN-READ-001`): a directory where a file was \
+             expected, a permission the host refuses, a path that is not a \
+             regular file, or another IO failure, named verbatim in the runtime \
+             message. A refusal by `permits.fs` at the gate is `NIKA-SEC-004`, \
+             never this code. A refusal the open itself meets (a symbolic link \
+             at the path that loops, or one swapped in after the gate judged \
+             the path) arrives as this code, with `NIKA-SEC-004` in its \
+             message. An `infer:` task raises this code too when a `vision:` \
+             file cannot be read: that file is read through `nika:read`.\n\n  \
+             exits (pick one):\n    \
+             · see what the path is:       ls -l <the path>\n    \
+             · read the files of a folder: `nika:glob` it, then `nika:read` each \
+             file. That needs `nika:glob` in `permits.tools`, and in \
+             `permits.fs.read` the folder and its files, \
+             `[\"<the folder>\", \"<the folder>/*\"]`: an entry without a \
+             wildcard admits that one path, never a file under it. For files \
+             deeper in the tree, `<the folder>/**` admits the folder and all \
+             that is under it.\n",
+        ),
+        ("read", "003") => Some(
+            "  `nika:read` read the path in text mode (the default) and got no \
+             UTF-8 text. The usual cause is a binary file: an image, an archive. \
+             Text mode never guesses an encoding.\n\n  \
+             exits (pick one):\n    \
+             · a binary file, read as bytes: args: { path: …, binary: true }\n    \
+             · a text file in another encoding: convert it to UTF-8 first.\n\n  \
+             Where the engine serves a confined room and not the host's files \
+             (the rehearsal `nika compile` runs), this code also covers a path \
+             that is not a regular file (a directory, a special file) and a \
+             file larger than the room's byte bound. `binary: true` does not \
+             read those: the same read then fails as `NIKA-BUILTIN-READ-002`.\n",
+        ),
+        ("remove_file", "001") => Some(
+            "  `nika:remove_file` refused its resolved arguments before any \
+             effect: no `path:` or one that is not a string, an argument other \
+             than `path:` (there is no recursive, glob, force, missing-ok or \
+             destination option), or a path that names no file (empty, a \
+             trailing `/`, a final `.` or `..`, a root). A templated path is \
+             judged once it resolves.\n\n  \
+             exit: pass exactly `args: { path: <one file> }`. A `*`, `?` or `[` \
+             in the path is a file-name character, never a pattern: one call \
+             removes one file.\n",
+        ),
+        ("remove_file", "002") => Some(
+            "  `nika:remove_file` was allowed to remove the path, and the removal \
+             failed: no entry at that path (a missing file is this code), an \
+             entry that is not a regular file (a directory, a symlink, a FIFO: \
+             no builtin removes a directory), a symbolic link among its parent \
+             directories, a backend that cannot confine the removal, or an \
+             ordinary OS error. The runtime message names which. A refusal by \
+             `permits.fs` is never this code: it is `NIKA-SEC-004`.\n\n  \
+             exit, when a missing file is fine: on the task, \
+             `on_error: { on_codes: [NIKA-BUILTIN-REMOVE_FILE-002], recover: <value> }`. \
+             That recovers every cause above, not the missing file alone: the \
+             code does not tell them apart, the message does.\n",
+        ),
         _ => None,
     }
 }
@@ -812,13 +881,16 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              mock/echo` on a workflow that has no per-task pins (a fetch \
              step still reaches its host), or pin a seat with `--access <seat>`. \
              A catalog alias (`grok`) is the same seat as its canonical \
-             id (`xai`) and uses that seat's key (`XAI_API_KEY`). \
-             A buffered inference call without a task `timeout:` is given \
-             600s, local or cloud (the provider transport also closes a \
-             connection silent that long). To bound it otherwise, set \
-             `timeout: 7m` on the task (next to infer:); a smaller \
-             non-reasoning model answers sooner. Streaming has an \
-             idle-read guard, not this total deadline.\n",
+             id (`xai`) and uses that seat's key (`XAI_API_KEY`).\n\n  \
+             A buffered inference call has one total deadline: the task's \
+             `timeout:` (next to infer:) or, when the task states none, \
+             600s, local or cloud. The answer arrives whole at the end. A \
+             provider that sends bytes while the model works (response \
+             headers, keep-alive) is cut at that total, so a longer \
+             `timeout:` gives the call that long. A connection that \
+             delivers nothing for 600s is closed whatever the task states: \
+             there a `timeout:` above 600s changes nothing, and a smaller \
+             non-reasoning model answers sooner.\n",
         ),
         "NIKA-PROVIDER" => Some(
             "  `model:` is `<provider>/<model>` — a pasteable id \
@@ -827,6 +899,16 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              and that seat's key (`XAI_API_KEY`). `nika catalog` prints \
              pasteable ids.\n",
         ),
+        _ => boundary_contract_help(code).or_else(|| child_workflow_help(code)),
+    }
+}
+
+/// The lessons of the boundary a run refuses at: the exec floor
+/// (`NIKA-SEC-001`), the declared `permits:` boundary (`NIKA-SEC-004`) and
+/// the SSRF floor (`NIKA-SEC-005`). One part of [`spec_contract_help`], cut
+/// by subject so each part stays readable in one screen.
+fn boundary_contract_help(code: &str) -> Option<&'static str> {
+    match code {
         "NIKA-SEC-001" => Some(
             "  The exec floor is always-on; no permit disables it. It refuses \
              blocked program identities (privilege escalation, system control, re-exec), \
@@ -889,7 +971,16 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              link-local or metadata space is refused here, and so is a hop \
              to a loopback name the file did not declare.\n",
         ),
-        // NIK-273: the untrusted ingress may sit in a child workflow.
+        _ => None,
+    }
+}
+
+/// The lessons of the two codes that judge a call to a child workflow
+/// through the task that makes it: untrusted content (`NIKA-SEC-009`) and
+/// consent (`NIKA-SEC-014`). The other part of [`spec_contract_help`].
+fn child_workflow_help(code: &str) -> Option<&'static str> {
+    match code {
+        // The untrusted ingress may sit in a child workflow.
         "NIKA-SEC-009" => Some(
             "  A child workflow is judged through the task that calls it, as \
              the tasks it stands for. The call is a source of untrusted \
@@ -913,7 +1004,7 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              the builtin read counts wherever it runs: beside the writer, \
              or before it (the next run reads the file).\n",
         ),
-        // NIK-273 follow-up: a child workflow call is an egress-capable task.
+        // A child workflow call is an egress-capable task.
         "NIKA-SEC-014" => Some(
             "  A call to a child workflow counts as an egress-capable task \
              when the child, or a workflow it calls, reaches one (an \
@@ -1193,6 +1284,127 @@ mod tests {
         );
     }
 
+    /// Measured on 0.125.2: `nika explain NIKA-BUILTIN-REMOVE_FILE-002`
+    /// printed the namespace text, the same as for a number no builtin
+    /// emits, so an author could not tell which code meant « file not
+    /// found » without a probe. The codes the stdlib documents for
+    /// `nika:read` and `nika:remove_file` each teach their causes, and a
+    /// number without a lesson says so.
+    #[test]
+    fn read_and_remove_file_codes_teach_their_cause() {
+        for (code, name, lessons) in [
+            (
+                "NIKA-BUILTIN-READ-002",
+                "read",
+                &[
+                    "a directory where a file",
+                    "a missing file (that is `NIKA-BUILTIN-READ-001`)",
+                    "a path that is not a regular file",
+                    "at the gate is `NIKA-SEC-004`",
+                    "a `vision:` file cannot be read",
+                ][..],
+            ),
+            (
+                "NIKA-BUILTIN-READ-003",
+                "read",
+                &["got no UTF-8 text", "The usual cause is a binary file"][..],
+            ),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-001",
+                "remove_file",
+                &[
+                    "before any effect",
+                    "no `path:` or one that is not a string",
+                    "an argument other than `path:`",
+                    "trailing `/`",
+                ][..],
+            ),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-002",
+                "remove_file",
+                &[
+                    "a missing file is this code",
+                    "a directory",
+                    "a symbolic link among its parent directories",
+                    "is never this code: it is `NIKA-SEC-004`",
+                ][..],
+            ),
+        ] {
+            let help = namespace_help(code, "docs").expect("teaches");
+            assert!(
+                help.starts_with(&format!("{code} · builtin · the `nika:{name}` contract\n")),
+                "{code} has a lesson: {help}"
+            );
+            for lesson in lessons {
+                assert!(help.contains(lesson), "{code} misses `{lesson}`: {help}");
+            }
+        }
+        let unknown = namespace_help("NIKA-BUILTIN-READ-077", "docs").expect("namespace");
+        assert!(
+            unknown.contains("holds no lesson for this code")
+                && unknown.contains("runtime message"),
+            "a number without a lesson says so: {unknown}"
+        );
+    }
+
+    /// Each lesson carries a remedy, and the sentence that carries it is
+    /// pinned whole: an exit a reader follows has to hold as written. The
+    /// first `READ-002` text sent the reader to `nika:glob` under grants
+    /// that refuse it; the `READ-003` one promised `binary: true` where a
+    /// room refuses the path whatever the mode.
+    #[test]
+    fn read_and_remove_file_lessons_carry_a_remedy_that_holds() {
+        let flat = |code: &str| {
+            namespace_help(code, "docs")
+                .expect("teaches")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for (code, remedy) in [
+            (
+                "NIKA-BUILTIN-READ-002",
+                "read the files of a folder: `nika:glob` it, then `nika:read` each file. \
+                 That needs `nika:glob` in `permits.tools`, and in `permits.fs.read` the \
+                 folder and its files, `[\"<the folder>\", \"<the folder>/*\"]`: an \
+                 entry without a wildcard admits that one path, never a file under it. \
+                 For files deeper in the tree, `<the folder>/**` admits the folder and \
+                 all that is under it.",
+            ),
+            (
+                "NIKA-BUILTIN-READ-002",
+                "A refusal the open itself meets (a symbolic link at the path that \
+                 loops, or one swapped in after the gate judged the path) arrives as \
+                 this code, with `NIKA-SEC-004` in its message.",
+            ),
+            (
+                "NIKA-BUILTIN-READ-003",
+                "a binary file, read as bytes: args: { path: …, binary: true }",
+            ),
+            (
+                "NIKA-BUILTIN-READ-003",
+                "`binary: true` does not read those: the same read then fails as \
+                 `NIKA-BUILTIN-READ-002`.",
+            ),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-001",
+                "exit: pass exactly `args: { path: <one file> }`. A `*`, `?` or `[` in \
+                 the path is a file-name character, never a pattern: one call removes \
+                 one file.",
+            ),
+            (
+                "NIKA-BUILTIN-REMOVE_FILE-002",
+                "exit, when a missing file is fine: on the task, `on_error: { on_codes: \
+                 [NIKA-BUILTIN-REMOVE_FILE-002], recover: <value> }`. That recovers \
+                 every cause above, not the missing file alone: the code does not tell \
+                 them apart, the message does.",
+            ),
+        ] {
+            let help = flat(code);
+            assert!(help.contains(remedy), "{code} misses `{remedy}`: {help}");
+        }
+    }
+
     /// C-9 (gauntlet 2026-07-31 ×2 · Marta + Lucie): WRITE-001 stops
     /// being namespace boilerplate — the lesson names every measured
     /// cause (missing parent + the #433 covering-grant carve-out · null
@@ -1384,8 +1596,102 @@ mod tests {
         assert!(help.contains("XAI_API_KEY"), "{help}");
         assert!(help.contains("600s, local or cloud"), "{help}");
         assert!(!help.contains("30s cloud"), "{help}");
-        assert!(help.contains("timeout: 7m"), "{help}");
+        // The remedy must not shorten the deadline that just expired, and it
+        // holds in both cases: a longer `timeout:` helps a provider that sends
+        // bytes while it works, never a connection that stays silent.
+        assert!(!help.contains("timeout: 7m"), "{help}");
         assert!(help.contains("next to infer:"), "{help}");
+        let folded = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for sentence in [
+            "A provider that sends bytes while the model works (response headers, \
+             keep-alive) is cut at that total, so a longer `timeout:` gives the call \
+             that long.",
+            "A connection that delivers nothing for 600s is closed whatever the task \
+             states: there a `timeout:` above 600s changes nothing, and a smaller \
+             non-reasoning model answers sooner.",
+        ] {
+            assert!(folded.contains(sentence), "misses `{sentence}`: {folded}");
+        }
+        // No task selects streaming: the lesson does not describe it.
+        assert!(!help.contains("Streaming"), "{help}");
+    }
+
+    /// The lessons are cut in three functions by subject; a code keeps its
+    /// own lesson whichever part holds it, and an unknown code has none.
+    /// Each code is known by a phrase that no other lesson holds, so two
+    /// lessons swapped between codes fail here.
+    #[test]
+    fn every_spec_contract_code_keeps_its_lesson_across_the_parts() {
+        let marks = [
+            ("NIKA-VAR-005", "A single-brace dotted Nika reference"),
+            ("NIKA-PARSE-019", "`tasks:` is a map keyed by task id"),
+            (
+                "NIKA-INFER-004",
+                "spent the `max_tokens` budget on its reasoning trace",
+            ),
+            ("NIKA-INFER-001", "The run could not reach that model"),
+            ("NIKA-PROVIDER", "never a bare wire name"),
+            ("NIKA-SEC-001", "The exec floor is always-on"),
+            (
+                "NIKA-SEC-004",
+                "The boundary is default-deny once `permits:` is present",
+            ),
+            ("NIKA-SEC-005", "The SSRF floor is always on"),
+            (
+                "NIKA-SEC-009",
+                "A child workflow is judged through the task that calls it",
+            ),
+            ("NIKA-SEC-014", "counts as an egress-capable task"),
+        ];
+        let lesson = |code: &str| {
+            spec_contract_help(code)
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        for (code, mark) in marks {
+            for (other, _) in marks {
+                assert_eq!(
+                    lesson(other).contains(mark),
+                    other == code,
+                    "`{mark}` is the mark of {code}, read under {other}"
+                );
+            }
+        }
+        assert_eq!(spec_contract_help("NIKA-SEC-002"), None);
+        assert_eq!(spec_contract_help("NIKA-SEC-999"), None);
+    }
+
+    /// An authentication failure prints the first paragraph of this lesson
+    /// and nothing after it (`nika-kernel-ai`): reaching the model and its
+    /// key end there, and the deadline of a buffered call has a paragraph of
+    /// its own.
+    #[test]
+    fn infer_001_keeps_reach_and_deadline_in_two_paragraphs() {
+        let help = spec_contract_help("NIKA-INFER-001").expect("teaches");
+        let (reach, deadline) = help.split_once("\n\n").expect("two paragraphs");
+        assert!(
+            reach.contains("The run could not reach that model"),
+            "{reach}"
+        );
+        assert!(
+            reach.ends_with("that seat's key (`XAI_API_KEY`)."),
+            "{reach}"
+        );
+        for word in ["timeout", "600s", "deadline"] {
+            assert!(!reach.contains(word), "`{word}` in the reach part: {reach}");
+        }
+        assert!(
+            deadline
+                .trim_start()
+                .starts_with("A buffered inference call has one total deadline"),
+            "{deadline}"
+        );
+        assert!(
+            !deadline.contains("\n\n"),
+            "two paragraphs, no more: {deadline}"
+        );
     }
 
     /// B18 / issue 1306: NIKA-PROVIDER names the pasteable id, not a

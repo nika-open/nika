@@ -357,3 +357,68 @@ fn unresolved_arguments_are_retained_in_place_without_a_placeholder() {
     );
     assert!(scan_escapes(&wf).is_empty());
 }
+
+/// `native-first/002` leaves a folder rename to an `exec:` and says how to
+/// write it: both paths literal, and in a `command:` argv each may be one
+/// whole `const` reference. This lane judges exactly those. It refuses any
+/// other templated operand, the `mv` an author writes first, and asks for a
+/// literal: the hint printed beside that refusal asks for the same thing.
+#[test]
+fn the_exec_a_folder_move_keeps_is_the_one_this_lane_judges() {
+    let wf = |grant: &str, command: String| {
+        let yaml = format!(
+            "nika: w\nconst: {{ a: old, b: new, from: ./old, to: ./new }}\npermits:\n  exec: {grant}\ntasks:\n  t:\n    exec:\n      {command}\n"
+        );
+        parse(&yaml, FileId::new(0), ParseMode::Strict).expect("valid folder-move fixture")
+    };
+    let argv = |argv: [&str; 3]| wf("[mv]", format!("command: {}", serde_json::json!(argv)));
+    // a shell line is admitted by `exec: true` alone, never by a program list
+    let shell = |line: &str| wf("true", format!("shell: {}", serde_json::json!(line)));
+    for (form, admitted) in [
+        ("literal argv", argv(["mv", "./old dir", "./new dir"])),
+        (
+            "whole const argv",
+            argv(["mv", "${{ const.from }}", "${{ const.to }}"]),
+        ),
+        ("literal shell line", shell("mv ./old ./new")),
+    ] {
+        let found = scan_escapes(&admitted);
+        assert!(found.is_empty(), "{form} is judged and admitted: {found:?}");
+    }
+    let templated = argv(["mv", "./${{ const.a }}", "./${{ const.b }}"]);
+    let refused = one_escape(&templated, "fs", "`mv` operand is computed");
+    assert!(refused.detail.contains("Pin a literal"), "{refused:?}");
+    // a shell line resolves no const: there only a literal is judged
+    one_escape(
+        &shell("mv ${{ const.from }} ${{ const.to }}"),
+        "fs",
+        "`shell` operand is computed",
+    );
+    // The hint printed beside that refusal is the one a literal `mv` gets,
+    // and it is this text, word for word: a reworded hint fails here.
+    let advice_of = |wf: &RawWorkflow| {
+        let hints: Vec<_> = crate::native_first::scan(wf)
+            .into_iter()
+            .filter(|h| h.kind == "native-first")
+            .collect();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        hints[0].advice.clone()
+    };
+    let advice = advice_of(&templated);
+    assert_eq!(
+        advice,
+        advice_of(&argv(["mv", "./old dir", "./new dir"])),
+        "one advice for `mv`, whatever its operands"
+    );
+    assert_eq!(
+        advice,
+        "native-first/002 · `mv` moves a path — one FILE moves natively, `nika:read` (`binary: \
+         true`) then `nika:write` then `nika:remove_file`, inside the permits.fs boundary (no \
+         subprocess); no builtin moves or renames a DIRECTORY, so a folder rename stays an \
+         `exec:` — write its paths as literals (a `command:` argv also takes one whole `${{ \
+         const.name }}` per path): `nika check` judges those, and refuses any other templated \
+         operand when permits.fs grants no host read; under `--native-strict` that `exec:` \
+         still fails, and a row in the exec ledger records the intent without clearing it",
+        "the hint asks for what the refusal asks for"
+    );
+}

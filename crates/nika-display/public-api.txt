@@ -3373,7 +3373,6 @@ pub nika_display::state::RunView::workflow: alloc::string::String
 pub nika_display::state::RunView::workflow_detail: core::option::Option<alloc::string::String>
 impl nika_display::state::RunView
 pub fn nika_display::state::RunView::apply(&mut self, event: &nika_event::event::Event)
-pub fn nika_display::state::RunView::cancelled_count(&self) -> usize
 pub fn nika_display::state::RunView::child(&self, id: &str) -> core::option::Option<&nika_display::run_story::ChildRun>
 pub fn nika_display::state::RunView::done_count(&self) -> usize
 pub fn nika_display::state::RunView::failed_count(&self) -> usize
@@ -3385,6 +3384,9 @@ pub fn nika_display::state::RunView::recovered_count(&self) -> usize
 pub fn nika_display::state::RunView::rows(&self) -> &[nika_display::state::TaskRow]
 pub fn nika_display::state::RunView::set_plan(&mut self, waves: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>)
 pub fn nika_display::state::RunView::workflow_outputs(&self) -> core::option::Option<&nika_display::run_story::Outputs>
+impl nika_display::state::RunView
+pub fn nika_display::state::RunView::cancelled_count(&self) -> usize
+pub fn nika_display::state::RunView::skipped_upstream(&self, task_id: &str) -> core::option::Option<&str>
 impl nika_display::state::RunView
 pub fn nika_display::state::RunView::cleanup_task(&self, event: &nika_event::event::Event) -> core::option::Option<&str>
 pub fn nika_display::state::RunView::main_task_count(&self) -> usize

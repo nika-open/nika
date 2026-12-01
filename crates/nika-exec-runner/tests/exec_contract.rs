@@ -382,10 +382,15 @@ async fn assert_door_rows(rows: &[DoorRow]) {
 /// [`assert_door_rows`], the commands marked pre-validated or not. The
 /// floor refuses a `$` on a shell line that is not, before this door.
 async fn assert_door_rows_as(rows: &[DoorRow], pre_validated: bool) {
+    assert_door_rows_in(rows, &["argv", "shell"], pre_validated).await;
+}
+
+/// [`assert_door_rows_as`] in the forms named: `argv`, `shell`, or both.
+async fn assert_door_rows_in(rows: &[DoorRow], forms: &[&str], pre_validated: bool) {
     let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
     for row in rows {
         let words: Vec<&str> = row.argv.iter().map(String::as_str).collect();
-        for form in ["argv", "shell"] {
+        for form in forms.iter().copied() {
             let mut command = if form == "argv" {
                 cmd(words[0], &words[1..])
             } else {
@@ -554,8 +559,91 @@ async fn a_relative_operand_is_judged_under_the_working_directory() {
             &["cat", "../shared/../../x"],
             Some("../shared/../../x"),
         ),
+        // An entry on the folder above covers that folder, not the one
+        // above it.
+        door_row(
+            READ,
+            &format!("{above}/**"),
+            None,
+            &["cat", "../../x"],
+            Some("../../x"),
+        ),
     ];
     assert_door_rows(&rows).await;
+}
+
+/// A shell rewrites a word that starts with `~` or `$` before the command
+/// sees it, so on a shell line the door refuses such an operand, whatever
+/// the grants: it cannot name the path. An argv reaches the command as
+/// written: the same word is a name under the working directory (the one
+/// of the command when it has a `cwd:`), and the grants are asked about
+/// that path. The shell rows are pre-validated commands: the floor refuses
+/// these characters on any other shell line before this door.
+#[tokio::test]
+async fn a_word_the_shell_rewrites_is_refused_on_a_shell_line_and_a_name_in_an_argv() {
+    let here = std::env::current_dir().unwrap();
+    let here = here.to_string_lossy();
+    let all = format!("{here}/**");
+    let data = format!("{here}/data/**");
+    let on_a_shell_line = [
+        door_row(READ, &all, None, &["cat", "~/x"], Some("~/x")),
+        door_row(READ, &all, None, &["cat", "$HOME/x"], Some("$HOME/x")),
+        door_row(READ, &all, None, &["cat", "${HOME}/x"], Some("${HOME}/x")),
+        door_row(READ, &all, None, &["cat", "$X/y"], Some("$X/y")),
+        door_row(WRITE, &all, None, &["tee", "~/x"], Some("~/x")),
+        door_row(
+            READ,
+            "/srv/ws/**",
+            Some("/srv/ws"),
+            &["cat", "~/x"],
+            Some("~/x"),
+        ),
+    ];
+    assert_door_rows_in(&on_a_shell_line, &["shell"], true).await;
+    let in_an_argv = [
+        door_row(READ, &all, None, &["cat", "~/x"], None),
+        door_row(READ, &all, None, &["cat", "$HOME/x"], None),
+        door_row(READ, &data, None, &["cat", "~/x"], Some("~/x")),
+        door_row(READ, "/srv/ws/**", Some("/srv/ws"), &["cat", "~/x"], None),
+        door_row(READ, &all, Some("/srv/ws"), &["cat", "~/x"], Some("~/x")),
+        door_row(
+            READ,
+            "/srv/ws/**",
+            Some("/srv/ws"),
+            &["cat", "$X/../../y"],
+            Some("$X/../../y"),
+        ),
+    ];
+    assert_door_rows_in(&in_an_argv, &["argv"], false).await;
+    assert_door_rows_in(&in_an_argv, &["argv"], true).await;
+}
+
+/// On a shell line a relative operand is placed under the working
+/// directory only when the shell leaves it as written. One that holds a
+/// character the shell expands is refused, as any relative operand that
+/// leaves the workspace was before the door placed one. The same words in
+/// an argv are names, and the grants are asked about them.
+#[tokio::test]
+async fn a_relative_operand_the_shell_expands_is_not_placed() {
+    let here = std::env::current_dir().unwrap();
+    let above = here.parent().unwrap().to_string_lossy().into_owned();
+    let shared = format!("{above}/shared/**");
+    let words: [&[&str]; 4] = [
+        &["cat", "../shared/$X/b.txt"],
+        &["cat", "../shared/.*/b.txt"],
+        &["cat", "../shared/a?/b.txt"],
+        &["cat", "../shared/{a,b}/c.txt"],
+    ];
+    let refused: Vec<DoorRow> = words
+        .iter()
+        .map(|argv| door_row(READ, &shared, None, argv, Some(argv[1])))
+        .collect();
+    assert_door_rows_in(&refused, &["shell"], true).await;
+    let named: Vec<DoorRow> = words
+        .iter()
+        .map(|argv| door_row(READ, &shared, None, argv, None))
+        .collect();
+    assert_door_rows_in(&named, &["argv"], false).await;
 }
 
 /// A cwd that is not text gives a relative operand no place this door can
@@ -605,6 +693,19 @@ async fn an_entry_without_a_wildcard_is_one_path_for_the_door() {
             &["cat", "/srv/data/notes.txt"],
             Some("/srv/data/notes.txt"),
         ),
+    ];
+    assert_door_rows(&rows).await;
+}
+
+/// `/**` is read by this door with the matcher: every absolute path is
+/// under it. `nika check` reads the same entry for an exec child as the
+/// jail does, which binds no folder for it. The row pins what the door
+/// does today.
+#[tokio::test]
+async fn a_root_entry_admits_every_absolute_path_at_the_door() {
+    let rows = [
+        door_row(READ, "/**", None, &["cat", "/srv/data/notes.txt"], None),
+        door_row(WRITE, "/**", None, &["tee", "/srv/other/notes.txt"], None),
     ];
     assert_door_rows(&rows).await;
 }

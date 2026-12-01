@@ -118,6 +118,9 @@ pub fn file_plumbing_host_escape<'a>(
 /// [`file_plumbing_host_escape`] for a command the run has resolved. No
 /// template is left in such a command, so every operand is judged whatever
 /// characters it holds, and `cwd` is a folder name whatever it holds.
+///
+/// An argv reaches the program as written: nothing expands a word, so one
+/// that starts with `~` or `$` is a name under `cwd` like any other.
 #[must_use]
 pub fn file_plumbing_resolved_escape<'a>(
     program: &str,
@@ -225,6 +228,10 @@ pub fn file_plumbing_host_escape_shell<'a>(
 /// [`file_plumbing_host_escape_shell`] for a line the run has resolved. No
 /// template is left in such a line, so every command word and every
 /// operand is judged whatever characters it holds.
+///
+/// The shell rewrites a word that starts with `~` or `$` before the command
+/// sees it, and this door cannot know into what: such an operand is the
+/// one returned, and `admits` is not asked.
 #[must_use]
 pub fn file_plumbing_resolved_escape_shell<'a>(
     line: &'a str,
@@ -253,7 +260,8 @@ fn shell_escape<'a>(
             if operand.starts_with('-') && *operand != "-" {
                 continue;
             }
-            if leaves_every_grant(operand, cwd, admits, words) {
+            let rewritten = words == Words::Resolved && operand.starts_with(['~', '$']);
+            if rewritten || leaves_every_grant(operand, cwd, admits, words) {
                 return Some(*operand);
             }
         }
@@ -264,8 +272,14 @@ fn shell_escape<'a>(
 /// Resolve a file-plumbing operand against a literal cwd. `None` = the
 /// identity is not statically knowable (a templated cwd, in the words an
 /// author wrote).
+///
+/// An absolute operand is its own identity. So is a home form (`~`, `$`)
+/// in the words an author wrote: it names a home, never a place under
+/// `cwd`. In a resolved command such a word is a name under `cwd`: an argv
+/// expands nothing, and a shell line never brings one here.
 fn resolve_file_operand(path: &str, cwd: Option<&str>, words: Words) -> Option<String> {
-    if path.starts_with('/') || path.starts_with('~') || path.starts_with('$') {
+    let home_form = words == Words::Authored && path.starts_with(['~', '$']);
+    if path.starts_with('/') || home_form {
         return Some(path.to_owned());
     }
     match cwd {
@@ -633,6 +647,57 @@ mod tests {
         assert_eq!(
             resolve_file_operand("notes.md", Some("${{d"), Words::Resolved).as_deref(),
             Some("${{d/notes.md")
+        );
+    }
+
+    /// A word that starts with `~` or `$`, three readings. The words an
+    /// author wrote: a home, whatever the cwd. A resolved argv: a name under
+    /// the cwd, since nothing expands it. A resolved shell line: refused,
+    /// whatever the grants, since the shell rewrites it.
+    #[test]
+    fn a_resolved_command_reads_a_home_form_by_its_form() {
+        // (operand, cwd, what `admits` is asked in a resolved argv)
+        let rows: &[(&str, Option<&str>, &str)] = &[
+            ("~/x", None, "./~/x"),
+            ("$HOME/x", None, "./$HOME/x"),
+            ("~/x", Some("/srv/ws"), "/srv/ws/~/x"),
+            ("$HOME/x", Some("/srv/ws/"), "/srv/ws/$HOME/x"),
+            ("$X/../../y", Some("/srv/ws"), "/srv/y"),
+        ];
+        for (operand, cwd, asked) in rows {
+            let seen = std::cell::RefCell::new(Vec::new());
+            let args = [*operand];
+            let hit = file_plumbing_resolved_escape("cat", &args, *cwd, |p| {
+                seen.borrow_mut().push(p.to_owned());
+                true
+            });
+            assert_eq!(hit, None, "argv {operand:?} under cwd {cwd:?}");
+            assert_eq!(seen.into_inner(), vec![(*asked).to_owned()], "{operand:?}");
+            let line = format!("cat {operand}");
+            assert_eq!(
+                file_plumbing_resolved_escape_shell(&line, *cwd, |_| true),
+                Some(*operand),
+                "shell {line:?} under cwd {cwd:?}"
+            );
+        }
+        // Under a relative cwd the name stays inside the tree: not this door.
+        assert_eq!(
+            file_plumbing_resolved_escape("cat", &["~/x"], Some("sub"), |_| false),
+            None
+        );
+        // The words an author wrote keep the home form, with or without a cwd.
+        for cwd in [None, Some("/srv/ws")] {
+            assert_eq!(judged_argv(&["~/x"], cwd), vec!["./~/x".to_owned()]);
+            assert_eq!(judged_shell("cat ~/x", cwd), vec!["./~/x".to_owned()]);
+        }
+        assert_eq!(
+            resolve_file_operand("~/x", Some("/srv/app"), Words::Resolved).as_deref(),
+            Some("/srv/app/~/x")
+        );
+        // A word that does not open with one of the two is judged as before.
+        assert_eq!(
+            file_plumbing_resolved_escape_shell("cat /srv/data/a~b", None, |_| true),
+            None
         );
     }
 

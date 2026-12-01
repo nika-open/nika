@@ -440,6 +440,18 @@ fn a_file_command_operand_is_judged_on_the_path_it_names() {
             &["cat", "../shared/../../x"],
             "../shared/../../x",
         ),
+        // The run door refuses this one too
+        // (`a_relative_operand_is_judged_under_the_working_directory`).
+        ("{read: ['../**']}", &["cat", "../../x"], "../../x"),
+        // `/**` binds no folder for an exec child, so check admits nothing
+        // under it. The run door reads the entry with the matcher and
+        // admits the path
+        // (`a_root_entry_admits_every_absolute_path_at_the_door`).
+        (
+            "{read: ['/**']}",
+            &["cat", "/srv/data/notes.txt"],
+            "/srv/data/notes.txt",
+        ),
     ];
     for (fs, words, operand) in refused {
         assert_operand_refused(fs, words, operand);

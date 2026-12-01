@@ -264,6 +264,14 @@ fn shell_recursive_delete(command: &str) -> Option<nika_types::exec::ArgvFloorRe
     None
 }
 
+/// A character `sh -c` expands, substitutes or groups on. One list: the
+/// shell-mode floor refuses a line that holds one ([`check_shell_mode`]),
+/// and the file-plumbing door places no relative path that holds one under
+/// the working directory.
+pub(crate) const fn expands_in_shell(c: char) -> bool {
+    matches!(c, '$' | '`' | '*' | '?' | '[' | '{' | '~' | '(')
+}
+
 /// Check shell-mode-specific patterns (`alias`/`function`/`declare -f`).
 ///
 /// # Errors
@@ -289,10 +297,7 @@ pub(crate) fn check_shell_mode(command: &str) -> Result<(), ShellError> {
     // redirects `<`/`>` are NOT expansion — they stay allowed. (NFKC has
     // folded the fullwidth `＄` U+FF04 → `$`.) A genuine need goes through
     // nika-policy, which sets `pre_validated` — this check is then skipped.
-    if let Some(c) = normalized
-        .chars()
-        .find(|&c| matches!(c, '$' | '`' | '*' | '?' | '[' | '{' | '~' | '('))
-    {
+    if let Some(c) = normalized.chars().find(|&c| expands_in_shell(c)) {
         return Err(ShellError::Blocked {
             reason: format!(
                 "shell-mode expansion/substitution char refused: {c:?} — use argv \

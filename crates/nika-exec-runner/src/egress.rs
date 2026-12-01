@@ -578,7 +578,7 @@ fn refuse_host_plumbing(
     // No grant admits a relative path under a cwd that is not text.
     let cwd_is_text = command.cwd.is_none() || cwd.is_some();
     let admits = |folded: &str| {
-        let Some(path) = under_working_directory(folded, cwd_is_text) else {
+        let Some(path) = under_working_directory(folded, command.shell, cwd_is_text) else {
             return false;
         };
         spec.fs_read
@@ -602,15 +602,17 @@ fn refuse_host_plumbing(
     }
 }
 
-/// The path a folded operand names for the child, in the absolute form the
-/// grants are held in. An absolute path and a home form (`~`, `$HOME`, never
-/// expanded here) are returned as given. A relative path is joined onto the
-/// working directory of this process, which the child inherits and under
-/// which a relative `cwd:` is applied, then folded. `None` (the door
-/// refuses) when that directory or the cwd of the command is not text.
-fn under_working_directory(folded: &str, cwd_is_text: bool) -> Option<String> {
-    if folded.starts_with('/') || folded.starts_with('~') || folded.starts_with('$') {
+/// The path a folded operand names for the child, in the absolute form of
+/// the grants. A relative one is joined onto the working directory of this
+/// process (the child inherits it, and a relative `cwd:` applies under it),
+/// then folded. `None`, a refusal: that directory or the command's cwd is not
+/// text, or on a shell line the path holds a character the shell expands.
+fn under_working_directory(folded: &str, shell: bool, cwd_is_text: bool) -> Option<String> {
+    if folded.starts_with('/') {
         return Some(folded.to_owned());
+    }
+    if shell && folded.contains(crate::blocklist::expands_in_shell) {
+        return None;
     }
     let here = std::env::current_dir().ok().filter(|_| cwd_is_text)?;
     let joined = format!("{}/{folded}", here.to_str()?);

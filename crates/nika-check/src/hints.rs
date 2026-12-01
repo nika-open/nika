@@ -127,6 +127,10 @@
 //! - **bare `map(` after `. as $`** (`jq-as-map`) — `nika:jq` binds
 //!   `. as $c` then `map(`s the *current* value (often a pair). Write
 //!   `($c | map(...))`.
+//! - **a record's status against a display word** (`jq-status-word`) — a
+//!   jq program over `nika:inspect` `view: records` compares `.status` with
+//!   `"failed"`; the record says `failure`. Silent unless the input is
+//!   proven to be the records (see the `jq_status_word` module).
 //! - **write the assert does not gate** (`assert-quarantine`) — a
 //!   `nika:write`/`nika:edit` that can still finish when a `nika:assert`
 //!   fails: a failed run moves each file such a writer created into
@@ -160,6 +164,7 @@ pub struct Hint {
     /// `unwrapped-ref` · `envelope-output` · `policy-soft` · `run-clock`
     /// · `analysis` · `consent` · `digit-string-enum`
     /// · `glob-readme` · `assert-quarantine` · `jq-as-map` · `infer-as-law`
+    /// · `jq-status-word`
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
     /// · `exec-read-path` · `mcp-pins` · `mcp-roles` · `skipped-read` · `branch-steering`
@@ -345,6 +350,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             other => unreachable!("unknown action: {other:?}"),
         }
         push_retry_effects_hint(&mut hints, t);
+        push_jq_status_word_hints(&mut hints, wf, t);
     }
     push_silent_literal_hints(&mut hints, wf);
     for (task, advice) in nika_check_analyzer::model_scope::scan(wf) {
@@ -1471,12 +1477,15 @@ pub(crate) fn legal_zero_hint(
 
 mod catalog;
 mod jq_as_map;
+mod jq_read;
+mod jq_status_word;
 mod prompt_answer;
 mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
 use jq_as_map::push_jq_as_map_hint;
+use jq_status_word::push_jq_status_word_hints;
 use quarantine::push_assert_quarantine_hint;
 
 #[cfg(test)]

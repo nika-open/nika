@@ -162,6 +162,31 @@ depend on without pulling the CLI:
   (reachability only); a refusal that closes the guard through a skipped
   producer (`with.x != null` under a gated `x` is still named, an
   over-approximation). `is_clean` and the paid-run kinds ignore it.
+- **a record's status against a display word** (`hints/jq_status_word.rs`) —
+  the hint `jq-status-word`, never a finding. `nika:inspect` with
+  `view: records` reports each status in the closed vocabulary (`success`,
+  `failure`, `skipped`, `cancelled`) while the storyboard says `failed`, so
+  `select(.status == "failed")` over the records matches nothing. The hint
+  reads a jq program only where its input is proven to be the records: a
+  `nika:jq` whose `input:` is one `${{ … }}` naming the output of such an
+  inspect task (or a path under it, directly or through one `with:`
+  binding), and an `extract:` binding on that task. There it names each
+  known near miss (a display word, a plain inflection, a status word in
+  another case) that an `==` or `!=` sets against a path ending in
+  `.status`, with the vocabulary's word. The program is read by the token
+  reader the `jq-as-map` hint uses (`hints/jq_read.rs`): each byte a bounded
+  number of times, a comment is no code, a string is code only inside its
+  `\( … )`. It does NOT judge: any other input (a `.status` there is the
+  author's data); an inspect task that declares `on_error:`; a program that
+  holds a `${{ … }}` template (jq reads what the template made of it); a
+  program that may hold a `status` of its own (a `status:` key, an
+  assignment or update, `map_values`, `walk`, `with_entries`,
+  `from_entries`, `setpath`, `fromstream`, `capture`, a value read by
+  `input`, `env`, `fromjson`, `import` or `include`, an `.output` field); a
+  comparison through a group, a bound name, a piped `.`, `IN(…)` or
+  `test(…)`; a word that is no known near miss; a status read as
+  `${{ tasks.<id>.status }}` and compared in jq. `is_clean` ignores it, and
+  it is not one of the paid-run kinds.
 - **the conformance harness** (`tests/common`) — the Core, Deep, lint, runtime
   and stdlib fixture levels from the checkout pinned by `SPEC_PIN`. Core and
   Deep verdicts now include the Agent Skill resolution lane through the same

@@ -274,6 +274,22 @@ const ROWS: &[(&str, &str)] = &[
          green, `paid_ready` does not",
     ),
     (
+        "jq-status-word",
+        "a jq program over the records of `nika:inspect` (`view: records`) compares a \
+         `.status` with a word the record never holds (`failed` · `succeeded` · `ok` · \
+         `skip` · `canceled` · …). A record's status is one of success · failure · \
+         skipped · cancelled, while the storyboard and the error lines say `failed`: \
+         `==` on such a word never matches and `!=` always holds, so a report built on \
+         it drops every failure without a word. Write the vocabulary's word. Read: a \
+         `nika:jq` whose `input:` is that inspect task's output (or a path under it, \
+         directly or through one `with:` binding) and an `extract:` binding on the \
+         inspect task, where one side is a `.status` path and the other one plain \
+         string. Silent on any other input, on a program that holds a `${{ }}` template, \
+         and on a program that may hold a `status` of its own (it writes or updates \
+         one, rewrites entries, or reads a value from outside its input). Advisory \
+         (`is_clean` ignores it)",
+    ),
+    (
         "infer-as-law",
         "an `infer:` asks the model to name a belt/level/score — that is the \
          law, not a fact. Extract integer facts, then `nika:jq` or \

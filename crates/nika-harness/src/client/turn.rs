@@ -485,15 +485,17 @@ where
     R: AsyncRead + Unpin + Send,
     W: AsyncWrite + Unpin + Send,
 {
-    /// A turn whose prompt went out, as it ended: a completed turn passes, and a failed one on
-    /// the agent path first sends what it left as `TurnFailed` (the module's rule), then fails
-    /// with its error; a lost sign-in whose counts show no output
-    /// ([`TokenUsage::shows_output`]) sends nothing. The beat is best effort, as every beat: a
-    /// stream no one reads drops it.
+    /// A turn whose prompt went out, as it ended: on the agent path, every tool call still open
+    /// is sent first, at its last status (`tool_calls.rs`); a completed turn then passes, and a
+    /// failed one on the agent path sends what it left as `TurnFailed` (the module's rule), then
+    /// fails with its error; a lost sign-in whose counts show no output
+    /// ([`TokenUsage::shows_output`]) sends no `TurnFailed`. The beats are best effort, as every
+    /// beat: a stream no one reads drops them.
     pub(super) async fn or_failed_turn(
         &mut self,
         turn: Result<HarnessOutcome, HarnessError>,
     ) -> Result<HarnessOutcome, HarnessError> {
+        self.end_tool_calls().await;
         if turn.is_ok() || self.completion.is_some() {
             return turn;
         }

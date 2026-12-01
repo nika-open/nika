@@ -15,6 +15,7 @@
 //! ORDER (the display contract folds on order, not wall time).
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nika_event::EventKind;
 use nika_types::resource::Value as FieldValue;
@@ -28,7 +29,16 @@ use crate::{emit, i, s};
 #[derive(Debug, Default)]
 pub(crate) struct BufferingObserver {
     events: Mutex<Vec<AgentEvent>>,
+    /// The tool-call rows buffered so far: past [`TOOL_CALLS_RECORDED`], a call only counts.
+    calls: AtomicUsize,
+    /// Where the count of the calls left out stands in `events`, once one was.
+    left_out_at: AtomicUsize,
 }
+
+/// The most tool calls a task records (`agent_tool_call_observed`, one row each, in arrival
+/// order across its attempts and items); past it, the calls are only counted, and one last row
+/// gives how many were not recorded.
+pub(crate) const TOOL_CALLS_RECORDED: usize = 256;
 
 impl BufferingObserver {
     pub(crate) fn new() -> Self {
@@ -124,8 +134,29 @@ fn unobserved_mut(
 impl AgentObserver for BufferingObserver {
     fn on_event(&self, event: &AgentEvent) {
         if let Ok(mut events) = self.events.lock() {
+            // A seat can report thousands of calls: past the bound, a call is only counted.
+            if matches!(event, AgentEvent::HarnessToolCallObserved { .. }) {
+                if self.calls.load(Ordering::Relaxed) >= TOOL_CALLS_RECORDED {
+                    self.leave_out(&mut events);
+                    return;
+                }
+                self.calls.fetch_add(1, Ordering::Relaxed);
+            }
             AgentEvent::record_into(&mut events, event); // a storage answer settles in place
         }
+    }
+}
+
+impl BufferingObserver {
+    /// Count one more call left out, in the count the buffer holds where the first one was.
+    fn leave_out(&self, events: &mut Vec<AgentEvent>) {
+        let at = self.left_out_at.load(Ordering::Relaxed);
+        if let Some(AgentEvent::HarnessToolCallsNotRecorded { count }) = events.get_mut(at) {
+            *count = count.saturating_add(1);
+            return;
+        }
+        self.left_out_at.store(events.len(), Ordering::Relaxed);
+        events.push(AgentEvent::HarnessToolCallsNotRecorded { count: 1 });
     }
 }
 
@@ -243,16 +274,72 @@ pub(crate) fn emit_agent_events(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
+    let mut calls = LeftOut::default();
     for stamped in events {
-        let Some((kind, mut fields)) = fields_of(&stamped.event) else {
+        if calls.leaves_out(stamped) {
+            continue; // past the task's bound: counted on its last row
+        }
+        let Some((kind, fields)) = fields_of(&stamped.event) else {
             continue; // lifecycle — bracketed by the task frames
         };
-        fields.insert(0, ("task", s(task)));
-        fields.push(("attempt", i(i64::from(stamped.attempt))));
-        if let Some(iteration) = stamped.iteration {
-            fields.push(("iteration", i(i64::from(iteration))));
-        }
-        put(stamper, sink, kind, &fields);
+        put_stamped(task, stamped, (kind, fields), stamper, sink);
+    }
+    if let Some((count, stamped)) = calls.first {
+        let row = vec![(
+            "harness_tool_calls_not_recorded",
+            i(i64::try_from(count).unwrap_or(i64::MAX)),
+        )];
+        put_stamped(
+            task,
+            stamped,
+            (EventKind::AgentToolCallObserved, row),
+            stamper,
+            sink,
+        );
+    }
+}
+
+/// One decision's frame, stamped with its task and with the attempt and the item's index of
+/// the `origin` event.
+fn put_stamped(
+    task: &str,
+    origin: &StampedAgentEvent,
+    (kind, mut fields): (EventKind, Vec<(&'static str, FieldValue)>),
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) {
+    fields.insert(0, ("task", s(task)));
+    fields.push(("attempt", i(i64::from(origin.attempt))));
+    if let Some(iteration) = origin.iteration {
+        fields.push(("iteration", i(i64::from(iteration))));
+    }
+    put(stamper, sink, kind, &fields);
+}
+
+/// The task's tool calls past [`TOOL_CALLS_RECORDED`], across every buffer its events came
+/// from (a `for_each` item has its own): how many, and the first one's provenance, which the
+/// row that counts them carries.
+#[derive(Default)]
+struct LeftOut<'e> {
+    recorded: usize,
+    first: Option<(u64, &'e StampedAgentEvent)>,
+}
+
+impl<'e> LeftOut<'e> {
+    /// Whether `stamped` is a call this task does not record, counted here.
+    fn leaves_out(&mut self, stamped: &'e StampedAgentEvent) -> bool {
+        let count = match &stamped.event {
+            AgentEvent::HarnessToolCallObserved { .. } if self.recorded < TOOL_CALLS_RECORDED => {
+                self.recorded += 1;
+                return false;
+            }
+            AgentEvent::HarnessToolCallObserved { .. } => 1,
+            AgentEvent::HarnessToolCallsNotRecorded { count } => *count,
+            _ => return false,
+        };
+        let first = self.first.get_or_insert((0, stamped));
+        first.0 = first.0.saturating_add(count);
+        true
     }
 }
 
@@ -288,6 +375,11 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         AgentEvent::HarnessImageObserved { image } => Some((
             EventKind::AgentImageObserved,
             vec![("harness_image", s(&image.observation().to_string()))],
+        )),
+        // The call as the seat reported it: the sink folds, masks and cuts its texts.
+        AgentEvent::HarnessToolCallObserved { call } => Some((
+            EventKind::AgentToolCallObserved,
+            vec![("harness_tool_call", s(&call.observation().to_string()))],
         )),
         AgentEvent::ToolsSelected {
             turn,
@@ -372,34 +464,40 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         }
         // P3 B5 · the harness bridge speaks the NEP-0007 witness frame
         // (extracted — the fn-length law).
-        AgentEvent::PermissionJudged {
-            plane,
-            gate,
-            decision,
-            why,
-        } => Some(permission_judged_fields(plane, gate, decision, why)),
+        AgentEvent::PermissionJudged { .. } => permission_judged_fields(event),
         _ => None,
     }
 }
 
 /// `PermissionJudged` → the `permit_checked` frame fields (SAME kind +
 /// field names as the dispatch boundary's witness emission — one frame
-/// shape for every authority decision, wherever taken).
+/// shape for every authority decision, wherever taken), and the id of the
+/// tool call the ask was about when it named one: the key that joins the
+/// decision to the call's row. `None` for any other event.
+#[allow(clippy::type_complexity)] // one private call site · the tuple IS the contract
 fn permission_judged_fields(
-    plane: &'static str,
-    gate: &str,
-    decision: &'static str,
-    why: &str,
-) -> (EventKind, Vec<(&'static str, FieldValue)>) {
-    (
-        EventKind::PermitChecked,
-        vec![
-            ("plane", s(plane)),
-            ("gate", s(gate)),
-            ("decision", s(decision)),
-            ("why", s(why)),
-        ],
-    )
+    event: &AgentEvent,
+) -> Option<(EventKind, Vec<(&'static str, FieldValue)>)> {
+    let AgentEvent::PermissionJudged {
+        plane,
+        gate,
+        decision,
+        why,
+        tool_call_id,
+    } = event
+    else {
+        return None;
+    };
+    let mut fields = vec![
+        ("plane", s(plane)),
+        ("gate", s(gate)),
+        ("decision", s(decision)),
+        ("why", s(why)),
+    ];
+    if let Some(id) = tool_call_id {
+        fields.push(("tool_call_id", s(id)));
+    }
+    Some((EventKind::PermitChecked, fields))
 }
 
 /// Emit-and-discard (the settle pass tracks timestamps only for the
@@ -490,6 +588,7 @@ mod tests {
             gate: "execute · git".to_owned(),
             decision: "allow",
             why: "permits.exec covers `git`".to_owned(),
+            tool_call_id: None,
         })
         .expect("the judgment maps to a frame");
         assert_eq!(kind, EventKind::PermitChecked);
@@ -621,6 +720,162 @@ mod tests {
                 .to_string()
                 .contains("automatic task replay is suppressed"),
             "{error}"
+        );
+    }
+
+    /// A reported call, as the verb hands it to the buffer.
+    fn call(n: usize) -> AgentEvent {
+        let mut call = nika_kernel::ai::harness::HarnessToolCall::new(&format!("call-{n}"));
+        call.set_status("completed");
+        AgentEvent::HarnessToolCallObserved {
+            call: Box::new(call),
+        }
+    }
+
+    /// Past the bound, the buffer keeps no more rows: one marker counts the calls it left out,
+    /// whatever else arrives between them.
+    #[test]
+    fn the_buffer_keeps_the_bound_and_counts_the_rest() {
+        let buffer = BufferingObserver::new();
+        for n in 0..300 {
+            buffer.on_event(&call(n));
+            if n == 280 {
+                buffer.on_event(&AgentEvent::GateAnswerSpent);
+            }
+        }
+        let events = buffer.into_events();
+        let rows = (events.iter())
+            .filter(|e| matches!(e, AgentEvent::HarnessToolCallObserved { .. }))
+            .count();
+        let counts: Vec<u64> = (events.iter())
+            .filter_map(|e| match e {
+                AgentEvent::HarnessToolCallsNotRecorded { count } => Some(*count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((rows, counts), (TOOL_CALLS_RECORDED, vec![44]));
+        assert_eq!(
+            events.len(),
+            TOOL_CALLS_RECORDED + 2,
+            "the rows, the count, the other event"
+        );
+    }
+
+    /// A `for_each` task's items each have their own buffer, under the bound alone; the task's
+    /// frames still hold 256 rows, then one row counting the rest, stamped with the first call
+    /// it counts.
+    #[test]
+    fn the_emission_bounds_a_task_across_its_item_buffers() {
+        let item = |iteration: u32| {
+            (0..200).map(move |n| StampedAgentEvent {
+                attempt: 1,
+                iteration: Some(iteration),
+                event: call(n),
+            })
+        };
+        let events: Vec<_> = item(0).chain(item(1)).collect();
+        let mut sink = crate::VecSink::new();
+        emit_agent_events(
+            "fan",
+            &events,
+            &mut crate::DeterministicStamper::new(),
+            &mut sink,
+        );
+        let frames = sink.into_events();
+        assert!(
+            frames
+                .iter()
+                .all(|f| f.kind == EventKind::AgentToolCallObserved)
+        );
+        assert_eq!(frames.len(), TOOL_CALLS_RECORDED + 1);
+        let last = frames.last().expect("the count row");
+        assert_eq!(last.int_field("harness_tool_calls_not_recorded"), Some(144));
+        assert_eq!(last.str_field("harness_tool_call"), None);
+        assert_eq!(
+            (last.int_field("attempt"), last.int_field("iteration")),
+            (Some(1), Some(1))
+        );
+        let kept_last = &frames[TOOL_CALLS_RECORDED - 1];
+        assert_eq!(
+            kept_last.int_field("iteration"),
+            Some(1),
+            "item 1's 56th call is the last kept"
+        );
+    }
+    /// Two items of a `for_each` task whose seats both name their call `call_0`: each ask's
+    /// decision and each call's row carry the task, the attempt and the item, so the pairs join
+    /// by (attempt, iteration, id) and never across items.
+    #[test]
+    fn two_items_naming_the_same_call_never_join_across() {
+        let item = |iteration: u32| {
+            let mut asked = nika_kernel::ai::harness::HarnessToolCall::new("call_0");
+            asked.set_kind("execute");
+            asked.set_title(&format!("git push item {iteration}"));
+            asked.mark_asked();
+            [
+                AgentEvent::PermissionJudged {
+                    plane: "exec",
+                    gate: format!("execute · git push item {iteration}"),
+                    decision: if iteration == 0 { "allow" } else { "deny" },
+                    why: "permits.exec".to_owned(),
+                    tool_call_id: Some("call_0".to_owned()),
+                },
+                AgentEvent::HarnessToolCallObserved {
+                    call: Box::new(asked),
+                },
+            ]
+            .map(|event| StampedAgentEvent {
+                attempt: 1,
+                iteration: Some(iteration),
+                event,
+            })
+        };
+        let events: Vec<_> = item(0).into_iter().chain(item(1)).collect();
+        let mut sink = crate::VecSink::new();
+        emit_agent_events(
+            "fan",
+            &events,
+            &mut crate::DeterministicStamper::new(),
+            &mut sink,
+        );
+        let frames = sink.into_events();
+        let key = |f: &nika_event::Event| {
+            (
+                f.str_field("task").map(str::to_owned),
+                f.int_field("attempt"),
+                f.int_field("iteration"),
+            )
+        };
+        let decisions: Vec<_> = (frames.iter())
+            .filter(|f| f.kind == EventKind::PermitChecked)
+            .collect();
+        let rows: Vec<_> = (frames.iter())
+            .filter(|f| f.kind == EventKind::AgentToolCallObserved)
+            .collect();
+        assert_eq!((decisions.len(), rows.len()), (2, 2));
+        for (decision, row) in decisions.iter().zip(&rows) {
+            assert_eq!(
+                key(decision),
+                key(row),
+                "a decision and its row share their keys"
+            );
+            assert_eq!(decision.str_field("tool_call_id"), Some("call_0"));
+            let call: serde_json::Value =
+                serde_json::from_str(row.str_field("harness_tool_call").expect("a row"))
+                    .expect("JSON");
+            assert_eq!(call["tool_call_id"], "call_0");
+        }
+        assert_ne!(
+            key(decisions[0]),
+            key(decisions[1]),
+            "the two items' decisions differ by their item"
+        );
+        assert_eq!(
+            (
+                decisions[0].int_field("iteration"),
+                decisions[1].int_field("iteration")
+            ),
+            (Some(0), Some(1))
         );
     }
 }

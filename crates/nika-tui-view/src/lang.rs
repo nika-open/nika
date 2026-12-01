@@ -1707,6 +1707,32 @@ const FR: &[(&str, &str)] = &[
         "Image annoncée · {mime} · source du harnais · {received}{path} · fichier non vérifié ; la preuve d'autorisation est à part",
     ),
     (
+        "Tool call report unreadable",
+        "Rapport d'appels d'outils illisible",
+    ),
+    (
+        "Showing the latest {shown} of {recorded} tool calls the seat reported; the rest are in the trace",
+        "Affichage des {shown} derniers des {recorded} appels d'outils annoncés par le siège ; les autres sont dans la trace",
+    ),
+    (
+        "{n} more tool calls reported and not recorded (the task's bound)",
+        "{n} appels d'outils de plus annoncés et non enregistrés (la borne de la tâche)",
+    ),
+    (
+        "{n} tool call rows withheld by the run's sink, not shown",
+        "{n} lignes d'appels d'outils retenues par le filtre du run, non affichées",
+    ),
+    (
+        "A tool call row is unreadable; the trace holds it as written",
+        "Une ligne d'appel d'outil est illisible ; la trace la garde telle quelle",
+    ),
+    ("asked", "demandé"),
+    ("not asked", "non demandé"),
+    (
+        "Tool call the seat reported · {kind} · {status} · {asked} · {title}",
+        "Appel d'outil annoncé par le siège · {kind} · {status} · {asked} · {title}",
+    ),
+    (
         "child run{sep}no relation on its frames: nothing to open (the producer keeps none when the child fails)",
         "run enfant{sep}aucune relation sur ses trames : rien à ouvrir (le producteur n'en garde aucune quand l'enfant échoue)",
     ),

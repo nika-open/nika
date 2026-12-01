@@ -139,7 +139,9 @@ where
             confined: None,
             turn: turn::TurnLedger::default(),
             title_offered: false,
+            title_call: None,
             close_offered: false,
+            tool_calls: tool_calls::ToolCalls::default(),
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -204,8 +206,13 @@ struct Driver<R, W> {
     /// Whether the adapter's `initialize` answer lets a client set the session's title
     /// (`title.rs`).
     title_offered: bool,
+    /// What the adapter answered to the session's title call, when one was sent (`title.rs`):
+    /// the witness of what the harness does unasked says it on codex-acp.
+    title_call: Option<title::TitleCall>,
     /// Whether the adapter's `initialize` answer lets a client close the session (`close.rs`).
     close_offered: bool,
+    /// The tool calls the harness reports on the agent path (`tool_calls.rs`).
+    tool_calls: tool_calls::ToolCalls,
 }
 
 impl<R, W> Driver<R, W>
@@ -216,7 +223,7 @@ where
     async fn run(&mut self, request: HarnessRequest) -> Result<(), HarnessError> {
         let session = self.open_session(&request).await?;
         self.turn.opened(&session.session_id);
-        self.give_title(&session.session_id).await?;
+        self.title_call = self.give_title(&session.session_id).await?;
         self.seat_session(&session, &request).await?;
         Milestone::SelectionChecked.reached(self.progress.as_ref());
 
@@ -436,6 +443,8 @@ where
         if self.completion.is_none() {
             self.agent_report(&update.update);
             self.agent_notice(&update.update).await;
+            let ended = self.tool_calls.observe(&update.update);
+            self.send_tool_calls(ended).await;
         }
         if let Some(text) = wire::agent_chunk_text(&update.update) {
             if let Some(completion) = self.completion
@@ -477,6 +486,10 @@ where
         // locations · command · url — the wire's own words, absent when
         // the agent did not speak them).
         let (kind, locations, command, url) = wire::ask_facts(&ask.tool_call);
+        // The call the ask is about is marked asked; the reply lane carries its id.
+        let pushed_out = self.tool_calls.asked(&ask.tool_call);
+        self.send_tool_calls(pushed_out).await;
+        let about = tool_calls::id_of(&ask.tool_call).map(str::to_owned);
         // NIK-266: network access, a wider harness sandbox or one of the harness's own MCP tool
         // calls, from every signal the ask carries. NIK-274: under a mode that runs ordinary
         // commands sandboxed unasked, any command ask asks to leave that sandbox; beside a
@@ -511,7 +524,11 @@ where
                 id,
                 options: ask.options,
             };
-            PermissionReply::new(Box::new(move |decision| guard.answer(decision)))
+            let reply = PermissionReply::new(Box::new(move |decision| guard.answer(decision)));
+            match &about {
+                Some(id) => reply.about(id),
+                None => reply,
+            }
         };
         let event = if escalation.is_empty() {
             HarnessEvent::PermissionAsked {
@@ -961,6 +978,8 @@ mod turn;
 
 /// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
 mod notice;
+/// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
+mod tool_calls;
 
 /// The engine's verdict → the wire outcome, by the rule the conversation
 /// path answers with (`crate::conversation::answer`): `AllowOnce` selects

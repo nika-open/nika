@@ -173,6 +173,7 @@ kinds 1:1 (INV-024 — the adapter is the ONE emission site). Per AgentOps
 | `AgentComposeChecked` | `agent_compose_checked` | an `agent:compose` draft got its static verdict (`valid`/`violations` — generation is not permission) |
 | `AgentBudgetCheckpoint` | `agent_budget_checkpoint` | per-turn spend snapshot — the curve is observable mid-run, not just at the end |
 | `AgentImageObserved` | `agent_image_observed` | one received harness image as bounded metadata (`harness_image`) — never inline bytes, permission evidence or a verified peer file |
+| `AgentToolCallObserved` | `agent_tool_call_observed` | one tool call a harness seat reported, asked or not (`harness_tool_call`), or the task's count of reported calls past its bound (`harness_tool_calls_not_recorded`) — the adapter's own report, never a decision or proof that every call was reported |
 
 ## 5. Consumers (downstream)
 
@@ -212,3 +213,13 @@ for bounded received-image metadata. It is neither terminal nor a failure and
 never substitutes for permission evidence. The serde/slug mapping, ALL census
 and class partition include it. The runtime's existing agent observer adapter
 owns emission; spec 17 defines its attempt/iteration and terminal-count contract.
+
+## Harness tool-call observation cohort
+
+`AgentToolCallObserved` / `agent_tool_call_observed` adds a second diagnostic
+Agent-class kind: one row per tool call a harness seat reported in its turn,
+with no terminal count, since nothing in the journal can show that a seat
+reported every call. It is neither terminal nor a failure and never stands for a
+`permit_checked` decision. The serde/slug mapping, ALL census and class
+partition include it. The runtime's agent observer adapter owns emission;
+spec 17 defines the row, its bounds, its masking and the per-task cap row.

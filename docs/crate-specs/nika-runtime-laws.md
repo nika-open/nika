@@ -48,6 +48,34 @@ wave and before `run` returns. It takes received bytes only, never a
 peer-reported path. It dispatches nothing and composes nothing: seating stays in
 `nika-runtime`. The edges are L3 → L1 (`nika-fs`, `nika-blob`).
 
+### Seat tool-call rows in the sink
+
+`RedactingSink` treats an `agent_tool_call_observed` frame's
+`harness_tool_call` as the seat notices are treated (`secret/tool_calls.rs`):
+the generic scrub skips it and a pass that runs on every run, secrets or not,
+rewrites it. The row must be the kernel's shape, key by key, or it is withheld
+whole as `***`. The id is masked as a field is (`tool_call_id` is a payload
+field, so an ask's decision and the row name the same masked id). The title
+and each path are folded onto one line, every hit of every run secret, as
+written and JSON-escaped, and the head of a secret before the kernel's cut
+marker (from 4 bytes) are merged and masked once, and only then is the title
+cut to its shown line (`HarnessToolCall::shown_title`), setting `title_cut`.
+A `think` row's title (the agent's thought) is emptied first, whoever wrote the
+row, `title_cut` false and `title_bytes` kept.
+
+The rule is one rule, not an order of steps, and `secret/tool_calls/tests/sweep.rs`
+holds it the way the notices' sweep does: five canaries, each written as given,
+JSON-escaped and with its blanks broken over lines, at every offset across the
+shown title's head end and tail start and the title's and a path's receive
+bounds (1,037 cases, pinned), with one oracle: no 4 bytes in a row of any
+form of the canary in any text of the row, the row still read, its filler in
+view and a cut text still marked, and a near miss kept whole. Three mutants die
+by it: no head rule at a receive bound, the display cut before the mask, and a
+path folded but not masked. The id is outside the sweep: it has no head rule,
+so an id the kernel's 256-byte bound cut may keep the head of a secret, and a
+short secret can mask two ids into one (spec 17 states the first, the usage
+page both).
+
 ### Native input capability
 
 The shared engine identity advertises `inputsLiteral` for the CLI's bounded

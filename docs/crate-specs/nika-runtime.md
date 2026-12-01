@@ -988,6 +988,40 @@ the permission gate, a dispatch cut by `fail_fast` or an operator stop, and an
 attempt the timeout dropped (no seat served a turn, or the grace passed)
 leave no event, so their call is not counted yet, a known limit.
 
+## Seat tool-call rows
+
+`agent_events::BufferingObserver` buffers each `AgentEvent::HarnessToolCallObserved`
+of a seat task with its attempt and item, and `emit_agent_events`, the one
+emission site, writes it as an `agent_tool_call_observed` frame whose
+`harness_tool_call` field is the kernel row (`HarnessToolCall::observation`).
+A task records at most `TOOL_CALLS_RECORDED` (256) rows across its attempts and
+items, in arrival order, and the emission writes one last frame carrying
+`harness_tool_calls_not_recorded`, the number of rows left out, stamped with the
+first left-out call's attempt and item. The bound in memory is per buffer, not
+per task: each `attempt_loop` has its own `BufferingObserver`, one for a task and
+one for each item of a `for_each` task, and a buffer keeps at most 256 rows
+across its attempts and only counts the calls past them, so a seat that reports
+without end grows no buffer past 256 rows (each at most an id of 256 bytes, a
+title of 16 KiB and 8 paths of 4 KiB as received, about 12 MiB of text for a
+full buffer). The items' buffers join at the fan-out (`task/fan_out.rs`) when
+the batch ends, every item finished (or the first failure under `fail_fast`),
+so until then a `for_each` task of n items holds up to n × 256 rows, while its
+trace keeps 256: the join is in item order and `emit_agent_events` trims it, so
+which rows are kept never depends on the order the items finished in.
+Dropping earlier the rows that trim drops would need every earlier item to have
+finished, and would not lower the bound while the items run at once; the
+buffers stay whole until the join. The run's redacting sink masks and cuts the
+row on every run (`nika-runtime-laws`). An
+ask's `permit_checked` frame carries the call's `tool_call_id` when the ask
+named one, and, like every decision the agent buffer writes, the attempt and
+item the row carries, so the two join by task, attempt, item and id. A run
+paused at an ask writes the decision, which names the call, before
+`workflow_paused`, but the asked call and every call still open then have no
+row: the gate ends the verb's read of the turn, so the client's end-of-turn
+send never reaches the buffer; calls that ended earlier have their rows before
+the pause frame. The rows do not reach `TaskRecord`, the outcome or the expression
+fields, and they do not change whether a failed attempt is retried.
+
 ## Operator Stop and stopped-call provenance
 
 A genuine caller cancellation and a typed stopped dispatch settle a started task as

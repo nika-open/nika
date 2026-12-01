@@ -32,7 +32,7 @@ use futures_core::Stream as _;
 use nika_harness::wire;
 use nika_kernel::ai::harness::{
     HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStop,
-    HarnessStopReason,
+    HarnessStopReason, ToolCallStatus,
 };
 use serde_json::Value;
 use tokio::io::DuplexStream;
@@ -55,6 +55,9 @@ const LIMIT: Duration = Duration::from_secs(30);
 #[derive(Debug, PartialEq)]
 enum Seen {
     Chunk(String),
+    /// A tool call the agent reported, as the engine journals it: its id, its last status and
+    /// whether the agent asked about it.
+    Call(String, ToolCallStatus, bool),
     Completed(Box<HarnessOutcome>),
     Failed(String),
     Other(String),
@@ -247,6 +250,9 @@ async fn next_beat(stream: &mut HarnessEventStream) -> Option<Seen> {
     let next = std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await?;
     Some(match next {
         Ok(HarnessEvent::MessageChunk { text }) => Seen::Chunk(text),
+        Ok(HarnessEvent::ToolCallObserved { call }) => {
+            Seen::Call(call.tool_call_id().to_owned(), call.status(), call.asked())
+        }
         Ok(HarnessEvent::Completed { outcome }) => Seen::Completed(outcome),
         Ok(other) => Seen::Other(format!("{other:?}")),
         Err(error) => Seen::Failed(error.to_string()),
@@ -372,11 +378,16 @@ async fn a_stop_answers_the_pending_permission_cancelled() {
         .clone();
     assert_eq!(outcomes, vec!["Cancelled".to_owned()]);
     assert_eq!(ears.cancels(), vec![SessionId::new(SESSION)]);
+    // The asked call never ended: the stopped turn's end still journals it once, with the
+    // last status it was reported in, before the outcome.
     assert_eq!(
         rest,
-        vec![Seen::Completed(Box::new(
-            HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
-        ))]
+        vec![
+            Seen::Call("call-1".to_owned(), ToolCallStatus::Pending, true),
+            Seen::Completed(Box::new(
+                HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
+            )),
+        ]
     );
 }
 

@@ -610,6 +610,34 @@ group.
   end, longer than the close bound only when the turn outlived the turn bound, and the client
   stops waiting at the close bound.
 
+## 7quinquies · The tool calls a seat reports (2026-11-30)
+
+The client follows every tool call an agent session's harness reports
+(`client/tool_calls.rs`): a `tool_call` update creates one, the
+`tool_call_update`s that share its `toolCallId` change it, and a permission
+ask whose `toolCall` names it marks it asked. Each call is sent once (but for
+the exception below) as `HarnessEvent::ToolCallObserved`, a kernel
+`HarnessToolCall`, when it reaches `completed` or `failed`, or when the turn
+ends (completed, stopped or failed, before `TurnFailed`) with the last status
+it reported. When the reader drops the stream before the turn's end, as the
+verb does when an ask pauses the run, none of the open calls reaches it. What
+is kept is its
+kind, title, status and paths, each bounded in bytes by the kernel, the
+compact-JSON sizes of its raw input and output (never the values) and its
+update count; its content, the plan and the thought updates are not read, and
+a `think` call's row has an empty title (the kernel's `observation`). At most
+256 calls are followed at once (a new call past it sends the oldest one as it
+stands), and at most 65,536 ended calls are remembered, so an update after a
+call's end sends nothing, with one exception: once 65,536 ended ids are
+remembered, a call that ends is not, and a later update naming it reads as a
+new call and sends it a second time. The ask's reply lane carries the call's id
+(`PermissionReply::about`), so the verb's decision record names it. Only an
+agent session's turn path follows calls; a one-shot completion profile and a
+conversation read none of this. A call the adapter never reports, such as
+the processes it starts for itself, has no row: the row is the adapter's own
+report. On codex-acp, the session-mode witness also says what became of the
+session's title (set, refused, unanswered, or not offered by the release).
+
 ## 8 · Non-goals (P3)
 
 - No `infer:` on a harness (P4 · capability attestation first).

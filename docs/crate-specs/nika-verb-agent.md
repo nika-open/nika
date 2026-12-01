@@ -405,6 +405,35 @@ rides the same bridge with `HarnessAskFacts::network` / `widens` set, which the 
 reads before the kind, so no grant answers it: it pauses, or takes the operator's bound
 answer, witnessed with gate `network · <target>` or `sandbox · <widening>`.
 
+## The tool calls a seat reports
+
+Each `HarnessEvent::ToolCallObserved` the client sends reaches the observer as
+`AgentEvent::HarnessToolCallObserved { call }`, the kernel `HarnessToolCall`
+with its texts bounded and unmasked: never a permission, a judgment or a frame
+of its own (the runtime buffers it and writes the row at settle). An ask's
+`PermissionJudged` carries `tool_call_id: Option<String>`, the id the ask's
+reply lane names (`PermissionReply::about`), bounded like the call's, so the
+decision joins the row; it is `None` for a decision no ask carried an id for
+(the session's confinement, a refused client call, an ask that named none).
+This field was added to a public variant: a caller that builds
+`PermissionJudged` names it.
+
+`AgentEvent::HarnessToolCallsNotRecorded { count }` is in the same public enum
+but the verb never sends it. It is a consumer's marker: the runtime's
+`BufferingObserver` writes it in place of the calls past its bound, where the
+first one would have been, so the count keeps that call's attempt when the
+buffer is stamped. It lives here, documented as never sent, because the
+runtime keeps one ordered log of the verb's `AgentEvent`s, and every reader of
+that log (the stamping, the image fold, the failure and notice readers, the
+emission) takes that type; a runtime-side wrapper would carry a second buffer
+type through each of them for one variant.
+
+An ask that pauses the run (`HarnessGate`) ends the verb's read of the turn:
+`Session::ask` returns the error after it sends the observer the `escalate`
+decision, which names the call, and the stream is dropped. The client's end-of-turn send never
+happens, so the asked call and every call still open have no row; calls that
+ended earlier were already sent.
+
 ## ACP media beside the unchanged result
 
 The harness path persists received image bytes through the injected kernel blob

@@ -161,7 +161,7 @@ impl RedactingSink<'_> {
     }
 
     /// Every occurrence of every form in a folded text.
-    fn whole_hits(&self, text: &str) -> Vec<Range<usize>> {
+    pub(super) fn whole_hits(&self, text: &str) -> Vec<Range<usize>> {
         (self.forms.iter())
             .flat_map(|form| occurrences(text, form))
             .collect()
@@ -169,7 +169,7 @@ impl RedactingSink<'_> {
 
     /// Before the marker of a folded text a cut ended, the longest tail that is a head of a
     /// form, from [`HEAD_MIN`] bytes.
-    fn cut_head_hit(&self, text: &str) -> Option<Range<usize>> {
+    pub(super) fn cut_head_hit(&self, text: &str) -> Option<Range<usize>> {
         let body = text.strip_suffix(HarnessNotice::MARKER)?;
         let start = (self.forms.iter())
             .filter_map(|form| head_start(body, form))

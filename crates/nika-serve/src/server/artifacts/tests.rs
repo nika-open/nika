@@ -262,8 +262,21 @@ fn a_fan_out_records_one_file_per_item() {
             ],
         ),
     );
+    let mut seat = clean.clone();
+    seat.insert(
+        1,
+        event(
+            EventKind::AgentToolCallObserved,
+            150,
+            &[
+                ("task", "draw".to_owned()),
+                ("harness_tool_call", json!({"kind": "edit"}).to_string()),
+            ],
+        ),
+    );
     let refused = [
         ("an agent frame came from it", agent),
+        ("a seat reported a tool call from it", seat),
         (
             "its gates name two tools",
             fan_out(

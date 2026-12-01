@@ -169,6 +169,23 @@ calls not recorded (`not_recorded`) and whether a row was unreadable
 (`malformed`, for a field over 128 KiB or not a JSON object). A new start, a cache hit or a new
 workflow forgets the task's rows. The fold judges no call and opens no path.
 
+## Born-origin words
+
+`RunView::integrity_note(row)` returns the words for where a task's untrusted
+value was born, and `None` for a trusted row. The storyboard, `nika trace
+outputs` and `nika trace peek` print them and nothing else of their own. A
+value born at a task or at a `group.<name>` fold reads `untrusted input from
+<origin>`. A value born at a declared input reads `from inputs.<name> (<who
+supplied it>, treated as untrusted)`: who supplied it is what the opening
+frame's `inputs` map records for that input (`the file's default`, `given on
+the command line`, `given on the command line in CI`, `read from the
+environment`, `given by the calling program`), and `a launch input` when the
+frame names no origin for it or one this reader does not know. A new opening
+frame forgets the map of the one before. The words judge nothing: the label is
+the runtime's, and the trace's JSON keeps the bare `integrity_source`. The
+origin rides unchanged to every task the value reaches, so the words say where
+the value is from, not that the row's task read the input itself.
+
 ## Recorded terminal outputs
 
 `RunView::workflow_outputs()` returns the terminal frame's recorded outputs:

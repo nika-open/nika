@@ -958,3 +958,89 @@ fn outputs_totals_count_the_call_of_a_run_paused_at_a_seat_gate() {
         )]
     );
 }
+
+/// #1971 · one voice: the storyboard, `outputs` and `peek` print the same
+/// words for the same source. A declared input says who supplied its value
+/// (the opening frame's `inputs` map), an input the frame does not name is
+/// a launch input, and content from outside keeps its label. Whole lines.
+#[test]
+fn an_input_source_reads_the_same_on_the_storyboard_outputs_and_peek() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let text = |key: &'static str, v: &str| KeyValue::new(key, Value::String(v.to_owned()));
+    let sources = [
+        (
+            "a",
+            "inputs.flag",
+            "from inputs.flag (the file's default, treated as untrusted)",
+        ),
+        (
+            "b",
+            "inputs.who",
+            "from inputs.who (given on the command line, treated as untrusted)",
+        ),
+        (
+            "c",
+            "inputs.gone",
+            "from inputs.gone (a launch input, treated as untrusted)",
+        ),
+        ("d", "fetch_top", "untrusted input from fetch_top"),
+    ];
+    let mut events = vec![
+        demo::bare_event(EventKind::WorkflowStarted, 0)
+            .with_field(text("workflow", "w"))
+            .with_field(text("inputs", r#"{"flag":"file","who":"cli-operator"}"#)),
+    ];
+    // One after the other, 5 ms each: no row runs beside another.
+    for (start, (id, source, _)) in (1..).step_by(10).zip(sources) {
+        events.push(
+            demo::bare_event(EventKind::TaskStarted, start)
+                .with_field(text("task", id))
+                .with_field(text("note", "invoke · nika:jq")),
+        );
+        events.push(
+            demo::bare_event(EventKind::TaskCompleted, start + 5)
+                .with_field(text("task", id))
+                .with_field(text("output", "false"))
+                .with_field(text("integrity", "untrusted"))
+                .with_field(text("integrity_source", source)),
+        );
+    }
+    events.push(demo::bare_event(EventKind::WorkflowCompleted, 40));
+    let path = stage("born-origin.ndjson", &events);
+    let trace = path.to_string_lossy();
+    let (view, _) = load_view_and_events(&trace).expect("loads");
+    let story = nika_display::render::frame(&view, &plain(), 0);
+    let table = outputs(&trace, plain());
+    assert_eq!(table.code, exit::OK);
+    for (id, _, words) in sources {
+        let row = view.rows().iter().find(|r| r.id == id).expect("the row");
+        assert_eq!(view.integrity_note(row).as_deref(), Some(words));
+        let on_story: Vec<&str> = (story.iter().map(String::as_str))
+            .filter(|line| line.starts_with(&format!("  ✔  {id}  ")))
+            .collect();
+        assert_eq!(
+            on_story,
+            [format!("  ✔  {id}  invoke · nika:jq · {words}  5ms")]
+        );
+        let on_table: Vec<&str> = (table.text.lines())
+            .filter(|line| line.starts_with(&format!("  {id}  ")))
+            .collect();
+        assert_eq!(
+            on_table,
+            [format!(
+                "  {id}     invoke · nika:jq  5ms    —  false · 5B · {words}"
+            )]
+        );
+        let peeked = peek(&trace, id, false, plain());
+        assert_eq!(peeked.code, exit::OK);
+        let head: Vec<&str> = peeked.text.lines().take(2).collect();
+        assert_eq!(
+            head,
+            [
+                format!("  {id} · invoke · nika:jq"),
+                format!("  5ms · 5B · {words}")
+            ]
+        );
+    }
+}

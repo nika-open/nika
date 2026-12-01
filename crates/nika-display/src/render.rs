@@ -614,9 +614,10 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
         }
         // F-O1 · a task whose value is UNTRUSTED is not a clean success
         // to a reader: the storyboard names where the taint was born (an
-        // ingress task · `inputs.<name>`). Never « recovered »: that word
-        // belongs to the `task_recovered` frame, and a wave of personas
-        // read it as a repair on runs that repaired nothing.
+        // ingress task · `inputs.<name>`), in the words every prose
+        // surface shares (`RunView::integrity_note`). Never « recovered »:
+        // that word belongs to the `task_recovered` frame, and a wave of
+        // personas read it as a repair on runs that repaired nothing.
         // #1281 · a leash-stopped loop's row says how far it got — the
         // failed terminal's note is the start note (`agent · <model>`),
         // the journaled checkpoint carries the turns and the count.
@@ -624,8 +625,8 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
             Some(progress) => format!("{} · {}", row.note, progress.describe()),
             None => row.note.clone(),
         },
-        _ => match row.integrity_source.as_deref() {
-            Some(source) => format!("{} · untrusted input from {source}", row.note),
+        _ => match view.integrity_note(row) {
+            Some(born) => format!("{} · {born}", row.note),
             None => row.note.clone(),
         },
     }

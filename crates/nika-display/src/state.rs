@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use nika_event::{Event, EventKind};
 use nika_types::resource::Value;
 
+mod born_origin;
 mod harness_media;
 mod harness_tool_calls;
 mod seat_failure;
@@ -300,6 +301,8 @@ pub struct RunView {
     /// Which skips were a task's own, and which cancellations they explain.
     skips: skip_cascade::Ledger,
     cleanup: BTreeMap<String, Vec<cleanup::Attachment>>,
+    /// Who supplied each bound input (the opening frame's `inputs` map).
+    input_origins: born_origin::InputOrigins,
 }
 
 mod cleanup;
@@ -331,6 +334,14 @@ impl RunView {
     #[must_use]
     pub fn child(&self, id: &str) -> Option<&crate::run_story::ChildRun> {
         self.children.get(id)
+    }
+
+    /// The words for where `row`'s untrusted value was born (`None` for a
+    /// trusted row): the one voice of every prose surface (`born_origin`).
+    #[must_use]
+    pub fn integrity_note(&self, row: &TaskRow) -> Option<String> {
+        let source = row.integrity_source.as_deref()?;
+        Some(born_origin::words(source, &self.input_origins))
     }
 
     /// Keep the workflow outputs map a terminal frame records: a new start
@@ -473,6 +484,7 @@ impl RunView {
                     .clone_into(&mut self.workflow);
                 self.ceiling_usd = float_field(event, "ceiling_usd");
                 self.permits = str_field(event, "permits").map(str::to_owned);
+                self.input_origins = born_origin::InputOrigins::of(event);
             }
             EventKind::TaskScheduled => {
                 self.touch(event, TaskState::Pending);

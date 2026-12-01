@@ -171,8 +171,9 @@ tasks:
     invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}", create_dirs: true } }
 "#;
 
-/// The length of a run of the file's bytes no journaled file may hold.
-const WINDOW: usize = 64;
+/// The length of a run of the file's bytes no journaled file may hold: short
+/// enough to see the start of a value in a name cut at 80 characters.
+const WINDOW: usize = 24;
 
 /// `len` bytes from a fixed seed (splitmix64): no run of them repeats by chance.
 fn seeded_bytes(len: usize, seed: u64) -> Vec<u8> {
@@ -482,4 +483,88 @@ fn a_resumed_binary_copy_reads_the_file_again_and_serves_the_write() {
         std::fs::read(room.join("out/page.bin")).expect("the copy") == edited,
         "the destination holds the edited bytes"
     );
+}
+
+/// A read per file, then a write per page read: the items of the second
+/// fan-out are the pages themselves.
+const COPY_EACH: &str = r#"nika: copy-each
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+tasks:
+  pages:
+    for_each: { items: ["a.bin", "b.bin", "c.bin"], max_parallel: 1 }
+    invoke: { tool: "nika:read", args: { path: "./in/${{ item }}", binary: true } }
+  copies:
+    with: { pages: "${{ tasks.pages.output }}" }
+    for_each: { items: "${{ with.pages }}", max_parallel: 1 }
+    invoke: { tool: "nika:write", args: { path: "./out/${{ index }}.bin", content: "${{ item }}", create_dirs: true } }
+"#;
+
+/// A fan-out names each item on its rows, on its notes and in the error of
+/// an item that failed. Over pages read as bytes, with one write that fails,
+/// the journal names them by length and digest and holds no run of a file.
+#[test]
+fn a_fan_out_over_binary_pages_journals_no_run_of_a_file() {
+    let pages: Vec<Vec<u8>> = (0..3u64)
+        .map(|n| seeded_bytes(8 * 1024, 0x6661_6e00 + n))
+        .collect();
+    let room = tempfile::tempdir().expect("isolated room");
+    let room = room.path();
+    std::fs::create_dir_all(room.join("in")).expect("in");
+    for (name, bytes) in ["a.bin", "b.bin", "c.bin"].iter().zip(&pages) {
+        std::fs::write(room.join("in").join(name), bytes).expect("source");
+    }
+    std::fs::write(room.join("each.nika"), COPY_EACH).expect("workflow");
+    // The second write has nowhere to go: its destination is a directory.
+    std::fs::create_dir_all(room.join("out/1.bin")).expect("a directory in the way");
+    let run = nika(room, &["run", "each.nika", "--json", "--color", "never"]);
+    assert_ne!(run.status.code(), Some(0), "{}", said(&run));
+
+    let raw = std::fs::read_to_string(journal(room)).expect("journal");
+    let failed = frames(&raw, "task_failed", "copies");
+    assert_eq!(failed.len(), 1, "the fan-out fails once: {}", said(&run));
+    let rows = carried(&failed[0], "items");
+    let told: Vec<(String, String)> = (rows.as_array().expect("rows").iter())
+        .map(|row| {
+            let word = |key: &str| row[key].as_str().expect("a text").to_owned();
+            (word("status"), word("item"))
+        })
+        .collect();
+    // A batch stops at its first failure: the third page is never started.
+    let named: Vec<(String, String)> = (["ok", "failed", "never_started"].iter().zip(&pages))
+        .map(|(status, bytes)| {
+            let marker = serde_json::json!({
+                "bytes_base64": null,
+                "bytes_withheld": { "len": bytes.len(), "sha256": sha256_hex(bytes) },
+                "len": bytes.len(),
+            });
+            let mut name: String = marker.to_string().chars().take(79).collect();
+            name.push('…');
+            ((*status).to_owned(), name)
+        })
+        .collect();
+    assert_eq!(told, named, "each item is named by its length and digest");
+
+    // The batch failed, so its writes are no settled successes: the one copy
+    // it made stays where it was written. The journal, the stream a caller
+    // reads and every file under `.nika/` hold no run of a page.
+    assert!(
+        std::fs::read(room.join("out/0.bin")).expect("the first copy") == pages[0],
+        "the first page is copied, and stays in place"
+    );
+    let (files, _, _) = dot_nika(room);
+    for (at, bytes) in pages.iter().enumerate() {
+        let encoded = base64(bytes);
+        let runs = runs_of(bytes, &encoded);
+        let found = holding(&files, &runs);
+        assert!(
+            found.is_empty(),
+            "files under .nika/ hold a run of page {at}: {found:?}"
+        );
+        assert!(
+            !holds(&run.stdout, &runs),
+            "the --json stream holds a run of page {at}"
+        );
+    }
 }

@@ -7,7 +7,7 @@
 
 use crate::flow::{fmt_wall_ms, lane_marks};
 use crate::format::fmt_cost_usd;
-use crate::state::{RunView, TaskRow, TaskState};
+use crate::state::{GATE_CLOSED_NOTE, RunView, TaskRow, TaskState};
 use crate::theme::{Role, Theme};
 
 /// Widest the note column grows before the time column floats free —
@@ -580,7 +580,16 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
         // and a task that SUCCEEDED has no error to read, so the
         // consumer is a dead path. That is the gate working. Naming the
         // outcome is what turns it from a wall into a sentence.
-        (TaskState::Cancelled, "gate: an edge did not admit") => {
+        //
+        // A producer that its OWN gate skipped is the one case that is no
+        // block: the skip spreads to what waits on it. The row reads as a
+        // skip (glyph, note and meter alike) and the record keeps its
+        // `cancelled` status. A producer skipped over an ERROR (`on_error:
+        // { skip: true }`) is not that case: its fallout stays `blocked`.
+        (TaskState::Cancelled, GATE_CLOSED_NOTE) => {
+            if let Some(producer) = view.skipped_upstream(&row.id) {
+                return format!("skipped · {producer} was skipped");
+            }
             match view.blocked_by(&row.id) {
                 Some(producer) => {
                     let settled = view.rows().iter().find(|r| r.id == producer).map_or(
@@ -589,6 +598,10 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
                             TaskState::Ok => "ok",
                             TaskState::Failed => "failed",
                             TaskState::Skipped => "skipped",
+                            // as the producer's own row reads
+                            TaskState::Cancelled if view.skipped_upstream(producer).is_some() => {
+                                "skipped"
+                            }
                             TaskState::Cancelled => "blocked",
                             _ => "never settled",
                         },
@@ -618,13 +631,15 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
     }
 }
 
-/// The row's glyph — the ONE render-level override: a cache-hit row is
+/// The row's glyph — the render-level overrides: a cache-hit row is
 /// Ok in the fold (the value is real) but reads as the skip family
-/// (`↷` · it never ran HERE), so green stays reserved for work done.
+/// (`↷` · it never ran HERE), so green stays reserved for work done; a
+/// row cancelled only because its producer's own gate skipped it reads as
+/// the skip it is ([`RunView::skipped_upstream`]), never as a block.
 // `&Theme` to match the `task_line` borrow that threads it here.
 #[allow(clippy::trivially_copy_pass_by_ref)]
-fn row_glyph(row: &TaskRow, theme: &Theme, tick: usize) -> String {
-    if row.cached {
+fn row_glyph(row: &TaskRow, view: &RunView, theme: &Theme, tick: usize) -> String {
+    if row.cached || view.skipped_upstream(&row.id).is_some() {
         return theme.glyph(TaskState::Skipped, tick);
     }
     // A RUNNING row animates in its verb's OWN motion (the website's
@@ -692,10 +707,10 @@ fn task_line(
             format!(
                 "{}{}",
                 if theme.ascii { ">" } else { "↳" },
-                row_glyph(row, theme, tick)
+                row_glyph(row, view, theme, tick)
             )
         } else {
-            row_glyph(row, theme, tick)
+            row_glyph(row, view, theme, tick)
         },
         row.id,
         theme.paint(Role::Dim, &note),

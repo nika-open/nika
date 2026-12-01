@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A native binary copy (`nika:read` with `binary: true` into `nika:write`)
+//! through the real builtins: the journal records the bytes it moved by
+//! length and digest, and the live record keeps them for the write.
+
+use base64::Engine as _;
+use nika_kernel::fs::FsReadDyn as _;
+use nika_kernel_mock::{MockClock, MockFs, MockHttp, MockProvider, MockShell};
+use nika_providers::{ProviderRegistry, ProvidersConfig};
+use serde_json::json;
+
+use super::*;
+use crate::resume::{PriorSuccess, ResumePlan, fields};
+
+type Builtins = nika_builtin::BuiltinDispatcher<
+    MockFs,
+    MockHttp,
+    MockClock,
+    nika_builtin::NullEmitter,
+    nika_builtin::NonInteractive,
+    nika_builtin::NoWorkflow,
+>;
+
+const SOURCE: &str = "./in/page.bin";
+const COPY: &str = "./out/page.bin";
+
+const WORKFLOW: &str = r#"nika: copy-bytes
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+  w:
+    with: { b: "${{ tasks.r.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}", create_dirs: true } }
+outputs:
+  page: ${{ tasks.r.output }}
+  written: ${{ tasks.w.output }}
+"#;
+
+/// `len` bytes that are no text, from `seed` (a linear congruential walk).
+fn page(len: usize, seed: u32) -> Vec<u8> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state.to_le_bytes()[3]
+        })
+        .collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// What the journal carries in place of a binary read of `bytes`.
+fn marker(bytes: &[u8]) -> Value {
+    json!({
+        "bytes_base64": null,
+        "bytes_withheld": {"len": bytes.len(), "sha256": sha256_hex(bytes)},
+        "len": bytes.len(),
+    })
+}
+
+/// Run the copy over `fs`, serving `plan` when a resume hands one.
+async fn run(fs: &MockFs, plan: Option<ResumePlan>) -> (RunOutcome, Vec<Event>) {
+    let wf = nika_schema::parse(
+        WORKFLOW,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "fixture checks: {:?}", report.findings);
+    let builtins = Arc::new(Builtins::new(
+        Arc::new(fs.clone()),
+        Arc::new(MockHttp::new()),
+        Arc::new(MockClock::new()),
+        Arc::new(nika_builtin::NullEmitter::default()),
+        Arc::new(nika_builtin::NonInteractive::default()),
+        Arc::new(nika_builtin::NoWorkflow::default()),
+    ));
+    let invoke = Arc::new(InvokeVerb::new(Arc::clone(&builtins)));
+    let mut runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(
+            Arc::new(ProviderRegistry::without_http(ProvidersConfig::default())),
+            "mock/echo",
+        ),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::clone(&builtins),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::default(),
+    );
+    if let Some(plan) = plan {
+        runtime = runtime.with_resume_plan(plan);
+    }
+    let mut sink = VecSink::new();
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    (outcome, sink.into_events())
+}
+
+/// The kinds of the frames naming `task`, in order.
+fn kinds(events: &[Event], task: &str) -> Vec<EventKind> {
+    (events.iter())
+        .filter(|event| event.str_field("task") == Some(task))
+        .map(|event| event.kind)
+        .collect()
+}
+
+/// The one frame of `kind` naming `task`.
+fn frame<'a>(events: &'a [Event], kind: EventKind, task: &str) -> &'a Event {
+    let found: Vec<&Event> = (events.iter())
+        .filter(|event| event.kind == kind && event.str_field("task") == Some(task))
+        .collect();
+    assert_eq!(found.len(), 1, "exactly one {kind:?} for {task}");
+    found[0]
+}
+
+/// A field of `frame`, read as the JSON text it carries.
+fn carried(frame: &Event, key: &str) -> Value {
+    let text = frame
+        .str_field(key)
+        .unwrap_or_else(|| panic!("the frame carries `{key}`"));
+    serde_json::from_str(text).expect("JSON text")
+}
+
+async fn stored(fs: &MockFs, path: &str) -> Vec<u8> {
+    fs.read(std::path::Path::new(path))
+        .await
+        .unwrap_or_else(|error| panic!("{path} is stored: {error}"))
+        .to_vec()
+}
+
+#[tokio::test]
+async fn a_binary_copy_journals_its_bytes_by_length_and_digest_and_still_writes_them() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (outcome, events) = run(&fs, None).await;
+    assert!(outcome.ok, "{events:?}");
+
+    // The live record keeps the bytes, so the write of the same run copies them.
+    let encoded = (outcome.records["r"].output["bytes_base64"].as_str())
+        .expect("the record keeps the base64 text")
+        .to_owned();
+    let decoded = base64::engine::general_purpose::STANDARD.decode(&encoded);
+    assert_eq!(decoded.expect("base64"), bytes);
+    assert!(stored(&fs, COPY).await == bytes, "the copy is identical");
+    assert_eq!(
+        outcome.outputs["page"]["bytes_base64"],
+        json!(encoded.as_str())
+    );
+
+    // The journal says that bytes moved and which: one projection, every copy.
+    let read = frame(&events, EventKind::TaskCompleted, "r");
+    assert_eq!(carried(read, fields::OUTPUT), marker(&bytes));
+    assert_eq!(carried(read, "outcome")["payload"]["value"], marker(&bytes));
+    let terminal = (events.iter())
+        .find(|event| event.kind == EventKind::WorkflowCompleted)
+        .expect("the run completes");
+    assert_eq!(
+        carried(terminal, "outputs"),
+        json!({"page": marker(&bytes), "written": COPY})
+    );
+    let run_of_bytes = &encoded[..64];
+    for event in &events {
+        for kv in &event.fields {
+            if let FieldValue::String(text) = &kv.value {
+                assert!(
+                    !text.contains(run_of_bytes),
+                    "{:?} carries the bytes in `{}`",
+                    event.kind,
+                    kv.key
+                );
+            }
+        }
+    }
+}
+
+/// The digest is the file's, whatever its length: the journal's measure
+/// decodes exactly the text `nika:read` writes, with no padding, one `=`,
+/// two, and for a file that holds nothing.
+#[tokio::test]
+async fn every_length_of_file_is_measured_as_the_bytes_it_holds() {
+    for len in [0, 1, 2, 3, 4, 5, 6, 7, 1023, 1024, 1025] {
+        let bytes = page(len, 99);
+        let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+        let (outcome, events) = run(&fs, None).await;
+        assert!(outcome.ok, "{len}: {events:?}");
+        let read = frame(&events, EventKind::TaskCompleted, "r");
+        assert_eq!(carried(read, fields::OUTPUT), marker(&bytes), "{len} bytes");
+        assert!(stored(&fs, COPY).await == bytes, "{len} bytes are copied");
+    }
+}
+
+/// The record of the read as an earlier engine journaled it: its bytes inline.
+fn inline_read(first: &RunOutcome, events: &[Event]) -> ResumePlan {
+    let read = frame(events, EventKind::TaskCompleted, "r");
+    let inline = PriorSuccess::new(
+        read.str_field(fields::DEF_HASH)
+            .expect("stamped")
+            .to_owned(),
+        read.str_field(fields::INPUT_HASH)
+            .expect("stamped")
+            .to_owned(),
+        first.records["r"].output.clone(),
+    );
+    ResumePlan::from([("r".to_owned(), inline)])
+}
+
+/// A journal written by an earlier engine holds the bytes inline: a resume
+/// serves it as it always did, and the frame that says so withholds the
+/// bytes it served.
+#[tokio::test]
+async fn cache_hit_withholds_inline_bytes() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (first, events) = run(&fs, None).await;
+    assert!(first.ok, "{events:?}");
+    let plan = inline_read(&first, &events);
+
+    // The source changed since: a served read does not see it.
+    let later = MockFs::new().with_file(SOURCE, page(2000, 31));
+    let (resumed, events) = run(&later, Some(plan)).await;
+    assert!(resumed.ok, "{events:?}");
+    let read = kinds(&events, "r");
+    assert!(
+        read.contains(&EventKind::TaskCacheHit) && !read.contains(&EventKind::TaskStarted),
+        "inline bytes are served as before: {read:?}"
+    );
+    assert!(
+        stored(&later, COPY).await == bytes,
+        "the write receives the bytes the journal served"
+    );
+    let hit = frame(&events, EventKind::TaskCacheHit, "r");
+    assert_eq!(carried(hit, fields::OUTPUT), marker(&bytes));
+    assert_eq!(carried(hit, "outcome")["payload"]["value"], marker(&bytes));
+}

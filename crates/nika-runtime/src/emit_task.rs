@@ -6,6 +6,7 @@
 //! 1500-line file cap; this trio is the cohesive cut).
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
@@ -30,6 +31,22 @@ pub(crate) fn journaled(value: &Value) -> Cow<'_, Value> {
         Cow::Owned(without_bytes(value))
     } else {
         Cow::Borrowed(value)
+    }
+}
+
+/// The run's resolved `outputs:` map as its terminal frame journals it: each
+/// value through [`journaled`]. Borrowed when no value holds opaque bytes.
+pub(crate) fn journaled_outputs(
+    outputs: &BTreeMap<String, Value>,
+) -> Cow<'_, BTreeMap<String, Value>> {
+    if outputs.values().any(holds_bytes) {
+        Cow::Owned(
+            (outputs.iter())
+                .map(|(name, value)| (name.clone(), journaled(value).into_owned()))
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(outputs)
     }
 }
 

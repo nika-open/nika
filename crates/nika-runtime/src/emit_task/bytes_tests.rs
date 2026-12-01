@@ -209,3 +209,21 @@ fn the_projection_reaches_every_depth_and_replaces_only_the_bytes() {
         })
     );
 }
+
+#[test]
+fn the_outputs_map_is_journaled_through_the_same_projection() {
+    let plain: BTreeMap<String, Value> =
+        BTreeMap::from([("n".to_owned(), json!(1)), ("said".to_owned(), json!("hi"))]);
+    assert!(
+        matches!(journaled_outputs(&plain), Cow::Borrowed(_)),
+        "a map without opaque bytes is journaled as it is"
+    );
+    let mut returned = plain.clone();
+    returned.insert("page".to_owned(), json!({"bytes_base64": FOUR, "len": 4}));
+    let mut expected = plain;
+    expected.insert(
+        "page".to_owned(),
+        json!({"bytes_base64": null, "bytes_withheld": kept(4, FOUR_SHA), "len": 4}),
+    );
+    assert_eq!(*journaled_outputs(&returned), expected);
+}

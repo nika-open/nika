@@ -1183,6 +1183,7 @@ pub fn nika_cap::pure_internal_for_all_calls(tool: &str) -> bool
 pub fn nika_cap::read_slot_paths(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> alloc::vec::Vec<nika_cap::SlotPath>
 pub fn nika_cap::required_fs_directions(tool: &str) -> core::option::Option<(bool, bool)>
 pub fn nika_cap::secondary_read_slots<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
+pub const fn nika_cap::shell_expands(c: char) -> bool
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static str>
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool

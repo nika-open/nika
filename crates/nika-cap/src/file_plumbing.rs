@@ -169,13 +169,42 @@ fn shell_segments(line: &str) -> impl Iterator<Item = &str> {
     line.split(['|', ';', '&', '`'])
 }
 
-/// Whitespace tokens of one simple-command, quotes stripped.
+/// Whitespace tokens of one simple-command, the quotes around each one
+/// stripped. The split is at white space, inside quotes too.
 fn command_tokens(segment: &str) -> Vec<&str> {
     segment
         .split_whitespace()
         .map(|t| t.trim_matches(|c| c == '"' || c == '\''))
         .filter(|t| !t.is_empty())
         .collect()
+}
+
+/// A character `sh -c` expands, substitutes or groups on. One list: the
+/// shell-mode floor of the exec runner refuses a line that holds one, and
+/// the door of a resolved shell line refuses a file command's operand that
+/// holds one ([`file_plumbing_resolved_escape_shell`]).
+#[must_use]
+pub const fn shell_expands(c: char) -> bool {
+    matches!(c, '$' | '`' | '*' | '?' | '[' | '{' | '~' | '(')
+}
+
+/// A word of a shell line as `sh` reads it: quotes and backslashes are
+/// syntax of the shell, gone from the word the command receives. `None`
+/// when the word holds none of them and so reads as written.
+fn sh_reading(word: &str) -> Option<String> {
+    let syntax = |c: char| matches!(c, '\'' | '"' | '\\');
+    word.contains(syntax)
+        .then(|| word.chars().filter(|c| !syntax(*c)).collect())
+}
+
+/// Is `word` the command word of a file command, as written or as the
+/// shell reads it ([`sh_reading`])?
+fn names_file_command(word: &str) -> bool {
+    let names = |word: &str| {
+        let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+        FILE_PLUMBING_PROGRAMS.contains(&base)
+    };
+    names(word) || sh_reading(word).is_some_and(|read| names(&read))
 }
 
 /// File-plumbing argv whose path operand is computed (`${{ }}`).
@@ -191,11 +220,7 @@ pub fn file_plumbing_computed_operand(program: &str, args: &[&str]) -> bool {
 pub fn file_plumbing_computed_shell(line: &str) -> bool {
     for segment in shell_segments(line) {
         let tokens = command_tokens(segment);
-        if tokens.is_empty() || tokens[0].contains("${{") {
-            continue;
-        }
-        let base = tokens[0].rsplit(['/', '\\']).next().unwrap_or(tokens[0]);
-        if !FILE_PLUMBING_PROGRAMS.contains(&base) {
+        if tokens.is_empty() || tokens[0].contains("${{") || !names_file_command(tokens[0]) {
             continue;
         }
         if tokens[1..].iter().any(|t| t.contains("${{")) {
@@ -214,6 +239,11 @@ pub fn file_plumbing_computed_shell(line: &str) -> bool {
 /// line is still this door (`cat /etc/passwd; echo ${{ x }}`). `admits`
 /// is asked about the folded path, as in [`file_plumbing_host_escape`].
 ///
+/// A word is judged as written and as the shell reads it: `sh` removes
+/// the quotes and the backslashes of a word before the command receives
+/// it, so the door removes them before it folds the path. The command
+/// word is read the same way. The word returned is the one written.
+///
 /// This reads the line an author wrote. A line the run has resolved goes
 /// to [`file_plumbing_resolved_escape_shell`].
 #[must_use]
@@ -229,9 +259,10 @@ pub fn file_plumbing_host_escape_shell<'a>(
 /// template is left in such a line, so every command word and every
 /// operand is judged whatever characters it holds.
 ///
-/// The shell rewrites a word that starts with `~` or `$` before the command
-/// sees it, and this door cannot know into what: such an operand is the
-/// one returned, and `admits` is not asked.
+/// The shell rewrites a word that holds a character it expands
+/// ([`shell_expands`]) before the command receives it, and this door
+/// cannot know into what: such an operand is the one returned, wherever
+/// it points, and `admits` is not asked.
 #[must_use]
 pub fn file_plumbing_resolved_escape_shell<'a>(
     line: &'a str,
@@ -249,19 +280,18 @@ fn shell_escape<'a>(
 ) -> Option<&'a str> {
     for segment in shell_segments(line) {
         let tokens = command_tokens(segment);
-        if tokens.is_empty() || words.defers(tokens[0]) {
-            continue;
-        }
-        let base = tokens[0].rsplit(['/', '\\']).next().unwrap_or(tokens[0]);
-        if !FILE_PLUMBING_PROGRAMS.contains(&base) {
+        if tokens.is_empty() || words.defers(tokens[0]) || !names_file_command(tokens[0]) {
             continue;
         }
         for operand in &tokens[1..] {
             if operand.starts_with('-') && *operand != "-" {
                 continue;
             }
-            let rewritten = words == Words::Resolved && operand.starts_with(['~', '$']);
-            if rewritten || leaves_every_grant(operand, cwd, admits, words) {
+            if words == Words::Resolved && operand.contains(shell_expands) {
+                return Some(*operand);
+            }
+            let leaves = |word: &str| leaves_every_grant(word, cwd, admits, words);
+            if leaves(operand) || sh_reading(operand).is_some_and(|read| leaves(&read)) {
                 return Some(*operand);
             }
         }
@@ -694,11 +724,117 @@ mod tests {
             resolve_file_operand("~/x", Some("/srv/app"), Words::Resolved).as_deref(),
             Some("/srv/app/~/x")
         );
-        // A word that does not open with one of the two is judged as before.
+        // On a shell line the place of the character in the word does not
+        // matter (`a_resolved_shell_word_the_shell_expands_is_refused_wherever_it_points`).
         assert_eq!(
             file_plumbing_resolved_escape_shell("cat /srv/data/a~b", None, |_| true),
-            None
+            Some("/srv/data/a~b")
         );
+    }
+
+    /// On a shell line a word is judged as written and as the shell reads
+    /// it, its quotes and backslashes gone, and the command word is read the
+    /// same way: `admits` is asked about the path the command receives. The
+    /// word returned is the one written.
+    #[test]
+    fn a_shell_word_is_judged_as_the_shell_reads_it() {
+        // (line, what `admits` is asked, in order)
+        let rows: &[(&str, &[&str])] = &[
+            ("cat a/'..'/'..'/x", &["../x"]),
+            ("cat a/\"..\"/\"..\"/x", &["../x"]),
+            ("cat a/.\\./.\\./x", &["../x"]),
+            (
+                "cat /srv/data/'..'/other/notes.txt",
+                &["/srv/data/'..'/other/notes.txt", "/srv/other/notes.txt"],
+            ),
+            (
+                "cat /srv/data/.\\./other/notes.txt",
+                &["/srv/data/.\\./other/notes.txt", "/srv/other/notes.txt"],
+            ),
+            ("c'a't /srv/other/notes.txt", &["/srv/other/notes.txt"]),
+            ("c\\at /srv/other/notes.txt", &["/srv/other/notes.txt"]),
+            ("cat \"/srv/data/notes.txt\"", &["/srv/data/notes.txt"]),
+        ];
+        for (line, asked) in rows {
+            assert_eq!(judged_shell(line, None), *asked, "authored {line}");
+            let seen = std::cell::RefCell::new(Vec::new());
+            let hit = file_plumbing_resolved_escape_shell(line, None, |p| {
+                seen.borrow_mut().push(p.to_owned());
+                true
+            });
+            assert_eq!(hit, None, "resolved {line}");
+            assert_eq!(seen.into_inner(), *asked, "resolved {line}");
+        }
+        let in_data = |p: &str| crate::glob_admits("/srv/data/**", p);
+        for (line, word) in [
+            ("cat a/'..'/'..'/x", "a/'..'/'..'/x"),
+            ("cat a/.\\./.\\./x", "a/.\\./.\\./x"),
+            (
+                "cat /srv/data/\"..\"/other/notes.txt",
+                "/srv/data/\"..\"/other/notes.txt",
+            ),
+            ("c'a't /srv/other/notes.txt", "/srv/other/notes.txt"),
+        ] {
+            assert_eq!(
+                file_plumbing_host_escape_shell(line, None, in_data),
+                Some(word),
+                "authored {line}"
+            );
+            assert_eq!(
+                file_plumbing_resolved_escape_shell(line, None, in_data),
+                Some(word),
+                "resolved {line}"
+            );
+        }
+    }
+
+    /// The door splits a line at white space, inside quotes too: a quoted
+    /// name with a space is two words for it, each judged on its own. The
+    /// rows pin what it does today.
+    #[test]
+    fn a_quoted_name_with_a_space_is_two_words_for_the_door() {
+        assert_eq!(
+            judged_shell("cat 'my file.txt'", None),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            judged_shell("cat '/srv/data/my file.txt'", None),
+            vec!["/srv/data/my".to_owned()]
+        );
+    }
+
+    /// On a resolved shell line a file command's operand that holds a
+    /// character the shell expands is refused wherever it points, and
+    /// `admits` is not asked: absolute, under a `cwd:`, or inside the tree.
+    /// The same word in an argv is a name.
+    #[test]
+    fn a_resolved_shell_word_the_shell_expands_is_refused_wherever_it_points() {
+        // (operand, cwd)
+        let rows: &[(&str, Option<&str>)] = &[
+            ("/srv/data/$X/notes.txt", None),
+            ("/srv/data/a*.txt", None),
+            ("/srv/data/a?.txt", None),
+            ("/srv/data/{a,b}.txt", None),
+            ("/srv/data/a~b", None),
+            ("sub/$X/notes.txt", Some("/srv/ws")),
+            ("sub/$X/notes.txt", None),
+        ];
+        for (operand, cwd) in rows {
+            let line = format!("cat {operand}");
+            let asked = std::cell::Cell::new(false);
+            let hit = file_plumbing_resolved_escape_shell(&line, *cwd, |_| {
+                asked.set(true);
+                true
+            });
+            assert_eq!(hit, Some(*operand), "shell {line:?} under cwd {cwd:?}");
+            assert!(!asked.get(), "{line:?}: the grants are not asked");
+            let args = [*operand];
+            assert_eq!(
+                file_plumbing_resolved_escape("cat", &args, *cwd, |_| true),
+                None,
+                "argv {operand:?} under cwd {cwd:?}"
+            );
+        }
     }
 
     #[test]

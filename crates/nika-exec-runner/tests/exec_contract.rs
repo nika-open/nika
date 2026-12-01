@@ -386,8 +386,10 @@ async fn assert_door_rows_as(rows: &[DoorRow], pre_validated: bool) {
 }
 
 /// [`assert_door_rows_as`] in the forms named: `argv`, `shell`, or both.
+/// Every row is run, and the rows that differ are named together.
 async fn assert_door_rows_in(rows: &[DoorRow], forms: &[&str], pre_validated: bool) {
     let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
+    let mut wrong: Vec<String> = Vec::new();
     for row in rows {
         let words: Vec<&str> = row.argv.iter().map(String::as_str).collect();
         for form in forms.iter().copied() {
@@ -408,17 +410,23 @@ async fn assert_door_rows_in(rows: &[DoorRow], forms: &[&str], pre_validated: bo
             }
             command.sandbox = Some(spec);
             let context = format!("{form} {words:?} under `{}` (cwd {:?})", row.grant, row.cwd);
-            match (&row.refused, shell.run(command).await) {
-                (Some(operand), Err(ShellError::Blocked { reason })) => {
-                    assert_eq!(reason, door_refusal(operand), "{context}");
-                }
-                (None, Ok(result)) => {
-                    assert_eq!(result.stdout.trim(), "CONFINED", "{context}");
-                }
-                (expected, other) => panic!("{context}: expected {expected:?}, got {other:?}"),
+            let expected = row.refused.as_deref().map(door_refusal);
+            let got = match shell.run(command).await {
+                Err(ShellError::Blocked { reason }) => Err(reason),
+                Ok(result) => Ok(result.stdout.trim().to_owned()),
+                Err(other) => Err(format!("{other:?}")),
+            };
+            let agrees = match (&expected, &got) {
+                (Some(refusal), Err(reason)) => refusal == reason,
+                (None, Ok(stdout)) => stdout == "CONFINED",
+                _ => false,
+            };
+            if !agrees {
+                wrong.push(format!("{context}: expected {expected:?}, got {got:?}"));
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The door judges the path an operand names, on the read and on the write
@@ -620,9 +628,10 @@ async fn a_word_the_shell_rewrites_is_refused_on_a_shell_line_and_a_name_in_an_a
 
 /// On a shell line a relative operand is placed under the working
 /// directory only when the shell leaves it as written. One that holds a
-/// character the shell expands is refused, as any relative operand that
-/// leaves the workspace was before the door placed one. The same words in
-/// an argv are names, and the grants are asked about them.
+/// character the shell expands is refused, like every such word of a
+/// shell line (`a_word_the_shell_expands_is_refused_wherever_it_points`).
+/// The same words in an argv are names, and the grants are asked about
+/// them.
 #[tokio::test]
 async fn a_relative_operand_the_shell_expands_is_not_placed() {
     let here = std::env::current_dir().unwrap();
@@ -644,6 +653,103 @@ async fn a_relative_operand_the_shell_expands_is_not_placed() {
         .map(|argv| door_row(READ, &shared, None, argv, None))
         .collect();
     assert_door_rows_in(&named, &["argv"], false).await;
+}
+
+/// On a shell line the door judges a word as the shell reads it, its
+/// quotes and backslashes gone, and reads the command word the same way.
+/// The refusal names the word as written. These are ordinary lines: the
+/// floor lets quotes and backslashes through. A quoted name with a space
+/// reaches the backend where it did before, and the same words in an argv
+/// are names, since nothing reads a quote there.
+#[tokio::test]
+async fn a_shell_word_is_judged_as_the_shell_reads_it() {
+    let here = std::env::current_dir().unwrap();
+    let all = format!("{}/**", here.to_string_lossy());
+    let data = "/srv/data/**";
+    let refused: [(&str, &[&str], &str); 8] = [
+        (&all, &["cat", "a/'..'/'..'/x"], "a/'..'/'..'/x"),
+        (&all, &["cat", "a/\"..\"/\"..\"/x"], "a/\"..\"/\"..\"/x"),
+        (&all, &["cat", "a/.\\./.\\./x"], "a/.\\./.\\./x"),
+        (
+            data,
+            &["cat", "/srv/data/'..'/other/notes.txt"],
+            "/srv/data/'..'/other/notes.txt",
+        ),
+        (
+            data,
+            &["cat", "/srv/data/\"..\"/other/notes.txt"],
+            "/srv/data/\"..\"/other/notes.txt",
+        ),
+        (
+            data,
+            &["cat", "/srv/data/.\\./other/notes.txt"],
+            "/srv/data/.\\./other/notes.txt",
+        ),
+        (
+            data,
+            &["c'a't", "/srv/other/notes.txt"],
+            "/srv/other/notes.txt",
+        ),
+        (
+            data,
+            &["c\\at", "/srv/other/notes.txt"],
+            "/srv/other/notes.txt",
+        ),
+    ];
+    let on_a_shell_line: Vec<DoorRow> = refused
+        .iter()
+        .map(|(grant, argv, word)| door_row(READ, grant, None, argv, Some(word)))
+        .collect();
+    assert_door_rows_in(&on_a_shell_line, &["shell"], false).await;
+    let admitted = [
+        door_row(READ, &all, None, &["cat", "'my file.txt'"], None),
+        door_row(READ, data, None, &["cat", "'/srv/data/my file.txt'"], None),
+        door_row(READ, data, None, &["cat", "\"/srv/data/notes.txt\""], None),
+    ];
+    assert_door_rows_in(&admitted, &["shell"], false).await;
+    let in_an_argv = [
+        door_row(READ, &all, None, &["cat", "a/'..'/'..'/x"], None),
+        door_row(
+            READ,
+            data,
+            None,
+            &["cat", "/srv/data/'..'/other/notes.txt"],
+            None,
+        ),
+    ];
+    assert_door_rows_in(&in_an_argv, &["argv"], false).await;
+}
+
+/// On a shell line a file command's operand that holds a character the
+/// shell expands is refused wherever it points: absolute, under a `cwd:`,
+/// or inside the tree. The door cannot name the path such a word becomes.
+/// The rows are pre-validated commands: the floor refuses these characters
+/// on any other shell line before this door. The same words in an argv are
+/// names, and the grants are asked about them.
+#[tokio::test]
+async fn a_word_the_shell_expands_is_refused_wherever_it_points() {
+    let here = std::env::current_dir().unwrap();
+    let all = format!("{}/**", here.to_string_lossy());
+    let data = "/srv/data/**";
+    let ws = "/srv/ws/**";
+    let words: [(&str, Option<&str>, &str); 6] = [
+        (data, None, "/srv/data/$X/notes.txt"),
+        (data, None, "/srv/data/a*.txt"),
+        (data, None, "/srv/data/${{x/notes.txt"),
+        (ws, Some("/srv/ws"), "sub/$X/notes.txt"),
+        (ws, Some("/srv/ws"), "sub/a?.txt"),
+        (&all, None, "sub/$X/notes.txt"),
+    ];
+    let refused: Vec<DoorRow> = words
+        .iter()
+        .map(|(grant, cwd, word)| door_row(READ, grant, *cwd, &["cat", word], Some(word)))
+        .collect();
+    assert_door_rows_in(&refused, &["shell"], true).await;
+    let named: Vec<DoorRow> = words
+        .iter()
+        .map(|(grant, cwd, word)| door_row(READ, grant, *cwd, &["cat", word], None))
+        .collect();
+    assert_door_rows_in(&named, &["argv"], true).await;
 }
 
 /// A cwd that is not text gives a relative operand no place this door can
@@ -713,7 +819,9 @@ async fn a_root_entry_admits_every_absolute_path_at_the_door() {
 /// The door judges every operand of a command the run has resolved,
 /// whatever characters the operand holds, and resolves a relative one
 /// against the cwd it is given, whatever characters that holds. The rows
-/// are pre-validated commands, so the shell form reaches the door too.
+/// are pre-validated commands, so the shell form reaches the door too. On
+/// a shell line `${{` holds characters the shell expands, so the last word
+/// is a name in an argv only.
 #[tokio::test]
 async fn a_resolved_operand_is_judged_whatever_its_text_holds() {
     let rows = [
@@ -738,15 +846,16 @@ async fn a_resolved_operand_is_judged_whatever_its_text_holds() {
             &["cat", "../../x"],
             Some("../../x"),
         ),
-        door_row(
-            READ,
-            "/srv/data/**",
-            None,
-            &["cat", "/srv/data/${{x/notes.txt"],
-            None,
-        ),
     ];
     assert_door_rows_as(&rows, true).await;
+    let a_name = [door_row(
+        READ,
+        "/srv/data/**",
+        None,
+        &["cat", "/srv/data/${{x/notes.txt"],
+        None,
+    )];
+    assert_door_rows_in(&a_name, &["argv"], true).await;
 }
 
 /// What the OS jail itself does with a read outside its grant, measured

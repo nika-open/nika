@@ -492,6 +492,80 @@ fn a_file_command_operand_is_judged_on_the_path_it_names() {
     assert!(scan_escapes(&computed).is_empty());
 }
 
+/// On a `shell:` line a word of a file command is judged as the shell reads
+/// it, its quotes and backslashes gone, and the command word is read the
+/// same way. The finding names the word as written. A quoted name with a
+/// space is admitted where it was before.
+#[test]
+fn a_shell_word_is_judged_as_the_shell_reads_it() {
+    let in_tree = "{read: ['./in/**']}";
+    let data = "{read: ['/srv/data/**']}";
+    // (fs, line, the word the finding names)
+    let refused: &[(&str, &str, &str)] = &[
+        (in_tree, "cat a/'..'/'..'/x", "a/'..'/'..'/x"),
+        (in_tree, "cat a/\"..\"/\"..\"/x", "a/\"..\"/\"..\"/x"),
+        (in_tree, "cat a/.\\./.\\./x", "a/.\\./.\\./x"),
+        (
+            data,
+            "cat /srv/data/'..'/other/notes.txt",
+            "/srv/data/'..'/other/notes.txt",
+        ),
+        (
+            data,
+            "cat /srv/data/\"..\"/other/notes.txt",
+            "/srv/data/\"..\"/other/notes.txt",
+        ),
+        (
+            data,
+            "cat /srv/data/.\\./other/notes.txt",
+            "/srv/data/.\\./other/notes.txt",
+        ),
+        (data, "c'a't /srv/other/notes.txt", "/srv/other/notes.txt"),
+        (data, "c\\at /srv/other/notes.txt", "/srv/other/notes.txt"),
+    ];
+    // Every row is read, and the rows that differ are named together. A
+    // word that leaves the tree and one that names a host path are told in
+    // two forms: the first is the whole finding, the second its opening.
+    let mut wrong: Vec<String> = Vec::new();
+    for (fs, line, word) in refused {
+        let found = scan_escapes(&operand_shell(fs, &[line]));
+        let names = if word.starts_with('/') {
+            format!("`shell` requested path `{word}` does not match permits.fs.read lexically")
+        } else {
+            format!(
+                "`shell` path `{word}` is outside permits.fs.read — keep the path inside the \
+                 declared fs.read (./in/**); widening permits.fs.read to admit it is a \
+                 deliberate operator choice, never the default repair (`nika check \
+                 --infer-permits` re-derives the boundary out loud)"
+            )
+        };
+        let agrees = found.len() == 1
+            && found[0].task == "work"
+            && found[0].category == "fs"
+            && found[0].detail.starts_with(&names);
+        if !agrees {
+            wrong.push(format!(
+                "{line:?} under {fs}: one finding expected, got {found:?}"
+            ));
+        }
+    }
+    let admitted: &[(&str, &str)] = &[
+        (in_tree, "cat 'my file.txt'"),
+        (data, "cat '/srv/data/my file.txt'"),
+        (data, "cat \"/srv/data/notes.txt\""),
+        (data, "cat /srv/data/it\\'s.txt"),
+    ];
+    for (fs, line) in admitted {
+        let found = scan_escapes(&operand_shell(fs, &[line]));
+        if !found.is_empty() {
+            wrong.push(format!(
+                "{line:?} under {fs}: no finding expected, got {found:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// For an exec child this lane asks the read side only. A file command
 /// whose operand sits under a host grant on the write side is refused here,
 /// inside the granted folder as well as outside it, and the finding names

@@ -1152,7 +1152,7 @@ fn a_typed_save_and_run_at_the_shown_proposal_saves_and_runs_once() {
                 counted.fetch_add(1, Ordering::SeqCst);
                 (0, None)
             }),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: None,
         },
     );
@@ -1224,7 +1224,7 @@ fn an_earlier_sessions_run_is_not_told_once_a_run_was_observed_here() {
         Box::new(|_| Box::new(nika_session::reasoner::NoReasoner)),
         Runners {
             run_once: Box::new(|_, _| (0, None)),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: None,
         },
     );

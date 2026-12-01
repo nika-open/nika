@@ -57,7 +57,7 @@ fn live(root: &Path) -> Live {
         Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("nothing runs here")),
-            run_resume: Box::new(|_, _, _, _| panic!("nothing resumes here")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("nothing resumes here")),
             run_tapped: None,
         },
     );

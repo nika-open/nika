@@ -55,7 +55,7 @@ fn live_in(root: &Path, locale: nika_session::Lang) -> Live {
         Box::new(|_| Box::new(NoReasoner)),
         Runners {
             run_once: Box::new(|_, _| panic!("no implicit Run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no implicit resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no implicit resume")),
             run_tapped: None,
         },
     )

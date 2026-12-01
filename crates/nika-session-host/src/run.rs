@@ -85,13 +85,15 @@ pub trait RunDoor: Send {
     /// Run the workflow once, as the Session requested it.
     fn run(&mut self, root: &Path, run: &RunRequest, sink: &dyn RunSink) -> RunStep;
 
-    /// Resume a paused run with the human's answer (`task=value`).
+    /// Resume a paused run with the human's answer (`task=value`), giving again the inputs
+    /// the Session requested that run with (`vars`, each `name=value`).
     fn resume(
         &mut self,
         root: &Path,
         workflow: &Path,
         trace: &Path,
         answer: &str,
+        vars: &[String],
         sink: &dyn RunSink,
     ) -> RunStep;
 
@@ -137,6 +139,7 @@ impl RunDoor for NoRunDoor {
         _workflow: &Path,
         _trace: &Path,
         _answer: &str,
+        _vars: &[String],
         _sink: &dyn RunSink,
     ) -> RunStep {
         self.not_started()
@@ -358,13 +361,14 @@ impl RunDoor for LaneRunDoor {
         workflow: &Path,
         trace: &Path,
         answer: &str,
+        vars: &[String],
         sink: &dyn RunSink,
     ) -> RunStep {
         let armed = Armed(self.stop.take());
         if armed.refuses() {
             return not_started(STOPPED_BEFORE_START);
         }
-        let args = lane::resume_args(root, workflow, trace, answer);
+        let args = lane::resume_args(root, workflow, trace, answer, vars);
         self.fresh();
         let folding = Folding {
             sink,
@@ -848,6 +852,7 @@ impl RunDoor for JobDoor {
         _workflow: &Path,
         _trace: &Path,
         _answer: &str,
+        _vars: &[String],
         _sink: &dyn RunSink,
     ) -> RunStep {
         RunStep::NotStarted {

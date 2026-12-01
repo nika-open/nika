@@ -403,7 +403,15 @@ impl RunDoor for Counted {
         self.count()
     }
 
-    fn resume(&mut self, _: &Path, _: &Path, _: &Path, _: &str, _: &dyn RunSink) -> RunStep {
+    fn resume(
+        &mut self,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &dyn RunSink,
+    ) -> RunStep {
         self.count()
     }
 
@@ -668,7 +676,15 @@ impl RunDoor for Kept {
         }
     }
 
-    fn resume(&mut self, _: &Path, _: &Path, _: &Path, _: &str, _: &dyn RunSink) -> RunStep {
+    fn resume(
+        &mut self,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &dyn RunSink,
+    ) -> RunStep {
         RunStep::NotStarted {
             why: "no resume here".to_owned(),
         }
@@ -788,7 +804,15 @@ impl RunDoor for Holding {
         }
     }
 
-    fn resume(&mut self, _: &Path, _: &Path, _: &Path, _: &str, _: &dyn RunSink) -> RunStep {
+    fn resume(
+        &mut self,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &dyn RunSink,
+    ) -> RunStep {
         RunStep::NotStarted {
             why: "no resume here".to_owned(),
         }

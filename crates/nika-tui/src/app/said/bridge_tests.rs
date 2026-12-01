@@ -357,7 +357,7 @@ fn live(root: &Path, home: &Path, runs: &Arc<AtomicUsize>) -> Live {
     let counted = Arc::clone(runs);
     let runners = Runners {
         run_once: Box::new(move |root: &Path, request: &RunRequest| ran(root, request, &counted)),
-        run_resume: Box::new(|_, _, _, _| panic!("no resume in this bridge")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("no resume in this bridge")),
         run_tapped: None,
     };
     Live::new(

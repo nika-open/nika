@@ -637,6 +637,7 @@ pub nika_session::runtime::TurnOutcome::Reply(alloc::string::String)
 pub nika_session::runtime::TurnOutcome::ResumeRequested
 pub nika_session::runtime::TurnOutcome::ResumeRequested::answer: alloc::string::String
 pub nika_session::runtime::TurnOutcome::ResumeRequested::trace: std::path::PathBuf
+pub nika_session::runtime::TurnOutcome::ResumeRequested::vars: alloc::vec::Vec<alloc::string::String>
 pub nika_session::runtime::TurnOutcome::ResumeRequested::workflow: std::path::PathBuf
 pub nika_session::runtime::TurnOutcome::Resumed
 pub nika_session::runtime::TurnOutcome::Resumed::notice: alloc::string::String
@@ -1487,6 +1488,7 @@ pub nika_session::TurnOutcome::Reply(alloc::string::String)
 pub nika_session::TurnOutcome::ResumeRequested
 pub nika_session::TurnOutcome::ResumeRequested::answer: alloc::string::String
 pub nika_session::TurnOutcome::ResumeRequested::trace: std::path::PathBuf
+pub nika_session::TurnOutcome::ResumeRequested::vars: alloc::vec::Vec<alloc::string::String>
 pub nika_session::TurnOutcome::ResumeRequested::workflow: std::path::PathBuf
 pub nika_session::TurnOutcome::Resumed
 pub nika_session::TurnOutcome::Resumed::notice: alloc::string::String

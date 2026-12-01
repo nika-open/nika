@@ -1571,6 +1571,7 @@ pub const nika_tui::session::feed::QUEUE: usize
 pub nika_tui::session::Work::Resume
 pub nika_tui::session::Work::Resume::answer: alloc::string::String
 pub nika_tui::session::Work::Resume::trace: std::path::PathBuf
+pub nika_tui::session::Work::Resume::vars: alloc::vec::Vec<alloc::string::String>
 pub nika_tui::session::Work::Resume::workflow: std::path::PathBuf
 pub nika_tui::session::Work::Run(nika_session_change::change::RunRequest)
 impl core::clone::Clone for nika_tui::session::Work
@@ -1719,7 +1720,7 @@ pub type nika_tui::session::Runners::Output = T
 pub type nika_tui::session::CheckKey = alloc::boxed::Box<(dyn core::ops::function::Fn(&str) -> core::result::Result<nika_providers::key_check::KeyCheck, alloc::string::String> + core::marker::Send)>
 pub type nika_tui::session::RunOnce = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &nika_session_change::change::RunRequest) -> nika_tui::session::RunOutcome + core::marker::Send)>
 pub type nika_tui::session::RunOutcome = (u8, core::option::Option<std::path::PathBuf>)
-pub type nika_tui::session::RunResume = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &std::path::Path, &std::path::Path, &str) -> nika_tui::session::RunOutcome + core::marker::Send)>
+pub type nika_tui::session::RunResume = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &std::path::Path, &std::path::Path, &str, &[alloc::string::String]) -> nika_tui::session::RunOutcome + core::marker::Send)>
 pub type nika_tui::session::RunReviewed = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &nika_session_change::change::RunRequest, &std::sync::mpsc::Sender<alloc::string::String>) -> nika_cli_host::lane::review::RunProgress + core::marker::Send)>
 pub type nika_tui::session::RunReviewedObserved = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &nika_session_change::change::RunRequest, &dyn nika_display::run_story::RunSink) -> nika_cli_host::lane::review::RunProgress + core::marker::Send)>
 pub type nika_tui::session::RunTapped = alloc::boxed::Box<(dyn core::ops::function::Fn(&std::path::Path, &nika_tui::session::Work, &std::sync::mpsc::Sender<alloc::string::String>) -> (u8, core::option::Option<std::path::PathBuf>, alloc::vec::Vec<alloc::string::String>) + core::marker::Send)>

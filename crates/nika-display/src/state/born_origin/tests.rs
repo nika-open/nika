@@ -58,25 +58,19 @@ fn words(origins: Option<&str>, source: &str) -> Option<String> {
 #[test]
 fn an_input_says_who_supplied_its_value() {
     let rows = [
-        (
-            InputOrigin::File,
-            "inputs.flag (the file's default, untrusted)",
-        ),
+        (InputOrigin::File, "inputs.flag (file default, untrusted)"),
         (
             InputOrigin::CliOperator,
-            "inputs.flag (given on the command line, untrusted)",
+            "inputs.flag (command line, untrusted)",
         ),
         (
             InputOrigin::CiContext,
-            "inputs.flag (given on the command line in CI, untrusted)",
+            "inputs.flag (command line in CI, untrusted)",
         ),
-        (
-            InputOrigin::Env,
-            "inputs.flag (read from the environment, untrusted)",
-        ),
+        (InputOrigin::Env, "inputs.flag (environment, untrusted)"),
         (
             InputOrigin::ApiCaller,
-            "inputs.flag (given by the calling program, untrusted)",
+            "inputs.flag (calling program, untrusted)",
         ),
     ];
     for (origin, want) in rows {
@@ -108,7 +102,7 @@ fn an_input_with_no_recorded_origin_is_a_launch_input() {
     ] {
         assert_eq!(
             words(origins, "inputs.flag").as_deref(),
-            Some("inputs.flag (a launch input, untrusted)"),
+            Some("inputs.flag (launch input, untrusted)"),
             "{origins:?}"
         );
     }
@@ -144,19 +138,19 @@ fn content_from_outside_keeps_its_label() {
     assert_eq!(view.input_origin_note(row), view.integrity_note(row));
     assert_eq!(
         view.input_origin_note(row).as_deref(),
-        Some("inputs.flag (the file's default, untrusted)")
+        Some("inputs.flag (file default, untrusted)")
     );
 }
 
-/// #1971 · the issue's row, whole: a `bool` input `flag` with a default the
-/// run did not override, read by the task `t`. The live frame repaints by
-/// counting lines, so a settled row wider than the terminal leaves a stale
-/// line per beat: the row fits 80 columns. The other suppliers' rows are
-/// measured beside it.
+/// #1971 · the issue's row, whole: a `bool` input `flag` read by the task
+/// `t`. The live frame repaints by counting lines, so a settled row wider
+/// than the terminal leaves a stale line per beat: the row fits 80 columns
+/// whoever supplied the value, each of the six suppliers.
 #[test]
 fn the_issues_row_fits_an_eighty_column_terminal() {
-    let row = |origins: Option<&str>| {
-        let view = run(origins, &[("t", "inputs.flag")]);
+    let row = |wire: &str| {
+        let origins = format!(r#"{{"flag":"{wire}"}}"#);
+        let view = run(Some(&origins), &[("t", "inputs.flag")]);
         let lines = frame(&view, &PLAIN, 0);
         let rows: Vec<&String> = (lines.iter())
             .filter(|line| line.contains("inputs.flag"))
@@ -164,30 +158,37 @@ fn the_issues_row_fits_an_eighty_column_terminal() {
         assert_eq!(rows.len(), 1, "{lines:#?}");
         rows[0].clone()
     };
-    let default = row(Some(r#"{"flag":"file"}"#));
-    assert_eq!(
-        default,
-        "  ✔  t  invoke · nika:jq · inputs.flag (the file's default, untrusted)  5ms"
-    );
-    assert_eq!(default.chars().count(), 75);
-    assert!(default.chars().count() <= 80);
-    let widths: Vec<(&str, usize)> = ["cli-operator", "ci-context", "env", "api-caller", "none"]
-        .into_iter()
-        .map(|wire| {
-            let origins = format!(r#"{{"flag":"{wire}"}}"#);
-            (wire, row(Some(&origins)).chars().count())
-        })
+    // The five recorded origins, and one the reader does not know.
+    let wires = [
+        "file",
+        "cli-operator",
+        "ci-context",
+        "env",
+        "api-caller",
+        "none",
+    ];
+    let rows: Vec<(&str, String)> = wires.into_iter().map(|wire| (wire, row(wire))).collect();
+    let too_wide: Vec<(&str, usize)> = (rows.iter())
+        .map(|(wire, row)| (*wire, row.chars().count()))
+        .filter(|(_, width)| *width > 80)
         .collect();
-    assert_eq!(
-        widths,
-        [
-            ("cli-operator", 82),
-            ("ci-context", 88),
-            ("env", 82),
-            ("api-caller", 85),
-            ("none", 71),
-        ]
-    );
+    assert_eq!(too_wide, Vec::new(), "a row wider than 80 columns");
+    let supplied = [
+        ("file", "file default", 69),
+        ("cli-operator", "command line", 69),
+        ("ci-context", "command line in CI", 75),
+        ("env", "environment", 68),
+        ("api-caller", "calling program", 72),
+        ("none", "launch input", 69),
+    ];
+    for ((wire, row), (want, supplier, width)) in rows.iter().zip(supplied) {
+        assert_eq!(*wire, want);
+        assert_eq!(
+            *row,
+            format!("  ✔  t  invoke · nika:jq · inputs.flag ({supplier}, untrusted)  5ms")
+        );
+        assert_eq!(row.chars().count(), width, "{wire}");
+    }
 }
 
 /// A trusted row has no words, and a new opening frame forgets the origins
@@ -209,7 +210,7 @@ fn a_trusted_row_has_no_words_and_a_new_start_forgets_the_origins() {
     );
     assert_eq!(
         view.integrity_note(&view.rows()[0]).as_deref(),
-        Some("inputs.flag (a launch input, untrusted)")
+        Some("inputs.flag (launch input, untrusted)")
     );
 }
 
@@ -235,9 +236,9 @@ fn the_storyboard_rows_read_whole() {
     assert_eq!(
         rows,
         [
-            "  ✔  a  invoke · nika:jq · inputs.flag (the file's default, untrusted)  5ms",
-            "  ✔  b  invoke · nika:jq · inputs.who (given on the command line, untrusted)  5ms",
-            "  ✔  c  invoke · nika:jq · inputs.gone (a launch input, untrusted)  5ms",
+            "  ✔  a  invoke · nika:jq · inputs.flag (file default, untrusted)  5ms",
+            "  ✔  b  invoke · nika:jq · inputs.who (command line, untrusted)  5ms",
+            "  ✔  c  invoke · nika:jq · inputs.gone (launch input, untrusted)  5ms",
             "  ✔  d  invoke · nika:jq · untrusted input from fetch_top  5ms",
         ],
         "{lines:#?}"

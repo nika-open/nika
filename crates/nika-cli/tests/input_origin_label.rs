@@ -109,9 +109,9 @@ fn surfaces(launch: &[&str], ci: bool) -> [String; 4] {
 fn a_declared_input_says_who_supplied_it_on_every_surface() {
     let given: &[&str] = &["--var", "flag=true"];
     for (launch, ci, supplied) in [
-        (&[][..], false, "the file's default"),
-        (given, false, "given on the command line"),
-        (given, true, "given on the command line in CI"),
+        (&[][..], false, "file default"),
+        (given, false, "command line"),
+        (given, true, "command line in CI"),
     ] {
         let words = format!("inputs.flag ({supplied}, untrusted)");
         let [live, shown, table, peeked] = surfaces(launch, ci);
@@ -169,7 +169,7 @@ fn a_row_that_met_two_origins_names_the_first() {
         assert_eq!(
             [labelled(text, "input_first"), labelled(text, "page_first")],
             [
-                "inputs.audience (the file's default, untrusted)",
+                "inputs.audience (file default, untrusted)",
                 "untrusted input from page",
             ],
             "{text}"

@@ -969,21 +969,9 @@ fn an_input_source_reads_the_same_on_the_storyboard_outputs_and_peek() {
     use nika_types::resource::{KeyValue, Value};
     let text = |key: &'static str, v: &str| KeyValue::new(key, Value::String(v.to_owned()));
     let sources = [
-        (
-            "a",
-            "inputs.flag",
-            "inputs.flag (the file's default, untrusted)",
-        ),
-        (
-            "b",
-            "inputs.who",
-            "inputs.who (given on the command line, untrusted)",
-        ),
-        (
-            "c",
-            "inputs.gone",
-            "inputs.gone (a launch input, untrusted)",
-        ),
+        ("a", "inputs.flag", "inputs.flag (file default, untrusted)"),
+        ("b", "inputs.who", "inputs.who (command line, untrusted)"),
+        ("c", "inputs.gone", "inputs.gone (launch input, untrusted)"),
         ("d", "fetch_top", "untrusted input from fetch_top"),
     ];
     let mut events = vec![

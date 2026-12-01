@@ -998,13 +998,13 @@ mod born_origin_tests {
         let words = view.integrity_note(&view.rows()[0]);
         assert_eq!(
             words.as_deref(),
-            Some("inputs.flag (the file's default, untrusted)")
+            Some("inputs.flag (file default, untrusted)")
         );
         for voice in [Voice::default(), FRENCH] {
             assert_eq!(
                 born("inputs.flag", voice),
                 [(
-                    "inputs.flag (the file's default, untrusted)".to_owned(),
+                    "inputs.flag (file default, untrusted)".to_owned(),
                     Role::Dim
                 )]
             );

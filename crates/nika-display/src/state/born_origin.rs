@@ -27,10 +27,11 @@
 //!   `inputs.<name> (<who supplied it>, untrusted)`, short enough for a
 //!   settled row of the live frame to stay on one line. Who supplied it is
 //!   what the run's opening frame recorded (its `inputs` map, one origin
-//!   per bound input); an input the frame does not name is `a launch
-//!   input`, never a guess. That is every input of a child run, its own
-//!   defaults included (a child binds its inputs with no origin), and
-//!   every input of a trace from an older engine.
+//!   per bound input): `file default`, `command line`, `command line in
+//!   CI`, `environment` or `calling program`. An input the frame does not
+//!   name is `launch input`, never a guess. That is every input of a child
+//!   run, its own defaults included (a child binds its inputs with no
+//!   origin), and every input of a trace from an older engine.
 //!
 //! The trust rule is not this module's: it only chooses the words. The
 //! trace's JSON keeps the bare `integrity_source`.
@@ -60,17 +61,19 @@ impl InputOrigins {
 }
 
 /// What each recorded origin reads as. The wire words are the enum's own.
+/// Each is short enough for the row of a one-letter task that reads
+/// `inputs.flag` to fit 80 columns (the tests pin the six widths).
 const SUPPLIED: [(InputOrigin, &str); 5] = [
-    (InputOrigin::File, "the file's default"),
-    (InputOrigin::CliOperator, "given on the command line"),
-    (InputOrigin::CiContext, "given on the command line in CI"),
-    (InputOrigin::Env, "read from the environment"),
-    (InputOrigin::ApiCaller, "given by the calling program"),
+    (InputOrigin::File, "file default"),
+    (InputOrigin::CliOperator, "command line"),
+    (InputOrigin::CiContext, "command line in CI"),
+    (InputOrigin::Env, "environment"),
+    (InputOrigin::ApiCaller, "calling program"),
 ];
 
 /// What an input reads as when the frame recorded no origin for it, or
 /// one this reader does not know.
-const UNRECORDED: &str = "a launch input";
+const UNRECORDED: &str = "launch input";
 
 /// The words for a value born at a declared input, and `None` for any
 /// other source. A task id holds no dot, so only `inputs.<name>` names a

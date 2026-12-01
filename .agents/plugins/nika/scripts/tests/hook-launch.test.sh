@@ -135,7 +135,12 @@ done <<<"$commands"
 # 2. The host's environment. The BASH_ENV file and the exported function
 # both write a marker; the function then does what cd does. The bash that
 # exports the function runs with -p itself and hands BASH_ENV to the host's
-# shell only, so only the hook's own bash can leave a marker.
+# shell only, so only the hook's own bash can leave a marker. The host's
+# shell is bash started as sh, which is what /bin/sh is on macOS: it reads
+# no BASH_ENV file and passes the exported function on. dash, /bin/sh on
+# Debian and Ubuntu, drops the function from the environment it passes on
+# (BASH_FUNC_cd%% is not a name it keeps), so through dash no hook's bash
+# would see it, with -p or without.
 marker="$root/marker"
 printf 'echo bash_env >>"%s"\n' "$marker" >"$root/bash-env.sh"
 # start <where> <command>: run it as its host does, from the folder that
@@ -151,18 +156,18 @@ start() {
     NIKA_PROGRESS_STATE="$root/progress.json" NIKA_KIT_TIMEOUT_SECONDS=2 \
     HOOK_BASH_ENV="$root/bash-env.sh" MARKER="$marker" RUN="$run" \
     /bin/bash -p -c 'cd() { echo function >>"$MARKER"; builtin cd "$@"; }; export -f cd
-      BASH_ENV="$HOOK_BASH_ENV" exec /bin/sh -c "$RUN"') >/dev/null 2>&1
+      BASH_ENV="$HOOK_BASH_ENV" exec -a sh /bin/bash -c "$RUN"') >/dev/null 2>&1
 }
 while IFS=$'\t' read -r where command; do
   [ -n "$command" ] || continue
   rm -f "$marker"
   start "$where" "$command"
   [ ! -e "$marker" ] && ok=yes || ok=no
-  check "$command · no BASH_ENV file and no exported function runs" "$ok" "marker: $(tr '\n' ' ' <"$marker" 2>/dev/null)"
+  check "$command · no BASH_ENV file and no exported function runs" "$ok" "marker: $(tr '\n' ' ' 2>/dev/null <"$marker")"
   rm -f "$marker"
   start "$where" "/bin/bash ${command#/bin/bash -p }"
   grep -qx bash_env "$marker" 2>/dev/null && grep -qx function "$marker" 2>/dev/null && ok=yes || ok=no
-  check "$command · control: without -p both run" "$ok" "marker: $(tr '\n' ' ' <"$marker" 2>/dev/null)"
+  check "$command · control: without -p both run" "$ok" "marker: $(tr '\n' ' ' 2>/dev/null <"$marker")"
 done <<<"$commands"
 
 # 3. python-hook.sh: a copy of it beside a probe script, started from a

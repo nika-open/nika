@@ -61,15 +61,18 @@
 //! programs with jaq-core, measures the height of each parsed term, an update's as jaq nests it
 //! through the paths written in the program, and holds that the estimate is never below it.
 //!
-//! What tests hold, with jaq-core 3.1.1 in a release build: for each construct, for mixes of
-//! them and for the update shapes they build, each written inline in the program (an update of a
-//! group, doubled up to three times, of a long path or after a long pipeline, a chain of updates,
-//! updates in a pipeline or in the right side of another, and each update operator), the deepest
-//! program the estimate admits compiles and evaluates on a 1 MiB stack (the size of wasm32's)
-//! and on the 2 MiB stack of a runtime worker; a debug build needs about seven times the stack.
-//! Those programs run in a child process: a program that ends the child fails the test, never
-//! the test runner. Over generated programs, the scan refuses as malformed exactly what jaq's
-//! lexer refuses.
+//! What tests hold: for each construct, for mixes of them and for the update shapes they build,
+//! each written inline in the program (an update of a group, doubled up to three times, of a
+//! long path or after a long pipeline, a chain of updates, updates in a pipeline or in the right
+//! side of another, and each update operator), the deepest program the estimate admits compiles
+//! and evaluates where the runtime runs it: on the stack one evaluation is given
+//! ([`JqEvalBound`]), asked from the 2 MiB thread of a runtime worker and from a 1 MiB one, in a
+//! debug build as in a release one, and is not stopped there. For each construct, it also
+//! compiles on a 1 MiB stack in a release build (the size of wasm32's, where the browser
+//! checker compiles a program and never evaluates it); a debug build needs about seven times
+//! that. The programs that evaluate run in a child process: a program that ends the child fails
+//! the test, never the test runner. Over generated programs, the scan refuses as malformed
+//! exactly what jaq's lexer refuses.
 //!
 //! Measured on 27 November 2026 and not held by a test: the 591 literal programs of the examples,
 //! the pack and the specification all pass, the deepest estimate at 202 and nine in ten at 91 or
@@ -96,7 +99,10 @@
 //! measured so.
 //!
 //! The bound judges the program's text, not its evaluation: how deep a program goes when it runs
-//! is not what it judges.
+//! is not what it judges. A program that passes can still call itself without end, or as deep as
+//! its input. That is [`JqEvalBound`]'s part: the seam that evaluates a program gives it a fixed
+//! stack and stops it when its terms spend that stack (the guard lives with the evaluators, in
+//! `nika-dataflow`; this crate holds the refusal and its words).
 
 /// The longest jq program a seam compiles, in bytes.
 pub const MAX_JQ_PROGRAM_BYTES: usize = 64 * 1024;
@@ -188,6 +194,56 @@ impl std::fmt::Display for JqBound {
 }
 
 impl std::error::Error for JqBound {}
+
+/// Why a jq evaluation was stopped while it ran, or never started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum JqEvalBound {
+    /// The program recursed deeper than the stack one evaluation is given.
+    TooDeep {
+        /// The stack one evaluation is given, in bytes.
+        stack_bytes: usize,
+    },
+    /// The stack an evaluation has left cannot be measured here, so none is started: an
+    /// evaluation that cannot be stopped would end the process instead of failing.
+    Unmeasured,
+}
+
+/// What to do with a program that recurses too deep.
+const RECURSION_REPAIR: &str = "give the recursion a base case its input reaches, or bound its \
+                                depth (count down a `$depth` argument, or take `limit(n; …)` of \
+                                a generator), or fold the input with `reduce` or `foreach` \
+                                instead of recursing, or split the step across tasks";
+
+/// `bytes` as a stack size reads: whole mebibytes when it is that, else bytes.
+fn stack_size(bytes: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    if bytes >= MIB && bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+impl std::fmt::Display for JqEvalBound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooDeep { stack_bytes } => write!(
+                f,
+                "the program recursed deeper than the {} of stack one jq evaluation is given (a \
+                 definition or a closure that calls itself without end, or as deep as its \
+                 input): {RECURSION_REPAIR}",
+                stack_size(*stack_bytes)
+            ),
+            Self::Unmeasured => f.write_str(
+                "the stack a jq evaluation has left cannot be measured on this platform, and an \
+                 evaluation that cannot be stopped is not started",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for JqEvalBound {}
 
 /// Bound a jq program before it is lexed: refuse it when it is too long, when jaq's lexer would
 /// refuse it, or when it nests too deep.

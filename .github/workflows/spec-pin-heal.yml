@@ -27,7 +27,9 @@ jobs:
       pull-requests: write # open the heal PR
     # Raised from 10: this job now RUNS the conformance suites before it opens
     # anything, instead of delegating that to a CI run that never comes.
-    timeout-minutes: 45
+    # Raised from 45: the suites took 33 to 41 minutes in late November 2026,
+    # so one slow runner would have ended a healthy run as a failure.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master

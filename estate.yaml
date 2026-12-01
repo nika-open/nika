@@ -193,7 +193,7 @@ patterns:
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: c947dd195908908b7d7923036d2f9efcbafe3d85c63f6412c34c598a7f1d9136
+  aggregate_sha256: 04c8ec5d9994f6c6b8b7bbbbbc4c256b68adbdb4ff0d6365e28a47bda0cc9d32
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored
@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: 8439ef3865c9ab8eb84ac7f235acb669602483305327a3bc419d370b47ce46f0
+  aggregate_sha256: deb3b1c606540a17736956c7131c6a795d53facd5fc3b99ae7bf4e845278b8ae
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"

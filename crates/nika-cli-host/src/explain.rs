@@ -199,13 +199,16 @@ fn closer_line(code: &str) -> &'static str {
         // is judged at RUN — measured: a dir-only grant checked
         // `✔ PERMITS`, then every per-item read died SEC-004. One computed
         // path is check's to refuse first: an operand of a file command
-        // in an `exec:` (the lesson printed above this line says why).
+        // in an `exec:` (the lesson printed above this line says why, and
+        // states the one condition under which check leaves it to the
+        // run, in the words this line repeats).
         "NIKA-SEC-004" => {
             "`nika check` catches the LITERAL shape before a run; a \
              computed path (a glob result · an interpolated binding) or a \
              redirect hop is judged at RUN, except a computed operand of a \
-             file command, which check can refuse first — a green PERMITS \
-             is not its promise."
+             file command, which check refuses first unless \
+             `permits.fs.read` already opens the host's account file to the \
+             child — a green PERMITS is not its promise."
         }
         // #1582: check refuses a literal floor target; the hop a redirect
         // makes, and a name that RESOLVES into the floor, exist only at run.
@@ -1074,12 +1077,18 @@ mod tests {
                 assert!(refusal.detail.contains(way), "`{way}` missing: {refusal:?}");
             }
         }
+        // The lesson and the closing line state one condition, in one
+        // wording: the page holds it twice.
+        let condition =
+            "unless `permits.fs.read` already opens the host's account file to the child";
+        assert_eq!(page.matches(condition).count(), 2, "{page}");
         assert!(
             page.ends_with(
                 "`nika check` catches the LITERAL shape before a run; a computed path (a glob \
                  result · an interpolated binding) or a redirect hop is judged at RUN, except \
-                 a computed operand of a file command, which check can refuse first — a green \
-                 PERMITS is not its promise.\n"
+                 a computed operand of a file command, which check refuses first unless \
+                 `permits.fs.read` already opens the host's account file to the child — a \
+                 green PERMITS is not its promise.\n"
             ),
             "{page}"
         );

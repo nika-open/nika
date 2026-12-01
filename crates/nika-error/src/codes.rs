@@ -966,14 +966,19 @@ fn boundary_contract_help(code: &str) -> Option<&'static str> {
              `cp` · `mv` · `mkdir` · `touch` · `head` · `tail` · `ls`, the \
              `native-first/002` set). `permits.exec` grants the program, not \
              the files it opens: check reads each operand of these commands \
-             as a path the command opens, cannot judge a computed one, and \
+             as a path the command opens and cannot judge a computed one. It \
              refuses the task wherever that path would point, inside \
-             `permits.fs` included. Two ways out keep the `exec:`: write the \
-             operand as a literal, or as one whole `${{ const.name }}` in a \
-             `command:` list (a `shell:` line takes the literal only). Check \
-             reads both, and the run judges the resolved path again. A path \
-             only the run knows (an item of a `for_each:`) has neither: the \
-             file builtins take a computed path, judged at run.\n",
+             `permits.fs` included, unless `permits.fs.read` already opens \
+             the host's account file to the child: under a boundary that \
+             wide check leaves the operand to the run, and widening one to \
+             get there is no way out. Two ways out keep the `exec:`: write \
+             the operand as a literal, or as one whole `${{ const.name }}` in \
+             a `command:` list (a `shell:` line takes the literal only). \
+             Check reads both, and the run judges the resolved path again. A \
+             file whose path only the run knows (an item of a `for_each:`) \
+             goes through the file builtins, which take a computed path and \
+             judge it at run. No builtin moves or copies a folder: a folder \
+             `mv` or `cp` keeps the two ways above.\n",
         ),
         // #1582: the hop a redirect makes is judged like the URL in the file.
         "NIKA-SEC-005" => Some(
@@ -1791,13 +1796,17 @@ mod tests {
              an operand of a file command in an `exec:` (`cat` · `tee` · `cp` · `mv` · `mkdir` \
              · `touch` · `head` · `tail` · `ls`, the `native-first/002` set). `permits.exec` \
              grants the program, not the files it opens: check reads each operand of these \
-             commands as a path the command opens, cannot judge a computed one, and refuses \
-             the task wherever that path would point, inside `permits.fs` included. Two ways \
-             out keep the `exec:`: write the operand as a literal, or as one whole \
-             `${{ const.name }}` in a `command:` list (a `shell:` line takes the literal only). \
-             Check reads both, and the run judges the resolved path again. A path only the run \
-             knows (an item of a `for_each:`) has neither: the file builtins take a computed \
-             path, judged at run.\n";
+             commands as a path the command opens and cannot judge a computed one. It refuses \
+             the task wherever that path would point, inside `permits.fs` included, unless \
+             `permits.fs.read` already opens the host's account file to the child: under a \
+             boundary that wide check leaves the operand to the run, and widening one to get \
+             there is no way out. Two ways out keep the `exec:`: write the operand as a \
+             literal, or as one whole `${{ const.name }}` in a `command:` list (a `shell:` line \
+             takes the literal only). Check reads both, and the run judges the resolved path \
+             again. A file whose path only the run knows (an item of a `for_each:`) goes \
+             through the file builtins, which take a computed path and judge it at run. No \
+             builtin moves or copies a folder: a folder `mv` or `cp` keeps the two ways \
+             above.\n";
         assert!(
             help.ends_with(paragraph),
             "the lesson closes on the file-command paragraph:\n{help}"

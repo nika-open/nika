@@ -358,32 +358,59 @@ fn unresolved_arguments_are_retained_in_place_without_a_placeholder() {
     assert!(scan_escapes(&wf).is_empty());
 }
 
+/// One `exec:` task `work` under `permits.exec` and `permits.fs`.
+fn operand_wf(exec: &str, fs: &str, body: &str) -> RawWorkflow {
+    let yaml = format!(
+        "nika: folded-operands\ninputs: {{tool: {{type: string, default: cat}}}}\npermits:\n  exec: {exec}\n  fs: {fs}\ntasks:\n  work:\n    exec:\n      {body}\n"
+    );
+    parse(&yaml, FileId::new(0), ParseMode::Strict).expect("valid folded-operand fixture")
+}
+
+/// The words as a `command:` list, under a program allowlist.
+fn operand_argv(fs: &str, words: &[&str]) -> RawWorkflow {
+    operand_wf(
+        "[cat, tee]",
+        fs,
+        &format!("command: {}", serde_json::json!(words)),
+    )
+}
+
+/// The same words as one `shell:` line, which `exec: true` alone admits.
+fn operand_shell(fs: &str, words: &[&str]) -> RawWorkflow {
+    operand_wf(
+        "true",
+        fs,
+        &format!("shell: {}", serde_json::json!(words.join(" "))),
+    )
+}
+
+/// The one finding of each form of `words` names `operand` and the read
+/// side, and offers no entry.
+fn assert_operand_refused(fs: &str, words: &[&str], operand: &str) {
+    for (tool, wf) in [
+        (words[0], operand_argv(fs, words)),
+        ("shell", operand_shell(fs, words)),
+    ] {
+        let found = scan_escapes(&wf);
+        assert_eq!(found.len(), 1, "{tool} {words:?} under {fs}: {found:?}");
+        assert_eq!(found[0].task, "work");
+        assert_eq!(found[0].category, "fs");
+        let names =
+            format!("`{tool}` requested path `{operand}` does not match permits.fs.read lexically");
+        assert!(
+            found[0].detail.starts_with(&names),
+            "{tool} {words:?} under {fs}: {found:?}"
+        );
+        assert_eq!(found[0].fix, None, "no entry is offered for a path outside");
+    }
+}
+
 /// A path operand of a file command is folded before it is judged: the
 /// finding is about the path the operand names, in the argv form and on a
 /// shell line, and an operand that folds inside a grant raises none. A grant
 /// on a folder above the workspace stops at that folder.
 #[test]
 fn a_file_command_operand_is_judged_on_the_path_it_names() {
-    let wf = |exec: &str, fs: &str, body: String| {
-        let yaml = format!(
-            "nika: folded-operands\ninputs: {{tool: {{type: string, default: cat}}}}\npermits:\n  exec: {exec}\n  fs: {fs}\ntasks:\n  work:\n    exec:\n      {body}\n"
-        );
-        parse(&yaml, FileId::new(0), ParseMode::Strict).expect("valid folded-operand fixture")
-    };
-    let argv = |fs: &str, words: &[&str]| {
-        wf(
-            "[cat, tee]",
-            fs,
-            format!("command: {}", serde_json::json!(words)),
-        )
-    };
-    let shell = |fs: &str, words: &[&str]| {
-        wf(
-            "true",
-            fs,
-            format!("shell: {}", serde_json::json!(words.join(" "))),
-        )
-    };
     // (permits.fs, the command, the operand the finding names)
     let refused: &[(&str, &[&str], &str)] = &[
         (
@@ -395,11 +422,6 @@ fn a_file_command_operand_is_judged_on_the_path_it_names() {
             "{read: ['/srv/data/**']}",
             &["cat", "/srv/data/sub/../../other/notes.txt"],
             "/srv/data/sub/../../other/notes.txt",
-        ),
-        (
-            "{read: ['/srv/data/**'], write: ['/srv/out/**']}",
-            &["tee", "/srv/out/../other/notes.txt"],
-            "/srv/out/../other/notes.txt",
         ),
         (
             "{read: ['data/**']}",
@@ -420,46 +442,91 @@ fn a_file_command_operand_is_judged_on_the_path_it_names() {
         ),
     ];
     for (fs, words, operand) in refused {
-        for (tool, wf) in [(words[0], argv(fs, words)), ("shell", shell(fs, words))] {
-            let found = scan_escapes(&wf);
-            assert_eq!(found.len(), 1, "{tool} {words:?} under {fs}: {found:?}");
-            assert_eq!(found[0].task, "work");
-            assert_eq!(found[0].category, "fs");
-            let names = format!(
-                "`{tool}` requested path `{operand}` does not match permits.fs.read lexically"
-            );
-            assert!(
-                found[0].detail.starts_with(&names),
-                "{tool} {words:?} under {fs}: {found:?}"
-            );
-            assert_eq!(found[0].fix, None, "no entry is offered for a path outside");
-        }
+        assert_operand_refused(fs, words, operand);
     }
+    // Admitted at check. The run door admits the first two as well
+    // (`nika-exec-runner`, `exec_contract.rs`: an absolute operand, and a
+    // relative one judged under the working directory). It REFUSES the
+    // last two: an entry without a wildcard is one path for the run door,
+    // and the folder with what is under it for this lane, which reads the
+    // entry as the jail of an exec child does. Those two rows are verdicts
+    // of check alone (`an_entry_without_a_wildcard_is_one_path_for_the_door`
+    // pins the run side).
     let admitted: &[(&str, &[&str])] = &[
         (
             "{read: ['/srv/data/**']}",
             &["cat", "/srv/data/sub/../notes.txt"],
         ),
-        ("{read: ['..']}", &["cat", "../x"]),
         ("{read: ['../shared/**']}", &["cat", "../shared/a/../b.txt"]),
+        ("{read: ['..']}", &["cat", "../x"]),
+        ("{read: ['/srv/data']}", &["cat", "/srv/data/notes.txt"]),
     ];
     for (fs, words) in admitted {
-        for wf in [argv(fs, words), shell(fs, words)] {
+        for wf in [operand_argv(fs, words), operand_shell(fs, words)] {
             let found = scan_escapes(&wf);
             assert!(found.is_empty(), "{words:?} under {fs}: {found:?}");
         }
     }
     // A computed program is the run's verdict: this lane says nothing of
     // its operands, and the run gate judges the resolved argv.
-    let computed = wf(
+    let computed = operand_wf(
         "true",
         "{read: ['/srv/data/**']}",
-        format!(
+        &format!(
             "command: {}",
             serde_json::json!(["${{ inputs.tool }}", "/srv/data/../other/notes.txt"])
         ),
     );
     assert!(scan_escapes(&computed).is_empty());
+}
+
+/// For an exec child this lane asks the read side only. A file command
+/// whose operand sits under a host grant on the write side is refused here,
+/// inside the granted folder as well as outside it, and the finding names
+/// `permits.fs.read`. The run door asks both sides and lets the first row
+/// through. The rows pin that difference between the two; they say nothing
+/// of how an operand is folded.
+#[test]
+fn a_file_command_operand_is_asked_of_the_read_side_at_check() {
+    let fs = "{read: ['/srv/data/**'], write: ['/srv/out/**']}";
+    for operand in ["/srv/out/notes.txt", "/srv/out/../other/notes.txt"] {
+        assert_operand_refused(fs, &["tee", operand], operand);
+    }
+    // The read side admits the same command on its own folder.
+    for wf in [
+        operand_argv(fs, &["tee", "/srv/data/notes.txt"]),
+        operand_shell(fs, &["tee", "/srv/data/notes.txt"]),
+    ] {
+        assert!(scan_escapes(&wf).is_empty());
+    }
+}
+
+/// Check refuses a computed operand of a file command unless
+/// `permits.fs.read` already admits the host's account file to an exec
+/// child: under such a boundary the operand is left to the run. The SEC-004
+/// lesson states that condition, and these rows are it. `/**` is not such a
+/// boundary: the jail binds no folder for it, so it opens nothing to a
+/// child.
+#[test]
+fn a_computed_operand_is_left_to_the_run_only_when_the_host_is_already_open() {
+    let computed = |fs: &str| operand_argv(fs, &["cat", "${{ inputs.tool }}"]);
+    for closed in [
+        "{read: ['/srv/data/**']}",
+        "{read: ['./in/**']}",
+        "{read: ['/usr/**']}",
+        "{read: ['/**']}",
+        "{read: ['./in/**'], write: ['/etc/**']}",
+    ] {
+        let refused = one_escape(&computed(closed), "fs", "`cat` is a file command");
+        assert_eq!(refused.detail, computed_operand_refusal("cat"), "{closed}");
+    }
+    for open in [
+        "{read: ['/etc/**']}",
+        "{read: ['/etc/passwd']}",
+        "{read: ['/etc']}",
+    ] {
+        assert!(scan_escapes(&computed(open)).is_empty(), "{open}");
+    }
 }
 
 /// `native-first/002` leaves a folder rename to an `exec:` and says how to

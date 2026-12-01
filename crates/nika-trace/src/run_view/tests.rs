@@ -1057,6 +1057,120 @@ fn a_resumed_leg_counts_what_the_legs_before_its_gate_spent() {
     let alone = RunFacts::of(&leg, &second.join("\n")).expect("frames");
     let view = alone.result(store.path(), Path::new("hn.nika"));
     assert!(view.contains("cost · no model usage recorded"), "{view}");
+    // The leg that stopped at the gate, read alone, prints what its pause frame settled.
+    let gate = RunFacts::read(&traces.join("2026-10-16T15-05-10Z-a870.ndjson")).expect("frames");
+    assert_eq!(
+        printed_cost(&gate, store.path(), false),
+        "cost · $0.0438 · 1 priced call(s) · recorded estimate, invoice not verified"
+    );
+}
+
+/// The cost line of the result view `facts` prints, in French when `french`: the view the
+/// session reads for a run it observed. A leg that stopped at a gate reaches it under any exit
+/// but the pause's own, which asks the gate's question instead.
+fn printed_cost(facts: &RunFacts, store: &Path, french: bool) -> String {
+    let view = facts.result_in(store, Path::new("draw.nika"), french);
+    let lead = if french { "coût · " } else { "cost · " };
+    let lines: Vec<&str> = (view.lines())
+        .map(str::trim_start)
+        .filter(|line| line.starts_with(lead))
+        .collect();
+    assert_eq!(lines.len(), 1, "{view}");
+    lines[0].to_owned()
+}
+
+/// One leg of a seat run, the journal of the run `run`: its task `draw` started, then the leg
+/// stopped at the seat's permission gate, the call of the turn that asked counted on the pause
+/// frame (the paused task has no frame of its own), or, when `answered`, the task completed
+/// and named why its call has no price. A leg after the first names the run it `continues`.
+fn seat_leg(run: &str, continues: Option<&str>, answered: bool) -> String {
+    let mut opening = serde_json::json!({"workflow": "draw"});
+    if let Some(earlier) = continues {
+        opening["resumed_from"] = earlier.replace('-', "").into();
+    }
+    let seat = serde_json::json!({"task": "draw", "note": "agent · claude-code/claude-sonnet-5"});
+    let mut counted =
+        serde_json::json!({"priced_calls": 0, "unpriced_calls": 1, "cost_qualifier": "unpriced"});
+    let mut frames = vec![
+        leg_frame(run, "workflow_started", &opening),
+        leg_frame(run, "task_started", &seat),
+    ];
+    if answered {
+        let named = serde_json::json!({"task": "draw", "cost_unpriced": "subscription_quota"});
+        frames.push(leg_frame(run, "task_completed", &named));
+        counted["status"] = "succeeded".into();
+        frames.push(leg_frame(run, "workflow_completed", &counted));
+    } else {
+        counted["task"] = "draw".into();
+        counted["mode"] = "confirm".into();
+        counted["status"] = "paused".into();
+        frames.push(leg_frame(run, "workflow_paused", &counted));
+    }
+    frames.join("\n")
+}
+
+/// A run a seat's permission gate split twice, three legs. Each turn that asked is one call of
+/// unknown cost, counted on its leg's pause frame; the turn run with the last answer is counted
+/// on the last leg's terminal frame. Every leg's result prints what the run counted up to it,
+/// one call a leg: never more (a paused call counted again), never fewer (a paused call lost:
+/// a leg that stopped at its gate used to print « no model usage recorded »). A paused leg
+/// names no reason, its task having no frame: its calls read under the general reason until a
+/// later leg's task frame names the seat.
+#[test]
+fn every_leg_of_a_run_seat_gates_split_prints_one_call_a_leg() {
+    let store = tempdir("seat-gate-cost");
+    let first = "01a1453e-d896-74a2-808f-b8f8ae95a872";
+    let second = "01a1454f-aaab-7077-bc12-87282886951d";
+    let third = "01a14560-0c1e-7d3a-9a41-5f0c2b7e6a3f";
+    let traces = store.path().join("traces");
+    std::fs::create_dir_all(&traces).expect("traces");
+    let journal = |name: &str, frames: &str| {
+        let path = traces.join(name);
+        std::fs::write(&path, frames).expect("journal");
+        path
+    };
+    let read = |path: &Path| RunFacts::read(path).expect("frames");
+    let paused = read(&journal(
+        "2026-10-16T15-05-10Z-a872.ndjson",
+        &seat_leg(first, None, false),
+    ));
+    let paused_again = read(&journal(
+        "2026-10-16T15-23-33Z-951d.ndjson",
+        &seat_leg(second, Some(first), false),
+    ));
+    let last = seat_leg(third, Some(second), true);
+    let done = journal("2026-10-16T15-41-07Z-6a3f.ndjson", &last);
+    let general = "a route with no price table, or usage its provider did not report (never free)";
+    let seat = "a subscription seat draws quota, not metered dollars";
+    let split = "a gate split the run";
+    assert_eq!(
+        printed_cost(&paused, store.path(), false),
+        format!("cost · UNKNOWN · 1 unpriced call(s): {general}")
+    );
+    assert_eq!(
+        printed_cost(&paused, store.path(), true),
+        "coût · INCONNU · 1 appel non tarifé : une route sans table de prix, ou un usage que son \
+         fournisseur n'a pas déclaré (jamais gratuit)"
+    );
+    assert_eq!(
+        printed_cost(&paused_again, store.path(), false),
+        format!("cost · UNKNOWN · 2 unpriced call(s): {general} · over its 2 legs, {split}")
+    );
+    assert_eq!(
+        printed_cost(&read(&done), store.path(), false),
+        format!("cost · UNKNOWN · 3 unpriced call(s): {seat} · over its 3 legs, {split}")
+    );
+    assert_eq!(
+        printed_cost(&read(&done), store.path(), true),
+        "coût · INCONNU · 3 appels non tarifés : un siège d'abonnement consomme un quota, pas des \
+         dollars mesurés · en 3 parties, une validation a coupé le run"
+    );
+    // The last leg's bytes alone, no other journal read: its own call.
+    let alone = RunFacts::of(&done, &last).expect("frames");
+    assert_eq!(
+        printed_cost(&alone, store.path(), false),
+        format!("cost · UNKNOWN · 1 unpriced call(s): {seat}")
+    );
 }
 
 /// A run a gate split is reported under the ceiling it started with: its resumed leg's start

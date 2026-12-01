@@ -185,8 +185,8 @@ pub(crate) async fn run_on_harness(
         .await
         .map_err(|e| harness_err(e, typed))?;
     let ran = session.read(stream, observer, images).await;
-    if let Err(error) = &ran {
-        session.spent.failed(error, &input, observer);
+    if ran.is_err() {
+        session.spent.failed(&input, observer);
     }
     ran
 }

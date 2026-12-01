@@ -89,6 +89,16 @@ Two reasons, one mechanism (the same two as every descent):
   unchanged, which the run judges, not the journal fold.
 - **The size formatter (C10).** `run_view::human_size` is public: the session's
   produced-files line reads it instead of keeping an identical copy.
+- **A leg's cost line counts its pause.** The result's cost line reads what the
+  leg settled: its terminal frame's call counts and total, or its
+  `workflow_paused` frame's when it stopped at a gate (a leg read at its gate
+  no longer says `no model usage recorded`). A run a gate split adds every
+  leg it continued. The reasons come from task frames only: a task paused at
+  a seat's permission gate has no frame, so its leg read alone counts the
+  call under the general reason unless another task of that leg names one,
+  and the seat's reason appears once a later leg's task frame names it. `nika trace outputs` says the same counts in
+  its own words (`≥ $0.00 (1 unpriced)`), the storyboard in its own
+  (`unpriced (1 call)`).
 
 ### Captured journal and kept run
 

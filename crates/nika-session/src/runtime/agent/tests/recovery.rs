@@ -581,3 +581,50 @@ fn a_refused_run_tells_the_conversation_the_reason_its_stream_gave() {
         "a reason is the observation's own, never the next one's: {note:?}"
     );
 }
+
+/// A journal that stops at a seat's permission gate, observed under an exit that is not the
+/// pause's own (exit 4 asks the gate's question, which names no cost): the conversation hears
+/// the run's result view, and its cost line counts the call the pause frame settled, the
+/// turn whose prompt went out before the seat asked, never « no model usage recorded ».
+#[test]
+fn a_leg_stopped_at_a_seat_gate_tells_the_conversation_the_call_its_pause_counted() {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = conversation(root.path());
+    session.last_workflow = Some(std::path::PathBuf::from("draw.nika"));
+    let frame = |kind: &str, fields: &str| {
+        format!(
+            r#"{{"kind":"{kind}","execution":{{"uuid":"01a1453e-d896-74a2-808f-b8f8ae95a872"}},"fields":[{fields}]}}"#
+        )
+    };
+    let task = r#"{"key":"task","value":"draw"}"#;
+    let paused = format!(
+        r#"{task},{{"key":"mode","value":"confirm"}},{{"key":"message","value":"Edit files?"}},{{"key":"priced_calls","value":0}},{{"key":"unpriced_calls","value":1}},{{"key":"cost_qualifier","value":"unpriced"}}"#
+    );
+    let journal = [
+        frame("workflow_started", r#"{"key":"workflow","value":"draw"}"#),
+        frame("task_started", task),
+        frame("workflow_paused", &paused),
+    ]
+    .join("\n");
+    let trace = root.path().join(".nika/traces/paused.ndjson");
+    std::fs::create_dir_all(trace.parent().unwrap()).unwrap();
+    std::fs::write(&trace, journal).unwrap();
+    let outcome = session.observe_run(130, Some(&trace));
+    assert!(
+        matches!(&outcome, TurnOutcome::Facts(text) if text.contains("exit 130")),
+        "{outcome:?}"
+    );
+    let note = session.agent.as_ref().unwrap().run_note.clone().unwrap();
+    let cost: Vec<&str> = (note.lines())
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("cost · "))
+        .collect();
+    assert_eq!(
+        cost,
+        [
+            "cost · UNKNOWN · 1 unpriced call(s): a route with no price table, or usage its \
+             provider did not report (never free)"
+        ],
+        "{note}"
+    );
+}

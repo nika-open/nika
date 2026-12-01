@@ -557,10 +557,25 @@ its stopped turn the same way, with the counts the application reported
 for it; when the timer fires before a schema repair reaches the
 application, the first answer is that call, counted once, and when it
 fires before the first prompt is written, no prompt is sent and no call is
-counted. A task paused at the permission gate, one dropped by a sibling's
-failure under `fail_fast` or by an operator's stop, and a turn that did not
-come back within the 8 seconds do not count their call yet, a known
-limit.
+counted. A task paused at the permission gate counts the call of the turn
+that asked, with no counts: the `workflow_paused` frame carries it
+(`unpriced_calls: 1`), and no surface reads the paused run as `unmetered`.
+Each says it in its own words: the report `nika run` prints reads
+`unpriced (1 call)`, and `nika trace outputs` ends its totals with
+`≥ $0.00 (1 unpriced)`. The attempt that runs after your answer is a new
+turn, counted by the resumed run: one call on each side of the gate, which
+the result a conversational session shows adds up over the legs
+(`cost · UNKNOWN · 2 unpriced call(s): a subscription seat draws quota, not
+metered dollars · over its 2 legs, a gate split the run`). The paused task
+has no frame of its own, so the paused leg's journal names no reason for
+its call: read alone, that leg's cost line counts the call under the
+general reason (`a route with no price table, or usage its provider did not
+report (never free)`) unless another task of that leg names one, and the
+seat's reason appears once a later leg's task frame names it. A task
+dropped by a sibling's failure under `fail_fast` or by an operator's stop,
+an item of a fan-out dropped when a sibling item pauses at its gate (the
+pause counts the turn that asked), and a turn that did not come back
+within the 8 seconds do not count their call yet, a known limit.
 
 A `schema:` on such a task is validated by Nika: the prompt carries the
 schema, the final message must contain a JSON value that satisfies it, and

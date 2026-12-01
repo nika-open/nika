@@ -983,10 +983,18 @@ prompt met one keeps the answered first prompt's counts, adds the second's as
 a repaired output's when they show output, and counts one call. A seat task
 cut by its `timeout:` whose stopped turn came back within the stop's grace
 counts it the same way: its timeout record carries the usage, cost and
-unpriced reason of the failure handed back (`seat_stop::counted`). A pause at
-the permission gate, a dispatch cut by `fail_fast` or an operator stop, and an
-attempt the timeout dropped (no seat served a turn, or the grace passed)
-leave no event, so their call is not counted yet, a known limit.
+unpriced reason of the failure handed back (`seat_stop::counted`). A turn
+paused at the permission gate (`NIKA-1806`) leaves the same event, with no
+counts, so its attempt is debited as any failed attempt is: one unpriced
+call. The paused task never settles and has no frame; the run reads the
+ledger after the wave that paused, so the `workflow_paused` frame and the
+paused `RunOutcome` carry the call (`unpriced_calls`), and a gate that fails
+its task instead (no pause rider) names it on the failure frame
+(`cost_unpriced: subscription_quota`, `usage_source: unreported`). The run
+that resumes has its own ledger and counts its own attempt. A dispatch cut by
+`fail_fast` or an operator stop, and an attempt the timeout dropped (no seat
+served a turn, or the grace passed) leave no event, so their call is not
+counted yet, a known limit.
 
 ## Seat tool-call rows
 

@@ -66,6 +66,12 @@ uses: a permit glob's literal prefix, refused if it is `/`, non-absolute,
 directory (which would bind a whole tree). Fail-closed: a rejected permit maps to
 a refusal to spawn, never a wider grant.
 
+The prefix of an entry ends at its first `*`: `?`, `[` and `]` are literal
+characters of an entry, as the grant matcher reads them. An entry that holds
+one of them and no `*` used to bind its whole parent folder (and `./ch?pter/**`
+bound the workspace root). It now binds what it names, so a child that read a
+sibling of that entry is refused.
+
 ## 5. Honest limits (future work)
 
 Path-prefix granularity, not per-file (the precise glob check is `permits_fit`'s

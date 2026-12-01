@@ -241,7 +241,11 @@ that emits one finite number and refuses NaN and the infinities by name before a
 sort or aggregate reads them. The verifier runs the shared probe set
 `nika_cap::JQ_STD_SHADOW_PROBES` with the builtin, output bindings and the checker. The probe
 adds two private natives through `run_with`; they are never installed for an emitted program,
-and a program that names one does not compile in the verifier.
+and a program that names one does not compile in the verifier. Both run on the guarded stack
+every jq evaluation of the engine is given (`nika_dataflow::jq::guarded`, the one edge to that
+crate): a seat's program whose recursion spends it is refused with `the program fails on the
+example: jq evaluation stopped — …`, which the seat repairs from, where it used to end the
+process that asked.
 
 Agreement across unrelated pairs is not required: a special case of the synthetic probe must
 not hide a drop exposed by the observed stand-in and its companion. A text named by the program

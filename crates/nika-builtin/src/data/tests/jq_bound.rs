@@ -2,9 +2,10 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! The bound on a `nika:jq` program, held where the run hands it to jaq: what it refuses is a
-//! typed refusal, and what it admits lexes and compiles within a worker's stack; the shapes these
-//! tests build, each written inline, evaluate there too. The bound judges the program's text, not
-//! its evaluation: how deep a program goes when it runs is not what it judges.
+//! typed refusal, and what it admits lexes, compiles and evaluates on the stack an evaluation is
+//! given, whatever the worker's own; the shapes these tests build are each written inline. The
+//! bound judges the program's text, not its evaluation: how deep a program goes when it runs is
+//! the guard's part (`jq_stack.rs`).
 
 use super::{args, jq};
 
@@ -98,12 +99,14 @@ fn a_jq_program_past_its_bound_is_refused_before_it_is_parsed() {
     }
 }
 
-/// The deepest program of each construct the bound admits, and of each update shape, run on a
-/// thread no larger than the runtime's 2 MiB workers and the 1 MiB wasm32 stack. Measured with
-/// jaq-core 3.1.1 in a release build; a debug build needs about seven times the stack, so a
-/// debug test gets 4 MiB. The programs run in a child process: a program that ends the child
-/// fails this test, never the test runner. The update of a group doubled eight times is
-/// refused.
+/// The deepest program of each construct the bound admits, and of each update shape, run from a
+/// thread no larger than the runtime's 2 MiB workers, and from a 1 MiB one. The builtin compiles
+/// and evaluates on a stack of its own (`nika_dataflow::jq::guarded`), so the caller's size no
+/// longer decides, in a debug build either: before that stack, measured with jaq-core 3.1.1,
+/// these programs needed up to 369 KiB of the worker's in a release build and about seven times
+/// that in a debug one, where this test had to ask for 4 MiB. None is stopped by the guard. The
+/// programs run in a child process: a program that ends the child fails this test, never the
+/// test runner. The update of a group doubled eight times is refused.
 #[test]
 #[allow(
     clippy::disallowed_methods,
@@ -156,7 +159,7 @@ fn the_deepest_program_the_bound_admits_runs_on_a_worker_and_a_wasm_stack() {
 }
 
 /// The last `n` lines of `text`, in their order, joined on one line.
-fn last_lines(text: &str, n: usize) -> String {
+pub(super) fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let skip = lines.len().saturating_sub(n);
     lines.into_iter().skip(skip).collect::<Vec<_>>().join(" · ")
@@ -171,7 +174,7 @@ fn the_tail_of_what_the_child_said_keeps_its_order() {
 }
 
 /// The variable that tells this test binary it runs as a test's child.
-const CHILD: &str = "NIKA_JQ_BOUND_CHILD";
+pub(super) const CHILD: &str = "NIKA_JQ_BOUND_CHILD";
 
 /// This test binary, run again for the one test at `path` (its module path and name) with
 /// [`CHILD`] set: what it printed and how it ended.
@@ -179,7 +182,7 @@ const CHILD: &str = "NIKA_JQ_BOUND_CHILD";
     clippy::disallowed_types,
     reason = "a program that ends the child fails this test, never the test runner"
 )]
-fn in_child(path: &str) -> std::process::Output {
+pub(super) fn in_child(path: &str) -> std::process::Output {
     let name = path.split_once("::").map_or(path, |(_, name)| name);
     std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
@@ -188,15 +191,11 @@ fn in_child(path: &str) -> std::process::Output {
         .expect("the child starts")
 }
 
-/// Run each program on its input on a thread of each stack size the runtime gives a worker: a
-/// program that ends the child fails this test, never the test runner.
+/// Run each program on its input from a thread of each stack size, a runtime worker's and half
+/// of it, in a debug build as in a release one: a program that ends the child fails this test,
+/// never the test runner.
 fn run_on_worker_stacks(programs: &[(&'static str, String, serde_json::Value)]) {
-    let stacks: &[usize] = if cfg!(debug_assertions) {
-        &[4 << 20]
-    } else {
-        &[2 << 20, 1 << 20]
-    };
-    for &stack in stacks {
+    for stack in [2_usize << 20, 1 << 20] {
         let programs = programs.to_vec();
         let worker = std::thread::Builder::new()
             .stack_size(stack)

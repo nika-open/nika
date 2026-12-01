@@ -484,6 +484,41 @@ fn a_refusal_is_a_standard_error() {
     assert!(carried.source().is_none());
 }
 
+/// What a stopped evaluation says, word for word: the stack it was given, the shapes that spend
+/// it and what to do. An author, or the model that wrote the program, repairs from this text.
+#[test]
+fn a_stopped_evaluation_names_its_stack_and_what_to_do() {
+    let too_deep = JqEvalBound::TooDeep {
+        stack_bytes: 16 * 1024 * 1024,
+    };
+    assert_eq!(
+        too_deep.to_string(),
+        "the program recursed deeper than the 16 MiB of stack one jq evaluation is given (a \
+         definition or a closure that calls itself without end, or as deep as its input): give \
+         the recursion a base case its input reaches, or bound its depth (count down a `$depth` \
+         argument, or take `limit(n; …)` of a generator), or fold the input with `reduce` or \
+         `foreach` instead of recursing, or split the step across tasks"
+    );
+    assert_eq!(
+        JqEvalBound::Unmeasured.to_string(),
+        "the stack a jq evaluation has left cannot be measured on this platform, and an \
+         evaluation that cannot be stopped is not started"
+    );
+    let carried: &dyn std::error::Error = &too_deep;
+    assert_eq!(carried.to_string(), too_deep.to_string());
+    assert!(carried.source().is_none());
+}
+
+/// A stack size reads in whole mebibytes when it is that many, in bytes otherwise.
+#[test]
+fn a_stack_size_reads_in_whole_mebibytes_or_in_bytes() {
+    assert_eq!(stack_size(1024 * 1024), "1 MiB");
+    assert_eq!(stack_size(16 * 1024 * 1024), "16 MiB");
+    assert_eq!(stack_size(1024 * 1024 + 1), "1048577 bytes");
+    assert_eq!(stack_size(512 * 1024), "524288 bytes");
+    assert_eq!(stack_size(0), "0 bytes");
+}
+
 /// Only the group right after a definition's name holds its parameters: a `:` after any other
 /// group, an object key in parentheses or a slice's start, opens no definition body, and what
 /// follows counts in the block it stands in.

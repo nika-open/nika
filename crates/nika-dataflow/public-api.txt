@@ -97,7 +97,53 @@ pub fn nika_dataflow::expr::render(text: &str, scope: &nika_dataflow::expr::Scop
 pub fn nika_dataflow::expr::render_json(value: &serde_json::value::Value, scope: &nika_dataflow::expr::Scope<'_>) -> core::result::Result<serde_json::value::Value, nika_dataflow::DataflowError>
 pub fn nika_dataflow::expr::shown(text: &str, scope: &nika_dataflow::expr::Scope<'_>, bounds: (usize, usize), secret: &dyn core::ops::function::Fn(&str) -> bool) -> nika_dataflow::expr::Shown
 pub mod nika_dataflow::jq
+#[non_exhaustive] pub struct nika_dataflow::jq::Guarded(_)
+impl jaq_core::data::DataT for nika_dataflow::jq::Guarded
+pub type nika_dataflow::jq::Guarded::Data<'a> = nika_dataflow::jq::guard::GuardedLut<'a>
+pub type nika_dataflow::jq::Guarded::V<'a> = jaq_json::Val
+impl<D> owo_colors::OwoColorize for nika_dataflow::jq::Guarded
+impl<T, U> core::convert::Into<U> for nika_dataflow::jq::Guarded where U: core::convert::From<T>
+pub fn nika_dataflow::jq::Guarded::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dataflow::jq::Guarded where U: core::convert::Into<T>
+pub type nika_dataflow::jq::Guarded::Error = core::convert::Infallible
+pub fn nika_dataflow::jq::Guarded::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dataflow::jq::Guarded where U: core::convert::TryFrom<T>
+pub type nika_dataflow::jq::Guarded::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dataflow::jq::Guarded::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dataflow::jq::Guarded where T: 'static + ?core::marker::Sized
+pub fn nika_dataflow::jq::Guarded::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dataflow::jq::Guarded where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Guarded::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dataflow::jq::Guarded where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Guarded::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dataflow::jq::Guarded
+pub fn nika_dataflow::jq::Guarded::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Guarded where T: 'static
+pub fn nika_dataflow::jq::Guarded::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_dataflow::jq::Segment(_)
+impl nika_dataflow::jq::Segment
+pub fn nika_dataflow::jq::Segment::ctx<'a>(&'a self, lut: &'a jaq_core::Lut<nika_dataflow::jq::Guarded>, vars: jaq_core::filter::Vars<jaq_json::Val>) -> jaq_core::filter::Ctx<'a, nika_dataflow::jq::Guarded>
+impl<D> owo_colors::OwoColorize for nika_dataflow::jq::Segment
+impl<T, U> core::convert::Into<U> for nika_dataflow::jq::Segment where U: core::convert::From<T>
+pub fn nika_dataflow::jq::Segment::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dataflow::jq::Segment where U: core::convert::Into<T>
+pub type nika_dataflow::jq::Segment::Error = core::convert::Infallible
+pub fn nika_dataflow::jq::Segment::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dataflow::jq::Segment where U: core::convert::TryFrom<T>
+pub type nika_dataflow::jq::Segment::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dataflow::jq::Segment::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dataflow::jq::Segment where T: 'static + ?core::marker::Sized
+pub fn nika_dataflow::jq::Segment::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dataflow::jq::Segment where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Segment::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dataflow::jq::Segment where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Segment::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dataflow::jq::Segment
+pub fn nika_dataflow::jq::Segment::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Segment where T: 'static
+pub fn nika_dataflow::jq::Segment::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_dataflow::jq::eval_binding(name: &str, program: &str, input: &serde_json::value::Value, clock: nika_cap::expr::JqClock) -> core::result::Result<serde_json::value::Value, nika_dataflow::DataflowError>
+pub fn nika_dataflow::jq::guarded<R>(work: impl core::ops::function::FnOnce(&nika_dataflow::jq::Segment) -> R) -> core::result::Result<R, nika_cap::jq_bound::JqEvalBound>
 pub mod nika_dataflow::record
 #[non_exhaustive] pub enum nika_dataflow::record::TaskStatus
 pub nika_dataflow::record::TaskStatus::Cancelled

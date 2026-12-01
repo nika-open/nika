@@ -182,7 +182,8 @@ pub enum ResumeNotice {
     },
     /// The journal carries no resume key: everything runs.
     NoKeys,
-    /// Records without a usable resume key: those tasks run.
+    /// Records without a usable resume key, or whose output withholds
+    /// opaque bytes: those tasks run.
     Keyless {
         /// How many.
         count: usize,
@@ -270,9 +271,10 @@ pub fn continue_from(
     let fold = crate::resume::fold_plan(&events);
     if fold.plan.is_empty() {
         notice(ResumeNotice::NoKeys);
-    } else if fold.keyless + fold.unreadable > 0 {
+    } else if fold.keyless + fold.unreadable + fold.withheld > 0 {
+        // A record that withholds opaque bytes has no usable key either.
         notice(ResumeNotice::Keyless {
-            count: fold.keyless + fold.unreadable,
+            count: fold.keyless + fold.unreadable + fold.withheld,
         });
     }
     let mut plan = fold.plan;

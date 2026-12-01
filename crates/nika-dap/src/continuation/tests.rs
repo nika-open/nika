@@ -241,3 +241,64 @@ fn from_a_task_the_workflow_does_not_have_refuses() {
         Err(ResumeRefusal::Refused(_))
     ));
 }
+
+/// A native binary copy: the read's record withholds the bytes it returned.
+const COPY: &str = r#"nika: copy-bytes
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+  w:
+    with: { b: "${{ tasks.r.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}" } }
+"#;
+
+/// The sha256 of the four bytes `00 ff 68 69`.
+const FOUR_SHA: &str = "c2e3bc8f9da2ee3ce16154800840a917a9effdcbf1020f6346412903055afa51";
+
+/// A journaled success of `task` with its resume identity and `output`.
+fn completed(task: &str, output: &serde_json::Value) -> Event {
+    use nika_runtime::resume::fields;
+    Event::new(
+        EventId::new(uuid::Uuid::nil()),
+        Timestamp::from_unix_ms(2),
+        EventKind::TaskCompleted,
+    )
+    .with_field(KeyValue::new("task", text(task)))
+    .with_field(KeyValue::new(fields::DEF_HASH, text(&"d".repeat(64))))
+    .with_field(KeyValue::new(fields::INPUT_HASH, text(&"f".repeat(64))))
+    .with_field(KeyValue::new(fields::OUTPUT, text(&output.to_string())))
+}
+
+/// A record that withholds bytes is counted with the records a resume
+/// cannot serve: the one notice says its task runs, and the plan keeps the
+/// records it can serve. Alone, it leaves nothing to serve.
+#[test]
+fn a_record_that_withholds_bytes_runs_live_and_is_said_with_the_others() {
+    let withheld = serde_json::json!({
+        "bytes_base64": null,
+        "bytes_withheld": {"len": 4, "sha256": FOUR_SHA},
+        "len": 4,
+    });
+    let dir = tempfile::tempdir().expect("dir");
+    let (wf, read) = (parsed(COPY), completed("r", &withheld));
+    let write = completed("w", &serde_json::json!("./out/page.bin"));
+    let path = journal(
+        dir.path(),
+        &[boot("copy-bytes", COPY, ENGINE), read.clone(), write],
+    );
+    let label = path.display().to_string();
+    let (result, said) = judged(&ResumeAsk::new(&path, &label, &wf, COPY, ENGINE), &path);
+    let continuation = result.expect("it proceeds");
+    assert_eq!(continuation.plan.keys().collect::<Vec<_>>(), ["w"]);
+    assert_eq!(said, [ResumeNotice::Keyless { count: 1 }]);
+
+    let alone = tempfile::tempdir().expect("dir");
+    let path = journal(alone.path(), &[boot("copy-bytes", COPY, ENGINE), read]);
+    let label = path.display().to_string();
+    let (result, said) = judged(&ResumeAsk::new(&path, &label, &wf, COPY, ENGINE), &path);
+    assert!(result.expect("it proceeds").plan.is_empty());
+    assert_eq!(said, [ResumeNotice::NoKeys]);
+}

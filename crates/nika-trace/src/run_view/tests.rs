@@ -674,9 +674,9 @@ fn keyed(task: &str, output: &str) -> String {
 }
 
 /// C10 · Q8 · a resume runs again, live, exactly the completions its own fold cannot serve
-/// back — no resume identity, or an output that does not read back — each named once in
-/// journal order, in the gate view and the line a host says before the answer; a journal
-/// whose plan carries every completion says nothing.
+/// back — no resume identity, an output that does not read back, or one that withholds
+/// opaque bytes — each named once in journal order, in the gate view and the line a host
+/// says before the answer; a journal whose plan carries every completion says nothing.
 #[test]
 fn a_resume_names_the_completions_it_would_run_again_live() {
     let started = frame(
@@ -686,16 +686,29 @@ fn a_resume_names_the_completions_it_would_run_again_live() {
     let served = keyed("served", "\"kept\"");
     let keyless = frame("task_completed", r#"{"key":"task","value":"keyless"}"#);
     let unreadable = keyed("unreadable", "not json");
+    let copied = keyed(
+        "copied",
+        r#"{"bytes_base64":null,"bytes_withheld":{"len":4,"sha256":"c2e3bc8f9da2ee3ce16154800840a917a9effdcbf1020f6346412903055afa51"},"len":4}"#,
+    );
     let pause = frame(
         "workflow_paused",
         r#"{"key":"task","value":"ask"},{"key":"mode","value":"confirm"},{"key":"message","value":"Ship it?"}"#,
     );
-    let frames = [&started, &served, &keyless, &unreadable, &keyless, &pause].map(String::as_str);
+    let frames = [
+        &started,
+        &served,
+        &keyless,
+        &unreadable,
+        &copied,
+        &keyless,
+        &pause,
+    ]
+    .map(String::as_str);
     let (_mixed, path) = journal("live-again", &frames);
-    assert_eq!(resumed_live(&path), ["keyless", "unreadable"]);
+    assert_eq!(resumed_live(&path), ["keyless", "unreadable", "copied"]);
     let line = live_again(&path).expect("named before the answer");
     assert!(
-        line.contains("run again, live · keyless · unreadable"),
+        line.contains("run again, live · keyless · unreadable · copied"),
         "{line}"
     );
     let facts = RunFacts::read(&path).expect("frames");

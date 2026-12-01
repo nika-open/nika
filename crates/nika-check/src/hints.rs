@@ -100,11 +100,11 @@
 //!   is not one, and the content still picks the branch. Not judged: an
 //!   `inputs.*` guard, a guard inside a child workflow (the lane's doc
 //!   lists the rest).
-//! - **wildcard-looking characters in a grant** (`fs-literal-chars`) — a
-//!   `permits.fs` entry that holds `?`, `[` or `]`: an entry reads them as
-//!   the characters themselves (only `*` and `**` are wildcards), so the
-//!   hint names the entry, the characters and the text a path must hold
-//!   for the entry to match it (see the `fs_literal_chars` module).
+//! - **a shell pattern in a grant** (`fs-literal-chars`) — a `permits.fs`
+//!   entry that holds a `?` or a character class (`[0-9]`, `[!a]`): an
+//!   entry reads them as the characters themselves (only `*` and `**` are
+//!   wildcards), so the hint names the entry, what it holds and the text a
+//!   path must hold for the entry to match it (the `fs_literal_chars` module).
 //! - **exec JSON stdout capture** (`exec-json-capture`) — an `exec:` task
 //!   declares `capture: structured`, a binding parses `.stdout | fromjson`,
 //!   and NO binding reads `exit_code`/`stderr`; use `capture: stdout` for

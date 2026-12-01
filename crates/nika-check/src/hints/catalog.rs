@@ -360,13 +360,15 @@ const ROWS: &[(&str, &str)] = &[
     ),
     (
         "fs-literal-chars",
-        "a `permits.fs` entry that holds `?`, `[` or `]`. An entry has two \
+        "a `permits.fs` entry that holds what a shell reads as a pattern: a `?`, \
+         or a character class such as `[0-9]` or `[!a]`. An entry has two \
          wildcards: `*` (any characters inside one name) and `**` (any number \
-         of folders). `?` and `[`…`]` are read as the characters themselves, at \
-         check and at run, so `./[0-9]*/**` matches a folder whose name starts \
-         with the text `[0-9]`, not with a digit. To match a set of names write \
-         `*`, or one entry per name; a name that really holds these characters \
-         is granted as written and needs no change. Advisory (`is_clean` \
+         of folders). `?` and `[`…`]` are read as the characters themselves, so \
+         `./[0-9]*/**` matches a folder whose name starts with the text `[0-9]`, \
+         not with a digit. To match a set of names write `*`, or one entry per \
+         name; a name that really holds these characters is granted as written \
+         and needs no change. A name in brackets with no class in it \
+         (`[Group] Title`, `p[1].txt`) draws no hint. Advisory (`is_clean` \
          ignores it)",
     ),
     (
@@ -395,24 +397,51 @@ const ROWS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
-    /// Every identity `hints.rs` can print — `hint("<kind>", …)` and the
-    /// struct-literal `kind: "<kind>"` form — has a row here, so `nika
-    /// explain <kind>` never 404s on a slot `check` just printed (#1038 · the
-    /// `documentation-host` and `silent-literal` kinds shipped without one).
+    /// The submodules of `hints.rs` that print a hint, with their source.
+    const PRINTING_MODULES: &[(&str, &str)] = &[
+        ("fs_literal_chars", include_str!("fs_literal_chars.rs")),
+        ("jq_as_map", include_str!("jq_as_map.rs")),
+        ("quarantine", include_str!("quarantine.rs")),
+    ];
+
+    /// The submodules of `hints.rs` that print none: this catalog, and tests.
+    const SILENT_MODULES: &[&str] = &["catalog", "prompt_answer", "reasoning_cap", "tests"];
+
+    /// Every identity `hints.rs` and its submodules can print —
+    /// `hint("<kind>", …)` and the struct-literal `kind: "<kind>"` form —
+    /// has a row here, so `nika explain <kind>` never 404s on a slot `check`
+    /// just printed (#1038 · the `documentation-host` and `silent-literal`
+    /// kinds shipped without one). A submodule is read only when it is
+    /// listed, so each `mod` of `hints.rs` must be listed as printing or not.
     #[test]
     fn every_hint_kind_the_scanner_prints_has_a_row() {
-        let source = include_str!("../hints.rs");
+        let root = include_str!("../hints.rs");
+        for line in root.lines() {
+            if let Some(name) = line
+                .strip_prefix("mod ")
+                .and_then(|rest| rest.strip_suffix(';'))
+            {
+                assert!(
+                    PRINTING_MODULES.iter().any(|(module, _)| *module == name)
+                        || SILENT_MODULES.contains(&name),
+                    "`mod {name};` of hints.rs is not listed: does it print a hint?"
+                );
+            }
+        }
         let mut kinds: Vec<String> = Vec::new();
-        for marker in ["hint(", "kind: "] {
-            let mut rest = source;
-            while let Some(at) = rest.find(marker) {
-                let after = rest[at + marker.len()..].trim_start();
-                if let Some(literal) = after.strip_prefix('"')
-                    && let Some(end) = literal.find('"')
-                {
-                    kinds.push(literal[..end].to_owned());
+        let sources = std::iter::once(root).chain(PRINTING_MODULES.iter().map(|(_, text)| *text));
+        for source in sources {
+            for marker in ["hint(", "kind: "] {
+                let mut rest = source;
+                while let Some(at) = rest.find(marker) {
+                    let after = rest[at + marker.len()..].trim_start();
+                    if let Some(literal) = after.strip_prefix('"')
+                        && let Some(end) = literal.find('"')
+                    {
+                        kinds.push(literal[..end].to_owned());
+                    }
+                    rest = &rest[at + marker.len()..];
                 }
-                rest = &rest[at + marker.len()..];
             }
         }
         kinds.sort();

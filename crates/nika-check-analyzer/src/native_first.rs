@@ -20,7 +20,10 @@
 //!   interpreter one-liner around `fetch(`/`axios`/`http.request`) →
 //!   `nika:fetch` (uploads: `multipart:` · crawls: `traverse:`).
 //! - `native-first/002 exec-file` — `cat`/`tee`/`cp`/`mv`/`mkdir`/
-//!   `touch`/`head`/`tail`/`ls` → `nika:read`/`nika:write`/`nika:glob`.
+//!   `touch`/`head`/`tail`/`ls` → `nika:read`/`nika:write`/`nika:glob`
+//!   for a FILE (a move ends with `nika:remove_file`). No builtin moves
+//!   or copies a DIRECTORY: that `mv`/`cp` stays an `exec:`, and the
+//!   advice says how it is written and what the strict lane does with it.
 //! - `native-first/003 exec-data` — `jq`/`sed`/`awk` → `nika:jq` (or an
 //!   `output:` binding — the same jq engine, zero subprocess).
 //! - `native-first/004 exec-media` — an image/speech provider endpoint
@@ -299,14 +302,7 @@ fn classify_segment(segment: &CommandSegment) -> Option<(&'static str, String)> 
     }
     // 002 · file plumbing (bare head only).
     if !pathed && FILE_PROGRAMS.contains(&head) {
-        return Some((
-            "native-first/002",
-            format!(
-                "`{head}` is file plumbing — `nika:read`/`nika:write` \
-                 (`create_dirs: true` replaces mkdir) / `nika:glob` cover it inside the \
-                 permits.fs boundary (no subprocess)"
-            ),
-        ));
+        return Some(file_plumbing_hint(head));
     }
     // 006 · a utility with an EXACT builtin (bare head only). Sits at
     // the foot of the ladder because it never competes: none of its
@@ -331,6 +327,45 @@ fn classify_segment(segment: &CommandSegment) -> Option<(&'static str, String)> 
         ));
     }
     None
+}
+
+/// What the `exec:` a folder move or copy keeps still owes, said for `mv`
+/// and for `cp`. `nika check` judges a literal path operand, and in an argv one
+/// that is a whole bare `const` reference; under a boundary that grants no
+/// host read it refuses any other templated operand of a file-plumbing
+/// program, so « stays an `exec:` » alone sent
+/// `mv ./${{ const.a }} ./${{ const.b }}` back to a red check. And the
+/// strict lane fails on every `native-first` hint, this one included.
+const FOLDER_EXEC_TERMS: &str = "write its paths as literals (a `command:` argv also takes one \
+     whole `${{ const.name }}` per path): `nika check` judges those, and refuses any other \
+     templated operand when permits.fs grants no host read; under `--native-strict` that \
+     `exec:` still fails, and a row in the exec ledger records the intent without clearing it";
+
+/// The 002 advice. `mv` and `cp` also move or copy a DIRECTORY, which no
+/// builtin does: their advice names the file case the builtins cover and
+/// leaves the folder to an `exec:`, with [`FOLDER_EXEC_TERMS`]. It used to
+/// claim `nika:read`/`nika:write` « cover it » for every program, and a
+/// folder rename under that advice had nowhere to go.
+fn file_plumbing_hint(head: &str) -> (&'static str, String) {
+    let advice = match head {
+        "mv" => format!(
+            "`mv` moves a path — one FILE moves natively, `nika:read` (`binary: true`) then \
+             `nika:write` then `nika:remove_file`, inside the permits.fs boundary (no \
+             subprocess); no builtin moves or renames a DIRECTORY, so a folder rename stays \
+             an `exec:` — {FOLDER_EXEC_TERMS}"
+        ),
+        "cp" => format!(
+            "`cp` copies a path — one FILE copies natively, `nika:read` (`binary: true`) then \
+             `nika:write`, inside the permits.fs boundary (no subprocess); no builtin copies \
+             a DIRECTORY tree, so a folder copy stays an `exec:` — {FOLDER_EXEC_TERMS}"
+        ),
+        _ => format!(
+            "`{head}` is file plumbing — `nika:read`/`nika:write` \
+             (`create_dirs: true` replaces mkdir) / `nika:glob` cover it inside the \
+             permits.fs boundary (no subprocess)"
+        ),
+    };
+    ("native-first/002", advice)
 }
 
 fn helper_script_hint(head: &str) -> (&'static str, String) {
@@ -878,6 +913,60 @@ mod tests {
         ));
         assert!(h.advice.contains("native-first/004"));
         assert!(h.advice.contains("nika:image_generate"));
+    }
+
+    /// The hint said `nika:read`/`nika:write` « cover » a `mv` of one folder
+    /// onto another name, and no builtin renames a directory. `mv` and `cp`
+    /// name the file case the builtins cover, say the folder case has no
+    /// builtin, and say what the `exec:` they leave owes: operands
+    /// `nika check` can judge, and a strict lane that exec does not clear.
+    /// The third row is the `mv` an author writes first, its operands built
+    /// around a template: `nika check` refuses it, so advice that only said
+    /// « stays an `exec:` » sent the author back to a red check.
+    #[test]
+    fn a_move_or_a_copy_claims_no_directory_coverage() {
+        // The whole advice, word for word: a reworded hint fails here.
+        let terms = "write its paths as literals (a `command:` argv also takes one whole \
+                     `${{ const.name }}` per path): `nika check` judges those, and refuses any \
+                     other templated operand when permits.fs grants no host read; under \
+                     `--native-strict` that `exec:` still fails, and a row in the exec ledger \
+                     records the intent without clearing it";
+        let mv = format!(
+            "native-first/002 · `mv` moves a path — one FILE moves natively, `nika:read` \
+             (`binary: true`) then `nika:write` then `nika:remove_file`, inside the permits.fs \
+             boundary (no subprocess); no builtin moves or renames a DIRECTORY, so a folder \
+             rename stays an `exec:` — {terms}"
+        );
+        let cp = format!(
+            "native-first/002 · `cp` copies a path — one FILE copies natively, `nika:read` \
+             (`binary: true`) then `nika:write`, inside the permits.fs boundary (no \
+             subprocess); no builtin copies a DIRECTORY tree, so a folder copy stays an \
+             `exec:` — {terms}"
+        );
+        assert!(!cp.contains("nika:remove_file"), "a copy keeps its source");
+        for (argv, advice) in [
+            (r#"["mv", "./old dir", "./new dir"]"#, &mv),
+            (r#"["cp", "-R", "./a", "./b"]"#, &cp),
+            (r#"["mv", "./${{ const.a }}", "./${{ const.b }}"]"#, &mv),
+        ] {
+            let yaml = format!(
+                "nika: w\nconst: {{ a: old, b: new }}\ntasks:\n  t:\n    exec: {{ command: {argv} }}\n"
+            );
+            assert_eq!(&sole_native_hint(&yaml).advice, advice, "{argv}");
+        }
+        for builtin in ["read", "write", "remove_file"] {
+            assert!(
+                nika_catalog::find_builtin(builtin).is_some(),
+                "a hint target must resolve in the real builtin catalog: nika:{builtin}"
+            );
+        }
+        assert_eq!(
+            sole_native_hint(&exec_wf(r#"["cat", "f.txt"]"#)).advice,
+            "native-first/002 · `cat` is file plumbing — `nika:read`/`nika:write` \
+             (`create_dirs: true` replaces mkdir) / `nika:glob` cover it inside the permits.fs \
+             boundary (no subprocess)",
+            "the other plumbing keeps its advice"
+        );
     }
 
     #[test]

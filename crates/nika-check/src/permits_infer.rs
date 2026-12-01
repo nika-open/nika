@@ -34,8 +34,8 @@ use std::collections::BTreeSet;
 
 use super::permits_fit::{
     BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, exec_url_host, exec_url_tokens,
-    judgeable_arg, judgeable_operand, judgeable_program, path_escapes_workspace, raw_arg,
-    resolve_const_argv, templated_url_host, url_host,
+    judgeable_arg, judgeable_operand, judgeable_program, narrow_entry, path_escapes_workspace,
+    raw_arg, resolve_const_argv, templated_url_host, url_host,
 };
 use crate::flow::FlowFacts;
 use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawTask, RawWorkflow};
@@ -715,12 +715,9 @@ fn collect_fs_effect(
         return;
     };
     // a recursive effect (nika:grep reads descendants ·
-    // nika:image_generate writes into the dir) touches descendants too
-    let entry = if *recursive {
-        format!("{path}/**")
-    } else {
-        path
-    };
+    // nika:image_generate writes into the dir) touches descendants too ·
+    // the same entry a refusal of this call names
+    let entry = narrow_entry(&path, *recursive);
     if path_escapes_workspace(&entry) {
         c.partial.fs = true;
         c.notes.push(format!(

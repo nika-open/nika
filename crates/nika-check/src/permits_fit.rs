@@ -308,7 +308,15 @@ fn check_images_save(
             0 => "images.save".to_owned(),
             n => format!("images.save · image {}", n + 1),
         };
-        out.push(fs_escape(id, &field, &outside, "fs.write", permits, true));
+        out.push(fs_escape(
+            id,
+            &field,
+            &outside,
+            "fs.write",
+            permits,
+            true,
+            Opener::EngineSet,
+        ));
     }
 }
 
@@ -343,7 +351,10 @@ fn check_vision_reads(
     for path in vision_files(a) {
         match judgeable_str(consts, &path.value) {
             Some(path) if !permits.allows_path(&path, false) => {
-                out.push(fs_escape(id, "vision", &path, "fs.read", permits, false));
+                let opener = Opener::Engine { descends: false };
+                out.push(fs_escape(
+                    id, "vision", &path, "fs.read", permits, false, opener,
+                ));
             }
             Some(_) => {}
             None => rendered = true,
@@ -750,11 +761,14 @@ fn check_exec_fs(
 ) {
     let cwd = action.cwd.as_ref().map(|c| c.value.as_str());
     let admits_host = permits.jail_admits_read("/etc/passwd");
+    let child = Opener::Child;
     if let RawCommand::Shell(line) = &action.command {
         if let Some(path) = nika_cap::file_plumbing_host_escape_shell(&line.value, cwd, |p| {
             permits.jail_admits_read(p)
         }) {
-            out.push(fs_escape(id, "shell", path, "fs.read", permits, false));
+            out.push(fs_escape(
+                id, "shell", path, "fs.read", permits, false, child,
+            ));
         } else if !admits_host && nika_cap::file_plumbing_computed_shell(&line.value) {
             out.push(computed_plumbing_escape(id, "shell"));
         }
@@ -783,7 +797,9 @@ fn check_exec_fs(
         if permits.jail_admits_read(&resolved) {
             return;
         }
-        out.push(fs_escape(id, program, &resolved, "fs.read", permits, false));
+        out.push(fs_escape(
+            id, program, &resolved, "fs.read", permits, false, child,
+        ));
         return;
     }
     // B05 / B29 · issue 1295 — native-first/002 is the door for a host
@@ -792,7 +808,9 @@ fn check_exec_fs(
     if let Some(path) =
         nika_cap::file_plumbing_host_escape(program, args, cwd, |p| permits.jail_admits_read(p))
     {
-        out.push(fs_escape(id, program, path, "fs.read", permits, false));
+        out.push(fs_escape(
+            id, program, path, "fs.read", permits, false, child,
+        ));
     }
 }
 
@@ -917,8 +935,8 @@ fn check_builtin_effect(
             path_arg,
             reads,
             writes,
+            recursive,
             walk_root,
-            ..
         }) => {
             let Some(raw) = judgeable_arg(consts, a, path_arg) else {
                 return;
@@ -931,10 +949,13 @@ fn check_builtin_effect(
             } else {
                 raw
             };
+            let opener = Opener::Engine {
+                descends: recursive,
+            };
             for (active, dir_writes, cat) in [(reads, false, "fs.read"), (writes, true, "fs.write")]
             {
                 if active && !permits.allows_path(&path, dir_writes) {
-                    out.push(fs_escape(id, tool, &path, cat, permits, dir_writes));
+                    out.push(fs_escape(id, tool, &path, cat, permits, dir_writes, opener));
                 }
             }
             // The chart vega sibling is a SECOND gated write — same
@@ -942,7 +963,8 @@ fn check_builtin_effect(
             if let Some(vl) = chart_vl_sibling(a)
                 && !permits.allows_path(&vl, true)
             {
-                let mut esc = fs_escape(id, tool, &vl, "fs.write", permits, true);
+                let opener = Opener::Engine { descends: false };
+                let mut esc = fs_escape(id, tool, &vl, "fs.write", permits, true, opener);
                 esc.detail = format!("`{tool}` vega sibling `{vl}` is outside permits.fs.write");
                 out.push(esc);
             }
@@ -971,7 +993,8 @@ fn check_secondary_reads(
             continue;
         };
         if !permits.allows_path(&path, false) {
-            let mut esc = fs_escape(id, tool, &path, "fs.read", permits, false);
+            let opener = Opener::Engine { descends: false };
+            let mut esc = fs_escape(id, tool, &path, "fs.read", permits, false, opener);
             esc.detail =
                 esc.detail
                     .replacen(&format!("`{tool}` "), &format!("`{tool}` `{slot}` "), 1);
@@ -1015,6 +1038,26 @@ fn computed_plumbing_escape(id: &str, program: &str) -> CapabilityEscape {
     }
 }
 
+/// Who opens the path a refusal is about. The two read one `permits.fs`
+/// entry differently, so only one of them is told how an entry without a
+/// wildcard reads.
+#[derive(Clone, Copy)]
+enum Opener {
+    /// The engine opens this one path (a builtin file tool, a `vision:`
+    /// file, a secondary read): such an entry names that one path
+    /// ([`Permits::allows_path`]). `descends` says the call also opens what
+    /// is under the path (a walk, an output directory), so the entry for
+    /// the call ends in `/**`.
+    Engine { descends: bool },
+    /// The engine opens the path as one of several files of one effect: an
+    /// `images.save` path stands for the image and its numbered siblings.
+    /// No entry for one of them admits the effect, so none is named.
+    EngineSet,
+    /// An `exec:` child opens it under the OS jail, which binds the literal
+    /// prefix of an entry ([`Permits::jail_admits_read`]).
+    Child,
+}
+
 /// One fs boundary escape — and the shovel stays in the shed (user
 /// gauntlet 2026-07-31 · G-09 · #1267): the printed repair NEVER widens
 /// a declared boundary. G-09 first withheld the fix from a path that
@@ -1029,6 +1072,14 @@ fn computed_plumbing_escape(id: &str, program: &str) -> CapabilityEscape {
 /// its out-loud door. Only an EMPTY direction keeps the machine fix: the
 /// first entry is a declaration, not a widening (the beginner's first
 /// grant · the floor-escape precedent's honest repair).
+///
+/// One declared case is not a containment miss but a misread entry: the
+/// path sits under an entry without a wildcard, which the author takes for
+/// the folder and its contents. [`entry_reading`] then replaces « keep the
+/// path inside » (a contradiction, read against `.`) with how the entry is
+/// read. It names entries only inside the workspace: a path that escapes
+/// it, or an entry that does, gets the reading and no entry, by the rule
+/// above.
 fn fs_escape(
     id: &str,
     tool: &str,
@@ -1036,24 +1087,27 @@ fn fs_escape(
     cat: &'static str,
     permits: &Permits,
     dir_writes: bool,
+    opener: Opener,
 ) -> CapabilityEscape {
-    let declared = permits
+    let entries = permits
         .fs
         .as_ref()
         .map(|f| if dir_writes { &f.write } else { &f.read })
-        .filter(|list| !list.is_empty())
-        .map(|list| list.join(" · "));
+        .filter(|list| !list.is_empty());
+    let declared = entries.map(|list| list.join(" · "));
     let escapes = path_escapes_workspace(path);
+    let reading = entries.and_then(|list| entry_reading(list, tool, path, cat, opener, escapes));
     let (detail, fix) = match (declared, escapes) {
         (None, false) => (
             format!("`{tool}` path `{path}` is outside permits.{cat}"),
             Some(format!("add \"{path}\" to permits.{cat}")),
         ),
         (declared, _) => {
-            let keep = declared.map_or_else(
-                || format!("declare the {cat} boundary you mean"),
-                |list| format!("keep the path inside the declared {cat} ({list})"),
-            );
+            let keep = match (reading, declared) {
+                (Some(reading), _) => reading,
+                (None, Some(list)) => format!("keep the path inside the declared {cat} ({list})"),
+                (None, None) => format!("declare the {cat} boundary you mean"),
+            };
             let detail = if escapes {
                 format!(
                     "`{tool}` requested path `{path}` does not match permits.{cat} lexically — {keep}. \
@@ -1086,6 +1140,96 @@ fn fs_escape(
         floor: false,
         undeclared: false,
     }
+}
+
+/// How a refusal reads the declared entry without a wildcard that sits
+/// above `path`, when the engine is the one opening it: that entry names
+/// one path. Inside the workspace entries follow: the one for this path
+/// ([`narrow_entry`]), unless the path is one file of several
+/// ([`Opener::EngineSet`]), and the one for everything under the entry.
+/// The reading stands alone, with no entry to paste, when the path escapes
+/// the workspace or when the entry itself does (`~` is a folder of that
+/// name here, and `~/**` the operator's home at run). An `exec:` child gets
+/// nothing: the OS jail reads the same entry another way.
+fn entry_reading(
+    entries: &[String],
+    tool: &str,
+    path: &str,
+    cat: &str,
+    opener: Opener,
+    escapes: bool,
+) -> Option<String> {
+    let descends = match opener {
+        Opener::Child => return None,
+        Opener::Engine { descends } => Some(descends),
+        Opener::EngineSet => None,
+    };
+    let entry = exact_entry_above(entries, path)?;
+    let reading = format!(
+        "for `{tool}` the declared {cat} entry `{entry}` names one path, `{entry}` itself, not \
+         the paths under it"
+    );
+    if escapes || path_escapes_workspace(entry) {
+        return Some(reading);
+    }
+    let folder = entry.trim_end_matches('/');
+    Some(match descends {
+        Some(descends) => {
+            let reach = if descends {
+                "admits this path and what is under it"
+            } else {
+                "admits this path"
+            };
+            format!(
+                "{reading} (`{}` {reach}, `{folder}/**` everything under `{entry}`)",
+                narrow_entry(path, descends),
+            )
+        }
+        None => format!("{reading} (`{folder}/**` admits everything under `{entry}`)"),
+    })
+}
+
+/// The `permits.fs` entry for the one path a builtin call opens: the path
+/// as written, or its subtree when the call also opens what is under it
+/// (`nika:grep` reads descendants, a glob walks below its root, a media
+/// generator writes into its output directory). A refusal of that call
+/// names this entry and `nika check --infer-permits` writes it
+/// (`collect_fs_effect`), so the two cannot differ for a builtin call. A
+/// `vision:` file and a secondary read are named by their own path, which
+/// the inference writes too. An `images.save` is several files and is
+/// named no such entry ([`Opener::EngineSet`]).
+pub(super) fn narrow_entry(path: &str, descends: bool) -> String {
+    if descends {
+        format!("{path}/**")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The declared entry without a wildcard that names a directory `path`
+/// sits under (`.` above `./x`, `./data` above `./data/in.csv`), the
+/// deepest one when several do. Such an entry admits that one path
+/// ([`nika_cap::glob_admits`]), never what is under it, so a refusal naming
+/// it must say so. An empty entry (or a bare `/`) names no folder to offer,
+/// and a path that climbs past the entry (`../../x` against `..`) is not
+/// under it: neither is returned.
+fn exact_entry_above<'a>(entries: &'a [String], path: &str) -> Option<&'a str> {
+    let path = nika_cap::lexically_normalize(path);
+    let mut deepest: Option<(usize, &str)> = None;
+    for entry in entries.iter().map(String::as_str) {
+        if entry.contains('*') || entry.trim_end_matches('/').is_empty() {
+            continue;
+        }
+        let dir = nika_cap::lexically_normalize(entry);
+        let under = path
+            .strip_prefix(dir.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|rest| rest.split('/').next() != Some(".."));
+        if under && deepest.is_none_or(|(len, _)| dir.len() > len) {
+            deepest = Some((dir.len(), entry));
+        }
+    }
+    deepest.map(|(_, entry)| entry)
 }
 
 /// Lexically, does the path leave the workflow's root? Absolute paths,

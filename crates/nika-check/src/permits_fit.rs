@@ -770,7 +770,7 @@ fn check_exec_fs(
                 id, "shell", path, "fs.read", permits, false, child,
             ));
         } else if !admits_host && nika_cap::file_plumbing_computed_shell(&line.value) {
-            out.push(computed_plumbing_escape(id, "shell"));
+            out.push(computed_plumbing_escape(id, None));
         }
         return;
     }
@@ -786,7 +786,7 @@ fn check_exec_fs(
     }
     if args.iter().any(|a| a.contains("${{")) {
         if !admits_host && nika_cap::file_plumbing_computed_operand(program, args) {
-            out.push(computed_plumbing_escape(id, program));
+            out.push(computed_plumbing_escape(id, Some(program)));
         }
         return;
     }
@@ -1022,16 +1022,34 @@ pub(super) fn judgeable_str(consts: &ConstStrings, s: &str) -> Option<String> {
     Some(s.to_owned())
 }
 
-/// A computed host-path operand of a file-plumbing program — no literal
-/// to judge, so the run's refusal is named and the narrow way taught.
-fn computed_plumbing_escape(id: &str, program: &str) -> CapabilityEscape {
+/// A computed operand of a file command: no path to judge, so check refuses
+/// the task wherever the path would point, and the refusal says so with the
+/// two ways that keep the `exec:`. `program` is the command of a `command:`
+/// list, `None` on a `shell:` line: no constant is resolved there, so the
+/// literal is the one way out on the line. The last paragraph of the
+/// `NIKA-SEC-004` lesson (`nika-error`, `codes.rs`) says the same thing, and
+/// the two move together.
+fn computed_plumbing_escape(id: &str, program: Option<&str>) -> CapabilityEscape {
+    let detail = match program {
+        Some(program) => format!(
+            "`{program}` is a file command, and check reads each of its operands as a path \
+             the command opens: one operand is computed, so check cannot judge it and refuses \
+             the task before the run, wherever the path would point. Write that operand as a \
+             literal, or as one whole `${{{{ const.name }}}}`: check reads both \
+             (`nika explain NIKA-SEC-004`)"
+        ),
+        None => "this `shell:` line runs a file command with a computed operand, and check \
+                 reads each operand of a file command as a path the command opens: it cannot \
+                 judge that one and refuses the task before the run, wherever the path would \
+                 point. Write that operand as a literal, or move the command to a `command:` \
+                 list and write it as one whole `${{ const.name }}`: check reads both \
+                 (`nika explain NIKA-SEC-004`)"
+            .to_owned(),
+    };
     CapabilityEscape {
         task: id.to_owned(),
         category: "fs",
-        detail: format!(
-            "`{program}` operand is computed — the run refuses a host path (NIKA-SEC-004). \
-             Pin a literal or use nika:read inside permits.fs.read"
-        ),
+        detail,
         fix: None,
         floor: false,
         undeclared: false,

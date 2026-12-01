@@ -490,14 +490,15 @@ fn the_exec_a_folder_move_keeps_is_the_one_this_lane_judges() {
         assert!(found.is_empty(), "{form} is judged and admitted: {found:?}");
     }
     let templated = argv(["mv", "./${{ const.a }}", "./${{ const.b }}"]);
-    let refused = one_escape(&templated, "fs", "`mv` operand is computed");
-    assert!(refused.detail.contains("Pin a literal"), "{refused:?}");
+    let refused = one_escape(&templated, "fs", "`mv` is a file command");
+    assert_eq!(refused.detail, computed_operand_refusal("mv"));
     // a shell line resolves no const: there only a literal is judged
-    one_escape(
+    let on_a_line = one_escape(
         &shell("mv ${{ const.from }} ${{ const.to }}"),
         "fs",
-        "`shell` operand is computed",
+        "this `shell:` line",
     );
+    assert_eq!(on_a_line.detail, COMPUTED_SHELL_REFUSAL);
     // The hint printed beside that refusal is the one a literal `mv` gets,
     // and it is this text, word for word: a reworded hint fails here.
     let advice_of = |wf: &RawWorkflow| {
@@ -525,4 +526,120 @@ fn the_exec_a_folder_move_keeps_is_the_one_this_lane_judges() {
          still fails, and a row in the exec ledger records the intent without clearing it",
         "the hint asks for what the refusal asks for"
     );
+}
+
+/// The refusal a computed operand of a file command gets in a `command:`
+/// list, whole: what check refuses, why, and the two ways out.
+fn computed_operand_refusal(program: &str) -> String {
+    format!(
+        "`{program}` is a file command, and check reads each of its operands as a path the \
+         command opens: one operand is computed, so check cannot judge it and refuses the task \
+         before the run, wherever the path would point. Write that operand as a literal, or as \
+         one whole `${{{{ const.name }}}}`: check reads both (`nika explain NIKA-SEC-004`)"
+    )
+}
+
+/// The same refusal on a `shell:` line, where no constant is resolved.
+const COMPUTED_SHELL_REFUSAL: &str = "this `shell:` line runs a file command with a computed \
+     operand, and check reads each operand of a file command as a path the command opens: it \
+     cannot judge that one and refuses the task before the run, wherever the path would point. \
+     Write that operand as a literal, or move the command to a `command:` list and write it as \
+     one whole `${{ const.name }}`: check reads both (`nika explain NIKA-SEC-004`)";
+
+/// A copy of the files a jq task planned, every path inside `permits.fs`.
+/// `GRANT` and `BODY` are replaced per row.
+const PLANNED_COPY: &str = "\
+nika: planned-copy
+const: { src: ./in/a.txt, dst: ./out/a.txt }
+permits:
+  tools: [\"nika:jq\"]
+  exec: GRANT
+  fs: { read: [\"./in/**\"], write: [\"./out/**\"] }
+tasks:
+  plan:
+    invoke: { tool: \"nika:jq\", args: { input: null, expression: '[{src: \"./in/a.txt\", dst: \"./out/a.txt\"}]' } }
+  copy:
+    with: { files: \"${{ tasks.plan.output }}\" }
+    for_each: { items: \"${{ with.files }}\" }
+    exec: BODY
+";
+
+/// A computed operand of a file command is refused at check wherever it
+/// would point, and the refusal says so, with the two ways that keep the
+/// `exec:`. The message used to name a host path the run would refuse,
+/// about operands that all sat inside `permits.fs`. The rule is unchanged:
+/// only the words are pinned here, whole.
+#[test]
+fn a_computed_operand_of_a_file_command_is_refused_with_its_two_ways_out() {
+    let planned = |grant: &str, body: &str| {
+        let yaml = PLANNED_COPY.replace("GRANT", grant).replace("BODY", body);
+        parse(&yaml, FileId::new(0), ParseMode::Strict).expect("valid planned-copy fixture")
+    };
+    let list = |words: &[&str]| format!("{{ command: {} }}", serde_json::json!(words));
+    let line = |text: &str| format!("{{ shell: {} }}", serde_json::json!(text));
+
+    let copy = planned("[cp]", &list(&["cp", "${{ item.src }}", "${{ item.dst }}"]));
+    let refused = one_escape(&copy, "fs", "`cp` is a file command");
+    assert_eq!(refused.task, "copy");
+    assert_eq!(refused.detail, computed_operand_refusal("cp"));
+    assert_eq!(refused.fix, None);
+
+    // Every file command gets it, under its own name. The SEC-004 lesson
+    // (`nika-error`, `codes.rs`) prints this list: the two move together.
+    let mut commands = nika_cap::FILE_PLUMBING_PROGRAMS.to_vec();
+    commands.sort_unstable();
+    assert_eq!(
+        commands,
+        [
+            "cat", "cp", "head", "ls", "mkdir", "mv", "tail", "tee", "touch"
+        ],
+        "the SEC-004 lesson names these nine"
+    );
+    for program in commands {
+        let one = planned(
+            &format!("[{program}]"),
+            &list(&[program, "${{ item.src }}"]),
+        );
+        let refused = one_escape(&one, "fs", "is a file command");
+        assert_eq!(refused.detail, computed_operand_refusal(program));
+    }
+
+    // On a shell line the refusal names the line, and a whole constant is
+    // not a way out there: a shell line resolves none.
+    for text in [
+        "cp ${{ item.src }} ${{ item.dst }}",
+        "cp ${{ const.src }} ${{ const.dst }}",
+    ] {
+        let refused = one_escape(&planned("true", &line(text)), "fs", "this `shell:` line");
+        assert_eq!(refused.detail, COMPUTED_SHELL_REFUSAL, "{text}");
+    }
+
+    // The two ways out, and the literal line: check reads each and is silent.
+    for (way, admitted) in [
+        (
+            "literal operands",
+            planned("[cp]", &list(&["cp", "./in/a.txt", "./out/a.txt"])),
+        ),
+        (
+            "one whole constant per operand",
+            planned(
+                "[cp]",
+                &list(&["cp", "${{ const.src }}", "${{ const.dst }}"]),
+            ),
+        ),
+        (
+            "a literal shell line",
+            planned("true", &line("cp ./in/a.txt ./out/a.txt")),
+        ),
+    ] {
+        let found = scan_escapes(&admitted);
+        assert!(found.is_empty(), "{way}: {found:?}");
+    }
+
+    // Any other program keeps its computed operands for the run.
+    let other = planned(
+        "[cwebp]",
+        &list(&["cwebp", "${{ item.src }}", "-o", "${{ item.dst }}"]),
+    );
+    assert!(scan_escapes(&other).is_empty());
 }

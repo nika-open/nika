@@ -958,7 +958,20 @@ fn boundary_contract_help(code: &str) -> Option<&'static str> {
              an interpolated binding) is judged HERE, at run. Two tools \
              over one tree may need two grants (the walker wants the \
              directory · the reader wants the files: `[\"./dir\", \
-             \"./dir/*\"]`).\n",
+             \"./dir/*\"]`).\n\n  \
+             One computed path meets this refusal at check, before the run: \
+             an operand of a file command in an `exec:` (`cat` · `tee` · \
+             `cp` · `mv` · `mkdir` · `touch` · `head` · `tail` · `ls`, the \
+             `native-first/002` set). `permits.exec` grants the program, not \
+             the files it opens: check reads each operand of these commands \
+             as a path the command opens, cannot judge a computed one, and \
+             refuses the task wherever that path would point, inside \
+             `permits.fs` included. Two ways out keep the `exec:`: write the \
+             operand as a literal, or as one whole `${{ const.name }}` in a \
+             `command:` list (a `shell:` line takes the literal only). Check \
+             reads both, and the run judges the resolved path again. A path \
+             only the run knows (an item of a `for_each:`) has neither: the \
+             file builtins take a computed path, judged at run.\n",
         ),
         // #1582: the hop a redirect makes is judged like the URL in the file.
         "NIKA-SEC-005" => Some(
@@ -1762,6 +1775,33 @@ mod tests {
             help.contains("the effect was NOT intended") || help.contains("refusal is the feature"),
             "the honest not-intended arm survives: {help}"
         );
+    }
+
+    /// The lesson said a computed path is judged at run, and `nika check`
+    /// refuses one: a computed operand of a file command. The lesson now
+    /// says what the refusal says: what is refused, why, and the two ways
+    /// that keep the `exec:`. The paragraph closes the lesson and is pinned
+    /// word for word; the check crate pins the list of commands on its side.
+    #[test]
+    fn sec_004_lesson_names_the_computed_operand_check_refuses() {
+        let help = spec_contract_help("NIKA-SEC-004").expect("teaches");
+        let paragraph = "\n\n  One computed path meets this refusal at check, before the run: \
+             an operand of a file command in an `exec:` (`cat` · `tee` · `cp` · `mv` · `mkdir` \
+             · `touch` · `head` · `tail` · `ls`, the `native-first/002` set). `permits.exec` \
+             grants the program, not the files it opens: check reads each operand of these \
+             commands as a path the command opens, cannot judge a computed one, and refuses \
+             the task wherever that path would point, inside `permits.fs` included. Two ways \
+             out keep the `exec:`: write the operand as a literal, or as one whole \
+             `${{ const.name }}` in a `command:` list (a `shell:` line takes the literal only). \
+             Check reads both, and the run judges the resolved path again. A path only the run \
+             knows (an item of a `for_each:`) has neither: the file builtins take a computed \
+             path, judged at run.\n";
+        assert!(
+            help.ends_with(paragraph),
+            "the lesson closes on the file-command paragraph:\n{help}"
+        );
+        // The sentence before it still stands for every other computed path.
+        assert!(help.contains("is judged HERE, at run. Two tools"), "{help}");
     }
 
     #[test]

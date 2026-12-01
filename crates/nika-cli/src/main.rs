@@ -522,7 +522,10 @@ struct RunArgs {
     /// for input, one of the choices for choice. The value parses as JSON
     /// when it parses, else rides as a string. Without `--resume` the
     /// answer is PRE-SEEDED on the fresh run: it waits in the gate map
-    /// and is consumed when the task asks (the CI one-pass gate).
+    /// and is consumed when the task asks (the CI one-pass gate). An
+    /// answer whose gate does not ask (its `when:` closed, or the run
+    /// ended or paused before it) is named on stderr at the end of the
+    /// run; the exit code does not change.
     #[arg(long = "answer", value_name = "TASK=VALUE")]
     answer: Vec<String>,
     /// Run ONE task and its transitive upstream only (the regenerate-one-

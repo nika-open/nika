@@ -154,7 +154,10 @@ fn stopped_call_of(task: &str, error: &nika_dataflow::TaskErrorRecord) -> Option
 pub(crate) fn finalize_outputs(
     wf: &RawWorkflow,
     outputs: &BTreeMap<String, Value>,
-    records: &BTreeMap<String, DataflowTaskRecord>,
+    (records, unused): (
+        &BTreeMap<String, DataflowTaskRecord>,
+        &BTreeMap<String, crate::AnswerUnused>,
+    ),
     workflow_name: &str,
     mut ok: bool,
     snapshot: &LedgerSnapshot,
@@ -194,6 +197,8 @@ pub(crate) fn finalize_outputs(
             first_failure(records),
         )
     };
+    // An `--answer` the run did not use is said on its terminal frame.
+    fields.extend(crate::unused_answers::field(unused));
     // The resolved map the run returns rides beside the settlement, bounded,
     // as the journal records a value: opaque bytes by length and digest.
     let journaled = crate::emit_task::journaled_outputs(outputs);

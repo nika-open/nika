@@ -632,6 +632,17 @@ tasks:
         assert!(answered.paused.is_none(), "the answer unblocked the run");
         assert!(answered.ok);
         assert_eq!(answered.cache_hits, vec!["prep".to_owned()]);
+        assert_eq!(
+            answered.unused_answers,
+            BTreeMap::new(),
+            "the gate asked and took the answer"
+        );
+        assert!(
+            sink.events()
+                .iter()
+                .all(|e| harness::str_field(e, crate::UNUSED_ANSWERS_FIELD).is_none()),
+            "an answer that was used rides no frame"
+        );
         assert!(
             sink.events()
                 .iter()
@@ -653,6 +664,80 @@ tasks:
         .await;
         assert!(repaused.paused.is_some(), "a paused trace re-pauses");
         assert_eq!(repaused.cache_hits, vec!["prep".to_owned()]);
+    }
+
+    /// An answer given for a gate whose `when:` closed is not used: the run
+    /// completes, its verdict unchanged, and names the answer on its
+    /// terminal frame and on its outcome.
+    #[tokio::test]
+    async fn an_answer_whose_gate_did_not_ask_is_named_on_the_terminal_frame() {
+        use nika_event::EventKind;
+
+        const CLOSED: &str = "nika: closed-gate\ninputs:\n  go: { type: bool, default: false }\npermits: { exec: [\"echo\"], tools: [\"nika:prompt\"] }\ntasks:\n  prep:\n    exec: { command: [\"echo\", \"ready\"] }\n  ask:\n    after: { prep: success }\n    when: ${{ inputs.go == true }}\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"proceed?\" }\n";
+        let (outcome, sink) = harness::run_gated(
+            CLOSED,
+            harness::Seams {
+                shell: vec!["ready\n"],
+                tool: vec![],
+                pause: true,
+                plan: None,
+                answers: BTreeMap::from([("ask".to_owned(), serde_json::json!(true))]),
+            },
+        )
+        .await;
+        assert!(outcome.ok, "an unused answer is not a failure");
+        assert!(outcome.paused.is_none(), "the gate did not ask");
+        assert_eq!(
+            outcome.unused_answers,
+            BTreeMap::from([("ask".to_owned(), crate::AnswerUnused::WhenClosed)])
+        );
+        let events = sink.events();
+        let terminal = (events.iter())
+            .find(|e| e.kind == EventKind::WorkflowCompleted)
+            .expect("a completed frame");
+        assert_eq!(
+            harness::str_field(terminal, crate::UNUSED_ANSWERS_FIELD),
+            Some(r#"{"ask":"when_closed"}"#)
+        );
+    }
+
+    /// An answer for a gate past the one the run paused at is not used
+    /// either: the pause frame names it. The gate the run paused at is not
+    /// named, since the pause is its question.
+    #[tokio::test]
+    async fn an_answer_for_a_gate_past_the_pause_is_named_on_the_pause_frame() {
+        use nika_event::EventKind;
+        use nika_kernel::tool_executor::{ToolErrorMeta, ToolResult};
+
+        const TWO: &str = "nika: two-gates\npermits: { tools: [\"nika:prompt\"] }\ntasks:\n  first:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"input\", message: \"first?\" }\n  second:\n    after: { first: success }\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"input\", message: \"second?\" }\n";
+        let mut blocked = ToolResult::error("tc1", "non-interactive and no `default:`");
+        let code = Some(PROMPT_BLOCKED_CODE.to_owned());
+        blocked.error_meta = Some(ToolErrorMeta::new(code, false));
+        let (outcome, sink) = harness::run_gated(
+            TWO,
+            harness::Seams {
+                shell: vec![],
+                tool: vec![blocked],
+                pause: true,
+                plan: None,
+                answers: BTreeMap::from([("second".to_owned(), serde_json::json!("later"))]),
+            },
+        )
+        .await;
+        let pause = outcome.paused.as_ref().expect("the run paused");
+        assert_eq!(pause.task, "first");
+        assert_eq!(
+            outcome.unused_answers,
+            BTreeMap::from([("second".to_owned(), crate::AnswerUnused::NotReached)])
+        );
+        let events = sink.events();
+        let paused = (events.iter())
+            .find(|e| e.kind == EventKind::WorkflowPaused)
+            .expect("a pause frame");
+        assert_eq!(
+            harness::str_field(paused, crate::UNUSED_ANSWERS_FIELD),
+            Some(r#"{"second":"not_reached"}"#)
+        );
     }
 
     /// The journal's pause frame carries the values its message shows as compact JSON
@@ -767,7 +852,7 @@ tasks:
             )
             .expect("fixture parses");
             let report = nika_check::check(&wf);
-            assert!(report.is_clean());
+            assert!(report.is_clean(), "the fixture checks clean: {report:?}");
             let mut shell = MockShell::new();
             for out in seams.shell {
                 shell = shell.enqueue_ok(out);

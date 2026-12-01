@@ -174,3 +174,86 @@ fn a_resume_that_gives_the_var_again_runs_what_was_approved() {
     );
     assert_eq!(journals(&dir).len(), 2, "the continuation left its journal");
 }
+
+/// What `nika run` says of an answer whose gate did not ask.
+const UNUSED: &str =
+    "nika run: --answer confirmer was not used: its when: closed, so the gate did not ask\n";
+
+/// An answer given for a gate whose `when:` closed is not used. The run
+/// says so on its last stderr line, on the text face and on both machine
+/// faces, and its exit code and its outputs are those of the same run
+/// without the answer. Its journal's terminal frame names the answer.
+#[test]
+fn an_answer_whose_gate_did_not_ask_is_said_at_the_end_of_the_run() {
+    let dir = project("unused-answer");
+    let plain = nika(&dir, &["run", "import.nika", "--output", "json"]);
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    assert!(!text(&plain.stderr).contains("was not used"));
+    for face in [
+        [].as_slice(),
+        ["--output", "json"].as_slice(),
+        ["--json"].as_slice(),
+    ] {
+        let run = ["run", "import.nika", "--answer", "confirmer=true"];
+        let answered = nika(&dir, &[run.as_slice(), face].concat());
+        let said = text(&answered.stderr);
+        assert_eq!(answered.status.code(), Some(0), "{face:?}: {said}");
+        assert!(said.ends_with(UNUSED), "{face:?}: {said}");
+        assert_eq!(said.matches("was not used").count(), 1, "{face:?}: {said}");
+        if face == ["--output", "json"] {
+            assert_eq!(text(&answered.stdout), text(&plain.stdout));
+        }
+    }
+    // Four runs, four journals: the three given the answer name it on their
+    // terminal frame, the one given none does not carry the field.
+    let field = r#"{"key":"unused_answers","value":"{\"confirmer\":\"when_closed\"}"}"#;
+    let mut named = Vec::new();
+    for name in journals(&dir) {
+        let journal =
+            std::fs::read_to_string(dir.join(".nika/traces").join(&name)).expect("journal");
+        let terminal = journal.lines().last().expect("a terminal frame");
+        assert!(
+            terminal.contains(r#""kind":"workflow_completed""#),
+            "{terminal}"
+        );
+        assert_eq!(
+            terminal.contains("unused_answers"),
+            terminal.contains(field),
+            "{terminal}"
+        );
+        named.push(terminal.contains(field));
+    }
+    named.sort_unstable();
+    assert_eq!(named, [false, true, true, true]);
+}
+
+/// An answer its gate took is not reported: the gate opened, asked, and the
+/// approved action ran.
+#[test]
+fn an_answer_its_gate_took_is_not_reported() {
+    let dir = project("used-answer");
+    let run = nika(
+        &dir,
+        &[
+            "run",
+            "import.nika",
+            "--var",
+            "replace=true",
+            "--answer",
+            "confirmer=true",
+            "--output",
+            "json",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "{\"acted\":\"acted\"}\n");
+    assert!(
+        !text(&run.stderr).contains("was not used"),
+        "{}",
+        text(&run.stderr)
+    );
+    let held = journals(&dir);
+    let journal =
+        std::fs::read_to_string(dir.join(".nika/traces").join(&held[0])).expect("journal");
+    assert!(!journal.contains("unused_answers"), "{journal}");
+}

@@ -1059,6 +1059,72 @@ fn a_resumed_leg_counts_what_the_legs_before_its_gate_spent() {
     assert!(view.contains("cost · no model usage recorded"), "{view}");
 }
 
+/// A run a seat's permission gate split: the turn that asked is one call of unknown cost,
+/// counted on the pause (the paused task has no frame of its own), and the turn run with the
+/// answer is another, counted on the resumed leg. The result counts one call on each side of
+/// the gate, two for the run: never three (the paused call counted again), never one (the
+/// paused call lost). Each leg read alone counts its own.
+#[test]
+fn a_run_a_seat_gate_split_counts_one_call_on_each_side_of_the_gate() {
+    let store = tempdir("seat-gate-cost");
+    let paused = "01a1453e-d896-74a2-808f-b8f8ae95a872";
+    let resumed = "01a1454f-aaab-7077-bc12-87282886951d";
+    let seat = serde_json::json!({"task": "draw", "note": "agent · claude-code/claude-sonnet-5"});
+    let first = [
+        leg_frame(
+            paused,
+            "workflow_started",
+            &serde_json::json!({"workflow": "draw"}),
+        ),
+        leg_frame(paused, "task_started", &seat),
+        leg_frame(
+            paused,
+            "workflow_paused",
+            &serde_json::json!({"task": "draw", "mode": "confirm", "status": "paused", "priced_calls": 0, "unpriced_calls": 1, "cost_qualifier": "unpriced"}),
+        ),
+    ];
+    let second = [
+        leg_frame(
+            resumed,
+            "workflow_started",
+            &serde_json::json!({"workflow": "draw", "resumed_from": "01a1453ed89674a2808fb8f8ae95a872"}),
+        ),
+        leg_frame(resumed, "task_started", &seat),
+        leg_frame(
+            resumed,
+            "task_completed",
+            &serde_json::json!({"task": "draw", "cost_unpriced": "subscription_quota"}),
+        ),
+        leg_frame(
+            resumed,
+            "workflow_completed",
+            &serde_json::json!({"status": "succeeded", "priced_calls": 0, "unpriced_calls": 1, "cost_qualifier": "unpriced"}),
+        ),
+    ];
+    let traces = store.path().join("traces");
+    std::fs::create_dir_all(&traces).expect("traces");
+    let gate = traces.join("2026-10-16T15-05-10Z-a872.ndjson");
+    std::fs::write(&gate, first.join("\n")).expect("paused");
+    let leg = traces.join("2026-10-16T15-23-33Z-951d.ndjson");
+    std::fs::write(&leg, second.join("\n")).expect("resumed");
+    let why = "a subscription seat draws quota, not metered dollars";
+    assert_eq!(
+        RunFacts::read(&gate).expect("frames").spend(),
+        (0, 1, None),
+        "the paused leg's one call rides its pause frame"
+    );
+    assert_eq!(
+        RunFacts::read(&leg).expect("frames").cost_line_in(false),
+        format!(
+            "cost · UNKNOWN · 2 unpriced call(s): {why} · over its 2 legs, a gate split the run"
+        )
+    );
+    assert_eq!(
+        (RunFacts::of(&leg, &second.join("\n")).expect("frames")).cost_line_in(false),
+        format!("cost · UNKNOWN · 1 unpriced call(s): {why}")
+    );
+}
+
 /// A run a gate split is reported under the ceiling it started with: its resumed leg's start
 /// records only what the first leg left (live gauntlet wave 8, 2026-10-19, r04: « plafond ·
 /// 0,212482 $ · le plus que ce run pouvait coûter » for a run started under 0,25 $).

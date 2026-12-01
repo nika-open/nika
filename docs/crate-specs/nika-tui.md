@@ -838,6 +838,16 @@ mismatch, a missing count or a malformed frame is reported as incomplete
 evidence, never as a complete result. Reading these details performs no file
 read, copy, fetch or image generation. Inline raster display is not implied.
 
+## Seat tool-call rows
+
+A task's live detail lists, after its other rows, the latest tool calls its
+seat reported (`RunView::harness_tool_calls`): one line per call with its kind,
+status, whether it was asked and its title (escaped, so a recorded control
+character prints as text), then how many rows the trace holds beyond those
+shown, how many rows the run's sink withheld, how many calls the task's bound
+left out, and an unreadable row when the fold met one. A row is the seat's report, named as such: never a permission or
+a verdict.
+
 ### Turn worker stack
 
 The shell's `nika-tui-turn` worker explicitly reserves 8 MiB of stack for the complete synchronous Session entry point and the nested Compiler/provider future it polls. The UI input owner stays separate. This addresses ordinary nested authoring frames overflowing the smaller platform worker stack; it does not add a preparation limit, alter Stop semantics, grant authority, or change the provider. The hermetic regression exercises the same worker constructor with more than 3 MiB live and checks return of its owned conversation across consecutive turns. A real ACP replay remains a separate integration check.

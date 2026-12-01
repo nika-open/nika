@@ -213,6 +213,11 @@ async fn codex_is_held_in_its_client_approval_mode_before_the_prompt() {
             confinement == HarnessConfinement::ReadOnly,
             "the read-only residual names the project it still writes"
         );
+        assert!(
+            seen[0].2.ends_with(UNOFFERED_TITLE),
+            "the witness says who names the session: {}",
+            seen[0].2
+        );
         assert!(matches!(
             events.last(),
             Some(HarnessEvent::Completed { .. })
@@ -268,6 +273,11 @@ async fn claude_and_gemini_are_moved_to_their_asking_mode() {
         seen[0]
             .2
             .contains("shell commands Claude Code classifies as read-only")
+    );
+    assert!(
+        !seen[0].2.contains("session title"),
+        "only a codex-acp witness speaks of the title: {}",
+        seen[0].2
     );
 
     let legacy = |current: &str| {
@@ -1016,10 +1026,13 @@ async fn a_carried_release_keeps_the_rule_and_names_both_releases() {
             );
             let row = HarnessBoundary::for_agent(agent.0).expect("a measured row");
             let writes = confinement == HarnessConfinement::WorkspaceWrite;
-            let text = match carried_sentence(&row, agent.1) {
+            let mut text = match carried_sentence(&row, agent.1) {
                 None => row.unasked(writes),
                 Some(note) => format!("{} {note}", row.unasked(writes)),
             };
+            if agent.0 == codex {
+                text = format!("{text} {UNOFFERED_TITLE}");
+            }
             assert_eq!(
                 seen,
                 [(Some(mode.to_owned()), true, text)],
@@ -1028,6 +1041,13 @@ async fn a_carried_release_keeps_the_rule_and_names_both_releases() {
         }
     }
 }
+
+/// What a codex-acp witness adds when the adapter offers no session title, written out here.
+const UNOFFERED_TITLE: &str = "The adapter offers a client no session title \
+    (`sessionCapabilities.title`); codex-acp then names the session itself after its first \
+    completed turn: 1.13.1, as read in its source, sends the first prompt's text to a second \
+    model of the same account for that, a call Nika does not see or prevent and the run's \
+    counts do not include.";
 
 /// The sentence a session on `release` of `row`'s adapter adds, written out here: `None` on
 /// the release the row was measured on.
@@ -1191,4 +1211,59 @@ async fn a_carried_codex_release_still_reads_a_command_ask_as_leaving_its_sandbo
         );
         assert_eq!(heard, [Some("cancelled".to_owned())], "{release}");
     }
+}
+
+/// On a codex-acp that lets a client set the title, the witness says Nika set it, once: the
+/// title call goes right after `session/new` and is accepted before the mode is selected.
+#[tokio::test]
+async fn the_witness_says_nika_set_the_codex_session_title() {
+    let (events, error) = drain(request(HarnessConfinement::ReadOnly), |mut r, mut w| {
+        tokio::spawn(async move {
+            let init = read(&mut r).await;
+            let release = measured_release("@agentclientprotocol/codex-acp");
+            write(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": init["id"], "result": {"protocolVersion": 1,
+                    "agentInfo": {"name": "@agentclientprotocol/codex-acp", "version": release},
+                    "agentCapabilities": {"sessionCapabilities": {"title": {}}}}}),
+            )
+            .await;
+            let new = read(&mut r).await;
+            write(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": new["id"], "result": {"sessionId": "s-confine",
+                    "configOptions": codex_modes("agent")}}),
+            )
+            .await;
+            let title = read(&mut r).await;
+            assert_eq!(title["method"], "session/set_title");
+            write(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": title["id"], "result": {}}),
+            )
+            .await;
+            let set = read(&mut r).await;
+            assert_eq!(set["method"], "session/set_config_option");
+            write(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": set["id"],
+                    "result": {"configOptions": codex_modes("read-only")}}),
+            )
+            .await;
+            let prompt = read(&mut r).await;
+            end_turn(&mut w, &prompt).await;
+        })
+    })
+    .await;
+    assert!(error.is_none(), "{error:?}");
+    let seen = confined(&events);
+    assert_eq!(seen.len(), 1);
+    assert!(
+        seen[0].2.ends_with(
+            "Nika set the session's title before the first prompt (`session/set_title` accepted)."
+        ),
+        "{}",
+        seen[0].2
+    );
+    assert!(!seen[0].2.contains("second model"), "{}", seen[0].2);
 }

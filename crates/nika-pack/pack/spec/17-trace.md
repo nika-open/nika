@@ -122,7 +122,8 @@ re-meant:
 `checkpoint_written` · `cost_incurred` · `infer_chunk` ·
 `permit_checked` · `lift` · `run_sealed` ·
 `agent_tools_selected` · `agent_nudge` · `agent_stalled` ·
-`agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed`
+`agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed` ·
+`agent_tool_call_observed`
 
 Per-task terminal frames carry the task's witness fields (the observed
 `task_completed`: `task` · `note` · `duration_ms` · `def_hash` ·
@@ -244,6 +245,173 @@ it folded; a missing count after frames, a mismatch or a malformed frame leaves
 the evidence incomplete. A UI sample names the exact total and any missing
 evidence. Existing 1 MiB journal-line limits are unchanged.
 
+### Harness tool-call observations (additive)
+
+`agent_tool_call_observed` is diagnostic Agent-class evidence: a tool call a
+harness seat reported in its turn (ACP: a `tool_call` session update, then the
+`tool_call_update`s that share its `toolCallId`), whether or not the harness
+asked the client about it. A row is the adapter's own report. It is never a
+permission decision, never a judgment of the call, and never proof that the
+seat reported every call it made, or that a reported call did what its kind,
+title and paths say: a harness may run what it never reports, and `permits:`
+stays the only authority. Decisions ride `permit_checked`.
+
+**When a row is written.** A producer writes one frame per reported call, when
+the call reaches a final status (`completed` · `failed`), or at the end of the
+turn that left it open, at the last status it reported. A turn ends when its
+prompt is answered, when it fails, and when it is stopped (for instance at the
+task's `timeout:`, which asks the seat to stop); a repair turn on the same
+session is a turn of its own. A call still open when the producer stops reading
+the session without such an end (a stop's grace ran out, the run was
+interrupted) has no row. A producer that follows a bounded number of open calls
+(the reference engine: 256) writes the oldest one early, at its last status,
+when a new call passes that bound; that row has the same shape as one written at
+the turn's end, and a reader cannot tell the two apart.
+
+**Which call a report is.** A call is its id, bounded as below, within one
+harness session: one attempt of the task, or of one `for_each` item, its repair
+turn included. Two ids with the same bounded text are one call. A report of a
+call already written adds nothing while the producer remembers the call; that
+memory is bounded too (the reference engine: 65,536 calls), and past it a late
+report of a call no longer remembered reads as a new call, with a row of its
+own.
+
+**The row.** Each frame carries `task`, `attempt`, optional `iteration` (the
+item's index, inside a `for_each`), and `harness_tool_call`: one compact JSON
+object, serialized as JSON text (a string field, as the item pages' `items`
+are), with exactly these keys, in any order (the reference engine sorts them).
+
+| Key | Meaning |
+|---|---|
+| `schema` | `nika/harness-tool-call-observation@1` |
+| `source` | `harness_reported` |
+| `tool_call_id` | the id the harness gave the call, bounded and masked by the id rule (below) |
+| `kind` | the last kind reported: `read` · `edit` · `delete` · `move` · `search` · `execute` · `think` · `fetch` · `switch_mode` · `other` (any other word, or none) |
+| `title` | the last title reported, folded, masked, then cut (below); empty when it gave none, and always empty for a `think` call |
+| `title_bytes` | the size of that title as the harness sent it, in bytes |
+| `title_cut` | `true` when the receive bound or the display cut (below) left bytes of the title out; masking alone does not set it, and a `think` call's is `false` |
+| `status` | the last status reported: `pending` · `in_progress` · `completed` · `failed`; a call reported without one is `pending`, and any other word changes nothing |
+| `locations` | the first 8 paths the harness named in its last report of them, each bounded, folded and masked (below) |
+| `locations_more` | how many more paths that report named |
+| `raw_input_bytes` | the size in bytes of the last raw input reported that was not JSON `null`, as the producer serializes the parsed value (compact JSON, object keys sorted, strings escaped minimally, so it can differ from the size of the bytes the harness sent), or `null` when none, or only `null`, was reported; the key is always present |
+| `raw_output_bytes` | the same for the raw output |
+| `updates` | how many `tool_call_update`s the producer read for the call |
+| `asked` | whether the harness asked the client's permission for this call |
+
+A row never holds the raw input, the raw output or the call's content (diffs,
+terminals, text). A producer reads only `tool_call` and `tool_call_update`
+updates and an ask's `toolCall`: no frame of this kind holds the session's
+thought chunks (`agent_thought_chunk`), plan updates (`plan`) or mode changes
+(`current_mode_update`). A `think` call keeps its row (kind, status, sizes,
+updates, `asked`) but not its title, which is the agent's thought: `title` is
+empty and its size stays in `title_bytes`. A `switch_mode` call keeps its
+title, masked and cut like any other.
+
+**Masking and bounds (normative).** In this order:
+
+1. *The receive bound.* A producer bounds each text as received: an id to 256
+   bytes, a title to 16,384, a path to 4,096. A longer text becomes its longest
+   head that ends on a UTF-8 scalar boundary and leaves room for `…` (U+2026,
+   3 bytes), then `…`.
+2. *The fold.* It folds the title and each path onto one line: every run of
+   control characters and whitespace becomes one space, invisible format
+   characters are dropped, and the line is trimmed. An id is not folded.
+3. *The mask.* In each folded title and path it finds every occurrence of a run
+   secret, folded the same way, as written or JSON-escaped, and, when the
+   folded text ends with `…` (the receive bound's, or the harness's own), the
+   longest tail before that `…`, of 4 bytes or more, that is the head of such
+   a secret. It merges hits that overlap or touch and replaces each merged
+   range with `***` (three U+002A). *The id rule:* an id, bounded by step 1 and
+   never folded, has every occurrence of a run secret, as written or
+   JSON-escaped, line feeds between its bytes included, replaced the same way.
+   This rule is the only one an id goes through: the `tool_call_id` of a
+   decision (below) is the same received id under the same receive bound and
+   the same id rule, so the same call has the same id on both frames.
+4. *The display cut.* Only then, a title of more than 1,024 bytes becomes its
+   longest head of at most 512 bytes that ends on a UTF-8 scalar boundary, the
+   marker, and its longest tail of at most 512 bytes that starts on a UTF-8
+   scalar boundary (so each holds 509 to 512 bytes). The
+   marker is, byte by byte: a space, U+2026, a space, `[`, `<n>`, a space,
+   `bytes not shown]`, a space, U+2026, a space; `<n>` is the number of bytes
+   of the masked title left out, in decimal digits with no sign, no leading
+   zero and no thousands or other separator.
+
+The display cut never precedes the masking, so it never halves a secret the
+masking found. The receive bound does precede it: it can keep the head of a
+secret shorter than 4 bytes before its `…`, and that head stays in view; the
+id rule has no head rule, so a secret the id's bound cut keeps its head. Also
+outside what the masking finds: a secret the harness rewrote or encoded, a
+secret split across two calls, and a credential the run does not hold as a
+secret (an `execute` title is usually the command line: a token typed into it
+that the workflow never declared stays in the title). No digest of the title is
+given: a digest of a text that held a secret would let a guess of the secret
+be checked.
+
+**The size of a row.** `***` can lengthen a text where a hit is shorter than 3
+bytes, and needs no JSON escaping; JSON escaping makes a byte of a folded title
+or path at most 2 bytes, and a byte of an id, which is not folded and can hold
+control characters, at most 6. So a byte of a title or path grows to at most
+max(3, 2) = 3 bytes in the row's JSON text, and a byte of an id to at most
+max(3, 6) = 6: an upper bound, since hits that overlap or touch are merged into
+one `***`. Every integer of a row is at most 2^64 − 1 (20 digits), and a reader
+refuses a larger one. With every bound reached (8 paths of 4,096 bytes, an id
+of 256, a cut title whose head and tail hold 512 bytes each), a row's JSON text
+holds at most 102,323 bytes, under 100 KiB. A reader treats a
+`harness_tool_call` longer than 131,072 bytes (128 KiB) as malformed.
+
+**A withheld row.** A producer that cannot write a row it understands writes
+`harness_tool_call` with the exact value `***` instead (the reference engine's
+sink, for a row of another shape). A reader treats that frame as a withheld
+row: never a call, never malformed, never joined to a decision. Its frame
+carries `task`, `attempt` and optional `iteration` as any row's does; one
+without a well-formed `attempt`, or with an ill-formed `iteration`, is a row a
+reader cannot read. It is one of the task's rows for the bound below.
+
+**The bound per task.** A task records at most 256 rows, withheld ones
+included, in the order its producer writes them across its attempts and items.
+Past that, the calls are counted, and one more frame, the task's last
+`agent_tool_call_observed` and the 257th, carries
+`harness_tool_calls_not_recorded` in place of `harness_tool_call` (never both),
+with the `attempt` (and `iteration`) of the first call it counts. Its count is
+the number of rows the producer would have written past the bound: a call
+reported again after the producer forgot it (above) counts again, so the count
+is not a count of distinct calls. A call the harness never reported is in no
+count. A task has at most one such frame, and only after 256 rows.
+
+**Where the rows are.** A task's rows and its count frame lie after its
+`task_started` and before its terminal frame: `task_completed`,
+`task_failed`, `task_skipped` or `task_cancelled`. A paused task has no
+terminal frame: its rows lie before the run's `workflow_paused` frame, which
+names it in its `task` field. No row lies after the run's terminal workflow
+frame (`workflow_completed` · `workflow_failed` · `workflow_cancelled` ·
+`workflow_paused`) until a new `workflow_started`. The reference engine
+writes the rows when the task settles, after its `task_retrying` frames, so a
+reader takes a row's attempt from its `attempt` field, never from its place
+among the retry frames. A reader names as breaking this law, whatever it
+expected, a frame of this kind before its task's start, after its terminal
+frame or after the run's terminal workflow frame, a 257th row, a count frame
+before the 256th row, after another or without its `attempt`, a row after the
+count frame, and a frame with both `harness_tool_call` and
+`harness_tool_calls_not_recorded` or neither. A later start of the task, or a
+later run in the same journal, does not clear what it named.
+
+**The join with a decision.** When the harness asked about a call, the ask's
+`permit_checked` frame carries `tool_call_id`, and the row has `asked: true`.
+That frame, like every `permit_checked` an agent task's harness decisions write,
+also carries the task's `attempt` and, inside a `for_each` item, its
+`iteration` ([§The permit witness](#the-permit-witness-normative--required--nep-0007)).
+A reader joins a decision to a row by `task`, `attempt`, `iteration` (absent on
+both outside an item) and `tool_call_id`: two items whose harnesses name the
+same id are two calls, and an id longer than its bound still joins, both frames
+holding the same bounded, masked head. A decision no ask named an id for
+carries none. The join says only that the same call was asked about and
+reported; the decision stays the `permit_checked` frame's.
+
+No terminal count closes the rows: nothing in the journal can prove the seat
+reported every call, so a reader names the rows it folded and the count the
+last frame gives, and never calls the sequence complete. A reader that does not
+know the kind ignores it and still checks the chain.
+
 A harness task terminal MAY carry `model_reported` and `model_reported_source`
 (`session_config` · `confirmed_selection` · `accepted_request` ·
 `unspecified`): the session model the harness reported. It is not
@@ -266,6 +434,11 @@ program as part of its own contract (`nika:tts_generate` with
 the BUILTIN's effect, never as an `exec:` decision: one frame with
 `plane: builtin`, the program as `gate`, `decision: allow`, and a `why`
 naming the builtin — no `permits.exec` grant is consulted or implied.
+The decisions an agent task's harness session takes (its confinement, each
+ask judged, each client method refused) are `permit_checked` frames too, with
+the `plane`, and they also carry the task's `attempt`, inside a `for_each`
+item its `iteration`, and, for an ask that named its call, the call's
+`tool_call_id` ([§Harness tool-call observations](#harness-tool-call-observations-additive)).
 This is a CONFORMANCE requirement on the
 ENGINE, not a wire bump: the frame grammar is unchanged (one more kind
 in the stream), so `trace_format` stays 2. A journal from an OLDER

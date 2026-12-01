@@ -36,6 +36,7 @@ fn judged(observer: &VecObserver) -> Vec<(&'static str, String, &'static str, St
                 gate,
                 decision,
                 why,
+                ..
             } => Some((*plane, gate.clone(), *decision, why.clone())),
             _ => None,
         })

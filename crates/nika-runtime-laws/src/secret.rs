@@ -25,6 +25,7 @@ mod hits;
 mod line_feed_tests;
 mod notices;
 mod received;
+mod tool_calls;
 
 /// Below this length a needle scrubs ONLY the payload fields: a
 /// handful of characters rides inside hashes · ids · ordinary words
@@ -38,7 +39,10 @@ const WIDE_SCRUB_MIN: usize = 8;
 /// also carry failed or recovered item identities. `seat_transcript` is
 /// the text a delegated seat's turn produced, the same class as `output`,
 /// and `seat_notices` the words its harness sent apart from that text.
-const PAYLOAD_FIELDS: [&str; 9] = [
+/// `tool_call_id` is the id a seat's harness gave a tool call, which an
+/// ask's decision names and the call's row holds: masked the same way on
+/// both, so the two still join.
+const PAYLOAD_FIELDS: [&str; 10] = [
     "outcome",
     crate::resume_fields::fields::OUTPUT,
     "detail",
@@ -48,6 +52,7 @@ const PAYLOAD_FIELDS: [&str; 9] = [
     "error_message",
     "seat_transcript",
     "seat_notices",
+    "tool_call_id",
 ];
 
 /// The dynamic-flow backstop (S1). The static IFC sanctions every
@@ -66,6 +71,8 @@ const PAYLOAD_FIELDS: [&str; 9] = [
 /// scrub no longer matches. It masks a seat's notices and makes their
 /// lines on every run too (the `notices` module): the exact secrets,
 /// through the split, the bounds and the fold a notice's text goes through.
+/// A seat's tool-call rows are masked and their titles cut the same way, on
+/// every run (the `tool_calls` module).
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
@@ -298,7 +305,7 @@ impl EventSink for RedactingSink<'_> {
                         // Not scrubbed here: a mask before every hit is found
                         // hides a longer secret (one that holds this one, or that
                         // the fold rebuilds). Masked with its lines below.
-                        "seat_notices" => continue,
+                        "seat_notices" | "harness_tool_call" => continue,
                         key => self.scrub(key, text),
                     };
                     if let Cow::Owned(scrubbed) = scrubbed {
@@ -315,6 +322,7 @@ impl EventSink for RedactingSink<'_> {
                 ("outcome", FieldValue::String(text)) => received::bounded_outcome(text),
                 ("seat_transcript", FieldValue::String(text)) => received::bounded_text(text),
                 ("seat_notices", FieldValue::String(text)) => self.seat_notices(text),
+                ("harness_tool_call", FieldValue::String(text)) => self.tool_call(text),
                 _ => None,
             };
             if let (Some(bounded), FieldValue::String(text)) = (bounded, &mut kv.value) {

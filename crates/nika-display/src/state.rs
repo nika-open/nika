@@ -18,6 +18,7 @@ use nika_event::{Event, EventKind};
 use nika_types::resource::Value;
 
 mod harness_media;
+mod harness_tool_calls;
 mod seat_notices;
 pub(crate) use seat_notices::NOTICES_LISTED;
 
@@ -283,6 +284,7 @@ pub struct RunView {
     children: BTreeMap<String, crate::run_story::ChildRun>,
     workflow_outputs: Option<crate::run_story::Outputs>,
     harness_media: BTreeMap<String, harness_media::Images>,
+    harness_tool_calls: BTreeMap<String, harness_tool_calls::ToolCalls>,
     blocked_by: BTreeMap<String, String>,
     cleanup: BTreeMap<String, Vec<cleanup::Attachment>>,
 }
@@ -341,6 +343,7 @@ impl RunView {
     }
     fn keep_harness_media(&mut self, event: &Event) {
         harness_media::apply(&mut self.harness_media, event);
+        harness_tool_calls::apply(&mut self.harness_tool_calls, event);
     }
 
     /// Keep the child relation a task's settle names. Its start (a new
@@ -909,6 +912,7 @@ fn recovered_items(row: &TaskRow) -> usize {
 #[cfg(test)]
 mod tests {
     mod media_tests;
+    mod tool_call_tests;
 
     use super::*;
     use crate::demo;

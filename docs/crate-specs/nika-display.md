@@ -155,6 +155,17 @@ character other than the space, or exceed 256 and 1,000 characters is not printe
 the count still names it. The kernel's `text::invisible` contains every format
 character `render::is_format_char` refuses, so a line the run recorded prints.
 
+## Seat tool-call rows
+
+`RunView::harness_tool_calls(task)` returns, as JSON text, what the run fold
+kept of a task's `agent_tool_call_observed` frames: the latest 8 rows with
+their attempt and item (`calls`), the number of rows (`recorded`), how many of
+them were asked (`asked`), how many the run's sink withheld (`withheld`, a row
+of exactly `***`, never a call), the count the task's last row gives of the
+calls not recorded (`not_recorded`) and whether a row was unreadable
+(`malformed`, for a field over 128 KiB or not a JSON object). A new start, a cache hit or a new
+workflow forgets the task's rows. The fold judges no call and opens no path.
+
 ## Recorded terminal outputs
 
 `RunView::workflow_outputs()` returns the terminal frame's recorded outputs:

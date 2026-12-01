@@ -68,13 +68,22 @@ const AFTER_THE_STOP: &str = "a permission asked after the seat's stop was asked
 
 /// The witness of an ask handed over after the stop: refused on the plane the judge names,
 /// never judged against the grants and never granted.
-pub(crate) fn refused_ask(gate: String, judged: &HarnessGate) -> AgentEvent {
-    refused(gate, judged, AFTER_THE_STOP)
+pub(crate) fn refused_ask(
+    gate: String,
+    judged: &HarnessGate,
+    tool_call_id: Option<&str>,
+) -> AgentEvent {
+    refused(gate, judged, AFTER_THE_STOP, tool_call_id)
 }
 
 /// The witness of an ask refused without being judged against the grants, for `why`: `deny` on
-/// the plane the judge names.
-pub(crate) fn refused(gate: String, judged: &HarnessGate, why: &str) -> AgentEvent {
+/// the plane the judge names, with the id of the tool call the ask was about.
+pub(crate) fn refused(
+    gate: String,
+    judged: &HarnessGate,
+    why: &str,
+    tool_call_id: Option<&str>,
+) -> AgentEvent {
     let plane = match *judged {
         HarnessGate::Inside { plane, .. } | HarnessGate::Outside { plane, .. } => plane,
     };
@@ -83,6 +92,7 @@ pub(crate) fn refused(gate: String, judged: &HarnessGate, why: &str) -> AgentEve
         gate,
         decision: "deny",
         why: why.to_owned(),
+        tool_call_id: tool_call_id.map(str::to_owned),
     }
 }
 

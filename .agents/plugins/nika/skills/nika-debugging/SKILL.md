@@ -22,7 +22,8 @@ with `nika run <file> --dry-run` never wait for them.
 0. **A failed run already names its trace**: the card's `autopsy:`
    line carries the FULL trace path — start there when you have it.
 1. **Locate the run**: `nika trace ls` — age · size · workflow ·
-   terminal state (completed/failed/paused) · `★` marks the newest
+   terminal state (completed/failed/paused, and `answered` for a pause a
+   later run continued) · `★` marks the newest
    trace of each workflow (the resume candidate). Address a trace by
    its store path — `.nika/traces/<name>` — everywhere below (`ls`
    prints bare names; the readers take the path form on every
@@ -61,13 +62,24 @@ Use only answers or defaults the user supplied or authorized. A paused run
 does not authorize choosing its answer. Adding a default changes the
 workflow's approval policy; it is not a mechanical repair for a pause.
 
+A resume gives again every `--var` the paused run was given. The trace
+keeps where each input came from, never its value, so a resume that leaves
+one out would run it on the workflow's default: it is refused before
+anything runs (exit 3), no trace is written, and the refusal names the
+input. Run the same resume line with it. An answer whose gate does not ask
+(its `when:` closed, or the run ended or paused before it) is named on
+stderr at the end of the run; the exit code does not change.
+
 Confirm gates take booleans (`--answer approve=true`). A recorded success
 is reused only when the runtime's resume eligibility and identity checks
 match; changed definitions or resolved inputs can require execution again.
 Inspect the reported cache hits rather than predicting them from a success
-line alone. Removing a paused trace refuses
+line alone. Removing a paused trace that still awaits its answer refuses
 without `--force` and names the prompt it would destroy — that
-refusal is protecting an answer, not being difficult.
+refusal is protecting an answer, not being difficult. A pause a later run
+continued (`answered` in `nika trace ls`, `"awaits_answer": false` in its
+JSON) is removed like any settled trace, and retention keeps and removes
+it with the run that continued it.
 
 A failed run's card prints its own forensics line (`autopsy:
 nika trace peek <trace> <task>`) — start there, it points at the
@@ -104,7 +116,8 @@ missing decision or gate answer.
 | The client shows no `nika_*` MCP tools though the kit is installed | Restart the client session so it starts `nika mcp` again (it needs `nika` on the client's PATH); `nika doctor` names the per-client fix |
 | `NIKA-1800 · no access path is ready for <model>` (run exit 3, or a child task failing) | Configure the key or the local server it names: `nika catalog` lists each provider's variable, and `--access` pins how a model is reached. `nika wire` connects an editor client, never a model |
 | A child fails `NIKA-1800` under `--model mock/echo` | The override does not reach a child that pins its own `model:`: give that model access, or change the child's pin with the person |
-| Exit 4 · `paused · awaiting an answer for <task>` | Surface the gate's question; resume with `--resume <trace> --answer <task>=<value>` once the person answers |
+| Exit 4 · `paused · awaiting an answer for <task>` | Surface the gate's question; resume with `--resume <trace> --answer <task>=<value>` once the person answers, with every `--var` the paused run was given |
+| Exit 3 · `--resume: the paused run was given <input> (--var); this resume does not give it` | Nothing ran and no trace was written: run the same resume line with that `--var` and the first run's value |
 | Exit 130 · `cancelled by the operator` | Reconcile the in-flight task's effects, then `--resume <trace>` |
 | `NIKA-BUILTIN-READ-001 · file not found` for a file that exists | The run started outside the project root: builtin paths resolve from the launch directory |
 | `NIKA-BUILTIN-WRITE-002` | `overwrite: false` kept an existing file: write elsewhere, or replace it only when asked |
@@ -193,7 +206,8 @@ does not prove that the producer told the truth.
 - The trace tells you what the engine did. It cannot tell you WHY a
   provider returned garbage — a provider-side outage or a model
   regression is named as a hypothesis, never asserted as fact.
-- Never edit a trace. Never delete a paused trace to "clean up".
+- Never edit a trace. Never delete a paused trace that still awaits its
+  answer to "clean up".
 - If the binary is missing: `brew install nika-open/tap/nika` —
   do not reconstruct runs from memory.
 

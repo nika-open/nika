@@ -18,6 +18,17 @@ A run started with `--model` on its command line is resumed with the same
 flag (the binary refuses a resume that drops it), so the resume line
 carries the model the trace recorded, when its name is a plain one.
 
+A run given an input by its caller (`--var`) is resumed with the same
+input: the binary refuses a resume that leaves one out (exit 3) and names
+it. The trace keeps where each input came from, never its value, so the
+resume line names each such input and leaves its value to the reader. An
+input that ran on the workflow's default is not repeated.
+
+A paused run still waits when the binary says so (`awaits_answer` in
+`nika trace ls --json`). A binary that does not say is read as before: a
+pause another trace names as the run it continued (`resumed_from`) is
+taken as answered.
+
 A trace line that is JSON without being an event is skipped: it never
 hides a run that waits. The search for the workflow file a run names is
 bounded: no directory link is followed, four levels deep, a few hundred
@@ -236,20 +247,40 @@ def ago(seconds):
     return f"{seconds // 3600} h"
 
 
+def given_inputs(started):
+    """The inputs a resume gives again, by name, sorted: the ones the run was given by its caller.
+
+    The opening frame maps each bound input to where it came from, never to its value. An input
+    that ran on the workflow's default (`file`) is not repeated; an origin of any other shape
+    counts as the caller's, as the binary reads it.
+    """
+    try:
+        recorded = json.loads(started.get("inputs") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(recorded, dict):
+        return []
+    return sorted(name for name, origin in recorded.items() if origin != "file")
+
+
 def pending(project):
     traces = trace_store(project)
-    answered = {t.get("resumed_from") for t in traces if isinstance(t.get("resumed_from"), str) and t.get("resumed_from")}
+    continued = {t.get("resumed_from") for t in traces if isinstance(t.get("resumed_from"), str) and t.get("resumed_from")}
     waiting = []
     files = None
     for trace in traces:
         if trace.get("state") != "paused":
+            continue
+        # The binary's own word, when it gives one: an answered pause is not listed.
+        said = trace.get("awaits_answer")
+        if said is False:
             continue
         path = inside_trace_store(project, trace.get("path"))
         if path is None:
             continue
         started, paused = frames(path)
         execution = str(started.get("_execution") or "").replace("-", "")
-        if execution and execution in answered:
+        if said is not True and execution and execution in continued:
             continue
         try:
             minted = int(paused.get("approval_minted_at_ms", 0)) / 1000
@@ -258,10 +289,7 @@ def pending(project):
             minted, ttl = 0, 0
         age = time.time() - minted if minted else None
         left = (ttl - age) if (age is not None and ttl) else None
-        try:
-            inputs = sorted(json.loads(started.get("inputs") or "{}").keys())
-        except (json.JSONDecodeError, AttributeError, TypeError):
-            inputs = []
+        inputs = given_inputs(started)
         workflow = trace.get("workflow") or paused.get("workflow") or "unknown"
         task = trace.get("paused_task") or paused.get("task") or "unknown"
         if files is None:

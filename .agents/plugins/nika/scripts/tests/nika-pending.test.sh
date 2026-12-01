@@ -7,7 +7,12 @@
 # said, exit 3, and is not « nothing waits » · the search for the workflow
 # file is bounded: no directory link is followed, four levels deep · the
 # resume line repeats the model the first run was given on its command
-# line, and a model name that is not plain is never printed in it.
+# line, and a model name that is not plain is never printed in it · it
+# repeats, by name, the inputs the run was given by its caller and leaves
+# out the ones that ran on the workflow's default · a pause the binary says
+# no longer awaits an answer is not listed, and one it says still waits is,
+# whatever another trace names · a binary that does not say falls back on
+# the trace that names the pause as the run it continued.
 #
 # Usage: nika-pending.test.sh  (exit 0 = all green)
 set -uo pipefail
@@ -82,6 +87,37 @@ check "the model the first run was given is repeated" "$out" "nika run workflows
 check "a file past four levels is not searched for" "$out" "nika run <file.nika> --model <the same model as before> --resume .nika/traces/deep.ndjson"
 refuse "a model name that is not plain is never printed" "$out" "touch pwned"
 refuse "a directory link is never followed" "$out" "loop/"
+
+# ── the inputs a resume gives again, and the binary's word on what waits
+trace_of() { # trace_of <name> <execution> <inputs as JSON text, already escaped>
+  printf '{"kind":"workflow_started","execution":{"uuid":"%s"},"fields":[{"key":"inputs","value":"%s"}]}\n{"kind":"workflow_paused","fields":[{"key":"message","value":"Import %s?"}]}\n' \
+    "$2" "$3" "$1" >"$P/.nika/traces/$1.ndjson"
+}
+row() { # row <name> <more members, each led by a comma>
+  printf '{"state":"paused","path":".nika/traces/%s.ndjson","workflow":"%s","paused_task":"approve"%s}' "$1" "$1" "$2"
+}
+trace_of given aaaa-01 '{\"replace\":\"cli-operator\",\"limit\":\"file\",\"region\":\"env\"}'
+trace_of settled aaaa-02 '{}'
+trace_of standing aaaa-03 '{}'
+trace_of legacy aaaa-04 '{}'
+SAID="{\"traces\":[$(row given ',"awaits_answer":true'),$(row settled ',"awaits_answer":false'),$(row standing ',"awaits_answer":true'),{\"state\":\"failed\",\"path\":\".nika/traces/later.ndjson\",\"workflow\":\"standing\",\"resumed_from\":\"aaaa03\"}]}"
+UNSAID="{\"traces\":[$(row legacy ''),$(row standing ''),{\"state\":\"completed\",\"path\":\".nika/traces/later.ndjson\",\"workflow\":\"legacy\",\"resumed_from\":\"aaaa04\"}]}"
+stub said "printf '%s' '$SAID'"
+stub unsaid "printf '%s' '$UNSAID'"
+
+out="$(pending said)"
+rc_is "the runs the binary says await an answer are listed" 4 $?
+check "an input the run was given by its caller is repeated by name" "$out" "nika run <file.nika> --var region=<same value as before> --var replace=<same value as before> --resume .nika/traces/given.ndjson"
+refuse "an input that ran on the workflow's default is not repeated" "$out" "--var limit="
+refuse "a pause the binary says is answered is not listed" "$out" "settled is waiting"
+check "a pause the binary says still waits is listed, whatever names it" "$out" "standing is waiting at \`approve\`"
+out="$(pending said --json)"
+check "the JSON names the inputs to repeat, and only those" "$out" '"inputs_to_repeat": ["region", "replace"]'
+
+out="$(pending unsaid)"
+rc_is "a binary that does not say still lists what waits" 4 $?
+refuse "without the binary's word, a pause another trace continued is not listed" "$out" "legacy is waiting"
+check "and one no trace continued is" "$out" "standing is waiting at \`approve\`"
 
 out="$(pending other-shape)"
 rc_is "an answer of another shape is an empty list" 0 $?

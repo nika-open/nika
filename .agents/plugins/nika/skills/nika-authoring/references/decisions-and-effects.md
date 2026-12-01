@@ -17,7 +17,8 @@ Three different forms answer « what if this value is missing »:
 - Never invent the answer to an open question, and never bake a guess as a `default:`.
 - Headless, a gate with no `default:` pauses the run (exit 4) and names its resume line:
   `nika run <file> --resume <trace> --answer <task>=<value>` continues with the person's
-  answer. Nobody else answers it for them.
+  answer. Nobody else answers it for them. The resume gives again every `--var` the first
+  run was given: one left out is refused before anything runs (exit 3) and named.
 - A `default:` on a gate makes it unattended. That changes the workflow's approval policy and
   needs the person's explicit choice; it is never the repair of a pause.
 

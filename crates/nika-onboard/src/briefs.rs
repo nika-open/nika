@@ -64,7 +64,9 @@ files, so review a fresh scaffold in a separate directory before updating them.
   Inputs ride `--var key=value` (repeatable · the flag names an `inputs:`
   declaration · unknown keys refused); a run
   paused on a `nika:prompt` resumes with `--resume <trace> --answer
-  <task>=<value>` (confirm gates take booleans: `--answer approve=true`).
+  <task>=<value>` (confirm gates take booleans: `--answer approve=true`),
+  giving again every `--var` the first run was given: a resume that leaves
+  one out is refused before anything runs (exit 3) and names it.
 - **Pin** · `nika test <file> --update` writes `<file>.golden.json` from a
   simulated run — the model is `mock/echo` (offline · deterministic) and
   real effects are REFUSED, never performed; `nika test <file>` replays

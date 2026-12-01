@@ -125,7 +125,8 @@ were elsewhere. A waiting run is state on disk, not something to remember:
 a Nika project, after any scheduled run, and when a long conversation was
 summarized, list them again: run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pending.py"`, or read
-`nika trace ls --json` and the paused frame of each paused trace. If
+`nika trace ls --json` and the paused frame of each paused trace that
+still awaits its answer (`"awaits_answer": true`). If
 something waits, say it first: which workflow, the question, how long ago.
 `/nika:pending` handles the answer.
 

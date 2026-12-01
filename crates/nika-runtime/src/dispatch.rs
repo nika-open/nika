@@ -1542,6 +1542,11 @@ mod infer_deadline_tests {
     }
 }
 
+/// The provider timeout hint cites one number of seconds; the wire layer's
+/// buffered default, the transport ceiling and its copy are held to it.
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
+mod infer_deadline_hint_tests;
 /// #651 (OBS-E promoted) — an `infer` whose visible answer is BLANK while
 /// the provider billed real tokens settles the task FAILED with the typed
 /// `NIKA-INFER-004`, and the run verdict follows (no more « 7/7 done ·

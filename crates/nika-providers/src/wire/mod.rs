@@ -44,6 +44,10 @@ use crate::sse::SseParser;
 /// so no shorter implicit deadline can tell a slow legitimate call (a reasoning model, a long
 /// prompt) from a stalled one: the former 30 s cloud default cut legitimate summaries at 30.0 s,
 /// as the former 300 s local one cut slow local models. A task `timeout:` sets its own bound.
+///
+/// The 408 hint of [`map_http_err`] cites this number twice, as this default and as the time the
+/// transport lets a connection stay silent. The second is the provider client's ceiling, declared
+/// where each client is built; the runtime's deadline tests hold the three to one value.
 pub(crate) const BUFFERED_DEFAULT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(600);
 
@@ -116,13 +120,15 @@ pub(crate) fn map_http_err(e: &HttpError) -> ProviderError {
         HttpError::Timeout { .. } => ProviderError::Api {
             status: 408,
             message: format!(
-                "{e}: the task's timeout: when it states one, else the {}s a buffered call \
-                 is given, local or cloud (the provider transport also closes a connection \
-                 silent that long). A buffered answer arrives whole at the end: to bound it \
-                 otherwise, set timeout: on the task (next to infer:), e.g. timeout: 7m; a \
-                 smaller non-reasoning model answers sooner. Streaming has an idle-read \
-                 guard, not this total deadline.",
-                BUFFERED_DEFAULT_TIMEOUT.as_secs(),
+                "{e}: that is the total this call was given, the task's timeout: (next to \
+                 infer:) or, when the task states none, the {default}s a buffered call is \
+                 given, local or cloud. A buffered answer arrives whole at the end. A \
+                 provider that sends bytes while the model works (response headers, \
+                 keep-alive) is cut at that total, so a longer timeout: gives the call that \
+                 long. A connection that delivers nothing for {default}s is closed whatever \
+                 the task states: there a timeout: above {default}s changes nothing, and a \
+                 smaller non-reasoning model answers sooner.",
+                default = BUFFERED_DEFAULT_TIMEOUT.as_secs(),
             ),
         },
         _ => ProviderError::Other {
@@ -548,14 +554,40 @@ mod tests {
                 ProviderError::Api { status, message } => {
                     assert_eq!(*status, 408);
                     assert!(message.contains(&format!("{duration_ms}ms")), "{message}");
-                    // The deadline is named for what it is: the task's own, else the one
-                    // buffered default; no class default is claimed any more.
-                    assert!(message.contains("the task's timeout: when it states one"));
+                    // The number is named for what it is: the total the call was given,
+                    // the task's own or the one buffered default; no class default is
+                    // claimed.
+                    assert!(
+                        message.contains("that is the total this call was given"),
+                        "{message}"
+                    );
+                    assert!(message.contains("the task's timeout:"), "{message}");
                     assert!(message.contains("600s a buffered call"), "{message}");
-                    assert!(!message.contains("30s cloud"), "{message}");
-                    assert!(message.contains("timeout: 7m"), "{message}");
                     assert!(message.contains("next to infer:"), "{message}");
-                    assert!(message.contains("smaller non-reasoning"), "{message}");
+                    assert!(!message.contains("30s cloud"), "{message}");
+                    // The remedy never shortens the deadline that just expired, and it
+                    // is true in both cases: a longer `timeout:` helps a provider that
+                    // sends bytes while it works, never a connection that stays silent.
+                    assert!(!message.contains("timeout: 7m"), "{message}");
+                    assert!(
+                        message.contains(
+                            "A provider that sends bytes while the model works (response \
+                             headers, keep-alive) is cut at that total, so a longer \
+                             timeout: gives the call that long."
+                        ),
+                        "{message}"
+                    );
+                    assert!(
+                        message.contains(
+                            "A connection that delivers nothing for 600s is closed \
+                             whatever the task states: there a timeout: above 600s \
+                             changes nothing, and a smaller non-reasoning model answers \
+                             sooner."
+                        ),
+                        "{message}"
+                    );
+                    // No task selects streaming: the hint does not describe it.
+                    assert!(!message.contains("Streaming"), "{message}");
                 }
                 other => panic!("expected Api 408, got {other:?}"),
             }

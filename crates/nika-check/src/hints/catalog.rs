@@ -401,12 +401,21 @@ mod tests {
     /// The submodules of `hints.rs` that print a hint, with their source.
     const PRINTING_MODULES: &[(&str, &str)] = &[
         ("fs_literal_chars", include_str!("fs_literal_chars.rs")),
+        ("invoke", include_str!("invoke.rs")),
         ("jq_as_map", include_str!("jq_as_map.rs")),
+        ("jq_status_word", include_str!("jq_status_word.rs")),
         ("quarantine", include_str!("quarantine.rs")),
     ];
 
-    /// The submodules of `hints.rs` that print none: this catalog, and tests.
-    const SILENT_MODULES: &[&str] = &["catalog", "prompt_answer", "reasoning_cap", "tests"];
+    /// The submodules of `hints.rs` that print none: this catalog, the jq
+    /// token reader two hints share, and tests.
+    const SILENT_MODULES: &[&str] = &[
+        "catalog",
+        "jq_read",
+        "prompt_answer",
+        "reasoning_cap",
+        "tests",
+    ];
 
     /// Every identity `hints.rs` and its submodules can print —
     /// `hint("<kind>", …)` and the struct-literal `kind: "<kind>"` form —

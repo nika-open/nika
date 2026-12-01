@@ -182,9 +182,7 @@ pub(crate) fn path_glob_matches(glob: &str, path: &str) -> bool {
 /// does the prefix.
 ///
 /// A path is under the prefix when it IS the prefix or continues it with a
-/// name. A path that folds to a folder above the prefix (`../../x` against
-/// a grant on `..`) continues it with `..`, and is not under it: the jail
-/// binds the folder the grant names, never what is above that folder.
+/// name: the jail binds the folder the grant names and what is under it.
 ///
 /// NOTE · this is a THIRD copy of the prefix rule (the two launchers carry
 /// byte-identical siblings, so the unification is a named follow-on, not a

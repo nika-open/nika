@@ -342,142 +342,316 @@ fn door_refusal(operand: &str) -> String {
     format!("file-plumbing `{operand}` is outside the declared fs jail (NIKA-SEC-004)")
 }
 
+/// One confined command of the door tests.
+struct DoorRow {
+    /// The grant sits in `fs_write` (else in `fs_read`).
+    write: bool,
+    grant: String,
+    cwd: Option<String>,
+    argv: Vec<String>,
+    /// The operand the door refuses. `None`: the command reaches the backend.
+    refused: Option<String>,
+}
+
+const READ: bool = false;
+const WRITE: bool = true;
+
+fn door_row(
+    write: bool,
+    grant: &str,
+    cwd: Option<&str>,
+    argv: &[&str],
+    refused: Option<&str>,
+) -> DoorRow {
+    DoorRow {
+        write,
+        grant: grant.to_owned(),
+        cwd: cwd.map(str::to_owned),
+        argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+        refused: refused.map(str::to_owned),
+    }
+}
+
+/// Run each row through the door, in the argv form and then as one
+/// `exec.shell` line of the same words: the exact refusal, or the marker of
+/// the backend.
+async fn assert_door_rows(rows: &[DoorRow]) {
+    assert_door_rows_as(rows, false).await;
+}
+
+/// [`assert_door_rows`], the commands marked pre-validated or not. The
+/// floor refuses a `$` on a shell line that is not, before this door.
+async fn assert_door_rows_as(rows: &[DoorRow], pre_validated: bool) {
+    let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
+    for row in rows {
+        let words: Vec<&str> = row.argv.iter().map(String::as_str).collect();
+        for form in ["argv", "shell"] {
+            let mut command = if form == "argv" {
+                cmd(words[0], &words[1..])
+            } else {
+                let mut line = cmd(&words.join(" "), &[]);
+                line.shell = true;
+                line
+            };
+            command.cwd = row.cwd.as_ref().map(std::path::PathBuf::from);
+            command.pre_validated = pre_validated;
+            let mut spec = SandboxSpec::new();
+            if row.write {
+                spec.fs_write = vec![row.grant.clone()];
+            } else {
+                spec.fs_read = vec![row.grant.clone()];
+            }
+            command.sandbox = Some(spec);
+            let context = format!("{form} {words:?} under `{}` (cwd {:?})", row.grant, row.cwd);
+            match (&row.refused, shell.run(command).await) {
+                (Some(operand), Err(ShellError::Blocked { reason })) => {
+                    assert_eq!(reason, door_refusal(operand), "{context}");
+                }
+                (None, Ok(result)) => {
+                    assert_eq!(result.stdout.trim(), "CONFINED", "{context}");
+                }
+                (expected, other) => panic!("{context}: expected {expected:?}, got {other:?}"),
+            }
+        }
+    }
+}
+
+/// The door judges the path an operand names, on the read and on the write
+/// side, with and without a cwd.
 #[tokio::test]
 async fn a_path_operand_is_folded_before_the_grant_judges_it() {
-    // The door judges the path an operand names. Each row is one confined
-    // command: the grant side, the grant, the cwd, the argv, and the operand
-    // the door refuses (`None`: the command reaches the backend).
-    type Row = (
-        bool,
-        &'static str,
-        Option<&'static str>,
-        &'static [&'static str],
-        Option<&'static str>,
-    );
-    let read = false;
-    let write = true;
-    let rows: &[Row] = &[
-        (
-            read,
+    let rows = [
+        door_row(
+            READ,
             "/srv/data/**",
             None,
             &["cat", "/srv/data/../other/notes.txt"],
             Some("/srv/data/../other/notes.txt"),
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/data/**",
             None,
             &["cat", "/srv/data/sub/../../other/notes.txt"],
             Some("/srv/data/sub/../../other/notes.txt"),
         ),
-        (
-            write,
+        door_row(
+            WRITE,
             "/srv/out/**",
             None,
             &["cp", "notes.txt", "/srv/out/../other/notes.txt"],
             Some("/srv/out/../other/notes.txt"),
         ),
-        (
-            write,
+        door_row(
+            WRITE,
             "/srv/out/**",
             None,
             &["tee", "/srv/out/../other/notes.txt"],
             Some("/srv/out/../other/notes.txt"),
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/ws/data/**",
             Some("/srv/ws"),
             &["cat", "data/../../x"],
             Some("data/../../x"),
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/ws/a/**",
             Some("/srv/ws"),
             &["cat", "./a/../../x"],
             Some("./a/../../x"),
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/ws/data/**",
             None,
             &["cat", "data/../../x"],
             Some("data/../../x"),
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/ws/a/**",
             None,
             &["cat", "./a/../../x"],
             Some("./a/../../x"),
         ),
-        // An operand that folds inside its grant still reaches the backend.
-        (
-            read,
+    ];
+    assert_door_rows(&rows).await;
+}
+
+/// An operand that folds inside its grant still reaches the backend.
+#[tokio::test]
+async fn an_operand_that_folds_inside_its_grant_reaches_the_backend() {
+    let rows = [
+        door_row(
+            READ,
             "/srv/data/**",
             None,
             &["cat", "/srv/data/sub/../notes.txt"],
             None,
         ),
-        (
-            write,
+        door_row(
+            WRITE,
             "/srv/out/**",
             None,
             &["cp", "notes.txt", "/srv/out/sub/../notes.txt"],
             None,
         ),
-        (
-            read,
+        door_row(
+            READ,
             "/srv/ws/data/**",
             Some("/srv/ws"),
             &["cat", "data/sub/../x"],
             None,
         ),
     ];
-    let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
-    for (side, grant, cwd, argv, refused) in rows {
-        let spec = || {
-            let mut spec = SandboxSpec::new();
-            if *side == write {
-                spec.fs_write = vec![(*grant).into()];
-            } else {
-                spec.fs_read = vec![(*grant).into()];
-            }
-            spec
-        };
-        // The argv form, then the same words as one `exec.shell` line.
-        for form in ["argv", "shell"] {
-            let mut command = if form == "argv" {
-                cmd(argv[0], &argv[1..])
-            } else {
-                let mut line = cmd(&argv.join(" "), &[]);
-                line.shell = true;
-                line
-            };
-            command.cwd = cwd.map(std::path::PathBuf::from);
-            command.sandbox = Some(spec());
-            match (refused, shell.run(command).await) {
-                (Some(operand), Err(ShellError::Blocked { reason })) => {
-                    assert_eq!(reason, door_refusal(operand), "{form} {argv:?}");
-                }
-                (None, Ok(result)) => {
-                    assert_eq!(result.stdout.trim(), "CONFINED", "{form} {argv:?}");
-                }
-                (expected, other) => {
-                    panic!("{form} {argv:?} under `{grant}`: expected {expected:?}, got {other:?}")
-                }
-            }
-        }
-    }
+    assert_door_rows(&rows).await;
 }
 
-/// What the OS jail itself does with a read that folds outside its grant,
-/// measured on files this test creates in a temp folder. `wc -c` is the
-/// reader: the file-plumbing door does not judge it, so the answer is the
-/// jail's, and it prints a byte count, never the bytes. `cat` of the same
-/// operand is the door's to refuse, before the jail is asked.
+/// A relative operand names a path under the working directory of the
+/// child, and the door asks the grants about that path. The grants reach
+/// the door absolute (the engine roots a relative entry at the folder a
+/// run starts in, which is the folder the child inherits), so `../shared/**`
+/// is written here as the engine hands it over. With no `cwd:`, and with a
+/// relative one, an operand under the grant reaches the backend and one
+/// outside it is refused under its own spelling.
+#[tokio::test]
+async fn a_relative_operand_is_judged_under_the_working_directory() {
+    let here = std::env::current_dir().unwrap();
+    let above = here.parent().unwrap().to_string_lossy().into_owned();
+    let shared = format!("{above}/shared/**");
+    let out = format!("{above}/out/**");
+    let rows = [
+        door_row(READ, &shared, None, &["cat", "../shared/a/../b.txt"], None),
+        door_row(
+            READ,
+            &shared,
+            Some("src"),
+            &["cat", "../../shared/b.txt"],
+            None,
+        ),
+        door_row(WRITE, &out, None, &["tee", "../out/log.txt"], None),
+        door_row(
+            READ,
+            &shared,
+            None,
+            &["cat", "../other/b.txt"],
+            Some("../other/b.txt"),
+        ),
+        door_row(
+            READ,
+            &shared,
+            Some("src"),
+            &["cat", "../../other/b.txt"],
+            Some("../../other/b.txt"),
+        ),
+        door_row(
+            READ,
+            &shared,
+            None,
+            &["cat", "../shared/../../x"],
+            Some("../shared/../../x"),
+        ),
+    ];
+    assert_door_rows(&rows).await;
+}
+
+/// A cwd that is not text gives a relative operand no place this door can
+/// name: no grant admits it, an entry on the whole folder above included.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_relative_operand_under_a_cwd_that_is_not_text_is_refused() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let here = std::env::current_dir().unwrap();
+    let above = here.parent().unwrap().to_string_lossy().into_owned();
+    let mut command = cmd("cat", &["../x"]);
+    let not_text = std::ffi::OsString::from_vec(vec![b'd', 0xff]);
+    command.cwd = Some(std::path::PathBuf::from(not_text));
+    let mut spec = SandboxSpec::new();
+    spec.fs_read = vec![format!("{above}/**")];
+    command.sandbox = Some(spec);
+    let shell = TokioShell::with_sandbox(Arc::new(MarkerSandbox));
+    let refused = shell.run(command).await.map(|result| result.stdout);
+    assert!(
+        matches!(&refused, Err(ShellError::Blocked { reason }) if *reason == door_refusal("../x")),
+        "{refused:?}"
+    );
+}
+
+/// An entry without a wildcard is one path for this door (`glob_admits`),
+/// where `nika check` reads the same entry for an exec child as the jail
+/// does, the folder and what is under it. The engine hands `read: ['..']`
+/// over as the folder above with a closing `/`: `cat ../x` is refused here
+/// and admitted at check. The row pins what the door does today.
+#[tokio::test]
+async fn an_entry_without_a_wildcard_is_one_path_for_the_door() {
+    let here = std::env::current_dir().unwrap();
+    let above = here.parent().unwrap().to_string_lossy().into_owned();
+    let rows = [
+        door_row(
+            READ,
+            &format!("{above}/"),
+            None,
+            &["cat", "../x"],
+            Some("../x"),
+        ),
+        door_row(
+            READ,
+            "/srv/data",
+            None,
+            &["cat", "/srv/data/notes.txt"],
+            Some("/srv/data/notes.txt"),
+        ),
+    ];
+    assert_door_rows(&rows).await;
+}
+
+/// The door judges every operand of a command the run has resolved,
+/// whatever characters the operand holds, and resolves a relative one
+/// against the cwd it is given, whatever characters that holds. The rows
+/// are pre-validated commands, so the shell form reaches the door too.
+#[tokio::test]
+async fn a_resolved_operand_is_judged_whatever_its_text_holds() {
+    let rows = [
+        door_row(
+            READ,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/data/${{x/../../other/notes.txt"],
+            Some("/srv/data/${{x/../../other/notes.txt"),
+        ),
+        door_row(
+            READ,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/other/${{x}}/notes.txt"],
+            Some("/srv/other/${{x}}/notes.txt"),
+        ),
+        door_row(
+            READ,
+            "/srv/ws/**",
+            Some("/srv/ws/${{d"),
+            &["cat", "../../x"],
+            Some("../../x"),
+        ),
+        door_row(
+            READ,
+            "/srv/data/**",
+            None,
+            &["cat", "/srv/data/${{x/notes.txt"],
+            None,
+        ),
+    ];
+    assert_door_rows_as(&rows, true).await;
+}
+
+/// What the OS jail itself does with a read outside its grant, measured
+/// on files this test creates in a temp folder. The reader is `wc -c`, so
+/// the test sees a byte count and never the bytes. `cat` of the same
+/// operand is refused by the door, before the jail is asked.
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_macos_jail_refuses_a_read_that_folds_outside_its_grant() {

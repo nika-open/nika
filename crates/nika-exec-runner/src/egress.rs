@@ -569,31 +569,52 @@ type AppliedSandbox = (
 /// File-plumbing of a host path the jail does not admit — argv AND
 /// `exec.shell`. Called before confine so the seatbelt preamble cannot
 /// become `cat /etc/passwd`.
+/// The command is resolved, so every operand is judged whatever it holds.
 fn refuse_host_plumbing(
     command: &nika_kernel::ShellCommand,
     spec: &nika_kernel::process::SandboxSpec,
 ) -> Result<(), nika_kernel::ShellError> {
     let cwd = command.cwd.as_ref().and_then(|p| p.to_str());
-    let admits = |p: &str| {
+    // No grant admits a relative path under a cwd that is not text.
+    let cwd_is_text = command.cwd.is_none() || cwd.is_some();
+    let admits = |folded: &str| {
+        let Some(path) = under_working_directory(folded, cwd_is_text) else {
+            return false;
+        };
         spec.fs_read
             .iter()
             .chain(spec.fs_write.iter())
-            .any(|g| nika_cap::glob_admits(g, p))
+            .any(|g| nika_cap::glob_admits(g, &path))
     };
     let blocked = |path: &str| nika_kernel::ShellError::Blocked {
         reason: format!("file-plumbing `{path}` is outside the declared fs jail (NIKA-SEC-004)"),
     };
     if command.shell {
-        return match nika_cap::file_plumbing_host_escape_shell(&command.program, cwd, admits) {
+        return match nika_cap::file_plumbing_resolved_escape_shell(&command.program, cwd, admits) {
             Some(path) => Err(blocked(path)),
             None => Ok(()),
         };
     }
     let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-    match nika_cap::file_plumbing_host_escape(&command.program, &args, cwd, admits) {
+    match nika_cap::file_plumbing_resolved_escape(&command.program, &args, cwd, admits) {
         Some(path) => Err(blocked(path)),
         None => Ok(()),
     }
+}
+
+/// The path a folded operand names for the child, in the absolute form the
+/// grants are held in. An absolute path and a home form (`~`, `$HOME`, never
+/// expanded here) are returned as given. A relative path is joined onto the
+/// working directory of this process, which the child inherits and under
+/// which a relative `cwd:` is applied, then folded. `None` (the door
+/// refuses) when that directory or the cwd of the command is not text.
+fn under_working_directory(folded: &str, cwd_is_text: bool) -> Option<String> {
+    if folded.starts_with('/') || folded.starts_with('~') || folded.starts_with('$') {
+        return Some(folded.to_owned());
+    }
+    let here = std::env::current_dir().ok().filter(|_| cwd_is_text)?;
+    let joined = format!("{}/{folded}", here.to_str()?);
+    Some(nika_cap::lexically_normalize(&joined))
 }
 
 impl crate::TokioShell {

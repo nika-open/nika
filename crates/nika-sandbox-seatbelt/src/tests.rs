@@ -242,6 +242,44 @@ fn a_grant_with_literal_brackets_is_bound_by_its_own_folder() {
     );
 }
 
+/// An entry that holds `?` or `[`…`]` and no `*` is one exact path, like
+/// any entry without a wildcard: it is bound by its own name, carries the
+/// three journal siblings of an exact file on its own rule, and its parent
+/// is listed by name only. The folder above is bound by no rule.
+#[test]
+fn an_exact_entry_with_literal_brackets_keeps_the_family_of_an_exact_file() {
+    for (file, write) in [
+        ("/data/state[1].db", true),
+        ("/data/what?.db", true),
+        ("/data/state[1].db", false),
+    ] {
+        let mut spec = SandboxSpec::new();
+        let access = if write {
+            spec.fs_write = vec![file.to_owned()];
+            "file-write* file-read*"
+        } else {
+            spec.fs_read = vec![file.to_owned()];
+            "file-read*"
+        };
+        let p = build_profile(&spec, None).unwrap();
+        let rule = format!(
+            "(allow {access} (subpath \"{file}\") (literal \"{file}-wal\") \
+             (literal \"{file}-shm\") (literal \"{file}-journal\"))"
+        );
+        assert!(p.contains(&rule), "{file}: the family rides its rule:\n{p}");
+        assert_eq!(
+            p.matches("(allow file-read-data (literal \"/data\"))")
+                .count(),
+            1,
+            "{file}: the parent is listed once, by name:\n{p}"
+        );
+        assert!(
+            !p.contains("(subpath \"/data\")"),
+            "{file}: the folder above is bound by no rule:\n{p}"
+        );
+    }
+}
+
 #[test]
 fn sbpl_string_escapes_quote_and_backslash() {
     assert_eq!(sbpl_string("/a/b").unwrap(), "\"/a/b\"");

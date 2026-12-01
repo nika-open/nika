@@ -76,6 +76,24 @@ pub fn path_leaves_workspace(path: &str) -> bool {
     false
 }
 
+/// How a door reads the text `${{` in the words it is given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Words {
+    /// The words an author wrote: `${{` opens a template the run resolves,
+    /// so a word that holds it has no path yet and is not judged.
+    Authored,
+    /// The words of a command the run has resolved: `${{` is three
+    /// characters of a name, and every word is judged.
+    Resolved,
+}
+
+impl Words {
+    /// Is `text` a template this reading leaves to the run?
+    fn defers(self, text: &str) -> bool {
+        self == Self::Authored && text.contains("${{")
+    }
+}
+
 /// The first file-plumbing operand that leaves the workspace and the
 /// jail does not admit. `None` is silence: not file plumbing, an in-tree
 /// relative, a templated island, or an explicit host grant.
@@ -84,6 +102,9 @@ pub fn path_leaves_workspace(path: &str) -> bool {
 /// spelling: the operand is resolved against a literal `cwd`, then folded
 /// ([`crate::lexically_normalize`]). The operand returned is the one the
 /// author wrote.
+///
+/// This reads the words an author wrote, where `${{` opens a template. A
+/// command the run has resolved goes to [`file_plumbing_resolved_escape`].
 #[must_use]
 pub fn file_plumbing_host_escape<'a>(
     program: &str,
@@ -91,21 +112,50 @@ pub fn file_plumbing_host_escape<'a>(
     cwd: Option<&str>,
     admits: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
+    argv_escape(program, args, cwd, &admits, Words::Authored)
+}
+
+/// [`file_plumbing_host_escape`] for a command the run has resolved. No
+/// template is left in such a command, so every operand is judged whatever
+/// characters it holds, and `cwd` is a folder name whatever it holds.
+#[must_use]
+pub fn file_plumbing_resolved_escape<'a>(
+    program: &str,
+    args: &'a [&str],
+    cwd: Option<&str>,
+    admits: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    argv_escape(program, args, cwd, &admits, Words::Resolved)
+}
+
+fn argv_escape<'a>(
+    program: &str,
+    args: &'a [&str],
+    cwd: Option<&str>,
+    admits: &impl Fn(&str) -> bool,
+    words: Words,
+) -> Option<&'a str> {
     file_plumbing_path_operands(program, args)
         .into_iter()
-        .find(|operand| leaves_every_grant(operand, cwd, &admits))
+        .find(|operand| leaves_every_grant(operand, cwd, admits, words))
 }
 
 /// Does `operand` name a path that leaves the workspace and that `admits`
 /// refuses? `admits` receives the path resolved against a literal `cwd`
 /// and folded, so every spelling of one path gets one answer. `false` is
-/// silence: a templated island, an identity that is not statically
-/// knowable (a templated cwd), an in-tree relative, or an admitted path.
-fn leaves_every_grant(operand: &str, cwd: Option<&str>, admits: &impl Fn(&str) -> bool) -> bool {
-    if operand.contains("${{") {
+/// silence: an in-tree relative, an admitted path, and for the words an
+/// author wrote a templated island or an identity that is not statically
+/// knowable (a templated cwd).
+fn leaves_every_grant(
+    operand: &str,
+    cwd: Option<&str>,
+    admits: &impl Fn(&str) -> bool,
+    words: Words,
+) -> bool {
+    if words.defers(operand) {
         return false;
     }
-    let Some(resolved) = resolve_file_operand(operand, cwd) else {
+    let Some(resolved) = resolve_file_operand(operand, cwd, words) else {
         return false;
     };
     path_leaves_workspace(&resolved) && !admits(&crate::lexically_normalize(&resolved))
@@ -160,15 +210,39 @@ pub fn file_plumbing_computed_shell(line: &str) -> bool {
 /// the runtime's; a literal host path next to `${{ }}` elsewhere on the
 /// line is still this door (`cat /etc/passwd; echo ${{ x }}`). `admits`
 /// is asked about the folded path, as in [`file_plumbing_host_escape`].
+///
+/// This reads the line an author wrote. A line the run has resolved goes
+/// to [`file_plumbing_resolved_escape_shell`].
 #[must_use]
 pub fn file_plumbing_host_escape_shell<'a>(
     line: &'a str,
     cwd: Option<&str>,
     admits: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
+    shell_escape(line, cwd, &admits, Words::Authored)
+}
+
+/// [`file_plumbing_host_escape_shell`] for a line the run has resolved. No
+/// template is left in such a line, so every command word and every
+/// operand is judged whatever characters it holds.
+#[must_use]
+pub fn file_plumbing_resolved_escape_shell<'a>(
+    line: &'a str,
+    cwd: Option<&str>,
+    admits: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    shell_escape(line, cwd, &admits, Words::Resolved)
+}
+
+fn shell_escape<'a>(
+    line: &'a str,
+    cwd: Option<&str>,
+    admits: &impl Fn(&str) -> bool,
+    words: Words,
+) -> Option<&'a str> {
     for segment in shell_segments(line) {
         let tokens = command_tokens(segment);
-        if tokens.is_empty() || tokens[0].contains("${{") {
+        if tokens.is_empty() || words.defers(tokens[0]) {
             continue;
         }
         let base = tokens[0].rsplit(['/', '\\']).next().unwrap_or(tokens[0]);
@@ -179,7 +253,7 @@ pub fn file_plumbing_host_escape_shell<'a>(
             if operand.starts_with('-') && *operand != "-" {
                 continue;
             }
-            if leaves_every_grant(operand, cwd, &admits) {
+            if leaves_every_grant(operand, cwd, admits, words) {
                 return Some(*operand);
             }
         }
@@ -188,14 +262,15 @@ pub fn file_plumbing_host_escape_shell<'a>(
 }
 
 /// Resolve a file-plumbing operand against a literal cwd. `None` = the
-/// identity is not statically knowable (a templated cwd).
-fn resolve_file_operand(path: &str, cwd: Option<&str>) -> Option<String> {
+/// identity is not statically knowable (a templated cwd, in the words an
+/// author wrote).
+fn resolve_file_operand(path: &str, cwd: Option<&str>, words: Words) -> Option<String> {
     if path.starts_with('/') || path.starts_with('~') || path.starts_with('$') {
         return Some(path.to_owned());
     }
     match cwd {
         None => Some(path.to_owned()),
-        Some(c) if c.contains("${{") => None,
+        Some(c) if words.defers(c) => None,
         Some(c) if c == "." || c == "./" => Some(path.to_owned()),
         Some(c) => Some(format!("{}/{path}", c.trim_end_matches('/'))),
     }
@@ -350,9 +425,8 @@ mod tests {
         );
     }
 
-    /// A grant judges the folded operand, on the read and on the write side
-    /// alike: the matcher both gates share is asked about the path the
-    /// operand names.
+    /// A grant judges the folded operand: the matcher is asked about the
+    /// path the operand names.
     #[test]
     fn a_grant_judges_the_path_an_operand_names() {
         let grant = "/srv/data/**";
@@ -397,6 +471,21 @@ mod tests {
             None,
             "an operand that folds inside the grant is admitted"
         );
+        // The same under an entry of one level and under an exact entry:
+        // the entry is asked about the folded path, whatever the spelling.
+        for grant in ["/srv/data/*", "/srv/data/notes.txt"] {
+            let one = |p: &str| crate::glob_admits(grant, p);
+            assert_eq!(
+                file_plumbing_host_escape("cat", &["/srv/data/sub/../notes.txt"], None, one),
+                None,
+                "under {grant:?}"
+            );
+            assert_eq!(
+                file_plumbing_host_escape("cat", &["/srv/data/sub/notes.txt"], None, one),
+                Some("/srv/data/sub/notes.txt"),
+                "under {grant:?}"
+            );
+        }
     }
 
     #[test]
@@ -485,48 +574,110 @@ mod tests {
         );
     }
 
+    /// The words an author wrote may hold a template, which the run
+    /// resolves: such a word is not judged. A command the run has resolved
+    /// holds none, so every word is judged whatever characters it holds.
+    #[test]
+    fn a_resolved_command_has_no_template_left_to_wait_for() {
+        let grant = "/srv/data/**";
+        let admits = |p: &str| crate::glob_admits(grant, p);
+        // (operand, the grant admits the path it names)
+        let rows: &[(&str, bool)] = &[
+            ("/srv/data/${{x/notes.txt", true),
+            ("/srv/data/${{x/../../other/notes.txt", false),
+            ("/srv/other/${{ x }}", false),
+        ];
+        for (operand, admitted) in rows {
+            let refused = (!admitted).then_some(*operand);
+            assert_eq!(
+                file_plumbing_resolved_escape("cat", &[operand], None, admits),
+                refused,
+                "resolved argv {operand:?}"
+            );
+            assert_eq!(
+                file_plumbing_host_escape("cat", &[operand], None, admits),
+                None,
+                "authored argv {operand:?}"
+            );
+        }
+        // A shell line: the operand, then the command word.
+        for (line, operand) in [
+            ("cat /srv/other/${{x", "/srv/other/${{x"),
+            ("/opt/${{x/cat /srv/other/notes.txt", "/srv/other/notes.txt"),
+        ] {
+            assert_eq!(
+                file_plumbing_resolved_escape_shell(line, None, admits),
+                Some(operand),
+                "resolved line {line:?}"
+            );
+            assert_eq!(
+                file_plumbing_host_escape_shell(line, None, admits),
+                None,
+                "authored line {line:?}"
+            );
+        }
+        // A cwd is a folder name whatever it holds.
+        let in_ws = |p: &str| crate::glob_admits("/srv/ws/**", p);
+        assert_eq!(
+            file_plumbing_resolved_escape("cat", &["../../x"], Some("/srv/ws/${{d"), in_ws),
+            Some("../../x")
+        );
+        assert_eq!(
+            file_plumbing_resolved_escape("cat", &["../x"], Some("/srv/ws/${{d"), in_ws),
+            None
+        );
+        assert_eq!(
+            file_plumbing_host_escape("cat", &["../../x"], Some("/srv/ws/${{d"), in_ws),
+            None
+        );
+        assert_eq!(
+            resolve_file_operand("notes.md", Some("${{d"), Words::Resolved).as_deref(),
+            Some("${{d/notes.md")
+        );
+    }
+
     #[test]
     fn an_operand_resolves_against_its_cwd_exactly_once() {
         let cwd = Some("/srv/app");
         assert_eq!(
-            resolve_file_operand("/etc/passwd", cwd).as_deref(),
+            resolve_file_operand("/etc/passwd", cwd, Words::Authored).as_deref(),
             Some("/etc/passwd"),
             "an absolute operand ignores the cwd"
         );
         assert_eq!(
-            resolve_file_operand("~/.ssh/id_rsa", cwd).as_deref(),
+            resolve_file_operand("~/.ssh/id_rsa", cwd, Words::Authored).as_deref(),
             Some("~/.ssh/id_rsa"),
             "so does a home-relative one"
         );
         assert_eq!(
-            resolve_file_operand("$HOME/.netrc", cwd).as_deref(),
+            resolve_file_operand("$HOME/.netrc", cwd, Words::Authored).as_deref(),
             Some("$HOME/.netrc"),
             "and an environment-rooted one"
         );
         assert_eq!(
-            resolve_file_operand("notes.md", cwd).as_deref(),
+            resolve_file_operand("notes.md", cwd, Words::Authored).as_deref(),
             Some("/srv/app/notes.md")
         );
         assert_eq!(
-            resolve_file_operand("notes.md", Some("/srv/app/")).as_deref(),
+            resolve_file_operand("notes.md", Some("/srv/app/"), Words::Authored).as_deref(),
             Some("/srv/app/notes.md"),
             "a trailing slash is a spelling, not a second separator"
         );
         assert_eq!(
-            resolve_file_operand("notes.md", None).as_deref(),
+            resolve_file_operand("notes.md", None, Words::Authored).as_deref(),
             Some("notes.md"),
             "no cwd declared: the operand is its own identity"
         );
         assert_eq!(
-            resolve_file_operand("notes.md", Some(".")).as_deref(),
+            resolve_file_operand("notes.md", Some("."), Words::Authored).as_deref(),
             Some("notes.md")
         );
         assert_eq!(
-            resolve_file_operand("notes.md", Some("./")).as_deref(),
+            resolve_file_operand("notes.md", Some("./"), Words::Authored).as_deref(),
             Some("notes.md")
         );
         assert_eq!(
-            resolve_file_operand("notes.md", Some("${{ inputs.dir }}")),
+            resolve_file_operand("notes.md", Some("${{ inputs.dir }}"), Words::Authored),
             None,
             "a templated cwd has no statically knowable identity"
         );

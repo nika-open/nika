@@ -33,6 +33,9 @@ use crate::liveness::Liveness;
 
 use crate::recover::{RecoveredTrace, recover_events};
 
+mod continuations;
+pub use continuations::Continuations;
+
 /// Where run journals live, relative to the run's CWD (the workspace
 /// root by convention — the editor extension watches exactly this
 /// directory, and the trace writer appends here).
@@ -64,8 +67,10 @@ pub enum TraceState {
     Failed,
     /// `workflow_cancelled` — a finished run stopped by decision.
     Cancelled,
-    /// `workflow_paused` — an UNANSWERED human gate (an obligation,
-    /// never garbage · the ADR-100 absolute exemption).
+    /// `workflow_paused` — the run stopped at a human gate. While no
+    /// scanned trace continued it, the gate is UNANSWERED (an obligation,
+    /// never garbage · the ADR-100 absolute exemption); once one did, the
+    /// pause is answered ([`Continuations::awaits_answer`] · #1968).
     Paused,
     /// No terminal event — a run in flight right now, or a torn trace
     /// from a crashed run (the age cap eventually clears the latter).

@@ -5379,6 +5379,49 @@ impl<T> tracing::instrument::Instrument for nika_dap::store::CitedChild
 impl<T> tracing::instrument::WithSubscriber for nika_dap::store::CitedChild
 impl<T> typenum::type_operators::Same for nika_dap::store::CitedChild
 pub type nika_dap::store::CitedChild::Output = T
+pub struct nika_dap::store::Continuations
+impl nika_dap::store::Continuations
+pub fn nika_dap::store::Continuations::awaits_answer(&self, i: usize) -> bool
+pub fn nika_dap::store::Continuations::by(&self, i: usize) -> &[usize]
+pub fn nika_dap::store::Continuations::of(traces: &[nika_dap::store::TraceMeta]) -> Self
+impl core::clone::Clone for nika_dap::store::Continuations
+pub fn nika_dap::store::Continuations::clone(&self) -> nika_dap::store::Continuations
+impl core::fmt::Debug for nika_dap::store::Continuations
+pub fn nika_dap::store::Continuations::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_dap::store::Continuations
+impl<T, U> core::convert::Into<U> for nika_dap::store::Continuations where U: core::convert::From<T>
+pub fn nika_dap::store::Continuations::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::store::Continuations where U: core::convert::Into<T>
+pub type nika_dap::store::Continuations::Error = core::convert::Infallible
+pub fn nika_dap::store::Continuations::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::store::Continuations where U: core::convert::TryFrom<T>
+pub type nika_dap::store::Continuations::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::store::Continuations::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::store::Continuations where T: core::clone::Clone
+pub type nika_dap::store::Continuations::Owned = T
+pub fn nika_dap::store::Continuations::clone_into(&self, target: &mut T)
+pub fn nika_dap::store::Continuations::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::store::Continuations where T: 'static + ?core::marker::Sized
+pub fn nika_dap::store::Continuations::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::store::Continuations where T: ?core::marker::Sized
+pub fn nika_dap::store::Continuations::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::store::Continuations where T: ?core::marker::Sized
+pub fn nika_dap::store::Continuations::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::store::Continuations where T: core::clone::Clone
+pub unsafe fn nika_dap::store::Continuations::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::store::Continuations
+pub fn nika_dap::store::Continuations::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::store::Continuations where T: core::clone::Clone
+pub fn nika_dap::store::Continuations::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::store::Continuations where T: 'static
+pub fn nika_dap::store::Continuations::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::store::Continuations where T: ?core::marker::Sized
+pub fn nika_dap::store::Continuations::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::store::Continuations::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::store::Continuations
+impl<T> tracing::instrument::WithSubscriber for nika_dap::store::Continuations
+impl<T> typenum::type_operators::Same for nika_dap::store::Continuations
+pub type nika_dap::store::Continuations::Output = T
 #[non_exhaustive] pub struct nika_dap::store::Doubt
 pub nika_dap::store::Doubt::path: std::path::PathBuf
 pub nika_dap::store::Doubt::why: nika_dap::store::DoubtWhy

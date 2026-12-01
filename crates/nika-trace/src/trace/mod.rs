@@ -15,6 +15,8 @@
 //! analysis.
 
 pub mod action;
+#[cfg(test)]
+mod answered_tests;
 pub mod manage;
 pub mod session;
 mod task_outcome;

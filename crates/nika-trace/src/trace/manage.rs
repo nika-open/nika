@@ -16,6 +16,12 @@
 //! reaches: one trace by name · `--older-than <dur>` · `--all`. The
 //! pause contract holds here too — removing a `paused` trace REFUSES
 //! without `--force` and names the unanswered task it would destroy.
+//!
+//! A pause a later run continued is answered (#1968): `ls` says
+//! `answered` and counts only the pauses that still wait, `ls --json`
+//! keeps `state: "paused"` and adds `awaits_answer`, and `rm` removes it
+//! like any other trace. The retention policy and this verb ask the same
+//! [`Continuations`] of the same scan.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -25,7 +31,7 @@ use crate::display::shape;
 use crate::display::theme::{Role, Theme};
 
 use super::retention;
-use super::store::{self, TraceMeta, TraceState};
+use super::store::{self, Continuations, TraceMeta, TraceState};
 
 /// Name the bare-form pick on stderr — the receipt names its subject.
 // The bare-form receipt speaks on stderr BY DESIGN (the run/mod.rs
@@ -158,9 +164,11 @@ pub fn ls(theme: Theme) -> VerbOutput {
 
 /// `nika trace ls --json` — the store's facts as one JSON document
 /// (#1247): every trace with its name, path, workflow, terminal state, the
-/// awaiting task when paused, size, mtime, and whether it is the newest of
-/// its workflow (the resume candidate). Retention never collects a newest
-/// root; a newest child trace a run cites goes with that run (NIK-385).
+/// awaiting task when paused, whether that pause still waits for its answer
+/// (`awaits_answer` · #1968: false once a later run continued it, and for
+/// every trace that is not paused), size, mtime, and whether it is the
+/// newest of its workflow (the resume candidate). Retention never collects
+/// a newest root; a newest child trace a run cites goes with that run.
 #[must_use]
 pub fn ls_json() -> VerbOutput {
     ls_json_in(Path::new(store::TRACE_DIR))
@@ -170,6 +178,7 @@ pub fn ls_json() -> VerbOutput {
 pub(crate) fn ls_json_in(dir: &Path) -> VerbOutput {
     let traces = store::scan(dir);
     let newest = retention::newest_per_workflow(&traces);
+    let continuations = Continuations::of(&traces);
     let rows: Vec<serde_json::Value> = traces
         .iter()
         .enumerate()
@@ -185,6 +194,7 @@ pub(crate) fn ls_json_in(dir: &Path) -> VerbOutput {
                 "state": t.state_word(),
                 "liveness": t.liveness.map(nika_dap::liveness::Liveness::as_str),
                 "paused_task": t.paused_task,
+                "awaits_answer": continuations.awaits_answer(i),
                 "resumed_from": t.resumed_from,
                 "bytes": t.bytes,
                 "modified_unix": modified,
@@ -217,6 +227,7 @@ fn render_ls(traces: &[TraceMeta], dir: &Path, now: SystemTime, theme: Theme) ->
         return out;
     }
     let newest = retention::newest_per_workflow(traces);
+    let continuations = Continuations::of(traces);
     let star = if theme.ascii { "*" } else { "★" };
     let cells: Vec<[String; 4]> = traces
         .iter()
@@ -257,17 +268,25 @@ fn render_ls(traces: &[TraceMeta], dir: &Path, now: SystemTime, theme: Theme) ->
             theme.paint(Role::Dim, &c[1]),
             c[2],
             c[3],
-            state_cell(trace, theme),
+            state_cell(trace, continuations.awaits_answer(i), theme),
         );
     }
-    let _ = writeln!(out, "{}", totals_line(traces, dir, theme));
+    let waiting = (0..traces.len())
+        .filter(|&i| continuations.awaits_answer(i))
+        .count();
+    let _ = writeln!(out, "{}", totals_line(traces, waiting, dir, theme));
     out
 }
 
 /// The state cell, painted semantically (never decoratively): a paused
 /// trace is an OBLIGATION (warn) · a failure is red · the rest stay
-/// calm. Sober registers (no colour) keep the bare word.
-fn state_cell(trace: &store::TraceMeta, theme: Theme) -> String {
+/// calm. Sober registers (no colour) keep the bare word. A pause a later
+/// run continued (`awaits_answer` false) reads `answered`, calm: nothing
+/// waits there any more (#1968).
+fn state_cell(trace: &store::TraceMeta, awaits_answer: bool, theme: Theme) -> String {
+    if trace.state == TraceState::Paused && !awaits_answer {
+        return theme.paint(Role::Dim, "answered");
+    }
     // B23 / issue 1275: a recovered run must never render as a clean
     // `completed`. 100% recovered for_each is the measured case.
     if trace.state == TraceState::Succeeded && trace_has_recovered(&trace.path) {
@@ -322,8 +341,9 @@ fn dash_if_empty(workflow: &str, theme: Theme) -> String {
 }
 
 /// The closing line: `N trace(s) · <size> · <paused obligations> · <dir>`
-/// — the paused count surfaces only when obligations exist.
-fn totals_line(traces: &[TraceMeta], dir: &Path, theme: Theme) -> String {
+/// — the paused count is the pauses that still wait (`waiting`), and
+/// surfaces only when obligations exist.
+fn totals_line(traces: &[TraceMeta], waiting: usize, dir: &Path, theme: Theme) -> String {
     use std::fmt::Write as _;
     let bytes: u64 = traces.iter().map(|t| t.bytes).sum();
     let mut line = format!(
@@ -331,12 +351,8 @@ fn totals_line(traces: &[TraceMeta], dir: &Path, theme: Theme) -> String {
         traces.len(),
         retention::fmt_bytes(bytes)
     );
-    let paused = traces
-        .iter()
-        .filter(|t| t.state == TraceState::Paused)
-        .count();
-    if paused > 0 {
-        let _ = write!(line, " · {paused} paused");
+    if waiting > 0 {
+        let _ = write!(line, " · {waiting} paused");
     }
     let _ = write!(line, " · {}", dir.display());
     theme.paint(Role::Dim, &line)
@@ -396,9 +412,10 @@ pub(crate) fn rm_in(dir: &Path, target: &RmTarget, force: bool, theme: Theme) ->
     }
 }
 
-/// Remove ONE named trace. A `paused` trace refuses without `--force`
-/// and names the unanswered task it carries (the ADR-100 D3 contract —
-/// a forced removal must know what it destroys).
+/// Remove ONE named trace. A `paused` trace that still waits refuses
+/// without `--force` and names the unanswered task it carries (the
+/// ADR-100 D3 contract — a forced removal must know what it destroys); a
+/// pause a later run continued carries none and goes like any other trace.
 fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     let Some(path) = resolve_handle(dir, handle) else {
         return VerbOutput::env(format!(
@@ -408,17 +425,15 @@ fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     // The paused refusal needs the trace's own facts. A file the reader
     // cannot fold carries no PROVEN obligation — an explicit rm of a
     // named unreadable file proceeds (it is junk to the whole surface).
-    let meta = store::scan(dir)
-        .into_iter()
-        .find(|t| t.path == path)
-        .or_else(|| scan_foreign(&path));
-    if let Some(meta) = &meta
-        && meta.state == TraceState::Paused
+    let meta =
+        facts_in(store::scan(dir), &path).or_else(|| facts_in(store::scan(path.parent()?), &path));
+    if let Some((meta, awaits_answer)) = &meta
+        && *awaits_answer
         && !force
     {
         return VerbOutput::env(paused_refusal(meta));
     }
-    let bytes = meta.as_ref().map_or(0, |m| m.bytes);
+    let bytes = meta.as_ref().map_or(0, |(m, _)| m.bytes);
     let removal = std::fs::remove_file(&path);
     if removal.is_ok() {
         nika_dap::liveness::remove_lease(&path);
@@ -433,16 +448,26 @@ fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     }
 }
 
-/// Bulk removal (`--older-than` · `--all`): paused traces are SKIPPED
-/// without `--force` — each skip is spoken (never a silent hold), the
-/// rest report as one summary line.
+/// The facts of the trace at `path` among `traces`, one scan of the folder
+/// that holds it, and whether it is a pause that still waits there.
+fn facts_in(traces: Vec<TraceMeta>, path: &Path) -> Option<(TraceMeta, bool)> {
+    let at = traces.iter().position(|t| t.path == path)?;
+    let awaits_answer = Continuations::of(&traces).awaits_answer(at);
+    traces.into_iter().nth(at).map(|meta| (meta, awaits_answer))
+}
+
+/// Bulk removal (`--older-than` · `--all`): pauses that still wait are
+/// SKIPPED without `--force` — each skip is spoken (never a silent hold),
+/// the rest report as one summary line. Who waits is read once, before any
+/// removal: a pause and the run that continued it both go.
 fn rm_bulk(dir: &Path, cutoff: Option<Duration>, force: bool, theme: Theme) -> VerbOutput {
     use std::fmt::Write as _;
     let now = SystemTime::now();
-    let matches: Vec<store::TraceMeta> = store::scan(dir)
-        .into_iter()
-        .filter(|t| match cutoff {
-            Some(min_age) => now.duration_since(t.modified).unwrap_or_default() > min_age,
+    let traces = store::scan(dir);
+    let continuations = Continuations::of(&traces);
+    let matches: Vec<usize> = (0..traces.len())
+        .filter(|&i| match cutoff {
+            Some(min_age) => now.duration_since(traces[i].modified).unwrap_or_default() > min_age,
             None => true,
         })
         .collect();
@@ -454,8 +479,9 @@ fn rm_bulk(dir: &Path, cutoff: Option<Duration>, force: bool, theme: Theme) -> V
     }
     let (mut removed, mut freed) = (0usize, 0u64);
     let mut kept_paused: Vec<&store::TraceMeta> = Vec::new();
-    for trace in &matches {
-        if trace.state == TraceState::Paused && !force {
+    for &i in &matches {
+        let trace = &traces[i];
+        if continuations.awaits_answer(i) && !force {
             kept_paused.push(trace);
             continue;
         }
@@ -489,12 +515,6 @@ fn paused_refusal(meta: &store::TraceMeta) -> String {
 /// inside the store (the form `trace ls` prints).
 fn resolve_handle(dir: &Path, handle: &str) -> Option<PathBuf> {
     nika_dap::store::resolve_handle(dir, handle)
-}
-
-/// Facts for a trace OUTSIDE the store dir (an explicit path handle):
-/// the same one-file fold `scan` applies per entry.
-fn scan_foreign(path: &Path) -> Option<store::TraceMeta> {
-    nika_dap::store::scan_foreign(path)
 }
 
 #[cfg(test)]

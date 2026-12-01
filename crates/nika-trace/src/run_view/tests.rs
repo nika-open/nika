@@ -1065,8 +1065,9 @@ fn a_resumed_leg_counts_what_the_legs_before_its_gate_spent() {
     );
 }
 
-/// The cost line of the result view `facts` prints, in French when `french`: the session shows
-/// that view for a run it observed, a leg that stopped at a gate included.
+/// The cost line of the result view `facts` prints, in French when `french`: the view the
+/// session reads for a run it observed. A leg that stopped at a gate reaches it under any exit
+/// but the pause's own, which asks the gate's question instead.
 fn printed_cost(facts: &RunFacts, store: &Path, french: bool) -> String {
     let view = facts.result_in(store, Path::new("draw.nika"), french);
     let lead = if french { "coût · " } else { "cost · " };

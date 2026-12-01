@@ -80,6 +80,17 @@ Per workflow (keyed by workflow name within a project's `.nika/traces/`):
   removed with `nika trace rm`,
 - the most recent trace of each workflow (the standing resume candidate).
 
+**Answered (clarified 2026-12-01 · issue 1968).** A paused trace is
+answered when another trace of the same store, recorded for the same
+workflow, names its run id as the run it continued (`resumed_from` on
+the opening frame), and no other trace of that store carries that run
+id. An answered pause is then kept and removed with the run that
+continued it, the way a child trace is with the run that cites it: it
+stays while that run stays, and goes with it, for its reason. A chain of
+pauses goes with its last leg, and stays while that leg is a pause that
+still waits. A pause two runs continued goes with the last of them. A
+pause whose continuation was removed, or cannot be read, waits again.
+
 ### D2 · When GC runs
 
 Opportunistically at `nika run` start (maintenance rides usage — no
@@ -96,10 +107,13 @@ skips collection for that invocation.
 ### D3 · The explicit surface
 
 - `nika trace ls` — traces with age · size · workflow · terminal state
-  (`completed`/`failed`/**`paused`**) · the resume-candidate marker.
+  (`completed`/`failed`/**`paused`**) · the resume-candidate marker. An
+  answered pause reads `answered`; `--json` keeps `state: "paused"` and
+  adds `awaits_answer`.
 - `nika trace rm <trace>|--older-than <dur>|--all` — explicit removal ·
-  removing a `paused` trace requires `--force` and says what it destroys
-  (`this trace carries an unanswered prompt for task <id>`).
+  removing a `paused` trace that still waits requires `--force` and says
+  what it destroys (`this trace carries an unanswered prompt for task
+  <id>`); an answered pause is removed like any other trace.
 
 ### D4 · Configuration
 
@@ -132,14 +146,14 @@ implementation arc's to fix; the DEFAULTS above are the spec contract.
 
 ## Conformance sketch (ships with the implementation)
 
-1. **paused-survives** · a `workflow_paused` trace older than every cap
-   survives GC · `trace ls` marks it `paused`.
+1. **paused-survives** · a `workflow_paused` trace nobody continued,
+   older than every cap, survives GC · `trace ls` marks it `paused`.
 2. **resume-candidate-survives** · the newest trace of a workflow
    survives even when over-budget alone.
 3. **visible-collection** · an over-N history collects oldest-first ·
    exactly one stderr line reports it · `--no-gc` leaves it intact.
-4. **forced-removal-speaks** · `trace rm` on a paused trace refuses
-   without `--force` and names the unanswered task.
+4. **forced-removal-speaks** · `trace rm` on a paused trace nobody
+   continued refuses without `--force` and names the unanswered task.
 
 ## Notes
 

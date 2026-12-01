@@ -24,6 +24,8 @@ use nika_verb_invoke::InvokeVerb;
 
 use super::*;
 
+mod gate_calls;
+
 /// Records each request, then plays the client's beats for it: the confinement it settled,
 /// the seat's notice when it has one, one edit ask on `location`, the terminal outcome.
 struct BridgeTape {
@@ -424,48 +426,6 @@ async fn a_gate_that_fails_its_task_names_the_call_on_the_failure_frame() {
         (Some(0), Some(1), Some("unpriced"))
     );
     assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (0, 1));
-}
-
-/// A run a gate split counts each turn once. The leg that paused counts the call of the turn it
-/// paused; the leg run with the operator's answer has its own ledger and counts its own turn.
-/// Two sessions were opened, and the two legs count two calls between them.
-#[tokio::test]
-async fn the_leg_run_with_the_answer_counts_only_its_own_call() {
-    let (world, backend) = project("answered-call");
-    let seated = |answers: BTreeMap<String, serde_json::Value>| {
-        runtime(&world.0)
-            .with_prompt_pause(true)
-            .with_prompt_answers(answers)
-            .with_harness_backend(backend.clone(), "tape".into())
-            .expect("the project holds the seat")
-    };
-    let (paused, _) = run(&seated(BTreeMap::new()), "{}").await;
-    assert!(paused.paused.is_some(), "the first leg pauses on the gate");
-    let answer = BTreeMap::from([("draw".to_owned(), serde_json::Value::Bool(true))]);
-    let (answered, events) = run(&seated(answer), "{}").await;
-    assert!(answered.ok && answered.paused.is_none(), "{events:?}");
-    assert_eq!(
-        *backend.verdicts.lock().unwrap(),
-        [PermissionDecision::AllowOnce],
-        "the answer granted the second leg's ask"
-    );
-    assert_eq!(
-        backend.requests.lock().unwrap().len(),
-        2,
-        "one session per leg"
-    );
-    assert_eq!(
-        (
-            (paused.priced_calls, paused.unpriced_calls),
-            (answered.priced_calls, answered.unpriced_calls)
-        ),
-        ((0, 1), (0, 1)),
-        "each leg counts its own turn, and nothing of the other's"
-    );
-    let done = (events.iter())
-        .find(|e| e.kind == EventKind::WorkflowCompleted)
-        .expect("the second leg's terminal frame");
-    assert_eq!(done.int_field("unpriced_calls"), Some(1));
 }
 
 /// One escalated command ask per session, each verdict recorded with the command it answered.

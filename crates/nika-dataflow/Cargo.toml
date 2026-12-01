@@ -21,6 +21,7 @@ nika-types  = { path = "../nika-types", version = "0.125.2" }   # Timestamp — 
 jaq-core    = { workspace = true }   # output: named bindings — THE data language (the same jaq nika:jq runs · spec 04 §binding)
 jaq-json    = { workspace = true }   # jq Val ↔ serde_json bridge for output: bindings
 jaq-std     = { workspace = true }   # jq stdlib filters (map · select · add …) over a binding's raw output
+stacker     = { workspace = true }   # jq/guard.rs: one jq evaluation's own stack segment, on the SAME thread (no spawn · memory only, no I/O · keeps unsafe forbid)
 miette      = { workspace = true }
 serde       = { workspace = true }   # TerminalCause wire form (snake_case · spec 13) — FCI-003-pinned against as_str()
 serde_json  = { workspace = true }

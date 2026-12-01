@@ -2496,6 +2496,7 @@ dependencies = [
  "nika-types",
  "serde",
  "serde_json",
+ "stacker",
  "thiserror",
 ]
 

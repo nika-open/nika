@@ -91,6 +91,9 @@ impl Scope<'_> { workflow_with_value_authorities() · with_task_context() · wit
 #[non_exhaustive] pub struct ValueBound    // new(limit) · limit() · crossed()
 pub fn expr::{render, render_json, eval_when}
 pub fn jq::eval_binding
+pub fn jq::guarded                       // one evaluation on a stack segment of its own
+pub struct jq::{Guarded, GuardedLut, Segment}
+pub const jq::EVAL_STACK_BYTES
 
 #[non_exhaustive] pub enum TaskStatus · TerminalCause
 #[non_exhaustive] pub struct TaskRecord · TaskErrorRecord
@@ -176,6 +179,34 @@ caller (timezone projection is deterministic UTC because the language grants
 no host-timezone authority). Any escaped halt becomes `NIKA-VAR-004` without
 calling the upstream process-exiting unwrap helper. Public-behavior tests
 enumerate this effect surface and drive the real rendered-size ceiling.
+
+### The stack one jq evaluation runs on
+
+jaq evaluates by recursion and has no limit of its own: a definition or a
+closure that calls itself without end, or a recursion as deep as its input,
+ran until the thread's stack ended and the process with it. The bound on a
+program's text (`nika_cap::jq_program_bound`) cannot see such a program: it
+is short. `jq::guarded` runs one evaluation on a stack segment of its own
+(`EVAL_STACK_BYTES`, 16 MiB, on the calling thread), and `Guarded`, the data
+kind a filter is compiled over, checks the stack left each time jaq enters a
+term. Under 1 MiB left, the evaluation unwinds to the guard, without a panic
+hook or a line of output, and the caller gets `nika_cap::JqEvalBound`.
+`eval_binding` reports it as `NIKA-VAR-004` (`output binding `x` · jq
+evaluation stopped — …`).
+
+It adds one external edge, `stacker` (already pinned by the workspace for
+the engine's own deep recursions). The segment is memory mapped for the
+call on the calling thread: nothing is spawned, no file, socket or clock is
+touched, and this crate keeps `unsafe` forbidden, so the L0 sort (pure,
+sync, zero I/O) holds. The stop is an unwind: the crate refuses to compile
+with `panic = "abort"`. A segment that cannot be mapped is `stacker`'s
+panic, not a typed failure.
+
+Not bounded: a recursion over a deeply nested VALUE that never enters a
+term (`..` and `.. |= f`, the JSON reader behind `fromjson`, printing,
+comparing or dropping such a value), the time and the memory an evaluation
+takes, and a recursion in tail position (`def f: f; f`), which jaq runs as
+a loop.
 
 ## 7. Related
 

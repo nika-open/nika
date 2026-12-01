@@ -16,15 +16,25 @@
 //! `nika_pack::error_codes()`) ·
 //! - `NIKA-VAR-002` · zero or MORE than one output (cardinality).
 //! - `NIKA-VAR-004` · the jq program errored at runtime (incl. a program
-//!   that does not compile · authoring error · single class at v0).
+//!   that does not compile · authoring error · single class at v0), or
+//!   recursed deeper than the stack one evaluation is given.
+//!
+//! Every jq evaluation of the engine runs under [`guarded`], this one and the
+//! ones other crates own (the `nika:jq` builtin, the compiler's verifier): one
+//! stack segment per evaluation, and a typed stop instead of a dead process
+//! when a program's recursion spends it.
 
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};
-use jaq_core::{Compiler, Ctx, Vars, data as jaq_data};
+use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
 use nika_cap::JqClock;
 use serde_json::Value;
 
 use crate::errors::DataflowError;
+
+mod guard;
+
+pub use guard::{EVAL_STACK_BYTES, Guarded, GuardedLut, Segment, guarded};
 
 /// The spec-plane binding cardinality code (zero / multiple outputs).
 const VAR_CARDINALITY: &str = "NIKA-VAR-002";
@@ -33,8 +43,10 @@ const VAR_RUNTIME: &str = "NIKA-VAR-004";
 
 /// The rendered-output ceiling for one binding value (16 MiB · the same
 /// bound the `nika:jq` builtin applies · a model-controlled `output:` jq
-/// must not balloon the settle pass). jaq's INTERNAL evaluation cost is
-/// the engine's task-supervision concern (same delegation as the builtin).
+/// must not balloon the settle pass). Of jaq's INTERNAL evaluation cost,
+/// the depth of its recursion is bounded by [`guarded`]; its time and its
+/// memory are not, and stay the engine's task-supervision concern (same
+/// delegation as the builtin).
 const MAX_BINDING_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 fn exceeds_binding_output_limit(len: usize) -> bool {
@@ -50,8 +62,9 @@ fn exceeds_binding_output_limit(len: usize) -> bool {
 /// # Errors
 ///
 /// [`DataflowError::OutputBinding`] · `NIKA-VAR-004` when the program does
-/// not compile or errors at runtime · `NIKA-VAR-002` when it emits zero or
-/// more than one value (the single-value law · spec 04 §binding rules).
+/// not compile, errors at runtime or recurses deeper than the stack one
+/// evaluation is given · `NIKA-VAR-002` when it emits zero or more than one
+/// value (the single-value law · spec 04 §binding rules).
 pub fn eval_binding(
     name: &str,
     program: &str,
@@ -61,6 +74,24 @@ pub fn eval_binding(
     // jaq recurses once per nesting level with no limit of its own: bound the program first.
     nika_cap::jq_program_bound(program)
         .map_err(|bound| runtime_err(name, &format!("jq program refused — {bound}")))?;
+    // It evaluates by recursion too: compile, run and render on a guarded stack of their own.
+    guarded(|segment| eval_on(segment, name, program, input, clock)).unwrap_or_else(|bound| {
+        Err(runtime_err(
+            name,
+            &format!("jq evaluation stopped — {bound}"),
+        ))
+    })
+}
+
+/// Compile `program`, run it over `input` and render its single value, on `segment`: every
+/// value, iterator and table jaq builds here is dropped before this returns.
+fn eval_on(
+    segment: &Segment,
+    name: &str,
+    program: &str,
+    input: &Value,
+    clock: JqClock,
+) -> Result<Value, DataflowError> {
     let bytes = serde_json::to_vec(input).map_err(|e| runtime_err(name, &e.to_string()))?;
     let val = read::parse_single(&bytes)
         .map_err(|e| runtime_err(name, &format!("input not JSON: {e:?}")))?;
@@ -98,10 +129,7 @@ pub fn eval_binding(
         .compile(modules)
         .map_err(|errs| runtime_err(name, &render_compile(&errs)))?;
 
-    let ctx = Ctx::<jaq_data::JustLut<Val>>::new(
-        &filter.lut,
-        Vars::new([Val::from(clock.unix_seconds())]),
-    );
+    let ctx = segment.ctx(&filter.lut, Vars::new([Val::from(clock.unix_seconds())]));
     let mut single: Option<Value> = None;
     for result in filter.id.run((ctx, val)) {
         let value = unwrap_without_exit(name, result)?;
@@ -506,4 +534,10 @@ mod tests {
 }
 
 #[cfg(test)]
+mod child;
+#[cfg(test)]
+mod tests_cost;
+#[cfg(test)]
 mod tests_number;
+#[cfg(test)]
+mod tests_stack;

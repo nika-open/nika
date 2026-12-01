@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The guard held on its own: what a segment reports, what stops an evaluation and what does
+//! not, and what a stop leaves behind. A test whose program would end the process if the guard
+//! failed runs in a child.
+
+use std::io::Write as _;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use jaq_core::load::{Arena, File, Loader};
+use jaq_core::native::Fun;
+use jaq_core::{Compiler, ValX};
+use jaq_json::read;
+use serde_json::{Value, json};
+
+use super::super::child::{self, THREAD_STACKS, deep_shapes, on_thread};
+use super::*;
+
+/// Every value `program` emits over `input` under the guard, with jaq's own definitions and
+/// natives and the `extra` ones: the values, or why jaq failed, or the guard's stop.
+fn evaluate(
+    program: &str,
+    input: &Value,
+    extra: Vec<Fun<Guarded>>,
+) -> Result<Result<Vec<Value>, String>, JqEvalBound> {
+    guarded(|segment| {
+        let defs = jaq_core::defs()
+            .chain(jaq_std::defs())
+            .chain(jaq_json::defs());
+        let funs = jaq_core::funs()
+            .chain(jaq_std::funs())
+            .chain(jaq_json::funs())
+            .chain(extra);
+        let arena = Arena::default();
+        let file = File {
+            code: program,
+            path: (),
+        };
+        let modules = Loader::new(defs)
+            .load(&arena, file)
+            .map_err(|_| "the program does not load".to_owned())?;
+        let filter = Compiler::default()
+            .with_funs(funs)
+            .compile(modules)
+            .map_err(|_| "the program does not compile".to_owned())?;
+        let bytes = serde_json::to_vec(input).map_err(|e| e.to_string())?;
+        let val = read::parse_single(&bytes).map_err(|e| format!("{e:?}"))?;
+        let ctx = segment.ctx(&filter.lut, Vars::new([]));
+        filter
+            .id
+            .run((ctx, val))
+            .map(|out| match out {
+                Ok(value) => serde_json::from_str(&value.to_string()).map_err(|e| e.to_string()),
+                Err(exception) => Err(format!("{exception:?}")),
+            })
+            .collect()
+    })
+}
+
+/// The stack left where this is called, as `stacker` reads it.
+fn left() -> usize {
+    stacker::remaining_stack().expect("the stack left is known here")
+}
+
+const TOO_DEEP: JqEvalBound = JqEvalBound::TooDeep {
+    stack_bytes: EVAL_STACK_BYTES,
+};
+
+/// The two numbers the guard stands on, and the rule that reads them: sixteen mebibytes of
+/// stack, one of them kept back, and a stack nothing can measure counts as spent.
+#[test]
+fn an_evaluation_has_sixteen_mebibytes_and_stops_inside_the_last_one() {
+    assert_eq!(EVAL_STACK_BYTES, 16_777_216);
+    assert_eq!(RED_ZONE, 1_048_576);
+    assert!(!spent(Some(EVAL_STACK_BYTES)));
+    assert!(!spent(Some(RED_ZONE)));
+    assert!(spent(Some(RED_ZONE - 1)));
+    assert!(spent(Some(0)));
+    assert!(spent(None), "an unmeasured stack stops the evaluation");
+    assert!(
+        TOO_DEEP.to_string().contains("the 16 MiB of stack"),
+        "the refusal names the stack the guard gives: {TOO_DEEP}"
+    );
+}
+
+/// On a segment the stack left is known, and it is the segment's: nearly all sixteen mebibytes
+/// at its base, whatever the calling thread has. Without this the guard would refuse every
+/// evaluation here (it fails closed), so the test runs wherever the engine is built.
+#[test]
+fn a_segment_reports_the_stack_it_has_left() {
+    for stack in THREAD_STACKS {
+        let reported = on_thread(stack, || guarded(|_| stacker::remaining_stack()));
+        let Ok(Some(left)) = reported else {
+            panic!("on a {stack}-byte thread the segment reported {reported:?}");
+        };
+        if cfg!(unix) {
+            assert!(
+                left <= EVAL_STACK_BYTES && left > EVAL_STACK_BYTES - 256 * 1024,
+                "on a {stack}-byte thread the segment has {left} bytes left at its base"
+            );
+        }
+    }
+}
+
+/// Ordinary programs run under the guard as they ran without it: jaq's definitions and its
+/// natives (the JSON ones included) follow the guarded data kind, a recursion that reaches its
+/// base case returns, and a jaq error stays a jaq error.
+#[test]
+fn ordinary_programs_run_under_the_guard() {
+    for (program, input, emits) in [
+        (".a | map(. + 1)", json!({"a": [1, 2]}), vec![json!([2, 3])]),
+        (".[]", json!([1, 2]), vec![json!(1), json!(2)]),
+        ("split(\",\") | length", json!("a,b,c"), vec![json!(3)]),
+        ("tojson | fromjson | add", json!([1, 2, 3]), vec![json!(6)]),
+        ("[paths] | length", json!({"a": {"b": 1}}), vec![json!(2)]),
+        (".a |= . + 1", json!({"a": 1}), vec![json!({"a": 2})]),
+        (
+            "def down: if . == 0 then 0 else (. - 1 | down) + 1 end; down",
+            json!(100),
+            vec![json!(100)],
+        ),
+    ] {
+        assert_eq!(
+            evaluate(program, &input, vec![]),
+            Ok(Ok(emits)),
+            "{program}"
+        );
+    }
+    let failed = evaluate(".a.b", &json!({"a": 1}), vec![]);
+    assert!(matches!(failed, Ok(Err(_))), "{failed:?}");
+}
+
+/// Each deep shape is stopped with the typed bound, on a thread of each size: the segment sets
+/// the depth, not the caller. The thread survives the stop, measures its own stack again and
+/// runs the next evaluation.
+#[test]
+fn each_deep_shape_is_stopped_on_a_thread_of_any_size() {
+    if !child::is_child() {
+        child::passes(concat!(
+            module_path!(),
+            "::each_deep_shape_is_stopped_on_a_thread_of_any_size"
+        ));
+        return;
+    }
+    for stack in THREAD_STACKS {
+        on_thread(stack, move || {
+            let before = left();
+            for (shape, program, input) in deep_shapes() {
+                assert_eq!(nika_cap::jq_program_bound(program), Ok(()), "{shape}");
+                assert_eq!(
+                    evaluate(program, &input, vec![]),
+                    Err(TOO_DEEP),
+                    "{shape} on a {stack}-byte thread"
+                );
+                assert_eq!(
+                    evaluate(". + 1", &json!(1), vec![]),
+                    Ok(Ok(vec![json!(2)])),
+                    "after {shape} on a {stack}-byte thread"
+                );
+            }
+            let after = left();
+            assert!(
+                before.abs_diff(after) < 4096 && after < 2 * stack,
+                "the {stack}-byte thread reads its own stack again: {before} then {after}"
+            );
+        });
+    }
+}
+
+/// How often the panic hook ran in this process.
+static HOOKED: AtomicUsize = AtomicUsize::new(0);
+
+/// A stop is not a panic anyone hears of: it runs no panic hook, so nothing is printed and no
+/// crash reporter is told. The hook is live: a real panic right after runs it once.
+#[test]
+fn a_stop_runs_no_panic_hook() {
+    if !child::is_child() {
+        child::passes(concat!(module_path!(), "::a_stop_runs_no_panic_hook"));
+        return;
+    }
+    std::panic::set_hook(Box::new(|_| {
+        HOOKED.fetch_add(1, Ordering::SeqCst);
+    }));
+    for (shape, program, input) in deep_shapes() {
+        assert_eq!(evaluate(program, &input, vec![]), Err(TOO_DEEP), "{shape}");
+    }
+    assert_eq!(
+        HOOKED.load(Ordering::SeqCst),
+        0,
+        "a stop ran the panic hook"
+    );
+    let real = catch_unwind(|| panic!("a real panic"));
+    assert!(real.is_err());
+    assert_eq!(HOOKED.load(Ordering::SeqCst), 1, "the hook was live");
+}
+
+/// A panic that is not the guard's.
+#[derive(Debug, PartialEq, Eq)]
+struct Foreign(u8);
+
+/// The guard answers for its own stop and nothing else: another panic leaves it as it was
+/// raised, payload and all, and the caller's stack is measured again afterwards.
+#[test]
+fn a_panic_that_is_not_the_guards_is_resumed_as_it_was_raised() {
+    let before = left();
+    let caught = catch_unwind(|| guarded(|_| -> u8 { resume_unwind(Box::new(Foreign(7))) }));
+    let payload = caught.expect_err("the panic leaves the guard");
+    assert_eq!(payload.downcast_ref::<Foreign>(), Some(&Foreign(7)));
+    assert!(before.abs_diff(left()) < 4096, "the caller's stack is back");
+}
+
+/// A guard inside a guard has a whole segment of its own, and the outer one measures its stack
+/// again when the inner one returns.
+#[test]
+fn a_guard_inside_a_guard_has_a_segment_of_its_own() {
+    let nested = guarded(|_| {
+        let outer = left();
+        let inner = guarded(|_| left());
+        (outer, inner, left())
+    });
+    let Ok((outer, Ok(inner), after)) = nested else {
+        panic!("{nested:?}");
+    };
+    assert!(inner > EVAL_STACK_BYTES - 256 * 1024, "{inner}");
+    assert!(outer.abs_diff(after) < 4096, "{outer} then {after}");
+}
+
+/// What each probe saw, in order: whether it was yielding (`true`) or being dropped, and the
+/// stack left at that moment.
+static SEEN: std::sync::Mutex<Vec<(bool, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn saw(yielding: bool) {
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.push((yielding, left()));
+    }
+}
+
+/// An iterator that yields its input once and does not say how many values it holds, so jaq
+/// cannot run it ahead of time: a recursion through it builds a chain of iterators as deep as
+/// it goes, each level holding its probe until the chain is dropped.
+struct Probe<'a, V>(Option<V>, PhantomData<&'a ()>);
+
+impl<'a, V> Iterator for Probe<'a, V> {
+    type Item = ValX<'a, V>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        saw(true);
+        self.0.take().map(Ok)
+    }
+}
+
+impl<V> Drop for Probe<'_, V> {
+    fn drop(&mut self) {
+        saw(false);
+    }
+}
+
+/// The native `probe`: its input, through a [`Probe`].
+fn probe() -> Fun<Guarded> {
+    jaq_core::native::run(("probe", jaq_core::native::v(0), |cv| {
+        Box::new(Probe(Some(cv.1), PhantomData))
+    }))
+}
+
+/// A stop inside a recursion that builds a lazy chain (a generator that recurses) drops that
+/// chain during the unwind, a level at a time and deepest first, where each level was built:
+/// jaq advances every call to an enclosing definition that is not a tail call from a frame that
+/// owns that level's iterators (`jaq_core`'s `Stack::next`), so the unwind passes one such frame
+/// a level and nothing is left to drop from the top in one recursion as deep as the chain.
+/// Measured here: every probe is dropped once, on the segment, after the last one yielded; each
+/// is dropped with at least as much stack left as the one before it; and none is dropped deeper
+/// than the evaluation went by more than a small part of the red zone.
+#[test]
+fn a_stop_drops_a_lazy_chain_a_level_at_a_time_during_the_unwind() {
+    if !child::is_child() {
+        let said = child::passes(concat!(
+            module_path!(),
+            "::a_stop_drops_a_lazy_chain_a_level_at_a_time_during_the_unwind"
+        ));
+        let mut out = std::io::stderr().lock();
+        for line in said.lines().filter(|line| line.starts_with("jq guard · ")) {
+            writeln!(out, "{line}").expect("stderr takes a line");
+        }
+        return;
+    }
+    let thread = THREAD_STACKS[0];
+    let stopped = on_thread(thread, || {
+        evaluate(
+            "def each: (probe | each) + 1; each",
+            &json!(null),
+            vec![probe()],
+        )
+    });
+    assert_eq!(stopped, Err(TOO_DEEP));
+    let seen = SEEN.lock().expect("the record").clone();
+    let yields: Vec<usize> = seen.iter().filter(|s| s.0).map(|s| s.1).collect();
+    let drops: Vec<usize> = seen.iter().filter(|s| !s.0).map(|s| s.1).collect();
+    let last_yield = seen.iter().rposition(|s| s.0).expect("a probe yielded");
+    let first_drop = seen.iter().position(|s| !s.0).expect("a probe was dropped");
+    let low = |lefts: &[usize]| lefts.iter().copied().min().unwrap_or(0);
+    let (run_first, run_low) = (yields[0], low(&yields));
+    let (drop_first, drop_low, drop_last) = (drops[0], low(&drops), drops[drops.len() - 1]);
+    writeln!(
+        std::io::stderr().lock(),
+        "jq guard · a stop {} levels deep · the evaluation went from {run_first} bytes of stack \
+         left down to {run_low} ({} a level) · {} drops, all after the last yield, from \
+         {drop_first} left (the lowest: {drop_low}) up to {drop_last}",
+        yields.len(),
+        (run_first - run_low) / yields.len(),
+        drops.len(),
+    )
+    .expect("stderr takes a line");
+    assert!(yields.len() >= 100, "the chain was deep: {}", yields.len());
+    assert_eq!(drops.len(), yields.len(), "every probe is dropped, once");
+    assert!(
+        last_yield < first_drop,
+        "nothing is dropped before the stop"
+    );
+    assert!(
+        run_low < 2 * RED_ZONE,
+        "the evaluation went down to the red zone: {run_low}"
+    );
+    assert!(
+        drop_low > thread,
+        "every probe was dropped on the segment: {drop_low} bytes left, the thread has {thread}"
+    );
+    assert!(
+        drops.windows(2).all(|pair| pair[0] <= pair[1]),
+        "the unwind drops the deepest level first and each next one higher: a drop that went \
+         down instead is a chain dropped from its top, as deep as it was built"
+    );
+    assert!(
+        drop_last > EVAL_STACK_BYTES - RED_ZONE,
+        "the last level is dropped near the segment's base: {drop_last}"
+    );
+    assert!(
+        drop_low + RED_ZONE / 16 > run_low,
+        "no drop goes deeper than the evaluation went by more than a sixteenth of the red \
+         zone: {drop_low} against {run_low}"
+    );
+}

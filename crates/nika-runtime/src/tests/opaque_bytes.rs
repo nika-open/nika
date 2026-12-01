@@ -487,6 +487,41 @@ async fn a_fan_out_over_bytes_names_its_items_by_length_and_digest() {
     );
 }
 
+/// A task that fails on a value carrying bytes: `nika:jq` cannot read the
+/// object a binary read returns as a string.
+const EXPLODE: &str = r#"nika: explode-bytes
+permits:
+  tools: ["nika:read", "nika:jq"]
+  fs: { read: ["./in/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+  first:
+    with: { b: "${{ tasks.r.output }}" }
+    invoke: { tool: "nika:jq", args: { input: "${{ with.b }}", expression: "explode" } }
+"#;
+
+/// jq quotes the value it failed on, whole. The failure keeps the head and
+/// the tail of that message and states its length: the frames of the failed
+/// task hold no run of the file between the two.
+#[tokio::test]
+async fn a_task_that_fails_on_bytes_quotes_a_bounded_part_of_them() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (outcome, events) = run_yaml(EXPLODE, &fs, None).await;
+    let error = (outcome.records["first"].error.as_ref()).expect("the task failed");
+    assert_eq!(error.code, "NIKA-BUILTIN-JQ-001", "{}", error.message);
+    let length = error.message.chars().count();
+    assert!(
+        error.message.contains(" characters in full)") && length < 400,
+        "{length} characters: {}",
+        error.message.chars().take(400).collect::<String>()
+    );
+    let encoded = encode(&bytes);
+    let between = &encoded[200..encoded.len() - 40];
+    assert_eq!(holding(&events, &[between]), Vec::<String>::new());
+}
+
 /// A task builds a tagged object around a text, the next one writes it.
 const TEXT_WRITE: &str = r#"nika: write-text
 permits:

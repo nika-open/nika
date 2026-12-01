@@ -146,6 +146,13 @@ fn content_from_outside_keeps_its_label() {
 /// `t`. The live frame repaints by counting lines, so a settled row wider
 /// than the terminal leaves a stale line per beat: the row fits 80 columns
 /// whoever supplied the value, each of the six suppliers.
+///
+/// What is measured is the frame without accents and without tails
+/// (`frame` under a plain theme): pipes, CI logs, `nika trace show`. On a
+/// terminal the live lane adds a two-column verb chip before the id and,
+/// unless `--no-outputs`, the output tail after the time; it cuts its seat
+/// notice lines to 80 columns and does not cut a task row. This test does
+/// not bound that row.
 #[test]
 fn the_issues_row_fits_an_eighty_column_terminal() {
     let row = |wire: &str| {

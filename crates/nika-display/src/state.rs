@@ -344,8 +344,8 @@ impl RunView {
         Some(born_origin::words(source, &self.input_origins))
     }
 
-    /// Those words when the value was born at a declared input, `None`
-    /// for content from outside: a card that says the two apart asks here.
+    /// Returns the label of `row`'s untrusted value when a declared input
+    /// supplied it; `None` for a trusted row and for content from outside.
     #[must_use]
     pub fn input_origin_note(&self, row: &TaskRow) -> Option<String> {
         born_origin::input_words(row.integrity_source.as_deref()?, &self.input_origins)

@@ -43,9 +43,12 @@
 //!   lists entries (`to_entries`), merges (`add`), indexes by a key
 //!   (`INDEX`) or matches a regex (`match`); the replacement of a `sub` or
 //!   `gsub` reads a capture and the body of a `catch` an error, not a
-//!   record. After such a stage, and after
-//!   any alternative of it (`a, b`, `a // b`, a branch of an `if`), a
-//!   `.status` is not judged. A filter whose argument reshapes is taken to
+//!   record. After such a stage, and after any alternative of it (`a, b`,
+//!   `a // b`, a branch of an `if`), a `.status` is not judged. The
+//!   condition of an `if` counts as an alternative of its branches: when
+//!   it holds such a stage, a `.status` read past a `|` inside either
+//!   branch is not judged (one read in the branch before any `|` still
+//!   is). A filter whose argument reshapes is taken to
 //!   reshape (`map(to_entries)`, and `select(…)` too: the hint does not
 //!   know which filters hand `.` on), and once a name is bound to a
 //!   reshaped value, a stage that reads any name is. A stage beside the

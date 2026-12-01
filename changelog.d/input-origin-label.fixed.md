@@ -15,5 +15,7 @@
   (a fetch, an exec, a tool result) or at a `group.<name>` fold keeps
   `untrusted input from <origin>`. The label names one origin, the first
   untrusted one the row's references met: a row that reads an input and
-  then a fetched page names the input and says nothing of the page. The
-  surfaces take the words from one function.
+  then a fetched page names the input and says nothing of the page. First
+  means the first reference read within one text; across the arguments of
+  a call it is the order of their names, not the order they are written
+  in. The surfaces take the words from one function.

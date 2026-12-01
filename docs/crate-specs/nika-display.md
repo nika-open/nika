@@ -195,15 +195,26 @@ row's task read the input itself. A row carries one origin, the FIRST
 untrusted one its references met (the runtime's join keeps the first): a row
 that reads `${{ inputs.audience }}` and then a fetched page names the input
 and says nothing of the page; the two references swapped, it reads `untrusted
-input from <the fetch task>`. The words name that first origin and do not say
-the row met no other.
+input from <the fetch task>`. "First" is the first reference read within one
+text; across the arguments of a call it is the order of their names, not the
+order they are written in (the arguments are a map sorted by key: `args: {
+input: "${{ with.page }}", expression: "… ${{ inputs.audience }} …" }` names
+the input, because `expression` sorts before `input`). The words name that
+first origin and do not say the row met no other.
 
 The words are short on purpose. The live frame repaints by counting lines, so
-a settled row wider than the terminal leaves a stale line. The row of a
-one-letter task that reads `inputs.flag` through `invoke · nika:jq` fits 80
-columns for each of the six suppliers: 69 for `file default`, `command line`
-and `launch input`, 75 for `command line in CI`, 68 for `environment`, 72 for
-`calling program`. A longer task id or input name adds to each.
+a settled row wider than the terminal leaves a stale line. In the frame
+without accents and without tails (`frame` under a plain theme: pipes, CI
+logs, `nika trace show`), the row of a one-letter task that reads
+`inputs.flag` through `invoke · nika:jq` fits 80 columns for each of the six
+suppliers: 69 for `file default`, `command line` and `launch input`, 75 for
+`command line in CI`, 68 for `environment`, 72 for `calling program`. A
+longer task id or input name adds to each. The 80 columns are pinned for that
+frame only. On a terminal the live lane adds a two-column verb chip before
+the id and, unless `--no-outputs`, the output tail after the time
+(`frame_with_outputs`). It cuts its seat notice lines to 80 columns and does
+NOT cut a task row: a live row with its tail can still be wider than the
+terminal.
 
 ## Recorded terminal outputs
 

@@ -19,8 +19,9 @@ tasks:
     invoke: { tool: "nika:jq", args: { input: "${{ inputs.flag }}", expression: "." } }
 "#;
 
-/// Two tasks that each read a declared input and the output of an `exec:`
-/// (content from outside the file), in the two orders.
+/// Tasks that each read a declared input and the output of an `exec:`
+/// (content from outside the file): in one text, in the two orders, and
+/// across two arguments of one call, the outside content written first.
 const MIXED: &str = r#"nika: mixed-origin
 inputs:
   audience: { type: string, required: false, default: "team" }
@@ -36,6 +37,9 @@ tasks:
   page_first:
     with: { page: "${{ tasks.page.output }}" }
     invoke: { tool: "nika:jq", args: { input: "${{ with.page }} for ${{ inputs.audience }}", expression: "." } }
+  across_args:
+    with: { page: "${{ tasks.page.output }}" }
+    invoke: { tool: "nika:jq", args: { input: "${{ with.page }}", expression: '. + " for ${{ inputs.audience }}"' } }
 "#;
 
 /// `nika <args>` in `room`, with a scratch home, no keychain, no colour, and
@@ -135,6 +139,11 @@ fn a_declared_input_says_who_supplied_it_on_every_surface() {
 /// met: a row that reads an input and then outside content names the input,
 /// and says nothing of the content; the two references swapped, it names
 /// the content. Pinned in both orders, on the run and on `trace outputs`.
+/// "First" is the order of reading inside one text. Across the arguments of
+/// a call it is the order of their NAMES, not the order they are written
+/// in: the call's arguments are a map sorted by key. `across_args` writes
+/// `input:` (the outside content) before `expression:` (the input), and
+/// names the input, because `expression` sorts before `input`.
 #[test]
 fn a_row_that_met_two_origins_names_the_first() {
     let room = tempfile::tempdir().expect("isolated room");
@@ -167,10 +176,15 @@ fn a_row_that_met_two_origins_names_the_first() {
     };
     for text in [&told, &table] {
         assert_eq!(
-            [labelled(text, "input_first"), labelled(text, "page_first")],
+            [
+                labelled(text, "input_first"),
+                labelled(text, "page_first"),
+                labelled(text, "across_args"),
+            ],
             [
                 "inputs.audience (file default, untrusted)",
                 "untrusted input from page",
+                "inputs.audience (file default, untrusted)",
             ],
             "{text}"
         );

@@ -174,6 +174,12 @@ fn a_near_miss_is_named_with_its_status() {
             ".tasks[] | select(.status # the outcome\n == \"failed\")",
             &[("failed", "failure")],
         ),
+        // the records themselves as the input, and a path through every one
+        (
+            r#".[] | select(.status == "failed")"#,
+            &[("failed", "failure")],
+        ),
+        (r#".tasks[].status == "failed""#, &[("failed", "failure")]),
     ];
     assert_eq!(wrong(rows), Vec::new());
 }
@@ -315,6 +321,9 @@ fn a_status_read_after_a_reshaping_stage_is_silent() {
         r#"({a: 1}, .tasks[0]) | .status == "failed""#,
         r#"{a: 1}, .tasks[0] | .status == "failed""#,
         r#".tasks[0] | if .id == "a" then to_entries else . end | .status == "failed""#,
+        // the condition of an `if` reshapes: past a `|` in a branch, the
+        // read is not judged
+        r#"if (.tasks | map(.duration_ms) | add) > 60000 then .tasks | map(select(.status == "failed")) else [] end"#,
         r#".tasks[0] | (to_entries // .) | .status == "failed""#,
         // a name bound to a reshaped value, read or piped
         r#"(.tasks[0] | to_entries) as $e | $e[0].status == "failed""#,
@@ -391,6 +400,12 @@ fn a_reshaping_stage_beside_or_after_the_read_is_still_named() {
         // an index computed from a reshaped value is still an index
         (
             r#".tasks[.tasks | to_entries | length - 1].status == "failed""#,
+            failed,
+        ),
+        // the condition of an `if` reshapes, and the branch reads the
+        // status before any `|`
+        (
+            r#"if (.tasks | map(.duration_ms) | add) > 60000 then .tasks[0].status == "failed" else false end"#,
             failed,
         ),
         // each argument of a filter reads the filter's own input

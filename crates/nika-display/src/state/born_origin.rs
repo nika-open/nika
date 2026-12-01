@@ -12,8 +12,11 @@
 //! itself. A row carries ONE origin: the runtime's join keeps the first
 //! untrusted origin the row's references met, so a row that read an input
 //! and then a fetched page names the input and says nothing of the page,
-//! and the two references swapped name the page. The words name that
-//! first origin; they do not say the row met no other.
+//! and the two references swapped name the page. "First" is the first
+//! reference read within one text; across the arguments of a call it is
+//! the order of their names (a sorted map), not the order they are
+//! written in. The words name that first origin; they do not say the row
+//! met no other.
 //!
 //! Two kinds of origin exist, and they read differently:
 //!

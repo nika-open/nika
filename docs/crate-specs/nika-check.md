@@ -189,7 +189,9 @@ depend on without pulling the CLI:
   built, `to_entries`, `add`, `INDEX`, `match`, the replacement of a `sub`
   or `gsub`, the body of a `catch`; a filter whose argument reshapes is
   taken to reshape, and so is any alternative of the stage: `a, b`,
-  `a // b`, a branch of an `if`), while a reshaping stage beside the read
+  `a // b`, a branch of an `if`; the condition of an `if` counts as one,
+  so when it holds such a stage a `.status` read past a `|` inside either
+  branch is not judged), while a reshaping stage beside the read
   or after it changes nothing (`{failed: (… select(.status == "failed")
   …), total: (… | add)}` is still named); a comparison through a group, a
   bound name, a piped `.`, `IN(…)` or `test(…)`; a word that is no known

@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8382
+  classified_files: 8391
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5123
+    authored: 5132
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 9342802c77b7fd3566d421786d654c44487d65896602f390326d002e1a69c5a7
+  sha256: 36fec8ffacd75c86dab31355c26bf067b6a80e89735ecf63e3c2d930463f5e5e
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -89,7 +89,7 @@ files:
     - "docs/adr/adr-*.md YAML frontmatter"
 - path: "fuzz/Cargo.lock"
   class: generated
-  sha256: 7f25b91a347356f2320a253bd77625cfae92278db778b54fe299b87512b2e3e6
+  sha256: 70ed3abda7aacab8c93b6e80387c2e24b4a46109038ea3a7155e2cb9481c7d71
   evidence: "cargo's resolver writes it for the fuzz workspace; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against fuzz/Cargo.toml)"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 51e4232b4df1fef67b25960d0860fd5f1ffb59a84fd0dba56dc8f48906d66741
+  aggregate_sha256: dc904bf54b8bb951fc5886a936cf6e8d7f47d5740c25a09a437fcda1fbe031c0
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2534
-  aggregate_sha256: 2f006aa450546c8a22a2442409e0fd0c057546994e9e9fbf501f4cab003df2b6
+  match_count: 2541
+  aggregate_sha256: 17e5d7f93cd5c19fbd14106c5e925371bf21caf7fc10dcaa875eb72e537d5b58
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 897
-  aggregate_sha256: fdececb92c9c2fc5eb555b9c69b74104db859cfafd32fc00b1651c0b0ef5020c
+  match_count: 898
+  aggregate_sha256: 9d6393939c801aa2a1e3b080d4476690d9e0188792f2126fe910e1d46cdede4a
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 715
-  aggregate_sha256: 76b6de9d4538c1506adaf2265ac8738bd1c614f966e84d38107b22161f610a6b
+  aggregate_sha256: 4c4ea0708077c3c22cff47dede27773a26c2f7197fa1b161903cce8edbeee1f2
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: eb2a8b242e24ed92e2595e09cdfa66ac4fb000d28a9321094e83e7b14ffd0808
+  aggregate_sha256: 93769373066703fd4a895413ace0fe6408909d7e5e2ef608cb395dfac0b7ed87
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 42
-  aggregate_sha256: c9c3678906d0087072f8b13dd7002715b3c385db0c07a2dcc4a3f781e446ea4c
+  match_count: 43
+  aggregate_sha256: 4c73da14f0edaae3d59cd94e18c5a3d9c973db70a749ad0e7297ef77c79be5cf
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

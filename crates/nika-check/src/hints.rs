@@ -336,13 +336,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             RawAction::Exec(exec) => {
                 push_exec_json_capture_hint(&mut hints, t, exec);
             }
-            RawAction::Invoke(a) => {
-                push_documentation_host_hint(&mut hints, id, a, &consts, t.on_error.is_some());
-                push_headless_prompt_hint(&mut hints, id, a, gates_an_effect);
-                push_fail_open_consent_hint(&mut hints, id, a, gates_an_effect);
-                push_glob_readme_hint(&mut hints, id, a);
-                push_jq_as_map_hint(&mut hints, id, a);
-            }
+            RawAction::Invoke(a) => push_invoke_hints(&mut hints, t, a, &consts, gates_an_effect),
             #[allow(
                 clippy::unreachable,
                 reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
@@ -1476,6 +1470,7 @@ pub(crate) fn legal_zero_hint(
 }
 
 mod catalog;
+mod invoke;
 mod jq_as_map;
 mod jq_read;
 mod jq_status_word;
@@ -1484,7 +1479,7 @@ mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
-use jq_as_map::push_jq_as_map_hint;
+use invoke::push_invoke_hints;
 use jq_status_word::push_jq_status_word_hints;
 use quarantine::push_assert_quarantine_hint;
 

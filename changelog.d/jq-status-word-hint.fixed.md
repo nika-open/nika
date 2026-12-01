@@ -13,7 +13,9 @@
   task. It fires on an `==` or `!=` between a path that ends in `.status`
   and one plain string, and stays silent on any other input, on a program
   that holds a `${{ … }}` template, on a program that writes or updates a
-  `status` of its own, and on a comparison made through a group, a bound
-  name or `IN(…)`. `nika explain jq-status-word` teaches it. The
+  `status` of its own, on a `.status` read after a stage that reshapes the
+  records (an object built, `to_entries`, `add`, `INDEX`, a regex match or
+  replacement), and on a comparison made through a group, a bound name or
+  `IN(…)`. `nika explain jq-status-word` teaches it. The
   `[jq-as-map]` hint reads its program through the same token reader as
   before, now shared by both hints.

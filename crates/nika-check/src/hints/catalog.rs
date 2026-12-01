@@ -285,9 +285,11 @@ const ROWS: &[(&str, &str)] = &[
          directly or through one `with:` binding) and an `extract:` binding on the \
          inspect task, where one side is a `.status` path and the other one plain \
          string. Silent on any other input, on a program that holds a `${{ }}` template, \
-         and on a program that may hold a `status` of its own (it writes or updates \
-         one, rewrites entries, or reads a value from outside its input). Advisory \
-         (`is_clean` ignores it)",
+         on a program that may hold a `status` of its own (it writes or updates one, \
+         computes a key, defines or loops a filter, rewrites entries, or reads a value \
+         from outside its input), and on a `.status` read after a stage that reshapes the \
+         records (an object built, `to_entries`, `add`, `INDEX`, a regex match or \
+         replacement). Advisory (`is_clean` ignores it)",
     ),
     (
         "infer-as-law",

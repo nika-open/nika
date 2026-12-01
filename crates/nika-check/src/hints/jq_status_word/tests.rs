@@ -284,11 +284,123 @@ fn a_program_that_may_hold_its_own_status_is_silent() {
         r#".tasks[] | .output | select(.status == "failed")"#,
     ];
     assert_eq!(spoken(rows), Vec::new());
-    // The shorthand copies the record's own status: it is still one.
-    assert_eq!(
-        named(r#".tasks | map({id, status}) | map(select(.status == "failed"))"#),
-        [("failed".to_owned(), "failure".to_owned())]
-    );
+}
+
+/// The hint reads a `.status` only on a record reached from the records
+/// with no reshaping stage between them. After a stage that builds an
+/// object, lists entries, merges, indexes by a key or matches, and inside
+/// the replacement of a regex, `.` may be no record: the read is not
+/// judged. A computed key or a definition puts the whole program in doubt.
+#[test]
+fn a_status_read_after_a_reshaping_stage_is_silent() {
+    let rows: &[&str] = &[
+        // the two programs a review found the hint firing on
+        r#".tasks[0] | to_entries | map({(.key): (.value|tostring|ascii_upcase)}) | add | .status == "FAILURE""#,
+        r#".tasks[] | .id | sub("(?<status>[a-z]+)"; if .status == "failed" then "x" else "y" end)"#,
+        r#".tasks[] | .id | gsub("(?<status>[a-z]+)"; "\(.status == "failed")")"#,
+        // an object is built before the read, even from the record's own
+        r#".tasks | map({id, status}) | map(select(.status == "failed"))"#,
+        r#".tasks[] | {id, state: .status} | select(.status == "failed")"#,
+        r#"[.tasks[] | {id}] | map(select(.status == "failed"))"#,
+        // a key that is computed or interpolated can be `status`
+        r#".tasks[] | select(.status == "failed") | {(.id): .duration_ms}"#,
+        r#".tasks[] | select(.status == "failed") | {"\(.id)": .duration_ms}"#,
+        // entries, a merge, an index by a key, a match
+        r#".tasks[0] | to_entries | map(select(.status == "failed"))"#,
+        r#".tasks | add | .status == "failed""#,
+        r#".tasks | add | select(.status == "failed")"#,
+        r#"INDEX(.tasks[]; .id) | .status == "failed""#,
+        r#".tasks[] | .id | match("a") | select(.status == "failed")"#,
+        // one alternative of the stage before reshapes
+        r#"({a: 1}, .tasks[0]) | .status == "failed""#,
+        r#"{a: 1}, .tasks[0] | .status == "failed""#,
+        r#".tasks[0] | if .id == "a" then to_entries else . end | .status == "failed""#,
+        r#".tasks[0] | (to_entries // .) | .status == "failed""#,
+        // a name bound to a reshaped value, read or piped
+        r#"(.tasks[0] | to_entries) as $e | $e[0].status == "failed""#,
+        r#"(.tasks | add) as $m | $m.status == "failed""#,
+        r#"(.tasks | add) as $m | $m | .status == "failed""#,
+        r#".tasks[0] | to_entries | . as $e | $e[0].status == "failed""#,
+        // a definition can hide any of these
+        r#"def entries: to_entries; .tasks[] | select(.status == "failed")"#,
+        // a path on what a reshaping filter puts out
+        r#".tasks | add.status == "failed""#,
+        r#".tasks[0] | to_entries[0].status == "failed""#,
+        r#".tasks | (add).status == "failed""#,
+        // one part of a filter's arguments reads what the part before made
+        r#"any(.tasks[] | to_entries[]; .status == "failed")"#,
+        r#"reduce .tasks[] as $t ({}; if $t.status == "failed" then . else . end)"#,
+        // a filter whose argument reshapes, or reads such a name, is taken
+        // to reshape: the hint does not know which filters hand `.` on
+        r#".tasks | map(select(.duration_ms > 5) | {id, status}) | map(select(.status == "failed"))"#,
+        r#"(.tasks | map(.duration_ms) | add) as $total | .tasks | map(select(.duration_ms > $total) | select(.status == "failed"))"#,
+        // an object pattern is read as an object
+        r#".tasks[] | . as {id: $i} | select(.status == "failed")"#,
+        // a loop: the condition reads what the update made
+        r#".tasks[0] | until(.status == "failed"; to_entries)"#,
+        r#".tasks[0] | [recurse(.next)] | map(select(.status == "failed"))"#,
+        // the body of a `catch` reads the error
+        r#"try error(.tasks[0] | to_entries) catch (.[0].status == "failed")"#,
+        r#".tasks[] | try error catch (.status == "failed")"#,
+    ];
+    assert_eq!(spoken(rows), Vec::new());
+}
+
+/// A reshaping stage beside the read, or after it, changes nothing of what
+/// the read is on: the report shapes people write are still named.
+#[test]
+fn a_reshaping_stage_beside_or_after_the_read_is_still_named() {
+    let failed: &[(&str, &str)] = &[("failed", "failure")];
+    let rows: &[Row<'_>] = &[
+        // the values of one object each read the object's own input
+        (
+            r#"{ failed: (.tasks | map(select(.status == "failed")) | length), total_ms: (.tasks | map(.duration_ms) | add) }"#,
+            failed,
+        ),
+        (
+            r#"{ total_ms: (.tasks | map(.duration_ms) | add), failed: (.tasks | map(select(.status == "failed")) | length) }"#,
+            failed,
+        ),
+        (
+            r#"{ total_ms: .tasks | map(.duration_ms) | add, failed: .tasks | map(select(.status == "failed")) | length }"#,
+            failed,
+        ),
+        (
+            r#".tasks | map({id, failed: (.status == "failed")})"#,
+            failed,
+        ),
+        // the stage comes after the read
+        (
+            r#"[.tasks[] | select(.status == "failed") | {id, status}] | length"#,
+            failed,
+        ),
+        (
+            r#".tasks | map(select(.status == "failed")) | map(.duration_ms) | add"#,
+            failed,
+        ),
+        // a bound total does not change what `.` is after it
+        (
+            r#"(.tasks | map(.duration_ms) | add) as $total | .tasks | map(select(.status == "failed")) | length"#,
+            failed,
+        ),
+        // such a name read beside the status, in one comparison
+        (
+            r#"(.tasks | map(.duration_ms) | add) as $total | .tasks | map(select(.duration_ms > $total / 2 and .status == "failed"))"#,
+            failed,
+        ),
+        // an index computed from a reshaped value is still an index
+        (
+            r#".tasks[.tasks | to_entries | length - 1].status == "failed""#,
+            failed,
+        ),
+        // each argument of a filter reads the filter's own input
+        (r#"any(.tasks[]; .status == "failed")"#, failed),
+        (
+            r#"reduce .tasks[] as $t (0; if $t.status == "failed" then . + 1 else . end)"#,
+            failed,
+        ),
+    ];
+    assert_eq!(wrong(rows), Vec::new());
 }
 
 /// The hint reads a program only where its input is proven to be the
@@ -426,9 +538,12 @@ fn the_printed_slot_has_a_teaching() {
              `input:` is that inspect task's output (or a path under it, directly or through \
              one `with:` binding) and an `extract:` binding on the inspect task, where one \
              side is a `.status` path and the other one plain string. Silent on any other \
-             input, on a program that holds a `${{ }}` template, and on a program that may \
-             hold a `status` of its own (it writes or updates one, rewrites entries, or reads \
-             a value from outside its input). Advisory (`is_clean` ignores it)"
+             input, on a program that holds a `${{ }}` template, on a program that may hold \
+             a `status` of its own (it writes or updates one, computes a key, defines or \
+             loops a filter, rewrites entries, or reads a value from outside its input), \
+             and on a `.status` read after a stage that reshapes the records (an object \
+             built, `to_entries`, `add`, `INDEX`, a regex match or replacement). Advisory \
+             (`is_clean` ignores it)"
         )
     );
 }

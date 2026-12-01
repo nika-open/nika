@@ -182,9 +182,18 @@ depend on without pulling the CLI:
   program that may hold a `status` of its own (a `status:` key, an
   assignment or update, `map_values`, `walk`, `with_entries`,
   `from_entries`, `setpath`, `fromstream`, `capture`, a value read by
-  `input`, `env`, `fromjson`, `import` or `include`, an `.output` field); a
-  comparison through a group, a bound name, a piped `.`, `IN(…)` or
-  `test(…)`; a word that is no known near miss; a status read as
+  `input`, `env`, `fromjson`, `import` or `include`, an `.output` field, a
+  key that is computed or interpolated, a `def`, a loop over a filter's
+  own output: `until`, `while`, `repeat`, `recurse`); a `.status` read after
+  a stage that reshapes the records, where `.` may be no record (an object
+  built, `to_entries`, `add`, `INDEX`, `match`, the replacement of a `sub`
+  or `gsub`, the body of a `catch`; a filter whose argument reshapes is
+  taken to reshape, and so is any alternative of the stage: `a, b`,
+  `a // b`, a branch of an `if`), while a reshaping stage beside the read
+  or after it changes nothing (`{failed: (… select(.status == "failed")
+  …), total: (… | add)}` is still named); a comparison through a group, a
+  bound name, a piped `.`, `IN(…)` or `test(…)`; a word that is no known
+  near miss; a status read as
   `${{ tasks.<id>.status }}` and compared in jq. `is_clean` ignores it, and
   it is not one of the paid-run kinds.
 - **the conformance harness** (`tests/common`) — the Core, Deep, lint, runtime

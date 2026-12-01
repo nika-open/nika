@@ -13,7 +13,7 @@
 //! there; this hint reads the two places where a jq program is proven to
 //! read the records.
 //!
-//! A hint on a correct program misleads, so the hint speaks only when three
+//! A hint on a correct program misleads, so the hint speaks only when four
 //! things hold, and is silent on any doubt:
 //!
 //! - **the input is the records.** A `nika:jq` whose `input:` is exactly
@@ -37,23 +37,45 @@
 //! - **the word is a known near miss.** A display word or a plain
 //!   inflection ([`NEAR_MISSES`]), or a status word in another case.
 //!
+//! - **the read is on a record.** `.` where `.status` is read is still a
+//!   value of the records: no stage between the records and the read
+//!   reshaped it ([`Flow`]). A stage reshapes when it builds an object,
+//!   lists entries (`to_entries`), merges (`add`), indexes by a key
+//!   (`INDEX`) or matches a regex (`match`); the replacement of a `sub` or
+//!   `gsub` reads a capture and the body of a `catch` an error, not a
+//!   record. After such a stage, and after
+//!   any alternative of it (`a, b`, `a // b`, a branch of an `if`), a
+//!   `.status` is not judged. A filter whose argument reshapes is taken to
+//!   reshape (`map(to_entries)`, and `select(…)` too: the hint does not
+//!   know which filters hand `.` on), and once a name is bound to a
+//!   reshaped value, a stage that reads any name is. A stage beside the
+//!   read (another value of the same object, another alternative) or after
+//!   it changes nothing: `{failed: (.tasks | map(select(.status ==
+//!   "failed")) | length), total: (.tasks | map(.duration_ms) | add)}` is
+//!   still named.
+//!
 //! One thing more silences the whole program: a sign that it may hold a
 //! `status` that is no record's ([`casts_doubt`]). It writes one (a
-//! `status:` key, a string `"status"`, a `$status`, any assignment or
-//! update), it rewrites values or entries or builds an object from names
-//! (`map_values`, `walk`, `with_entries`, `from_entries`, `setpath`,
-//! `fromstream`, `capture`), it reads a value from outside its input
-//! (`input`, `inputs`, `env`, `$ENV`, `fromjson`, `import`, `include`), or
-//! it reads an `.output` field (a record carries none today; a task's own
-//! output would be the author's data). A program that holds a `${{ … }}`
-//! template is not read at all: jq reads what the template made of it.
+//! `status:` key, a string `"status"`, a `$status`, a key that is computed
+//! or interpolated, any assignment or update), it rewrites values or
+//! entries or builds an object from names (`map_values`, `walk`,
+//! `with_entries`, `from_entries`, `setpath`, `fromstream`, `capture`), it
+//! reads a value from outside its input (`input`, `inputs`, `env`, `$ENV`,
+//! `fromjson`, `import`, `include`), it defines a filter (`def`, which can
+//! hide any of these), it loops a filter over its own output (`until`,
+//! `while`, `repeat`, `recurse`: a condition written before the update
+//! reads what the update made), or it reads an `.output` field (a record
+//! carries none today; a task's own output would be the author's data). A
+//! program that holds a `${{ … }}` template is not read at all: jq reads
+//! what the template made of it.
 //!
 //! Not judged, and silent: a status compared through a group
 //! (`(.status) == "failed"`), a bound name (`.status as $s | $s ==
 //! "failed"`), a piped `.`, a format string, `IN(…)`, `test(…)`, an index
 //! by string (`.["status"]`); a word that is no known near miss; a key
 //! spelled with an escape; a program in a child workflow; a status read as
-//! `${{ tasks.<id>.status }}` and compared in jq.
+//! `${{ tasks.<id>.status }}` and compared in jq; a record that an object
+//! copied (`{id, status} | select(.status == "failed")`).
 
 use super::jq_read::{Reader, Token, is_read};
 use super::{Hint, hint};
@@ -262,6 +284,35 @@ enum Term<'a> {
     Other,
 }
 
+/// What `.` is where a `.status` is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dot {
+    /// A value of the records, reached with no reshaping stage.
+    Record,
+    /// What a reshaping stage put out, a capture or an error: it may be no
+    /// record's.
+    Unknown,
+}
+
+/// What `.` is through the stages of one construct. A stage that reshapes
+/// puts out a value that may be no record's: after the next `|`, `.` is
+/// that value.
+#[derive(Clone, Copy)]
+struct Flow {
+    /// What `.` was when the construct opened.
+    entry: Dot,
+    /// What `.` is for the stage being read.
+    dot: Dot,
+    /// The stage being read reshapes.
+    reshapes: bool,
+    /// An alternative of it, read before, reshapes (`a, b`, `a // b`, a
+    /// branch of an `if`): the stage puts out either.
+    alts: bool,
+    /// Some stage of the construct reshaped: what the construct puts out
+    /// may be no record's.
+    dirtied: bool,
+}
+
 /// One open construct, and the comparison being read in it.
 struct Side<'a> {
     /// The operand being read.
@@ -273,17 +324,48 @@ struct Side<'a> {
     /// What the operand outside is once the construct closes: still a path
     /// after an index (`.tasks[0]`), anything else after any other bracket.
     closed: Term<'a>,
+    /// What `.` is in the construct.
+    flow: Flow,
+    /// The construct builds an object.
+    brace: bool,
+    /// A key of that object is being read.
+    key: bool,
 }
 
 impl<'a> Side<'a> {
-    const fn new(closed: Term<'a>) -> Self {
+    const fn new(closed: Term<'a>, dot: Dot, brace: bool) -> Self {
         Self {
             term: Term::Empty,
             left: None,
             opens: false,
             closed,
+            flow: Flow {
+                entry: dot,
+                dot,
+                reshapes: false,
+                alts: false,
+                dirtied: false,
+            },
+            brace,
+            key: brace,
         }
     }
+}
+
+/// What the token before was, where the next one reads differently.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Prev {
+    /// Nothing the next token depends on.
+    #[default]
+    Plain,
+    /// The word `status`: a `:` after it makes it the key of an object
+    /// entry or of a pattern, or the name of a definition.
+    Status,
+    /// `sub`, `gsub` or `catch`: the group after it is read on a capture
+    /// or on an error, not on `.`.
+    Foreign,
+    /// `as`: the name after it is bound, not read.
+    As,
 }
 
 /// The judge of one program.
@@ -293,10 +375,11 @@ struct Judge<'a> {
     /// The near misses compared with a `.status` so far, as written, each
     /// once whatever its case, with the status each stands for.
     found: Vec<(&'a str, &'static str)>,
-    /// Whether the token before was the word `status`: a `:` after it makes
-    /// it the key of an object entry, the name of a definition or of a
-    /// pattern.
-    key: bool,
+    /// What the token before was.
+    prev: Prev,
+    /// A name was bound to a value that may be no record's. Which one is
+    /// not kept: no name is trusted after it.
+    bound_reshaped: bool,
 }
 
 /// The near misses a program compares a `.status` with, as written, each
@@ -307,16 +390,16 @@ struct Judge<'a> {
 pub(super) fn miscompared(program: &str, tick: impl FnMut()) -> Vec<(&str, &'static str)> {
     let mut read = Reader::new(program, tick);
     let mut judge = Judge {
-        sides: vec![Side::new(Term::Other)],
+        sides: vec![Side::new(Term::Other, Dot::Record, false)],
         found: Vec::new(),
-        key: false,
+        prev: Prev::Plain,
+        bound_reshaped: false,
     };
     while let Some(token) = read.token() {
-        let key = std::mem::take(&mut judge.key);
-        if casts_doubt(token, key) {
+        let prev = std::mem::take(&mut judge.prev);
+        if casts_doubt(token, prev == Prev::Status) || !judge.token(token, prev) {
             return Vec::new();
         }
-        judge.token(token);
     }
     // The program ends: the comparison being read is complete.
     judge.settle();
@@ -337,7 +420,9 @@ fn casts_doubt(token: Token<'_>, key: bool) -> bool {
         // name of a definition.
         Token::Colon => key,
         // A filter that rewrites values or entries or builds an object from
-        // names, or that reads a value from outside the input.
+        // names, one that reads a value from outside the input, a
+        // definition, which can hide either, or a loop over a filter's own
+        // output.
         Token::Word(word) => matches!(
             word,
             "input"
@@ -345,6 +430,7 @@ fn casts_doubt(token: Token<'_>, key: bool) -> bool {
                 | "env"
                 | "import"
                 | "include"
+                | "def"
                 | "fromjson"
                 | "fromstream"
                 | "from_entries"
@@ -353,6 +439,11 @@ fn casts_doubt(token: Token<'_>, key: bool) -> bool {
                 | "map_values"
                 | "walk"
                 | "capture"
+                | "until"
+                | "while"
+                | "repeat"
+                | "recurse"
+                | "recurse_down"
         ),
         // An assignment or an update.
         Token::Symbol(symbol) => {
@@ -365,20 +456,44 @@ fn casts_doubt(token: Token<'_>, key: bool) -> bool {
     }
 }
 
+/// A token that ends the comparison being read, by what it does to `.`.
+#[derive(Clone, Copy)]
+enum End {
+    /// `|`: what the stage put out is `.` from here.
+    Pipe,
+    /// `,`, `//`, `and`, `or`, a word of an `if`: another alternative of the
+    /// same stage, on the same `.`.
+    Alternative,
+    /// `,` or `:` in an object: a key or a value, each on the object's `.`.
+    Entry {
+        /// A key is read next.
+        key: bool,
+    },
+    /// `;`: another part of a filter's arguments. It can read what the part
+    /// before put out (`any(stream; condition)`, the update of a `reduce`).
+    Part,
+}
+
 impl<'a> Judge<'a> {
-    /// One token of a program no token cast doubt on so far.
-    fn token(&mut self, token: Token<'a>) {
+    /// One token of a program no token cast doubt on so far. False when it
+    /// casts doubt itself: a key of an object that is computed or
+    /// interpolated can be `status`.
+    fn token(&mut self, token: Token<'a>, prev: Prev) -> bool {
         match token {
             Token::Field(name) => self.step(name == "status"),
             Token::Dot | Token::Recurse => self.start(Term::Path),
-            Token::Var(name) => self.start(if name.len() > 1 {
-                Term::Path
-            } else {
-                Term::Other
-            }),
+            Token::Var(name) => self.name(name, prev == Prev::As),
             Token::Word(word) => self.word(word),
             Token::Symbol(symbol) => self.symbol(symbol),
-            Token::Colon | Token::Semi | Token::Comma => self.boundary(),
+            Token::Comma | Token::Colon => {
+                let brace = self.sides.last().is_some_and(|side| side.brace);
+                self.end(match (brace, token) {
+                    (true, Token::Comma) => End::Entry { key: true },
+                    (true, _) => End::Entry { key: false },
+                    (false, _) => End::Alternative,
+                });
+            }
+            Token::Semi => self.end(End::Part),
             Token::Quote => {
                 if let Some(side) = self.sides.last_mut() {
                     side.opens = side.term == Term::Empty;
@@ -393,20 +508,14 @@ impl<'a> Judge<'a> {
                     side.term = Term::Word(text);
                 }
             }
-            Token::Interpolation => self.sides.push(Side::new(Term::Other)),
-            Token::Open(bracket) => {
-                let path = matches!(self.term(), Term::Path | Term::Status);
-                self.sides.push(Side::new(if bracket == b'[' && path {
-                    Term::Path
-                } else {
-                    Term::Other
-                }));
-            }
+            Token::Interpolation => return self.open(None, prev),
+            Token::Open(bracket) => return self.open(Some(bracket), prev),
             Token::Close => self.close(),
             // The `?` of a path leaves the path what it is.
             Token::Other(b'?') => {}
             Token::Literal | Token::Other(_) => self.set(Term::Other),
         }
+        true
     }
 
     fn term(&self) -> Term<'a> {
@@ -426,25 +535,69 @@ impl<'a> Judge<'a> {
         self.set(if opens { term } else { Term::Other });
     }
 
-    /// A `.name` step: it opens a path or goes on with one.
+    /// A `.name` step: it opens a path or goes on with one. A `.status`
+    /// read where `.` may be no record's is a step like any other.
     fn step(&mut self, status: bool) {
-        let path = matches!(self.term(), Term::Empty | Term::Path | Term::Status);
-        self.set(match (path, status) {
+        let Some(side) = self.sides.last_mut() else {
+            return;
+        };
+        let path = matches!(side.term, Term::Empty | Term::Path | Term::Status);
+        side.term = match (path, status && side.flow.dot == Dot::Record) {
             (true, true) => Term::Status,
             (true, false) => Term::Path,
             (false, _) => Term::Other,
-        });
+        };
     }
 
-    /// A word. `and`, `or` and the words of an `if` end a comparison; any
-    /// other word is part of an operand that is no path.
-    fn word(&mut self, word: &str) {
-        if matches!(word, "and" | "or" | "if" | "then" | "elif" | "else" | "end") {
-            self.boundary();
-        } else {
-            self.key = word == "status";
+    /// A `$name`. Bound here, it is no operand. Read, it opens a path,
+    /// unless a name was bound to a reshaped value: it may be that one.
+    fn name(&mut self, name: &str, bound: bool) {
+        if bound {
             self.set(Term::Other);
+        } else if self.bound_reshaped {
+            self.reshape();
+            self.set(Term::Other);
+        } else {
+            self.start(if name.len() > 1 {
+                Term::Path
+            } else {
+                Term::Other
+            });
         }
+    }
+
+    /// The stage being read puts out a value that may be no record's.
+    fn reshape(&mut self) {
+        if let Some(side) = self.sides.last_mut() {
+            side.flow.reshapes = true;
+            side.flow.dirtied = true;
+        }
+    }
+
+    /// A word. `and`, `or` and the words of an `if` end a comparison; a
+    /// filter that lists entries, merges, indexes by a key or matches
+    /// reshapes; `as` binds what the stage read so far; any other word is
+    /// part of an operand that is no path.
+    fn word(&mut self, word: &str) {
+        match word {
+            "and" | "or" | "if" | "then" | "elif" | "else" | "end" => {
+                return self.end(End::Alternative);
+            }
+            "to_entries" | "add" | "INDEX" | "match" => self.reshape(),
+            "status" => self.prev = Prev::Status,
+            "sub" | "gsub" | "catch" => self.prev = Prev::Foreign,
+            "as" => {
+                self.prev = Prev::As;
+                if let Some(side) = self.sides.last_mut() {
+                    // The name holds what the stage read; `.` after the
+                    // binding is `.` before it.
+                    self.bound_reshaped |= side.flow.reshapes || side.flow.dot == Dot::Unknown;
+                    side.flow.reshapes = false;
+                }
+            }
+            _ => {}
+        }
+        self.set(Term::Other);
     }
 
     /// An operator. `==` and `!=` set the operand read against the next
@@ -463,7 +616,8 @@ impl<'a> Judge<'a> {
                     side.term = Term::Empty;
                 }
             }
-            "|" | "//" => self.boundary(),
+            "|" => self.end(End::Pipe),
+            "//" => self.end(End::Alternative),
             _ => self.set(Term::Other),
         }
     }
@@ -487,26 +641,84 @@ impl<'a> Judge<'a> {
     }
 
     /// A token that binds more loosely than a comparison: the one being
-    /// read is complete, and a new operand starts.
-    fn boundary(&mut self) {
+    /// read is complete, a new operand starts, and `.` is what `end` makes
+    /// of it.
+    fn end(&mut self, end: End) {
         self.settle();
-        if let Some(side) = self.sides.last_mut() {
-            *side = Side::new(side.closed);
+        let Some(side) = self.sides.last_mut() else {
+            return;
+        };
+        (side.term, side.left, side.opens) = (Term::Empty, None, false);
+        let flow = &mut side.flow;
+        match end {
+            End::Pipe => {
+                if flow.reshapes || flow.alts {
+                    flow.dot = Dot::Unknown;
+                }
+                (flow.reshapes, flow.alts) = (false, false);
+            }
+            End::Alternative => {
+                flow.alts |= flow.reshapes;
+                flow.reshapes = false;
+            }
+            End::Entry { key } => {
+                side.key = key;
+                (flow.dot, flow.reshapes, flow.alts) = (flow.entry, false, false);
+            }
+            End::Part => {
+                let dot = if flow.dirtied {
+                    Dot::Unknown
+                } else {
+                    flow.entry
+                };
+                (flow.dot, flow.reshapes, flow.alts) = (dot, false, false);
+            }
         }
+    }
+
+    /// An opening bracket, or the `\(` of a string (`None`). `.` inside is
+    /// `.` outside, but in the group after `sub`, `gsub` or `catch`, where
+    /// it is a capture or an error. False for a group or an interpolation
+    /// where a key of an object is read: the key is computed.
+    fn open(&mut self, bracket: Option<u8>, prev: Prev) -> bool {
+        let Some(outer) = self.sides.last() else {
+            return true;
+        };
+        if outer.key {
+            return false;
+        }
+        let path = matches!(outer.term, Term::Path | Term::Status);
+        let closed = if bracket == Some(b'[') && path {
+            Term::Path
+        } else {
+            Term::Other
+        };
+        let dot = if prev == Prev::Foreign && bracket == Some(b'(') {
+            Dot::Unknown
+        } else {
+            outer.flow.dot
+        };
+        self.sides
+            .push(Side::new(closed, dot, bracket == Some(b'{')));
+        true
     }
 
     /// A closing bracket: the comparison read inside is complete, and the
     /// operand outside goes on as a path after an index, as anything else
-    /// after any other bracket. A bracket that closes nothing only ends the
-    /// comparison being read.
+    /// after any other bracket. An object built, or a stage that reshaped
+    /// inside, makes the stage outside reshape. A bracket that closes
+    /// nothing only ends the comparison being read.
     fn close(&mut self) {
         if self.sides.len() < 2 {
-            self.boundary();
+            self.end(End::Alternative);
             return;
         }
         self.settle();
         if let Some(side) = self.sides.pop() {
             self.set(side.closed);
+            if side.brace || side.flow.dirtied {
+                self.reshape();
+            }
         }
     }
 }

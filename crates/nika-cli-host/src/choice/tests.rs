@@ -66,6 +66,72 @@ fn table_parses_and_every_pull_has_one_owner() {
     }
 }
 
+/// A Gear One pull lands in the models dir `nika model serve` reads, and that server loads
+/// one GGUF family. Each row states the family of its file, and this holds every row to the
+/// one the server names ([`nika_models::SERVE_FAMILY`]): the table is checked, never a
+/// comment beside it. Each tier is pinned to its pull, so a row cannot move to a file of
+/// another family (or to any other file) with every test still passing.
+#[test]
+fn every_gear_one_row_is_of_the_family_the_built_in_server_loads() {
+    let table: Table = serde_yaml_bw::from_str(TABLE_YAML).expect("models.yaml parses");
+    let rows: Vec<(&str, &str, &str)> = (table.gear_one.iter())
+        .map(|row| (row.tier.as_str(), row.pull.as_str(), row.arch.as_str()))
+        .collect();
+    let family = nika_models::SERVE_FAMILY;
+    assert_eq!(
+        rows,
+        [
+            ("workstation", "unsloth/Qwen3-32B-GGUF:Q5_K_M", family),
+            ("default", "unsloth/Qwen3-14B-GGUF:Q4_K_M", family),
+            ("standard", "unsloth/Qwen3-8B-GGUF:Q4_K_M", family),
+            ("lite", "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M", family),
+        ],
+        "a Gear One row names a file the built-in server refuses, or its pull moved"
+    );
+    // The fallback of a table that does not parse is an empty one: every row must parse.
+    assert_eq!(super::table().gear_one.len(), rows.len());
+}
+
+/// The family a row states is read where the tier is chosen: a row of a family the built-in
+/// server does not load is never the machine's tier, and the largest row of the served
+/// family that fits takes its place.
+#[test]
+fn a_row_of_another_family_is_never_the_machines_tier() {
+    let mut table = table();
+    let fits = |table: &Table, ram: u32| {
+        resolve_tier(table, Some(ram)).map(|row| (row.tier.clone(), row.arch.clone()))
+    };
+    let family = nika_models::SERVE_FAMILY.to_owned();
+    assert_eq!(
+        fits(&table, 64),
+        Some(("workstation".to_owned(), family.clone()))
+    );
+    let workstation = (table.gear_one.iter_mut())
+        .find(|row| row.tier == "workstation")
+        .expect("the workstation tier row");
+    workstation.arch = "gemma3".to_owned();
+    assert_eq!(fits(&table, 64), Some(("default".to_owned(), family)));
+    // No row of the served family fits: no tier, as on a machine too small for every row.
+    for row in &mut table.gear_one {
+        row.arch = "qwen3moe".to_owned();
+    }
+    assert_eq!(fits(&table, 64), None);
+}
+
+/// The download a row states is the published size of its file, in GB (10^9 bytes) to one
+/// decimal: the lite file is 2,497,281,120 bytes on the Hub, the row said 5.5.
+#[test]
+fn the_lite_row_states_the_size_of_its_file() {
+    let table = table();
+    let lite = (table.gear_one.iter())
+        .find(|row| row.tier == "lite")
+        .expect("the lite tier row");
+    assert!((lite.download_gb - 2.5).abs() < f64::EPSILON, "{lite:?}");
+    let choice = collect_from(&machine(Some(8), vec![], false, &[], false));
+    assert_eq!(choice.local_tier, "lite");
+    assert_eq!(choice.local_download_gb, "2.5 GB");
+}
+
 /// An Anthropic key's first-run suggestion is the provider's catalog default, Claude
 /// Sonnet 5.5: a person reaches it without typing a model id.
 #[test]
@@ -257,11 +323,14 @@ fn ready_first_then_scale_rank() {
 }
 
 #[test]
-fn m3_pro_18gb_resolves_standard_not_the_27b() {
+fn m3_pro_18gb_resolves_standard_not_the_default_tier() {
     let table = table();
     let tier = resolve_tier(&table, Some(18)).expect("a tier fits 18 GB");
     assert_eq!(tier.tier, "standard");
-    assert!(tier.download_gb < 16.5);
+    let default = (table.gear_one.iter())
+        .find(|t| t.tier == "default")
+        .expect("the default tier row");
+    assert!(tier.download_gb < default.download_gb);
 }
 
 #[test]
@@ -300,7 +369,7 @@ fn tty_and_pipe_project_the_same_product() {
 
 /// 0.123 is the open-source reference release, maintained, with no hosted service: the welcome
 /// screen and its envelope advertise no Nika Cloud, and a curated open-weight model is never
-/// called « ours » (it is Gemma or Qwen, pulled from the Hub) nor « free » (a local model is
+/// called « ours » (it is a Qwen3 file, pulled from the Hub) nor « free » (a local model is
 /// unpriced: the reason names what it spares, the API key).
 #[test]
 fn the_welcome_advertises_no_cloud_and_claims_no_model_as_ours() {
@@ -359,7 +428,7 @@ fn the_welcome_advertises_no_cloud_and_claims_no_model_as_ours_in_the_envelope()
         .and_then(|rungs| rungs.iter().find(|r| r["id"] == "local"))
         .expect("the local rung rides the envelope");
     assert_eq!(
-        local["reason"], "open weights · no API key · 7.4 GB to pull",
+        local["reason"], "open weights · no API key · 5 GB to pull",
         "{envelope}"
     );
     assert!(!envelope.to_string().contains("· free"), "{envelope}");
@@ -550,7 +619,7 @@ fn door_shapes_mirror_the_real_door() {
 }
 
 #[test]
-fn unready_local_next_is_new_hello_not_a_seven_gb_pull() {
+fn unready_local_next_is_new_hello_not_a_model_pull() {
     let choice = collect_from(&machine(Some(18), vec![], false, &[], true));
     assert_eq!(choice.arrow, "local");
     let dir = tempfile::tempdir().expect("tmp");
@@ -758,6 +827,39 @@ mod cascade_oracle {
         )
     }
 
+    /// The Gear One rows as `models.yaml` held them at capture, as `(tier,
+    /// pull, download)`. The three above lite have since moved to GGUFs of
+    /// the family `nika model serve` accepts, and lite's download to the
+    /// size of its file; the renderer is compared on the old rows.
+    const CAPTURE_ROWS: [(&str, &str, &str); 4] = [
+        ("workstation", "unsloth/Qwen3.8-27B-GGUF:UD-Q5_K_M", "40 GB"),
+        ("default", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "16.5 GB"),
+        ("standard", "unsloth/gemma-3-12b-it-GGUF:Q4_K_M", "7.4 GB"),
+        (
+            "lite",
+            "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+            "5.5 GB",
+        ),
+    ];
+
+    /// Put back every field the tier row feeds: the pull, the download,
+    /// the local rung's reason and, when the arrow is local, the model.
+    fn with_the_capture_row(choice: &mut InferenceChoice) {
+        let Some(&(_, pull, download)) = CAPTURE_ROWS.iter().find(|row| row.0 == choice.local_tier)
+        else {
+            return;
+        };
+        if choice.chosen_model == choice.local_pull {
+            pull.clone_into(&mut choice.chosen_model);
+        }
+        pull.clone_into(&mut choice.local_pull);
+        download.clone_into(&mut choice.local_download_gb);
+        let ram = choice.ram_gb;
+        for rung in choice.rungs.iter_mut().filter(|rung| rung.id == "local") {
+            rung.reason = local_reason(rung.ready, ram, download);
+        }
+    }
+
     pub(super) fn cases(
         cascade: &dyn Fn(&InferenceChoice) -> serde_json::Value,
     ) -> Vec<(String, String)> {
@@ -777,6 +879,7 @@ mod cascade_oracle {
         let mut out = Vec::new();
         for (m, machine) in machines() {
             let mut choice = collect_from(&machine);
+            with_the_capture_row(&mut choice);
             if m == "no_adapter" {
                 // The live choice: the Anthropic key's catalog default, no ready harness.
                 assert_eq!(choice.arrow, "key");

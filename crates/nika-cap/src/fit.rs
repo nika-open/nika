@@ -143,11 +143,12 @@ pub fn expand_home_grant(glob: &str, home: &str) -> String {
     }
 }
 
-/// Gitignore-style path glob match · supports a trailing `/**` (any
-/// descendant) and a single `*` (any tail within a segment). Conservative:
-/// when in doubt it does NOT match (default-deny favours flagging). The
-/// `path` is lexically normalized FIRST so a `..` traversal out of the
-/// glob's prefix no longer string-matches it.
+/// Gitignore-style path glob match · supports `**` (any number of
+/// segments) and `*` (any run of characters within one segment, as many
+/// times as the segment writes it). Conservative: when in doubt it does
+/// NOT match (default-deny favours flagging). The `path` is lexically
+/// normalized FIRST so a `..` traversal out of the glob's prefix no longer
+/// string-matches it.
 #[must_use]
 pub(crate) fn path_glob_matches(glob: &str, path: &str) -> bool {
     // BOTH sides fold, then ONE walk decides. The three-armed shape this
@@ -157,9 +158,9 @@ pub(crate) fn path_glob_matches(glob: &str, path: &str) -> bool {
     let path = lexically_normalize(path);
     let glob = lexically_normalize(glob);
     // An escaping path (`../x`) must never satisfy an in-tree glob. After the
-    // fold an escape is the ONLY thing that keeps a leading `..`, and segment
-    // walking would happily match `..` against a `*`, so the guard is here and
-    // not inside the walker: a glob may only admit an escape by declaring one.
+    // fold an escape is the ONLY thing that keeps a leading `..`. A starred
+    // segment refuses it ([`segment_matches`]). The guard is here and not
+    // inside the walker: a glob may only admit an escape by declaring one.
     if path.starts_with("..") && !glob.starts_with("..") {
         return false;
     }
@@ -209,16 +210,46 @@ fn bound_subtree_admits(glob: &str, path: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
-/// Whether one path SEGMENT matches one glob segment. `*` matches any run of
-/// characters, and — the load-bearing part — never a `/`, because a segment
-/// by construction contains none.
+/// Whether one path SEGMENT matches one glob segment. Every `*` matches any
+/// run of characters, and — the load-bearing part — never a `/`, because a
+/// segment by construction contains none.
+///
+/// Only the first `*` used to be a wildcard: `*Part*` asked for a name
+/// ending in a literal `Part*`, so `./*Part*/**` admitted no real folder
+/// while it read as « any folder whose name holds `Part` ». The spec calls a
+/// `permits.fs` entry a path glob, gitignore-style (`01-envelope.md`
+/// §permits), and in a gitignore pattern every `*` matches any run of
+/// characters but `/`. `?` and `[`…`]` stay literal characters.
+///
+/// A starred pattern never matches the parent segment `..`: a star stands
+/// for a name inside a folder, never for the way out of it, and only a
+/// pattern that spells `..` matches that segment. `*.*` reads `..` as
+/// « anything, a dot, anything », so without this rule a grant on dotted
+/// names matched a climb with its own starred segment (`../*.*/**` against
+/// `../../x`, which the run resolves two levels up and refuses).
 pub(crate) fn segment_matches(pat: &str, seg: &str) -> bool {
-    match pat.split_once('*') {
-        None => pat == seg,
-        Some((pre, post)) => {
-            seg.len() >= pre.len() + post.len() && seg.starts_with(pre) && seg.ends_with(post)
+    let Some((head, rest)) = pat.split_once('*') else {
+        return pat == seg;
+    };
+    if seg == ".." {
+        return false;
+    }
+    let (middle, tail) = rest.rsplit_once('*').unwrap_or(("", rest));
+    // Stripping the tail from what the head leaves keeps the two fixed ends
+    // apart: `x*x` never matches a lone `x`.
+    let Some(mut window) = seg.strip_prefix(head).and_then(|s| s.strip_suffix(tail)) else {
+        return false;
+    };
+    // The pieces between two stars must occur in order. Taking the leftmost
+    // occurrence of each leaves the most room for the next one, so one scan
+    // decides it and an authored `*a*a*a*…` cannot make it backtrack.
+    for piece in middle.split('*').filter(|p| !p.is_empty()) {
+        match window.split_once(piece) {
+            Some((_, after)) => window = after,
+            None => return false,
         }
     }
+    true
 }
 
 /// Walk a segmented glob against a segmented path.
@@ -717,6 +748,108 @@ mod tests {
             !glob_admits("report*.csv", "notes.csv"),
             "and so does the prefix"
         );
+    }
+
+    /// Every `*` of a segment is a wildcard. Measured on 0.125.2:
+    /// `read: ["./*Part*/**"]` refused a folder named
+    /// `1 - Part One (001-032)` at run (`NIKA-SEC-004`), because only the
+    /// first star was read and the name had to end in a literal `Part*`.
+    #[test]
+    fn every_star_of_a_segment_is_a_wildcard() {
+        assert!(glob_admits("./*Part*/**", "./1 - Part One (001-032)"));
+        assert!(glob_admits(
+            "./*Part*/**",
+            "./1 - Part One (001-032)/c1/01.webp"
+        ));
+        assert!(
+            glob_admits("./*Part*/**", "./Part"),
+            "each star takes zero too"
+        );
+        assert!(!glob_admits("./*Part*/**", "./1 - part One"), "byte case");
+        assert!(glob_admits("a*b*c", "abc"));
+        assert!(glob_admits("a*b*c", "a-b-b-c"));
+        assert!(glob_admits("*.tar.*", "x.tar.gz"));
+        assert!(!glob_admits("a*b*c", "acb"), "the pieces keep their order");
+        assert!(
+            !glob_admits("a*b*b", "ab"),
+            "a middle piece cannot reuse the suffix"
+        );
+        assert!(!glob_admits("x*x*x", "xx"), "nor the prefix");
+        assert!(
+            glob_admits("a**b", "a-b"),
+            "two stars inside a segment are two plain stars"
+        );
+        assert!(
+            !glob_admits("./*Part*", "./1 - Part/x"),
+            "a star still stops at a separator"
+        );
+        // `?` and `[`…`]` are literal characters, on both sides alike.
+        assert!(!glob_admits("./[0-9] - Part*/**", "./1 - Part One"));
+        assert!(glob_admits("./[0-9] - Part*/**", "./[0-9] - Part One"));
+    }
+
+    /// Each piece between two stars needs its own bytes, and the answer
+    /// comes from one pass: a matcher that retried every placement of every
+    /// piece would not return on the second size.
+    #[test]
+    fn a_long_run_of_stars_needs_room_for_every_piece() {
+        for pieces in [64, 4096] {
+            let pat = "*a".repeat(pieces);
+            assert!(
+                !glob_admits(&pat, &"a".repeat(pieces - 1)),
+                "{pieces} pieces never fit {} bytes",
+                pieces - 1
+            );
+            assert!(glob_admits(&pat, &"a".repeat(pieces)));
+        }
+    }
+
+    /// A starred segment is never the parent segment: `segment_matches`
+    /// gives `..` only to a pattern segment that spells it. `*.*` reads `..`
+    /// as « anything, a dot, anything », so without this rule the starred
+    /// segment of a grant on dotted names matched `..`.
+    #[test]
+    fn a_starred_segment_never_matches_the_parent_segment() {
+        for pat in ["*", "*.*", ".*", "*.", "..*", "*..", "*.*.*", ".*."] {
+            assert!(!segment_matches(pat, ".."), "`{pat}` is not `..`");
+        }
+        assert!(
+            segment_matches("..", ".."),
+            "a pattern that spells the parent segment still names it"
+        );
+        // The rule is about `..` alone. A name that begins with a dot is
+        // still a name, as it was for a lone `*`: `./*.*` admits `./.env`.
+        assert!(segment_matches("*", ".env"));
+        assert!(segment_matches("*.*", ".env"));
+        assert!(glob_admits("./*.*", "./.env"));
+        // Through `glob_admits`, segment against segment: the starred
+        // segment of each grant meets a `..` and is not it.
+        for glob in ["/srv/data/*.*/**", "/srv/data/*/**", "/srv/data/*.*/*/*/*"] {
+            assert!(
+                !glob_admits(glob, "/srv/data/../../etc/passwd"),
+                "the starred segment of `{glob}` is not `..`"
+            );
+        }
+        assert!(glob_admits("/srv/data/*.*/**", "/srv/data/v1.2/notes.txt"));
+        // Through the check's predicate, where a `..` above the root
+        // survives the fold: the second `..` of the path meets the starred
+        // segment of each grant.
+        for glob in ["../*.*/**", "../*/**", "../*"] {
+            let p = home_grant(glob);
+            assert!(!p.allows_path("../../x", false), "`{glob}` and ../../x");
+            assert!(!p.allows_path("../..", false), "`{glob}` and ../..");
+        }
+        assert!(home_grant("../*.*/**").allows_path("../v1.2/x", false));
+        assert!(home_grant("../*/**").allows_path("../shared/x", false));
+    }
+
+    proptest! {
+        /// `segment_matches` gives `..` to no starred pattern, however it
+        /// is written.
+        #[test]
+        fn no_starred_pattern_matches_the_parent_segment(pat in "[*.a]{0,6}\\*[*.a]{0,6}") {
+            prop_assert!(!segment_matches(&pat, ".."), "`{}` matched `..`", pat);
+        }
     }
 
     #[test]

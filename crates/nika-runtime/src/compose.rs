@@ -618,7 +618,14 @@ pub fn capabilities_of(wf: &nika_schema::raw::RawWorkflow) -> RuntimeCapabilitie
 /// ZERO bytes while the model computes — the default 30s guard killed every
 /// `timeout: 7m` ollama task at 30s · F1). A task `timeout:` beyond this
 /// ceiling is capped by it on a fully-silent connection.
-const PROVIDER_TRANSPORT_CEILING: std::time::Duration = std::time::Duration::from_secs(600);
+///
+/// The provider timeout hint and the lesson of `NIKA-INFER-001` cite this
+/// number of seconds twice: as the total a buffered call gets when its task
+/// states no `timeout:`, and as the time a silent connection is kept. The
+/// deadline hint test of `dispatch` holds the wire layer's default, this
+/// ceiling, the session's copy of it and both texts to one value.
+pub(crate) const PROVIDER_TRANSPORT_CEILING: std::time::Duration =
+    std::time::Duration::from_secs(600);
 
 /// The HTTP client for the PROVIDER path (LLM inference), distinct from
 /// the fetch/builtin client.
@@ -636,13 +643,13 @@ const PROVIDER_TRANSPORT_CEILING: std::time::Duration = std::time::Duration::fro
 ///
 /// The config `timeout` is raised to the provider transport ceiling (the
 /// private `PROVIDER_TRANSPORT_CEILING`, 600 s): the per-REQUEST deadline is
-/// owned by the wire layer (task `timeout:` else the per-provider default),
+/// owned by the wire layer (task `timeout:` else the one buffered default),
 /// and the 30s client default would undercut any longer budget via the
 /// idle-read guard (see the ceiling's doc).
 /// Empirical anchor (#148 · M3 Pro): local thinking-era models legitimately
 /// exceed 30s — `qwen3.5:4b` ~43s · `qwen3.5:9b` ~87s for one structured
-/// task · cold model load adds 30-60s (the reason local classes default
-/// to 300s at the wire layer · a timeout is a ceiling, not a wait).
+/// task · cold model load adds 30-60s (the reason a buffered call defaults
+/// to 600s at the wire layer · a timeout is a ceiling, not a wait).
 ///
 /// Public because the authoring transports (the CLI's `--authoring-model` /
 /// `--decision-model` seats in `nika-cli-host`) talk to the SAME provider

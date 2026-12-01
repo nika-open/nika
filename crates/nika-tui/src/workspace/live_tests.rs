@@ -1125,3 +1125,167 @@ fn a_refused_gate_reads_as_the_runs_stop_in_every_view_of_the_run() {
     assert!(allowed.contains("✔ first · 0 ms"), "{allowed}");
     assert!(!allowed.contains("answered no"), "{allowed}");
 }
+
+/// The pull request's own run, bound: `a` gated by its `when:`, `b` waiting on it.
+const WAITS: &str = "nika: waits\npermits: {}\ntasks:\n  plan:\n    invoke: { tool: \"nika:log\", args: { message: plan } }\n  a:\n    with: { p: \"${{ tasks.plan.output }}\" }\n    when: ${{ with.p == 'go' }}\n    invoke: { tool: \"nika:log\", args: { message: a } }\n  b:\n    after: { a: success }\n    invoke: { tool: \"nika:log\", args: { message: b } }\n";
+
+/// A leg of [`WAITS`]: `plan` done, `a` settled skipped with `outcome` (the typed outcome its
+/// frame carries) under `note`, `b` cancelled at its gate by `a`; settled succeeded.
+fn waits_on_a_skip(note: &str, outcome: &str) -> LiveRun {
+    let look = crate::session::judge_for_tests("waits.nika", "w".repeat(64), WAITS);
+    let mut run = LiveRun::asked("waits.nika".to_owned(), false, true, Some(look));
+    run.apply(start(EXEC, WAITS));
+    run.apply(task(EXEC, 2, "task_started", "plan"));
+    run.apply(task(EXEC, 3, "task_completed", "plan"));
+    let outcome = outcome.replace('"', "\\\"");
+    let skipped = format!(
+        r#"{{"key":"task","value":"a"}},{{"key":"note","value":"{note}"}},{{"key":"outcome","value":"{outcome}"}}"#
+    );
+    run.apply(event(EXEC, 4, "task_skipped", &skipped));
+    let gate = r#"{"key":"task","value":"b"},{"key":"note","value":"gate: an edge did not admit"},{"key":"blocked_by","value":"a"}"#;
+    run.apply(event(EXEC, 5, "task_cancelled", gate));
+    run.apply(settled(EXEC, "succeeded"));
+    run
+}
+
+/// The detail of task `id`, its lines joined.
+fn detail_of(run: &LiveRun, id: &str, voice: Voice) -> String {
+    let canvas = nika_tui_view::Canvas::new(100, voice.ascii, false);
+    let (_, detail) = run.detail(id, canvas, voice);
+    (detail.iter())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A task that only waited on a task its own `when:` skipped reads as that skip in every view
+/// of the run, as `nika run` prints it: the graph's chip, the task's row and its detail, which
+/// names the task it waited on. The fold keeps its state: the record says cancelled.
+#[test]
+fn a_task_that_waited_on_a_skipped_task_reads_as_skipped_in_every_view() {
+    let gate = r#"{"cause":"gate","class":"skipped","payload":{}}"#;
+    let run = waits_on_a_skip("when: closed (post-gate)", gate);
+    assert_eq!(run.binding(), Binding::Same);
+    assert_eq!(run.task("b"), Some(TaskState::Cancelled), "the fold's fact");
+    assert_eq!(run.reads_as("b", TaskState::Cancelled), TaskState::Skipped);
+    let shown = text(&run);
+    assert_eq!(shown.matches("↷ skipped").count(), 2, "both chips\n{shown}");
+    for id in ["a", "b"] {
+        let row = format!("  ↷ {id}");
+        assert!(shown.lines().any(|line| line == row), "{row}\n{shown}");
+    }
+    for wrong in ["⊘", "cancelled", "answered no", "not run"] {
+        assert!(!shown.contains(wrong), "{wrong}\n{shown}");
+    }
+    let detail = detail_of(&run, "b", Voice::default());
+    assert!(detail.contains("↷ b · skipped: a was skipped"), "{detail}");
+    let french = Voice {
+        lang: Lang::Fr,
+        ascii: false,
+    };
+    let detail = detail_of(&run, "b", french);
+    assert!(
+        detail.contains("↷ b · ignorée : a a été ignorée"),
+        "{detail}"
+    );
+    let (_, ascii) = run.lines(RunFace::Run, 100, true, false);
+    let ascii = (ascii.iter())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(ascii.matches("~> skipped").count(), 2, "{ascii}");
+    assert!(!ascii.contains("x cancelled"), "{ascii}");
+}
+
+/// The views tell the two skips apart on the same leg: a task that waited on an error
+/// `on_error: { skip: true }` passed over stays cancelled in every view (it is that error's
+/// fallout, and a skip whose frame carries no typed outcome proves no decision either), where
+/// the task that waited on its producer's own `when:` reads skipped in each of them.
+#[test]
+fn a_skipped_error_stays_cancelled_where_a_tasks_own_skip_reads_skipped() {
+    let error = r#"{"cause":"error_skip","class":"skipped","payload":{"error":{"code":"NIKA-EXEC-002","message":"program not found: boom"}}}"#;
+    let own = r#"{"cause":"gate","class":"skipped","payload":{}}"#;
+    // What the leg whose `a` its own gate skipped reads as, in the views held below.
+    let own = waits_on_a_skip("when: closed (post-gate)", own);
+    assert_eq!(own.reads_as("b", TaskState::Cancelled), TaskState::Skipped);
+    let shown = text(&own);
+    assert_eq!(shown.matches("↷ skipped").count(), 2, "{shown}");
+    assert!(!shown.contains("⊘"), "{shown}");
+    let detail = detail_of(&own, "b", Voice::default());
+    assert!(detail.contains("↷ b · skipped"), "{detail}");
+    for outcome in [error, ""] {
+        let run = waits_on_a_skip("on_error · skip", outcome);
+        assert_eq!(
+            run.reads_as("b", TaskState::Cancelled),
+            TaskState::Cancelled
+        );
+        let shown = text(&run);
+        assert_eq!(shown.matches("↷ skipped").count(), 1, "{shown}");
+        assert!(shown.contains("⊘ cancelled"), "{shown}");
+        assert!(shown.contains("⊘ b"), "{shown}");
+        let detail = detail_of(&run, "b", Voice::default());
+        assert!(
+            detail.contains("⊘ b · cancelled: it never ran to its end"),
+            "{detail}"
+        );
+    }
+}
+
+/// A join: `a` gated by its `when:`, `f` running, and `d` waiting on both in the order the
+/// two marks are replaced with.
+const JOIN: &str = "nika: join\npermits: {}\ntasks:\n  plan:\n    invoke: { tool: \"nika:log\", args: { message: plan } }\n  a:\n    with: { p: \"${{ tasks.plan.output }}\" }\n    when: ${{ with.p == 'go' }}\n    invoke: { tool: \"nika:log\", args: { message: a } }\n  f:\n    invoke: { tool: \"nika:log\", args: { message: f } }\n  d:\n    after: { FIRST: success, SECOND: success }\n    invoke: { tool: \"nika:log\", args: { message: d } }\n";
+
+/// A leg of [`JOIN`], bound: `a` skipped by its own `when:`, `f` failed, and `d` cancelled at
+/// its gate by the producer it declares first, the one the runtime names; settled failed.
+fn joins_a_skip_and_a_failure(first: &str, second: &str) -> LiveRun {
+    let source = JOIN.replace("FIRST", first).replace("SECOND", second);
+    let look = crate::session::judge_for_tests("join.nika", "w".repeat(64), &source);
+    let mut run = LiveRun::asked("join.nika".to_owned(), false, true, Some(look));
+    run.apply(start(EXEC, &source));
+    run.apply(task(EXEC, 2, "task_started", "plan"));
+    run.apply(task(EXEC, 3, "task_completed", "plan"));
+    let skipped = r#"{"key":"task","value":"a"},{"key":"note","value":"when: closed (post-gate)"},{"key":"outcome","value":"{\"cause\":\"gate\",\"class\":\"skipped\",\"payload\":{}}"}"#;
+    run.apply(event(EXEC, 4, "task_skipped", skipped));
+    run.apply(task(EXEC, 5, "task_started", "f"));
+    run.apply(task(EXEC, 6, "task_failed", "f"));
+    let gate = format!(
+        r#"{{"key":"task","value":"d"}},{{"key":"note","value":"gate: an edge did not admit"}},{{"key":"blocked_by","value":"{first}"}}"#
+    );
+    run.apply(event(EXEC, 7, "task_cancelled", &gate));
+    run.apply(settled(EXEC, "failed"));
+    run
+}
+
+/// A task that waits on a task its own `when:` skipped AND on a task that failed stays
+/// cancelled in every view, whichever of the two it declares first: the frame names the first
+/// one, and a failure settled before the gate closed either way.
+#[test]
+fn a_task_that_waited_on_a_skip_and_a_failure_stays_cancelled_in_both_orders() {
+    for (first, second) in [("a", "f"), ("f", "a")] {
+        let run = joins_a_skip_and_a_failure(first, second);
+        assert_eq!(run.binding(), Binding::Same, "{first} first");
+        assert_eq!(run.task("d"), Some(TaskState::Cancelled));
+        assert_eq!(
+            run.reads_as("d", TaskState::Cancelled),
+            TaskState::Cancelled,
+            "{first} first"
+        );
+        let shown = text(&run);
+        assert_eq!(
+            shown.matches("↷ skipped").count(),
+            1,
+            "the chip of `a` only, {first} first\n{shown}"
+        );
+        assert!(shown.contains("⊘ cancelled"), "{first} first\n{shown}");
+        assert!(
+            shown.lines().any(|line| line == "  ⊘ d"),
+            "{first} first\n{shown}"
+        );
+        let detail = detail_of(&run, "d", Voice::default());
+        assert!(
+            detail.contains("⊘ d · cancelled: it never ran to its end"),
+            "{first} first\n{detail}"
+        );
+        assert!(!detail.contains("was skipped"), "{first} first\n{detail}");
+    }
+}

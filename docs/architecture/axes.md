@@ -65,11 +65,13 @@ crates + 1 WIP (nika-schema) in workspace order.
 ## Read-the-code commands
 
 ```bash
-# Every trait in nika-kernel's src
-grep -rn '^pub trait' crates/nika-kernel/src/
+# Every kernel trait · nika-kernel is the facade over the split crates
+# (the glob follows the next split · the facade and the mock declare none)
+grep -rn '^pub trait' crates/nika-kernel*/src/
 
-# Every #[trait_variant::make(...)] declaration
-grep -rn 'trait_variant::make' crates/nika-kernel/src/
+# Every #[trait_variant::make(...)] declaration · the attribute lines only,
+# not the rustdoc that mentions one
+grep -rn '^#\[trait_variant::make' crates/nika-kernel*/src/
 
 # Every impl of every kernel trait in the mock
 grep -rn 'impl .* for ' crates/nika-kernel-mock/src/

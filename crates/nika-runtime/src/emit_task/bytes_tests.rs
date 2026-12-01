@@ -175,13 +175,60 @@ fn the_projection_measures_the_decoded_bytes() {
     );
 }
 
+/// A text `nika:write` refuses is withheld without a measure: a length no
+/// padded text has, a sign outside the alphabet, padding out of its place.
 #[test]
 fn text_that_does_not_decode_is_withheld_without_a_measure() {
-    for not_base64 in ["not base64!", "AQID=", "AQI", "AP9oaR==", " AQID"] {
+    for not_base64 in [
+        "not base64!",
+        "AQID=",
+        "AQI",
+        "A",
+        " AQID",
+        "AQID\n",
+        "QUI-",
+        "QUI_",
+        "Q===",
+        "====",
+        "=UI=",
+        "QU=I",
+        "QUI=QUI=",
+        "QUI=AQID",
+    ] {
         assert_eq!(
             *journaled(&json!({"bytes_base64": not_base64, "len": 3})),
             json!({"bytes_base64": null, "bytes_withheld": {}, "len": 3}),
             "{not_base64:?}"
+        );
+    }
+}
+
+/// The sha256 of the two bytes `AB`, and of the byte `A`.
+const AB_SHA: &str = "38164fbd17603d73f696b8b4d72664d735bb6a7c88577687fd2ae33fd6964153";
+const A_SHA: &str = "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd";
+
+/// `nika:write` reads a last symbol whose unused low bits are set as it
+/// reads the symbol that has none set, so the journal measures the bytes
+/// such a text writes: two unused bits before one `=`, four before `==`.
+#[test]
+fn a_last_symbol_with_unused_bits_set_is_measured_as_it_is_written() {
+    let rows = [
+        ("", 0, NONE_SHA),
+        ("QUI=", 2, AB_SHA),
+        ("QUJ=", 2, AB_SHA),
+        ("QUK=", 2, AB_SHA),
+        ("QUL=", 2, AB_SHA),
+        ("QQ==", 1, A_SHA),
+        ("QR==", 1, A_SHA),
+        ("Qf==", 1, A_SHA),
+        (FOUR, 4, FOUR_SHA),
+        ("AP9oaR==", 4, FOUR_SHA),
+    ];
+    for (text, len, sha256) in rows {
+        assert_eq!(
+            *journaled(&json!({"bytes_base64": text})),
+            json!({"bytes_base64": null, "bytes_withheld": kept(len, sha256)}),
+            "{text:?}"
         );
     }
 }

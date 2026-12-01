@@ -486,3 +486,79 @@ async fn a_fan_out_over_bytes_names_its_items_by_length_and_digest() {
         error.message
     );
 }
+
+/// A task builds a tagged object around a text, the next one writes it.
+const TEXT_WRITE: &str = r#"nika: write-text
+permits:
+  tools: ["nika:jq", "nika:write"]
+  fs: { write: ["./out/**"] }
+tasks:
+  m:
+    invoke:
+      tool: "nika:jq"
+      args: { input: TEXT, expression: "{bytes_base64: ., len: 0}" }
+  w:
+    with: { b: "${{ tasks.m.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}", create_dirs: true } }
+"#;
+
+/// Every text of at most four characters over an alphabet that holds a
+/// symbol with no unused bit set, two with some set, and the padding sign.
+fn short_texts() -> Vec<String> {
+    let mut texts = vec![String::new()];
+    let mut last = texts.clone();
+    for _ in 0..4 {
+        last = (last.iter())
+            .flat_map(|head| ['Q', 'R', 'f', '='].map(|sign| format!("{head}{sign}")))
+            .collect();
+        texts.extend(last.iter().cloned());
+    }
+    texts
+}
+
+/// The journal measures a text exactly when `nika:write` writes it, and as
+/// the bytes it writes: a last symbol whose unused bits are set included.
+#[tokio::test]
+async fn the_journal_measures_the_bytes_a_write_writes() {
+    let mut texts = short_texts();
+    texts.extend(
+        [
+            "AP9oaQ==",
+            "AP9oaR==",
+            "QUI=QUI=",
+            "QUI=AQID",
+            "not base64!",
+            " AQID",
+            "AQID\n",
+            "QUI-",
+            "QUI_",
+        ]
+        .map(str::to_owned),
+    );
+    let (mut written, mut refused) = (Vec::new(), 0);
+    for text in &texts {
+        let yaml = TEXT_WRITE.replace("TEXT", &json!(text).to_string());
+        let fs = MockFs::new();
+        let (outcome, events) = run_yaml(&yaml, &fs, None).await;
+        let made = frame(&events, EventKind::TaskCompleted, "m");
+        let kept = carried(made, fields::OUTPUT)["bytes_withheld"].clone();
+        if let Ok(bytes) = fs.read(std::path::Path::new(COPY)).await {
+            assert!(outcome.ok, "{text:?}: {events:?}");
+            let measure = json!({"len": bytes.len(), "sha256": sha256_hex(&bytes)});
+            assert_eq!(kept, measure, "{text:?} is written as {bytes:?}");
+            written.push(text.as_str());
+        } else {
+            assert!(!outcome.ok, "{text:?}: {events:?}");
+            assert_eq!(kept, json!({}), "{text:?} is refused by the write");
+            refused += 1;
+        }
+    }
+    // Of the short texts: none, four symbols, three and `=`, two and `==`.
+    assert_eq!(
+        (written.len(), refused),
+        (1 + 81 + 27 + 9 + 2, 84 + 139 + 7)
+    );
+    for unused_bits_set in ["QR==", "Qf==", "QQR=", "QQf=", "AP9oaR=="] {
+        assert!(written.contains(&unused_bits_set), "{unused_bits_set}");
+    }
+}

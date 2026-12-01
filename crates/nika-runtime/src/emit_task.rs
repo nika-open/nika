@@ -20,12 +20,13 @@ const BYTES_TAG: &str = "bytes_base64";
 
 /// The value a frame journals for a success `value`: the same value, where
 /// every object whose `bytes_base64` is a string, at any depth, keeps its
-/// other keys and carries `bytes_base64: null` and `bytes_withheld`, the
-/// `len` and `sha256` (hex) of the decoded bytes, or `{}` when the text is
-/// not base64. The journal says that bytes moved and which, never the bytes,
-/// so a frame stays small whatever the size of the file. Borrowed when the
-/// value holds no such object: its journaled text is the one it always had.
-/// The live record keeps the bytes for the tasks that read them.
+/// other keys and carries `bytes_base64: null` and `bytes_withheld`: the
+/// `len` and `sha256` (hex) of the bytes `nika:write` would write from that
+/// text, or `{}` when the write would refuse it. The journal says that bytes
+/// moved and which, never the bytes, so a frame stays small whatever the
+/// size of the file. Borrowed when the value holds no such object: its
+/// journaled text is the one it always had. The live record keeps the bytes
+/// for the tasks that read them.
 pub(crate) fn journaled(value: &Value) -> Cow<'_, Value> {
     if holds_bytes(value) {
         Cow::Owned(without_bytes(value))
@@ -84,12 +85,21 @@ fn without_bytes(value: &Value) -> Value {
     }
 }
 
-/// What the journal keeps of the bytes `encoded` carries: their length and
-/// their sha256 (hex), or `{}` when the text is not standard padded base64
-/// (what `nika:read` writes and `nika:write` accepts).
+/// How `nika:write` reads the text of a tagged object: the standard
+/// alphabet, `=` padding to a multiple of four, and a last symbol read for
+/// its used bits only, whatever its unused low bits hold. The tests of the
+/// crate hold this against the write itself, text by text.
+const AS_A_WRITE_READS: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    base64::engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+);
+
+/// What the journal keeps of the bytes `encoded` carries: the length and the
+/// sha256 (hex) of the bytes `nika:write` would write from that text, or
+/// `{}` when the write would refuse it.
 fn measure(encoded: &str) -> Value {
     use base64::Engine as _;
-    match base64::engine::general_purpose::STANDARD.decode(encoded) {
+    match AS_A_WRITE_READS.decode(encoded) {
         Ok(bytes) => json!({
             "len": bytes.len(),
             "sha256": nika_event::source_id::sha256_hex(&bytes),

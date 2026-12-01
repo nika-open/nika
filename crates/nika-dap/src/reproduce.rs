@@ -213,11 +213,39 @@ fn outputs_equal(rec: Option<&str>, new: Option<&str>) -> bool {
                 serde_json::from_str::<serde_json::Value>(r),
                 serde_json::from_str::<serde_json::Value>(n),
             ) {
-                (Ok(rv), Ok(nv)) => rv == nv,
+                (Ok(rv), Ok(nv)) => rv == nv || same_bytes(&rv, &nv),
                 _ => r == n,
             }
         }
         _ => false,
+    }
+}
+
+/// Whether two outputs that differ as recorded are the same value recorded
+/// two ways: an engine that journaled opaque bytes inline against one that
+/// journals their length and digest. Both sides are read through the
+/// projection a journal is written through, so the bytes compare by digest.
+/// A text no digest was taken of proves nothing either way: such a pair
+/// stays different.
+fn same_bytes(rec: &serde_json::Value, new: &serde_json::Value) -> bool {
+    let (rec, new) = (
+        nika_runtime::resume::journaled(rec),
+        nika_runtime::resume::journaled(new),
+    );
+    rec == new && every_measure_is_stated(&rec)
+}
+
+/// Whether every `bytes_withheld` in `value` states a digest.
+fn every_measure_is_stated(value: &serde_json::Value) -> bool {
+    use nika_runtime::resume::fields::BYTES_WITHHELD;
+    match value {
+        serde_json::Value::Array(items) => items.iter().all(every_measure_is_stated),
+        serde_json::Value::Object(map) => {
+            map.get(BYTES_WITHHELD)
+                .is_none_or(|kept| kept.get("sha256").is_some())
+                && map.values().all(every_measure_is_stated)
+        }
+        _ => true,
     }
 }
 
@@ -505,6 +533,69 @@ mod tests {
         let fresh = vec![completed(2, "a", "d", "i", "{\"y\":2,\"x\":1}")];
         let report = compare(&recorded, &fresh);
         assert_eq!(report.rows[0].verdict, Verdict::Reproduced);
+    }
+
+    /// The four bytes `00 ff 68 69` as an engine that journaled bytes inline
+    /// recorded them, and as a journal holds them since.
+    const INLINE: &str = r#"{"bytes_base64":"AP9oaQ==","len":4}"#;
+    const WITHHELD: &str = r#"{"bytes_base64":null,"bytes_withheld":{"len":4,"sha256":"c2e3bc8f9da2ee3ce16154800840a917a9effdcbf1020f6346412903055afa51"},"len":4}"#;
+    /// Four other bytes (`00 ff 68 6a`), inline.
+    const OTHER: &str = r#"{"bytes_base64":"AP9oag==","len":4}"#;
+
+    fn verdict_of(recorded: &str, fresh: &str) -> Verdict {
+        let recorded = vec![completed(1, "r", "d", "i", recorded)];
+        let fresh = vec![completed(2, "r", "d", "i", fresh)];
+        compare(&recorded, &fresh).rows.remove(0).verdict
+    }
+
+    #[test]
+    fn the_same_bytes_reproduce_across_the_two_ways_a_journal_holds_them() {
+        for (recorded, fresh) in [
+            (INLINE, WITHHELD),
+            (WITHHELD, INLINE),
+            (INLINE, INLINE),
+            (WITHHELD, WITHHELD),
+        ] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Reproduced,
+                "{recorded} · {fresh}"
+            );
+        }
+        // At any depth, beside values that hold no bytes.
+        let nested = |page: &str| format!(r#"{{"n":1,"pages":[{page},"kept"]}}"#);
+        assert_eq!(
+            verdict_of(&nested(INLINE), &nested(WITHHELD)),
+            Verdict::Reproduced
+        );
+    }
+
+    #[test]
+    fn other_bytes_do_not_reproduce_however_a_journal_holds_them() {
+        for (recorded, fresh) in [(OTHER, WITHHELD), (WITHHELD, OTHER), (OTHER, INLINE)] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Nondeterministic,
+                "{recorded} · {fresh}"
+            );
+        }
+        // A text no digest was taken of: two of them recorded inline differ
+        // as they always did, and one is never shown equal to a journal
+        // that kept no digest of it.
+        let torn = r#"{"bytes_base64":"not base64!"}"#;
+        let unmeasured = r#"{"bytes_base64":null,"bytes_withheld":{}}"#;
+        for (recorded, fresh) in [
+            (torn, r#"{"bytes_base64":"nor this"}"#),
+            (torn, unmeasured),
+            (unmeasured, torn),
+        ] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Nondeterministic,
+                "{recorded} · {fresh}"
+            );
+        }
+        assert_eq!(verdict_of(unmeasured, unmeasured), Verdict::Reproduced);
     }
 
     #[test]

@@ -16,6 +16,10 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHIM="$HERE/../guard-run.sh"
+if ! PATH=/usr/bin:/bin command -v python3 >/dev/null 2>&1; then
+  echo "FAIL guard-run-deadline.test: python3 is absent, so nothing was asserted" >&2
+  exit 1
+fi
 root="$(mktemp -d)"
 root="$(cd "$root" && pwd -P)"
 cleanup() {
@@ -43,6 +47,19 @@ chmod +x "$root/slow/nika" "$root/fast/nika"
 cursor='{"command":"nika run flow.nika","cwd":"/tmp"}'
 claude='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"nika run flow.nika"},"cwd":"/tmp"}'
 
+# The signals the hook turns into its blocking exit, which the cases send.
+signals='HUP INT QUIT TERM PIPE ALRM USR1 USR2 XCPU XFSZ VTALRM PROF'
+# A signal ignored when a shell starts can be neither trapped nor reset by
+# that shell, and it stays ignored across exec: a CI runner that starts its
+# jobs with SIGPIPE ignored would hand the hook a PIPE that cannot stop it.
+# So the hook's bash starts with each of these signals at its default
+# action, set by the last program before it, as a host that stops a hook
+# with one of them starts it.
+defaults='import os, signal, sys
+for name in sys.argv[1].split():
+    signal.signal(getattr(signal, "SIG" + name), signal.SIG_DFL)
+os.execv(sys.argv[2], sys.argv[2:])'
+
 # shim <name> <judge dir> <payload> [tmpdir] [signal]: run the shim in a
 # process group of its own (job control), so whatever it leaves behind can be
 # found afterwards. With a signal, send it to the shim once its judge has
@@ -58,7 +75,8 @@ shim() {
   set -m
   env -i PATH="$judge:/usr/bin:/bin" HOME="$root/home" XDG_STATE_HOME="$root/state" \
     TMPDIR="$tmp" NIKA_TEST_PIDS="$root/$name.pids" \
-    /bin/bash "$SHIM" <"$root/$name.in" >"$root/$name.out" 2>"$root/$name.err" &
+    python3 -I -c "$defaults" "$signals" /bin/bash "$SHIM" \
+    <"$root/$name.in" >"$root/$name.out" 2>"$root/$name.err" &
   pid=$!
   set +m
   printf '%s\n' "$pid" >"$root/$name.pgid"
@@ -171,7 +189,7 @@ done
 # The signal trap is the first command after the clean-PATH block, so no
 # step of the hook runs before it: read from the hook itself, then shown
 # with a copy that signals itself right before the next step after it.
-trap_line="trap 'exit 2' HUP INT QUIT TERM PIPE ALRM USR1 USR2 XCPU XFSZ VTALRM PROF"
+trap_line="trap 'exit 2' $signals"
 first="$(awk 'found && $0 !~ /^(#|$)/ { print; exit } /^# <<< nika-clean-path$/ { found = 1 }' "$SHIM")"
 [ "$first" = "$trap_line" ] && ok=yes || ok=no
 check "the signal trap is the first command after the PATH block" "$ok" "first command: $first"
@@ -251,11 +269,24 @@ leftover="$(find "$root/proj/tmp" -mindepth 1)"
 check "a relative TMPDIR: nothing of the hook's goes in the project" "$ok" "seen: $(cat "$root/peek.seen") left: $leftover"
 
 # A verdict the hook cannot write is no answer: with its stdout closed, an
-# allow the judge gave ends the hook with the blocking exit, not 0.
+# allow the judge gave ends the hook with the blocking exit, not 0. The
+# last shell before the hook closes that stdout: a launcher in between can
+# open /dev/null on a standard descriptor it finds closed (env from uutils
+# coreutils, as on Ubuntu 26.04, does), and the verdict would then be
+# written there whole. A probe started the same way shows that nothing
+# can be written to the stdout the hook is given.
+# closed_stdout <program>...: run it like the hook, its stdout closed.
+closed_stdout() {
+  env -i PATH="$root/fast:/usr/bin:/bin" HOME="$root/home" XDG_STATE_HOME="$root/state" \
+    TMPDIR="$root/tmp" /bin/bash -c 'exec "$@" >&-' closed "$@"
+}
+probe_rc=0
+closed_stdout /bin/bash -c 'printf x' 2>/dev/null || probe_rc=$?
+[ "$probe_rc" = 1 ] && ok=yes || ok=no
+check "control: what starts that way cannot write to its stdout" "$ok" "printf returned $probe_rc"
 printf '%s' "$claude" >"$root/closed.in"
 closed_rc=0
-env -i PATH="$root/fast:/usr/bin:/bin" HOME="$root/home" XDG_STATE_HOME="$root/state" \
-  TMPDIR="$root/tmp" /bin/bash "$SHIM" <"$root/closed.in" >&- 2>"$root/closed.err" || closed_rc=$?
+closed_stdout /bin/bash "$SHIM" <"$root/closed.in" 2>"$root/closed.err" || closed_rc=$?
 [ "$closed_rc" = 2 ] && ok=yes || ok=no
 check "a verdict that cannot be written ends the hook with the blocking exit" "$ok" "rc=$closed_rc stderr=$(cat "$root/closed.err")"
 

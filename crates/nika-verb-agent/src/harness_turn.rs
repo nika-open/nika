@@ -318,9 +318,9 @@ impl SessionSpent {
     /// unless its counts show output, so a task whose only prompt met it reports nothing, and
     /// a repair whose second prompt met it reports the first prompt alone; with output it
     /// counts as any failed turn does. A pause at the permission gate is read the same way:
-    /// its ask is a beat only a prompted turn sends, so the paused attempt is one call, of
-    /// unknown counts unless the turn reported some before it asked (the attempt that runs
-    /// when the person answers counts its own).
+    /// its ask is a beat only a prompted turn sends, and a turn asks before it has an outcome,
+    /// so the paused attempt is one call of unknown counts (the attempt that runs when the
+    /// person answers counts its own).
     pub(crate) fn failed(&mut self, input: &AgentInput, observer: &dyn crate::AgentObserver) {
         let current = match (self.current.take(), self.prompted) {
             (Some(turn), _) if !self.unavailable || turn.shows_output => Some(turn),

@@ -443,7 +443,10 @@ impl RunView {
             .count()
     }
 
-    /// Fold one event into the view (the ONLY mutation path).
+    /// Fold one event into the view (the ONLY mutation path). A view folds one leg, one
+    /// journal: `workflow_started` leaves the call counts and the total as they are, which is
+    /// right only because every run and every replay builds its own view, so what a pause
+    /// frame settled never rides into the leg that continues it.
     pub fn apply(&mut self, event: &Event) {
         let ts = event.timestamp.unix_ms();
         let first = *self.first_ts_ms.get_or_insert(ts);

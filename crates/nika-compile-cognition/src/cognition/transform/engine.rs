@@ -4,15 +4,19 @@
 //! capability-filtered std, jaq-json, the runtime's std shadows `nika_cap::JQ_STD_SHADOWS`, the
 //! fixed run-start clock and the input-bound variables), assembled once. [`run`] judges a seat's
 //! program; [`run_with`] runs the same language with natives only a private probe copy may call.
+//! Both evaluate on the guarded stack every jq evaluation of the engine runs on
+//! (`nika_dataflow::jq::guarded`): a seat's program whose terms recurse past it is a refusal the
+//! seat repairs from, where it used to end the process that asked.
 
 use super::Refusal;
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};
-use jaq_core::{Compiler, Ctx, Vars, data as jaq_data};
+use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
+use nika_dataflow::jq::{Guarded, Segment, guarded};
 use serde_json::Value;
 
-/// The engine's data: jaq's lookup-table context over JSON values.
-pub(super) type Data = jaq_data::JustLut<Val>;
+/// The engine's data: JSON values, and a lookup table whose every read checks the stack left.
+pub(super) type Data = Guarded;
 
 /// The most output bytes a verification run may produce (the runtime's own ceiling is
 /// larger; an example is small by construction).
@@ -40,6 +44,22 @@ pub(super) fn run_with(
             format!("jq program refused — {bound}")
         })
     })?;
+    // It evaluates by recursion too: compile, run and render on a guarded stack of their own.
+    guarded(|segment| run_on(segment, program, input, extra)).unwrap_or_else(|bound| {
+        Err(Refusal(format!(
+            "the program fails on the example: jq evaluation stopped — {bound}"
+        )))
+    })
+}
+
+/// Compile `program` with `extra` natives, run it over `input` and render its single value, on
+/// `segment`: every value, iterator and table jaq builds here is dropped before this returns.
+fn run_on(
+    segment: &Segment,
+    program: &str,
+    input: &Value,
+    extra: impl IntoIterator<Item = jaq_core::native::Fun<Data>>,
+) -> Result<Value, Refusal> {
     let val = to_val(input)?;
     let (names, vals) = variables(input)?;
     let corrections = jaq_core::load::parse(nika_cap::JQ_STD_SHADOWS, |p| p.defs())
@@ -83,7 +103,7 @@ pub(super) fn run_with(
                 render_compile(&errs)
             ))
         })?;
-    let ctx = Ctx::<jaq_data::JustLut<Val>>::new(
+    let ctx = segment.ctx(
         &filter.lut,
         Vars::new(std::iter::once(Val::from(1_700_000_000_isize)).chain(vals)),
     );
@@ -187,8 +207,93 @@ fn render_compile<U>(errs: &[(File<&str, ()>, Vec<(&str, U)>)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{run, run_with};
+    use super::{Refusal, run, run_with};
     use serde_json::json;
+
+    /// The variable that tells this test binary it runs as a test's child.
+    const CHILD: &str = "NIKA_JQ_STACK_CHILD";
+
+    /// A seat's program whose recursion never ends, or goes as deep as its example, is a refusal
+    /// the seat repairs from: what stopped it, the stack one evaluation is given and what to do.
+    /// The four shapes are those of `nika-dataflow`'s guard tests: a definition, a closure, a
+    /// recursion over the input and a generator, none in tail position, each within the bound on
+    /// a program's text. They run from a thread smaller than any worker, a 1 MiB one and a
+    /// worker's 2 MiB, in a child: a program that ends the child fails this test, never the test
+    /// runner.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "the test binary starts itself as a child and reads the one variable it set"
+    )]
+    fn a_program_that_recurses_too_deep_is_a_refusal_the_seat_repairs_from() {
+        if std::env::var_os(CHILD).is_none() {
+            let path = concat!(
+                module_path!(),
+                "::a_program_that_recurses_too_deep_is_a_refusal_the_seat_repairs_from"
+            );
+            let name = path.split_once("::").map_or(path, |(_, name)| name);
+            let child = std::process::Command::new(std::env::current_exe().expect("the binary"))
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the child starts");
+            let said = String::from_utf8_lossy(&child.stderr);
+            assert!(
+                child.status.success(),
+                "a seat's program ended the child ({}): {said:.2000}",
+                child.status
+            );
+            assert!(
+                String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "the child ran the test"
+            );
+            return;
+        }
+        let shapes = [
+            ("def f: 1 + f; f", json!(null)),
+            (
+                "def apply(f): f + 0; \
+                 def nest($n): if $n == 0 then 0 else apply(nest($n - 1)) end; \
+                 nest(1000000)",
+                json!(null),
+            ),
+            (
+                "def down: if . == 0 then 0 else (. - 1 | down) + 1 end; down",
+                json!(1_000_000),
+            ),
+            ("def each: ((1, 2) | each) + 1; each", json!(null)),
+        ];
+        for stack in [256_usize << 10, 1 << 20, 2 << 20] {
+            let shapes = shapes.clone();
+            let worker = std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn(move || {
+                    for (program, input) in shapes {
+                        assert_eq!(nika_cap::jq_program_bound(program), Ok(()), "{program}");
+                        let Err(Refusal(reason)) = run(program, &input) else {
+                            panic!("{program} was not refused");
+                        };
+                        assert!(
+                            reason.starts_with(
+                                "the program fails on the example: jq evaluation stopped — the \
+                                 program recursed deeper than the 16 MiB of stack one jq \
+                                 evaluation is given"
+                            ) && reason.ends_with("or split the step across tasks"),
+                            "{program} from a {stack}-byte thread: {reason}"
+                        );
+                        assert_eq!(
+                            run_with(program, &input, []),
+                            Err(Refusal(reason)),
+                            "{program}"
+                        );
+                    }
+                    assert_eq!(run(".a + 1", &json!({"a": 1})), Ok(json!(2)));
+                })
+                .expect("the worker starts");
+            worker.join().expect("the worker returns");
+        }
+    }
 
     /// One language: the verifier's runner and the extensible builder with no natives answer
     /// alike, strict `tonumber`, the `scan` shadow, the fixed clock and withheld effects included.

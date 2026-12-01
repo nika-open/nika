@@ -4453,6 +4453,7 @@ dependencies = [
  "nika-cap",
  "nika-catalog",
  "nika-chart",
+ "nika-dataflow",
  "nika-exec-runner",
  "nika-extract",
  "nika-fs",
@@ -4823,6 +4824,7 @@ dependencies = [
  "nika-compile-fidelity",
  "nika-compile-reader",
  "nika-compile-seats",
+ "nika-dataflow",
  "nika-kernel",
  "nika-pack",
  "nika-providers",
@@ -4940,6 +4942,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "stacker",
  "thiserror 2.0.21",
 ]
 

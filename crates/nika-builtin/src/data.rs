@@ -9,9 +9,10 @@
 //! stdlib/builtins-v0.1.md`, never restated.
 
 use jaq_core::load::{Arena, Error as JqLoadError, File, Loader};
-use jaq_core::{Compiler, Ctx, Vars, data as jaq_data};
+use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
 use nika_cap::{HashAlgorithm, HashEncoding, JqClock};
+use nika_dataflow::jq::{Segment, guarded};
 use nika_kernel::runtime::tool_executor::ToolResult;
 use sha2::Digest;
 
@@ -20,8 +21,13 @@ use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str, strict_bool}
 // ─── nika:jq · the transform + extraction primitive ─────────────────────
 
 /// The rendered-output ceiling for one jq value (16 MiB) — bounds the
-/// string + re-parse allocations on a model-controlled `expression:`. jaq's
-/// INTERNAL cost is NOT bounded here (jaq-core 3.1.0 has no eval-budget hook +
+/// string + re-parse allocations on a model-controlled `expression:`. Of jaq's
+/// INTERNAL cost, the stack its terms recurse on IS checked: the evaluation
+/// runs on a guarded stack of its own (`nika_dataflow::jq::guarded`), and a
+/// program whose terms recurse past it is a typed failure where it used to end
+/// the process. A program can still end the process by building a structure
+/// nested deeper than the stack can release; evaluation time and memory are
+/// not bounded here either (jaq-core 3.1 has no eval-budget hook +
 /// `spawn_blocking` can't be cancelled): the streaming case is caught by the
 /// exactly-one-value law below, but `[range(1e12)]` materializes in-jaq first.
 /// Real fix = jaq step-budget or subprocess rlimit (deferred · spec §4 gaps).
@@ -47,9 +53,26 @@ pub(crate) fn jq_with_clock(args: &Args, clock: JqClock) -> BuiltinOutcome {
         .get("input")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
+    // It evaluates by recursion too: compile, run and render on a guarded stack of their own.
+    guarded(|segment| jq_on(segment, program, &input, clock)).unwrap_or_else(|bound| {
+        Err(BuiltinFailure::new(
+            C,
+            format!("jq evaluation stopped — {bound}"),
+        ))
+    })
+}
 
-    let val = to_val(&input)?;
-    let (var_names, var_vals) = input_variables(&input)?;
+/// Compile `program`, run it over `input` and render its single value, on `segment`: every
+/// value, iterator and table jaq builds here is dropped before this returns.
+fn jq_on(
+    segment: &Segment,
+    program: &str,
+    input: &serde_json::Value,
+    clock: JqClock,
+) -> BuiltinOutcome {
+    const C: &str = "NIKA-BUILTIN-JQ-001";
+    let val = to_val(input)?;
+    let (var_names, var_vals) = input_variables(input)?;
 
     let defs = jaq_core::defs()
         .chain(
@@ -90,13 +113,13 @@ pub(crate) fn jq_with_clock(args: &Args, clock: JqClock) -> BuiltinOutcome {
             )
         })?;
 
-    let ctx = Ctx::<jaq_data::JustLut<Val>>::new(
+    let ctx = segment.ctx(
         &filter.lut,
         Vars::new(std::iter::once(Val::from(clock.unix_seconds())).chain(var_vals)),
     );
     let mut single: Option<serde_json::Value> = None;
     for result in filter.id.run((ctx, val.clone())) {
-        let value = unwrap_without_exit(result, &val, &input)?;
+        let value = unwrap_without_exit(result, &val, input)?;
         // The exactly-one law fires BEFORE serializing a second value —
         // a long stream never pays per-element render cost past the law.
         if single.is_some() {

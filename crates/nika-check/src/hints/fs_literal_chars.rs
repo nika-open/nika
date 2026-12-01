@@ -13,11 +13,12 @@
 //! its author learned it when the run refused the read.
 //!
 //! The hint says how the entry reads, before that run. It is drawn by what
-//! looks like an attempted pattern: a `?`, or a `[`…`]` that holds a
-//! character class (a range such as `0-9`, or a leading `!` or `^`). A name
-//! with brackets around a title, an index or a date draws none. The hint
-//! changes no verdict: a name that really holds these characters is granted
-//! exactly as written, and the hint says that too.
+//! looks like an attempted pattern: a `?`, or a `[`…`]` with no white space
+//! in it that holds a range (`0-9`), opens with `!` or `^`, holds a POSIX
+//! class (`[:digit:]`) or is at most three characters long (`[Rr]`). A
+//! longer name in brackets, a title or a date, draws none. The hint changes
+//! no verdict: a name that really holds these characters is granted exactly
+//! as written, and the hint says that too.
 
 use nika_schema::raw::RawWorkflow;
 
@@ -81,7 +82,7 @@ fn patterns(entry: &str) -> Vec<String> {
                 rest = after;
                 continue;
             }
-            match after.split_once(']') {
+            match bracket(after) {
                 Some((content, tail)) if !content.contains('*') && is_class(content) => {
                     note(&format!("[{content}]"));
                     rest = tail;
@@ -93,14 +94,46 @@ fn patterns(entry: &str) -> Vec<String> {
     found
 }
 
-/// Is the content of a `[`…`]` a character class of a shell: a leading `!`
-/// or `^` before at least one character, or a range ([`is_range`])?
+/// The content of the bracket pair opened just before `after`, and what
+/// follows its `]`. A POSIX class inside the pair (`[:digit:]`) is read
+/// whole, so the `]` that ends it does not close the pair.
+fn bracket(after: &str) -> Option<(&str, &str)> {
+    let mut at = 0;
+    while let Some(rest) = after.get(at..).filter(|rest| !rest.is_empty()) {
+        if let Some(end) = posix_class_len(rest) {
+            at += end;
+        } else if let Some(tail) = rest.strip_prefix(']') {
+            return Some((&after[..at], tail));
+        } else {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
+}
+
+/// The length of the POSIX class `text` opens with (`[:name:]`, the name
+/// made of ASCII letters), if it opens with one.
+fn posix_class_len(text: &str) -> Option<usize> {
+    let name = text.strip_prefix("[:")?;
+    let end = name.find(":]")?;
+    (end > 0 && name[..end].chars().all(|c| c.is_ascii_alphabetic())).then_some(end + 4)
+}
+
+/// Is the content of a `[`…`]` what a shell reads as a character class? It
+/// holds no white space, and it is at most three characters long, opens
+/// with `!` or `^`, holds a POSIX class, or holds a range ([`is_range`]).
+/// An empty pair is none.
 fn is_class(content: &str) -> bool {
     let chars: Vec<char> = content.chars().collect();
-    if chars.len() > 1 && matches!(chars[0], '!' | '^') {
-        return true;
+    if chars.is_empty() || chars.iter().any(|c| c.is_whitespace()) {
+        return false;
     }
-    (1..chars.len().saturating_sub(1)).any(|dash| chars[dash] == '-' && is_range(&chars, dash))
+    chars.len() <= 3
+        || matches!(chars[0], '!' | '^')
+        || content
+            .char_indices()
+            .any(|(at, _)| posix_class_len(&content[at..]).is_some())
+        || (1..chars.len() - 1).any(|dash| chars[dash] == '-' && is_range(&chars, dash))
 }
 
 /// Is the `-` at `dash` the middle of a range: two digits, two lower-case
@@ -191,17 +224,19 @@ mod tests {
         )
     }
 
-    /// An entry that holds what a shell reads as a pattern, a `?` or a
-    /// character class, is told how it reads: what it holds, that only `*`
-    /// and `**` are wildcards, and what the entry therefore matches. The
-    /// read entries come first. A bracketed name in the same entry
-    /// (`p[1].txt`) is not named.
+    /// An entry that holds what a shell reads as a pattern is told how it
+    /// reads: what it holds, that only `*` and `**` are wildcards, and what
+    /// the entry therefore matches. The read entries come first. Each form
+    /// is drawn on both sides: a `?`, a range, a leading `!` or `^`, a POSIX
+    /// class, and a bracket pair of at most three characters.
     #[test]
     fn an_entry_that_reads_like_a_shell_pattern_is_told_how_it_reads() {
         let hints = hints_under(
             "permits:\n  tools: [\"nika:jq\"]\n  fs:\n    read: [\"./[0-9] - Part*/**\", \
-             \"./in/**\", \"./ch?pter-*/p[1].txt\", \"./[!_]*/[a-z0-9].md\"]\n    write: \
-             [\"./out/page-?.png\", \"./out/*\", \"./out/[^.]*/x\", \"./out/[A-Z][0-9]/**\"]\n",
+             \"./in/**\", \"./ch?pter-*/p[1].txt\", \"./[!_]*/[a-z0-9].md\", \
+             \"./[Rr]eadme.md\", \"./img[123].png\", \"./[[:digit:]]*/**\"]\n    write: \
+             [\"./out/page-?.png\", \"./out/*\", \"./out/[^.]*/x\", \"./out/[A-Z][0-9]/**\", \
+             \"./out/[[:alpha:]]*.txt\", \"./out/v[12]/**\"]\n",
         );
         let told: Vec<(&str, Option<&str>, &str, &str)> = hints
             .iter()
@@ -216,12 +251,25 @@ mod tests {
             .collect();
         let expected = [
             advice("read", "./[0-9] - Part*/**", "`[0-9]`", "`[0-9] - Part`"),
-            advice("read", "./ch?pter-*/p[1].txt", "`?`", "`ch?pter-`"),
+            advice(
+                "read",
+                "./ch?pter-*/p[1].txt",
+                "`?` and `[1]`",
+                "`ch?pter-` and `p[1].txt`",
+            ),
             advice(
                 "read",
                 "./[!_]*/[a-z0-9].md",
                 "`[!_]` and `[a-z0-9]`",
                 "`[!_]` and `[a-z0-9].md`",
+            ),
+            advice("read", "./[Rr]eadme.md", "`[Rr]`", "`[Rr]eadme.md`"),
+            advice("read", "./img[123].png", "`[123]`", "`img[123].png`"),
+            advice(
+                "read",
+                "./[[:digit:]]*/**",
+                "`[[:digit:]]`",
+                "`[[:digit:]]`",
             ),
             advice("write", "./out/page-?.png", "`?`", "`page-?.png`"),
             advice("write", "./out/[^.]*/x", "`[^.]`", "`[^.]`"),
@@ -231,6 +279,13 @@ mod tests {
                 "`[A-Z]` and `[0-9]`",
                 "`[A-Z][0-9]`",
             ),
+            advice(
+                "write",
+                "./out/[[:alpha:]]*.txt",
+                "`[[:alpha:]]`",
+                "`[[:alpha:]]`",
+            ),
+            advice("write", "./out/v[12]/**", "`[12]`", "`v[12]`"),
         ];
         let expected: Vec<(&str, Option<&str>, &str, &str)> = expected
             .iter()
@@ -239,32 +294,44 @@ mod tests {
         assert_eq!(told, expected);
     }
 
-    /// What reads like a pattern of a shell, entry by entry: a `?`, a
-    /// range standing on its own, a leading `!` or `^`. A title, an index,
-    /// a date, a span, a word with a dash and a lone bracket do not.
+    /// What reads like a pattern of a shell, entry by entry. A `?` does. A
+    /// bracket pair does when its content holds no white space and is a
+    /// range standing on its own, opens with `!` or `^`, holds a POSIX
+    /// class, or is at most three characters long. A longer name in
+    /// brackets does not: a title, a date, a span of years, a word with a
+    /// dash. Neither does a pair that holds a space or a `*`, an empty
+    /// pair, or a lone bracket.
     #[test]
-    fn a_class_is_a_range_or_a_negation_and_a_name_is_neither() {
+    fn what_reads_like_a_shell_pattern_entry_by_entry() {
         let rows: &[(&str, &[&str])] = &[
             ("./[0-9]*/**", &["[0-9]"]),
             ("./[a-z]", &["[a-z]"]),
             ("./[A-Za-z0-9_]", &["[A-Za-z0-9_]"]),
             ("./[0-9a-f]", &["[0-9a-f]"]),
-            ("./[!abc]", &["[!abc]"]),
+            ("./[!abcd]", &["[!abcd]"]),
             ("./[^.]*", &["[^.]"]),
+            ("./[[:digit:]]*/**", &["[[:digit:]]"]),
+            ("./[[:alpha:][:digit:]_]x", &["[[:alpha:][:digit:]_]"]),
+            ("./[Rr]eadme.md", &["[Rr]"]),
+            ("./img[123].png", &["[123]"]),
+            ("./p[1].txt", &["[1]"]),
+            ("./[v2]/x", &["[v2]"]),
+            ("./[a-]", &["[a-]"]),
+            ("./[!]", &["[!]"]),
+            ("./[é]", &["[é]"]),
             ("./a?b/c?d", &["?"]),
             ("./[0-9]/[0-9]/?", &["[0-9]", "?"]),
             ("./é[0-9]é?", &["[0-9]", "?"]),
             ("./[Group] Title/**", &[]),
-            ("./p[1].txt", &[]),
+            ("./[A-B test]/x", &[]),
+            ("./[a b]/x", &[]),
+            ("./[!not this]/x", &[]),
             ("./[2024-05] report", &[]),
             ("./[2020-2024]", &[]),
             ("./[pre-release]", &[]),
-            ("./[9-0]", &[]),
-            ("./[a-Z]", &[]),
-            ("./[-a]", &[]),
-            ("./[a-]", &[]),
-            ("./[!]", &[]),
+            ("./[TODO]", &[]),
             ("./[*a-z]", &[]),
+            ("./[]", &[]),
             ("./a]b", &[]),
             ("./x[/0-9]", &[]),
             ("./in/**", &[]),
@@ -274,17 +341,17 @@ mod tests {
         }
     }
 
-    /// A name that holds brackets draws no hint, on either side: a title in
-    /// brackets, an index, a date, a span of years, a lone bracket. Neither
-    /// does an entry of names and stars, a file with no `fs:` block, or one
-    /// with no `permits:`.
+    /// A longer name in brackets draws no hint, on either side: a title, a
+    /// pair that holds a space, a date, a span of years, a word with a dash,
+    /// a lone bracket. Neither does an entry of names and stars, a file with
+    /// no `fs:` block, or one with no `permits:`.
     #[test]
     fn a_bracketed_name_draws_no_hint() {
         for permits in [
             "permits:\n  tools: [\"nika:jq\"]\n  fs:\n    read: [\"./[Group] Title/**\", \
-             \"./notes/p[1].txt\", \"./[2024-05] report/*\", \"./[2020-2024]/**\", \
+             \"./[A-B test]/x\", \"./[2024-05] report/*\", \"./[2020-2024]/**\", \
              \"./[pre-release]/x\", \"./a]b/**\", \"./x[/y\"]\n    write: \
-             [\"./out/[Group] Title/**\", \"./out/a[1].txt\", \"./out/[v2]/*\"]\n",
+             [\"./out/[Group] Title/**\", \"./out/[A-B test]/x\", \"./out/[draft]/*\"]\n",
             "permits:\n  tools: [\"nika:jq\"]\n  fs:\n    read: [\"./in/**\", \"./a/*.csv\", \
              \"data\", \"./*Part*/**\"]\n    write: [\"./out/*\"]\n",
             "permits:\n  tools: [\"nika:jq\"]\n",
@@ -324,14 +391,16 @@ mod tests {
             crate::hint_help(KIND),
             Some(
                 "a `permits.fs` entry that holds what a shell reads as a pattern: a `?`, or a \
-                 character class such as `[0-9]` or `[!a]`. An entry has two wildcards: `*` \
-                 (any characters inside one name) and `**` (any number of folders). `?` and \
-                 `[`…`]` are read as the characters themselves, so `./[0-9]*/**` matches a \
-                 folder whose name starts with the text `[0-9]`, not with a digit. To match a \
-                 set of names write `*`, or one entry per name; a name that really holds these \
-                 characters is granted as written and needs no change. A name in brackets with \
-                 no class in it (`[Group] Title`, `p[1].txt`) draws no hint. Advisory \
-                 (`is_clean` ignores it)"
+                 bracket pair with no space in it that holds a range (`[0-9]`), opens with \
+                 `!` or `^`, holds a POSIX class (`[[:digit:]]`) or is at most three \
+                 characters long (`[Rr]`). An entry has two wildcards: `*` (any characters \
+                 inside one name) and `**` (any number of folders). `?` and `[`…`]` are read \
+                 as the characters themselves, so `./[0-9]*/**` matches a folder whose name \
+                 starts with the text `[0-9]`, not with a digit. To match a set of names write \
+                 `*`, or one entry per name; a name that really holds these characters is \
+                 granted as written and needs no change. A longer name in brackets \
+                 (`[Group] Title`, `[2024-05] report`) draws no hint. Advisory (`is_clean` \
+                 ignores it)"
             )
         );
     }

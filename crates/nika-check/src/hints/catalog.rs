@@ -361,15 +361,16 @@ const ROWS: &[(&str, &str)] = &[
     (
         "fs-literal-chars",
         "a `permits.fs` entry that holds what a shell reads as a pattern: a `?`, \
-         or a character class such as `[0-9]` or `[!a]`. An entry has two \
-         wildcards: `*` (any characters inside one name) and `**` (any number \
-         of folders). `?` and `[`…`]` are read as the characters themselves, so \
-         `./[0-9]*/**` matches a folder whose name starts with the text `[0-9]`, \
-         not with a digit. To match a set of names write `*`, or one entry per \
-         name; a name that really holds these characters is granted as written \
-         and needs no change. A name in brackets with no class in it \
-         (`[Group] Title`, `p[1].txt`) draws no hint. Advisory (`is_clean` \
-         ignores it)",
+         or a bracket pair with no space in it that holds a range (`[0-9]`), \
+         opens with `!` or `^`, holds a POSIX class (`[[:digit:]]`) or is at most \
+         three characters long (`[Rr]`). An entry has two wildcards: `*` (any \
+         characters inside one name) and `**` (any number of folders). `?` and \
+         `[`…`]` are read as the characters themselves, so `./[0-9]*/**` matches \
+         a folder whose name starts with the text `[0-9]`, not with a digit. To \
+         match a set of names write `*`, or one entry per name; a name that \
+         really holds these characters is granted as written and needs no \
+         change. A longer name in brackets (`[Group] Title`, `[2024-05] report`) \
+         draws no hint. Advisory (`is_clean` ignores it)",
     ),
     (
         "branch-steering",

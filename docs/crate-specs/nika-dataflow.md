@@ -194,6 +194,14 @@ hook or a line of output, and the caller gets `nika_cap::JqEvalBound`.
 `eval_binding` reports it as `NIKA-VAR-004` (`output binding `x` · jq
 evaluation stopped — …`).
 
+The guard is the engine's one: `nika-builtin` (`nika:jq`, the `jq:`
+extraction of `nika:fetch`, the isolated helper) and
+`nika-compile-cognition` (the transform verifier) run their own filters
+under `jq::guarded` and depend on this crate for it. A test of this crate
+walks every `crates/*/src` and fails when a source names jaq's unguarded
+data kind outside the four files known to be safe (the checker, which only
+compiles, and three test modules).
+
 It adds one external edge, `stacker` (already pinned by the workspace for
 the engine's own deep recursions). The segment is memory mapped for the
 call on the calling thread: nothing is spawned, no file, socket or clock is

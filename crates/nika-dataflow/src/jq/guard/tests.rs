@@ -2,8 +2,8 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! The guard held on its own: what a segment reports, what stops an evaluation and what does
-//! not, and what a stop leaves behind. A test whose program would end the process if the guard
-//! failed runs in a child.
+//! not, what a stop leaves behind, and that no evaluator of the workspace runs without it. A
+//! test whose program would end the process if the guard failed runs in a child.
 
 use std::io::Write as _;
 use std::marker::PhantomData;
@@ -340,4 +340,79 @@ fn a_stop_drops_a_lazy_chain_a_level_at_a_time_during_the_unwind() {
         "no drop goes deeper than the evaluation went by more than a sixteenth of the red \
          zone: {drop_low} against {run_low}"
     );
+}
+
+/// The files under `dir` and below it whose name ends in `.rs`.
+fn rust_sources(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_sources(&path, into);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            into.push(path);
+        }
+    }
+}
+
+/// No evaluator of the workspace runs a filter over jaq's unguarded data kind. The three that
+/// evaluate a program each run it under `guarded`; the sources that still name the unguarded
+/// kind are known and none of them runs a program a workflow wrote: the checker only compiles,
+/// the others are test modules. A new evaluator, or one of the three moved back, fails here:
+/// run it under `nika_dataflow::jq::guarded`, or add its file below with the reason it is safe.
+#[test]
+fn no_evaluator_of_the_workspace_runs_outside_the_guard() {
+    let unguarded = concat!("Just", "Lut");
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crates directory");
+    let mut sources = Vec::new();
+    for member in std::fs::read_dir(crates).expect("the crates").flatten() {
+        rust_sources(&member.path().join("src"), &mut sources);
+    }
+    assert!(
+        sources.len() > 500,
+        "the workspace was read: {}",
+        sources.len()
+    );
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(crates)
+            .expect("under the crates directory")
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let mut naming: Vec<String> = sources
+        .iter()
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains(unguarded)))
+        .map(|path| relative(path))
+        .collect();
+    naming.sort();
+    assert_eq!(
+        naming,
+        [
+            // A test module: the census of the natives the builtin compiles with.
+            "nika-builtin/src/data/tests_columns.rs",
+            // The static checker compiles a program and never runs it.
+            "nika-check-analyzer/src/jq_lint.rs",
+            // A test module: the sketch's own example, a literal program of the suite.
+            "nika-compile-cognition/src/cognition/sketch.rs",
+            // A test module: what the guard costs, measured against the unguarded kind on a
+            // program the measurement wrote.
+            "nika-dataflow/src/jq/tests_cost.rs",
+        ],
+        "a source names jaq's unguarded data kind: evaluate under nika_dataflow::jq::guarded"
+    );
+    for evaluator in [
+        "nika-dataflow/src/jq.rs",
+        "nika-builtin/src/data.rs",
+        "nika-compile-cognition/src/cognition/transform/engine.rs",
+    ] {
+        let text = std::fs::read_to_string(crates.join(evaluator)).expect("the evaluator's source");
+        assert!(
+            text.contains("guarded(|segment|") && text.contains("segment.ctx("),
+            "{evaluator} evaluates under the guard"
+        );
+    }
 }

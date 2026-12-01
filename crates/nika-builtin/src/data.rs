@@ -217,7 +217,7 @@ fn unwrap_without_exit(
                 Err(BuiltinFailure::new(
                     C,
                     hint.map_or_else(
-                        || format!("jq runtime error: {message}"),
+                        || format!("jq runtime error: {}", within_error_bound(&message)),
                         |kind| json_string_value_hint("input", kind),
                     ),
                 ))
@@ -234,6 +234,25 @@ fn unwrap_without_exit(
             },
         },
     }
+}
+
+/// How many characters of a jq runtime error a failure keeps at its head and
+/// at its tail. jq quotes the value it failed on whole, between the few
+/// words that say what it could not do with it, and a value has no bound.
+const JQ_ERROR_HEAD: usize = 200;
+const JQ_ERROR_TAIL: usize = 40;
+
+/// A jq runtime error within its bound: a message longer than
+/// [`JQ_ERROR_HEAD`] and [`JQ_ERROR_TAIL`] together keeps that many
+/// characters at each end, an ellipsis between them, and states its length.
+fn within_error_bound(message: &str) -> std::borrow::Cow<'_, str> {
+    let total = message.chars().count();
+    if total <= JQ_ERROR_HEAD + JQ_ERROR_TAIL {
+        return std::borrow::Cow::Borrowed(message);
+    }
+    let head: String = message.chars().take(JQ_ERROR_HEAD).collect();
+    let tail: String = message.chars().skip(total - JQ_ERROR_TAIL).collect();
+    std::borrow::Cow::Owned(format!("{head}…{tail} ({total} characters in full)"))
 }
 
 /// Recognize an encoded container for diagnostics only; never coerce input.

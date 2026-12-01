@@ -64,3 +64,42 @@ fn a_run_admits_every_record_but_those_that_withhold_bytes() {
     let admitted: Vec<String> = servable(plan).into_keys().collect();
     assert_eq!(admitted, ["inline", "plain"]);
 }
+
+#[test]
+fn withheld_len_sums_the_lengths_a_journaled_output_states() {
+    let page = |len: u64| json!({"bytes_base64": null, "bytes_withheld": {"len": len}, "len": len});
+    for (output, bytes) in [
+        (page(4), 4),
+        (json!([page(4), page(1000), {"n": 9}]), 1004),
+        (json!({"a": {"b": [page(7)]}, "c": page(5)}), 12),
+        // A tagged object keeps its other keys, read through in their turn.
+        (json!({"bytes_withheld": {"len": 2}, "inner": page(3)}), 5),
+        // No length stated, no bytes inline to count, nothing withheld.
+        (json!({"bytes_base64": null, "bytes_withheld": {}}), 0),
+        (json!({"bytes_base64": "AP9oaQ==", "len": 4}), 0),
+        (json!({"bytes_withheld": {"len": "4"}}), 0),
+        (json!({"len": 4}), 0),
+        (json!("bytes_withheld"), 0),
+        (json!(null), 0),
+    ] {
+        assert_eq!(withheld_len(&output), bytes, "{output}");
+    }
+    let huge = json!([page(u64::MAX), page(u64::MAX)]);
+    assert_eq!(withheld_len(&huge), u64::MAX, "the sum never wraps");
+}
+
+/// The projection a journal is written through is the one two journals are
+/// compared through: bytes an earlier engine recorded inline read as this
+/// engine records them, and what this engine records reads as itself.
+#[test]
+fn the_projection_reads_both_ways_a_journal_holds_the_same_bytes() {
+    let inline = json!({"pages": [{"bytes_base64": "AP9oaQ==", "len": 4}], "n": 1});
+    let withheld = json!({
+        "pages": [{"bytes_base64": null, "bytes_withheld": kept(), "len": 4}],
+        "n": 1,
+    });
+    assert_eq!(*journaled(&inline), withheld);
+    assert_eq!(*journaled(&withheld), withheld);
+    assert!(withholds_bytes(&journaled(&inline)));
+    assert_eq!(withheld_len(&journaled(&inline)), 4);
+}

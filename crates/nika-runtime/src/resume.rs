@@ -60,6 +60,7 @@ use crate::record::TaskRecord;
 /// honest) instead of matching wrongly.
 pub const KEY_VERSION: u32 = 1;
 
+pub use crate::emit_task::journaled;
 pub use nika_runtime_laws::resume_fields::fields;
 
 /// The resume's chain-trust posture when the run proceeded WITHOUT a
@@ -347,6 +348,24 @@ pub fn withholds_bytes(output: &Value) -> bool {
             map.contains_key(fields::BYTES_WITHHELD) || map.values().any(withholds_bytes)
         }
         _ => false,
+    }
+}
+
+/// The bytes a journaled `output` withholds, counted: the sum of the `len`
+/// every [`fields::BYTES_WITHHELD`] states, at any depth. One that states no
+/// length (the text was not one a write decodes) counts for nothing.
+#[must_use]
+pub fn withheld_len(output: &Value) -> u64 {
+    match output {
+        Value::Array(items) => (items.iter().map(withheld_len)).fold(0, u64::saturating_add),
+        Value::Object(map) => {
+            let own = (map.get(fields::BYTES_WITHHELD))
+                .and_then(|kept| kept.get("len"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            (map.values().map(withheld_len)).fold(own, u64::saturating_add)
+        }
+        _ => 0,
     }
 }
 

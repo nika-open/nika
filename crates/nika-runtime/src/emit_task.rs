@@ -27,7 +27,12 @@ const BYTES_TAG: &str = "bytes_base64";
 /// size of the file. Borrowed when the value holds no such object: its
 /// journaled text is the one it always had. The live record keeps the bytes
 /// for the tasks that read them.
-pub(crate) fn journaled(value: &Value) -> Cow<'_, Value> {
+///
+/// A value an earlier engine journaled with its bytes inline projects to
+/// what this engine journals for the same bytes, and a journaled value
+/// projects to itself: two journals are compared through it.
+#[must_use]
+pub fn journaled(value: &Value) -> Cow<'_, Value> {
     if holds_bytes(value) {
         Cow::Owned(without_bytes(value))
     } else {

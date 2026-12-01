@@ -95,8 +95,8 @@ Two reasons, one mechanism (the same two as every descent):
   no longer says `no model usage recorded`). A run a gate split adds every
   leg it continued. The reasons come from task frames only: a task paused at
   a seat's permission gate has no frame, so its leg read alone counts the
-  call under the general reason, and the seat's reason appears once a later
-  leg's task frame names it. `nika trace outputs` says the same counts in
+  call under the general reason unless another task of that leg names one,
+  and the seat's reason appears once a later leg's task frame names it. `nika trace outputs` says the same counts in
   its own words (`≥ $0.00 (1 unpriced)`), the storyboard in its own
   (`unpriced (1 call)`).
 

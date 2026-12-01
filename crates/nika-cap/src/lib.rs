@@ -76,8 +76,11 @@ pub use file_plumbing::{
     path_leaves_workspace,
 };
 pub use fit::{expand_home_grant, glob_admits, lexically_normalize};
-// The bound every jq seam checks before the program reaches jaq's recursive lexer and parser.
-pub use jq_bound::{JqBound, MAX_JQ_PROGRAM_BYTES, MAX_JQ_PROGRAM_DEPTH, jq_program_bound};
+// The bound every jq seam checks before the program reaches jaq's recursive lexer and parser,
+// and the refusal of the seam that stops an evaluation whose recursion spends its stack.
+pub use jq_bound::{
+    JqBound, JqEvalBound, MAX_JQ_PROGRAM_BYTES, MAX_JQ_PROGRAM_DEPTH, jq_program_bound,
+};
 // P3 B5 · the harness permission-bridge judge (the pure half — the
 // wire facts' translation into the declared boundary's verdict).
 pub use fetch_response::fetch_response_statuses;

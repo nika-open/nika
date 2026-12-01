@@ -28,19 +28,21 @@
 //!   (a target `stacker` cannot switch stacks on, whose thread reports no limit), no evaluation
 //!   starts ([`JqEvalBound::Unmeasured`]), and a check that cannot read the stack stops the
 //!   evaluation: the guard fails closed.
-//! - Everything an evaluation built is dropped on the segment, and a stop leaves no chain to
-//!   drop in one recursion as deep as it was built. jaq advances every call to an enclosing
-//!   definition that is not a tail call from a frame that owns that level's iterators (its
-//!   `Stack::next`), so the unwind passes one such frame a level and drops each level where it
-//!   was built, deepest first. A test measures it on a generator that recurses, and fails if a
-//!   later jaq drops such a chain from its top instead.
+//! - Everything an evaluation built is dropped on the segment. Two tests measure the drop of a
+//!   lazy chain a generator that recurses builds, and fail if a later jaq makes either cost
+//!   more. Stopped at the red zone, the chain is dropped during the unwind a level at a time,
+//!   deepest first: jaq advances every call to an enclosing definition that is not a tail call
+//!   from a frame that owns that level's iterators (its `Stack::next`). Built down to just above
+//!   the red zone and then dropped from its top, it takes less stack to drop than it took to
+//!   build.
 //! - The crate must unwind: built with `panic = "abort"` the stop would end the process, so
 //!   that build does not compile.
 //!
-//! What it does not bound: recursion over a deep VALUE that never enters a term, namely `..`
-//! and `.. |= f` on deeply nested input, the JSON reader behind `fromjson`, and printing,
-//! comparing or dropping such a value; and the time and memory an evaluation takes. A recursion
-//! in tail position (`def f: f; f`) spends no stack: it is a loop, and time is not this guard's.
+//! What it checks is the stack left at the entry of each term, and nothing else. A recursion
+//! that enters no term is not seen: over a deep VALUE, namely `..` and `.. |= f` on deeply
+//! nested input, the JSON reader behind `fromjson`, and printing, comparing or dropping such a
+//! value; and in the drop of what an evaluation built, beyond the chains the tests above
+//! measure. Nor does it bound the time and the memory an evaluation takes.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -60,7 +62,7 @@ compile_error!(
 /// mapped for the call and committed only as far as the evaluation reaches. The deepest program
 /// [`nika_cap::jq_program_bound`] admits compiles and runs in 369 KiB of it in a release build
 /// and about seven times that unoptimized.
-pub const EVAL_STACK_BYTES: usize = 16 * 1024 * 1024;
+const EVAL_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// The stack an evaluation must have left when it enters a term. It pays for what runs between
 /// two checks (one term's own frames and the native it calls, none of which recurses on the
@@ -71,6 +73,7 @@ const RED_ZONE: usize = 1024 * 1024;
 /// The data kind of a filter that runs under the guard: JSON values, and a lookup table whose
 /// every read checks the stack left. Compile a filter over it (`jaq_core::Compiler` infers it
 /// from the context [`Segment::ctx`] builds) and jaq's own natives follow.
+#[non_exhaustive]
 pub struct Guarded(());
 
 impl DataT for Guarded {
@@ -78,8 +81,11 @@ impl DataT for Guarded {
     type Data<'a> = GuardedLut<'a>;
 }
 
-/// The lookup table of a filter compiled over [`Guarded`], as its evaluation holds it.
+/// The lookup table of a filter compiled over [`Guarded`], as its evaluation holds it. Public
+/// because it is the data of a public kind, and named by no path outside this module: only a
+/// [`Segment`] builds one.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct GuardedLut<'a>(&'a Lut<Guarded>);
 
 impl<'a> HasLut<'a, Guarded> for GuardedLut<'a> {
@@ -114,6 +120,7 @@ fn stop() -> ! {
 
 /// The stack segment one evaluation runs on. [`guarded`] lends it for the call; what it builds
 /// borrows it and cannot outlive it.
+#[non_exhaustive]
 pub struct Segment(());
 
 impl Segment {

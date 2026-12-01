@@ -18,13 +18,16 @@ use serde_json::{Value, json};
 use super::super::child::{self, THREAD_STACKS, deep_shapes, on_thread};
 use super::*;
 
-/// Every value `program` emits over `input` under the guard, with jaq's own definitions and
-/// natives and the `extra` ones: the values, or why jaq failed, or the guard's stop.
-fn evaluate(
+/// Compile `program` under the guard, with jaq's own definitions and natives and the `extra`
+/// ones, and hand what it emits over `input`, value by value as `consume` asks, to `consume`.
+/// What `consume` leaves untaken is dropped from its top, on the segment, when it returns.
+/// Returns what `consume` returns, or why the program did not compile, or the guard's stop.
+fn outputs<R>(
     program: &str,
     input: &Value,
     extra: Vec<Fun<Guarded>>,
-) -> Result<Result<Vec<Value>, String>, JqEvalBound> {
+    consume: impl FnOnce(&mut dyn Iterator<Item = Result<Value, String>>) -> R,
+) -> Result<Result<R, String>, JqEvalBound> {
     guarded(|segment| {
         let defs = jaq_core::defs()
             .chain(jaq_std::defs())
@@ -48,14 +51,24 @@ fn evaluate(
         let bytes = serde_json::to_vec(input).map_err(|e| e.to_string())?;
         let val = read::parse_single(&bytes).map_err(|e| format!("{e:?}"))?;
         let ctx = segment.ctx(&filter.lut, Vars::new([]));
-        filter
-            .id
-            .run((ctx, val))
-            .map(|out| match out {
-                Ok(value) => serde_json::from_str(&value.to_string()).map_err(|e| e.to_string()),
-                Err(exception) => Err(format!("{exception:?}")),
-            })
-            .collect()
+        let mut emitted = filter.id.run((ctx, val)).map(|out| match out {
+            Ok(value) => serde_json::from_str(&value.to_string()).map_err(|e| e.to_string()),
+            Err(exception) => Err(format!("{exception:?}")),
+        });
+        Ok(consume(&mut emitted))
+    })
+}
+
+/// Every value `program` emits over `input` under the guard: the values, or why jaq failed, or
+/// the guard's stop.
+fn evaluate(
+    program: &str,
+    input: &Value,
+    extra: Vec<Fun<Guarded>>,
+) -> Result<Result<Vec<Value>, String>, JqEvalBound> {
+    outputs(program, input, extra, |emitted| emitted.collect()).map(|all| match all {
+        Ok(values) => values,
+        Err(why) => Err(why),
     })
 }
 
@@ -342,6 +355,103 @@ fn a_stop_drops_a_lazy_chain_a_level_at_a_time_during_the_unwind() {
     );
 }
 
+/// How far above the red zone the recursion of the next test ends by itself: room for the
+/// terms of its last level, so that no check trips.
+const ABOVE: usize = 64 * 1024;
+
+/// The native `deep`: whether the stack left is within [`ABOVE`] of the red zone.
+fn deep() -> Fun<Guarded> {
+    jaq_core::native::run(("deep", jaq_core::native::v(0), |_| {
+        Box::new(std::iter::once(Ok(Val::from(left() < RED_ZONE + ABOVE))))
+    }))
+}
+
+/// A lazy chain that ends by itself just above the red zone, so that no check trips, and is
+/// then dropped from its top: the consumer takes the first value and lets go of the rest, and
+/// jaq's own drop goes down the chain in one recursion, with no term entered and so nothing to
+/// stop it. Measured here, in a child: the chain is as deep as the stack lets a recursion go,
+/// the first value arrives, every level is dropped once, from the top down, and the drop takes
+/// less stack than building the chain took. With a later jaq whose drop of such a chain costs
+/// more than building it, this test fails or its child ends, here and not in a running engine.
+#[test]
+fn a_chain_built_to_just_above_the_red_zone_is_dropped_from_its_top() {
+    if !child::is_child() {
+        let said = child::passes(concat!(
+            module_path!(),
+            "::a_chain_built_to_just_above_the_red_zone_is_dropped_from_its_top"
+        ));
+        let mut out = std::io::stderr().lock();
+        for line in said.lines().filter(|line| line.starts_with("jq guard · ")) {
+            writeln!(out, "{line}").expect("stderr takes a line");
+        }
+        return;
+    }
+    let thread = THREAD_STACKS[0];
+    let taken = on_thread(thread, || {
+        outputs(
+            "def each: if deep then 0 else (probe | each) + 1 end; each",
+            &json!(null),
+            vec![probe(), deep()],
+            |emitted| (emitted.next(), left()),
+        )
+    });
+    let (first, top) = taken
+        .expect("no check trips")
+        .expect("the program compiles");
+    let seen = SEEN.lock().expect("the record").clone();
+    let yields: Vec<usize> = seen.iter().filter(|s| s.0).map(|s| s.1).collect();
+    let drops: Vec<usize> = seen.iter().filter(|s| !s.0).map(|s| s.1).collect();
+    let last_yield = seen.iter().rposition(|s| s.0).expect("a probe yielded");
+    let first_drop = seen.iter().position(|s| !s.0).expect("a probe was dropped");
+    let low = |lefts: &[usize]| lefts.iter().copied().min().unwrap_or(0);
+    let (run_first, run_low) = (yields[0], low(&yields));
+    let (drop_first, drop_low) = (drops[0], low(&drops));
+    writeln!(
+        std::io::stderr().lock(),
+        "jq guard · a chain {} levels deep, untripped · built from {run_first} bytes of stack \
+         left down to {run_low} ({} a level) · dropped from its top at {top}: {} drops from \
+         {drop_first} left down to {drop_low} ({} a level)",
+        yields.len(),
+        (run_first - run_low) / yields.len(),
+        drops.len(),
+        (drop_first - drop_low) / drops.len(),
+    )
+    .expect("stderr takes a line");
+    assert_eq!(
+        first,
+        Some(Ok(json!(yields.len()))),
+        "the first value arrives: the chain's depth"
+    );
+    assert!(yields.len() >= 100, "the chain was deep: {}", yields.len());
+    assert!(
+        (RED_ZONE..RED_ZONE + 2 * ABOVE).contains(&run_low),
+        "the chain ended just above the red zone: {run_low}"
+    );
+    assert_eq!(drops.len(), yields.len(), "every level is dropped, once");
+    assert!(
+        last_yield < first_drop,
+        "nothing is dropped before the consumer lets go"
+    );
+    assert!(
+        top > EVAL_STACK_BYTES - RED_ZONE / 4 && drop_first > EVAL_STACK_BYTES - RED_ZONE,
+        "the consumer lets go at the segment's base: {top}, first drop at {drop_first}"
+    );
+    assert!(
+        drops.windows(2).all(|pair| pair[0] >= pair[1]),
+        "the chain is dropped from its top down, in one recursion"
+    );
+    assert!(
+        drop_low > thread,
+        "every level was dropped on the segment: {drop_low} bytes left, the thread has {thread}"
+    );
+    assert!(
+        drop_first - drop_low < run_first - run_low,
+        "dropping the chain takes less stack than building it took: {} against {}",
+        drop_first - drop_low,
+        run_first - run_low
+    );
+}
+
 /// The files under `dir` and below it whose name ends in `.rs`.
 fn rust_sources(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -357,11 +467,22 @@ fn rust_sources(dir: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// No evaluator of the workspace runs a filter over jaq's unguarded data kind. The three that
-/// evaluate a program each run it under `guarded`; the sources that still name the unguarded
-/// kind are known and none of them runs a program a workflow wrote: the checker only compiles,
-/// the others are test modules. A new evaluator, or one of the three moved back, fails here:
-/// run it under `nika_dataflow::jq::guarded`, or add its file below with the reason it is safe.
+/// Whether `text` holds `word` as a whole identifier, not as a part of a longer one.
+fn names(text: &str, word: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(part)
+            && !text[at + word.len()..].chars().next().is_some_and(part)
+    })
+}
+
+/// No evaluator of the workspace runs a filter over jaq's unguarded data kind, or over a data
+/// kind of its own. The three that evaluate a program each run it under `guarded`; the sources
+/// that still name the unguarded kind are known and none of them runs a program a workflow
+/// wrote: the checker only compiles, the others are test modules. Only the guard implements
+/// jaq's data-kind trait and its lookup trait, beside one test module that measures its cost.
+/// A new evaluator, one of the three moved back, or a second data kind fails here: run it under
+/// `nika_dataflow::jq::guarded`, or add its file below with the reason it is safe.
 #[test]
 fn no_evaluator_of_the_workspace_runs_outside_the_guard() {
     let unguarded = concat!("Just", "Lut");
@@ -403,6 +524,29 @@ fn no_evaluator_of_the_workspace_runs_outside_the_guard() {
             "nika-dataflow/src/jq/tests_cost.rs",
         ],
         "a source names jaq's unguarded data kind: evaluate under nika_dataflow::jq::guarded"
+    );
+    // Nor does a source bring a data kind of its own: a filter compiled over one would run with
+    // no check at all, whatever its lookup table is called.
+    let kind_traits = [concat!("Data", "T"), concat!("Has", "Lut")];
+    let mut kinds: Vec<String> = sources
+        .iter()
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .is_ok_and(|text| kind_traits.iter().any(|name| names(&text, name)))
+        })
+        .map(|path| relative(path))
+        .collect();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            // The guard: the one data kind an evaluator compiles a filter over.
+            "nika-dataflow/src/jq/guard.rs",
+            // A test module: a counting kind that measures what the guard's check costs.
+            "nika-dataflow/src/jq/tests_cost.rs",
+        ],
+        "a source names jaq's data-kind trait or its lookup trait: only the guard implements \
+         them, compile the filter over nika_dataflow::jq::Guarded"
     );
     for evaluator in [
         "nika-dataflow/src/jq.rs",

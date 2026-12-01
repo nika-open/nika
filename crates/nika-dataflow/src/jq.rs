@@ -34,7 +34,7 @@ use crate::errors::DataflowError;
 
 mod guard;
 
-pub use guard::{EVAL_STACK_BYTES, Guarded, GuardedLut, Segment, guarded};
+pub use guard::{Guarded, Segment, guarded};
 
 /// The spec-plane binding cardinality code (zero / multiple outputs).
 const VAR_CARDINALITY: &str = "NIKA-VAR-002";

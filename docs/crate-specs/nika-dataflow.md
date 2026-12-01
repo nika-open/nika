@@ -92,8 +92,7 @@ impl Scope<'_> { workflow_with_value_authorities() · with_task_context() · wit
 pub fn expr::{render, render_json, eval_when}
 pub fn jq::eval_binding
 pub fn jq::guarded                       // one evaluation on a stack segment of its own
-pub struct jq::{Guarded, GuardedLut, Segment}
-pub const jq::EVAL_STACK_BYTES
+#[non_exhaustive] pub struct jq::{Guarded, Segment}   // Segment::ctx()
 
 #[non_exhaustive] pub enum TaskStatus · TerminalCause
 #[non_exhaustive] pub struct TaskRecord · TaskErrorRecord
@@ -187,10 +186,10 @@ closure that calls itself without end, or a recursion as deep as its input,
 ran until the thread's stack ended and the process with it. The bound on a
 program's text (`nika_cap::jq_program_bound`) cannot see such a program: it
 is short. `jq::guarded` runs one evaluation on a stack segment of its own
-(`EVAL_STACK_BYTES`, 16 MiB, on the calling thread), and `Guarded`, the data
-kind a filter is compiled over, checks the stack left each time jaq enters a
-term. Under 1 MiB left, the evaluation unwinds to the guard, without a panic
-hook or a line of output, and the caller gets `nika_cap::JqEvalBound`.
+(16 MiB, on the calling thread), and `Guarded`, the data kind a filter is
+compiled over, checks the stack left each time jaq enters a term. Under
+1 MiB left, the evaluation unwinds to the guard, without a panic hook or a
+line of output, and the caller gets `nika_cap::JqEvalBound`.
 `eval_binding` reports it as `NIKA-VAR-004` (`output binding `x` · jq
 evaluation stopped — …`).
 
@@ -200,7 +199,25 @@ extraction of `nika:fetch`, the isolated helper) and
 under `jq::guarded` and depend on this crate for it. A test of this crate
 walks every `crates/*/src` and fails when a source names jaq's unguarded
 data kind outside the four files known to be safe (the checker, which only
-compiles, and three test modules).
+compiles, and three test modules), or when a source other than the guard
+and the test module that measures its cost names jaq's data-kind trait or
+its lookup trait: a filter compiled over a second data kind would run with
+no check.
+
+Exception to this crate's public surface, recorded here: `Guarded`,
+`Segment::ctx` and the unnamed type behind `Guarded`'s lookup table put
+`jaq-core` and `jaq-json` types (`DataT`, `HasLut`, `Lut`, `Vars`, `Ctx`,
+`Val`) in the covered API of an L0 crate. The other two evaluators compile
+filters of their own, with natives of their own, and a filter is checked
+only if it is compiled over the guard's data kind and run in a context a
+`Segment` built: the kind and that one constructor have to be public, and
+jaq's traits come with them. Nothing else is: the lookup-table type is
+`pub` because the language requires it of a public kind's data, no path
+names it outside the guard's module, and the size of the segment is
+private. All three are `#[non_exhaustive]` with private fields, so only
+`guarded` makes a `Segment` and only a `Segment` makes a context. A jaq
+release that changes one of those types moves this surface and the three
+evaluators together; workspace crates are its only callers.
 
 It adds one external edge, `stacker` (already pinned by the workspace for
 the engine's own deep recursions). The segment is memory mapped for the
@@ -210,11 +227,13 @@ sync, zero I/O) holds. The stop is an unwind: the crate refuses to compile
 with `panic = "abort"`. A segment that cannot be mapped is `stacker`'s
 panic, not a typed failure.
 
-Not bounded: a recursion over a deeply nested VALUE that never enters a
-term (`..` and `.. |= f`, the JSON reader behind `fromjson`, printing,
-comparing or dropping such a value), the time and the memory an evaluation
-takes, and a recursion in tail position (`def f: f; f`), which jaq runs as
-a loop.
+What is checked is the stack left at the entry of each term, and nothing
+else. Not seen: a recursion that enters no term, over a deeply nested VALUE
+(`..` and `.. |= f`, the JSON reader behind `fromjson`, printing, comparing
+or dropping such a value) or in the drop of what an evaluation built (two
+tests measure the drop of the lazy chain a recursive generator builds, on a
+stop and from its top; nothing bounds a drop in general). Not bounded
+either: the time and the memory an evaluation takes.
 
 ## 7. Related
 

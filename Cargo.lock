@@ -4453,6 +4453,7 @@ dependencies = [
  "nika-cap",
  "nika-catalog",
  "nika-chart",
+ "nika-dataflow",
  "nika-exec-runner",
  "nika-extract",
  "nika-fs",

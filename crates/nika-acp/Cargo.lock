@@ -1901,6 +1901,7 @@ dependencies = [
  "nika-cap",
  "nika-catalog",
  "nika-chart",
+ "nika-dataflow",
  "nika-extract",
  "nika-fx",
  "nika-kernel",

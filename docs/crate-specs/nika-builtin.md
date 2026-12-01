@@ -168,6 +168,16 @@ after an uncertain result.
   its running computation or bound its memory. A jaq step budget or
   process isolation with resource limits remains deferred (see
   `crates/nika-builtin/src/data.rs` and `route_jq` in `src/lib.rs`).
+  The DEPTH of an evaluation is bounded: `nika:jq`, the `jq:` extraction
+  of `nika:fetch` and the isolated helper compile, run and render on a
+  guarded 16 MiB stack of their own (`nika_dataflow::jq::guarded`), and
+  a program whose recursion spends it (a definition or a closure that
+  calls itself without end, or as deep as its input) fails with
+  `NIKA-BUILTIN-JQ-001` (`jq evaluation stopped — …`, not transient)
+  where it used to end the process. Not bounded by it: a recursion over
+  a deeply nested VALUE that never enters a term (`..`, `fromjson`,
+  printing, comparing or dropping such a value), and a recursion in tail
+  position, which spends time and no stack.
 - **`BuiltinFailure.transient`** is typed at the failure plane and projects
   onto the wire `ToolResult.error_meta` (`ToolErrorMeta`) with the spec code.
   **`BuiltinFailure.details`** stays a free-form object at the failure plane;

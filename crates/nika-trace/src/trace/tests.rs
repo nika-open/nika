@@ -972,17 +972,17 @@ fn an_input_source_reads_the_same_on_the_storyboard_outputs_and_peek() {
         (
             "a",
             "inputs.flag",
-            "from inputs.flag (the file's default, treated as untrusted)",
+            "inputs.flag (the file's default, untrusted)",
         ),
         (
             "b",
             "inputs.who",
-            "from inputs.who (given on the command line, treated as untrusted)",
+            "inputs.who (given on the command line, untrusted)",
         ),
         (
             "c",
             "inputs.gone",
-            "from inputs.gone (a launch input, treated as untrusted)",
+            "inputs.gone (a launch input, untrusted)",
         ),
         ("d", "fetch_top", "untrusted input from fetch_top"),
     ];

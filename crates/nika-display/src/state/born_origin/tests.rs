@@ -60,23 +60,23 @@ fn an_input_says_who_supplied_its_value() {
     let rows = [
         (
             InputOrigin::File,
-            "from inputs.flag (the file's default, treated as untrusted)",
+            "inputs.flag (the file's default, untrusted)",
         ),
         (
             InputOrigin::CliOperator,
-            "from inputs.flag (given on the command line, treated as untrusted)",
+            "inputs.flag (given on the command line, untrusted)",
         ),
         (
             InputOrigin::CiContext,
-            "from inputs.flag (given on the command line in CI, treated as untrusted)",
+            "inputs.flag (given on the command line in CI, untrusted)",
         ),
         (
             InputOrigin::Env,
-            "from inputs.flag (read from the environment, treated as untrusted)",
+            "inputs.flag (read from the environment, untrusted)",
         ),
         (
             InputOrigin::ApiCaller,
-            "from inputs.flag (given by the calling program, treated as untrusted)",
+            "inputs.flag (given by the calling program, untrusted)",
         ),
     ];
     for (origin, want) in rows {
@@ -108,15 +108,16 @@ fn an_input_with_no_recorded_origin_is_a_launch_input() {
     ] {
         assert_eq!(
             words(origins, "inputs.flag").as_deref(),
-            Some("from inputs.flag (a launch input, treated as untrusted)"),
+            Some("inputs.flag (a launch input, untrusted)"),
             "{origins:?}"
         );
     }
 }
 
 /// A source that is content from outside (an ingress task, a fold of
-/// tasks) keeps the label that says so, whatever the frame recorded. A
-/// task id cannot hold a dot, so only `inputs.<name>` names an input.
+/// tasks) keeps the label that says so, whatever the frame recorded, and
+/// has no input words. A task id cannot hold a dot, so only
+/// `inputs.<name>` names an input.
 #[test]
 fn content_from_outside_keeps_its_label() {
     let origins = r#"{"flag":"file","fetch_top":"file","inputs":"file"}"#;
@@ -133,8 +134,60 @@ fn content_from_outside_keeps_its_label() {
                 Some(format!("untrusted input from {source}")),
                 "{origins:?}"
             );
+            let view = run(origins, &[("t", source)]);
+            assert_eq!(view.input_origin_note(&view.rows()[0]), None, "{source}");
         }
     }
+    // An input's words are the same from either question.
+    let view = run(origins.into(), &[("t", "inputs.flag")]);
+    let row = &view.rows()[0];
+    assert_eq!(view.input_origin_note(row), view.integrity_note(row));
+    assert_eq!(
+        view.input_origin_note(row).as_deref(),
+        Some("inputs.flag (the file's default, untrusted)")
+    );
+}
+
+/// #1971 · the issue's row, whole: a `bool` input `flag` with a default the
+/// run did not override, read by the task `t`. The live frame repaints by
+/// counting lines, so a settled row wider than the terminal leaves a stale
+/// line per beat: the row fits 80 columns. The other suppliers' rows are
+/// measured beside it.
+#[test]
+fn the_issues_row_fits_an_eighty_column_terminal() {
+    let row = |origins: Option<&str>| {
+        let view = run(origins, &[("t", "inputs.flag")]);
+        let lines = frame(&view, &PLAIN, 0);
+        let rows: Vec<&String> = (lines.iter())
+            .filter(|line| line.contains("inputs.flag"))
+            .collect();
+        assert_eq!(rows.len(), 1, "{lines:#?}");
+        rows[0].clone()
+    };
+    let default = row(Some(r#"{"flag":"file"}"#));
+    assert_eq!(
+        default,
+        "  ✔  t  invoke · nika:jq · inputs.flag (the file's default, untrusted)  5ms"
+    );
+    assert_eq!(default.chars().count(), 75);
+    assert!(default.chars().count() <= 80);
+    let widths: Vec<(&str, usize)> = ["cli-operator", "ci-context", "env", "api-caller", "none"]
+        .into_iter()
+        .map(|wire| {
+            let origins = format!(r#"{{"flag":"{wire}"}}"#);
+            (wire, row(Some(&origins)).chars().count())
+        })
+        .collect();
+    assert_eq!(
+        widths,
+        [
+            ("cli-operator", 82),
+            ("ci-context", 88),
+            ("env", 82),
+            ("api-caller", 85),
+            ("none", 71),
+        ]
+    );
 }
 
 /// A trusted row has no words, and a new opening frame forgets the origins
@@ -156,7 +209,7 @@ fn a_trusted_row_has_no_words_and_a_new_start_forgets_the_origins() {
     );
     assert_eq!(
         view.integrity_note(&view.rows()[0]).as_deref(),
-        Some("from inputs.flag (a launch input, treated as untrusted)")
+        Some("inputs.flag (a launch input, untrusted)")
     );
 }
 
@@ -182,9 +235,9 @@ fn the_storyboard_rows_read_whole() {
     assert_eq!(
         rows,
         [
-            "  ✔  a  invoke · nika:jq · from inputs.flag (the file's default, treated as untrusted)  5ms",
-            "  ✔  b  invoke · nika:jq · from inputs.who (given on the command line, treated as untrusted)  5ms",
-            "  ✔  c  invoke · nika:jq · from inputs.gone (a launch input, treated as untrusted)  5ms",
+            "  ✔  a  invoke · nika:jq · inputs.flag (the file's default, untrusted)  5ms",
+            "  ✔  b  invoke · nika:jq · inputs.who (given on the command line, untrusted)  5ms",
+            "  ✔  c  invoke · nika:jq · inputs.gone (a launch input, untrusted)  5ms",
             "  ✔  d  invoke · nika:jq · untrusted input from fetch_top  5ms",
         ],
         "{lines:#?}"

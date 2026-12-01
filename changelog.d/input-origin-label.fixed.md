@@ -2,13 +2,18 @@
   alarm.** The storyboard, `nika trace outputs` and `nika trace peek`
   printed `untrusted input from inputs.<name>` on every task a declared
   input reached, even for a `bool` whose value was the file's own default.
-  They now print `from inputs.<name> (<who supplied it>, treated as
-  untrusted)`, where who supplied it is what the run recorded in its
-  opening frame: `the file's default`, `given on the command line`, `given
-  on the command line in CI`, `read from the environment` or `given by the
-  calling program`. An input the frame does not name (a child run, a trace
-  from an older engine) reads `a launch input`. The trust rule is the same:
-  an input stays untrusted unless a `lift:` trusts it, and the trace's JSON
-  keeps `integrity_source`. A value born at a task (a fetch, an exec, a
-  tool result) or at a `group.<name>` fold keeps `untrusted input from
-  <origin>`. The three surfaces take the words from one function.
+  They now print `inputs.<name> (<who supplied it>, untrusted)`, where who
+  supplied it is what the run recorded in its opening frame: `the file's
+  default`, `given on the command line`, `given on the command line in CI`,
+  `read from the environment` or `given by the calling program`. An input
+  the frame does not name reads `a launch input`: that is every input of a
+  child run, its own defaults included, and every input of a trace from an
+  older engine. The terminal UI's task card prints the same words for an
+  input, no longer as a warning. The trust rule is the same: an input stays
+  untrusted unless a `lift:` trusts it, and the trace's JSON keeps
+  `integrity_source`. A value born at a task (a fetch, an exec, a tool
+  result) or at a `group.<name>` fold keeps `untrusted input from
+  <origin>`. The label names one origin, the first untrusted one the row's
+  references met: a row that reads an input and then a fetched page names
+  the input and says nothing of the page. The surfaces take the words from
+  one function.

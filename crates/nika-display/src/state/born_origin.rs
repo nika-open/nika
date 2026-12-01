@@ -2,13 +2,20 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! The words for where a task's untrusted value was born (F-O1): one voice
-//! for the storyboard, `nika trace outputs` and `nika trace peek`
-//! ([`super::RunView::integrity_note`]).
+//! for the storyboard, `nika trace outputs`, `nika trace peek`
+//! ([`super::RunView::integrity_note`]) and the terminal UI's task card
+//! ([`super::RunView::input_origin_note`]).
 //!
 //! The integrity label names the born origin of an untrusted value and
 //! rides along unchanged to every task the value reaches, so the words
 //! say where the value is *from*, never that this task read the origin
-//! itself. Two kinds of origin exist, and they read differently:
+//! itself. A row carries ONE origin: the runtime's join keeps the first
+//! untrusted origin the row's references met, so a row that read an input
+//! and then a fetched page names the input and says nothing of the page,
+//! and the two references swapped name the page. The words name that
+//! first origin; they do not say the row met no other.
+//!
+//! Two kinds of origin exist, and they read differently:
 //!
 //! - **content from outside the file**: an ingress task (a fetch, an exec,
 //!   a tool result, a recovered fallback) or a `group.<name>` fold. The
@@ -16,11 +23,14 @@
 //! - **a declared input** (`inputs.<name>`): a value bound at launch. The
 //!   integrity lattice holds every input as untrusted unless a `lift:`
 //!   entry of the task trusts it, whoever supplied the value, the file's
-//!   own default included. The words say that fact and name the input:
-//!   `from inputs.<name> (<who supplied it>, treated as untrusted)`. Who
-//!   supplied it is what the run's opening frame recorded (its `inputs`
-//!   map, one origin per bound input); an input the frame does not name
-//!   (a child run, an older trace) is `a launch input`, never a guess.
+//!   own default included. The words name the input and say that fact:
+//!   `inputs.<name> (<who supplied it>, untrusted)`, short enough for a
+//!   settled row of the live frame to stay on one line. Who supplied it is
+//!   what the run's opening frame recorded (its `inputs` map, one origin
+//!   per bound input); an input the frame does not name is `a launch
+//!   input`, never a guess. That is every input of a child run, its own
+//!   defaults included (a child binds its inputs with no origin), and
+//!   every input of a trace from an older engine.
 //!
 //! The trust rule is not this module's: it only chooses the words. The
 //! trace's JSON keeps the bare `integrity_source`.
@@ -62,21 +72,25 @@ const SUPPLIED: [(InputOrigin, &str); 5] = [
 /// one this reader does not know.
 const UNRECORDED: &str = "a launch input";
 
-/// The words for an untrusted value born at `source`. A task id holds no
-/// dot, so only `inputs.<name>` names a declared input.
-pub(super) fn words(source: &str, origins: &InputOrigins) -> String {
-    let input = source
+/// The words for a value born at a declared input, and `None` for any
+/// other source. A task id holds no dot, so only `inputs.<name>` names a
+/// declared input.
+pub(super) fn input_words(source: &str, origins: &InputOrigins) -> Option<String> {
+    let name = source
         .strip_prefix("inputs.")
-        .filter(|name| !name.is_empty());
-    let Some(name) = input else {
-        return format!("untrusted input from {source}");
-    };
+        .filter(|name| !name.is_empty())?;
     let supplied = origins
         .0
         .get(name)
         .and_then(|wire| SUPPLIED.iter().find(|(origin, _)| origin.as_str() == wire))
         .map_or(UNRECORDED, |(_, supplied)| supplied);
-    format!("from {source} ({supplied}, treated as untrusted)")
+    Some(format!("{source} ({supplied}, untrusted)"))
+}
+
+/// The words for an untrusted value born at `source`: an input's own, or
+/// the label of content from outside.
+pub(super) fn words(source: &str, origins: &InputOrigins) -> String {
+    input_words(source, origins).unwrap_or_else(|| format!("untrusted input from {source}"))
 }
 
 #[cfg(test)]

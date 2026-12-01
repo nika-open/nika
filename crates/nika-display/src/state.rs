@@ -344,6 +344,13 @@ impl RunView {
         Some(born_origin::words(source, &self.input_origins))
     }
 
+    /// Those words when the value was born at a declared input, `None`
+    /// for content from outside: a card that says the two apart asks here.
+    #[must_use]
+    pub fn input_origin_note(&self, row: &TaskRow) -> Option<String> {
+        born_origin::input_words(row.integrity_source.as_deref()?, &self.input_origins)
+    }
+
     /// Keep the workflow outputs map a terminal frame records: a new start
     /// forgets the earlier one.
     fn keep_outputs(&mut self, event: &Event) {

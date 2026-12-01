@@ -19,6 +19,25 @@ tasks:
     invoke: { tool: "nika:jq", args: { input: "${{ inputs.flag }}", expression: "." } }
 "#;
 
+/// Two tasks that each read a declared input and the output of an `exec:`
+/// (content from outside the file), in the two orders.
+const MIXED: &str = r#"nika: mixed-origin
+inputs:
+  audience: { type: string, required: false, default: "team" }
+permits:
+  exec: ["echo"]
+  tools: ["nika:jq"]
+tasks:
+  page:
+    exec: { command: ["echo", "fetched"] }
+  input_first:
+    with: { page: "${{ tasks.page.output }}" }
+    invoke: { tool: "nika:jq", args: { input: "For ${{ inputs.audience }}: ${{ with.page }}", expression: "." } }
+  page_first:
+    with: { page: "${{ tasks.page.output }}" }
+    invoke: { tool: "nika:jq", args: { input: "${{ with.page }} for ${{ inputs.audience }}", expression: "." } }
+"#;
+
 /// `nika <args>` in `room`, with a scratch home, no keychain, no colour, and
 /// the `CI` mark only when `ci`. Its two streams, the run's exit checked.
 fn nika(room: &Path, args: &[&str], ci: bool) -> String {
@@ -53,7 +72,7 @@ fn label(text: &str) -> &str {
     let [line] = lines.as_slice() else {
         panic!("one line names the input: {text}");
     };
-    let at = line.find("from inputs.flag").unwrap_or(0);
+    let at = line.find("inputs.flag (").unwrap_or(0);
     &line[at..]
 }
 
@@ -94,7 +113,7 @@ fn a_declared_input_says_who_supplied_it_on_every_surface() {
         (given, false, "given on the command line"),
         (given, true, "given on the command line in CI"),
     ] {
-        let words = format!("from inputs.flag ({supplied}, treated as untrusted)");
+        let words = format!("inputs.flag ({supplied}, untrusted)");
         let [live, shown, table, peeked] = surfaces(launch, ci);
         // The run and its replay carry the row's time after the note.
         for row in [&live, &shown] {
@@ -108,6 +127,52 @@ fn a_declared_input_says_who_supplied_it_on_every_surface() {
             [table, peeked],
             [words.clone(), words],
             "{launch:?} ci={ci}"
+        );
+    }
+}
+
+/// The label names ONE origin, the first untrusted one the row's references
+/// met: a row that reads an input and then outside content names the input,
+/// and says nothing of the content; the two references swapped, it names
+/// the content. Pinned in both orders, on the run and on `trace outputs`.
+#[test]
+fn a_row_that_met_two_origins_names_the_first() {
+    let room = tempfile::tempdir().expect("isolated room");
+    std::fs::create_dir(room.path().join("home")).expect("home");
+    std::fs::write(room.path().join("flow.nika"), MIXED).expect("workflow");
+    let told = nika(room.path(), &["run", "flow.nika", "--plain"], false);
+    let trace = std::fs::read_dir(room.path().join(".nika/traces"))
+        .expect("traces")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "ndjson"))
+        .expect("recorded trace");
+    let table = nika(
+        room.path(),
+        &["trace", "outputs", trace.to_str().expect("path")],
+        false,
+    );
+    // The words a task's one labelled line carries after its note.
+    let labelled = |text: &str, id: &str| -> String {
+        let lines: Vec<&str> = (text.lines())
+            .filter(|line| line.split_whitespace().take(2).any(|word| word == id))
+            .filter(|line| line.contains("untrusted"))
+            .collect();
+        let [line] = lines.as_slice() else {
+            panic!("one labelled line for {id}: {text}");
+        };
+        let at = line.rfind(" · ").map_or(0, |at| at + " · ".len());
+        let words = &line[at..];
+        words.split("  ").next().unwrap_or(words).to_owned()
+    };
+    for text in [&told, &table] {
+        assert_eq!(
+            [labelled(text, "input_first"), labelled(text, "page_first")],
+            [
+                "inputs.audience (the file's default, untrusted)",
+                "untrusted input from page",
+            ],
+            "{text}"
         );
     }
 }

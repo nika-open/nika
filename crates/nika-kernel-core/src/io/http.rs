@@ -68,6 +68,139 @@ pub struct HttpRequest {
     pub timeout: Option<Duration>,
     /// Whether to follow redirects.
     pub follow_redirects: bool,
+    /// The run's resolved secrets ([`RequestSecrets`]): on a redirect to another origin, a
+    /// header that carries one is dropped, and a hop that would resend one in its URL or body is
+    /// refused. Empty by default.
+    pub secrets: RequestSecrets,
+}
+
+/// The run's resolved secrets, in the forms a value takes once rendered into a tool call (the
+/// masker's needles: each value raw and JSON-escaped), as a request's transport reads them to
+/// keep a secret to the origin the request names. A tool call carries them to its builtin, which
+/// puts them on its requests. `Debug` prints how many there are, never a value.
+#[derive(Clone, Default)]
+pub struct RequestSecrets(std::sync::Arc<[Box<str>]>);
+
+/// Below this length a secret is not looked for in a URL: a few characters ride inside an
+/// ordinary path or query, and refusing on them would refuse ordinary redirects (the masker's
+/// wide-scrub floor). A header and a body are judged on every secret, as the masker scrubs a
+/// payload.
+const URL_SECRET_MIN: usize = 8;
+
+impl RequestSecrets {
+    /// The forms in `values`; an empty one is dropped (it would be found everywhere).
+    #[must_use]
+    pub fn new<I, S>(values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Box<str>>,
+    {
+        let kept: Vec<Box<str>> = values
+            .into_iter()
+            .map(Into::into)
+            .filter(|value| !value.is_empty())
+            .collect();
+        Self(kept.into())
+    }
+
+    /// Whether no secret was given.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The forms, as given.
+    pub fn values(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(AsRef::as_ref)
+    }
+
+    /// Whether `bytes` (a header value or a body) holds any of the secrets, as written or
+    /// percent-encoded (`%XX`, and `+` for a space, as a form body or a query escapes them).
+    #[must_use]
+    pub fn found_in(&self, bytes: &[u8]) -> bool {
+        self.holds(bytes, 1)
+    }
+
+    /// Whether `bytes` (a URL) holds a secret of at least eight bytes, as written or
+    /// percent-encoded.
+    #[must_use]
+    pub fn found_in_url(&self, bytes: &[u8]) -> bool {
+        self.holds(bytes, URL_SECRET_MIN)
+    }
+
+    /// Each secret of at least `min` bytes, looked for in three views of `bytes`: as written,
+    /// percent-decoded with `+` read as a space (a form body), and percent-decoded with `+` kept (a
+    /// URL, where `a+b%20c` spells `a+b c`).
+    fn holds(&self, bytes: &[u8], min: usize) -> bool {
+        let decoded = [percent_decoded(bytes, true), percent_decoded(bytes, false)];
+        let views: Vec<std::borrow::Cow<'_, str>> = std::iter::once(bytes)
+            .chain(decoded.iter().flatten().map(Vec::as_slice))
+            .map(String::from_utf8_lossy)
+            .collect();
+        // A secret is UTF-8: it starts on a leading byte and ends on a complete character, so a
+        // lossy view replaces no byte of an occurrence, and `str::contains` searches in linear
+        // time.
+        self.0
+            .iter()
+            .filter(|secret| secret.len() >= min)
+            .any(|secret| views.iter().any(|view| view.contains(secret.as_ref())))
+    }
+}
+
+/// `bytes` with every `%XX` escape decoded, whichever reserved set and hex case the encoder
+/// chose, and every `+` read as a space when `plus_is_space`; `None` when the view would equal
+/// one already taken (the bytes as written, or the view with `+` as a space).
+fn percent_decoded(bytes: &[u8], plus_is_space: bool) -> Option<Vec<u8>> {
+    let escapes = bytes.contains(&b'%');
+    let pluses = bytes.contains(&b'+');
+    let differs = if plus_is_space {
+        escapes || pluses
+    } else {
+        escapes && pluses
+    };
+    if !differs {
+        return None;
+    }
+    let mut plain = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        match byte {
+            b'+' if plus_is_space => plain.push(b' '),
+            b'%' => match escaped(tail) {
+                Some((value, after)) => {
+                    plain.push(value);
+                    rest = after;
+                }
+                None => plain.push(b'%'),
+            },
+            other => plain.push(other),
+        }
+    }
+    Some(plain)
+}
+
+/// The byte two hex digits at the start of `tail` spell, and what follows them.
+fn escaped(tail: &[u8]) -> Option<(u8, &[u8])> {
+    let [high, low, after @ ..] = tail else {
+        return None;
+    };
+    Some(((hex(*high)? << 4) | hex(*low)?, after))
+}
+
+const fn hex(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+impl std::fmt::Debug for RequestSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RequestSecrets({} forms)", self.0.len())
+    }
 }
 
 impl HttpRequest {
@@ -81,6 +214,7 @@ impl HttpRequest {
             body: None,
             timeout: None,
             follow_redirects: true,
+            secrets: RequestSecrets::default(),
         }
     }
 
@@ -94,6 +228,7 @@ impl HttpRequest {
             body: None,
             timeout: None,
             follow_redirects: true,
+            secrets: RequestSecrets::default(),
         }
     }
 }
@@ -247,6 +382,7 @@ impl std::fmt::Debug for HttpRequest {
             )
             .field("timeout", &self.timeout)
             .field("follow_redirects", &self.follow_redirects)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }
@@ -332,6 +468,17 @@ pub enum HttpError {
         reason: String,
     },
 
+    /// A redirect to another origin would resend one of the run's secrets in its URL, or in the
+    /// body a 307 or 308 keeps: the hop is refused before any contact. Names the host, never the
+    /// secret.
+    #[error("redirect to another origin refused: `{host}` would receive a secret in {carrier}")]
+    RedirectWouldCarrySecret {
+        /// The host the redirect pointed to.
+        host: String,
+        /// Where the secret sat: `the URL` or `the request body`.
+        carrier: &'static str,
+    },
+
     /// Other HTTP error.
     ///
     /// Retryability contract: consumers treat `Other` as NON-transient
@@ -391,6 +538,55 @@ impl<T: HttpGet + HttpPost> HttpClient for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A secret is found as written and percent-encoded, whichever hex case and space form the
+    /// encoder chose; a stray `%` stays a `%`; the URL floor spares a short secret there only.
+    #[test]
+    fn request_secrets_read_raw_and_percent_encoded_forms() {
+        let odd = RequestSecrets::new(["a/b c+de"]);
+        for text in [
+            "x=a/b c+de",
+            "x=a%2Fb+c%2Bde",
+            "x=a%2fb%20c%2bde",
+            "x=%61%2F%62%20%63%2B%64%65",
+        ] {
+            assert!(odd.found_in(text.as_bytes()), "{text}");
+            assert!(odd.found_in_url(text.as_bytes()), "{text}");
+        }
+        for text in ["x=a%2Fb", "x=a%2Fb%2", "x=a%zzb c+de", "%", ""] {
+            assert!(!odd.found_in(text.as_bytes()), "{text}");
+        }
+        assert_eq!(percent_decoded(b"100%", true), Some(b"100%".to_vec()));
+        assert_eq!(percent_decoded(b"plain", true), None);
+        assert_eq!(
+            percent_decoded(b"a%20b", false),
+            None,
+            "equal to the form view"
+        );
+
+        // A `+` that is part of the secret, beside a character the encoder escaped: only the
+        // view that keeps `+` sees it.
+        let plus = RequestSecrets::new(["key+with space"]);
+        assert!(plus.found_in_url(b"https://elsewhere.test/?k=key+with%20space"));
+        assert!(plus.found_in(b"k=key%2Bwith+space"));
+        assert!(
+            !plus.found_in(b"k=key+with+space"),
+            "a form would have escaped that +"
+        );
+
+        // Bytes that are not UTF-8 around an occurrence do not hide it.
+        let mut binary = vec![0xff, 0xe2];
+        binary.extend_from_slice(b"a/b c+de");
+        binary.push(0xc3);
+        assert!(odd.found_in(&binary));
+
+        let short = RequestSecrets::new(["482913", ""]);
+        assert_eq!(format!("{short:?}"), "RequestSecrets(1 forms)");
+        assert!(short.found_in(b"{\"code\":\"482913\"}"));
+        assert!(!short.found_in_url(b"https://elsewhere.test/482913"));
+        assert!(RequestSecrets::default().is_empty());
+        assert_eq!(short.values().collect::<Vec<_>>(), ["482913"]);
+    }
 
     #[test]
     fn http_method_display() {

@@ -76,6 +76,10 @@ pub struct AgentInput {
     /// own session become `.output.images`, written at `save` when one is given. `None`
     /// keeps the plain output; the native loop refuses it (its images are tool outputs).
     pub images: Option<AgentImages>,
+    /// The run's resolved secrets: every builtin call of the tool loop carries them, so a
+    /// `nika:fetch` or `nika:notify` the model asks for keeps them to the origin its request
+    /// names. Empty by default.
+    pub secrets: nika_kernel::http::RequestSecrets,
 }
 
 /// The task's `images:` request, its `save:` path already rendered (spec 02 §Harness images).
@@ -118,6 +122,7 @@ impl AgentInput {
             seat_stop: None,
             cost_remaining_usd: None,
             images: None,
+            secrets: nika_kernel::http::RequestSecrets::default(),
         }
     }
 

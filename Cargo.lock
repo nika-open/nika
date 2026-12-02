@@ -4458,6 +4458,7 @@ dependencies = [
  "nika-extract",
  "nika-fs",
  "nika-fx",
+ "nika-http",
  "nika-kernel",
  "nika-kernel-mock",
  "nika-types",
@@ -5221,6 +5222,7 @@ version = "0.126.0"
 dependencies = [
  "miette",
  "nika-error",
+ "nika-kernel-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

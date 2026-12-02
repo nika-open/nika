@@ -419,6 +419,7 @@ impl<T> nika_error::traits::AsAny for nika_runtime_laws::secret::RedactingSink<'
 pub fn nika_runtime_laws::secret::RedactingSink<'a>::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_runtime_laws::secret::RedactingSink<'a>
 pub type nika_runtime_laws::secret::RedactingSink<'a>::Output = T
+pub fn nika_runtime_laws::secret::call_secrets(resolved: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> nika_kernel_core::io::http::RequestSecrets
 pub fn nika_runtime_laws::secret::output_fields(outputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<(&'static str, nika_types::resource::Value)>
 pub fn nika_runtime_laws::secret::scrub_outputs(outputs: &mut alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, resolved: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>)
 pub mod nika_runtime_laws::stack

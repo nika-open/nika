@@ -1197,6 +1197,9 @@ pub nika_kernel_core::io::http::HttpError::HostNotAllowed
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Other
 pub nika_kernel_core::io::http::HttpError::Other::reason: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret
+pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret::carrier: &'static str
+pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::SsrfBlocked
 pub nika_kernel_core::io::http::HttpError::SsrfBlocked::url: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Timeout
@@ -1288,6 +1291,7 @@ pub nika_kernel_core::io::http::HttpRequest::body: core::option::Option<bytes::b
 pub nika_kernel_core::io::http::HttpRequest::follow_redirects: bool
 pub nika_kernel_core::io::http::HttpRequest::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub nika_kernel_core::io::http::HttpRequest::method: nika_kernel_core::io::http::HttpMethod
+pub nika_kernel_core::io::http::HttpRequest::secrets: nika_kernel_core::io::http::RequestSecrets
 pub nika_kernel_core::io::http::HttpRequest::timeout: core::option::Option<core::time::Duration>
 pub nika_kernel_core::io::http::HttpRequest::url: alloc::string::String
 impl nika_kernel_core::io::http::HttpRequest
@@ -1387,6 +1391,44 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::HttpStreamRespons
 pub fn nika_kernel_core::io::http::HttpStreamResponse::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::HttpStreamResponse where T: 'static
 pub fn nika_kernel_core::io::http::HttpStreamResponse::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_kernel_core::io::http::RequestSecrets(_)
+impl nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_core::io::http::RequestSecrets::found_in(&self, bytes: &[u8]) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::found_in_url(&self, bytes: &[u8]) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::is_empty(&self) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::new<I, S>(values: I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::boxed::Box<str>>
+pub fn nika_kernel_core::io::http::RequestSecrets::values(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+impl core::clone::Clone for nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_core::io::http::RequestSecrets::clone(&self) -> nika_kernel_core::io::http::RequestSecrets
+impl core::default::Default for nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_core::io::http::RequestSecrets::default() -> nika_kernel_core::io::http::RequestSecrets
+impl core::fmt::Debug for nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_core::io::http::RequestSecrets::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_core::io::http::RequestSecrets
+impl<T, U> core::convert::Into<U> for nika_kernel_core::io::http::RequestSecrets where U: core::convert::From<T>
+pub fn nika_kernel_core::io::http::RequestSecrets::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_core::io::http::RequestSecrets where U: core::convert::Into<T>
+pub type nika_kernel_core::io::http::RequestSecrets::Error = core::convert::Infallible
+pub fn nika_kernel_core::io::http::RequestSecrets::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_core::io::http::RequestSecrets where U: core::convert::TryFrom<T>
+pub type nika_kernel_core::io::http::RequestSecrets::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_core::io::http::RequestSecrets::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_core::io::http::RequestSecrets where T: core::clone::Clone
+pub type nika_kernel_core::io::http::RequestSecrets::Owned = T
+pub fn nika_kernel_core::io::http::RequestSecrets::clone_into(&self, target: &mut T)
+pub fn nika_kernel_core::io::http::RequestSecrets::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_core::io::http::RequestSecrets where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestSecrets::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_core::io::http::RequestSecrets where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestSecrets::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_core::io::http::RequestSecrets where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestSecrets::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_core::io::http::RequestSecrets where T: core::clone::Clone
+pub unsafe fn nika_kernel_core::io::http::RequestSecrets::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_core::io::http::RequestSecrets::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::RequestSecrets where T: 'static
+pub fn nika_kernel_core::io::http::RequestSecrets::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 12]
 pub trait nika_kernel_core::io::http::HttpClient: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost
 impl<T: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost> nika_kernel_core::io::http::HttpClient for T

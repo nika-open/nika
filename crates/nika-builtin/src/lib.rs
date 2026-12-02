@@ -433,6 +433,7 @@ where
         args: &serde_json::Value,
         jq_clock: JqClock,
         deadline: Option<std::time::Duration>,
+        secrets: &nika_kernel::http::RequestSecrets,
     ) -> Result<(BuiltinOutcome, Option<String>), ToolExecError> {
         let args = args
             .as_object()
@@ -494,8 +495,8 @@ where
             // network 2 — fetch's `multipart:` file parts ride the SAME
             // permits.fs READ boundary as the file builtins (gated inside
             // resolve_multipart · the judged fs pins each file read).
-            "fetch" => Ok(self.route_fetch(args, jq_clock, deadline).await),
-            "notify" => Ok(net::notify(self.http.as_ref(), args).await),
+            "fetch" => Ok(self.route_fetch(args, jq_clock, deadline, secrets).await),
+            "notify" => Ok(net::notify_with_secrets(self.http.as_ref(), args, secrets).await),
             // media 5 — provider calls ride dedicated planes (const endpoints);
             // saves gate each final path on the permits.fs boundary before I/O.
             "image_generate" => Ok(image::generate(
@@ -579,6 +580,7 @@ where
         args: &Args,
         jq_clock: JqClock,
         deadline: Option<std::time::Duration>,
+        secrets: &nika_kernel::http::RequestSecrets,
     ) -> BuiltinOutcome {
         net::fetch_with_clock(
             self.http.as_ref(),
@@ -586,7 +588,7 @@ where
             &self.fs_boundary,
             args,
             jq_clock,
-            deadline,
+            (deadline, secrets),
         )
         .await
     }
@@ -864,7 +866,13 @@ where
             ))
         });
         let (outcome, warning) = self
-            .route(&call.name, &call.input, jq_clock, call.deadline())
+            .route(
+                &call.name,
+                &call.input,
+                jq_clock,
+                call.deadline(),
+                call.secrets(),
+            )
             .await?;
         let result = render(call.id.as_str(), outcome);
         // A builtin's non-fatal diagnostic rides the seam's own lane —

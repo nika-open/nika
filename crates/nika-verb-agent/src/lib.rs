@@ -1175,6 +1175,9 @@ where
         call.stopped = Some(receipts.clone());
         call.args = args;
         call.call_id = Some(id.to_owned());
+        // The run's secrets ride the call, so a fetch the model asks for keeps them to the
+        // origin its request names, as an `invoke:` task's does.
+        call.secrets = input.secrets.clone();
         let invoked = match run_start {
             Some(run_start) => self.invoke.run_at(call, run_start).await,
             None => self.invoke.run(call).await,

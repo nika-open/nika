@@ -3444,6 +3444,7 @@ pub nika_display::state::TaskRow::note: alloc::string::String
 pub nika_display::state::TaskRow::output_json: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::recovered: bool
 pub nika_display::state::TaskRow::retried_on: core::option::Option<alloc::string::String>
+pub nika_display::state::TaskRow::seat_failure: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::started_ms: core::option::Option<i64>
 pub nika_display::state::TaskRow::started_note: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::state: nika_display::state::TaskState

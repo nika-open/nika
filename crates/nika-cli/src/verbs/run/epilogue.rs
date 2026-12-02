@@ -259,18 +259,36 @@ pub(super) fn unsafe_to_paste(command: &str) -> Option<char> {
 /// (`nika_cli_host::probe::print_seat_escape` — printed only when THIS
 /// machine has a signed-in seat).
 ///
-/// A task a seat served is no witness: the escape names a seat to pin,
-/// and one already ran the task. Its failure reads `NIKA-INFER-001` like
-/// a missing credential, and under a route the file declares another
-/// seat is refused by that declaration, so the line would teach a dead
-/// end. The terminal frame's `access` says which class served.
-pub(super) fn failure_witnesses(view: &crate::RunView) -> Vec<&str> {
+/// A seat failure reads `NIKA-INFER-001` like a missing credential, yet
+/// the escape (a seat to pin) cannot change two of them, so their rows
+/// are no witness:
+/// - a turn a seat served and reported as failed (its record's class
+///   `turn_failed`): a seat already ran the task;
+/// - any seat failure when the file names its seat (`run.access.via`):
+///   another seat is refused by that declaration, the same one changes
+///   nothing.
+///
+/// Every other seat failure keeps its witness: a seat that was absent or
+/// signed out (`unavailable`) served nothing, and another seat may. So
+/// does a failure whose record names no class (an `agent:` seat pinned at
+/// launch without a declaration): nothing typed says a seat served it.
+pub(super) fn failure_witnesses<'v>(
+    view: &'v crate::RunView,
+    wf: &nika_schema::raw::RawWorkflow,
+) -> Vec<&'v str> {
+    let names_its_seat = (wf.run.as_ref())
+        .and_then(|run| run.value.access_requirement())
+        .is_some_and(|requirement| requirement.via.is_some());
+    let pin_cannot_change = |row: &crate::TaskRow| {
+        row.seat_failure.as_deref() == Some("turn_failed")
+            || (names_its_seat && row.access.as_deref() == Some("harness"))
+    };
     view.workflow_detail
         .iter()
         .map(String::as_str)
         .chain(
             (view.rows().iter())
-                .filter(|row| row.access.as_deref() != Some("harness"))
+                .filter(|row| !pin_cannot_change(row))
                 .map(|row| row.detail.as_str()),
         )
         .collect()
@@ -514,6 +532,52 @@ mod tests {
 
     // ── R4 · the auth-class tail gate ──
 
+    /// A workflow whose `run:` block is `run_block` (empty: none), for the gate's one
+    /// declaration fact: whether the file names its seat.
+    fn declaring(run_block: &str) -> nika_schema::raw::RawWorkflow {
+        let source = format!(
+            "nika: seat-escape\npermits: {{}}\n{run_block}tasks:\n  reply:\n    agent: {{ \
+             prompt: hi, model: openai/gpt-5.5 }}\n"
+        );
+        nika_schema::parse(
+            &source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses")
+    }
+
+    /// Whether the census's seat-escape line is earned by `view` under `wf`.
+    fn earns_the_escape(view: &crate::RunView, wf: &nika_schema::raw::RawWorkflow) -> bool {
+        super::failure_witnesses(view, wf)
+            .into_iter()
+            .any(nika_cli_host::probe::auth_class_witness)
+    }
+
+    /// One failed task: its detail, its lane's access class and, when its record names one,
+    /// the class of its seat failure (inside the frame's `outcome`).
+    fn failed_row(detail: &str, access: &str, class: Option<&str>) -> crate::RunView {
+        use nika_types::resource::{KeyValue, Value as RValue};
+
+        let mut failed = nika_cli_display_demo_bare(nika_event::EventKind::TaskFailed, 1)
+            .with_field(KeyValue::new("task", RValue::String("reply".to_owned())))
+            .with_field(KeyValue::new("detail", RValue::String(detail.to_owned())))
+            .with_field(KeyValue::new("access", RValue::String(access.to_owned())));
+        if let Some(class) = class {
+            let outcome = json!({"class": "failure", "cause": "error", "payload": {"error": {
+                "code": "NIKA-INFER-001", "message": detail, "transient": false,
+                "details": {"access": {"class": class, "diagnostic": "NIKA-1805"}}},
+                "attempts": 1}});
+            failed = failed.with_field(KeyValue::new(
+                "outcome",
+                RValue::String(outcome.to_string()),
+            ));
+        }
+        let mut view = crate::RunView::new();
+        view.apply(&failed);
+        view
+    }
+
     /// Mutation pins for the witness gate: the tail is earned by an
     /// auth-class witness (NIKA-INFER-001 · NIKA-1800) on a failed row
     /// or the workflow detail — never by another class, never on a
@@ -522,68 +586,100 @@ mod tests {
     /// reddens this.
     #[test]
     fn the_seat_escape_gate_reads_the_auth_class_witness() {
-        use nika_types::resource::{KeyValue, Value as RValue};
-
-        let gate = |view: &crate::RunView| {
-            super::failure_witnesses(view)
-                .into_iter()
-                .any(nika_cli_host::probe::auth_class_witness)
-        };
-        let mut view = crate::RunView::new();
-        assert!(!gate(&view), "an empty view earns none");
-        let failed = nika_cli_display_demo_bare(nika_event::EventKind::TaskFailed, 1)
-            .with_field(KeyValue::new("task", RValue::String("reply".to_owned())))
-            .with_field(KeyValue::new(
-                "detail",
-                RValue::String(
-                    "NIKA-INFER-001 · no API key for 'anthropic' · set one of […]".to_owned(),
-                ),
-            ));
-        view.apply(&failed);
-        assert!(gate(&view), "the missing-credential witness earns the tail");
+        let wf = declaring("");
+        assert!(
+            !earns_the_escape(&crate::RunView::new(), &wf),
+            "an empty view earns none"
+        );
+        let view = failed_row(
+            "NIKA-INFER-001 · no API key for 'anthropic' · set one of […]",
+            "api",
+            None,
+        );
+        assert!(
+            earns_the_escape(&view, &wf),
+            "the missing-credential witness earns the tail"
+        );
         // The admission refusal class rides the same gate.
         let mut view1800 = crate::RunView::new();
         view1800.workflow_detail = Some("NIKA-1800 · no access path survives admission".to_owned());
-        assert!(gate(&view1800));
+        assert!(earns_the_escape(&view1800, &wf));
         // Another class earns nothing.
         let mut other = crate::RunView::new();
         other.workflow_detail = Some("NIKA-VAR-001 · unresolved reference".to_owned());
-        assert!(!gate(&other));
+        assert!(!earns_the_escape(&other, &wf));
     }
 
-    /// A failure a seat served is no witness for the seat escape: the line
-    /// names a seat to pin, and a seat already ran the task (under a route
-    /// the file declares, another seat is refused by that declaration). The
-    /// same words on a task an API path served keep their witness.
+    /// A turn a seat served and reported as failed is no witness for the seat escape: the
+    /// line names a seat to pin, and a seat already ran the task. That holds under a pin and
+    /// under a declared route alike. The same words on a task an API path served keep their
+    /// witness, and so does the workflow's own detail.
     #[test]
-    fn a_failure_a_seat_served_is_no_witness_for_the_seat_escape() {
-        use nika_types::resource::{KeyValue, Value as RValue};
-
+    fn a_turn_a_seat_served_is_no_witness_for_the_seat_escape() {
         let detail = "NIKA-INFER-001 · agent harness: the harness reported a failed turn \
                       (error · service): the service is overloaded";
-        let failed_on = |access: &str| {
-            let failed = nika_cli_display_demo_bare(nika_event::EventKind::TaskFailed, 1)
-                .with_field(KeyValue::new("task", RValue::String("reply".to_owned())))
-                .with_field(KeyValue::new("detail", RValue::String(detail.to_owned())))
-                .with_field(KeyValue::new("access", RValue::String(access.to_owned())));
-            let mut view = crate::RunView::new();
-            view.apply(&failed);
-            view
-        };
-        let gate = |view: &crate::RunView| {
-            super::failure_witnesses(view)
-                .into_iter()
-                .any(nika_cli_host::probe::auth_class_witness)
-        };
+        for wf in [
+            declaring(""),
+            declaring("run:\n  access: { protocol: acp }\n"),
+        ] {
+            let served = failed_row(detail, "harness", Some("turn_failed"));
+            assert!(
+                !earns_the_escape(&served, &wf),
+                "a seat served this task: naming a seat to pin is a dead end"
+            );
+            assert!(
+                earns_the_escape(&failed_row(detail, "api", None), &wf),
+                "an API path keeps its witness"
+            );
+            let mut view = failed_row(detail, "harness", Some("turn_failed"));
+            view.workflow_detail = Some("NIKA-1800 · no access path survives admission".to_owned());
+            assert!(
+                earns_the_escape(&view, &wf),
+                "the workflow's detail is no task row"
+            );
+        }
+    }
+
+    /// A seat absent or signed out at the call served nothing: its frame says `access:
+    /// harness` and its failure reads `NIKA-INFER-001`, and the census's line naming another
+    /// seat to pin is the way out. Under `--access codex` its record names no class; under a
+    /// declared `protocol: acp` it names `unavailable`, and an operator's `--access` may pick
+    /// another seat that protocol admits. A dead session, a refusal and a selection keep it
+    /// too: none of them is a turn a seat served.
+    #[test]
+    fn a_seat_that_served_nothing_keeps_its_witness() {
+        let pinned = "NIKA-INFER-001 · agent inference failed: provider error: harness \
+                      unavailable: the app's sign-in expired";
         assert!(
-            !gate(&failed_on("harness")),
-            "a seat served this task: naming a seat to pin is a dead end"
+            earns_the_escape(&failed_row(pinned, "harness", None), &declaring("")),
+            "no seat served this task: the pin line is its way out"
         );
-        assert!(gate(&failed_on("api")), "an API path keeps its witness");
-        // The workflow's own detail is no task row: it keeps its witness.
-        let mut view = failed_on("harness");
-        view.workflow_detail = Some("NIKA-1800 · no access path survives admission".to_owned());
-        assert!(gate(&view));
+        let declared = "NIKA-INFER-001 · agent harness: harness unavailable: the app's sign-in \
+                        expired";
+        let protocol = declaring("run:\n  access: { protocol: acp }\n");
+        for class in ["unavailable", "session", "refused", "selection"] {
+            assert!(
+                earns_the_escape(&failed_row(declared, "harness", Some(class)), &protocol),
+                "{class}: no seat served this task"
+            );
+        }
+    }
+
+    /// When the file names its seat (`run.access.via`), no seat failure earns the escape:
+    /// another seat is refused by that declaration and the same one changes nothing. A task
+    /// an API path served keeps its witness there.
+    #[test]
+    fn a_seat_the_file_names_earns_no_escape() {
+        let wf = declaring("run:\n  access: { via: codex, protocol: acp, fallback: none }\n");
+        let detail = "NIKA-INFER-001 · agent harness: harness unavailable: the app's sign-in \
+                      expired";
+        for class in [Some("unavailable"), Some("session"), None] {
+            assert!(
+                !earns_the_escape(&failed_row(detail, "harness", class), &wf),
+                "{class:?}: a pin cannot replace the declared seat"
+            );
+        }
+        assert!(earns_the_escape(&failed_row(detail, "api", None), &wf));
     }
 
     // ── F6 · the `--output json` machine failure envelope ────────────

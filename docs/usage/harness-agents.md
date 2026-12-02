@@ -324,14 +324,32 @@ throwaway checkout.
 
 A task that fails on a seat fails `NIKA-INFER-001`, on `agent:` and on
 `infer:`, whether the workflow declares `run.access` or the seat was pinned at
-launch. It is the code `retry.on_codes` and `on_error.on_codes` can name. The
-numbers `NIKA-1803`, `NIKA-1804` and `NIKA-1805` are never a task's code:
-they are diagnostics, which `nika explain` describes. (A run refused before
-its first task is another matter: it has no task, and its refusal carries
-the number itself.)
+launch. So does a task whose model is known only as it runs, when the seat
+cannot run it then. It is the code `retry.on_codes` and `on_error.on_codes`
+can name. A seat failure never gives a task the number `NIKA-1803`,
+`NIKA-1804` or `NIKA-1805` as its code: they are diagnostics, which
+`nika explain` describes. (A run refused before its first task is another
+matter: it has no task, and its refusal carries the number itself. A task
+that calls a child workflow refused that way fails with the child's
+number.)
 
-Under a declared `run.access`, the task's record says which failure it was,
-at `error.details.access`:
+The task's record says which failure it was, at `error.details.access`, for
+these failures:
+
+- on `agent:` under a declared `run.access` or `run.reasoning`, every failure
+  of the seat itself;
+- on `infer:` under a declared `run.access.protocol: acp`, every failure of
+  the seat's one-shot;
+- on `infer:` over a seat's direct command, declared or pinned at launch,
+  only a seat check that did not answer in time (`session`);
+- on `agent:`, declared or not, a seat that delivered more images than the
+  four a save writes (`refused`);
+- under a declared `run.access` or `run.reasoning`, a task whose model is
+  known only as it runs, when the seat cannot run it then (`unavailable`).
+
+Every other failure carries no `details.access`, seat failures included: an
+`agent:` seat failure without a declaration, and an `infer:` seat whose
+direct command does not meet the task's grade or failed.
 
 | Key | Value |
 |---|---|
@@ -357,12 +375,20 @@ at `error.details.access`:
   To act on one class, read `error.details.access.class` in a task that
   follows the failure (`on_error:`).
 - In the trace, the failed task's frame keeps `access` and `access_id` (the
-  seat that served). It carries `access_refused` only for a proven refusal
-  of the access, with the `class` beside the seat and its words; a turn the
-  harness served and reported as failed carries none, unless the harness's
-  own category is `access`.
-- When a task a seat served fails, the run's closing lines do not suggest
-  pinning a seat: one already ran the task.
+  seat the plan chose). It carries `access_refused`, with the `class` beside
+  the seat and its words, for the classes `unavailable`, `session` (a
+  session that died during the turn included), `refused` and `selection`,
+  and for a `turn_failed` whose category is `access`; never for another
+  failed turn. Of the failures whose record names no class, an `infer:`
+  seat whose direct command does not meet the task's grade or failed
+  carries the row without a `class`; an `agent:` seat failure without a
+  declaration carries none.
+- The run's closing lines suggest a seat to pin only where a pin can change
+  the outcome. They do not for a failed task whose record's class is
+  `turn_failed` (a seat already ran it), nor for a seat failure when the file
+  names its seat with `run.access.via` (another seat is refused by that
+  declaration, and the same one changes nothing). A seat that was absent or
+  signed out served nothing: its failure keeps the suggestion otherwise.
 
 ## Limits a task declares on a seat
 

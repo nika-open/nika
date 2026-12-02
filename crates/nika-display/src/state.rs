@@ -19,6 +19,7 @@ use nika_types::resource::Value;
 
 mod harness_media;
 mod harness_tool_calls;
+mod seat_failure;
 mod seat_notices;
 mod skip_cascade;
 pub(crate) use seat_notices::NOTICES_LISTED;
@@ -153,12 +154,14 @@ pub struct TaskRow {
     /// were conflated in prose once (#1444) and a wave of eight personas
     /// read « input from recovered » on runs that repaired nothing.
     pub integrity_source: Option<String>,
-    /// The access class that served the task, as its terminal frame wrote
-    /// it (`access`: `api` · `harness` · `local` · `mock`). `None` when the
-    /// frame carries none (a task no model served). A reader that would
-    /// name a seat to pin reads it first: a task a `harness` seat already
-    /// served is not one a pin cures.
+    /// The access class of the task's lane, as its terminal frame wrote it (`api` · `harness` ·
+    /// `local` · `mock`; `None` when it names none). On a failure, `harness` names the seat the
+    /// plan chose, not one that served: [`Self::seat_failure`] says which failure it was.
     pub access: Option<String>,
+    /// The class of the seat failure a failed task's record names (`error.details.access.class`
+    /// in its terminal frame's `outcome`; `None` on any other row). A reader that would name a
+    /// seat to pin reads it: a `turn_failed` task a seat already ran.
+    pub seat_failure: Option<String>,
     /// The agent loop's LAST journaled budget checkpoint (#1281) — how
     /// far a loop got, folded from the `agent_budget_checkpoint` frames
     /// the settle pass emits between `task_started` and the terminal.
@@ -728,10 +731,7 @@ impl RunView {
         {
             row.integrity_source = Some(source.to_owned());
         }
-        // The access class that served the task, on a success and on a failure alike.
-        if let Some(access) = str_field(event, "access") {
-            row.access = Some(access.to_owned());
-        }
+        seat_failure::fold(row, event);
     }
 
     /// Keep the ADR-099 checkpoint trio (the `output` value as ONE
@@ -819,6 +819,7 @@ impl RunView {
                 items_json: None,
                 integrity_source: None,
                 access: None,
+                seat_failure: None,
                 agent: None,
             });
             let i = self.rows.len() - 1;
@@ -1296,38 +1297,6 @@ mod tests {
             Some("cancelled by the operator")
         );
         assert_eq!(view.unpriced_calls, 2, "the terminal's summary rides");
-    }
-
-    /// The fold keeps the access class a terminal frame names, on a failure as on a success,
-    /// and leaves it absent when the frame names none.
-    #[test]
-    fn a_terminal_frame_keeps_the_access_class_that_served() {
-        use nika_types::resource::{KeyValue, Value};
-        let frame = |kind, task: &str, access: Option<&str>| {
-            let event = demo::bare_event(kind, 10)
-                .with_field(KeyValue::new("task", Value::String(task.to_owned())));
-            match access {
-                Some(access) => {
-                    event.with_field(KeyValue::new("access", Value::String(access.to_owned())))
-                }
-                None => event,
-            }
-        };
-        let mut view = RunView::new();
-        view.apply(&frame(EventKind::TaskFailed, "seat", Some("harness")));
-        view.apply(&frame(EventKind::TaskCompleted, "key", Some("api")));
-        view.apply(&frame(EventKind::TaskFailed, "shell", None));
-        let access: Vec<_> = (view.rows().iter())
-            .map(|row| (row.id.as_str(), row.access.as_deref()))
-            .collect();
-        assert_eq!(
-            access,
-            [
-                ("seat", Some("harness")),
-                ("key", Some("api")),
-                ("shell", None)
-            ]
-        );
     }
 
     /// #1444 · the fold keeps the lineage a terminal frame carries: the

@@ -4,12 +4,14 @@
   `NIKA-1805`), which `retry.on_codes` and `on_error.on_codes` cannot name,
   where the same failure on a seat pinned at launch already failed
   `NIKA-INFER-001`. Both now fail `NIKA-INFER-001`, on `agent:` and on
-  `infer:`. `on_codes: [NIKA-INFER-001]` therefore replays or catches a seat
-  failure of every class, a lost sign-in or a refused selection included,
-  which no retry heals; a plain `retry:` replays the same failures as
-  before. The number stays a diagnostic that `nika explain` describes: under
-  a declared access the task's record holds it at
-  `error.details.access.diagnostic`, beside the failure's `class`
+  `infer:`, and so does a task whose model is known only as it runs when the
+  seat cannot run it then. `on_codes: [NIKA-INFER-001]` therefore replays or
+  catches a seat failure of every class, a lost sign-in or a refused
+  selection included, which no retry heals; a plain `retry:` replays the
+  same failures as before. The number stays a diagnostic that `nika explain`
+  describes: on `agent:` under a declared `run.access` or `run.reasoning`,
+  and on `infer:` under `run.access.protocol: acp`, the task's record holds
+  it at `error.details.access.diagnostic`, beside the failure's `class`
   (`unavailable`, `session`, `refused`, `selection` or `turn_failed`), and a
   workflow or a script that compared a task's code with one of the three
   numbers reads that instead. A turn the application served and reported as
@@ -20,6 +22,8 @@
   retry limit): the message now says so and quotes the report, with or
   without a declared access, instead of opening `harness refused:`, and the
   record says `limit: unattributed`. The trace's `access_refused` row gains
-  the `class` and is written only for a proven refusal of the access, no
-  longer for such a failed turn. A run whose failed task a seat served no
-  longer ends by suggesting a seat to pin.
+  the `class`; it is written for the classes `unavailable`, `session`,
+  `refused` and `selection`, and for a failed turn only when its category is
+  `access`. The run's closing lines do not suggest a seat to pin for a
+  failed task whose class is `turn_failed`, nor for a seat failure when the
+  file names its seat with `run.access.via`.

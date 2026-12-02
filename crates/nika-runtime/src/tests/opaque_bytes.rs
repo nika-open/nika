@@ -522,6 +522,45 @@ async fn a_task_that_fails_on_bytes_quotes_a_bounded_part_of_them() {
     assert_eq!(holding(&events, &[between]), Vec::<String>::new());
 }
 
+/// A binary read whose `extract:` binding fails on the value it read.
+const EXTRACT: &str = r#"nika: extract-bytes
+permits:
+  tools: ["nika:read"]
+  fs: { read: ["./in/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+    extract: { first: "explode" }
+"#;
+
+/// A binding runs the jq `nika:jq` runs, and its error keeps as much of the
+/// value jq quotes: the head and the tail of the message, and its length.
+#[tokio::test]
+async fn a_binding_that_fails_on_bytes_quotes_a_bounded_part_of_them() {
+    let bytes = page(3000, 7);
+    let fs = MockFs::new().with_file(SOURCE, bytes.clone());
+    let (outcome, events) = run_yaml(EXTRACT, &fs, None).await;
+    let error = (outcome.records["r"].error.as_ref()).expect("the task failed");
+    assert_eq!(error.code, "NIKA-VAR-004", "{:.300}", error.message);
+    let encoded = encode(&bytes);
+    let quoted = format!(r#"cannot use {{"bytes_base64":"{encoded}","len":3000}} as string"#);
+    let expected = format!(
+        "output binding `first` · jq runtime error: {}…{} ({} characters in full)",
+        &quoted[..200],
+        &quoted[quoted.len() - 40..],
+        quoted.len()
+    );
+    assert!(
+        error.message == expected,
+        "{} characters, {} expected: {:.120}",
+        error.message.chars().count(),
+        expected.chars().count(),
+        error.message
+    );
+    let between = &encoded[200..encoded.len() - 40];
+    assert_eq!(holding(&events, &[between]), Vec::<String>::new());
+}
+
 /// A task builds a tagged object around a text, the next one writes it.
 const TEXT_WRITE: &str = r#"nika: write-text
 permits:

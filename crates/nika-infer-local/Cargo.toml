@@ -34,7 +34,10 @@ tiny_http = { version = "0.12", optional = true }
 
 [features]
 local-infer = ["dep:candle-core", "dep:candle-transformers", "dep:tokenizers", "dep:tokio"]
-metal       = ["local-infer", "candle-core/metal"]
+# `candle-transformers/metal` also turns on candle-nn's Metal kernels: without
+# them candle-nn has no Metal rms-norm, and the quantized forward fails on a
+# Metal device at its first norm.
+metal       = ["local-infer", "candle-core/metal", "candle-transformers/metal"]
 server      = ["dep:tiny_http", "dep:tokio"]
 
 [dev-dependencies]

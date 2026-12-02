@@ -88,15 +88,21 @@ and that continuation either settled the pause's gate task (it holds a
 terminal frame for it: completed, failed, recovered or skipped) or is
 itself paused, at that gate or a later one. A continuation that ended,
 or stopped, before the gate settled answers nothing: the pause waits
-again. An answered pause is then kept and removed with the run that
-answered it, the way a child trace is with the run that cites it: it
-stays while that run stays, and goes with it, for its reason. It is
-removed before that run, and a pause whose removal fails keeps it, so a
-collection that stops midway never leaves a pause standing without the
-run that answered it. A chain of pauses goes with its last leg, and
-stays while that leg is a pause that still waits. A pause two runs
-answered goes with the last of them. A pause whose continuation was
-removed, or cannot be read, waits again.
+again. It passes the pause on: a run resumed from it continues the same
+question, and the first run down that chain that settled the gate or
+paused answers the pause in its place, through at most 32 runs that
+answered nothing (a run further down answers nothing, and the pause
+waits). A run that passed a pause on is kept while the pause stays, and
+removed after it and before the run that answered it; a removal that
+fails keeps every later run of the chain. An answered pause is then kept
+and removed with the run that answered it, the way a child trace is with
+the run that cites it: it stays while that run stays, and goes with it,
+for its reason. It is removed before that run, and a pause whose removal
+fails keeps it, so a collection that stops midway never leaves a pause
+standing without the run that answered it. A chain of pauses goes with
+its last leg, and stays while that leg is a pause that still waits. A
+pause two runs answered goes with the last of them. A pause whose
+continuation was removed, or cannot be read, waits again.
 
 ### D2 · When GC runs
 
@@ -123,7 +129,8 @@ skips collection for that invocation.
   <id>`); an answered pause is removed like any other trace, even while
   the run that answered it still waits (retention keeps both): that run
   resumes from its own journal, which serves the tasks the removed
-  journal had settled.
+  journal had settled. `--all` and `--older-than` remove in retention's
+  order, a pause before the runs that passed it on and answered it.
 
 ### D4 · Configuration
 

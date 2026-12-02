@@ -81,7 +81,8 @@ answered (`answered` in `nika trace ls`, `"awaits_answer": false` in its
 JSON) is removed like any settled trace, and retention keeps and removes
 it with the run that answered it. A resume answers a pause when it settled
 the gate or paused again; one that failed or stopped before the gate did
-not, and that pause waits again.
+not, and that pause waits again until a run resumed from that failed one
+settles the gate or pauses: that run answers the pause in its place.
 
 A failed run's card prints its own forensics line (`autopsy:
 nika trace peek <trace> <task>`) — start there, it points at the

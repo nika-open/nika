@@ -22,7 +22,9 @@
 //! Every jq evaluation of the engine runs under [`guarded`], this one and the
 //! ones other crates own (the `nika:jq` builtin, the compiler's verifier): one
 //! stack segment per evaluation, and a typed stop instead of a dead process
-//! when a program's recursion spends it.
+//! when a program's recursion spends it. Each installs [`natives`] and holds
+//! the JSON it reads and writes to 127 levels, the depth
+//! `serde_json` reads: [`check_input`], [`render`] and [`render_error`].
 
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
@@ -32,8 +34,10 @@ use serde_json::Value;
 
 use crate::errors::DataflowError;
 
+mod depth;
 mod guard;
 
+pub use depth::{TooNested, check_input, natives, render, render_error};
 pub use guard::{Guarded, Segment, guarded};
 
 /// The spec-plane binding cardinality code (zero / multiple outputs).
@@ -64,8 +68,10 @@ fn exceeds_binding_output_limit(len: usize) -> bool {
 ///
 /// [`DataflowError::OutputBinding`] · `NIKA-VAR-004` when the program does
 /// not compile, errors at runtime or recurses deeper than the stack one
-/// evaluation is given · `NIKA-VAR-002` when it emits zero or more than one
-/// value (the single-value law · spec 04 §binding rules).
+/// evaluation is given, or when its input, its output or the value its error
+/// carries nests deeper than 127 levels · `NIKA-VAR-002` when
+/// it emits zero or more than one value (the single-value law · spec 04
+/// §binding rules).
 pub fn eval_binding(
     name: &str,
     program: &str,
@@ -94,6 +100,7 @@ fn eval_on(
     clock: JqClock,
 ) -> Result<Value, DataflowError> {
     let bytes = serde_json::to_vec(input).map_err(|e| runtime_err(name, &e.to_string()))?;
+    check_input(&bytes).map_err(|bound| runtime_err(name, &bound.to_string()))?;
     let val = read::parse_single(&bytes)
         .map_err(|e| runtime_err(name, &format!("input not JSON: {e:?}")))?;
 
@@ -110,10 +117,7 @@ fn eval_on(
         .chain(clock_defs(name)?);
     // The typed nika-cap policy removes every host-reaching native. Clock
     // spellings return through pure definitions over the caller's value.
-    let funs = jaq_core::funs()
-        .chain(jaq_std::funs())
-        .chain(jaq_json::funs())
-        .filter(|f| nika_cap::install_jq_native(f.0));
+    let funs = natives();
     let arena = Arena::default();
     let modules = Loader::new(defs)
         .load(
@@ -142,7 +146,7 @@ fn eval_on(
                 "emitted MORE than one value — wrap it in `[ … ]` to collect a stream into an array",
             ));
         }
-        let text = value.to_string();
+        let text = render(&value).map_err(|bound| runtime_err(name, &bound.to_string()))?;
         if exceeds_binding_output_limit(text.len()) {
             return Err(runtime_err(
                 name,
@@ -186,7 +190,10 @@ fn unwrap_without_exit(name: &str, result: jaq_core::ValX<'_, Val>) -> Result<Va
         Err(exception) => match exception.get_err() {
             Ok(error) => {
                 // jq quotes the value it failed on whole: the same bound `nika:jq` keeps.
-                let message = error.to_string();
+                let message = match render_error(&error) {
+                    Ok(message) => message,
+                    Err(bound) => bound.to_string(),
+                };
                 let message = nika_cap::jq_error_within_bound(&message);
                 Err(runtime_err(name, &format!("jq runtime error: {message}")))
             }
@@ -547,6 +554,9 @@ mod tests {
 mod child;
 #[cfg(test)]
 mod tests_cost;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
+mod tests_depth;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod tests_error;

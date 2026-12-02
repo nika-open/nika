@@ -12,7 +12,7 @@ use jaq_core::load::{Arena, Error as JqLoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
 use nika_cap::{HashAlgorithm, HashEncoding, JqClock};
-use nika_dataflow::jq::{Segment, guarded};
+use nika_dataflow::jq::{Segment, check_input, guarded, natives, render, render_error};
 use nika_kernel::runtime::tool_executor::ToolResult;
 use sha2::Digest;
 
@@ -44,15 +44,23 @@ const MAX_JQ_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// whole input; the check-side lint binds the same keys of a literal
 /// object input.
 pub(crate) fn jq_with_clock(args: &Args, clock: JqClock) -> BuiltinOutcome {
+    let input = || Ok(args.get("input").cloned().unwrap_or_default());
+    jq_over(args, input, clock)
+}
+
+/// `nika:jq` over `args`, its input read by `input` once the program is admitted: the call's
+/// own `input` in process, the JSON text an isolated request carries apart.
+fn jq_over(
+    args: &Args,
+    input: impl FnOnce() -> Result<serde_json::Value, BuiltinFailure>,
+    clock: JqClock,
+) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-JQ-001";
     let program = req_str(args, "expression", C)?;
     // jaq recurses once per nesting level with no limit of its own: bound the program first.
     nika_cap::jq_program_bound(program)
         .map_err(|bound| BuiltinFailure::new(C, format!("jq program refused — {bound}")))?;
-    let input = args
-        .get("input")
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
+    let input = input()?;
     // It evaluates by recursion too: compile, run and render on a guarded stack of their own.
     guarded(|segment| jq_on(segment, program, &input, clock)).unwrap_or_else(|bound| {
         Err(BuiltinFailure::new(
@@ -82,12 +90,10 @@ fn jq_on(
         .chain(jq_std_corrections()?)
         .chain(jq_clock_defs()?);
     // The same typed policy as check/dataflow removes all host-reaching
-    // symbols. Accepted clock forms are pure defs over the caller's run-start
-    // value, never a read performed in this evaluator.
-    let funs = jaq_core::funs()
-        .chain(jaq_std::funs())
-        .chain(jaq_json::funs())
-        .filter(|f| nika_cap::install_jq_native(f.0));
+    // symbols, and `fromjson` reads no deeper than serde. Accepted clock forms
+    // are pure defs over the caller's run-start value, never a read performed
+    // in this evaluator.
+    let funs = natives();
     let arena = Arena::default();
     let modules = Loader::new(defs)
         .load(
@@ -128,7 +134,7 @@ fn jq_on(
                 "the program emitted MORE than one value — wrap it in `[ … ]` to collect a stream into an array",
             ));
         }
-        let text = value.to_string();
+        let text = render(&value).map_err(|bound| BuiltinFailure::new(C, bound.to_string()))?;
         if text.len() > MAX_JQ_OUTPUT_BYTES {
             return Err(BuiltinFailure::new(
                 C,
@@ -163,6 +169,7 @@ pub(crate) fn jq(args: &Args) -> BuiltinOutcome {
 fn to_val(value: &serde_json::Value) -> Result<Val, BuiltinFailure> {
     const C: &str = "NIKA-BUILTIN-JQ-001";
     let bytes = serde_json::to_vec(value).map_err(|e| BuiltinFailure::new(C, e.to_string()))?;
+    check_input(&bytes).map_err(|bound| BuiltinFailure::new(C, bound.to_string()))?;
     read::parse_single(&bytes)
         .map_err(|e| BuiltinFailure::new(C, format!("input is not valid JSON: {e}")))
 }
@@ -203,7 +210,12 @@ fn unwrap_without_exit(
         Ok(value) => Ok(value),
         Err(exception) => match exception.get_err() {
             Ok(error) => {
-                let message = error.to_string();
+                let message = match render_error(&error) {
+                    Ok(message) => message,
+                    Err(bound) => {
+                        return Err(BuiltinFailure::new(C, format!("jq runtime error: {bound}")));
+                    }
+                };
                 // jaq's Error stores its parts privately. Match only its
                 // type/index diagnostic on the original value, not an
                 // unrelated failure after a successful transformation.
@@ -359,6 +371,12 @@ fn jq_render_failure(text: &str, e: &serde_json::Error) -> BuiltinFailure {
 // args and its run-start instant, the answer the outcome; the evaluator is
 // `jq_with_clock` itself, and the answer renders exactly as the dispatcher
 // renders an in-process outcome. Physical I/O stays with that host.
+//
+// A request and an answer are a compact JSON header, then a newline and a JSON
+// text when one rides along: the call's input in a request, the value in an
+// answer. Carried after the header, never inside it, a value keeps the depth
+// it has, so both sides read the 127 levels the in-process builtin reads and
+// refuse one more in its words. A compact header holds no newline byte.
 
 /// The first argument that starts the engine's binary as the isolated jq evaluator.
 pub const JQ_HELPER_WORD: &str = "__nika-jq-eval";
@@ -414,12 +432,53 @@ pub fn jq_serve(
     output.flush()
 }
 
+/// `header`, then a newline and `text`.
+fn with_text(header: &serde_json::Value, text: &[u8]) -> Vec<u8> {
+    let mut bytes = serde_json::to_vec(header).unwrap_or_default();
+    bytes.push(b'\n');
+    bytes.extend_from_slice(text);
+    bytes
+}
+
+/// The header of `bytes` read as JSON, and the text after its newline when one follows.
+fn header_and_text(bytes: &[u8]) -> Option<(serde_json::Value, Option<&[u8]>)> {
+    let (header, text) = match bytes.iter().position(|byte| *byte == b'\n') {
+        Some(at) => (bytes.get(..at)?, Some(bytes.get(at + 1..)?)),
+        None => (bytes, None),
+    };
+    Some((serde_json::from_slice(header).ok()?, text))
+}
+
 /// The request one isolated evaluation answers: the call's `args` and the run-start instant
-/// (`run_start_ns`, nanoseconds since the epoch) its clock forms read.
+/// (`run_start_ns`, nanoseconds since the epoch) its clock forms read, the `input` written
+/// after them as JSON text.
 #[must_use]
 pub fn jq_request_bytes(args: &serde_json::Value, run_start_ns: i64) -> Vec<u8> {
-    let request = serde_json::json!({"args": args, "run_start_ns": run_start_ns});
-    serde_json::to_vec(&request).unwrap_or_default()
+    let (args, input) = match args.as_object() {
+        Some(fields) => {
+            let rest = fields
+                .iter()
+                .filter(|(name, _)| name.as_str() != "input")
+                .map(|(name, value)| (name.clone(), value.clone()));
+            (
+                serde_json::Value::Object(rest.collect()),
+                fields.get("input"),
+            )
+        }
+        None => (args.clone(), None),
+    };
+    let header = serde_json::json!({"args": args, "run_start_ns": run_start_ns});
+    let input = serde_json::to_vec(input.unwrap_or(&serde_json::Value::Null)).unwrap_or_default();
+    with_text(&header, &input)
+}
+
+/// The input an isolated request carries as JSON text: measured before it is read, so a deeper
+/// one is refused in the in-process words, then read within the bound.
+fn input_from_text(text: &[u8]) -> Result<serde_json::Value, BuiltinFailure> {
+    const C: &str = "NIKA-BUILTIN-JQ-001";
+    check_input(text).map_err(|bound| BuiltinFailure::new(C, bound.to_string()))?;
+    serde_json::from_slice(text)
+        .map_err(|_| BuiltinFailure::new(C, "the isolated request is malformed"))
 }
 
 /// Answer one isolated request with the in-process evaluator, over the request's own clock.
@@ -427,27 +486,28 @@ pub fn jq_request_bytes(args: &serde_json::Value, run_start_ns: i64) -> Vec<u8> 
 #[must_use]
 pub fn jq_request(request: &[u8]) -> Vec<u8> {
     const C: &str = "NIKA-BUILTIN-JQ-001";
-    let parsed = serde_json::from_slice::<serde_json::Value>(request)
-        .ok()
-        .and_then(|request| {
-            let args = request.get("args")?.as_object()?.clone();
-            Some((args, request.get("run_start_ns")?.as_i64()?))
-        });
+    let parsed = header_and_text(request).and_then(|(header, input)| {
+        let args = header.get("args")?.as_object()?.clone();
+        Some((args, input?, header.get("run_start_ns")?.as_i64()?))
+    });
     let outcome = match parsed {
-        Some((args, ns)) => {
+        Some((args, input, ns)) => {
             let at = nika_types::timestamp::Timestamp::from_unix_ns(ns);
-            jq_with_clock(&args, JqClock::at(at))
+            jq_over(&args, || input_from_text(input), JqClock::at(at))
         }
         None => Err(BuiltinFailure::new(C, "the isolated request is malformed")),
     };
-    let answer = match outcome {
-        Ok(value) => serde_json::json!({"value": value}),
-        Err(failure) => serde_json::json!({
+    match outcome {
+        Ok(value) => {
+            let text = serde_json::to_vec(&value).unwrap_or_default();
+            with_text(&serde_json::json!({"value": true}), &text)
+        }
+        Err(failure) => serde_json::to_vec(&serde_json::json!({
             "code": failure.code, "message": failure.message,
             "transient": failure.transient, "details": failure.details,
-        }),
-    };
-    serde_json::to_vec(&answer).unwrap_or_default()
+        }))
+        .unwrap_or_default(),
+    }
 }
 
 /// The tool result an isolated `answer` stands for, rendered as the dispatcher renders the same
@@ -455,9 +515,10 @@ pub fn jq_request(request: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn jq_answer(call_id: &str, answer: &[u8]) -> Option<ToolResult> {
     const C: &str = "NIKA-BUILTIN-JQ-001";
-    let answer: serde_json::Value = serde_json::from_slice(answer).ok()?;
-    if let Some(value) = answer.get("value") {
-        return Some(crate::render(call_id, Ok(value.clone())));
+    let (answer, value) = header_and_text(answer)?;
+    if answer.get("value").and_then(serde_json::Value::as_bool) == Some(true) {
+        let value = serde_json::from_slice(value?).ok()?;
+        return Some(crate::render(call_id, Ok(value)));
     }
     (answer.get("code")?.as_str()? == C).then_some(())?;
     let message = answer.get("message")?.as_str()?;

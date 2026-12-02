@@ -61,8 +61,9 @@ fn cost(program: &str, input: &Value, per_round: usize) -> (u128, u128) {
 }
 
 /// One evaluation as the engine runs it (the program compiled, run and rendered each time), on
-/// four programs: the smallest, a small transform, an ordinary reshaping of a thousand rows and
-/// one that enters several hundred thousand terms.
+/// five programs: the smallest, a small transform, an ordinary reshaping of a thousand rows, a
+/// round trip of those rows through `tojson` and `fromjson`, and one that enters several hundred
+/// thousand terms.
 #[test]
 #[ignore = "a measurement, not a law: run it in a release build and read what it prints"]
 fn what_one_binding_evaluation_costs() {
@@ -76,6 +77,12 @@ fn what_one_binding_evaluation_costs() {
         (
             "rows",
             ".rows | map(select(.qty > 1) | {id, total: (.qty * .price)}) | sort_by(.total) | .[0:10]",
+            json!({ "rows": rows }),
+            PER_ROUND / 4,
+        ),
+        (
+            "fromjson",
+            "tojson | fromjson | .rows | length",
             json!({ "rows": rows }),
             PER_ROUND / 4,
         ),

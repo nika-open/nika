@@ -11,4 +11,4 @@
   names eight patterns at most and says how many more the entry holds. A
   longer name in brackets (`[Group] Title`) draws none.
   `nika explain fs-literal-chars` and the grant grammar of
-  `nika explain NIKA-SEC-004` say the same. The matcher is unchanged.
+  `nika explain NIKA-SEC-004` say the same. This hint changes no match.

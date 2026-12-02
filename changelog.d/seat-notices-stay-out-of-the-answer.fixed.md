@@ -18,22 +18,21 @@
   that line keeping it; also a line that is only the label without its
   blank, an empty last line the adapter trimmed), is taken off first, from
   any seat's notice, so a secret on several lines of a hook's message is
-  seen as written; a secret whose own lines each start with such a label is
-  not. Each title and description is then folded onto one line, masked, then
-  cut to 256 and 1,000 characters: the run masks every one of its secrets,
-  as written or JSON-escaped (serde_json's escaping), wherever it appears in
-  the folded words, also when one secret holds or overlaps another, a secret
-  split between the title and the description at one of its blanks or line
-  breaks, and the head, from 4 bytes, of a secret the byte bound cut. A
-  failure whose recovery never ran now carries the usage receipt on its
-  frame too. After the task rows, the live view and the plain summary print
-  one line per notice, a skipped task's included, three a task at most, then
-  one line saying how many more arrived; the live view cuts a task id past
-  24 columns and each line to 80 columns. A conversation kept open across
-  turns still sends an empty capability object. An `infer:` task over ACP
-  and the calls workflow authoring makes to a seat read a notice apart from
-  the answer but neither record nor show it, and an `on_finally` cleanup
-  step records none. An application that cannot send notices apart still
-  writes them in its text, and Nika does not try to recognise them there. A
-  provider's error message and the ACP wire's received words now also drop
-  the format characters the display refuses to print.
+  seen as written. Each title and description is then folded onto one line,
+  masked, then cut to 256 and 1,000 characters: the run masks every one of
+  its secrets, as written or JSON-escaped (serde_json's escaping), wherever
+  it appears in the folded words, also when one secret holds or overlaps
+  another, a secret split between the title and the description at one of
+  its blanks or line breaks, and the head, from 4 bytes, of a secret the
+  byte bound cut. A failure whose recovery never ran now carries the usage
+  receipt on its frame too. After the task rows, the live view and the plain
+  summary print one line per notice, a skipped task's included, three a task
+  at most, then one line saying how many more arrived; the live view cuts a
+  task id past 24 columns and each line to 80 columns. A conversation kept
+  open across turns still sends an empty capability object. An `infer:` task
+  over ACP and the calls workflow authoring makes to a seat read a notice
+  apart from the answer but neither record nor show it, and an `on_finally`
+  cleanup step records none. An application that cannot send notices apart
+  still writes them in its text, and Nika does not try to recognise them
+  there. A provider's error message and the ACP wire's received words now
+  also drop the format characters the display refuses to print.

@@ -9,4 +9,4 @@
   turn that ends `cancelled` was called off by the adapter, on its own or
   after a refusal, or stopped on a request Nika could only cancel. A failure
   keeps the text received at `partial_output`, masked like every failed
-  record, and records no token counts.
+  record, and keeps the token counts the seat reported.

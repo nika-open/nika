@@ -15,9 +15,7 @@
   jobs. Behaviour change: how deep a program may recurse no longer depends
   on the thread that evaluates it; a process started with a main-thread
   stack above 16 MiB admitted deeper recursions there than it does now.
-  A program can still end the process by building a structure nested
-  deeper than the stack can release; evaluation time and memory are not
-  bounded here either. New public items: `nika_cap::JqEvalBound`, and
-  `nika_dataflow::jq::guarded` with `Guarded` and `Segment`.
-  `nika-dataflow` no longer builds with `panic = "abort"`: the stop is an
-  unwind.
+  Evaluation time and memory are not bounded here. New public items:
+  `nika_cap::JqEvalBound`, and `nika_dataflow::jq::guarded` with `Guarded`
+  and `Segment`. `nika-dataflow` no longer builds with `panic = "abort"`:
+  the stop is an unwind.

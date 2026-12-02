@@ -59,6 +59,30 @@ tasks:
     invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".\" } }
 ";
 
+/// A failing assertion whose recovery reads `x`, which settles two waves
+/// after the wave of `d`, the assertion's dependent · `d` waits for the
+/// recovery and runs with the recovered value.
+const AWAIT: &str = "nika: m-await
+permits: { tools: [\"nika:assert\", \"nika:jq\"] }
+tasks:
+  a:
+    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \". + 1\" } }
+  b:
+    with: { v: \"${{ tasks.a.output }}\" }
+    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.v }}\", expression: \". + 1\" } }
+  x:
+    with: { v: \"${{ tasks.b.output }}\" }
+    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.v }}\", expression: \". + 1\" } }
+  f:
+    invoke: { tool: \"nika:assert\", args: { condition: false, message: \"f fails on purpose\" } }
+    on_error: { recover: \"${{ tasks.x.output }}\" }
+  d:
+    with: { v: \"${{ tasks.f.output }}\" }
+    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.v }}\", expression: \". * 10\" } }
+outputs:
+  d: \"${{ tasks.d.output }}\"
+";
+
 /// A fan-out kept going over three failing items · every item's terminal.
 const FAN: &str = "nika: m-fan
 permits: { exec: [\"false\"] }
@@ -112,6 +136,7 @@ impl Rig {
             ("clean.nika", CLEAN),
             ("fail.nika", FAIL),
             ("recover.nika", RECOVER),
+            ("await.nika", AWAIT),
             ("fan.nika", FAN),
             ("gate.nika", GATE),
             ("wait.nika", WAIT),
@@ -368,6 +393,66 @@ fn row_recovery_the_lineage_reaches_every_door() {
         .expect("runs");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("recovered"), "{text}");
+}
+
+/// A JSON value a frame carries as JSON text, or as the value itself.
+fn json_field(frame: &serde_json::Value, key: &str) -> serde_json::Value {
+    match field(frame, key) {
+        Some(serde_json::Value::String(text)) => {
+            serde_json::from_str(text).unwrap_or_else(|e| panic!("`{key}` is JSON ({e}): {text}"))
+        }
+        Some(value) => value.clone(),
+        None => panic!("no `{key}` on {frame}"),
+    }
+}
+
+#[test]
+fn row_recovery_that_awaits_a_later_task_feeds_its_dependent() {
+    let rig = Rig::new("await");
+    let (code, lines) = rig.run_json(&["await.nika"]);
+    assert_eq!(code, 0, "the recovered run succeeds");
+    let trace = doors_agree(
+        &rig,
+        &lines,
+        &unmetered("succeeded", "normal", (5, 5, 0, 1), None),
+    );
+    // the dependent waited for the recovery, then ran with its value
+    let at = |kind: &str, task: &str| {
+        lines
+            .iter()
+            .position(|l| {
+                l["kind"] == kind && field(l, "task") == Some(&serde_json::Value::from(task))
+            })
+            .unwrap_or_else(|| panic!("no {kind} frame for `{task}`"))
+    };
+    let order = [
+        at("task_completed", "x"),
+        at("task_recovered", "f"),
+        at("task_completed", "f"),
+        at("task_started", "d"),
+        at("task_completed", "d"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    assert!(
+        !lines.iter().any(|l| l["kind"] == "task_cancelled"),
+        "no task is cancelled"
+    );
+    assert_eq!(json_field(&lines[at("task_completed", "d")], "output"), 40);
+    assert_eq!(
+        json_field(terminal_of(&lines), "outputs"),
+        serde_json::json!({ "d": 40 })
+    );
+    // the same rows on the trace read
+    let read = rig.json(&["trace", "outputs", &trace, "--json"]);
+    let row = |id: &str| {
+        read["tasks"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["id"] == id).cloned())
+            .unwrap_or_else(|| panic!("the `{id}` row: {read}"))
+    };
+    assert_eq!(row("f")["status"], "recovered");
+    assert_eq!(row("d")["status"], "ok");
+    assert_eq!(row("d")["cause"], "normal");
 }
 
 #[test]

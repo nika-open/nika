@@ -113,9 +113,9 @@ impl RunView {
     /// whose producer settled outside what the edge admits. A task that
     /// waits on several producers can have another edge closed too, by a
     /// failure for one, and no frame lists a task's producers. Every one of
-    /// them settled before the gate closed, though, but one whose
-    /// `on_error: { recover: … }` still awaits a later task: it has no frame
-    /// yet, and its failure afterwards changes nothing here. So the row reads as a
+    /// them settled before the gate closed, though, including one whose
+    /// `on_error: { recover: … }` waited on a later task: the runtime holds
+    /// its dependents until that recovery settles. So the row reads as a
     /// skip only when, as its cancellation folds, NO task of the run has
     /// settled failed, skipped over an error, or cancelled otherwise than
     /// by such a skip: a failure upstream never reads as a skip, whichever

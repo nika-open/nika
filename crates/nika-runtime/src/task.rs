@@ -1336,9 +1336,11 @@ fn gate_finish(
         // task (the producer has no record while the wave runs).
         .filter(|(_, kind)| kind.is_scheduling())
     {
-        // Missing record: the checker law makes it unreachable (every
-        // target resolves · waves order producers first) — defensively
-        // treated as not-admitting, loudly NOT silently-open.
+        // Missing record: unreachable (every target resolves · waves
+        // order producers first · a producer parked on a recovery, or
+        // held behind one, holds this task until it settles — the
+        // admission in `recover::hold`) — defensively treated as
+        // not-admitting, loudly NOT silently-open.
         let settled = records.get(&producer).map(|r| {
             // The alternative considered was deleting the explicit
             // `Cancelled` arm because the FCI-002 wildcard currently has the

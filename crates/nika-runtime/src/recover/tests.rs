@@ -31,6 +31,8 @@ use nika_verb_invoke::InvokeVerb;
 
 use crate::*;
 
+mod hold;
+
 /// The real parse → check → run chain over mock seams (the `spec_v2`
 /// harness idiom, exec-only — every fixture here drives the shell).
 async fn run_yaml(yaml: &str, shell: MockShell, cap: Option<usize>) -> (RunOutcome, Vec<Event>) {

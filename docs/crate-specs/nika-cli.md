@@ -247,17 +247,17 @@ producer per gate cancellation (the first edge, in declaration order,
 that did not admit), and no frame lists a task's producers: a task that
 waits on a skipped producer AND on a failed one is named either, by the
 order it declares them in. Every producer settled before the gate
-closed (but one whose `on_error.recover` still awaits a later task: it
-has no frame yet, and its failure afterwards changes nothing for the
-row), so the row reads `↷ skipped` only when, as its cancellation
-folds, no task of the run has settled failed, skipped over an error or
-blocked. Otherwise it stays `⊘ blocked` and is counted, in both orders,
-with the sentence about the producer the frame names (`<task> settled
-skipped · no binding here admits that`, or `settled failed` when the
-failed one is declared first). The stream alone cannot prove ancestry,
-so a failure elsewhere in the run that settled earlier keeps the row
-blocked too. The reading is decided once, as the frame folds: what
-settles later changes nothing for that row.
+closed (one whose `on_error.recover` waits on a later task holds its
+dependents until that recovery settles), so the row reads `↷ skipped`
+only when, as its cancellation folds, no task of the run has settled
+failed, skipped over an error or blocked. Otherwise it stays
+`⊘ blocked` and is counted, in both orders, with the sentence about the
+producer the frame names (`<task> settled skipped · no binding here
+admits that`, or `settled failed` when the failed one is declared
+first). The stream alone cannot prove ancestry, so a failure elsewhere
+in the run that settled earlier keeps the row blocked too. The reading
+is decided once, as the frame folds: what settles later changes nothing
+for that row.
 
 The ASCII column is a **first-class theme** (CI logs, legacy conhost, screen
 readers via `--no-progress`), not a degraded mode — snapshot tests pin BOTH.

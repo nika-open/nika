@@ -489,7 +489,8 @@ async fn the_reported_model_is_judged_and_kept_apart_from_the_configured_one() {
     };
     let (verb, _) = seated(vec![(attested("claude-sonnet-4-5-20250929", true), false)]);
     let err = verb.run(input()).await.expect_err("another model answered");
-    assert_eq!(err.spec_code(), "NIKA-1805");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(err.nika_code().to_string(), "NIKA-1805");
     assert!(
         err.to_string().contains("model=claude-sonnet-4-5-20250929"),
         "{err}"

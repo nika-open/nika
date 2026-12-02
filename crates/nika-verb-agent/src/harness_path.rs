@@ -749,8 +749,9 @@ fn bridge_ask(
 /// `is_transient()` reads the same on both sides of the seam.
 ///
 /// Under an AUTHORED access requirement (`typed`) the harness keeps its own
-/// typed class instead (NIKA-1803/1804/1805 · [`VerbAgentError::Harness`]):
-/// the declared contract names which access failed; transience is the same.
+/// typed class instead ([`VerbAgentError::Harness`]): the record details the
+/// class and its diagnostic number (NIKA-1803/1804/1805); the task's code and
+/// the transience are the same as without one.
 fn harness_err(e: HarnessError, typed: bool) -> VerbAgentError {
     if typed {
         return VerbAgentError::Harness {
@@ -1736,24 +1737,78 @@ mod transience_tests {
         }
     }
 
-    /// Under an authored requirement the harness keeps its own access
-    /// code; without one the historical inference class is unchanged.
+    /// Under an authored requirement the harness failure speaks the same code as without one,
+    /// the spec's `NIKA-INFER-001`; what the declaration adds is the typed class, which the
+    /// record details beside its diagnostic number. Without one the failure is a provider
+    /// error and details nothing.
     #[test]
-    fn a_declared_selection_keeps_the_harness_access_code() {
+    fn a_declared_selection_speaks_the_inference_code_and_details_its_class() {
         let refused = || HarnessError::Refused {
             reason: "the harness offers no reasoning effort `xhigh`".to_owned(),
         };
         let typed = harness_err(refused(), true);
-        assert_eq!(typed.spec_code(), "NIKA-1805");
+        assert_eq!(typed.spec_code(), "NIKA-INFER-001");
+        assert_eq!(typed.nika_code().to_string(), "NIKA-1805");
         assert!(typed.to_string().contains("`xhigh`"), "{typed}");
+        assert_eq!(
+            VerbAgentError::details_of(&typed),
+            Some(serde_json::json!({"access": {"class": "refused", "diagnostic": "NIKA-1805"}}))
+        );
         let session = harness_err(
             HarnessError::Session {
                 reason: "pipe closed".to_owned(),
             },
             true,
         );
-        assert_eq!(session.spec_code(), "NIKA-1804");
+        assert_eq!(session.spec_code(), "NIKA-INFER-001");
+        assert_eq!(session.nika_code().to_string(), "NIKA-1804");
+        assert_eq!(
+            VerbAgentError::details_of(&session),
+            Some(serde_json::json!({"access": {"class": "session", "diagnostic": "NIKA-1804"}}))
+        );
         let legacy = harness_err(refused(), false);
         assert_eq!(legacy.spec_code(), "NIKA-INFER-001");
+        assert_eq!(VerbAgentError::details_of(&legacy), None);
+    }
+
+    /// A failed turn keeps the adapter's offer through the wrap, declared or not: a retry
+    /// offered is transient, none is permanent. Declared, the record details the category and,
+    /// for a limit, that it is not attributed; neither wording says the access was refused.
+    #[test]
+    fn a_failed_turn_keeps_the_adapters_offer_and_details_its_category() {
+        use nika_kernel::ai::harness::TurnFailureCategory;
+        let failed = |category, retry_offered| HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason: "the harness reported a limit it reached and does not say which".to_owned(),
+        };
+        for typed in [false, true] {
+            for retry_offered in [false, true] {
+                let wrapped = harness_err(failed(TurnFailureCategory::Limit, retry_offered), typed);
+                assert_eq!(wrapped.is_transient(), retry_offered, "typed={typed}");
+                assert_eq!(wrapped.spec_code(), "NIKA-INFER-001", "typed={typed}");
+                assert!(!wrapped.to_string().contains("refused"), "{wrapped}");
+            }
+        }
+        let limit = harness_err(failed(TurnFailureCategory::Limit, false), true);
+        assert_eq!(
+            limit.to_string(),
+            "agent harness: the harness reported a limit it reached and does not say which"
+        );
+        assert_eq!(
+            VerbAgentError::details_of(&limit),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "unattributed", "retry_offered": false, "diagnostic": "NIKA-1805"}})
+            )
+        );
+        let service = harness_err(failed(TurnFailureCategory::Service, true), true);
+        assert_eq!(
+            VerbAgentError::details_of(&service),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "service",
+                "retry_offered": true, "diagnostic": "NIKA-1804"}})
+            )
+        );
     }
 }

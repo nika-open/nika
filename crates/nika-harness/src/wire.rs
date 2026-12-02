@@ -15,7 +15,7 @@
 //! `initialize` · `session/new` · `session/prompt` · `session/cancel` ·
 //! the `session/request_permission` response.
 
-use nika_kernel::ai::harness::{HarnessError, HarnessEscalation};
+use nika_kernel::ai::harness::{HarnessError, HarnessEscalation, TurnFailureCategory};
 // The one fold of received words onto a line a terminal cannot be steered by.
 use nika_kernel::ai::text::one_line;
 use serde::{Deserialize, Serialize};
@@ -836,11 +836,16 @@ pub(crate) fn client_capabilities() -> Value {
 /// The classification is the adapter's, never read from the title. A failure whose actions
 /// offer `login` (`auth_required`: a 401 or a revoked sign-in) is the lost sign-in a typed
 /// error kind reports on the other path ([`crate::client`]'s signed-out harness, in our words:
-/// the adapter's may carry account details). One that offers `retry` is a session death a
-/// retry may heal (codex-acp offers it on a 429 rate limit, a lost connection, an overloaded
+/// the adapter's may carry account details). Every other one is a failed turn
+/// ([`HarnessError::TurnFailed`]) under the adapter's category, never a refusal of the access:
+/// the prompt was sent and the adapter reports what became of it. One that offers `retry` may
+/// heal on a retry (codex-acp offers it on a 429 rate limit, a lost connection, an overloaded
 /// service and any provider error it cannot name, which is how a 400 `model_not_found`
-/// arrives). Any other (an exhausted quota or budget, a bad request, a policy denial) is the
-/// harness's refusal.
+/// arrives); any other (an exhausted quota or budget, a bad request, a policy denial) does not.
+///
+/// A `limit` failure does not say which limit was reached: a turn limit, a quota, a full
+/// context and a retry limit share the category, and the title is the adapter's prose, never
+/// parsed. Its words say so and quote the title; they name no cause.
 pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
     let failure = result
         .pointer("/_meta/jetbrains/air/sessionFailure")
@@ -862,16 +867,31 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
             .filter(|text| !text.is_empty())
             .map_or_else(|| absent.to_owned(), |text| bounded_to(&text, MAX_FAILURE))
     };
-    let reason = format!(
-        "the harness reported a failed turn ({} · {}): {}",
-        word("severity", "severity unstated"),
-        word("category", "category unstated"),
-        word("title", "no message")
-    );
-    Some(if offers("retry") {
-        HarnessError::Session { reason }
+    let category = match failure.get("category").and_then(Value::as_str) {
+        Some("limit") => TurnFailureCategory::Limit,
+        Some("request") => TurnFailureCategory::Request,
+        Some("service") => TurnFailureCategory::Service,
+        Some("access") => TurnFailureCategory::Access,
+        _ => TurnFailureCategory::Unknown,
+    };
+    let reason = if category == TurnFailureCategory::Limit {
+        format!(
+            "the harness reported a limit it reached and does not say which (turns, budget, \
+             context or retries); its report: \"{}\"",
+            word("title", "no message")
+        )
     } else {
-        HarnessError::Refused { reason }
+        format!(
+            "the harness reported a failed turn ({} · {}): {}",
+            word("severity", "severity unstated"),
+            word("category", "category unstated"),
+            word("title", "no message")
+        )
+    };
+    Some(HarnessError::TurnFailed {
+        category,
+        retry_offered: offers("retry"),
+        reason,
     })
 }
 
@@ -1453,14 +1473,15 @@ mod tests {
         assert!(caps.get("fs").is_none() && caps.get("terminal").is_none());
     }
 
-    /// NIK-275 · the two failures the gauntlet saw, as codex-acp 1.13.1 reports them once the
+    /// The two failures a live Codex seat showed, as codex-acp 1.13.1 reports them once the
     /// capability is advertised: a retry limit exhausted on 429 (codex error
     /// `responseTooManyFailedAttempts` with HTTP 429, so `rate_limited`: category `limit`,
     /// retry offered) and a rejected model (a 400 `model_not_found` that arrives as codex error
     /// `other`, so `provider_error`: category `service`, retry offered, measured with real
-    /// Codex) are both session deaths, as the adapter's actions say; a failure that offers no
-    /// retry (an exhausted quota, a bad request) is a refusal. A result without the failure,
-    /// or with a null one, is no failure.
+    /// Codex). Both are failed turns a retry may heal, as the adapter's actions say; a failure
+    /// that offers no retry (an exhausted quota, a bad request) is a failed turn no retry
+    /// heals. None is a refusal of the access. A result without the failure, or with a null
+    /// one, is no failure.
     #[test]
     fn a_typed_turn_failure_is_an_error_in_the_adapters_words() {
         let failed = |category: &str, title: &str, actions: serde_json::Value| {
@@ -1470,65 +1491,142 @@ mod tests {
                     "id": "turn-1:error", "revision": 1, "category": category,
                     "severity": "error", "title": title, "actions": actions}}}}})
         };
+        let read = |result: &serde_json::Value| match turn_failure(result) {
+            Some(HarnessError::TurnFailed {
+                category,
+                retry_offered,
+                reason,
+            }) => (category, retry_offered, reason),
+            other => panic!("a failed turn, got {other:?}"),
+        };
         let rate = failed(
             "limit",
             "exceeded retry limit, last status: 429 Too Many Requests",
             serde_json::json!(["retry"]),
         );
-        let Some(HarnessError::Session { reason }) = turn_failure(&rate) else {
-            panic!("a retryable failure is a session death");
-        };
         assert_eq!(
-            reason,
-            "the harness reported a failed turn (error · limit): exceeded retry limit, last \
-             status: 429 Too Many Requests"
+            read(&rate),
+            (
+                TurnFailureCategory::Limit,
+                true,
+                "the harness reported a limit it reached and does not say which (turns, budget, \
+                 context or retries); its report: \"exceeded retry limit, last status: 429 Too \
+                 Many Requests\""
+                    .to_owned()
+            )
         );
         let rejected_model = "{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\
                               \"invalid_request_error\",\"message\":\"The 'gpt-6.1-sol' model \
                               is not supported when using Codex with a ChatGPT account.\",\
                               \"code\":\"model_not_found\"}}";
         let model = failed("service", rejected_model, serde_json::json!(["retry"]));
-        let Some(HarnessError::Session { reason }) = turn_failure(&model) else {
-            panic!("the adapter offers retry on a rejected model: a session death");
-        };
         assert_eq!(
-            reason,
-            format!("the harness reported a failed turn (error · service): {rejected_model}")
+            read(&model),
+            (
+                TurnFailureCategory::Service,
+                true,
+                format!("the harness reported a failed turn (error · service): {rejected_model}")
+            )
         );
         let refused = failed(
             "request",
             "The request was rejected\nby the provider.",
             serde_json::json!([]),
         );
-        let Some(HarnessError::Refused { reason }) = turn_failure(&refused) else {
-            panic!("a failure that offers no retry is a refusal");
-        };
         assert_eq!(
-            reason,
-            "the harness reported a failed turn (error · request): The request was rejected by \
-             the provider."
+            read(&refused),
+            (
+                TurnFailureCategory::Request,
+                false,
+                "the harness reported a failed turn (error · request): The request was rejected \
+                 by the provider."
+                    .to_owned()
+            )
         );
         let context = failed(
             "limit",
             "context window exceeded",
             serde_json::json!(["new_session"]),
         );
-        assert!(
-            matches!(turn_failure(&context), Some(HarnessError::Refused { .. })),
-            "only `retry` makes a failure transient"
+        let (category, retry_offered, _) = read(&context);
+        assert_eq!(category, TurnFailureCategory::Limit);
+        assert!(!retry_offered, "only `retry` makes a failure transient");
+        // A policy denial that offers no sign-in keeps the adapter's category.
+        let denied = failed(
+            "access",
+            "This account cannot use the model.",
+            serde_json::json!([]),
+        );
+        assert_eq!(read(&denied).0, TurnFailureCategory::Access);
+        // A category this client does not know is read as unknown and shown as the adapter
+        // wrote it.
+        let novel = failed("billing", "payment required", serde_json::json!([]));
+        assert_eq!(
+            read(&novel),
+            (
+                TurnFailureCategory::Unknown,
+                false,
+                "the harness reported a failed turn (error · billing): payment required".to_owned()
+            )
         );
         assert!(turn_failure(&serde_json::json!({"stopReason": "end_turn"})).is_none());
         let null = serde_json::json!({"stopReason": "end_turn",
             "_meta": {"jetbrains": {"air": {"version": 1, "sessionFailure": null}}}});
         assert!(turn_failure(&null).is_none());
         let bare = serde_json::json!({"_meta": {"jetbrains": {"air": {"sessionFailure": {}}}}});
-        let Some(HarnessError::Refused { reason }) = turn_failure(&bare) else {
-            panic!("an unreadable failure still fails, never succeeds");
-        };
         assert_eq!(
-            reason,
-            "the harness reported a failed turn (severity unstated · category unstated): no message"
+            read(&bare),
+            (
+                TurnFailureCategory::Unknown,
+                false,
+                "the harness reported a failed turn (severity unstated · category unstated): no \
+                 message"
+                    .to_owned()
+            ),
+            "an unreadable failure still fails, never succeeds"
         );
+    }
+
+    /// A `limit` failure does not say which limit: a turn limit, an exhausted quota and a retry
+    /// limit all arrive under that one category. Each reads as a limit the harness reached
+    /// without saying which, the adapter's own report quoted; the words outside the quotes are
+    /// the same for the three, none says the access was refused and none names `max_turns`.
+    /// Whether a retry may heal it is the adapter's offer, as for every failed turn.
+    #[test]
+    fn three_limits_share_one_unattributed_wording() {
+        let failed = |title: &str, actions: serde_json::Value| {
+            serde_json::json!({"stopReason": "end_turn", "_meta": {"jetbrains": {"air": {
+                "version": 1, "sessionFailure": {"id": "turn-1:error", "revision": 1,
+                "category": "limit", "severity": "error", "title": title,
+                "actions": actions}}}}})
+        };
+        for (title, actions, retry) in [
+            (
+                "Reached maximum number of turns (3)",
+                serde_json::json!(["new_session"]),
+                false,
+            ),
+            (
+                "The Claude account has no available quota.",
+                serde_json::json!([]),
+                false,
+            ),
+            (
+                "exceeded retry limit, last status: 429 Too Many Requests",
+                serde_json::json!(["retry"]),
+                true,
+            ),
+        ] {
+            let failure = turn_failure(&failed(title, actions)).expect("a failed turn");
+            assert_eq!(
+                failure.to_string(),
+                format!(
+                    "the harness reported a limit it reached and does not say which (turns, \
+                     budget, context or retries); its report: \"{title}\""
+                )
+            );
+            assert_eq!(failure.is_transient(), retry, "{title}");
+        }
     }
 
     /// NIK-275 review · a failure that offers `login` (codex-acp `auth_required`, which it sends
@@ -1571,8 +1669,13 @@ mod tests {
             "Claude is temporarily overloaded.",
             serde_json::json!(["retry"]),
         );
-        let Some(HarnessError::Session { reason }) = turn_failure(&overloaded) else {
-            panic!("an overload offers a retry");
+        let Some(HarnessError::TurnFailed {
+            category: TurnFailureCategory::Service,
+            retry_offered: true,
+            reason,
+        }) = turn_failure(&overloaded)
+        else {
+            panic!("an overload is a failed turn that offers a retry");
         };
         assert_eq!(
             reason,
@@ -1596,13 +1699,19 @@ mod tests {
                 serde_json::json!(["new_session"]),
             ),
         ] {
+            let failure = turn_failure(&failed(category, title, actions)).expect("a failure");
             assert!(
                 matches!(
-                    turn_failure(&failed(category, title, actions)),
-                    Some(HarnessError::Refused { .. })
+                    failure,
+                    HarnessError::TurnFailed {
+                        retry_offered: false,
+                        ..
+                    }
                 ),
                 "{title}"
             );
+            assert_eq!(failure.class(), "turn_failed", "{title}");
+            assert!(!failure.to_string().contains("refused"), "{failure}");
         }
         let login = failed(
             "access",

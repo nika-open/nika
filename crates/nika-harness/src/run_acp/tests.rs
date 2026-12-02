@@ -848,10 +848,17 @@ async fn the_codex_profile_admits_only_codex_acp() {
 
 /// NIK-275 · an `infer:` turn Codex could not complete is never an answer: the client
 /// advertises codex-acp's typed `sessionFailure`, and the failure the adapter then reports on
-/// the prompt result fails the call with the adapter's words. The gauntlet's 429 retry
-/// exhaustion (retry offered) is a session death; an exhausted quota (no retry) a refusal.
+/// the prompt result fails the call as a failed turn. Both are limits the adapter does not
+/// attribute: the gauntlet's 429 retry exhaustion offers a retry, an exhausted quota does not.
 #[tokio::test]
 async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
+    use nika_kernel::ai::harness::TurnFailureCategory;
+    let unattributed = |title: &str| {
+        format!(
+            "the harness reported a limit it reached and does not say which (turns, budget, \
+             context or retries); its report: \"{title}\""
+        )
+    };
     let (result, seen) = codex_one_shot_ending(
         Mode::Confirms,
         "max",
@@ -862,10 +869,13 @@ async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
     )
     .await;
     match result {
-        Err(HarnessError::Session { reason }) => assert_eq!(
+        Err(HarnessError::TurnFailed {
+            category: TurnFailureCategory::Limit,
+            retry_offered: true,
             reason,
-            "the harness reported a failed turn (error · limit): exceeded retry limit, last \
-             status: 429 Too Many Requests"
+        }) => assert_eq!(
+            reason,
+            unattributed("exceeded retry limit, last status: 429 Too Many Requests")
         ),
         other => panic!("a failed turn must fail the infer: {other:?}"),
     }
@@ -883,13 +893,12 @@ async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
     )
     .await;
     match result {
-        Err(HarnessError::Refused { reason }) => {
-            assert_eq!(
-                reason,
-                "the harness reported a failed turn (error · limit): usage limit reached"
-            );
-        }
-        other => panic!("an exhausted quota must refuse the infer: {other:?}"),
+        Err(HarnessError::TurnFailed {
+            category: TurnFailureCategory::Limit,
+            retry_offered: false,
+            reason,
+        }) => assert_eq!(reason, unattributed("usage limit reached")),
+        other => panic!("an exhausted quota must fail the infer: {other:?}"),
     }
 }
 

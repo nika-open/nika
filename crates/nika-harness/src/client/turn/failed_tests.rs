@@ -127,7 +127,8 @@ fn failed_outcome(text: &str, usage: Option<TokenUsage>) -> HarnessOutcome {
 
 /// claude-agent-acp 0.81.1's failed turn at its turn limit: `usage` beside a `limit` session
 /// failure. The beat keeps the text, the exact counts, the context, the estimate and the
-/// model the adapter reported, with no stop reason, then the turn fails as before.
+/// model the adapter reported, with no stop reason, then the turn fails as the limit the
+/// adapter reported, which it does not attribute.
 #[tokio::test]
 async fn a_turn_the_adapter_fails_sends_what_it_left_before_its_error() {
     let frames = vec![
@@ -162,12 +163,18 @@ async fn a_turn_the_adapter_fails_sends_what_it_left_before_its_error() {
             Beat::Failed(Box::new(expected)),
         ]
     );
-    let Some(HarnessError::Refused { reason }) = played.error else {
-        panic!("the turn fails as before, got {:?}", played.error);
+    let Some(HarnessError::TurnFailed {
+        category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
+        retry_offered: false,
+        reason,
+    }) = played.error
+    else {
+        panic!("the turn fails as a failed turn, got {:?}", played.error);
     };
     assert_eq!(
         reason,
-        "the harness reported a failed turn (error · limit): Reached maximum number of turns (1)"
+        "the harness reported a limit it reached and does not say which (turns, budget, context \
+         or retries); its report: \"Reached maximum number of turns (1)\""
     );
 }
 

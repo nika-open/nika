@@ -589,6 +589,7 @@ impl<T> core::convert::From<T> for nika_types::access::AccessPlan
 pub fn nika_types::access::AccessPlan::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessPlan where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AccessRefused
+pub nika_types::access::AccessRefused::class: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRefused::next_ready: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRefused::pin: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRefused::seat: alloc::string::String

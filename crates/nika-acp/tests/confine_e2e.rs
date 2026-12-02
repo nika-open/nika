@@ -580,11 +580,13 @@ async fn a_failed_codex_turn_fails_the_agent_task() {
     let message = err.to_string();
     assert!(
         message.contains(
-            "the harness reported a failed turn (error · limit): exceeded retry limit, last \
-             status: 429 Too Many Requests"
+            "the harness reported a limit it reached and does not say which (turns, budget, \
+             context or retries); its report: \"exceeded retry limit, last status: 429 Too Many \
+             Requests\""
         ),
         "{message}"
     );
+    assert!(!message.contains("refused"), "{message}");
     assert!(err.is_transient(), "codex-acp offers retry on a 429: {err}");
 }
 

@@ -42,11 +42,12 @@ const STOPPED_AT_THE_LIMIT: &str = "agent harness ended its turn without complet
      (the task's `max_turns:` when the seat was sent one, otherwise the harness's own); recover \
      the text received through on_error:";
 
-/// The client's reason for a turn the adapter failed at its turn limit: its session failure,
-/// with the words claude-agent-acp 0.81.1 gives on `error_max_turns` (the SDK's error for a
-/// limit of 3, as `nika-harness`'s recorded result carries it for 1).
-const FAILED_AT_THE_LIMIT: &str =
-    "the harness reported a failed turn (error · limit): Reached maximum number of turns (3)";
+/// The client's words for a turn the adapter failed at its turn limit: a limit the adapter
+/// does not attribute, quoting the title claude-agent-acp 0.81.1 gives on `error_max_turns`
+/// (the SDK's error for a limit of 3, as `nika-harness`'s recorded result carries it for 1).
+const FAILED_AT_THE_LIMIT: &str = "the harness reported a limit it reached and does not say \
+     which (turns, budget, context or retries); its report: \"Reached maximum number of turns \
+     (3)\"";
 
 /// What the seat received: every request it was asked to open, and every follow-up prompt.
 #[derive(Default)]
@@ -61,7 +62,8 @@ enum First {
     /// The turn ends with this stop reason, with a lane when the request keeps room for a
     /// follow-up (as the ACP client does), closed otherwise.
     Stopped(&'static str),
-    /// The client fails the turn with the adapter's session failure (a refusal in its words).
+    /// The client fails the turn with the adapter's session failure: a limit, no retry
+    /// offered, in these words.
     Failed(&'static str),
 }
 
@@ -91,7 +93,9 @@ impl DynAgentBackend for Seat {
         let open = request.follow_up;
         self.heard.requests.lock().unwrap().push(request);
         let item = match self.first {
-            First::Failed(reason) => Err(HarnessError::Refused {
+            First::Failed(reason) => Err(HarnessError::TurnFailed {
+                category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
+                retry_offered: false,
                 reason: reason.to_owned(),
             }),
             First::Stopped(stop) => {
@@ -261,14 +265,15 @@ async fn a_first_turn_at_the_limit_without_a_declared_access_sends_no_repair() {
 }
 
 /// The four ways a first turn ends at the limit, each with its exact code and text, and no
-/// repair prompt: the stop reason `max_turn_requests` fails `NIKA-INFER-001` with or without a
-/// declared access; a turn the adapter reports as failed fails `NIKA-1805` under a declared
-/// access, which keeps the harness's own class, and `NIKA-INFER-001` without one.
+/// repair prompt. All four fail `NIKA-INFER-001`, with or without a declared access: the stop
+/// reason `max_turn_requests`, the one typed signal of a turn limit, in its own words; a turn
+/// the adapter reports as failed as a limit it does not attribute, never as a refusal. A
+/// declared access keeps the failure typed, which its text shows (`agent harness:`).
 #[tokio::test]
 async fn a_first_turn_at_the_limit_fails_with_the_code_its_shape_and_access_give() {
     let undeclared_failure =
-        format!("agent inference failed: provider error: harness refused: {FAILED_AT_THE_LIMIT}");
-    let declared_failure = format!("agent harness: harness refused: {FAILED_AT_THE_LIMIT}");
+        format!("agent inference failed: provider error: {FAILED_AT_THE_LIMIT}");
+    let declared_failure = format!("agent harness: {FAILED_AT_THE_LIMIT}");
     for (access, first, code, text) in [
         (
             false,
@@ -291,7 +296,7 @@ async fn a_first_turn_at_the_limit_fails_with_the_code_its_shape_and_access_give
         (
             true,
             First::Failed(FAILED_AT_THE_LIMIT),
-            "NIKA-1805",
+            "NIKA-INFER-001",
             declared_failure.as_str(),
         ),
     ] {

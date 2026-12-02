@@ -380,7 +380,8 @@ async fn a_turn_that_reports_its_counts_then_stops_keeps_them_on_its_failure() {
 
 /// The turn the adapter fails at its turn limit, as claude-agent-acp 0.81.1 reports it: its counts
 /// ride the session failure's prompt result, and the failure frame keeps them, their source and
-/// the model the adapter reported; the code and the message are unchanged.
+/// the model the adapter reported; the message is the limit the adapter reported, which it does
+/// not attribute, never a refusal.
 #[tokio::test]
 async fn a_turn_the_adapter_fails_at_its_limit_keeps_the_counts_sent_with_the_failure() {
     let result = failed_at_the_limit(Some(counts(336, 150, 2000, 64)));
@@ -393,8 +394,9 @@ async fn a_turn_the_adapter_fails_at_its_limit_keeps_the_counts_sent_with_the_fa
             .as_ref()
             .map(|e| e.message.as_str()),
         Some(
-            "agent inference failed: provider error: harness refused: the harness reported a \
-             failed turn (error · limit): Reached maximum number of turns (1)"
+            "agent inference failed: provider error: the harness reported a limit it reached and \
+             does not say which (turns, budget, context or retries); its report: \"Reached \
+             maximum number of turns (1)\""
         )
     );
     assert_eq!(

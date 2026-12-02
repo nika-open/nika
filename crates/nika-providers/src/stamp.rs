@@ -86,18 +86,22 @@ fn push_selection_fields(
 /// JSON text, the `outcome` precedent): the seat that failed, its own
 /// witness, the next READY path the admission recorded and the one flag
 /// that pins it — so a reader of the sealed trace knows what to pin
-/// without re-running. Absent when no seat refused.
+/// without re-running — and the `class` of the failure when its typed
+/// error names one. Absent when no seat refused.
 pub fn push_access_refused_field(
     fields: &mut Vec<(&'static str, FieldValue)>,
     refused: Option<&nika_types::access::AccessRefused>,
 ) {
     if let Some(refused) = refused {
-        let json = serde_json::json!({
+        let mut json = serde_json::json!({
             "seat": refused.seat,
             "witness": refused.witness,
             "next_ready": refused.next_ready,
             "pin": refused.pin,
         });
+        if let Some(class) = &refused.class {
+            json["class"] = serde_json::json!(class);
+        }
         fields.push(("access_refused", s(&json.to_string())));
     }
 }

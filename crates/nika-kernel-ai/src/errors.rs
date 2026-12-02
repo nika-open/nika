@@ -94,13 +94,21 @@ impl NikaErrorCode for HarnessError {
         use nika_error::codes;
         match self {
             Self::Unavailable { .. } => codes::NIKA_1803,
-            Self::Session { .. } => codes::NIKA_1804,
-            Self::Refused { .. } | Self::Selection { .. } => codes::NIKA_1805,
+            // A failed turn takes no number of its own: the one a retry may heal reads as
+            // the session row, the other as the refusal row. Its class says what it is.
+            Self::Session { .. }
+            | Self::TurnFailed {
+                retry_offered: true,
+                ..
+            } => codes::NIKA_1804,
+            Self::Refused { .. } | Self::Selection { .. } | Self::TurnFailed { .. } => {
+                codes::NIKA_1805
+            }
         }
     }
 
-    /// Mirrors [`HarnessError::is_transient`] — only the session death
-    /// may heal on retry; an absent binary or a refusal never does.
+    /// Mirrors [`HarnessError::is_transient`]: a session death and a failed turn the adapter
+    /// offers to retry may heal on retry; an absent binary or a refusal never does.
     fn is_transient(&self) -> bool {
         HarnessError::is_transient(self)
     }

@@ -218,8 +218,9 @@ const ROWS: &[(&str, &str)] = &[
          session sent (sha256, size, dimensions) and `images: { save: <path> }` writes them \
          inside permits.fs.write; a path the harness reports, such as its shared \
          generated-images folder, is never opened, and a save with no image received fails \
-         NIKA-AGENT-007. A `schema:` is validated by Nika on the final message, with no repair \
-         turn",
+         NIKA-AGENT-007. A `schema:` is validated by Nika on the turn's last message: a miss \
+         gets one repair prompt in the same session when the seat keeps it open, and a \
+         second miss fails NIKA-INFER-002",
     ),
     (
         "run-clock",

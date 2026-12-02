@@ -34,3 +34,5 @@
   codes, timeouts, cancellations and the others) with « `nika check`
   catches this before a run ever starts »: it says the run raises it, and
   says which part check does catch for NIKA-INFER-004 and NIKA-VAR-006.
+  The note `nika check` prints for an agent task on a seat says so too,
+  where it said the seat got no repair.

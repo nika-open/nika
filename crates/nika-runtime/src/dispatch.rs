@@ -756,11 +756,9 @@ where
         let verbs = nika_providers::VerbNeeds::new(verb == "infer", verb == "agent");
         plan.task_lane(model, verbs).map_err(|refusal| {
             let err = crate::admit::map_pin_refusal(refusal);
-            let code = err.nika_code().to_string();
             let note = format!("{verb} · {model}");
-            Box::new(
-                Dispatched::comp_refusal(&note, &code, err.to_string()).with_retry_forbidden(true),
-            )
+            let declared = plan.requirement().is_some();
+            Box::new(verb_outcome::lane_refusal(&note, &err, declared).with_retry_forbidden(true))
         })
     }
 

@@ -16,7 +16,9 @@ use nika_verb_infer::HarnessInferOutput;
 use nika_verb_infer::{InferOutput, InferValue};
 use serde_json::Value;
 
-use super::{Dispatched, failed_usage_split, price_failed_spend, spend_for_model};
+use super::{Dispatched, FailedDispatch, failed_usage_split, price_failed_spend, spend_for_model};
+use crate::errors::RuntimeError;
+use crate::record::TaskErrorRecord;
 use crate::usage::UsageSplit;
 
 /// A one-shot `infer:` that answered — the resolved model prices the
@@ -75,6 +77,29 @@ pub(super) fn infer_success(out: InferOutput, access: Option<AccessPlan>) -> Dis
     )
     .with_usage(split)
     .with_access(access.map(|lane| lane.with_selection(out.selection)))
+}
+
+/// The refusal of the lane a task's model rides, judged when the task runs (a model rendered
+/// at dispatch). The pin judge's own number is the task's code, with one exception: a seat
+/// that cannot run the task here (`NIKA-1803`) is a seat failure, so the task fails the spec's
+/// `NIKA-INFER-001`, as a seat failing at the call does. The number stays its diagnostic, in the
+/// record's `details.access` beside the class `unavailable` under a declared access.
+pub(super) fn lane_refusal(note: &str, err: &RuntimeError, declared: bool) -> Dispatched {
+    if !matches!(err, RuntimeError::AccessUnavailable { .. }) {
+        return Dispatched::comp_refusal(note, &err.nika_code().to_string(), err.to_string());
+    }
+    let access =
+        serde_json::json!({"class": "unavailable", "diagnostic": err.nika_code().to_string()});
+    let details = declared.then(|| serde_json::json!({ "access": access }));
+    Dispatched {
+        note: note.to_owned(),
+        result: Err(FailedDispatch::unspent(TaskErrorRecord::detailed(
+            "NIKA-INFER-001",
+            err.wire_message(),
+            false,
+            details,
+        ))),
+    }
 }
 
 /// A chosen seat that failed at the call — the typed refusal the

@@ -598,3 +598,91 @@ async fn a_rendered_model_on_the_declared_seat_keeps_its_receipt() {
         json!({"model": null, "evidence": "unknown"})
     );
 }
+
+/// A model rendered at run time is judged against the seat when its task runs, on the rows
+/// the plan froze. A plan judged for fewer verbs than the run carries (an embedder's, here
+/// one that judged none) finds the seat unable to run the `agent:` task only then: the seat's
+/// ACP speaker is absent. That is a seat failure, so the task's code is `NIKA-INFER-001`, as
+/// it is when the seat fails at the call; the number stays its diagnostic, in the record under
+/// a declared access. Nothing reaches the seat or the API key beside it.
+#[tokio::test]
+async fn a_seat_unavailable_when_a_rendered_model_runs_names_the_canonical_code() {
+    let declared = "run:\n  access: { via: codex, protocol: acp, fallback: none }\n";
+    for (run_block, pin) in [(declared, None), ("", Some("codex"))] {
+        let yaml = format!(
+            "nika: declared-access\ninputs:\n  m: {{ type: string, required: true }}\npermits: \
+             {{}}\n{run_block}tasks:\n  ask:\n    agent:\n      prompt: \"summarise the \
+             invariants\"\n      model: \"${{{{ inputs.m }}}}\"\n"
+        );
+        let wf = nika_schema::parse(
+            &yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let report = nika_check::check(&wf);
+        let requirement = wf.run.as_ref().and_then(|r| r.value.access_requirement());
+        // The codex product is here, its ACP speaker is not: no agent turn can run on it.
+        let rows: Vec<ProviderProbe> = probes()
+            .into_iter()
+            .map(|row| {
+                if row.id != "codex" {
+                    return row;
+                }
+                ProviderProbe::new("codex", false, false, "", false, row.readiness, "")
+                    .with_product_present(true)
+                    .with_serves(vec!["openai".to_owned()])
+            })
+            .collect();
+        let plan = nika_providers::resolve_execution_plan_declared(
+            &[],
+            &rows,
+            pin,
+            VerbNeeds::new(false, false),
+            requirement.as_ref(),
+        );
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(ScriptedCodex {
+            refreshed: &["medium", "high"],
+            seen: Arc::clone(&seen),
+        });
+        let runtime = runtime(Arc::clone(&api))
+            .with_access_plan(plan)
+            .with_harness_backend(backend, "codex".into())
+            .expect("seated")
+            .with_var_overrides([("m".to_owned(), Value::from(MODEL))].into_iter().collect());
+        let mut sink = VecSink::new();
+        let outcome = runtime
+            .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+            .await
+            .expect("the run settles");
+        let events = sink.into_events();
+        assert!(!outcome.ok, "{events:?}");
+        assert!(
+            seen.lock().expect("seen").is_empty(),
+            "the seat is never asked"
+        );
+        assert!(api.captured_requests().is_empty(), "no substitute route");
+        let failed = events
+            .iter()
+            .find(|e| e.kind == EventKind::TaskFailed)
+            .expect("task_failed");
+        let recorded: Value =
+            serde_json::from_str(text(failed, "outcome").expect("outcome")).expect("json");
+        let error = &recorded["payload"]["error"];
+        assert_eq!(error["code"], "NIKA-INFER-001", "pin {pin:?}: {error}");
+        let message = error["message"].as_str().unwrap_or_default();
+        assert!(!message.contains("NIKA-18"), "{message}");
+        let expected = pin
+            .is_none()
+            .then(|| json!({"access": {"class": "unavailable", "diagnostic": "NIKA-1803"}}));
+        assert_eq!(error.get("details").cloned(), expected, "pin {pin:?}");
+        let detail = text(failed, "detail").expect("detail");
+        assert!(detail.starts_with("NIKA-INFER-001 · "), "{detail}");
+        if pin.is_none() {
+            assert!(detail.contains("`run.access.via: codex`"), "{detail}");
+        }
+    }
+}

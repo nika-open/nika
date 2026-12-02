@@ -293,3 +293,89 @@ fn a_pause_is_answered_by_a_run_resumed_from_a_failed_resume() {
     listed.sort();
     assert_eq!(awaiting(&dir), listed, "nothing waits");
 }
+
+/// Turn the file time of the journal `name` back by `days`.
+fn age(dir: &Path, name: &str, days: u64) {
+    let path = dir.join(".nika").join("traces").join(name);
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    (std::fs::File::options().write(true).open(&path))
+        .and_then(|file| file.set_modified(then))
+        .expect("the journal's file time");
+}
+
+/// The collection at the start of a run never removes the trace that run
+/// resumes, though it is a failed run past the age cap: the collection runs
+/// before the resumed run writes its journal, so nothing else on disk names
+/// that trace yet. Resumed with the answer, the run completes and answers
+/// the pause through it.
+#[test]
+fn the_collection_at_a_resumes_start_keeps_the_trace_it_resumes() {
+    let dir = project("collected-at-start");
+    let (pause, cut) = passed_on(&dir);
+    let from = format!(".nika/traces/{pause}");
+    let refail = ["--resume", &from, "--var", "ok=false"];
+    let newer = leg(&dir, &refail, 1);
+    age(&dir, &pause, 40);
+    age(&dir, &cut, 40);
+    let from = format!(".nika/traces/{cut}");
+    let before = journals(&dir);
+    let resumed = nika(
+        &dir,
+        &[
+            "run",
+            "pass.nika",
+            "--resume",
+            &from,
+            "--var",
+            "ok=true",
+            "--answer",
+            "gate=true",
+        ],
+    );
+    assert_eq!(resumed.status.code(), Some(0), "{}", text(&resumed.stderr));
+    let done = (journals(&dir).into_iter())
+        .find(|name| !before.contains(name))
+        .expect("the run's journal");
+    let mut listed = vec![(pause, false), (cut, false), (newer, false), (done, false)];
+    listed.sort();
+    assert_eq!(
+        awaiting(&dir),
+        listed,
+        "the pause is answered through the kept leg"
+    );
+}
+
+/// `trace rm <leg>` of a run that passed a pause on to the run that
+/// answered it refuses without `--force` (exit 3), naming the pause; with
+/// `--force` it goes, and the pause waits again.
+#[test]
+fn trace_rm_refuses_a_run_that_links_an_answered_pause() {
+    let dir = project("rm-carried");
+    let (pause, cut) = passed_on(&dir);
+    let from = format!(".nika/traces/{cut}");
+    let answer = [
+        "--resume",
+        &from,
+        "--var",
+        "ok=true",
+        "--answer",
+        "gate=true",
+    ];
+    leg(&dir, &answer, 0);
+    let before = journals(&dir);
+    let refused = nika(&dir, &["trace", "rm", &cut]);
+    let said = text(&refused.stdout) + &text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(3), "{said}");
+    assert_eq!(
+        said.trim_end(),
+        format!(
+            "nika: {cut}: this trace links the pause {pause} to the run that answered its prompt for \
+             task `gate`; without it that pause waits again — --force removes it anyway"
+        )
+    );
+    assert_eq!(journals(&dir), before);
+    let forced = nika(&dir, &["trace", "rm", &cut, "--force"]);
+    assert_eq!(forced.status.code(), Some(0), "{}", text(&forced.stderr));
+    let waits = (awaiting(&dir).into_iter()).find(|(name, _)| *name == pause);
+    assert_eq!(waits, Some((pause, true)), "the pause waits again");
+}

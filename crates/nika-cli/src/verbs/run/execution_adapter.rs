@@ -211,7 +211,7 @@ pub(crate) fn run_arm_context(
     context: nika_execution::ExecutionContext<'_>,
     shot: &nika_arm::fire::RunShot,
 ) -> RunVerdict {
-    run_start_gc(false, false);
+    run_start_gc(false, false, None);
     let vars: Vec<String> = shot.input_vars().collect();
     let request = CliExecutionRequest {
         file: shot.workflow(),

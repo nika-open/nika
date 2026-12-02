@@ -91,12 +91,13 @@ pub(crate) use execution_adapter::run_arm_context;
 use execution_adapter::{AdmittedWorld, run_admitted};
 
 /// Opportunistic bounded trace collection. Dry-run and explicit opt-out are
-/// effect-free; maintenance failure never blocks workflow execution.
-fn run_start_gc(no_gc: bool, dry_run: bool) {
+/// effect-free; maintenance failure never blocks workflow execution. The
+/// trace a resume names is never collected at that run's start.
+fn run_start_gc(no_gc: bool, dry_run: bool, resumed: Option<&std::path::Path>) {
     if let Some(line) = nika_cli_host::retention::gc_at_run_start(
         std::path::Path::new(nika_dap::store::TRACE_DIR),
-        no_gc,
-        dry_run,
+        (no_gc, dry_run),
+        resumed,
     ) {
         eprintln!("{line}");
     }
@@ -201,13 +202,14 @@ pub fn run(
     .code
 }
 
-/// Resolve output/ceiling and run the opportunistic trace collection.
+/// Resolve output/ceiling and run the opportunistic trace collection,
+/// which keeps the trace `resume` names.
 fn preflight(
     output: Option<&str>,
     json: bool,
     max_cost_usd: Option<f64>,
-    no_gc: bool,
-    dry_run: bool,
+    (no_gc, dry_run): (bool, bool),
+    resume: Option<&ResumeRequest>,
 ) -> Result<(bool, Option<f64>), Box<RunVerdict>> {
     let output_json = match output_mode(output) {
         Ok(flag) => flag,
@@ -217,7 +219,7 @@ fn preflight(
         epilogue::emit_diagnostic(&e.to_string(), output_json || json);
         Box::new(RunVerdict::bare(exit::ENV))
     })?;
-    run_start_gc(no_gc, dry_run);
+    run_start_gc(no_gc, dry_run, resume.and_then(|r| r.trace.as_deref()));
     Ok((output_json, max_cost_usd))
 }
 

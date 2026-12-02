@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e78f6be7485c4886cdb79f9767899581d908c232dc65fbf142bbc35692ecec4a # shrinks to value = Obj([(Arr([]), Obj([(Arr([]), Leaf("null"))])), (Arr([]), Leaf("null"))]), gap = ""

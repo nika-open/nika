@@ -97,8 +97,10 @@ fn natives() -> [jaq_core::native::Fun<Data>; 2] {
 }
 
 fn canonical(value: &Val, deep: bool) -> jaq_core::ValR<Val> {
-    let json: Value =
-        serde_json::from_str(&value.to_string()).map_err(jaq_core::Error::<Val>::str)?;
+    // The value is the native's input: a deeper one is refused as an input, not an output.
+    let text = nika_dataflow::jq::render(value)
+        .map_err(|_| jaq_core::Error::<Val>::str(nika_dataflow::jq::TooNested::Input))?;
+    let json: Value = serde_json::from_str(&text).map_err(jaq_core::Error::<Val>::str)?;
     let json = if deep { nfc_deep(json) } else { nfc_keys(json) };
     to_val(&json).map_err(|Refusal(reason)| jaq_core::Error::<Val>::str(reason))
 }
@@ -406,6 +408,55 @@ mod tests {
         }
         let canonical = run("\"livre\u{301}\" | __nika_canon", &row());
         assert_eq!(canonical.unwrap(), json!("livr\u{e9}"));
+    }
+
+    /// A value the canonical copy hands a probe native far deeper than the depth `serde_json`
+    /// reads is refused before it is written, and one at that depth is canonical as before. In a
+    /// child: a value that ended it fails this test, never the test runner.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "the test binary starts itself as a child and reads the one variable it set"
+    )]
+    fn a_probe_native_refuses_a_value_deeper_than_serde_reads() {
+        const CHILD: &str = "NIKA_JQ_STACK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let path = concat!(
+                module_path!(),
+                "::a_probe_native_refuses_a_value_deeper_than_serde_reads"
+            );
+            let name = path.split_once("::").map_or(path, |(_, name)| name);
+            let child = std::process::Command::new(std::env::current_exe().expect("the binary"))
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the child starts");
+            assert!(
+                child.status.success()
+                    && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "a deep value ended the child ({}): {:.2000}",
+                child.status,
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+        let nested = |leaf: &str| (0..127).fold(json!(leaf), |inner, _| json!([inner]));
+        for (native, canonical) in [
+            ("__nika_canon", nested("livr\u{e9}")),
+            ("__nika_canon_keys", nested("livre\u{301}")),
+        ] {
+            let program = format!("reduce range(10000) as $_ (null; [.]) | {native}");
+            let refused = run(&program, &row());
+            assert!(
+                refused.as_ref().is_err_and(|r| r
+                    .0
+                    .contains("the input nests arrays and objects deeper than 127 levels")),
+                "{native}: {refused:?}"
+            );
+            let deepest = format!("reduce range(127) as $_ (\"livre\u{301}\"; [.]) | {native}");
+            assert_eq!(run(&deepest, &row()).ok(), Some(canonical), "{native}");
+        }
     }
 
     /// A seat's program past the jq bound has no copy: the printer never reads it.

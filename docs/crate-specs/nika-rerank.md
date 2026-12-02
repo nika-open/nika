@@ -33,7 +33,7 @@ impl Reranker {
 
 ## 3. Dependencies (LOCKED · Connectome stack ratification 2026-06-11 · crates.io-verified)
 
-`candle-core@0.10` + `candle-transformers` (xlm-roberta) · weights sovereign local-path load (the nika-ocr `with_models` precedent · no auto-download).
+`candle-core@0.11` + `candle-transformers` (xlm-roberta) · weights sovereign local-path load (the nika-ocr `with_models` precedent · no auto-download).
 
 ## 4. SOTA references (ratified 2026-06-11 · arXiv-API-verified)
 

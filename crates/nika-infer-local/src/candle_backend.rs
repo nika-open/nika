@@ -20,7 +20,10 @@
 //! runs inside the supervised child process (ADR-091) — a panic here never
 //! takes down the engine. Goldens run CPU + greedy + fixed seed ONLY (Metal
 //! is validated semantically, never byte-equality — backend reductions are
-//! not byte-deterministic).
+//! not byte-deterministic). A golden holds for one binary on one CPU class:
+//! candle's CPU kernels change between candle versions and by instruction
+//! set (0.11 picks its x86 kernels at run time), so the same seed can yield
+//! other tokens after an upgrade or on another CPU generation.
 //!
 //! `clear_kv_cache()` between requests is MANDATORY (the #1 correctness bug:
 //! reusing a model across prompts without clearing desyncs cache positions →
@@ -358,7 +361,10 @@ fn sample_next(
 
 /// Prefill + the one-token-at-a-time decode loop (the canonical candle
 /// quantized path: `forward(input, offset)` with the KV-cache inside the
-/// model; the offset is the ENTIRE cache contract).
+/// model; the offset is the ENTIRE cache contract). After the prefill, every
+/// forward is ONE token until `clear_kv_cache`: on the CPU, candle 0.11's
+/// one-token decode writes only its raw cache, so a later multi-token
+/// forward would read a cache missing those positions.
 fn decode_loop(
     state: &mut ModelState,
     device: &Device,

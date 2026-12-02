@@ -747,14 +747,14 @@ tasks:
     }
 }
 
-/// Recoveries that read each other resolve as before, even when one of
-/// them also reads a recovery that is not on any loop (`q`, which only
-/// reads the other pair): the forced `a` still reads every task that is
-/// parked at that moment as failed (`q` included), exactly the end-of-run
-/// view it always had. Only `q`, read by no one it reads, changes: it
-/// drains after `c` and `d` settled, and reads `c` as recovered.
+/// A loop is forced only once everything it reads outside itself has
+/// settled. `a` and `b` read each other, and `a` also reads `q`, which
+/// reads `c` from a second loop (`c` and `d`) and does not depend on `a`.
+/// The second loop goes first (it reads nothing outside itself), `q` then
+/// drains with `c` recovered, and only then is the first loop forced:
+/// `a` reads `b` as failed (they read each other) and `q` as it ended.
 #[tokio::test]
-async fn a_loop_that_reads_a_recovery_off_any_loop_resolves_as_before() {
+async fn a_loop_is_forced_after_the_recoveries_it_reads_outside_it() {
     let yaml = r#"
 nika: recover-hold-two-loops
 permits: { exec: true }
@@ -801,12 +801,135 @@ tasks:
         read("a"),
         outcome.records["a"].error
     );
-    assert_eq!(read("a"), recovered("failure/failure"), "`a` as before");
+    assert_eq!(
+        read("a"),
+        recovered("failure/success"),
+        "`a` read `q` as it ended"
+    );
     for id in ["b", "c", "d"] {
-        assert_eq!(read(id), recovered("failure"), "`{id}` as before");
+        assert_eq!(
+            read(id),
+            recovered("failure"),
+            "`{id}` reads its pair as failed"
+        );
     }
     assert_eq!(read("q"), recovered("success"), "`q` read `c` recovered");
     for id in ["a", "b", "q", "c", "d"] {
+        assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+    }
+    let done = |id: &str| frame_at(&events, EventKind::TaskCompleted, id);
+    let started = |id: &str| frame_at(&events, EventKind::TaskStarted, id);
+    let order = [done("c"), done("d"), started("q"), done("q"), started("a")];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    assert!(done("a") < started("b"), "task-id order within a round");
+}
+
+/// Two loops that read nothing of each other are both sinks: they are
+/// forced in the same round, in task-id order, each member reading its
+/// pair as failed, as they always were.
+#[tokio::test]
+async fn disjoint_loops_are_forced_together_as_before() {
+    let yaml = r#"
+nika: recover-hold-disjoint-loops
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.b.status }}
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  c:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.d.status }}
+  d:
+    exec: { shell: "exit 4" }
+    on_error:
+      recover: ${{ tasks.c.status }}
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "a boom")
+            .enqueue_fail(2, "b boom")
+            .enqueue_fail(3, "c boom")
+            .enqueue_fail(4, "d boom");
+        let mut rig = Rig::new(shell);
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(outcome.ok, "cap {cap:?}");
+        for id in ["a", "b", "c", "d"] {
+            assert_eq!(
+                outcome.records[id].cause,
+                TerminalCause::Recovered,
+                "`{id}`"
+            );
+            assert_eq!(
+                outcome.records[id].output,
+                Value::String("failure".into()),
+                "`{id}` (cap {cap:?})"
+            );
+        }
+        let order = ["a", "b", "c", "d"].map(|id| frame_at(&events, EventKind::TaskCompleted, id));
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "cap {cap:?}: {order:?}"
+        );
+    }
+}
+
+/// At the operator's stop every pending recovery is forced at once, as it
+/// always was: `h`, which reads `a` from outside the loop, reads it as
+/// failed here (the rounds of the end of a run do not apply).
+#[tokio::test]
+async fn an_operator_stop_forces_every_pending_recovery_at_once() {
+    let yaml = r#"
+nika: recover-hold-stop-forces-all
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.b.status }}
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  h:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  s:
+    exec: { command: ["stopper"] }
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "a boom")
+        .enqueue_fail(2, "b boom")
+        .enqueue_fail(3, "h boom")
+        .enqueue_ok("stopped\n");
+    let mut rig = Rig::new(shell);
+    rig.cap = Some(1);
+    rig.stop_at = Some("stopper");
+    let (outcome, events) = run_rig(yaml, rig).await;
+
+    assert_eq!(
+        outcome.settlement.state,
+        nika_event::settlement::RunState::Cancelled
+    );
+    for id in ["a", "b", "h"] {
+        assert_eq!(
+            outcome.records[id].cause,
+            TerminalCause::Recovered,
+            "`{id}`"
+        );
+        assert_eq!(
+            outcome.records[id].output,
+            Value::String("failure".into()),
+            "`{id}` reads its target as failed at the stop"
+        );
         assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
     }
 }

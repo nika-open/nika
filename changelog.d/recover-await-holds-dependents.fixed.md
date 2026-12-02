@@ -6,9 +6,11 @@
   recovery settles, then runs with the recovered value, or is cancelled
   after it when the recovery fails. `after:` entries on the recovering
   task and a `group.*` fold that includes it are judged on its final
-  state too. Recoveries that read each other resolve as before. A
-  recovery that reads one of them, and is not itself on such a loop, now
-  reads it as recovered, where it used to read it as failed (an `output`
-  of `null`). A recovery whose target cannot start until that same
-  recovery settles now fails with `NIKA-VAR-001`; such a run used to
-  succeed with `null` as the recovered value.
+  state too. Recoveries that read each other still read each other as
+  failed, as before. When such a loop is involved, a recovery that reads
+  a recovering task outside its own loop now sees that task as it ended,
+  where it used to see it as failed (an `output` of `null`), unless the
+  run is stopped or runs out of budget first. A recovery whose target
+  cannot start until that same recovery settles now fails with
+  `NIKA-VAR-001`; such a run used to succeed with `null` as the
+  recovered value.

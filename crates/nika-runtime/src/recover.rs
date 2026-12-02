@@ -25,16 +25,18 @@
 //!    judges the producer's final state, never a missing record.
 //! 5. **Forced rounds** ([`break_stall`] · [`resolve_at_end`]) — when,
 //!    after the last wave, every held task waits on a park (a stall), and
-//!    again at the end of the run, the parks on a wait cycle (recoveries
-//!    awaiting one another, directly or through a held task) resolve
-//!    together against the records where every still-parked task reads
-//!    as its PRE-recovery FAILED record (recovery never rewrites the
-//!    referent's history), and a recover target that never ran stays
-//!    unresolved. Then the rest drain: a park that merely waits BEHIND a
-//!    cycle reads its target's real record, hold or no hold. Every park
-//!    is forced only when no cycle is left (a target that will not run,
-//!    at the budget or operator boundary). Bounded by task count —
-//!    nothing hangs.
+//!    again at the end of the run, the parks of every SINK loop of the
+//!    wait graph (recoveries awaiting one another, directly or through a
+//!    held task, and nothing outside the loop that could still settle)
+//!    resolve together against the records where their loop's members
+//!    read as their PRE-recovery FAILED record (recovery never rewrites
+//!    the referent's history), and a recover target that never ran stays
+//!    unresolved. Then the covered parks drain, and the next round goes
+//!    on: a loop that awaits a task outside it waits until that task
+//!    settled, and a park on no loop reads its target's real record, hold
+//!    or no hold. At the budget or operator boundary
+//!    ([`resolve_at_abort`]) every park is forced at once. Bounded by task
+//!    count — nothing hangs.
 //!
 //! Determinism: parks and holds mutate only on the sequential settle
 //! spine, the side table is a `BTreeMap` (task-id order), and resolution
@@ -388,8 +390,7 @@ fn drain_ready(
 }
 
 /// The workflow-end pass (spec 05 §recover step 3 tail): the forced
-/// rounds ([`force_rounds`]) until no park is left. Also runs before a
-/// budget or operator abort, so no parked task is left frameless.
+/// rounds ([`force_rounds`]) until no park is left.
 // REASON: the settle surface + the park table — same shape as settle_or_park.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_at_end(
@@ -409,6 +410,36 @@ pub(crate) fn resolve_at_end(
         stamper,
         sink,
         left,
+    );
+}
+
+/// The budget or operator boundary: drain what ran, then force EVERY park
+/// at once ([`force_resolve`]) — the tasks that did not run never will —
+/// so no parked task is left frameless before the abort cancels the rest.
+// REASON: the settle surface + the park table — same shape as settle_or_park.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_at_abort(
+    scope: &ResolveScope<'_>,
+    parked: &mut ParkedRecoveries,
+    records: &mut BTreeMap<String, TaskRecord>,
+    ok: &mut bool,
+    cache_hits: &mut Vec<String>,
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) {
+    // Post-merge, the run-wide records ARE the whole truth (prior empty).
+    let no_prior = BTreeMap::new();
+    drain_ready(
+        scope, parked, &no_prior, records, ok, cache_hits, stamper, sink,
+    );
+    let ids: Vec<String> = parked.entries.keys().cloned().collect();
+    force_resolve(
+        scope,
+        parked,
+        &ids,
+        (records, ok, cache_hits),
+        stamper,
+        sink,
     );
 }
 
@@ -436,15 +467,16 @@ pub(crate) fn break_stall(
     );
 }
 
-/// The one rule of both resolutions: drain what the records cover, and
-/// while `blocked` holds, force the parks on a wait cycle together
-/// ([`ParkedRecoveries::parks_to_force`] · [`force_resolve`]), then drain
-/// again. A park that only waits BEHIND a cycle is never forced: it
-/// drains once the cycle settled (on a stall, once the held task it
-/// awaits ran), with its target's real record, hold or no hold. Every
-/// park is forced only when no cycle is left. Each round forces at least
-/// one park, so the loop ends. The run-wide records are the whole truth
-/// here (merged after the wave · prior empty).
+/// The one rule of the stall and of the end of a run: drain what the
+/// records cover, and while `blocked` holds, force the parks of every
+/// sink loop together ([`ParkedRecoveries::sink_parks`] ·
+/// [`force_resolve`]), then drain again. A loop that awaits a task outside
+/// it waits until that task settled, and a park on no loop is never
+/// forced: it drains with its target's real record, hold or no hold.
+/// Each round forces at least one park, so the loop ends. The run-wide
+/// records are the whole truth here (merged after the wave · prior
+/// empty), and the rounds read nothing else: task-id order within a
+/// round, whatever the wave-parallelism cap.
 fn force_rounds(
     scope: &ResolveScope<'_>,
     parked: &mut ParkedRecoveries,
@@ -465,7 +497,7 @@ fn force_rounds(
         if !blocked(parked, scope.wf) {
             return;
         }
-        let ids = parked.parks_to_force(scope.wf);
+        let ids = parked.sink_parks(scope.wf);
         force_resolve(
             scope,
             parked,
@@ -479,10 +511,11 @@ fn force_rounds(
 
 /// Resolve the parks `ids` against a FROZEN view where EVERY task still
 /// parked reads as its PRE-recovery FAILED record (recovery never rewrites
-/// the referent's history; both sides of a cycle see the other's failure,
-/// whatever they themselves resolve to, and a park left to drain later
-/// reads as failed too, as it always did at the end of a run), then
-/// settle them in that order (task-id order).
+/// the referent's history; the members of a loop see one another's
+/// failure, whatever they themselves resolve to · a sink loop awaits no
+/// other pending park, so only at the abort boundary does a forced park
+/// read one outside its loop), then settle them in that order (task-id
+/// order).
 fn force_resolve(
     scope: &ResolveScope<'_>,
     parked: &mut ParkedRecoveries,

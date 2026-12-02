@@ -64,7 +64,7 @@ impl ParkedRecoveries {
 
     /// Every held task still waits while a park remains: no settle can
     /// happen before a forced round resolves some park
-    /// ([`Self::parks_to_force`] names which).
+    /// ([`Self::sink_parks`] names which).
     pub(crate) fn stalled(&self, wf: &RawWorkflow) -> bool {
         if self.held.is_empty() || self.entries.is_empty() {
             return false;
@@ -78,16 +78,46 @@ impl ParkedRecoveries {
     }
 
     /// The parks the next forced round resolves, in task-id order: those
-    /// on a cycle of the wait graph (recoveries awaiting one another,
-    /// directly or through a held task). A park that only waits BEHIND a
-    /// cycle is left to drain once the cycle settled, with its target's
-    /// real record. Once the covered parks drained, a stall or the end of
-    /// a run always holds a cycle (every waiting task waits on another
-    /// one, and held tasks alone cannot close one: that would be a
-    /// precedence cycle, which the checker refuses). When none is left (a
-    /// park awaiting a task that will not run, at the budget or operator
-    /// boundary), every park is named.
-    pub(crate) fn parks_to_force(&self, wf: &RawWorkflow) -> Vec<String> {
+    /// of every SINK loop of the wait graph, a strongly connected
+    /// component that no wait edge leaves (recoveries awaiting one
+    /// another, directly or through a held task, and nothing outside the
+    /// loop that could still settle). A loop that also awaits a task
+    /// outside it is forced only once that task settled, and a park on no
+    /// loop drains with its target's real record: round after round, the
+    /// sinks follow the reverse topological order of the condensation.
+    /// Once the covered parks drained, a stall or the end of a run always
+    /// holds a sink loop with a park (every waiting task waits on another
+    /// one, and held tasks alone cannot close a loop: that would be a
+    /// precedence cycle, which the checker refuses). Should none be found,
+    /// every park is named.
+    pub(crate) fn sink_parks(&self, wf: &RawWorkflow) -> Vec<String> {
+        let next = self.wait_graph(wf);
+        let reach: BTreeMap<&str, BTreeSet<&str>> =
+            next.keys().map(|&id| (id, reachable(&next, id))).collect();
+        let reaches = |from: &str, to: &str| {
+            from == to || reach.get(from).is_some_and(|seen| seen.contains(to))
+        };
+        let in_sink = |id: &str| {
+            reach
+                .get(id)
+                .is_some_and(|seen| seen.iter().all(|&other| reaches(other, id)))
+        };
+        let parks: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|id| in_sink(id.as_str()))
+            .cloned()
+            .collect();
+        if parks.is_empty() {
+            return self.entries.keys().cloned().collect();
+        }
+        parks
+    }
+
+    /// The wait graph: each park points at the tasks it awaits that still
+    /// wait themselves (parked or held), each held task at its producers
+    /// that still wait.
+    fn wait_graph<'a>(&'a self, wf: &'a RawWorkflow) -> BTreeMap<&'a str, Vec<&'a str>> {
         let waiting = waiting_ids(&self.entries, &self.held, wf);
         let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, park) in &self.entries {
@@ -99,16 +129,7 @@ impl ParkedRecoveries {
             let blockers = producers.iter().filter_map(|p| waiting.get(p.as_str()));
             next.insert(&task.value.id.value, blockers.copied().collect());
         }
-        let on_cycle: Vec<String> = self
-            .entries
-            .keys()
-            .filter(|id| reachable(&next, id.as_str()).contains(id.as_str()))
-            .cloned()
-            .collect();
-        if on_cycle.is_empty() {
-            return self.entries.keys().cloned().collect();
-        }
-        on_cycle
+        next
     }
 }
 

@@ -1177,8 +1177,8 @@ where
     ///
     /// A pass is a wave with no task of its own: it dispatches the held
     /// tasks that no longer wait. When every held task waits on a park
-    /// (a stall), the forced rounds first resolve only the parks on a
-    /// wait cycle ([`recover::break_stall`]); the other parks drain as
+    /// (a stall), the forced rounds first resolve only the parks of the
+    /// sink loops ([`recover::break_stall`]); the other parks drain as
     /// the tasks they await run. Each pass dispatches at least one held
     /// task and none adds a hold, so the passes end within the task
     /// count. A run with no park holds nothing and runs no pass.
@@ -1330,7 +1330,7 @@ where
         if run_ledger.tripped() || cancelled {
             // Parked recoveries resolve against what RAN before the
             // abort cancels the rest — no task is left frameless.
-            recover::resolve_at_end(
+            recover::resolve_at_abort(
                 resolve_scope,
                 parked,
                 records,

@@ -368,6 +368,15 @@ fn stamp_value(ts: Option<Timestamp>) -> Value {
 /// = `BTreeMap`) — deterministic bytes, the event-stream contract.
 #[must_use]
 pub fn outcome_json(record: &TaskRecord) -> String {
+    outcome_json_with(record, &record.output)
+}
+
+/// [`outcome_json`] with `value` as the success payload's `value`, in
+/// place of the record's own output: what a journal carries when it
+/// records a projection of that output (the runtime journals opaque bytes
+/// by length and digest). Every other class has no `value` and ignores it.
+#[must_use]
+pub fn outcome_json_with(record: &TaskRecord, value: &Value) -> String {
     debug_assert!(
         legal(record.status, record.cause),
         "({}, {}) is outside the spec-13 transition table — an engine bug, never a state",
@@ -377,7 +386,7 @@ pub fn outcome_json(record: &TaskRecord) -> String {
     let mut payload = serde_json::Map::new();
     match record.status {
         TaskStatus::Success => {
-            payload.insert("value".to_owned(), record.output.clone());
+            payload.insert("value".to_owned(), value.clone());
             payload.insert("attempts".to_owned(), attempts_value(record));
             // Present iff cause = recovered (the payload law's one `?`
             // field on success) — the ORIGINAL error, whole.
@@ -696,6 +705,31 @@ mod tests {
         assert_eq!(parse(&budget)["payload"]["reason"], "budget");
         let operator = TaskRecord::unran(TaskStatus::Cancelled, TerminalCause::Operator);
         assert_eq!(parse(&operator)["payload"]["reason"], "operator");
+    }
+
+    /// A journal that records a projection of a success value hands it in:
+    /// it replaces the payload's `value` and nothing else, the record's own
+    /// output gives today's exact text, and a class without a `value`
+    /// ignores it.
+    #[test]
+    fn outcome_json_with_replaces_only_the_success_value() {
+        let mut ok = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
+        ok.output = serde_json::json!({"n": 1});
+        ok.attempts = Some(2);
+        assert_eq!(
+            outcome_json_with(&ok, &serde_json::json!("journaled")),
+            r#"{"cause":"normal","class":"success","payload":{"attempts":2,"value":"journaled"}}"#
+        );
+        assert_eq!(outcome_json_with(&ok, &ok.output), outcome_json(&ok));
+        assert_eq!(
+            outcome_json(&ok),
+            r#"{"cause":"normal","class":"success","payload":{"attempts":2,"value":{"n":1}}}"#
+        );
+        let cancelled = TaskRecord::unran(TaskStatus::Cancelled, TerminalCause::Upstream);
+        assert_eq!(
+            outcome_json_with(&cancelled, &serde_json::json!("journaled")),
+            outcome_json(&cancelled)
+        );
     }
 
     /// Absent details keep the historical bytes; only a non-empty object is

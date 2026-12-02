@@ -78,11 +78,18 @@ Two reasons, one mechanism (the same two as every descent):
   first `choices` field only when it is a JSON array of strings. It preserves order
   and exact values; malformed or absent data never falls back to later fields or
   prose. This projection makes no trace-trust or approval claim.
+- **What a flow edge weighs.** `trace flow` sizes an edge by the output its
+  source recorded: the length of the recorded text, plus the length of the
+  opaque bytes that text withholds (`nika_runtime::resume::withheld_len`, the
+  sum of every `bytes_withheld.len` in it). An edge out of a binary read is as
+  wide as the value that crossed it, not as the few hundred bytes the journal
+  keeps of it.
 - **What a resume runs again (C10 · Q8).** `run_view::resumed_live(trace)` names
   the completed tasks a resume of a paused journal is sure to run again, live:
-  each completion the resume plan does not carry (no resume identity, or an
-  output that does not read back), judged by `nika_dap::resume::fold_plan`
-  itself, in journal order and once each. `live_again` is the host-neutral line
+  each completion the resume plan does not carry (no resume identity, an
+  output that does not read back, or one that withholds opaque bytes), judged
+  by `nika_dap::resume::fold_plan` itself, in journal order and once each.
+  `live_again` is the host-neutral line
   a host says before the answer that resumes, `None` when the plan carries every
   completion; the gate view says it too. Silence promises nothing more: the run
   serves a carried completion only while its definition and inputs are

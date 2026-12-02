@@ -217,7 +217,12 @@ fn unwrap_without_exit(
                 Err(BuiltinFailure::new(
                     C,
                     hint.map_or_else(
-                        || format!("jq runtime error: {message}"),
+                        || {
+                            // jq quotes the value it failed on whole: one bound for every
+                            // jq seam of a run.
+                            let message = nika_cap::jq_error_within_bound(&message);
+                            format!("jq runtime error: {message}")
+                        },
                         |kind| json_string_value_hint("input", kind),
                     ),
                 ))
@@ -227,10 +232,14 @@ fn unwrap_without_exit(
                     C,
                     format!("jq process control is withheld (halt code {exit_code})"),
                 )),
-                Err(exception) => Err(BuiltinFailure::new(
-                    C,
-                    format!("jq internal control-flow exception: {exception:?}"),
-                )),
+                Err(exception) => {
+                    let shape = format!("{exception:?}");
+                    let shape = nika_cap::jq_error_within_bound(&shape);
+                    Err(BuiltinFailure::new(
+                        C,
+                        format!("jq internal control-flow exception: {shape}"),
+                    ))
+                }
             },
         },
     }

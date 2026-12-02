@@ -693,6 +693,10 @@ pub struct PlanFold {
     /// Records whose `output` field would not parse back — treated as
     /// keyless (never a guess · ADR-099: an unreadable record re-runs).
     pub unreadable: usize,
+    /// Records whose `output` withholds opaque bytes (the journal kept
+    /// their length and digest, never the bytes): never served, their
+    /// tasks run.
+    pub withheld: usize,
     /// The F-P4 resume authority (NEP-0013): the approval ticket the
     /// LAST `workflow_paused` frame serialized (`approval_*` fields)
     /// plus the trace's own run identity (its `workflow_started` event
@@ -706,14 +710,19 @@ pub struct PlanFold {
 /// Fold a trace's events into the skip plan. BOTH `task_completed` and
 /// `task_cache_hit` records count (a resumed run's own trace is itself
 /// resumable); the LAST record per task wins (one terminal per run —
-/// last-wins also covers a file carrying run + resume appended). The
-/// F-P4 paused ticket folds with the same last-wins law.
+/// last-wins also covers a file carrying run + resume appended). A
+/// record that withholds opaque bytes
+/// ([`nika_runtime::resume::withholds_bytes`]) is counted and never
+/// planned, and it takes an earlier record of its task out of the plan:
+/// the last record decides. The F-P4 paused ticket folds with the same
+/// last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
         plan: ResumePlan::new(),
         keyless: 0,
         unreadable: 0,
+        withheld: 0,
         paused: fold_paused_approval(events),
     };
     for event in events {
@@ -739,6 +748,11 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
             fold.unreadable += 1;
             continue;
         };
+        if nika_runtime::resume::withholds_bytes(&output) {
+            fold.withheld += 1;
+            fold.plan.remove(task);
+            continue;
+        }
         // A decided gate's record names the content its decision bound; the
         // runtime serves that decision only while the gate binds it.
         let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
@@ -869,6 +883,9 @@ fn int_field(event: &Event, key: &str) -> Option<i64> {
         }
     })
 }
+
+#[cfg(test)]
+mod withheld_tests;
 
 #[cfg(test)]
 mod tests {

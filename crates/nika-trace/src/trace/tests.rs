@@ -461,6 +461,53 @@ fn flow_joins_plan_edges_with_trace_sizes() {
     }
 }
 
+/// An edge out of a task whose output withholds bytes is as wide as the
+/// value that crossed it: the recorded text, plus the length every
+/// `bytes_withheld` in it states (one that states none adds nothing).
+#[test]
+fn flow_sizes_an_edge_by_the_bytes_its_output_withholds() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let s = |k: &str, v: &str| KeyValue::new(k, Value::String(v.to_owned()));
+    let page = |len: usize| {
+        format!(
+            r#"{{"bytes_base64":null,"bytes_withheld":{{"len":{len},"sha256":"{}"}},"len":{len}}}"#,
+            "0".repeat(64)
+        )
+    };
+    let unmeasured = r#"{"bytes_base64":null,"bytes_withheld":{}}"#;
+    let output = format!("[{},{},{unmeasured}]", page(300_000), page(212_000));
+    assert_eq!(
+        output.len(),
+        329,
+        "the recorded text is a few hundred bytes"
+    );
+    let events = vec![
+        demo::bare_event(EventKind::WorkflowStarted, 0).with_field(s("workflow", "geo-audit")),
+        demo::bare_event(EventKind::TaskCompleted, 10)
+            .with_field(s("task", "read_payload"))
+            .with_field(s("output", &output)),
+        demo::bare_event(EventKind::TaskCompleted, 40)
+            .with_field(s("task", "audit"))
+            .with_field(s("output", r#"{"total":9}"#)),
+    ];
+    let wf = flow_workflow("flow-bytes.nika");
+    let tr = stage("flow-bytes.ndjson", &events);
+    let out = flow(&tr.to_string_lossy(), &wf.to_string_lossy(), plain());
+    assert_eq!(out.code, exit::OK, "{}", out.text);
+    // 329 bytes of recorded text and the 512,000 bytes it stands for.
+    assert!(
+        out.text.contains("read_payload ─512.3KB→ audit"),
+        "the edge is as wide as the pages: {}",
+        out.text
+    );
+    assert!(
+        out.text.contains("audit        ─11B→ outputs.geo_score"),
+        "an output that withholds nothing keeps its recorded size: {}",
+        out.text
+    );
+}
+
 /// A trace from an older engine (no output fields): the STRUCTURE
 /// still renders (bare arrows · never an invented size), and a
 /// name mismatch between trace and file says so.

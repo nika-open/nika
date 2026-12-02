@@ -5,8 +5,113 @@
 //! prefix frame) extracted from the settle path (lib.rs sat at the
 //! 1500-line file cap; this trio is the cohesive cut).
 
-use crate::record::{TaskRecord, outcome_json};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use crate::record::{TaskRecord, outcome_json_with};
 use crate::{EventKind, EventSink, FieldValue, Stamper, emit, i, resume, s};
+
+/// The key that tags opaque bytes in a value: an object carrying it as a
+/// string holds a file's bytes as standard base64 (`nika:read` with
+/// `binary: true` returns one, `nika:write` writes one back as bytes).
+const BYTES_TAG: &str = "bytes_base64";
+
+/// The value a frame journals for a success `value`: the same value, where
+/// every object whose `bytes_base64` is a string, at any depth, keeps its
+/// other keys and carries `bytes_base64: null` and `bytes_withheld`: the
+/// `len` and `sha256` (hex) of the bytes `nika:write` would write from that
+/// text, or `{}` when the write would refuse it. The journal says that bytes
+/// moved and which, never the bytes, so a frame stays small whatever the
+/// size of the file. Borrowed when the value holds no such object: its
+/// journaled text is the one it always had. The live record keeps the bytes
+/// for the tasks that read them.
+///
+/// A value an earlier engine journaled with its bytes inline projects to
+/// what this engine journals for the same bytes, and a journaled value
+/// projects to itself: two journals are compared through it.
+#[must_use]
+pub fn journaled(value: &Value) -> Cow<'_, Value> {
+    if holds_bytes(value) {
+        Cow::Owned(without_bytes(value))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
+/// The run's resolved `outputs:` map as its terminal frame journals it: each
+/// value through [`journaled`]. Borrowed when no value holds opaque bytes.
+pub(crate) fn journaled_outputs(
+    outputs: &BTreeMap<String, Value>,
+) -> Cow<'_, BTreeMap<String, Value>> {
+    if outputs.values().any(holds_bytes) {
+        Cow::Owned(
+            (outputs.iter())
+                .map(|(name, value)| (name.clone(), journaled(value).into_owned()))
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(outputs)
+    }
+}
+
+/// Whether `value` holds, at any depth, an object whose [`BYTES_TAG`] is a
+/// string.
+fn holds_bytes(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(holds_bytes),
+        Value::Object(map) => {
+            map.get(BYTES_TAG).is_some_and(Value::is_string) || map.values().any(holds_bytes)
+        }
+        _ => false,
+    }
+}
+
+/// `value` with the bytes of every tagged object replaced by their measure.
+/// The base64 text is never copied.
+fn without_bytes(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(without_bytes).collect()),
+        Value::Object(map) => {
+            let bytes = map.get(BYTES_TAG).and_then(Value::as_str);
+            let mut kept: Map<String, Value> = map
+                .iter()
+                .filter(|(key, _)| bytes.is_none() || key.as_str() != BYTES_TAG)
+                .map(|(key, inner)| (key.clone(), without_bytes(inner)))
+                .collect();
+            if let Some(encoded) = bytes {
+                kept.insert(BYTES_TAG.to_owned(), Value::Null);
+                kept.insert(resume::fields::BYTES_WITHHELD.to_owned(), measure(encoded));
+            }
+            Value::Object(kept)
+        }
+        scalar => scalar.clone(),
+    }
+}
+
+/// How `nika:write` reads the text of a tagged object: the standard
+/// alphabet, `=` padding to a multiple of four, and a last symbol read for
+/// its used bits only, whatever its unused low bits hold. The tests of the
+/// crate hold this against the write itself, text by text.
+const AS_A_WRITE_READS: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    base64::engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+);
+
+/// What the journal keeps of the bytes `encoded` carries: the length and the
+/// sha256 (hex) of the bytes `nika:write` would write from that text, or
+/// `{}` when the write would refuse it.
+fn measure(encoded: &str) -> Value {
+    use base64::Engine as _;
+    match AS_A_WRITE_READS.decode(encoded) {
+        Ok(bytes) => json!({
+            "len": bytes.len(),
+            "sha256": nika_event::source_id::sha256_hex(&bytes),
+        }),
+        Err(_) => json!({}),
+    }
+}
 
 /// The F-O1 additive integrity fields — pushed onto a terminal task frame
 /// ONLY when the settled record is untrusted (`integrity` ·
@@ -107,8 +212,10 @@ pub(crate) use nika_providers::stamp::{push_access_fields, push_access_refused_f
 /// when present + the ADR-099 checkpoint trio (`def_hash` · `input_hash`
 /// · `output` as ONE compact JSON text) when the task carries a resume
 /// stamp + the spec-13 `outcome` (class · cause · payload, derived from
-/// the settled RECORD — one truth for the trace and the `tasks.*`
-/// namespace). Returns the terminal timestamp.
+/// the settled RECORD). Both copies of the success value, `output` and the
+/// outcome's `value`, are the record's output through [`journaled`]: the
+/// `tasks.*` namespace keeps the value whole, the trace records the opaque
+/// bytes it holds by length and digest. Returns the terminal timestamp.
 // The payload knobs mirror the frame's field surface — a builder
 // struct would just restate them.
 #[allow(clippy::too_many_arguments)]
@@ -166,8 +273,9 @@ pub(crate) fn emit_completed(
     push_child_field(&mut fields, child);
     // ADR-099 · the checkpoint fields — only a stamped success carries
     // them (additive trace fields).
+    let value = journaled(&record.output);
     let output_text =
-        resume.map(|_| serde_json::to_string(&record.output).unwrap_or_else(|_| "null".to_owned()));
+        resume.map(|_| serde_json::to_string(value.as_ref()).unwrap_or_else(|_| "null".to_owned()));
     if let (Some(stamp), Some(text)) = (resume, output_text.as_deref()) {
         push_resume_fields(&mut fields, stamp, text);
     }
@@ -182,7 +290,7 @@ pub(crate) fn emit_completed(
     }
     // Spec 13 · trace_format: 2 — every terminal task event carries the
     // outcome (class · cause · payload per class).
-    let outcome = outcome_json(record);
+    let outcome = outcome_json_with(record, &value);
     fields.push(("outcome", s(&outcome)));
     // F-O1 · the additive integrity label (present only when untrusted).
     push_integrity_fields(&mut fields, record);
@@ -191,8 +299,12 @@ pub(crate) fn emit_completed(
 }
 
 #[cfg(test)]
+mod bytes_tests;
+
+#[cfg(test)]
 mod harness_media_tests {
     use super::*;
+    use crate::record::outcome_json;
     #[test]
     fn terminal_media_is_side_evidence_and_never_replaces_text_or_outcome() {
         let mut record = TaskRecord::unran(

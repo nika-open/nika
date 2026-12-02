@@ -241,3 +241,90 @@ fn from_a_task_the_workflow_does_not_have_refuses() {
         Err(ResumeRefusal::Refused(_))
     ));
 }
+
+/// A native binary copy: the read's record withholds the bytes it returned.
+const COPY: &str = r#"nika: copy-bytes
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+  w:
+    with: { b: "${{ tasks.r.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/page.bin", content: "${{ with.b }}" } }
+"#;
+
+/// The sha256 of the four bytes `00 ff 68 69`.
+const FOUR_SHA: &str = "c2e3bc8f9da2ee3ce16154800840a917a9effdcbf1020f6346412903055afa51";
+
+/// A journaled success of `task` with its resume identity and `output`.
+fn completed(task: &str, output: &serde_json::Value) -> Event {
+    use nika_runtime::resume::fields;
+    Event::new(
+        EventId::new(uuid::Uuid::nil()),
+        Timestamp::from_unix_ms(2),
+        EventKind::TaskCompleted,
+    )
+    .with_field(KeyValue::new("task", text(task)))
+    .with_field(KeyValue::new(fields::DEF_HASH, text(&"d".repeat(64))))
+    .with_field(KeyValue::new(fields::INPUT_HASH, text(&"f".repeat(64))))
+    .with_field(KeyValue::new(fields::OUTPUT, text(&output.to_string())))
+}
+
+/// A record that withholds bytes is said for what it is, with its count,
+/// whatever the plan keeps: beside the records a resume serves, beside a
+/// record with no key, and when it leaves nothing to serve. A journal that
+/// only holds such records is not said to carry no resume keys.
+#[test]
+fn a_record_that_withholds_bytes_is_said_with_its_count_whatever_the_plan_keeps() {
+    let withheld = serde_json::json!({
+        "bytes_base64": null,
+        "bytes_withheld": {"len": 4, "sha256": FOUR_SHA},
+        "len": 4,
+    });
+    let wf = parsed(COPY);
+    let said_of = |events: &[Event]| {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = journal(dir.path(), events);
+        let label = path.display().to_string();
+        let (result, said) = judged(&ResumeAsk::new(&path, &label, &wf, COPY, ENGINE), &path);
+        let kept: Vec<String> = result.expect("it proceeds").plan.into_keys().collect();
+        (kept, said)
+    };
+    let (read, write) = (
+        completed("r", &withheld),
+        completed("w", &serde_json::json!("./out/page.bin")),
+    );
+    let keyless = Event::new(
+        EventId::new(uuid::Uuid::nil()),
+        Timestamp::from_unix_ms(2),
+        EventKind::TaskCompleted,
+    )
+    .with_field(KeyValue::new("task", text("w")));
+    let boot = boot("copy-bytes", COPY, ENGINE);
+
+    let (kept, said) = said_of(&[boot.clone(), read.clone(), write]);
+    assert_eq!(kept, ["w"]);
+    assert_eq!(said, [ResumeNotice::BytesWithheld { count: 1 }]);
+
+    // The read alone (the write failed, or never ran): nothing to serve.
+    let (kept, said) = said_of(&[boot.clone(), read.clone()]);
+    assert!(kept.is_empty());
+    assert_eq!(said, [ResumeNotice::BytesWithheld { count: 1 }]);
+
+    let (kept, said) = said_of(&[boot.clone(), read, keyless.clone()]);
+    assert!(kept.is_empty());
+    assert_eq!(
+        said,
+        [
+            ResumeNotice::BytesWithheld { count: 1 },
+            ResumeNotice::Keyless { count: 1 }
+        ]
+    );
+
+    // No record withholds bytes: the notices are the ones they were.
+    let (kept, said) = said_of(&[boot, keyless]);
+    assert!(kept.is_empty());
+    assert_eq!(said, [ResumeNotice::NoKeys]);
+}

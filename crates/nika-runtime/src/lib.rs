@@ -680,10 +680,10 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     /// Builder form — a task skips iff BOTH its recomputed hashes match
     /// its journaled success; everything else runs live (§1). An entry
     /// the composer removed (`--from` + transitive downstream) simply
-    /// re-runs.
+    /// re-runs, and so does one whose output withholds opaque bytes.
     #[must_use]
     pub fn with_resume_plan(mut self, plan: resume::ResumePlan) -> Self {
-        self.resume_plan = plan;
+        self.resume_plan = resume::servable(plan);
         self
     }
 

@@ -178,6 +178,14 @@ after an uncertain result.
   still end the process by building a structure nested deeper than the
   stack can release; evaluation time and memory are not bounded here
   either.
+- **jq runtime error length**: jq quotes the value it failed on whole
+  (`cannot use <value> as string`), and a value has no bound. A message over
+  240 characters keeps its first 200 and its last 40, an ellipsis between
+  them, and states its length; the words that say what failed stay at both
+  ends. The bound is `nika_cap::jq_error_within_bound`, one function for the
+  two places a run evaluates jq: this tool and a task's `extract:` bindings
+  (`nika-dataflow`). jaq keeps the parts of its error private, so the bound is
+  on the message, not on the value inside it.
 - **`BuiltinFailure.transient`** is typed at the failure plane and projects
   onto the wire `ToolResult.error_meta` (`ToolErrorMeta`) with the spec code.
   **`BuiltinFailure.details`** stays a free-form object at the failure plane;

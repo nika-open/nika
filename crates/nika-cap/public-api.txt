@@ -1171,6 +1171,7 @@ pub fn nika_cap::is_pure_internal_call(tool: &str, args: core::option::Option<&s
 pub fn nika_cap::is_pure_internal_call_proven(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::is_withheld_jq_native(name: &str) -> bool
 pub fn nika_cap::jq_capability_rule(name: &str, kind: nika_cap::JqSymbolKind) -> core::option::Option<&'static nika_cap::JqCapabilityRule>
+pub fn nika_cap::jq_error_within_bound(message: &str) -> alloc::borrow::Cow<'_, str>
 pub fn nika_cap::jq_program_bound(program: &str) -> core::result::Result<(), nika_cap::JqBound>
 pub fn nika_cap::judge_harness_ask(facts: &nika_cap::HarnessAskFacts, permits: core::option::Option<&nika_cap::Permits>) -> nika_cap::HarnessGate
 pub fn nika_cap::lexically_normalize(path: &str) -> alloc::string::String

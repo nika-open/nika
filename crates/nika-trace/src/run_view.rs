@@ -1829,11 +1829,12 @@ fn human_ms(ms: u64) -> String {
 }
 
 /// The completed tasks a resume of the paused journal `trace` is sure to run again, live (C10 ·
-/// Q8): each completion its resume plan does not carry (no resume identity, or an output that
-/// does not read back), judged by the resume's own fold ([`nika_dap::resume::fold_plan`]), in
-/// journal order, each named once. Empty when the plan carries every completion, or when the
-/// journal cannot be recovered at all (a resume refuses it then). Empty promises nothing more:
-/// the run serves a carried completion only while its definition and inputs are unchanged.
+/// Q8): each completion its resume plan does not carry (no resume identity, an output that does
+/// not read back, or one that withholds opaque bytes), judged by the resume's own fold
+/// ([`nika_dap::resume::fold_plan`]), in journal order, each named once. Empty when the plan
+/// carries every completion, or when the journal cannot be recovered at all (a resume refuses it
+/// then). Empty promises nothing more: the run serves a carried completion only while its
+/// definition and inputs are unchanged.
 #[must_use]
 pub fn resumed_live(trace: &Path) -> Vec<String> {
     let label = trace.display().to_string();

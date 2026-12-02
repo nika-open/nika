@@ -716,10 +716,19 @@ pub fn flow(trace: &str, workflow: &str, theme: Theme) -> VerbOutput {
     VerbOutput::ok(out)
 }
 
-/// The recorded byte size of one task row's output (the display-side
-/// answer the edge compute asks through the injected lookup).
+/// The byte size of one task row's output (the display-side answer the
+/// edge compute asks through the injected lookup): the length of the
+/// recorded text, plus the length of the bytes that text withholds (the sum
+/// of every `bytes_withheld.len` in it), so that an edge out of a binary
+/// read is as wide as the value that crossed it.
 fn output_size(row: &TaskRow) -> Option<usize> {
-    row.output_json.as_deref().map(str::len)
+    let text = row.output_json.as_deref()?;
+    let withheld = serde_json::from_str::<serde_json::Value>(text)
+        .map_or(0, |output| nika_runtime::resume::withheld_len(&output));
+    Some(
+        text.len()
+            .saturating_add(usize::try_from(withheld).unwrap_or(usize::MAX)),
+    )
 }
 
 /// Render the waterfall: one `from ─size→ to` line per edge (a source

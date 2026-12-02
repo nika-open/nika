@@ -261,6 +261,7 @@ pub fn nika_runtime_laws::origins::input_origins(wf: &nika_schema::raw::workflow
 pub mod nika_runtime_laws::resume_fields
 pub mod nika_runtime_laws::resume_fields::fields
 pub const nika_runtime_laws::resume_fields::fields::APPROVAL_SHOWN_HASH: &str
+pub const nika_runtime_laws::resume_fields::fields::BYTES_WITHHELD: &str
 pub const nika_runtime_laws::resume_fields::fields::DEF_HASH: &str
 pub const nika_runtime_laws::resume_fields::fields::INPUT_HASH: &str
 pub const nika_runtime_laws::resume_fields::fields::OUTPUT: &str

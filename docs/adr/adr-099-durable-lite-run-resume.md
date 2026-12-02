@@ -38,6 +38,9 @@ follow_ups: []
   clean — laundering. This ADR held zero occurrences of verify / trust
   / tamper: the assumption was never stated, which is how it was never
   questioned.
+- **Opaque-bytes amendment (2026-12-01)** — §6. A journaled value records
+  opaque bytes by length and digest, and a record that withholds bytes is
+  never served: its task runs again.
 - **Surface**: CLI + trace/event vocabulary ONLY. Zero envelope change ·
   zero new YAML · the 4-verbs and `nika: v1` locks are untouched.
 - **Home**: the CANONICAL prose lives in the `nika-spec` repo's `adr/`
@@ -182,6 +185,52 @@ The law, enforced by the reference engine:
   is the stream byte for byte), so a fresh capture verifies and its
   forgery is refused — the compat now covers only pre-chain journals
   and stripped forgeries, and it stays attested, never silent.
+
+### 6 · Opaque bytes are journaled by length and digest (amendment · 2026-12-01)
+
+§2 rehydrates a skipped task's output from its record, so the record carried
+the whole value. For a value that holds opaque bytes (an object whose
+`bytes_base64` is a string, as `nika:read` with `binary: true` returns) that
+made the journal a second store of every file a workflow moved: the bytes
+rode the `task_completed` frame twice, as base64, and a frame over the line
+bound moved them beside the journal.
+
+The law, enforced by the reference engine:
+
+- Every object whose `bytes_base64` is a string, at any depth of a success
+  value and whatever produced it, is journaled as the same object with
+  `bytes_base64: null` and `bytes_withheld: {"len", "sha256"}`: the length
+  and the sha256 of the bytes `nika:write` would write from that text (`{}`
+  when the write would refuse it). This holds for `output` and the outcome's
+  `value` on `task_completed` and `task_cache_hit`, for the `outputs` of the
+  terminal frame, and for the name a fan-out gives each item on its rows, in
+  its notes and in the error of an item that failed. The run's own values
+  keep the bytes.
+- A record that withholds bytes is NEVER served: the journal cannot
+  rehydrate what it does not hold. Its task runs again, and the resume says
+  how many records that concerns in a notice of its own, also when it serves
+  nothing else. A task that consumes its bytes still skips while its
+  resolved-input hash matches, which the same bytes give, and re-runs when
+  they changed.
+- A journal whose records hold bytes inline (an earlier engine) resumes as
+  before, and a comparison of two journals reads the same bytes as one value
+  whichever way each holds them. The fields stay additive and the trace
+  format version does not change.
+
+Stated limits: §4's promise (a hash-matching task replays its recorded output)
+does not hold for a task whose output holds opaque bytes, at any depth: it
+runs again, with its side effects and its cost. That is a read, and also a
+child workflow call, a tool call or a model call whose value hands such an
+object on. A resume after the file it read moved or was removed fails at that
+read, where an engine that journaled the bytes served the recorded copy.
+
+What the law leaves outside: the result a run returns through `outputs:` keeps
+its bytes where the run hands it over (its stdout result, and the result a
+server stores for a job), the files the settled writes of a failed run created
+are moved aside as before, a gate journals the values its question shows as it
+shows them, and an error message is text, not a recorded value: a jq runtime
+error, which quotes the value it failed on, is bounded at both places a run
+evaluates jq.
 
 ### Rider — the durable human gate (`nika:prompt` pause)
 

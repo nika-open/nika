@@ -194,8 +194,10 @@ pub(crate) fn finalize_outputs(
             first_failure(records),
         )
     };
-    // The resolved map the run returns rides beside the settlement, bounded.
-    fields.extend(crate::secret::output_fields(outputs));
+    // The resolved map the run returns rides beside the settlement, bounded,
+    // as the journal records a value: opaque bytes by length and digest.
+    let journaled = crate::emit_task::journaled_outputs(outputs);
+    fields.extend(crate::secret::output_fields(&journaled));
     let settlement = settle_run(records, snapshot, state, cause, error);
     emit_terminal(stamper, sink, &fields, &settlement);
     (ok, settlement)

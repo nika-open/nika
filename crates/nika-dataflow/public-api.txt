@@ -350,6 +350,7 @@ pub const nika_dataflow::record::TIMEOUT_CODE: &str
 pub fn nika_dataflow::record::failure_cause(error: &nika_dataflow::record::TaskErrorRecord, attempts: u32) -> nika_dataflow::record::TerminalCause
 pub const fn nika_dataflow::record::legal(class: nika_dataflow::record::TaskStatus, cause: nika_dataflow::record::TerminalCause) -> bool
 pub fn nika_dataflow::record::outcome_json(record: &nika_dataflow::record::TaskRecord) -> alloc::string::String
+pub fn nika_dataflow::record::outcome_json_with(record: &nika_dataflow::record::TaskRecord, value: &serde_json::value::Value) -> alloc::string::String
 pub fn nika_dataflow::record::render_value(value: &serde_json::value::Value) -> alloc::string::String
 #[non_exhaustive] pub enum nika_dataflow::DataflowError
 pub nika_dataflow::DataflowError::CelEval

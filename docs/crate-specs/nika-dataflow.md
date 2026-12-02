@@ -98,7 +98,7 @@ pub fn jq::guarded                       // one evaluation on a stack segment of
 #[non_exhaustive] pub struct TaskRecord · TaskErrorRecord
 pub const fn legal
 pub const TIMEOUT_CODE
-pub fn record::{failure_cause, outcome_json, render_value}
+pub fn record::{failure_cause, outcome_json, outcome_json_with, render_value}
 ```
 
 `Scope::workflow` and `Scope::workflow_with_secrets` remain empty-namespace
@@ -173,10 +173,12 @@ evaluation (`nika-tmpl` + `nika-cel`), and canonical error identity
 The jq seam installs natives through one typed `nika-cap` policy. It refuses
 `env`, diagnostic output (`debug`/`stderr`), and process control
 (`halt`/`halt_error`); it replaces the accepted clock/timezone natives with
-pure definitions over the run-start value supplied by the effect-owning
-caller (timezone projection is deterministic UTC because the language grants
-no host-timezone authority). Any escaped halt becomes `NIKA-VAR-004` without
-calling the upstream process-exiting unwrap helper. Public-behavior tests
+pure definitions over the run-start value supplied by the effect-owning caller
+(timezone projection is deterministic UTC because the language grants no
+host-timezone authority). Any escaped halt becomes `NIKA-VAR-004` without
+calling the upstream process-exiting unwrap helper. A runtime error keeps jq's
+message within `nika_cap::jq_error_within_bound` (nika-cap spec §3.4), as
+`nika:jq` does: jq quotes the value it failed on whole. Public-behavior tests
 enumerate this effect surface and drive the real rendered-size ceiling.
 
 ### The stack one jq evaluation runs on

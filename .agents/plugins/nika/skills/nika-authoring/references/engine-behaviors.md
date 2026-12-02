@@ -177,8 +177,11 @@ as `mock(echo) · <the prompt>`; a typed answer takes the first `enum` value,
 `nika run <file> --resume <trace>` skips the tasks the trace settled. A trace
 with no resume keys (measured on a run whose only task failed) says it
 « carries no resume keys » and is « running everything live »: every task
-runs again, effects included. Read that line before resuming a run that wrote or
-sent something.
+runs again, effects included. A task whose value carries bytes (a `nika:read`
+with `binary: true`, or any task that hands such an object on) runs again on a
+resume, effects and cost included: the trace keeps the length and digest of
+those bytes, and the resume says how many records « hold bytes by length and
+digest ». Read those lines before resuming a run that wrote or sent something.
 
 ## An assert beside a write
 

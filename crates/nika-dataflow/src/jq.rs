@@ -184,16 +184,25 @@ fn unwrap_without_exit(name: &str, result: jaq_core::ValX<'_, Val>) -> Result<Va
     match result {
         Ok(value) => Ok(value),
         Err(exception) => match exception.get_err() {
-            Ok(error) => Err(runtime_err(name, &format!("jq runtime error: {error}"))),
+            Ok(error) => {
+                // jq quotes the value it failed on whole: the same bound `nika:jq` keeps.
+                let message = error.to_string();
+                let message = nika_cap::jq_error_within_bound(&message);
+                Err(runtime_err(name, &format!("jq runtime error: {message}")))
+            }
             Err(exception) => match exception.get_halt() {
                 Ok(exit_code) => Err(runtime_err(
                     name,
                     &format!("jq process control is withheld (halt code {exit_code})"),
                 )),
-                Err(exception) => Err(runtime_err(
-                    name,
-                    &format!("jq internal control-flow exception: {exception:?}"),
-                )),
+                Err(exception) => {
+                    let shape = format!("{exception:?}");
+                    let shape = nika_cap::jq_error_within_bound(&shape);
+                    Err(runtime_err(
+                        name,
+                        &format!("jq internal control-flow exception: {shape}"),
+                    ))
+                }
             },
         },
     }
@@ -538,6 +547,9 @@ mod tests {
 mod child;
 #[cfg(test)]
 mod tests_cost;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic)]
+mod tests_error;
 #[cfg(test)]
 mod tests_number;
 #[cfg(test)]

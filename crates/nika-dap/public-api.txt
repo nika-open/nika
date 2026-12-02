@@ -1268,6 +1268,8 @@ pub nika_dap::continuation::ResumeNotice::AccessChanged::now: alloc::string::Str
 pub nika_dap::continuation::ResumeNotice::AccessChanged::was: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::BrokenChainWaived
 pub nika_dap::continuation::ResumeNotice::BrokenChainWaived::finding: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::BytesWithheld
+pub nika_dap::continuation::ResumeNotice::BytesWithheld::count: usize
 pub nika_dap::continuation::ResumeNotice::CrossVersion
 pub nika_dap::continuation::ResumeNotice::CrossVersion::recorded: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::GatesAskAgain
@@ -4396,6 +4398,7 @@ pub nika_dap::resume::PlanFold::keyless: usize
 pub nika_dap::resume::PlanFold::paused: core::option::Option<nika_runtime::approval::PausedApproval>
 pub nika_dap::resume::PlanFold::plan: nika_runtime::resume::ResumePlan
 pub nika_dap::resume::PlanFold::unreadable: usize
+pub nika_dap::resume::PlanFold::withheld: usize
 impl<D> owo_colors::OwoColorize for nika_dap::resume::PlanFold
 impl<T, U> core::convert::Into<U> for nika_dap::resume::PlanFold where U: core::convert::From<T>
 pub fn nika_dap::resume::PlanFold::into(self) -> U

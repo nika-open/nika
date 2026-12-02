@@ -382,6 +382,10 @@ fn say(notice: &ResumeNotice, label: &str) {
         ResumeNotice::Keyless { count } => eprintln!(
             "nika run: --resume: {count} record(s) without a usable resume key — those tasks run live"
         ),
+        ResumeNotice::BytesWithheld { count } => eprintln!(
+            "nika run: --resume: {count} record(s) hold bytes by length and digest, not the bytes \
+             themselves — those tasks run again"
+        ),
         ResumeNotice::GatesAskAgain { tasks } => eprintln!(
             "nika run: --resume: unverified — {} recorded human decision(s) re-ask ({}) · a \
              decision is a credential and the chain that bound it is waived",

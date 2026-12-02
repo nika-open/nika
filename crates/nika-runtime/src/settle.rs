@@ -246,7 +246,9 @@ fn emit_declassified(
 /// trace stays resumable). No `TaskStarted` · no duration — the task
 /// never ran here. Downstream observes a plain success (spec
 /// vocabulary), so the outcome reads `success/normal`; the rehydration
-/// is the settling attempt (attempts = 1).
+/// is the settling attempt (attempts = 1). The frame journals the served
+/// value as a completion does ([`emit_task::journaled`]): the record keeps
+/// it whole, the trace records its opaque bytes by length and digest.
 fn settle_cache_hit(
     id: &str,
     output: Value,
@@ -263,13 +265,14 @@ fn settle_cache_hit(
     // The rehydrated output carries the task's provenance (F-O1).
     record.integrity = integrity.clone();
     let mut fields = vec![("task", s(id)), ("note", s("cache hit"))];
-    let output_text = serde_json::to_string(&record.output).unwrap_or_else(|_| "null".to_owned());
+    let value = emit_task::journaled(&record.output);
+    let output_text = serde_json::to_string(value.as_ref()).unwrap_or_else(|_| "null".to_owned());
     if let Some(stamp) = resume {
         // A served gate carries the content its decision bound forward, so
         // this trace stays resumable past it.
         emit_task::push_resume_fields(&mut fields, stamp, &output_text);
     }
-    fields.push(("outcome", s(&record::outcome_json(&record))));
+    fields.push(("outcome", s(&record::outcome_json_with(&record, &value))));
     emit_task::push_integrity_fields(&mut fields, &record);
     let ended = emit(stamper, sink, EventKind::TaskCacheHit, &fields);
     record.ended_at = Some(ended);

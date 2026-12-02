@@ -213,11 +213,44 @@ fn outputs_equal(rec: Option<&str>, new: Option<&str>) -> bool {
                 serde_json::from_str::<serde_json::Value>(r),
                 serde_json::from_str::<serde_json::Value>(n),
             ) {
-                (Ok(rv), Ok(nv)) => rv == nv,
+                (Ok(rv), Ok(nv)) => same_value(&rv, &nv),
                 _ => r == n,
             }
         }
         _ => false,
+    }
+}
+
+/// Whether two recorded outputs are the same value. Opaque bytes are
+/// recorded two ways, inline by an earlier engine and by length and digest
+/// since: both sides are read through the projection a journal is written
+/// through, so the same bytes compare equal by their digest whichever way
+/// each journal holds them. A marker that states no digest stands for a text
+/// no one measured and proves nothing: a value holding one is never the same
+/// as another, two equal markers included, as for any two values the
+/// comparison cannot tell apart.
+fn same_value(rec: &serde_json::Value, new: &serde_json::Value) -> bool {
+    if rec == new {
+        return every_measure_is_stated(rec);
+    }
+    let (rec, new) = (
+        nika_runtime::resume::journaled(rec),
+        nika_runtime::resume::journaled(new),
+    );
+    rec == new && every_measure_is_stated(&rec)
+}
+
+/// Whether every `bytes_withheld` in `value` states a digest.
+fn every_measure_is_stated(value: &serde_json::Value) -> bool {
+    use nika_runtime::resume::fields::BYTES_WITHHELD;
+    match value {
+        serde_json::Value::Array(items) => items.iter().all(every_measure_is_stated),
+        serde_json::Value::Object(map) => {
+            map.get(BYTES_WITHHELD)
+                .is_none_or(|kept| kept.get("sha256").is_some())
+                && map.values().all(every_measure_is_stated)
+        }
+        _ => true,
     }
 }
 
@@ -505,6 +538,78 @@ mod tests {
         let fresh = vec![completed(2, "a", "d", "i", "{\"y\":2,\"x\":1}")];
         let report = compare(&recorded, &fresh);
         assert_eq!(report.rows[0].verdict, Verdict::Reproduced);
+    }
+
+    /// The four bytes `00 ff 68 69` as an engine that journaled bytes inline
+    /// recorded them, and as a journal holds them since.
+    const INLINE: &str = r#"{"bytes_base64":"AP9oaQ==","len":4}"#;
+    const WITHHELD: &str = r#"{"bytes_base64":null,"bytes_withheld":{"len":4,"sha256":"c2e3bc8f9da2ee3ce16154800840a917a9effdcbf1020f6346412903055afa51"},"len":4}"#;
+    /// Four other bytes (`00 ff 68 6a`), inline.
+    const OTHER: &str = r#"{"bytes_base64":"AP9oag==","len":4}"#;
+
+    fn verdict_of(recorded: &str, fresh: &str) -> Verdict {
+        let recorded = vec![completed(1, "r", "d", "i", recorded)];
+        let fresh = vec![completed(2, "r", "d", "i", fresh)];
+        compare(&recorded, &fresh).rows.remove(0).verdict
+    }
+
+    #[test]
+    fn the_same_bytes_reproduce_across_the_two_ways_a_journal_holds_them() {
+        for (recorded, fresh) in [
+            (INLINE, WITHHELD),
+            (WITHHELD, INLINE),
+            (INLINE, INLINE),
+            (WITHHELD, WITHHELD),
+        ] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Reproduced,
+                "{recorded} · {fresh}"
+            );
+        }
+        // At any depth, beside values that hold no bytes.
+        let nested = |page: &str| format!(r#"{{"n":1,"pages":[{page},"kept"]}}"#);
+        assert_eq!(
+            verdict_of(&nested(INLINE), &nested(WITHHELD)),
+            Verdict::Reproduced
+        );
+    }
+
+    #[test]
+    fn other_bytes_do_not_reproduce_however_a_journal_holds_them() {
+        for (recorded, fresh) in [(OTHER, WITHHELD), (WITHHELD, OTHER), (OTHER, INLINE)] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Nondeterministic,
+                "{recorded} · {fresh}"
+            );
+        }
+    }
+
+    /// A text no digest was taken of proves nothing. A journal that kept no
+    /// digest of it is never shown equal to anything, another such journal
+    /// included: both markers read the same, whatever the two texts were.
+    #[test]
+    fn a_marker_that_states_no_digest_reproduces_nothing() {
+        let torn = r#"{"bytes_base64":"not base64!"}"#;
+        let unmeasured = r#"{"bytes_base64":null,"bytes_withheld":{}}"#;
+        // Beside a page whose digest both journals state.
+        let beside = format!("[{WITHHELD},{unmeasured}]");
+        for (recorded, fresh) in [
+            (torn, r#"{"bytes_base64":"nor this"}"#),
+            (torn, unmeasured),
+            (unmeasured, torn),
+            (unmeasured, unmeasured),
+            (beside.as_str(), beside.as_str()),
+        ] {
+            assert_eq!(
+                verdict_of(recorded, fresh),
+                Verdict::Nondeterministic,
+                "{recorded} · {fresh}"
+            );
+        }
+        // Two journals that hold the same text inline hold the same value.
+        assert_eq!(verdict_of(torn, torn), Verdict::Reproduced);
     }
 
     #[test]

@@ -1021,4 +1021,5 @@ fn serving_refuses_an_oversized_or_truncated_request_before_answering() {
 }
 
 mod jq_bound;
+mod jq_quote;
 mod jq_stack;

@@ -187,6 +187,13 @@ pub enum ResumeNotice {
         /// How many.
         count: usize,
     },
+    /// Records whose output holds bytes by their length and digest only:
+    /// the journal cannot hand those bytes back, so those tasks run again.
+    /// Said whatever the plan keeps, also when it keeps nothing.
+    BytesWithheld {
+        /// How many.
+        count: usize,
+    },
     /// Recorded human decisions ask again: the chain that bound them is
     /// waived.
     GatesAskAgain {
@@ -268,12 +275,16 @@ pub fn continue_from(
     // Facts fold only after the trust, project, source and access judgments.
     let run_facts = recorded_facts(&events).map_err(ResumeRefusal::Refused)?;
     let fold = crate::resume::fold_plan(&events);
-    if fold.plan.is_empty() {
-        notice(ResumeNotice::NoKeys);
-    } else if fold.keyless + fold.unreadable > 0 {
-        notice(ResumeNotice::Keyless {
-            count: fold.keyless + fold.unreadable,
+    if fold.withheld > 0 {
+        notice(ResumeNotice::BytesWithheld {
+            count: fold.withheld,
         });
+    }
+    let keyless = fold.keyless + fold.unreadable;
+    if fold.plan.is_empty() && fold.withheld == 0 {
+        notice(ResumeNotice::NoKeys);
+    } else if keyless > 0 {
+        notice(ResumeNotice::Keyless { count: keyless });
     }
     let mut plan = fold.plan;
     if unverified.is_some() {

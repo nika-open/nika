@@ -32,6 +32,75 @@ oversized record. No item is silently truncated, and journal bounds are not
 raised. The wire contract is spec 17's paged item evidence section.
 
 
+## Opaque bytes in the journal
+
+A success value can carry opaque bytes: an object whose `bytes_base64` is a
+string (`nika:read` with `binary: true` returns `{bytes_base64, len}`, and
+`nika:write` writes such an object back as bytes). The journal records that
+bytes moved and which. `emit_task::journaled`, public as `resume::journaled`,
+is the one projection: every such object, at any depth of the value and
+whatever produced it, is journaled as the same object with `bytes_base64: null`
+and `bytes_withheld: {"len", "sha256"}`, the length and the sha256 (hex) of the
+bytes `nika:write` would write from that text; a text the write would refuse
+gets `bytes_withheld: {}`. The measure decodes as the write does (the standard
+alphabet, `=` padding to a multiple of four, a last symbol read for its used
+bits only), and the crate's tests hold it against the write itself, text by
+text. A value that holds no such object is journaled as the text it always was,
+and a journaled value projects to itself.
+
+The projection feeds every journaled copy of a value: `output` and the
+outcome's `payload.value` on `task_completed` and on `task_cache_hit`, the
+resolved `outputs` map on the run's terminal frame (projected before its 64 KiB
+bound is measured), and the name a fan-out gives each item
+(`task::fan_out::item_identity`: the journaled text of the item, cut at 80
+characters, on the `items` rows, in the notes and in the error of an item that
+failed). The frames of the `--json` stream are the journal's, so they carry the
+same text. No reader keys on an item's name: a resume matches a fan-out by the
+hash of its resolved collection, and the trace readers only display the name.
+
+What is not projected. The run's own values: `tasks.<id>.output`,
+`RunOutcome.records` and `RunOutcome.outputs` keep the bytes, so a later task
+of the same run reads them, and the run's result returns them (`--output json`,
+the `run_settled` line that closes a `--json` stream, and the result
+`nika serve` stores for a job in `state.json` under `.nika/serve/jobs/`). The
+files the settled writes of a failed run created, which it moves under
+`.nika/quarantine/`. The values a gate shows with its question (`values` on the
+paused frame, each of at most 1,024 bytes of compact JSON), journaled as shown.
+And an error message, which is text: the invoke verb keeps the last 1,024 bytes
+of a tool's error content, and a jq runtime error, which quotes the value it
+failed on, is bounded at both places a run evaluates jq, the `nika:jq` tool and
+a task's `extract:` bindings (`nika_cap::jq_error_within_bound`).
+
+A record that withholds bytes cannot stand for its task's value, so a resume
+never serves it: a task whose value carries bytes, at any depth, runs again
+with its effects and its cost (a read, and also a child workflow, a tool call
+or a model call that hands such an object on). `resume::withholds_bytes` reads
+a journaled `output` (an object carrying `bytes_withheld`, at any depth);
+`nika-dap`'s fold leaves such a record out of the plan and counts it
+(`PlanFold.withheld`), the resume judgment says that count in a notice of its
+own (`ResumeNotice::BytesWithheld`), also when the plan ends empty, and
+`Runtime::with_resume_plan` drops any that another fold let through. A task
+that reads those bytes is still served from the journal while its input hash is
+unchanged, which the same bytes give. A resume therefore fails at the read when
+the source file was deleted or moved since the first run, where an engine that
+journaled the bytes served the recorded copy. A journal that holds bytes inline
+(an earlier engine) has no such record: it is served as before, and the cache
+hit that serves it journals the projection, so the resumed run's own journal
+withholds them. The reading is by key: a task whose own value carries a
+`bytes_withheld` key is run again too, which costs that run and nothing else.
+
+Two readers count what a journaled value withholds. `nika trace reproduce`
+compares both sides through `resume::journaled`, so the same bytes recorded
+inline by one engine and by digest by another are one value; a marker that
+states no digest (`bytes_withheld: {}`) proves nothing, so a value holding one
+is never shown equal to another, two such markers included. `nika trace flow`
+sizes an edge by the recorded text plus `resume::withheld_len`, the sum of the
+lengths that text states.
+
+`trace_format` is unchanged: the frame grammar and the payload keys are the
+same, and the value names what it withholds.
+
+
 ## Pending approval rendering
 
 A direct `nika:prompt` pause renders its message and choices using the same

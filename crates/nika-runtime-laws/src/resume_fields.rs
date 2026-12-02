@@ -18,4 +18,10 @@ pub mod fields {
     /// its decision bound (the approval content hash, blake3 hex). A resume
     /// serves the journaled decision only while the gate binds that content.
     pub const APPROVAL_SHOWN_HASH: &str = "approval_shown_hash";
+    /// Not a frame field: a key inside a journaled value. An object whose
+    /// `bytes_base64` held opaque bytes is journaled with `bytes_base64:
+    /// null` and this key, holding the `len` and `sha256` (hex) of the
+    /// decoded bytes, or `{}` when the text was not base64. A record whose
+    /// `output` carries it is never served by a resume: its task runs.
+    pub const BYTES_WITHHELD: &str = "bytes_withheld";
 }

@@ -18,6 +18,22 @@ pull requests collided on 2026-08-24 with no source overlap between them, and
 
 ## [0.126.0](https://github.com/nika-open/nika/compare/v0.125.2..v0.126.0) - 2026-12-02
 
+Nika 0.126.0 is a corrective release: it carries the corrections found in real use since 0.125.2,
+most of them on agent seats over ACP. An `agent:` task on a seat now completes only when its turn
+ended, takes the turn's last message as its output, counts its call even when it fails or pauses,
+and records the tokens, cost estimate and model its adapter reported; a seat's notice stays out of
+the answer, and the trace records the tool calls a seat reported. The Claude Code seat no longer
+loads your Claude configuration, and a Codex session that would see a project's `.codex`
+configuration no longer opens. `nika check` and the run refuse a secret in a builtin's path
+argument, a file command's path is folded before it is judged, and the run masks a secret where a
+line break stands inside it and records the bytes a workflow moves by length and digest. jq
+programs are bounded before they are read. A task that depends on a recovering task gets the
+recovered value, and check hints clear when their advice is followed. Three behaviours change: a
+resume that drops a `--var` the paused run was given exits 3 and names it, a limit an `agent:`
+task declares on a seat is sent to the seat or refused before anything is sent, and a `fromjson`
+text or a jq value nested deeper than 127 levels, which 0.125.2 read, is refused with a typed
+error.
+
 ### Added
 
 - **`nika check` says how a `permits.fs` entry that reads like a shell

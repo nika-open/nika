@@ -6,7 +6,7 @@
 //! is still never removed.
 
 use super::*;
-use crate::store::tests::written_run;
+use crate::store::tests::{written_leg, written_run};
 
 const PAUSED: TraceState = TraceState::Paused;
 const OK: TraceState = TraceState::Succeeded;
@@ -16,9 +16,29 @@ fn run(name: &str, state: TraceState, run: &str, age_s: u64) -> TraceMeta {
     meta(name, "gatey", state, 100, age_s).with_identity(Some(run.to_owned()), None)
 }
 
-/// A synthetic trace of `gatey` that continued the run `from`.
+/// A synthetic trace of `gatey` that continued the run `from`. One that
+/// did not pause got past the gate (`gate`): it settled it.
 fn leg(name: &str, state: TraceState, id: &str, from: &str, age_s: u64) -> TraceMeta {
-    run(name, state, id, age_s).with_resumed_from(Some(from.to_owned()))
+    let settled = if state == PAUSED {
+        &[][..]
+    } else {
+        &["gate"][..]
+    };
+    cut_leg(name, state, id, from, age_s, settled)
+}
+
+/// [`leg`], holding a terminal frame for the tasks of `settled` only.
+fn cut_leg(
+    name: &str,
+    state: TraceState,
+    id: &str,
+    from: &str,
+    age_s: u64,
+    settled: &[&str],
+) -> TraceMeta {
+    run(name, state, id, age_s)
+        .with_resumed_from(Some(from.to_owned()))
+        .with_settled(settled.iter().map(|task| (*task).to_owned()).collect())
 }
 
 /// The plan, as the names it removes and why.
@@ -252,4 +272,113 @@ fn a_collection_removes_an_answered_pause_written_by_the_journal_writer() {
         collect(dir.path(), &caps(0, 1), SystemTime::now()).is_none(),
         "the pause nobody continued survives every later pass"
     );
+}
+
+/// A pause whose only continuation failed before the gate was answered by
+/// nobody: the failed run ages out on its own and the pause is never
+/// marked. The same run failing after the gate takes the pause with it.
+#[test]
+fn a_pause_outlives_the_run_that_failed_before_its_gate() {
+    let failed = TraceState::Failed;
+    let store = |settled: &[&str]| {
+        vec![
+            run("pause", PAUSED, "a", 90 * DAY),
+            cut_leg("leg", failed, "b", "a", 80 * DAY, settled),
+            run("newest", OK, "c", 3_600),
+        ]
+    };
+    assert_eq!(
+        plan_names(&store(&["step"]), &caps(10, 1)),
+        each(&["leg"], Reason::Aged),
+        "the run failed before the gate: nobody answered the pause"
+    );
+    assert_eq!(
+        plan_names(&store(&["step", "gate"]), &caps(10, 1)),
+        each(&["leg", "pause"], Reason::Aged),
+        "the run failed after the gate: it answered the pause"
+    );
+}
+
+/// A chain written by the journal writer, oldest first: a pause, the run
+/// that continued it and paused again, the run that continued that one
+/// and ended. Returns the three journals.
+fn written_chain(dir: &Path) -> [PathBuf; 3] {
+    let days = |d: u64| Duration::from_secs(d * DAY);
+    let paused = EventKind::WorkflowPaused;
+    let link = |path: &Path| {
+        (store::scan(dir).into_iter())
+            .find(|t| t.path == path)
+            .and_then(|t| t.run_id)
+            .expect("the journal names its run")
+    };
+    let first = written_run(dir, "gatey", paused, None, days(90));
+    let second = written_leg(dir, "gatey", (None, paused), Some(&link(&first)), days(85));
+    let last = written_run(
+        dir,
+        "gatey",
+        EventKind::WorkflowCompleted,
+        Some(&link(&second)),
+        days(80),
+    );
+    written_run(
+        dir,
+        "gatey",
+        EventKind::WorkflowCompleted,
+        None,
+        Duration::from_secs(60),
+    );
+    [first, second, last]
+}
+
+/// The journals a collection removes, in order, through a remover that
+/// leaves the `refused` ones in place.
+fn removals(dir: &Path, refused: &[&Path]) -> Vec<String> {
+    let mut order = Vec::new();
+    let _ = collect_by(dir, &caps(0, 1), SystemTime::now(), &mut |path| {
+        let gone = !refused.contains(&path) && std::fs::remove_file(path).is_ok();
+        if gone {
+            order.push(name_of(path));
+        }
+        gone
+    });
+    order
+}
+
+/// An answered pause is removed before the run that answered it, down a
+/// chain: a collection that stops midway never leaves a pause standing
+/// without the run that answered it.
+#[test]
+fn an_answered_pause_is_removed_before_the_run_that_answered_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let [first, second, last] = written_chain(dir.path());
+    assert_eq!(
+        removals(dir.path(), &[]),
+        [name_of(&first), name_of(&second), name_of(&last)]
+    );
+}
+
+/// A pause whose removal fails keeps the run that answered it, and so
+/// does every run further down its chain: the pause still reads answered
+/// on the next scan.
+#[test]
+fn a_pause_whose_removal_fails_keeps_the_run_that_answered_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let [first, second, last] = written_chain(dir.path());
+    assert_eq!(removals(dir.path(), &[&first]), Vec::<String>::new());
+    assert!(first.exists() && second.exists() && last.exists());
+    let traces = store::scan(dir.path());
+    let waiting: Vec<&str> = (0..traces.len())
+        .filter(|&i| Continuations::of(&traces).awaits_answer(i))
+        .map(|i| traces[i].name.as_str())
+        .collect();
+    assert_eq!(waiting, [""; 0], "no pause of the chain reads as waiting");
+
+    let dir = tempfile::tempdir().expect("dir");
+    let [first, second, last] = written_chain(dir.path());
+    assert_eq!(
+        removals(dir.path(), &[&second]),
+        [name_of(&first)],
+        "the first pause goes; the second stays, with the run that answered it"
+    );
+    assert!(second.exists() && last.exists());
 }

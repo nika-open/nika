@@ -83,13 +83,20 @@ Per workflow (keyed by workflow name within a project's `.nika/traces/`):
 **Answered (clarified 2026-12-01 · issue 1968).** A paused trace is
 answered when another trace of the same store, recorded for the same
 workflow, names its run id as the run it continued (`resumed_from` on
-the opening frame), and no other trace of that store carries that run
-id. An answered pause is then kept and removed with the run that
-continued it, the way a child trace is with the run that cites it: it
-stays while that run stays, and goes with it, for its reason. A chain of
-pauses goes with its last leg, and stays while that leg is a pause that
-still waits. A pause two runs continued goes with the last of them. A
-pause whose continuation was removed, or cannot be read, waits again.
+the opening frame), no other trace of that store carries that run id,
+and that continuation either settled the pause's gate task (it holds a
+terminal frame for it: completed, failed, recovered or skipped) or is
+itself paused, at that gate or a later one. A continuation that ended,
+or stopped, before the gate settled answers nothing: the pause waits
+again. An answered pause is then kept and removed with the run that
+answered it, the way a child trace is with the run that cites it: it
+stays while that run stays, and goes with it, for its reason. It is
+removed before that run, and a pause whose removal fails keeps it, so a
+collection that stops midway never leaves a pause standing without the
+run that answered it. A chain of pauses goes with its last leg, and
+stays while that leg is a pause that still waits. A pause two runs
+answered goes with the last of them. A pause whose continuation was
+removed, or cannot be read, waits again.
 
 ### D2 · When GC runs
 
@@ -113,7 +120,10 @@ skips collection for that invocation.
 - `nika trace rm <trace>|--older-than <dur>|--all` — explicit removal ·
   removing a `paused` trace that still waits requires `--force` and says
   what it destroys (`this trace carries an unanswered prompt for task
-  <id>`); an answered pause is removed like any other trace.
+  <id>`); an answered pause is removed like any other trace, even while
+  the run that answered it still waits (retention keeps both): that run
+  resumes from its own journal, which serves the tasks the removed
+  journal had settled.
 
 ### D4 · Configuration
 
@@ -146,14 +156,14 @@ implementation arc's to fix; the DEFAULTS above are the spec contract.
 
 ## Conformance sketch (ships with the implementation)
 
-1. **paused-survives** · a `workflow_paused` trace nobody continued,
+1. **paused-survives** · a `workflow_paused` trace nobody answered,
    older than every cap, survives GC · `trace ls` marks it `paused`.
 2. **resume-candidate-survives** · the newest trace of a workflow
    survives even when over-budget alone.
 3. **visible-collection** · an over-N history collects oldest-first ·
    exactly one stderr line reports it · `--no-gc` leaves it intact.
 4. **forced-removal-speaks** · `trace rm` on a paused trace nobody
-   continued refuses without `--force` and names the unanswered task.
+   answered refuses without `--force` and names the unanswered task.
 
 ## Notes
 

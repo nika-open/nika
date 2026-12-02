@@ -4,40 +4,50 @@
 //! Which paused traces of one scan were answered (#1968).
 //!
 //! A resumed run journals the run it continued on its opening frame
-//! (`resumed_from` · #1462). Read over ONE scan, those links say which
-//! pauses a later run took up: the one answer retention, `trace ls` and
-//! `trace rm` share for "does this pause still wait".
+//! (`resumed_from` · #1462). Read over ONE scan, those links and what each
+//! continuation did at the gate say which pauses were answered: the one
+//! answer retention, `trace ls` and `trace rm` share for "does this pause
+//! still wait".
+//!
+//! Continuing a pause is not answering it. A continuation answers the
+//! pause when it settled the pause's gate task (it holds a terminal frame
+//! for it: completed, failed, recovered or skipped), or when it is itself
+//! paused, at that gate or a later one, and so carries the question
+//! forward. A continuation that ended, or stopped, before the gate settled
+//! answered nothing: the question was put to nobody, and the pause waits.
 
 use std::collections::BTreeMap;
 
 use super::{TraceMeta, TraceState};
 
-/// The continuation links of one scan: for each paused trace, the scanned
-/// traces that continued it, and whether it still waits for its answer.
+/// The answers of one scan: for each paused trace, the scanned traces that
+/// answered it, and whether it still waits for its answer.
 ///
 /// A trace continues a pause when it records the same workflow and names
 /// the pause's run id as its `resumed_from`, and no other scanned trace
-/// carries that run id. Links that close a loop are dropped (a journal is
-/// untrusted input, and a genuine continuation never names a later run).
+/// carries that run id. It answers the pause when it also settled the
+/// pause's gate task, or is itself paused (see the module doc). Links that
+/// close a loop are dropped (a journal is untrusted input, and a genuine
+/// continuation never names a later run).
 ///
-/// A link is what one read of one directory holds, never more: a
+/// An answer is what one read of one directory holds, never more: a
 /// continuation that cannot be read, that was removed, or that was written
-/// after the scan links nothing, so its pause reads as still waiting.
+/// after the scan answers nothing, so its pause reads as still waiting.
 #[derive(Debug, Clone)]
 pub struct Continuations {
-    /// The traces that continue each pause, in scan order: empty for a
-    /// pause nobody continued, and for a trace that is not paused.
+    /// The traces that answered each pause, in scan order: empty for a
+    /// pause nobody answered, and for a trace that is not paused.
     by: Vec<Vec<usize>>,
-    /// Whether each trace is a pause nobody continued.
+    /// Whether each trace is a pause nobody answered.
     waits: Vec<bool>,
 }
 
 impl Continuations {
-    /// Read the continuation links of `traces`, one scan of one directory.
-    /// Indices are positions in `traces`.
+    /// Read which pauses of `traces`, one scan of one directory, were
+    /// answered, and by which traces. Indices are positions in `traces`.
     #[must_use]
     pub fn of(traces: &[TraceMeta]) -> Self {
-        let continues = without_loops(continued_pauses(traces));
+        let continues = without_loops(answered_pauses(traces));
         let mut by = vec![Vec::new(); traces.len()];
         for (leg, pause) in continues.iter().enumerate() {
             if let Some(pause) = *pause {
@@ -50,7 +60,7 @@ impl Continuations {
         Self { by, waits }
     }
 
-    /// The scanned traces that continued the pause at `i`, in scan order.
+    /// The scanned traces that answered the pause at `i`, in scan order.
     /// Empty when nobody did, and when `i` is not a paused trace.
     #[must_use]
     pub fn by(&self, i: usize) -> &[usize] {
@@ -58,17 +68,17 @@ impl Continuations {
     }
 
     /// Whether the trace at `i` is a pause that still waits for its answer:
-    /// paused, and continued by no scanned trace.
+    /// paused, and answered by no scanned trace.
     #[must_use]
     pub fn awaits_answer(&self, i: usize) -> bool {
         self.waits.get(i).copied().unwrap_or(false)
     }
 }
 
-/// The pause each trace continued, when it names one: a paused trace of
-/// the same workflow whose run id is the trace's `resumed_from`, carried by
-/// no other scanned trace.
-fn continued_pauses(traces: &[TraceMeta]) -> Vec<Option<usize>> {
+/// The pause each trace answered, when it did: a paused trace of the same
+/// workflow whose run id is the trace's `resumed_from`, carried by no other
+/// scanned trace, and whose gate the trace settled or carries forward.
+fn answered_pauses(traces: &[TraceMeta]) -> Vec<Option<usize>> {
     // Each run id's one carrier; `None` once a second trace carries it.
     let mut carrier: BTreeMap<&str, Option<usize>> = BTreeMap::new();
     for (i, trace) in traces.iter().enumerate() {
@@ -86,9 +96,16 @@ fn continued_pauses(traces: &[TraceMeta]) -> Vec<Option<usize>> {
             let continues = pause != leg
                 && paused.state == TraceState::Paused
                 && paused.workflow == trace.workflow;
-            continues.then_some(pause)
+            (continues && answers(trace, paused)).then_some(pause)
         })
         .collect()
+}
+
+/// Whether `leg`, a continuation of the pause `paused`, answered it: it is
+/// itself paused, or it holds a terminal frame for the pause's gate task.
+fn answers(leg: &TraceMeta, paused: &TraceMeta) -> bool {
+    leg.state == TraceState::Paused
+        || (paused.paused_task.as_deref()).is_some_and(|gate| leg.settled.contains(gate))
 }
 
 /// Drop the links that close a loop. Each trace names at most one pause, so
@@ -152,6 +169,90 @@ mod tests {
         )
         .with_identity(run_id.map(str::to_owned), None)
         .with_resumed_from(resumed_from.map(str::to_owned))
+        // A run that did not pause got past the gate: it settled it.
+        .with_settled(settled(if state == TraceState::Paused {
+            &[]
+        } else {
+            &["gate"]
+        }))
+    }
+
+    fn settled(tasks: &[&str]) -> std::collections::BTreeSet<String> {
+        tasks.iter().map(|task| (*task).to_owned()).collect()
+    }
+
+    /// A pause of `gatey` at `gate` (run `a`) and the one trace that
+    /// continued it: in `state`, paused at `paused_at` when it paused, and
+    /// holding a terminal frame for each task of `settles`. Says whether
+    /// the pause still waits.
+    fn waits_after(state: TraceState, paused_at: Option<&str>, settles: &[&str]) -> bool {
+        let mut leg =
+            trace("leg", "gatey", state, Some("b"), Some("a")).with_settled(settled(settles));
+        leg.paused_task = paused_at.map(str::to_owned);
+        let traces = [trace("pause", "gatey", PAUSED, Some("a"), None), leg];
+        let links = Continuations::of(&traces);
+        assert_eq!(
+            links.by(0).is_empty(),
+            links.awaits_answer(0),
+            "a pause waits exactly when no trace answered it"
+        );
+        links.awaits_answer(0)
+    }
+
+    /// A continuation answers a pause when it settled the pause's gate, or
+    /// when it is itself paused and carries the question forward. One that
+    /// ended, or stopped, before the gate settled answers nothing: the
+    /// pause waits again.
+    #[test]
+    fn a_leg_answers_only_when_it_settled_the_gate_or_paused_again() {
+        let failed = TraceState::Failed;
+        let rows = [
+            ("completed the gate", OK, None, &["step", "gate"][..], false),
+            (
+                "failed after the gate",
+                failed,
+                None,
+                &["step", "gate", "after"][..],
+                false,
+            ),
+            (
+                "paused again at the same gate",
+                PAUSED,
+                Some("gate"),
+                &["step"][..],
+                false,
+            ),
+            (
+                "paused at a later gate",
+                PAUSED,
+                Some("later"),
+                &["step", "gate"][..],
+                false,
+            ),
+            ("failed before the gate", failed, None, &["step"][..], true),
+            (
+                "no terminal frame, no gate frame",
+                TraceState::Running,
+                None,
+                &[][..],
+                true,
+            ),
+            (
+                "cancelled before the gate",
+                TraceState::Cancelled,
+                None,
+                &["step"][..],
+                true,
+            ),
+        ];
+        let read: Vec<(&str, bool)> = rows
+            .iter()
+            .map(|(row, state, paused_at, settles, _)| {
+                (*row, waits_after(*state, *paused_at, settles))
+            })
+            .collect();
+        let wanted: Vec<(&str, bool)> = rows.iter().map(|row| (row.0, row.4)).collect();
+        assert_eq!(read, wanted);
     }
 
     /// What the links say of every trace: who continued it, and whether it
@@ -367,13 +468,25 @@ mod tests {
             dir.path(),
             vec![
                 boot(Some(&link)),
+                frame(EventKind::TaskCompleted, &[("task", "confirmer")]),
                 frame(EventKind::WorkflowCompleted, &[("workflow", "gatey")]),
             ],
         );
         let alone = journal(dir.path(), paused());
+        // A second pause, continued by a run that failed at an earlier
+        // task: nobody answered its gate.
+        let unanswered = journal(dir.path(), paused());
+        let cut = journal(
+            dir.path(),
+            vec![
+                boot(Some(&link_of(&unanswered))),
+                frame(EventKind::TaskFailed, &[("task", "earlier")]),
+                frame(EventKind::WorkflowFailed, &[("workflow", "gatey")]),
+            ],
+        );
 
         let traces = crate::store::scan(dir.path());
-        assert_eq!(traces.len(), 3, "three journals scan");
+        assert_eq!(traces.len(), 5, "five journals scan");
         let at = |path: &Path| {
             traces
                 .iter()
@@ -381,6 +494,8 @@ mod tests {
                 .expect("the journal is scanned")
         };
         let (pause, leg, alone) = (at(&pause), at(&leg), at(&alone));
+        let (unanswered, cut) = (at(&unanswered), at(&cut));
+        assert_eq!(traces[cut].resumed_from, traces[unanswered].run_id);
         assert_eq!(traces[pause].state, TraceState::Paused);
         assert_eq!(
             traces[leg].resumed_from, traces[pause].run_id,
@@ -392,5 +507,10 @@ mod tests {
         assert!(!links.awaits_answer(pause), "the answered pause");
         assert!(links.awaits_answer(alone), "the pause nobody continued");
         assert!(!links.awaits_answer(leg), "the continuation is not paused");
+        assert_eq!(
+            (links.by(unanswered), links.awaits_answer(unanswered)),
+            (&[][..], true),
+            "a run that failed before the gate answered nothing"
+        );
     }
 }

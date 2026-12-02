@@ -5698,7 +5698,6 @@ pub fn nika_dap::store::locate_trace(dir: &std::path::Path, execution: &str, tra
 pub fn nika_dap::store::parse_older_than(raw: &str) -> core::result::Result<core::time::Duration, alloc::string::String>
 pub fn nika_dap::store::resolve_handle(dir: &std::path::Path, handle: &str) -> core::option::Option<std::path::PathBuf>
 pub fn nika_dap::store::scan(dir: &std::path::Path) -> alloc::vec::Vec<nika_dap::store::TraceMeta>
-pub fn nika_dap::store::scan_foreign(path: &std::path::Path) -> core::option::Option<nika_dap::store::TraceMeta>
 pub fn nika_dap::store::survey(dir: &std::path::Path) -> nika_dap::store::Survey
 pub fn nika_dap::escape_tty(s: &str) -> alloc::string::String
 pub fn nika_dap::run_stdio() -> u8

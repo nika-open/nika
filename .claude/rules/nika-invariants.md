@@ -131,7 +131,7 @@ And 17+ more from rust-analyzer adapted invariants in RUST_ENFORCEMENT.md §6.
 
 ## Timeline (the 0.125 line · no hard per-phase deadlines)
 
-0.125 is the current release line: work stays focused on maintenance, security
+0.126 is the current release line: work stays focused on maintenance, security
 and the media capabilities workflows need, and native video is planned for
 a later release. `main` is the only maintenance branch and ships the next release. The
 engine's current release is whatever the CHANGELOG top names (never quote a

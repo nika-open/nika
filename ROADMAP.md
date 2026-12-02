@@ -1,19 +1,21 @@
 # Nika Roadmap
 
-> **Status at 0.125.** 0.125 is the current release line of Nika: the Rust engine, the CLI and
+> **Status at 0.126.** 0.126 is the current release line of Nika: the Rust engine, the CLI and
 > TUI, `nika serve` for applications, and a minimal TypeScript SDK that runs `.nika` workflows.
 > Work stays focused on maintenance, security and the media capabilities workflows need; native
-> video is planned for a later release. The 0.124.x line is the previous one, and there is no
+> video is planned for a later release. The 0.125.x line is the previous one, and there is no
 > hosted service or SaaS. The plan
 > below is the earlier long-range roadmap, kept as the record of how the engine was built; its
 > forward items are not commitments.
 
-## The 0.125 line
+## The 0.126 line
 
 - **Maintained and focused.** Fixes land on `main`, the only maintenance
   branch, and ship in the next release: security fixes, bug fixes,
   compatibility and the media capabilities workflows need
   ([SECURITY.md](SECURITY.md) lists the supported versions).
+- **Shipped in 0.126:** maintenance and security fixes found in real use;
+  the [changelog](CHANGELOG.md) lists each one.
 - **Shipped in 0.125:** `nika serve` behind an application. Jobs carry the
   owner and labels their caller states and can be listed, the queue is shared
   fairly between owners, and the model calls in flight are capped per
@@ -96,7 +98,7 @@ itself implement, qualify or release it.
 "real semver toward 1.0", amended D-2026-06-20-N1 · was "forever v0.x"). The
 plan was for Nika to ship a **1.0** at a first public launch and to add quality
 across later minors, each diamond-grade for its declared scope; after 0.123
-the launch is not planned, and 0.125 is the current release line, focused on
+the launch is not planned, and 0.126 is the current release line, focused on
 maintenance, security and the media capabilities workflows need. Unshipped
 features named below were the plan's, not commitments: **nothing ships as a
 surprise, nothing ships half-baked**. The SQLite precedent below was the model:
@@ -293,7 +295,7 @@ tracks implementation work; it does not change the default presentation.
 ## Tag scheme (real semver · amended D-2026-06-20-N1)
 
 The plan's scheme until 0.123: real semver toward a 1.0 launch, then
-`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.125 is the
+`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.126 is the
 current line and native video is planned for a later release; the 1.0 rows below are
 not planned.
 
@@ -976,7 +978,7 @@ Trusted reviewers may be delegated as the community grows. No DAO, no voting.
 
 ## Release cadence
 
-0.125 is the current release line: a release is cut when its fixes or the
+0.126 is the current release line: a release is cut when its fixes or the
 media capabilities workflows need are ready, and native video is planned for
 a later release. The cadence the plan described until 0.123 follows.
 

@@ -2432,7 +2432,7 @@ pub fn nika_onboard::routing::route_skeleton_query(query: &str) -> nika_onboard:
 pub mod nika_onboard::run_line
 pub const nika_onboard::run_line::EXPECT_SOURCE: &str
 pub const nika_onboard::run_line::EXPECT_WORLD: &str
-pub fn nika_onboard::run_line::resume_args(root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_onboard::run_line::resume_args(root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, vars: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_onboard::run_line::run_args(root: &std::path::Path, workflow: &std::path::Path, ceiling: f64, vars: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_onboard::run_line::run_args_with_access(root: &std::path::Path, workflow: &std::path::Path, ceiling: f64, vars: &[alloc::string::String], pin: core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub mod nika_onboard::wizard

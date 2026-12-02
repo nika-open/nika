@@ -130,18 +130,24 @@ struct CliExecutionRequest<'a> {
 }
 
 impl CliExecutionRequest<'_> {
+    /// `inputs` is the origin of every input this invocation binds: a
+    /// resume gives again what the recorded run was given (#1959).
     fn validate_resume(
         &self,
         wf: &nika_schema::raw::RawWorkflow,
         source: &str,
         plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, nika_runtime::InputOrigin>,
     ) -> Result<ResumeSetup, u8> {
         resume_setup::validate_resume(
             self.resume,
             wf,
             source,
-            self.model_override,
-            (plan, self.access_pin),
+            resume_setup::Declared {
+                model_override: self.model_override,
+                access: (plan, self.access_pin),
+                inputs,
+            },
             self.output_json || self.json,
         )
     }
@@ -205,7 +211,7 @@ pub(crate) fn run_arm_context(
     context: nika_execution::ExecutionContext<'_>,
     shot: &nika_arm::fire::RunShot,
 ) -> RunVerdict {
-    run_start_gc(false, false);
+    run_start_gc(false, false, None);
     let vars: Vec<String> = shot.input_vars().collect();
     let request = CliExecutionRequest {
         file: shot.workflow(),
@@ -431,7 +437,7 @@ fn run_admitted_context_over(
     }
     // Judge the trace and access change before monetary review. This phase reads
     // and folds only: durable approval claims stay untouched until cost admits.
-    let setup = match request.validate_resume(&wf, source, &plan) {
+    let setup = match request.validate_resume(&wf, source, &plan, &inputs.origins) {
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };

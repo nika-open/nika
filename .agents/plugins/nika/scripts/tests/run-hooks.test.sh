@@ -7,8 +7,11 @@
 #   · a run that stopped is told to read its trace before a second run, and
 #     the newest trace is named; exit 4 is told apart as a pause; exit 2 and
 #     exit 3 are told apart as a refusal before anything ran, with no trace
-#     named, since the newest one is an older run's; any other failed
-#     command draws nothing; a broken payload is said, never fatal;
+#     named, since the newest one is an older run's; a refused resume is
+#     told to run the same resume line again, never to start over, after
+#     giving again what the first run was given (exit 3) or fixing the
+#     file (exit 2); any other failed command draws nothing; a broken
+#     payload is said, never fatal;
 #   · the compaction notes name the run that waits and the workflow changed
 #     in the session, never the question's text; nothing to keep is silence;
 #     a missing binary is said in the notes.
@@ -86,6 +89,20 @@ for code in 2 3; do
   check "exit $code says no trace was left" "$out" "left no trace"
   refuse "exit $code never names the newest trace, an older run's" "$out" "$TRACE"
   refuse "exit $code is not told to resume" "$out" "--resume"
+done
+for code in 2 3; do
+  out="$(failure 'nika run workflows/a.nika --resume .nika/traces/t.ndjson --answer approve=true' "$code" "$P" | hint)"
+  check "exit $code of a resume is a refusal before anything ran" "$out" "refused the resume before anything ran"
+  check "exit $code of a resume says its trace is unchanged" "$out" "the trace it names is unchanged"
+  check "exit $code of a resume is told to run the same resume line" "$out" "run the same resume line again"
+  refuse "exit $code of a resume is never told to start over" "$out" "run from the start"
+  refuse "exit $code of a resume never names the newest trace" "$out" "$TRACE"
+  if [ "$code" = 3 ]; then
+    check "exit 3 of a resume is told to give again what the first run was given" "$out" "every \`--var\` the first run was given"
+  else
+    check "exit 2 of a resume is still the file" "$out" "Exit 2 is the file"
+    refuse "exit 2 of a resume is not blamed on an input left out" "$out" "--var"
+  fi
 done
 check "exit 2 is the file" "$(failure 'nika run workflows/a.nika' 2 "$P" | hint)" "Exit 2 is the file"
 check "exit 3 is the environment" "$(failure 'nika run workflows/a.nika' 3 "$P" | hint)" "Exit 3 is the environment"

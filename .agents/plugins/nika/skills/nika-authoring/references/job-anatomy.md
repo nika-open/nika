@@ -455,7 +455,8 @@ it now runs without asking. Around the rule:
   person instead of sending it.
 - Never answer a gate for the person and never pass `--answer` on your own
   initiative. A paused run is shown to the person with its question, and
-  resumed only with their answer: `--resume <trace> --answer <task>=<answer>`.
+  resumed only with their answer: `--resume <trace> --answer <task>=<answer>`,
+  with every `--var` the first run was given.
 
 How check counts a gate, measured on 0.125.0:
 

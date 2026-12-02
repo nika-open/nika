@@ -8,7 +8,11 @@ after a red exit is to run again; that repeats them. This hook hands the
 agent the trace to read first. It tells two other exits apart: a pause
 (exit 4) is answered by the person and not retried, and a refusal before
 anything ran (exit 2, the file; exit 3, the environment) left no trace, so
-the newest trace in the project is an older run's and is not named.
+the newest trace in the project is an older run's and is not named. A
+refused `--resume` is its own case: the trace it names is unchanged, and
+the next step is the same resume line, never a run from the start. On
+exit 3 the binary names what the resume left out (an input, a model or an
+access the first run was given); on exit 2 the file is fixed first.
 
 It reads the hook payload on stdin and the trace folder; it never calls
 the binary. Any other failed command draws no output. It cannot block and
@@ -74,6 +78,7 @@ os.environ["PATH"] = _nika_clean_path(os.environ)
 
 RUN = re.compile(r"""(?:^|[\s;&|(/"'])nika(?:-[\w.]+)?["']?\s+run(?:\s|$)""")
 TRACE = re.compile(r"^[A-Za-z0-9_./:-]+\.ndjson$")
+RESUME = re.compile(r"(?:^|\s)--resume(?:[\s=]|$)")
 
 
 def newest_trace(cwd):
@@ -113,6 +118,23 @@ def main():
             "and `/nika:pending` prints it with the resume line), wait for their own answer, then "
             f"resume with `--resume <trace> --answer <task>=<their answer>` on {where}. "
             "Never answer it yourself and do not start the run again."
+        )
+    elif code in (2, 3) and RESUME.search(command):
+        cause = (
+            "the file: the findings `nika check` prints, or a cost floor above the ceiling. Make "
+            "the one fix"
+            if code == 2
+            else "the environment, and on a resume most often something the first run was given "
+            "that this line leaves out: every `--var` the first run was given must be given again "
+            "(the refusal names the one left out), and so must its `--model` and its `--access`. "
+            "Add what the refusal names"
+        )
+        text = (
+            f"Exit {code} from `nika run --resume` means the binary refused the resume before "
+            "anything ran: no step ran, nothing was paid, the resume left no trace and the trace "
+            f"it names is unchanged. Exit {code} is {cause}, then run the same resume line again, "
+            "with the person's own answer unchanged. Do not start over: a fresh run repeats what "
+            "the first run already did."
         )
     elif code in (2, 3):
         cause = (

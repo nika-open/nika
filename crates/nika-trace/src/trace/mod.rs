@@ -15,6 +15,8 @@
 //! analysis.
 
 pub mod action;
+#[cfg(test)]
+mod answered_tests;
 pub mod manage;
 pub mod session;
 mod task_outcome;
@@ -173,8 +175,8 @@ fn render_outputs(view: &RunView, trace: &str, theme: Theme) -> String {
             preview_cell(row, theme)
         };
         // F-O1 · the born origin of an untrusted value, said in prose.
-        if let Some(source) = row.integrity_source.as_deref() {
-            let _ = write!(preview, " · untrusted input from {source}");
+        if let Some(born) = view.integrity_note(row) {
+            let _ = write!(preview, " · {born}");
         }
         let _ = writeln!(
             out,
@@ -270,7 +272,9 @@ pub fn peek(trace: &str, task: &str, raw: bool, theme: Theme) -> VerbOutput {
         // The exact recorded value — the machine arm of peek.
         return VerbOutput::ok(text.to_owned());
     }
-    let mut out = render_peek(row, text, recovered_from(&events, task).as_deref(), theme);
+    let recovered = recovered_from(&events, task);
+    let born = view.integrity_note(row);
+    let mut out = render_peek(row, text, recovered.as_deref(), born.as_deref(), theme);
     out.push_str(&item_table(row, theme));
     VerbOutput::ok(out)
 }
@@ -604,8 +608,15 @@ fn render_unrecorded_peek(row: &TaskRow, recovered_from: Option<&str>, theme: Th
 /// The pretty read: identity block (task · verb · time · tokens ·
 /// hashes) then the full value, pretty-printed. A value that is not
 /// valid JSON (a hand-edited trace) prints verbatim — honesty over
-/// polish.
-fn render_peek(row: &TaskRow, text: &str, recovered_from: Option<&str>, theme: Theme) -> String {
+/// polish. `born` is where an untrusted value was born, in the view's
+/// words (`RunView::integrity_note`).
+fn render_peek(
+    row: &TaskRow,
+    text: &str,
+    recovered_from: Option<&str>,
+    born: Option<&str>,
+    theme: Theme,
+) -> String {
     let mut out = String::new();
     let title = match row.started_note.as_deref() {
         Some(note) => format!("{} · {note}", row.id),
@@ -643,8 +654,8 @@ fn render_peek(row: &TaskRow, text: &str, recovered_from: Option<&str>, theme: T
         }
     }
     // F-O1 · the born origin of an untrusted value.
-    if let Some(source) = row.integrity_source.as_deref() {
-        let _ = write!(meta, " · untrusted input from {source}");
+    if let Some(born) = born {
+        let _ = write!(meta, " · {born}");
     }
     let _ = writeln!(out, "  {}", theme.paint(Role::Dim, &meta));
     if let (Some(def), Some(input)) = (row.def_hash.as_deref(), row.input_hash.as_deref()) {

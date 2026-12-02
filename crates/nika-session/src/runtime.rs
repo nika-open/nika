@@ -191,6 +191,10 @@ pub enum TurnOutcome {
         trace: PathBuf,
         /// `task=value`, as the human's line became it.
         answer: String,
+        /// The `name=value` inputs this session requested the paused run with, given again to
+        /// its resume: the engine refuses a resume that leaves one out. Empty when this session
+        /// did not request that run (a gate read back from the record of an earlier session).
+        vars: Vec<String>,
     },
     /// An answer BESIDE what waits (« why? » under a question or a gate): said from the machine's
     /// own state; the question or the gate keeps waiting, nothing is consumed, decided or applied.
@@ -348,6 +352,11 @@ pub struct SessionRuntime {
     consented: Option<PathBuf>,
     /// The run this session requested last, with the reach of the bytes it asked to run.
     requested_run: Option<crate::work::RequestedRun>,
+    /// The `name=value` inputs of the run last handed to the door, a request's own or a
+    /// resume's: memory of this process, never the record, which keeps input names alone.
+    door_vars: Vec<String>,
+    /// The inputs the run that paused at this trace was handed: its resume gives them again.
+    gate_vars: Option<(PathBuf, Vec<String>)>,
     /// The cost review a requested run's child waits at, while the host holds that child.
     run_review: Option<review::RunReview>,
     /// What the last line did to the authoring question it was typed for, at the act itself.
@@ -514,6 +523,8 @@ impl SessionRuntime {
             last_run: None,
             run_told: Vec::new(),
             last_workflow: None,
+            door_vars: Vec::new(),
+            gate_vars: None,
             last_check_clean: None,
             saved_reach: None,
             consented: None,

@@ -168,10 +168,11 @@ impl Turn<'_> {
                 workflow,
                 trace,
                 answer,
+                vars,
             } => {
                 self.shared.running(self.command, door.stopper());
                 self.shared.checkpoint("running");
-                door.resume(&root, &workflow, &trace, &answer, self)
+                door.resume(&root, &workflow, &trace, &answer, &vars, self)
             }
             Effect::Reviewed { review, approve } => {
                 // Only the review this door holds is answered, once.

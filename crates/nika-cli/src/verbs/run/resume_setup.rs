@@ -22,6 +22,20 @@ use serde_json::Value;
 use super::epilogue;
 use crate::verbs::exit;
 
+/// What the resuming invocation declares of itself, for the judgment of the
+/// trace it resumes: its `--model` override, the access plan it resolved
+/// with its `--access` pin, and where each input it binds comes from.
+#[derive(Clone, Copy)]
+pub(super) struct Declared<'a> {
+    /// The `--model` override.
+    pub model_override: Option<&'a str>,
+    /// The resolved access plan and the `--access` pin.
+    pub access: (&'a nika_providers::ExecutionAccessPlan, Option<&'a str>),
+    /// The origin of every input this invocation binds (#1959): an input
+    /// the resumed run was given by its caller must be given again.
+    pub inputs: &'a BTreeMap<String, nika_runtime::InputOrigin>,
+}
+
 /// The validated `--resume`/`--answer` inputs the composition consumes.
 pub(super) struct ResumeSetup {
     /// The folded skip plan (`None` = no `--resume` requested).
@@ -216,12 +230,10 @@ pub(super) fn resume_setup(
     resume: Option<&ResumeRequest>,
     wf: &RawWorkflow,
     source: &str,
-    model_override: Option<&str>,
-    access: (&nika_providers::ExecutionAccessPlan, Option<&str>),
+    declared: Declared<'_>,
     output_json: bool,
 ) -> Result<ResumeSetup, u8> {
-    validate_resume(resume, wf, source, model_override, access, output_json)?
-        .bind_durable(wf, output_json)
+    validate_resume(resume, wf, source, declared, output_json)?.bind_durable(wf, output_json)
 }
 
 /// The ceiling a resumed run continues under when the resume states none: what the ceiling its
@@ -245,17 +257,14 @@ pub(super) fn validate_resume(
     resume: Option<&ResumeRequest>,
     wf: &RawWorkflow,
     source: &str,
-    model_override: Option<&str>,
-    access: (&nika_providers::ExecutionAccessPlan, Option<&str>),
+    declared: Declared<'_>,
     output_json: bool,
 ) -> Result<ResumeSetup, u8> {
     // The answers-only form (F4): no trace, no plan — the answers below
     // ride into the gate map and wait for the ask.
     let mut setup = match resume.and_then(|req| req.trace.as_deref().map(|t| (req, t))) {
         None => ResumeSetup::fresh(),
-        Some((req, trace)) => {
-            load_resume_plan(req, trace, wf, source, model_override, access, output_json)?
-        }
+        Some((req, trace)) => load_resume_plan(req, trace, wf, source, declared, output_json)?,
     };
     let pairs = resume.map_or(&[][..], |r| r.answers.as_slice());
     setup.answers = nika_dap::resume::parse_answers(pairs, wf)
@@ -281,7 +290,9 @@ pub(super) fn validate_resume(
 /// manifest (`resume_unverified`), never a silent default. The
 /// cross-version judgment follows: a resume under an engine different
 /// from the recording one is an explicit refusal naming both versions —
-/// or rides a declared compat (`--resume-compat`). Honest degradation
+/// or rides a declared compat (`--resume-compat`). An input the recorded
+/// run was given by its caller and this invocation does not give refuses,
+/// named (#1959): no task runs and no trace is written. Honest degradation
 /// stays the contract for the KEYS: a keyless trace (older engine)
 /// yields an EMPTY plan + a notice — never an error; an unreadable file
 /// or an unknown `--from` id is refused loudly (environment class).
@@ -295,8 +306,7 @@ fn load_resume_plan(
     trace: &std::path::Path,
     wf: &RawWorkflow,
     source: &str,
-    model_override: Option<&str>,
-    access: (&nika_providers::ExecutionAccessPlan, Option<&str>),
+    declared: Declared<'_>,
     output_json: bool,
 ) -> Result<ResumeSetup, u8> {
     let label = trace.display().to_string();
@@ -306,13 +316,14 @@ fn load_resume_plan(
     let here = std::env::current_dir()
         .ok()
         .and_then(|cwd| nika_runtime::project_root_fingerprint(&cwd));
-    let live = nika_dap::continuation::live_lanes(access.0);
+    let live = nika_dap::continuation::live_lanes(declared.access.0);
     let ask = ResumeAsk::new(trace, &label, wf, source, env!("CARGO_PKG_VERSION"))
         .with_project(here.as_deref())
         .with_compat(req.compat.as_deref())
         .waiving_a_broken_chain(req.allow_unverified)
-        .with_model_override(model_override)
-        .with_access(&live, access.1)
+        .with_model_override(declared.model_override)
+        .with_inputs(Some(declared.inputs))
+        .with_access(&live, declared.access.1)
         .from_task(req.from.as_deref());
     let continuation =
         nika_dap::continuation::continue_from(&ask, &raw, &mut |notice| say(&notice, &label))
@@ -398,9 +409,14 @@ fn say(notice: &ResumeNotice, label: &str) {
     }
 }
 
+/// The envelope code of a resume that leaves out an input the recorded run
+/// was given by its caller (#1959).
+const RESUME_INPUT_MISSING: &str = "resume_input_missing";
+
 /// The exit class of a refused resume, said and enveloped: the forgery class
 /// is FILE with the teaching `nika trace verify` shares (ADR-099 trust
-/// amendment), every other refusal ENV.
+/// amendment), every other refusal ENV. An input left out carries its typed
+/// code on the envelope, never read back from the sentence.
 fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
     match refusal {
         ResumeRefusal::BrokenChain { finding } => {
@@ -416,6 +432,11 @@ fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
         }
         ResumeRefusal::AccessMoved(message) => refuse_env(
             &format!("--resume: {} · {message}", nika_error::codes::NIKA_1807),
+            output_json,
+        ),
+        ResumeRefusal::InputsMissing { message, .. } => epilogue::typed_env_refusal(
+            RESUME_INPUT_MISSING,
+            &format!("--resume: {message}"),
             output_json,
         ),
         ResumeRefusal::Refused(message) => refuse_env(&format!("--resume: {message}"), output_json),
@@ -527,5 +548,11 @@ mod tests {
         assert_eq!(refuse_resume(foreign, "t", true), exit::ENV);
         let moved = ResumeRefusal::AccessMoved("`mock/echo` moved".to_owned());
         assert_eq!(refuse_resume(moved, "t", true), exit::ENV);
+        // #1959 · an input left out is the ENV class too.
+        let dropped = ResumeRefusal::InputsMissing {
+            names: vec!["replace".to_owned()],
+            message: "the paused run was given `replace` (--var)".to_owned(),
+        };
+        assert_eq!(refuse_resume(dropped, "t", true), exit::ENV);
     }
 }

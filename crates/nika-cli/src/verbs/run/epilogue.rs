@@ -20,31 +20,55 @@ pub(super) use nika_cli_host::run_protocol::{
     emit_diagnostic, envelope_message, error_envelope_line, outputs_json_line, outputs_note,
     paused_envelope_line, resume_carry, resume_hint_line,
 };
-use nika_runtime::RunOutcome;
+use nika_runtime::{AnswerUnused, RunOutcome};
 
 use crate::Theme;
 use crate::verbs::exit;
 use nika_dap::resume;
 
-/// The `--resume` post-run summary (`resumed · N skipped · M ran live`) —
-/// printed ONLY when a resume was requested (a fresh run's surfaces stay
-/// byte-identical). Machine modes route it to stderr (stdout is the
-/// contract surface); human modes print it under the final frame.
+/// The run's closing notes. The `--resume` summary (`resumed · N skipped ·
+/// M ran live`) is printed ONLY when a resume was requested (a fresh run's
+/// surfaces stay byte-identical): machine modes route it to stderr (stdout
+/// is the contract surface), human modes print it under the final frame.
+/// Then every `--answer` the run did not use is named, on stderr.
 pub(super) fn print_resume_summary(outcome: &RunOutcome, resumed: bool, to_stderr: bool) {
-    if !resumed {
-        return;
+    if resumed {
+        let ran_live = outcome
+            .records
+            .values()
+            .filter(|r| r.started_at.is_some())
+            .count();
+        let line = resume::summary_line(outcome.cache_hits.len(), ran_live);
+        if to_stderr {
+            eprintln!("{line}");
+        } else {
+            println!("\n  {line}");
+        }
     }
-    let ran_live = outcome
-        .records
-        .values()
-        .filter(|r| r.started_at.is_some())
-        .count();
-    let line = resume::summary_line(outcome.cache_hits.len(), ran_live);
-    if to_stderr {
-        eprintln!("{line}");
-    } else {
-        println!("\n  {line}");
+    say_unused_answers(outcome);
+}
+
+/// One stderr line per `--answer` the run was given and did not use (#1959):
+/// its gate did not ask. A note at the end of the run, never a verdict: the
+/// exit code is the run's own.
+fn say_unused_answers(outcome: &RunOutcome) {
+    for (task, why) in &outcome.unused_answers {
+        let line = unused_answer_line(task, *why, outcome.paused.is_some());
+        eprintln!("nika run: {line}");
     }
+}
+
+/// What is said of one unused `--answer`: its task, and why its gate did
+/// not ask. `paused` tells a run that paused before the task from one that
+/// ended before it.
+fn unused_answer_line(task: &str, why: AnswerUnused, paused: bool) -> String {
+    let because = match why {
+        AnswerUnused::WhenClosed => "its when: closed, so the gate did not ask",
+        AnswerUnused::Skipped => "its task was skipped, so the gate did not ask",
+        _ if paused => "the run paused before reaching it",
+        _ => "the run ended before reaching it",
+    };
+    format!("--answer {task} was not used: {because}")
 }
 
 /// The TTY final-frame epilogue: the post-run waterfall (real durations ·
@@ -134,9 +158,13 @@ pub(super) fn fruit_notes(
             notes.push(format!("… +{} more files", files.len() - 3));
         }
         if trace_recorded {
+            // The trace is the one engine file this run is known to have
+            // written when the frame prints. Nothing else under `.nika/`
+            // is named here: a folder that exists says nothing about this
+            // run (`.nika/quarantine` stays from an earlier failed run),
+            // and the teardown that quarantines runs after the frame and
+            // says on stderr what it moved (`teardown::say_quarantine`).
             notes.push("wrote .nika/traces".to_owned());
-            push_if_written(&mut notes, ".nika/quarantine");
-            push_if_written(&mut notes, ".nika/inference-choice.json");
             // #1651 · the card taught `trace outputs` and never the proof.
             // Zero-arg, the verb judges the workspace's latest trace (this
             // run's) and prints the head the `trace:` line names.
@@ -167,12 +195,6 @@ pub(super) fn fruit_notes(
         }
     }
     notes
-}
-
-fn push_if_written(notes: &mut Vec<String>, path: &str) {
-    if std::path::Path::new(path).exists() {
-        notes.push(format!("wrote {path}"));
-    }
 }
 
 /// Widest the `said` quote grows (display cells) — fits the verdict
@@ -323,6 +345,29 @@ mod tests {
     use super::outputs_json_line;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
+
+    /// The words for an `--answer` the run did not use, by reason (#1959).
+    #[test]
+    fn an_unused_answer_is_said_with_why_its_gate_did_not_ask() {
+        use nika_runtime::AnswerUnused;
+        let said = |why, paused| super::unused_answer_line("confirmer", why, paused);
+        assert_eq!(
+            said(AnswerUnused::WhenClosed, false),
+            "--answer confirmer was not used: its when: closed, so the gate did not ask"
+        );
+        assert_eq!(
+            said(AnswerUnused::Skipped, false),
+            "--answer confirmer was not used: its task was skipped, so the gate did not ask"
+        );
+        assert_eq!(
+            said(AnswerUnused::NotReached, false),
+            "--answer confirmer was not used: the run ended before reaching it"
+        );
+        assert_eq!(
+            said(AnswerUnused::NotReached, true),
+            "--answer confirmer was not used: the run paused before reaching it"
+        );
+    }
 
     fn said_view(answer_json: &str) -> crate::RunView {
         use nika_types::resource::{KeyValue, Value as RValue};

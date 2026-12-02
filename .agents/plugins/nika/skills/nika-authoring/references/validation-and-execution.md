@@ -76,7 +76,9 @@ separate host decision; an offline model does not bypass it.
    `inputs:` declaration · unknown keys refused); a run paused on a
    `nika:prompt` resumes with
    `nika run <file> --resume <trace> --answer <task>=<value>`
-   (confirm gates take booleans: `--answer approve=true`).
+   (confirm gates take booleans: `--answer approve=true`), giving again
+   every `--var` the first run was given: a resume that leaves one out is
+   refused before anything runs (exit 3) and names it.
 7. Pin it for CI **only when the mock run needs no network, subprocess,
    or write effect**: `nika test <file> --update` writes
    `<file>.golden.json`; `nika test <file>` replays and compares —

@@ -170,6 +170,38 @@ fn outcomes_are_projected_word_for_word_and_runs_become_effects() {
     assert!(matches!(effects.as_slice(), [Effect::Run(run)] if run.vars.len() == 2));
 }
 
+/// A resume gives the paused run's inputs again through the run door alone: the wire names the
+/// workflow, the trace and the answer, and no input value travels.
+#[test]
+fn a_resume_hands_its_inputs_to_the_run_door_and_none_to_the_wire() {
+    let mut wire = Vec::new();
+    let mut effects = Vec::new();
+    let given = vec!["city=Paris".to_owned(), "token=secret".to_owned()];
+    project(
+        TurnOutcome::ResumeRequested {
+            workflow: "w.nika".into(),
+            trace: ".nika/traces/t.ndjson".into(),
+            answer: "ask=true".to_owned(),
+            vars: given.clone(),
+        },
+        &mut wire,
+        &mut effects,
+    );
+    assert_eq!(
+        serde_json::to_value(&wire).expect("json"),
+        serde_json::json!([{
+            "kind": "resume_requested",
+            "workflow": "w.nika",
+            "trace": ".nika/traces/t.ndjson",
+            "answer": "ask=true",
+        }])
+    );
+    let [Effect::Resume { vars, .. }] = effects.as_slice() else {
+        panic!("one resume for the run door: {}", effects.len());
+    };
+    assert_eq!(vars, &given);
+}
+
 /// A line that is not a command still names the valid identity its JSON carries, so its
 /// refusal can name it; an invalid identity, none, or a line that is not one object names none.
 #[test]

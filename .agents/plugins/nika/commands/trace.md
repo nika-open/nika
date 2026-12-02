@@ -17,7 +17,9 @@ execution never started. Decode unknown findings with `nika explain NIKA-XXXX`.
 
 For recovery, provide the applicable command with original inputs, model, cap
 and scope preserved. Paused runs use `--resume <trace> --answer <task>=<value>`
-with the user's actual answer. `--from <task-id>` and `--task <task-id>` have
+with the user's actual answer and every `--var` the paused run was given: a
+resume that leaves one out is refused before anything runs (exit 3) and names
+it. `--from <task-id>` and `--task <task-id>` have
 execution consequences: reconcile partial effects before proposing a retry.
 This diagnostic command has no run tool; return execution to the coordinating
 conversation rather than claiming that only a human can launch it.

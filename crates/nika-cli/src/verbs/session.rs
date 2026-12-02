@@ -242,11 +242,12 @@ fn handle_outcome<W: Write>(
             workflow,
             trace,
             answer,
+            vars,
         } => {
             writeln!(output, "resuming `{}` with your answer", workflow.display())?;
             output.flush()?;
-            let (code, newest) =
-                run_resume(&session.snapshot.root, &workflow, &trace, &answer, theme);
+            let root = &session.snapshot.root;
+            let (code, newest) = run_resume(root, &workflow, &trace, &answer, &vars, theme);
             observed(output, session.observe_run(code, newest.as_deref()))?;
         }
         TurnOutcome::Refusal(text) => writeln!(output, "✖ {text}")?,
@@ -267,12 +268,14 @@ fn observed<W: Write>(output: &mut W, outcome: TurnOutcome) -> std::io::Result<(
 }
 
 /// Resume the SAME run with the human's answer, through the path `nika run
-/// --resume` owns; the exit code and the trace the resume left.
+/// --resume` owns, giving again the inputs the paused run was requested with
+/// (`vars`, each `name=value`); the exit code and the trace the resume left.
 fn run_resume(
     root: &std::path::Path,
     workflow: &std::path::Path,
     trace: &std::path::Path,
     answer: &str,
+    vars: &[String],
     theme: Theme,
 ) -> (u8, Option<std::path::PathBuf>) {
     let file = root.join(workflow).display().to_string();
@@ -292,7 +295,7 @@ fn run_resume(
         false,
         None,
         None,
-        crate::verbs::run::inputs::InputBindings::Operator(&[]),
+        crate::verbs::run::inputs::InputBindings::Operator(vars),
         Some(&resume),
         false,
         None,
@@ -420,7 +423,8 @@ fn run_tapped(
             workflow,
             trace,
             answer,
-        } => nika_cli_host::lane::resume_args(root, workflow, trace, answer),
+            vars,
+        } => nika_cli_host::lane::resume_args(root, workflow, trace, answer, vars),
         _ => {
             return (
                 exit::ENV,
@@ -486,8 +490,8 @@ pub fn run_tui(theme: Theme, jq: Option<nika_onboard::compile::room::JqHelper>) 
     let slot = std::sync::Arc::clone(&child);
     let runners = Runners {
         run_once: Box::new(move |root, run| run_once(root, run, theme)),
-        run_resume: Box::new(move |root, workflow, trace, answer| {
-            run_resume(root, workflow, trace, answer, theme)
+        run_resume: Box::new(move |root, workflow, trace, answer, vars| {
+            run_resume(root, workflow, trace, answer, vars, theme)
         }),
         run_tapped: None,
     };

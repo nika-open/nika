@@ -100,6 +100,11 @@
 //!   is not one, and the content still picks the branch. Not judged: an
 //!   `inputs.*` guard, a guard inside a child workflow (the lane's doc
 //!   lists the rest).
+//! - **a shell pattern in a grant** (`fs-literal-chars`) — a `permits.fs`
+//!   entry that holds a `?` or a bracket pair a shell reads as a class
+//!   (`[0-9]`, `[!a]`, `[Rr]`): an entry reads them as the characters (only
+//!   `*` and `**` are wildcards), so the hint names the entry, what it holds
+//!   and the text a path must hold to match (the `fs_literal_chars` module).
 //! - **exec JSON stdout capture** (`exec-json-capture`) — an `exec:` task
 //!   declares `capture: structured`, a binding parses `.stdout | fromjson`,
 //!   and NO binding reads `exit_code`/`stderr`; use `capture: stdout` for
@@ -127,6 +132,10 @@
 //! - **bare `map(` after `. as $`** (`jq-as-map`) — `nika:jq` binds
 //!   `. as $c` then `map(`s the *current* value (often a pair). Write
 //!   `($c | map(...))`.
+//! - **a record's status against a display word** (`jq-status-word`) — a
+//!   jq program over `nika:inspect` `view: records` compares `.status` with
+//!   `"failed"`; the record says `failure`. Silent unless the input is
+//!   proven to be the records (see the `jq_status_word` module).
 //! - **write the assert does not gate** (`assert-quarantine`) — a
 //!   `nika:write`/`nika:edit` that can still finish when a `nika:assert`
 //!   fails: a failed run moves each file such a writer created into
@@ -160,9 +169,11 @@ pub struct Hint {
     /// `unwrapped-ref` · `envelope-output` · `policy-soft` · `run-clock`
     /// · `analysis` · `consent` · `digit-string-enum`
     /// · `glob-readme` · `assert-quarantine` · `jq-as-map` · `infer-as-law`
+    /// · `jq-status-word`
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
     /// · `exec-read-path` · `mcp-pins` · `mcp-roles` · `skipped-read` · `branch-steering`
+    /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —
     /// [`Hint::harness`] — since this crate has no notion of a seat)
     /// (additive · agents route on it; the module doc describes each).
@@ -331,13 +342,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             RawAction::Exec(exec) => {
                 push_exec_json_capture_hint(&mut hints, t, exec);
             }
-            RawAction::Invoke(a) => {
-                push_documentation_host_hint(&mut hints, id, a, &consts, t.on_error.is_some());
-                push_headless_prompt_hint(&mut hints, id, a, gates_an_effect);
-                push_fail_open_consent_hint(&mut hints, id, a, gates_an_effect);
-                push_glob_readme_hint(&mut hints, id, a);
-                push_jq_as_map_hint(&mut hints, id, a);
-            }
+            RawAction::Invoke(a) => push_invoke_hints(&mut hints, t, a, &consts, gates_an_effect),
             #[allow(
                 clippy::unreachable,
                 reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
@@ -345,6 +350,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             other => unreachable!("unknown action: {other:?}"),
         }
         push_retry_effects_hint(&mut hints, t);
+        push_jq_status_word_hints(&mut hints, wf, t);
     }
     push_silent_literal_hints(&mut hints, wf);
     for (task, advice) in nika_check_analyzer::model_scope::scan(wf) {
@@ -363,6 +369,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
     push_assert_quarantine_hint(&mut hints, wf);
     push_unproven_law_hints(&mut hints, wf);
     push_reasoning_cap_hints(&mut hints, wf);
+    push_fs_literal_chars_hints(&mut hints, wf);
     hints
 }
 
@@ -1470,13 +1477,19 @@ pub(crate) fn legal_zero_hint(
 }
 
 mod catalog;
+mod fs_literal_chars;
+mod invoke;
 mod jq_as_map;
+mod jq_read;
+mod jq_status_word;
 mod prompt_answer;
 mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
-use jq_as_map::push_jq_as_map_hint;
+use fs_literal_chars::push_fs_literal_chars_hints;
+use invoke::push_invoke_hints;
+use jq_status_word::push_jq_status_word_hints;
 use quarantine::push_assert_quarantine_hint;
 
 #[cfg(test)]

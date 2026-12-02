@@ -8,7 +8,9 @@
 //! `trace_verify` pattern). This file keeps the one DISPLAY hand: the
 //! compact age cell `trace ls` prints.
 
-pub(crate) use nika_dap::store::{TRACE_DIR, TraceMeta, TraceState, fold_facts, scan};
+pub(crate) use nika_dap::store::{
+    Continuations, TRACE_DIR, TraceMeta, TraceState, fold_facts, scan,
+};
 
 /// A compact age cell (`42s` · `5m` · `3h` · `12d`) — the `trace ls`
 /// column (durations elsewhere speak `fmt_wall_ms`).

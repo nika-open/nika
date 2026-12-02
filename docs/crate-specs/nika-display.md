@@ -169,6 +169,53 @@ calls not recorded (`not_recorded`) and whether a row was unreadable
 (`malformed`, for a field over 128 KiB or not a JSON object). A new start, a cache hit or a new
 workflow forgets the task's rows. The fold judges no call and opens no path.
 
+## Born-origin words
+
+`RunView::integrity_note(row)` returns the words for where a task's untrusted
+value was born, and `None` for a trusted row. The storyboard, `nika trace
+outputs` and `nika trace peek` print them and nothing else of their own. A
+value born at a task or at a `group.<name>` fold reads `untrusted input from
+<origin>`. A value born at a declared input reads `inputs.<name> (<who
+supplied it>, untrusted)`: who supplied it is what the opening frame's
+`inputs` map records for that input (`file default`, `command line`, `command
+line in CI`, `environment`, `calling program`), and `launch input` when the
+frame names no origin for it or one this reader does not know. A child run
+binds its inputs with no origin, so every input of a child reads `launch
+input`, its own defaults included; so does every input of a trace from an
+older engine. A new opening frame forgets the map of the one before.
+`RunView::input_origin_note(row)` returns the same words for a declared input
+and `None` for any other origin: the terminal UI's task card prints an input
+through it, without its warning role, and keeps its own warning line for
+content from outside.
+
+The words judge nothing: the label is the runtime's, and the trace's JSON
+keeps the bare `integrity_source`. The origin rides unchanged to every task
+the value reaches, so the words say where the value is from, not that the
+row's task read the input itself. A row carries one origin, the FIRST
+untrusted one its references met (the runtime's join keeps the first): a row
+that reads `${{ inputs.audience }}` and then a fetched page names the input
+and says nothing of the page; the two references swapped, it reads `untrusted
+input from <the fetch task>`. "First" is the first reference read within one
+text; across the arguments of a call it is the order of their names, not the
+order they are written in (the arguments are a map sorted by key: `args: {
+input: "${{ with.page }}", expression: "… ${{ inputs.audience }} …" }` names
+the input, because `expression` sorts before `input`). The words name that
+first origin and do not say the row met no other.
+
+The words are short on purpose. The live frame repaints by counting lines, so
+a settled row wider than the terminal leaves a stale line. In the frame
+without accents and without tails (`frame` under a plain theme: pipes, CI
+logs, `nika trace show`), the row of a one-letter task that reads
+`inputs.flag` through `invoke · nika:jq` fits 80 columns for each of the six
+suppliers: 69 for `file default`, `command line` and `launch input`, 75 for
+`command line in CI`, 68 for `environment`, 72 for `calling program`. A
+longer task id or input name adds to each. The 80 columns are pinned for that
+frame only. On a terminal the live lane adds a two-column verb chip before
+the id and, unless `--no-outputs`, the output tail after the time
+(`frame_with_outputs`). It cuts its seat notice lines to 80 columns and does
+NOT cut a task row: a live row with its tail can still be wider than the
+terminal.
+
 ## Recorded terminal outputs
 
 `RunView::workflow_outputs()` returns the terminal frame's recorded outputs:

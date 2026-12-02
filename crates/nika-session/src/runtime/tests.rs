@@ -998,6 +998,7 @@ fn a_paused_run_asks_the_human_and_the_answer_resumes_it() {
         workflow,
         trace: t,
         answer,
+        vars,
     } = s.answer_gate("yes")
     else {
         panic!("the resume");
@@ -1005,6 +1006,7 @@ fn a_paused_run_asks_the_human_and_the_answer_resumes_it() {
     assert_eq!(workflow, PathBuf::from("gate.nika"));
     assert_eq!(t, trace);
     assert_eq!(answer, "approve=true");
+    assert!(vars.is_empty(), "the run was requested with no input");
     assert!(
         matches!(s.answer_gate("yes"), TurnOutcome::Refusal(_)),
         "answered once"
@@ -1017,6 +1019,97 @@ fn a_paused_run_asks_the_human_and_the_answer_resumes_it() {
         !dir.path().join("final.md").exists(),
         "the session requests; only the door executes"
     );
+}
+
+/// The gated workflow, with an input its question shows.
+const NAMED_GATE: &str = "nika: named-gate\ninputs:\n  name: { type: string, default: \"nobody\" }\npermits: { fs: { read: [\"./draft.md\"], write: [\"./final.md\"] }, tools: [\"nika:read\", \"nika:prompt\", \"nika:write\"] }\ntasks:\n  read_draft:\n    invoke: { tool: \"nika:read\", args: { path: \"./draft.md\" } }\n  ask:\n    invoke: { tool: \"nika:prompt\", args: { mode: confirm, message: \"Write final.md for ${{ inputs.name }}?\" } }\n  write_final:\n    after: { ask: success }\n    with: { go: \"${{ tasks.ask.output }}\", text: \"${{ tasks.read_draft.output }}\" }\n    when: \"${{ with.go == true }}\"\n    invoke: { tool: \"nika:write\", args: { path: \"./final.md\", content: \"${{ with.text }}\" } }\n";
+
+/// The pause of `trace` asked, then answered yes: the inputs its resume gives again. The pause
+/// is the only journal of its store: a crafted one-line pause names no run, so a second one
+/// beside it could not be told from its continuation.
+fn resumed_with(s: &mut SessionRuntime, trace: &Path) -> Vec<String> {
+    let store = trace.parent().expect("a trace store");
+    let _ = std::fs::remove_dir_all(store);
+    std::fs::create_dir_all(store).expect("store");
+    std::fs::write(trace, PAUSED.replace("approve", "ask")).expect("trace");
+    let TurnOutcome::GateAsk { .. } = s.observe_run(4, Some(trace)) else {
+        panic!("the gate is asked");
+    };
+    match s.answer_gate("yes") {
+        TurnOutcome::ResumeRequested { trace: t, vars, .. } => {
+            assert_eq!(t, trace);
+            vars
+        }
+        other => panic!("the resume: {other:?}"),
+    }
+}
+
+/// A run requested with an input gives it again to the resume of its pause, and to the resume of
+/// a second pause of that resumed run: the engine refuses a resume that leaves one out. A run
+/// requested afterwards without it carries none.
+#[test]
+fn a_paused_run_given_an_input_resumes_with_it() {
+    let dir = tree();
+    std::fs::write(dir.path().join("draft.md"), "the draft\n").expect("draft");
+    std::fs::write(dir.path().join("named.nika"), NAMED_GATE).expect("gate");
+    let mut s = ready_with(dir.path(), vec![]);
+    let TurnOutcome::RunRequested { run, .. } = s.turn("run named.nika name=Ada") else {
+        panic!("a named, check-clean gated workflow is requested");
+    };
+    let given = vec!["name=Ada".to_owned()];
+    assert_eq!(run.vars, given);
+    let store = dir.path().join(".nika").join("traces");
+    assert_eq!(resumed_with(&mut s, &store.join("first.ndjson")), given);
+    assert_eq!(
+        resumed_with(&mut s, &store.join("second.ndjson")),
+        given,
+        "the resumed run paused again: its resume is given the same input"
+    );
+    assert!(matches!(
+        s.observe_run(0, Some(&store.join("second.ndjson"))),
+        TurnOutcome::Facts(_)
+    ));
+    let TurnOutcome::RunRequested { run, .. } = s.turn("run named.nika") else {
+        panic!("the same workflow is requested again, on its default");
+    };
+    assert_eq!(run.vars, Vec::<String>::new());
+    assert_eq!(
+        resumed_with(&mut s, &store.join("third.ndjson")),
+        Vec::<String>::new(),
+        "an input given to an earlier run is not given to this one"
+    );
+}
+
+/// A gate read back from the session's record carries no input: the record keeps where a run
+/// paused, never a value, so the engine's own refusal names what that resume leaves out. The
+/// pause is an engine journal, whose run a fresh runtime can identify.
+#[test]
+fn a_gate_read_back_from_the_record_resumes_with_no_input() {
+    let dir = tree();
+    std::fs::write(dir.path().join("draft.md"), "the draft\n").expect("draft");
+    std::fs::write(dir.path().join("named.nika"), NAMED_GATE).expect("gate");
+    let mut first = ready_with(dir.path(), vec![]);
+    let TurnOutcome::RunRequested { run, .. } = first.turn("run named.nika name=Ada") else {
+        panic!("a named, check-clean gated workflow is requested");
+    };
+    assert_eq!(run.vars, vec!["name=Ada".to_owned()]);
+    let store = dir.path().join(".nika").join("traces");
+    std::fs::create_dir_all(&store).expect("store");
+    let trace = store.join("2026-09-28T12-59-54Z-53b6.ndjson");
+    std::fs::write(&trace, super::durable_tests::S1_PAUSED).expect("trace");
+    let TurnOutcome::GateAsk { id, .. } = first.observe_run(4, Some(&trace)) else {
+        panic!("the gate is asked");
+    };
+    drop(first);
+    let mut again = ready_with(dir.path(), vec![]);
+    let notice = again.restore_state().expect("a record restores");
+    assert!(notice.contains("Ship it?"), "{notice}");
+    assert_eq!(again.waiting_gate(), Some(id));
+    let TurnOutcome::ResumeRequested { trace: t, vars, .. } = again.answer_gate("yes") else {
+        panic!("the resume");
+    };
+    assert_eq!(t, trace);
+    assert_eq!(vars, Vec::<String>::new());
 }
 
 /// The destination is the session's choice, never a model's: a reply

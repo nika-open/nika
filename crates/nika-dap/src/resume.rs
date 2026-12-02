@@ -27,7 +27,9 @@ use nika_runtime::resume::{PriorSuccess, ResumePlan, fields, referenced_upstream
 use nika_schema::raw::RawWorkflow;
 use nika_types::resource::Value as FieldValue;
 
+mod inputs;
 mod source;
+pub use inputs::{InputsVerdict, judge_inputs, trace_input_origins};
 pub use source::{SourceVerdict, judge_source, source_drifted, trace_run_id, trace_workflow};
 
 /// The `--resume` request as parsed from the CLI surface.

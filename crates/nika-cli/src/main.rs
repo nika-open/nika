@@ -481,8 +481,12 @@ struct RunArgs {
     /// Resume from a prior run's NDJSON trace (`nika run … --json >
     /// trace.ndjson`): every task whose identity matches a journaled
     /// success is skipped with a visible `task_cache_hit` — an edited
-    /// task or a changed input always re-runs (ADR-099). A trace without
-    /// resume keys runs everything live (a notice, never an error). The
+    /// task or a changed input always re-runs (ADR-099). The trace keeps
+    /// where each input came from, never its value: pass again every
+    /// `--var` (or `--inputs-json`) the recorded run was given. A resume
+    /// that leaves one out refuses (exit 3) and names it, before any task
+    /// runs. A trace without resume keys runs everything live (a notice,
+    /// never an error). The
     /// trace's tamper-evidence chain is VERIFIED before any record is
     /// trusted: a broken chain refuses (exit 2), naming `nika trace
     /// verify` and the `--resume-unverified` opt-out. The trace's
@@ -518,7 +522,10 @@ struct RunArgs {
     /// for input, one of the choices for choice. The value parses as JSON
     /// when it parses, else rides as a string. Without `--resume` the
     /// answer is PRE-SEEDED on the fresh run: it waits in the gate map
-    /// and is consumed when the task asks (the CI one-pass gate).
+    /// and is consumed when the task asks (the CI one-pass gate). An
+    /// answer whose gate does not ask (its `when:` closed, or the run
+    /// ended or paused before it) is named on stderr at the end of the
+    /// run; the exit code does not change.
     #[arg(long = "answer", value_name = "TASK=VALUE")]
     answer: Vec<String>,
     /// Run ONE task and its transitive upstream only (the regenerate-one-

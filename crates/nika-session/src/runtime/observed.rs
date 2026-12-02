@@ -71,6 +71,8 @@ impl SessionRuntime {
             let id = GateId::new(&gate.trace, &gate.task);
             let values = gate.values.clone().map(Box::new);
             let withheld = gate.withheld.clone().map(Box::new);
+            // The run that paused here was handed these inputs: its resume gives them again.
+            self.gate_vars = Some((gate.trace.clone(), self.door_vars.clone()));
             self.pending_gate = Some(gate);
             return TurnOutcome::GateAsk {
                 id,
@@ -208,10 +210,19 @@ impl SessionRuntime {
         let answer = gate.answer_arg(line);
         self.finish_gate_money();
         self.remember("(gate)", &format!("{} answered: {answer}", gate.task));
+        // Only the pause this process saw its own run reach: a gate read back from the record,
+        // or one a continuation outside this session left, carries none, and the engine's own
+        // refusal names what that resume leaves out.
+        let vars = (self.gate_vars.take())
+            .filter(|(paused, _)| *paused == gate.trace)
+            .map(|(_, vars)| vars)
+            .unwrap_or_default();
+        self.door_vars.clone_from(&vars);
         TurnOutcome::ResumeRequested {
             workflow: gate.workflow,
             trace: gate.trace,
             answer,
+            vars,
         }
     }
 

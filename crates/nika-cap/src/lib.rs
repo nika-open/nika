@@ -74,7 +74,8 @@ pub use expr::{
 pub use file_plumbing::{
     FILE_PLUMBING_PROGRAMS, file_plumbing_computed_operand, file_plumbing_computed_shell,
     file_plumbing_host_escape, file_plumbing_host_escape_shell, file_plumbing_path_operands,
-    path_leaves_workspace,
+    file_plumbing_resolved_escape, file_plumbing_resolved_escape_shell, path_leaves_workspace,
+    shell_expands,
 };
 pub use fit::{expand_home_grant, glob_admits, lexically_normalize};
 // The bound every jq seam checks before the program reaches jaq's recursive lexer and parser,

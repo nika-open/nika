@@ -176,10 +176,11 @@ pub(crate) fn run_verdict(
 ) -> RunVerdict {
     let host = host.into();
     let invocation_cost = max_cost_usd;
-    let (output_json, max_cost_usd) = match preflight(output, json, max_cost_usd, no_gc, dry_run) {
-        Ok(pair) => pair,
-        Err(verdict) => return *verdict,
-    };
+    let (output_json, max_cost_usd) =
+        match preflight(output, json, max_cost_usd, (no_gc, dry_run), resume) {
+            Ok(pair) => pair,
+            Err(verdict) => return *verdict,
+        };
     // A resumed run keeps the ceiling it was admitted under, less what it spent, when the resume
     // states none (live gauntlet r04 B8: the leg after a gate ran unbounded).
     let max_cost_usd =

@@ -41,8 +41,16 @@ fn fixture_no_gc_and_dry_run_leave_the_store_intact() {
             Duration::from_secs(i * 60),
         );
     }
-    assert_eq!(gc_at_run_start(&dir, true, false), None, "--no-gc skips");
-    assert_eq!(gc_at_run_start(&dir, false, true), None, "--dry-run skips");
+    assert_eq!(
+        gc_at_run_start(&dir, (true, false), None),
+        None,
+        "--no-gc skips"
+    );
+    assert_eq!(
+        gc_at_run_start(&dir, (false, true), None),
+        None,
+        "--dry-run skips"
+    );
     for i in 0..12u64 {
         assert!(
             dir.join(format!("run-{i:02}.ndjson")).exists(),
@@ -51,7 +59,7 @@ fn fixture_no_gc_and_dry_run_leave_the_store_intact() {
     }
     // A missing dir is a no-op, never an error.
     assert_eq!(
-        gc_at_run_start(Path::new("/nonexistent/traces"), false, false),
+        gc_at_run_start(Path::new("/nonexistent/traces"), (false, false), None),
         None
     );
     let _ = std::fs::remove_dir_all(dir);

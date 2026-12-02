@@ -5,12 +5,13 @@
 //!
 //! `nika run --resume` and a resident's `resume` attempt judge a journal the
 //! same way and in the same order: its chain first, then what it records of
-//! its project, its workflow, its engine, its model seat and its access, then
-//! the facts the run continues and the plan the journal folds to. Each door
-//! brings what only it knows (the journal's text, this project's
-//! fingerprint, the live access lanes) and says the notices and refusals in
-//! its own voice. A notice is handed over as the judgment meets it, so a door
-//! that prints them keeps their order even when a refusal follows.
+//! its project, its workflow, its engine, its model seat, the inputs it was
+//! given and its access, then the facts the run continues and the plan the
+//! journal folds to. Each door brings what only it knows (the journal's
+//! text, this project's fingerprint, the live access lanes, the inputs the
+//! resumed run binds) and says the notices and refusals in its own voice. A
+//! notice is handed over as the judgment meets it, so a door that prints
+//! them keeps their order even when a refusal follows.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,12 +21,13 @@ use nika_runtime::approval::PausedApproval;
 use nika_runtime::resume::{ResumePlan, ResumeUnverified};
 use nika_runtime::{MissedSlots, RunFacts, ScheduledForSource};
 use nika_schema::raw::RawWorkflow;
+use nika_types::InputOrigin;
 use nika_types::resource::Value as FieldValue;
 use nika_types::timestamp::Timestamp;
 
 use crate::resume::{
-    AccessVerdict, CompatVerdict, LaneCarry, ModelVerdict, ProjectVerdict, SourceVerdict,
-    TrustVerdict,
+    AccessVerdict, CompatVerdict, InputsVerdict, LaneCarry, ModelVerdict, ProjectVerdict,
+    SourceVerdict, TrustVerdict,
 };
 
 /// The attestation a run resumed from a journal with no chain carries.
@@ -47,6 +49,7 @@ pub struct ResumeAsk<'a> {
     chain_required: bool,
     model_override: Option<&'a str>,
     access: Option<(&'a BTreeMap<String, LaneCarry>, Option<&'a str>)>,
+    inputs: Option<&'a BTreeMap<String, InputOrigin>>,
     from: Option<&'a str>,
 }
 
@@ -54,7 +57,8 @@ impl<'a> ResumeAsk<'a> {
     /// A resume of the journal at `journal` (named `label` in what is said
     /// about it), for `workflow` as `source` holds it, under engine `engine`.
     /// Nothing else is declared: no compatibility, no waiver, no model
-    /// override, and no access judgment until [`Self::with_access`].
+    /// override, no access judgment until [`Self::with_access`] and no
+    /// input judgment until [`Self::with_inputs`].
     #[must_use]
     pub const fn new(
         journal: &'a Path,
@@ -75,6 +79,7 @@ impl<'a> ResumeAsk<'a> {
             chain_required: false,
             model_override: None,
             access: None,
+            inputs: None,
             from: None,
         }
     }
@@ -122,6 +127,18 @@ impl<'a> ResumeAsk<'a> {
         pin: Option<&'a str>,
     ) -> Self {
         self.access = Some((live, pin));
+        self
+    }
+
+    /// The origin of every input the resumed run binds, by input name
+    /// (#1959): the caller's `--var` and `--inputs-json` bindings, and
+    /// `file` for a workflow default. With them, an input the recorded run
+    /// was given by its caller and this resume does not give refuses. `None`,
+    /// the default, judges nothing: a door that hands the recorded run's own
+    /// inputs to the resumed one, as a resident does for its job.
+    #[must_use]
+    pub const fn with_inputs(mut self, given: Option<&'a BTreeMap<String, InputOrigin>>) -> Self {
+        self.inputs = given;
         self
     }
 
@@ -214,6 +231,15 @@ pub enum ResumeRefusal {
     },
     /// The recorded access lanes moved and no pin declared it.
     AccessMoved(String),
+    /// The recorded run was given inputs by its caller that this resume does
+    /// not give again (#1959): it would run on other values without a word.
+    InputsMissing {
+        /// The inputs left out, by name, sorted.
+        names: Vec<String>,
+        /// The sentence that names each one, how the recorded run was given
+        /// it, and the two ways out.
+        message: String,
+    },
     /// Any other judgment: the journal cannot be read, or it belongs to
     /// another project, workflow, engine or model seat, or it has no chain
     /// where one is required, or `--from` names no task.
@@ -333,9 +359,9 @@ fn trust(
     }
 }
 
-/// What the journal recorded of its project, workflow, engine, model seat
-/// and access, against this resume. Returns the declared compatibility a
-/// cross-version resume rides.
+/// What the journal recorded of its project, workflow, engine, model seat,
+/// inputs and access, against this resume. Returns the declared
+/// compatibility a cross-version resume rides.
 fn judge_recording(
     ask: &ResumeAsk<'_>,
     events: &[Event],
@@ -375,6 +401,7 @@ fn judge_recording(
         }
         ModelVerdict::Refuse(message) => return Err(ResumeRefusal::Refused(message)),
     }
+    judge_given_inputs(ask, events)?;
     if let Some((live, pin)) = ask.access {
         let recorded = crate::resume::trace_access_lanes(events);
         match crate::resume::judge_access(recorded.as_ref(), live, pin) {
@@ -387,6 +414,24 @@ fn judge_recording(
         }
     }
     Ok(compat)
+}
+
+/// The inputs the journal's run was given by its caller, against the ones
+/// this resume gives (#1959). A door that declared none is not judged.
+fn judge_given_inputs(ask: &ResumeAsk<'_>, events: &[Event]) -> Result<(), ResumeRefusal> {
+    let Some(given) = ask.inputs else {
+        return Ok(());
+    };
+    let recorded = crate::resume::trace_input_origins(events).map_err(ResumeRefusal::Refused)?;
+    let paused = events
+        .iter()
+        .any(|event| event.kind == EventKind::WorkflowPaused);
+    match crate::resume::judge_inputs(recorded.as_ref(), ask.workflow, given, paused) {
+        InputsVerdict::Missing { names, message } => {
+            Err(ResumeRefusal::InputsMissing { names, message })
+        }
+        InputsVerdict::Proceed => Ok(()),
+    }
 }
 
 /// The lane a resolved access plan runs each model on, as a journal's boot

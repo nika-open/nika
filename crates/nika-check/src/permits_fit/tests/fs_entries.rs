@@ -330,31 +330,45 @@ fn a_path_outside_the_workspace_gets_the_reading_without_an_entry() {
 /// The sentence is about a path the engine opens. An `exec:` child is judged
 /// by the OS jail, which binds the literal prefix of an entry
 /// ([`Permits::jail_admits_read`]): there an entry without a wildcard opens
-/// the folder it names, and an entry the launcher cannot bind (it begins with
-/// `[`) opens nothing, with or without `/**`. A script refused under such an
-/// entry is neither told the one-path reading nor offered a builtin's entry.
+/// the folder it names, whatever its name holds (`[`, `]` and `?` are literal
+/// characters of an entry). A script under such an entry is admitted for the
+/// child, where a builtin on the same entry and path is told the one-path
+/// reading. A script beside the folder is refused, and is neither told that
+/// reading nor offered a builtin's entry.
 #[test]
-fn an_exec_child_is_not_told_the_builtin_reading() {
-    let (entry, script) = ("[2024]/reports", "[2024]/reports/run.sh");
-    let yaml = format!(
-        "nika: w\npermits:\n  exec: [bash]\n  fs: {{ read: {} }}\ntasks:\n  t:\n    exec:\n      command: {}\n",
-        serde_json::json!([entry]),
-        serde_json::json!(["bash", script]),
-    );
-    let found: Vec<_> = escapes_of(&yaml)
-        .into_iter()
-        .filter(|e| e.category == "fs")
-        .collect();
-    assert_eq!(found.len(), 1, "the jail opens nothing here: {found:?}");
-    let child = &found[0].detail;
-    assert!(!child.contains("names one path"), "{child}");
-    assert!(!child.contains("/**`"), "no entry is offered: {child}");
+fn an_exec_child_reads_an_exact_entry_as_the_folder_it_names() {
+    let entry = "[2024]/reports";
+    let child = |script: &str| -> Vec<CapabilityEscape> {
+        let yaml = format!(
+            "nika: w\npermits:\n  exec: [bash]\n  fs: {{ read: {} }}\ntasks:\n  t:\n    exec:\n      command: {}\n",
+            serde_json::json!([entry]),
+            serde_json::json!(["bash", script]),
+        );
+        escapes_of(&yaml)
+            .into_iter()
+            .filter(|e| e.category == "fs")
+            .collect()
+    };
+    let under = "[2024]/reports/run.sh";
+    let found = child(under);
     assert!(
-        child.contains("keep the path inside the declared fs.read ([2024]/reports)"),
-        "{child}"
+        found.is_empty(),
+        "the jail binds the folder the entry names: {found:?}"
     );
+    let found = child("[2024]/other/run.sh");
+    assert_eq!(found.len(), 1, "a script beside the folder: {found:?}");
+    assert_eq!(
+        found[0].detail,
+        inside(
+            "`bash`",
+            "[2024]/other/run.sh",
+            "fs.read",
+            "keep the path inside the declared fs.read ([2024]/reports)"
+        )
+    );
+    assert!(found[0].fix.is_none(), "no entry is offered");
     // the same entry and path through a builtin get the reading
-    let builtin = refusal("nika:read", "read", &[entry], script);
+    let builtin = refusal("nika:read", "read", &[entry], under);
     assert!(
         builtin.contains(&names_one_path("nika:read", "read", entry)),
         "{builtin}"

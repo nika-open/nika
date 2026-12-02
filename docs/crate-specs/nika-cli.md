@@ -79,6 +79,11 @@ values retain runtime code `NIKA-1708`. Other codes are `invalid_inputs_channel`
 refusal uses the same envelope and names the pair the shared per-pair law
 faults: `unknown_input`, `input_type_mismatch`, or that fault's own slug
 (`malformed`, `env_unset`, `env_undeclared_in_ci`, `env_name_missing`).
+A `--resume` that leaves out an input the recorded run was given by its
+caller is refused with `resume_input_missing`, exit 3, before
+`workflow_started` and trace creation. A `required` input left out never
+reaches that judgment: the required-input admission refuses it first
+(`NIKA-1708`, exit 3).
 
 `--sdk-identity` advertises `inputsLiteral`; HTTP retains `jobInputs`.
 The SDK must test capability presence before admission and handle early pipe

@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8404
+  classified_files: 8429
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5145
+    authored: 5170
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 957a2cdf3cb6223fd9b22326cdb302e748603f3e105f5ae11cd06e32058e9b15
+  aggregate_sha256: d9896bad2085124ffc96240e72bc00ef1e087a0f161a2796f131ad9807077726
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2551
-  aggregate_sha256: da17ac680bca11153c3d533af3b5e04f041d33de3d4c4bc502f3cc9cce1fcd90
+  match_count: 2565
+  aggregate_sha256: 40aa5f3163177b2b17952f4365be86e05cfc434c6d13214318405f1200a8735e
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 898
-  aggregate_sha256: 234a6522daeb772394b15593013295a75dbbf8888ed353b14106bfb7f4378edc
+  match_count: 901
+  aggregate_sha256: 955f8aaa14068b3560351c9b5b3092f6f874cc0327358012bb9042326f6b140e
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 715
-  aggregate_sha256: 4c4ea0708077c3c22cff47dede27773a26c2f7197fa1b161903cce8edbeee1f2
+  aggregate_sha256: 85d21bdda143b043f0faa1e260719e4ff490dba3b7ecd4dae86ff0e5647af828
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -173,7 +173,7 @@ patterns:
 - glob: "docs/adr/**"
   class: authored
   match_count: 121
-  aggregate_sha256: 3412a7dec4d750e49f631d5e38bdc13b474503c627fe33cc4a5e8551ea067ac9
+  aggregate_sha256: f330b6b6015cf4b59c3c7748256b7b0bf28945a0e80a4564c3ea3d0bfd6097e2
   evidence: "per-decision records authored at decision time (scripts/adr/new.sh scaffolds · adr-seal-check hook seals); index.toml excepted in files:"
 - glob: "docs/testimonials/**"
   class: testimonial
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 4831d3dc163f5cbcb00e8f613b1fb2e7d1af075fb741730e4825bf21b137d6d1
+  aggregate_sha256: 4af4b60ffa2ad30fc8a1692e1516961ab39be8b46864b62ea6eee9dd9ae441d8
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: d953e5f1a750e47186b7984a194ca5962fce001c77aec369cbff29d386b23667
+  aggregate_sha256: 4417f30abf561a8ae290e562a75417e61f36cad12d597617464f9130543a6aad
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 46
-  aggregate_sha256: 8c67355dcd05c17f658aba87e60fd938d32f85d8af9b83dec1ebf57d9c7eada2
+  match_count: 54
+  aggregate_sha256: 4667a7a894ee72d89b69bea1a2e655747bca8216b28d7cb4923c2afe7dcf77bf
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

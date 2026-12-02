@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A task whose recovery awaits a later task holds its dependents (spec 03
+//! §admit: a task is admitted once every edge producer settled). The
+//! dependent of a parked task used to reach the gate in its own wave with
+//! no record for that producer and settle cancelled, while the recovery
+//! succeeded afterwards. Here the recover target sits three hops deep
+//! (`base` → `mid` → `source`), so it settles in a LATER wave than the
+//! dependent's, which is the shape the older await tests never built.
+
+use std::num::NonZeroUsize;
+
+use nika_kernel::process::{ShellCommand, ShellError, ShellResult};
+use nika_kernel::tool_executor::ToolResult;
+use nika_kernel_mock::{
+    MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
+};
+use nika_providers::{ProviderRegistry, ProvidersConfig};
+use nika_verb_agent::AgentVerb;
+use nika_verb_exec::ExecVerb;
+use nika_verb_invoke::InvokeVerb;
+
+use super::frame_at;
+use crate::*;
+
+/// The recover target three hops deep, the failing task, and a chain of
+/// two dependents of it. Waves: {risky, base} · {mid, sink} · {source, tail}.
+const HELD: &str = r#"
+nika: recover-hold-dependent
+permits: { exec: true }
+tasks:
+  risky:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  base:
+    exec: { command: ["echo", "base"] }
+  mid:
+    with: { v: "${{ tasks.base.output }}" }
+    exec: { command: ["mid", "${{ with.v }}"] }
+  source:
+    with: { v: "${{ tasks.mid.output }}" }
+    exec: { command: ["source", "${{ with.v }}"] }
+  sink:
+    with: { v: "${{ tasks.risky.output }}" }
+    exec: { command: ["use", "${{ with.v }}"] }
+  tail:
+    with: { v: "${{ tasks.sink.output }}" }
+    exec: { command: ["finish", "${{ with.v }}"] }
+outputs:
+  sink: ${{ tasks.sink.output }}
+  tail: ${{ tasks.tail.output }}
+"#;
+
+/// A shell that records every call and, once a named program runs, cancels
+/// the run as the operator would: the boundary after that wave sees it.
+#[derive(Clone)]
+struct Shell {
+    mock: MockShell,
+    stop_at: Option<(&'static str, CancelCtx)>,
+}
+
+impl ShellRunDyn for Shell {
+    async fn run(&self, command: ShellCommand) -> Result<ShellResult, ShellError> {
+        if let Some((program, cancel)) = &self.stop_at
+            && command.program == *program
+        {
+            cancel.cancel();
+        }
+        self.mock.run(command).await
+    }
+}
+
+/// What one run is given beside its workflow.
+struct Rig {
+    shell: MockShell,
+    tools: MockToolExecutor,
+    cap: Option<usize>,
+    stop_at: Option<&'static str>,
+    pause: bool,
+}
+
+impl Rig {
+    fn new(shell: MockShell) -> Self {
+        Self {
+            shell,
+            tools: MockToolExecutor::new(),
+            cap: None,
+            stop_at: None,
+            pause: false,
+        }
+    }
+}
+
+/// The parse → check → run chain over mock seams, with the operator's stop
+/// and the prompt pause available.
+async fn run_rig(yaml: &str, rig: Rig) -> (RunOutcome, Vec<Event>) {
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "fixture passes the ladder: {report:?}");
+    let cancel = CancelCtx::new();
+    let shell = Shell {
+        mock: rig.shell,
+        stop_at: rig.stop_at.map(|program| (program, cancel.clone())),
+    };
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(rig.tools)));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(shell)),
+        Arc::clone(&invoke),
+        nika_verb_infer::InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::new(rig.cap.and_then(NonZeroUsize::new), 0),
+    )
+    .with_cancel(cancel)
+    .with_prompt_pause(rig.pause);
+    let mut stamper = DeterministicStamper::new();
+    let mut sink = VecSink::new();
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        runtime.run(&wf, &report, &mut stamper, &mut sink),
+    )
+    .await
+    .expect("the run ends: no wait lasts forever")
+    .expect("clean run");
+    (outcome, sink.into_events())
+}
+
+fn is_task(event: &Event, task: &str) -> bool {
+    event
+        .fields
+        .iter()
+        .any(|f| matches!(&f.value, FieldValue::String(s) if f.key == "task" && s == task))
+}
+
+fn text<'e>(event: &'e Event, key: &str) -> Option<&'e str> {
+    event.fields.iter().find_map(|f| match &f.value {
+        FieldValue::String(s) if f.key == key => Some(s.as_str()),
+        _ => None,
+    })
+}
+
+/// Every terminal frame of `task`, in stream order.
+fn terminals(events: &[Event], task: &str) -> Vec<EventKind> {
+    const TERMINAL: [EventKind; 4] = [
+        EventKind::TaskCompleted,
+        EventKind::TaskFailed,
+        EventKind::TaskCancelled,
+        EventKind::TaskSkipped,
+    ];
+    events
+        .iter()
+        .filter(|e| TERMINAL.contains(&e.kind) && is_task(e, task))
+        .map(|e| e.kind)
+        .collect()
+}
+
+/// The `TaskCancelled` frame of `task`: its note and the producer it names.
+fn cancelled(events: &[Event], task: &str) -> (String, Option<String>) {
+    let frame = &events[frame_at(events, EventKind::TaskCancelled, task)];
+    (
+        text(frame, "note").unwrap_or_default().to_owned(),
+        text(frame, "blocked_by").map(str::to_owned),
+    )
+}
+
+/// The program and arguments of every shell call, in call order.
+fn calls(shell: &MockShell) -> Vec<Vec<String>> {
+    shell
+        .executed_commands()
+        .into_iter()
+        .map(|c| std::iter::once(c.program).chain(c.args).collect())
+        .collect()
+}
+
+/// The repro: the dependent runs once the recovery settled, with the
+/// recovered value, and its own dependent after it. Nothing is cancelled,
+/// the outputs carry real values, and the stream is the same for any cap.
+#[tokio::test]
+async fn a_dependent_of_a_parked_task_runs_with_the_recovered_value() {
+    let mut streams: Vec<Vec<Event>> = Vec::new();
+    for cap in [Some(1), Some(2), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "boom")
+            .enqueue_ok("base\n")
+            .enqueue_ok("mid\n")
+            .enqueue_ok("42\n")
+            .enqueue_ok("used\n")
+            .enqueue_ok("tailed\n");
+        let mut rig = Rig::new(shell.clone());
+        rig.cap = cap;
+        let (outcome, events) = run_rig(HELD, rig).await;
+
+        assert!(outcome.ok, "the recovery repaired the run (cap {cap:?})");
+        let record = |id: &str| &outcome.records[id];
+        assert_eq!(record("risky").status, TaskStatus::Success);
+        assert_eq!(record("risky").cause, TerminalCause::Recovered);
+        assert_eq!(record("risky").output, Value::String("42".into()));
+        for id in ["base", "mid", "source", "sink", "tail"] {
+            assert_eq!(
+                record(id).status,
+                TaskStatus::Success,
+                "`{id}` (cap {cap:?})"
+            );
+            assert_eq!(
+                record(id).cause,
+                TerminalCause::Normal,
+                "`{id}` (cap {cap:?})"
+            );
+        }
+        assert_eq!(outcome.outputs["sink"], Value::String("used".into()));
+        assert_eq!(outcome.outputs["tail"], Value::String("tailed".into()));
+        let calls = calls(&shell);
+        assert_eq!(
+            calls[4..],
+            [
+                vec!["use".to_owned(), "42".to_owned()],
+                vec!["finish".to_owned(), "used".to_owned()]
+            ],
+            "the dependent received the recovered value (cap {cap:?}): {calls:?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.kind == EventKind::TaskCancelled),
+            "no task is cancelled (cap {cap:?})"
+        );
+        for id in ["risky", "base", "mid", "source", "sink", "tail"] {
+            assert_eq!(
+                terminals(&events, id),
+                [EventKind::TaskCompleted],
+                "one terminal frame for `{id}` (cap {cap:?})"
+            );
+        }
+        let order = [
+            frame_at(&events, EventKind::TaskCompleted, "source"),
+            frame_at(&events, EventKind::TaskRecovered, "risky"),
+            frame_at(&events, EventKind::TaskCompleted, "risky"),
+            frame_at(&events, EventKind::TaskStarted, "sink"),
+            frame_at(&events, EventKind::TaskCompleted, "sink"),
+            frame_at(&events, EventKind::TaskStarted, "tail"),
+            frame_at(&events, EventKind::TaskCompleted, "tail"),
+        ];
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "source settles, the recovery settles, then the dependents run: {order:?}"
+        );
+        let settlement = outcome.settlement.tasks.expect("the tally");
+        assert_eq!(
+            (settlement.total, settlement.ok, settlement.recovered),
+            (6, 6, 1)
+        );
+        streams.push(events);
+    }
+    assert!(
+        streams.windows(2).all(|w| w[0] == w[1]),
+        "the cap never leaks into the stream (ordered-settlement law)"
+    );
+}
+
+/// A recovery that fails once its target settled fails the task, and its
+/// dependents are cancelled AFTER that failure, naming it: the gate judges
+/// the final state, never the missing record of a task still waiting.
+#[tokio::test]
+async fn a_dependent_of_a_failed_recovery_is_cancelled_after_it_settles() {
+    let yaml = HELD.replace("tasks.source.output }}", "tasks.source.output.missing }}");
+    let shell = MockShell::new()
+        .enqueue_fail(1, "boom")
+        .enqueue_ok("base\n")
+        .enqueue_ok("mid\n")
+        .enqueue_ok("42\n");
+    let (outcome, events) = run_rig(&yaml, Rig::new(shell.clone())).await;
+
+    assert!(!outcome.ok, "the recovery failed, so the task failed");
+    assert_eq!(outcome.records["risky"].status, TaskStatus::Failure);
+    let code = &outcome.records["risky"].error.as_ref().expect("error").code;
+    assert!(code.starts_with("NIKA-VAR-"), "the render failure: {code}");
+    for (id, producer) in [("sink", "risky"), ("tail", "sink")] {
+        assert_eq!(outcome.records[id].status, TaskStatus::Cancelled, "`{id}`");
+        assert_eq!(outcome.records[id].cause, TerminalCause::Upstream, "`{id}`");
+        assert_eq!(terminals(&events, id), [EventKind::TaskCancelled], "`{id}`");
+        let (note, blocked_by) = cancelled(&events, id);
+        assert_eq!(note, "gate: an edge did not admit", "`{id}`");
+        assert_eq!(blocked_by.as_deref(), Some(producer), "`{id}`");
+    }
+    assert_eq!(terminals(&events, "risky"), [EventKind::TaskFailed]);
+    let failed = frame_at(&events, EventKind::TaskFailed, "risky");
+    let sink = frame_at(&events, EventKind::TaskCancelled, "sink");
+    let tail = frame_at(&events, EventKind::TaskCancelled, "tail");
+    assert!(
+        frame_at(&events, EventKind::TaskCompleted, "source") < failed && failed < sink,
+        "the dependent is judged after the recovery settled"
+    );
+    assert!(sink < tail, "the cascade follows the graph");
+    assert_eq!(calls(&shell).len(), 4, "neither dependent ran");
+}
+
+/// `after:` entries on a task whose recovery awaits a later task are judged
+/// on its FINAL state: it recovered, so `success` and `terminal` run and
+/// `failure` is cancelled, after the recovery settled.
+#[tokio::test]
+async fn after_edges_on_a_parked_task_judge_its_final_state() {
+    let yaml = r#"
+nika: recover-hold-after
+permits: { exec: true }
+tasks:
+  risky:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  base:
+    exec: { command: ["echo", "base"] }
+  mid:
+    after: { base: success }
+    exec: { command: ["mid"] }
+  source:
+    after: { mid: success }
+    exec: { command: ["source"] }
+  on_ok:
+    after: { risky: success }
+    exec: { command: ["ok"] }
+  on_fail:
+    after: { risky: failure }
+    exec: { command: ["fail"] }
+  on_any:
+    after: { risky: terminal }
+    exec: { command: ["any"] }
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "boom")
+            .enqueue_ok("base\n")
+            .enqueue_ok("mid\n")
+            .enqueue_ok("42\n")
+            .enqueue_ok("ok\n")
+            .enqueue_ok("any\n");
+        let mut rig = Rig::new(shell.clone());
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(outcome.ok, "cap {cap:?}");
+        assert_eq!(outcome.records["risky"].cause, TerminalCause::Recovered);
+        assert_eq!(outcome.records["on_ok"].status, TaskStatus::Success);
+        assert_eq!(outcome.records["on_any"].status, TaskStatus::Success);
+        assert_eq!(outcome.records["on_fail"].status, TaskStatus::Cancelled);
+        let (note, blocked_by) = cancelled(&events, "on_fail");
+        assert_eq!(note, "gate: an edge did not admit");
+        assert_eq!(blocked_by.as_deref(), Some("risky"));
+        let settled = frame_at(&events, EventKind::TaskCompleted, "risky");
+        assert!(settled < frame_at(&events, EventKind::TaskStarted, "on_ok"));
+        assert!(settled < frame_at(&events, EventKind::TaskCancelled, "on_fail"));
+        assert!(settled < frame_at(&events, EventKind::TaskStarted, "on_any"));
+        let programs: Vec<String> = calls(&shell).into_iter().map(|c| c[0].clone()).collect();
+        assert_eq!(programs[4..], ["ok", "any"], "cap {cap:?}");
+    }
+}
+
+/// Two parked producers, one of them parked on the other (a chain), and a
+/// fan-out downstream: the dependent waits for BOTH recoveries, the
+/// fan-out (one task, held as a whole) waits for the dependent, and each
+/// runs with the recovered values.
+#[tokio::test]
+async fn a_dependent_waits_for_every_parked_producer() {
+    let yaml = r#"
+nika: recover-hold-several
+permits: { exec: true }
+tasks:
+  r1:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.r2.output }}
+  r2:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  base:
+    exec: { command: ["echo", "base"] }
+  mid:
+    after: { base: success }
+    exec: { command: ["mid"] }
+  source:
+    after: { mid: success }
+    exec: { command: ["source"] }
+  both:
+    with: { a: "${{ tasks.r1.output }}", b: "${{ tasks.r2.output }}" }
+    exec: { command: ["both", "${{ with.a }}", "${{ with.b }}"] }
+  fan:
+    with: { v: "${{ tasks.both.output }}" }
+    for_each: { items: ["i", "j"] }
+    exec: { command: ["each", "${{ item }}", "${{ with.v }}"] }
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "r1 boom")
+            .enqueue_fail(2, "r2 boom")
+            .enqueue_ok("base\n")
+            .enqueue_ok("mid\n")
+            .enqueue_ok("42\n")
+            .enqueue_ok("joined\n")
+            .enqueue_ok("each\n")
+            .enqueue_ok("each\n");
+        let mut rig = Rig::new(shell.clone());
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(outcome.ok, "cap {cap:?}");
+        for id in ["r1", "r2"] {
+            assert_eq!(
+                outcome.records[id].cause,
+                TerminalCause::Recovered,
+                "`{id}`"
+            );
+            assert_eq!(
+                outcome.records[id].output,
+                Value::String("42".into()),
+                "`{id}`"
+            );
+        }
+        assert_eq!(outcome.records["both"].status, TaskStatus::Success);
+        assert_eq!(outcome.records["fan"].status, TaskStatus::Success);
+        assert_eq!(
+            outcome.records["fan"].output,
+            serde_json::json!(["each", "each"])
+        );
+        let calls = calls(&shell);
+        assert!(
+            calls.contains(&vec!["both".into(), "42".into(), "42".into()]),
+            "the dependent read both recovered values (cap {cap:?}): {calls:?}"
+        );
+        let each: Vec<&Vec<String>> = calls.iter().filter(|c| c[0] == "each").collect();
+        assert_eq!(each.len(), 2, "every item ran (cap {cap:?})");
+        assert!(each.iter().all(|c| c[2] == "joined"), "{each:?}");
+        let order = [
+            frame_at(&events, EventKind::TaskCompleted, "r2"),
+            frame_at(&events, EventKind::TaskCompleted, "r1"),
+            frame_at(&events, EventKind::TaskStarted, "both"),
+            frame_at(&events, EventKind::TaskCompleted, "both"),
+            frame_at(&events, EventKind::TaskStarted, "fan"),
+        ];
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "cap {cap:?}: {order:?}"
+        );
+        assert!(!events.iter().any(|e| e.kind == EventKind::TaskCancelled));
+    }
+}
+
+/// A fold over a group with a member whose recovery awaits a later task
+/// waits for that recovery too (a fold is one fan-in edge per member): it
+/// folds the recovered record, not a missing one.
+#[tokio::test]
+async fn a_fold_over_a_parked_member_waits_for_its_recovery() {
+    let yaml = r#"
+nika: recover-hold-fold
+permits: { exec: true }
+tasks:
+  risky:
+    group: legs
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  calm:
+    group: legs
+    exec: { command: ["echo", "calm"] }
+  base:
+    exec: { command: ["echo", "base"] }
+  mid:
+    after: { base: success }
+    exec: { command: ["mid"] }
+  source:
+    after: { mid: success }
+    exec: { command: ["source"] }
+  fold:
+    with: { legs: "${{ group.legs }}" }
+    exec: { command: ["fold", "${{ with.legs }}"] }
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "boom")
+        .enqueue_ok("calm\n")
+        .enqueue_ok("base\n")
+        .enqueue_ok("mid\n")
+        .enqueue_ok("42\n")
+        .enqueue_ok("folded\n");
+    let (outcome, events) = run_rig(yaml, Rig::new(shell.clone())).await;
+
+    assert!(outcome.ok, "the fold ran over both members");
+    assert_eq!(outcome.records["fold"].status, TaskStatus::Success);
+    let calls = calls(&shell);
+    let fold = calls.last().expect("the fold ran");
+    assert_eq!(fold[0], "fold");
+    let legs: Value = serde_json::from_str(&fold[1]).expect("the fold renders as JSON");
+    let ids: Vec<&str> = legs
+        .as_array()
+        .expect("one array of member records")
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["risky", "calm"], "declaration order");
+    assert_eq!(legs[0]["status"], "success");
+    assert_eq!(legs[0]["output"], "42", "the recovered value");
+    assert!(
+        frame_at(&events, EventKind::TaskCompleted, "risky")
+            < frame_at(&events, EventKind::TaskStarted, "fold")
+    );
+}
+
+/// A cycle through waiting tasks (`f` awaits `x`, `x` needs `g`, `g` awaits
+/// `y`, `y` needs `f`) cannot progress: the run resolves the recoveries by
+/// the workflow-end rule (a recover target that never ran is unresolved),
+/// then judges the waiting tasks. It ends, and every task gets exactly one
+/// terminal frame.
+#[tokio::test]
+async fn a_hold_inside_a_recovery_cycle_still_settles_every_task() {
+    let yaml = r#"
+nika: recover-hold-cycle
+permits: { exec: true }
+tasks:
+  f:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.x.output }}
+  g:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.y.output }}
+  x:
+    with: { v: "${{ tasks.g.output }}" }
+    exec: { command: ["x", "${{ with.v }}"] }
+  y:
+    with: { v: "${{ tasks.f.output }}" }
+    exec: { command: ["y", "${{ with.v }}"] }
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "f boom")
+        .enqueue_fail(2, "g boom");
+    let (outcome, events) = run_rig(yaml, Rig::new(shell.clone())).await;
+
+    assert!(!outcome.ok, "neither recovery had a value to recover with");
+    for id in ["f", "g"] {
+        assert_eq!(outcome.records[id].status, TaskStatus::Failure, "`{id}`");
+        let code = &outcome.records[id].error.as_ref().expect("error").code;
+        assert_eq!(code, "NIKA-VAR-001", "`{id}`: the target never ran");
+        assert_eq!(terminals(&events, id), [EventKind::TaskFailed], "`{id}`");
+    }
+    for (id, producer) in [("x", "g"), ("y", "f")] {
+        assert_eq!(outcome.records[id].status, TaskStatus::Cancelled, "`{id}`");
+        assert_eq!(terminals(&events, id), [EventKind::TaskCancelled], "`{id}`");
+        assert_eq!(
+            cancelled(&events, id).1.as_deref(),
+            Some(producer),
+            "`{id}`"
+        );
+    }
+    assert_eq!(calls(&shell).len(), 2, "only the two failing tasks ran");
+}
+
+/// The operator's stop while a dependent waits: at the boundary the
+/// recovery resolves against what ran (its target never did: it fails),
+/// then every unstarted task, the waiting one included, is cancelled by
+/// the operator. One terminal frame each, the waiting one after the
+/// failure it waited on.
+#[tokio::test]
+async fn an_operator_stop_cancels_a_waiting_task_once() {
+    let shell = MockShell::new()
+        .enqueue_fail(1, "boom")
+        .enqueue_ok("base\n")
+        .enqueue_ok("mid\n");
+    let mut rig = Rig::new(shell.clone());
+    rig.stop_at = Some("mid");
+    let (outcome, events) = run_rig(HELD, rig).await;
+
+    assert!(!outcome.ok);
+    assert_eq!(
+        outcome.settlement.state,
+        nika_event::settlement::RunState::Cancelled
+    );
+    assert_eq!(outcome.records["risky"].status, TaskStatus::Failure);
+    assert_eq!(terminals(&events, "risky"), [EventKind::TaskFailed]);
+    for id in ["sink", "source", "tail"] {
+        assert_eq!(outcome.records[id].status, TaskStatus::Cancelled, "`{id}`");
+        assert_eq!(outcome.records[id].cause, TerminalCause::Operator, "`{id}`");
+        assert_eq!(terminals(&events, id), [EventKind::TaskCancelled], "`{id}`");
+        assert_eq!(
+            cancelled(&events, id).0,
+            "cancelled by the operator",
+            "`{id}`"
+        );
+    }
+    assert!(
+        frame_at(&events, EventKind::TaskFailed, "risky")
+            < frame_at(&events, EventKind::TaskCancelled, "sink")
+    );
+    assert_eq!(calls(&shell).len(), 3, "nothing ran after the stop");
+}
+
+/// A pause while a dependent waits: like the parked task it waits on, it
+/// has not happened yet. It gets no frame and no record, and re-runs on
+/// `--resume`; the siblings that ran keep theirs.
+#[tokio::test]
+async fn a_pause_leaves_a_waiting_task_unemitted() {
+    let yaml = r#"
+nika: recover-hold-pause
+permits: { exec: true, tools: ["nika:prompt"] }
+tasks:
+  risky:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  base:
+    exec: { command: ["echo", "base"] }
+  mid:
+    after: { base: success }
+    exec: { command: ["mid"] }
+  source:
+    after: { mid: success }
+    exec: { command: ["source"] }
+  sink:
+    with: { v: "${{ tasks.risky.output }}" }
+    exec: { command: ["use", "${{ with.v }}"] }
+  ask:
+    after: { base: success }
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "go?" } }
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "boom")
+        .enqueue_ok("base\n")
+        .enqueue_ok("mid\n");
+    let mut blocked = ToolResult::error("ask", "non-interactive and no `default:`");
+    blocked.error_meta = Some(nika_kernel::tool_executor::ToolErrorMeta::new(
+        Some("NIKA-BUILTIN-PROMPT-001".to_owned()),
+        false,
+    ));
+    let mut rig = Rig::new(shell.clone());
+    rig.tools = MockToolExecutor::new().enqueue_ok(blocked);
+    rig.pause = true;
+    let (outcome, events) = run_rig(yaml, rig).await;
+
+    assert_eq!(
+        outcome.paused.as_ref().map(|p| p.task.as_str()),
+        Some("ask")
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == EventKind::WorkflowPaused)
+            .count(),
+        1
+    );
+    for id in ["base", "mid"] {
+        assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+    }
+    for id in ["risky", "sink", "source", "ask"] {
+        assert!(terminals(&events, id).is_empty(), "`{id}` has no frame yet");
+        assert!(
+            !outcome.records.contains_key(id),
+            "`{id}` has no record yet"
+        );
+    }
+}

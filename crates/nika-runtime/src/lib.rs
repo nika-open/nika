@@ -874,10 +874,11 @@ struct EnvelopeValues {
     workflow_name: String,
 }
 
-/// The parked-recovery state for a run — the await table plus the
-/// read-only scope every park/drain resolves against (spec 05 §recover
-/// step 3 · parked on the settle spine, task-id ordered · a pause exit
-/// drops them UNEMITTED, they re-run on `--resume`).
+/// The parked-recovery state for a run — the await table, the tasks
+/// held behind it, plus the read-only scope every park/drain resolves
+/// against (spec 05 §recover step 3 · parked on the settle spine, task-id
+/// ordered · a pause exit drops parks and holds UNEMITTED, they re-run on
+/// `--resume`).
 fn parked_scope<'a>(
     wf: &'a RawWorkflow,
     bags: ValueBags<'a>,
@@ -1012,7 +1013,10 @@ where
     /// Execute the workflow per the report's wave schedule (spec §3).
     ///
     /// Tasks within a wave dispatch concurrently (capped) and settle in
-    /// wave order — the event stream is deterministic for any cap.
+    /// wave order — the event stream is deterministic for any cap. A task
+    /// whose producer awaits a later task to recover waits for that
+    /// recovery and dispatches with a later wave (or a pass after the
+    /// last one), so its gate judges the producer's final state.
     ///
     /// # Errors
     ///
@@ -1103,34 +1107,21 @@ where
         };
         let (mut parked, resolve_scope) = parked_scope(wf, bags, &resume_ctx, jq_clock, run_start);
 
-        for wave in &report.waves {
-            let early = self
-                .run_one_wave(
-                    wave,
-                    (&workflow_name, permits, &types),
-                    &resolve_scope,
-                    &run_ledger,
-                    &mut parked,
-                    (&mut records, &mut ok, &mut cache_hits),
-                    stamper,
-                    sink,
-                )
-                .await?;
-            if let Some(outcome) = early {
-                return Ok(outcome);
-            }
+        let early = self
+            .run_waves(
+                &report.waves,
+                (&workflow_name, permits, &types),
+                &resolve_scope,
+                &run_ledger,
+                &mut parked,
+                (&mut records, &mut ok, &mut cache_hits),
+                stamper,
+                sink,
+            )
+            .await?;
+        if let Some(outcome) = early {
+            return Ok(outcome);
         }
-
-        // Mutual recovery cycles resolve against the final records.
-        recover::resolve_at_end(
-            &resolve_scope,
-            &mut parked,
-            &mut records,
-            &mut ok,
-            &mut cache_hits,
-            stamper,
-            sink,
-        );
 
         Ok(self.close_run(
             wf,
@@ -1178,14 +1169,98 @@ where
         outcome
     }
 
-    /// One wave through the spine: dispatch + streamed settle, then the
-    /// two early-exit boundaries — `Some(outcome)` returns the run NOW
-    /// (a pause · the budget boundary), `None` continues to the next
-    /// wave. The wave-frozen view moves OUT for the wave (same-wave
-    /// tasks never reference each other — checker law — so the
-    /// pipelines read upstream records only) and back in after: the
-    /// settles stream into a side map while the frozen view stays
-    /// borrowed.
+    /// Every wave of the schedule, then the passes that dispatch the tasks
+    /// still held behind a pending recovery, then the workflow-end
+    /// resolution of what is still parked (mutual recovery cycles) —
+    /// `Some(outcome)` when a pause or the budget/operator boundary ended
+    /// the run first.
+    ///
+    /// A pass is a wave with no task of its own: it dispatches the held
+    /// tasks that no longer wait. When every held task waits on a park
+    /// that only a held task could settle (a cycle through waiting tasks),
+    /// the workflow-end rule resolves the parks first. Each pass dispatches
+    /// at least one held task and none adds a hold, so the passes end
+    /// within the task count. A run with no park holds nothing and runs no
+    /// pass.
+    // The scope struct + accumulator trio ARE the settle surface —
+    // mirrors `run_one_wave` itself.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_waves(
+        &self,
+        waves: &[Vec<usize>],
+        names: (
+            &str,
+            Option<&nika_schema::types::Permits>,
+            &BTreeMap<String, nika_types::types::NikaType>,
+        ),
+        resolve_scope: &recover::ResolveScope<'_>,
+        run_ledger: &ledger::RunLedger,
+        parked: &mut recover::ParkedRecoveries,
+        (records, ok, cache_hits): (
+            &mut BTreeMap<String, DataflowTaskRecord>,
+            &mut bool,
+            &mut Vec<String>,
+        ),
+        stamper: &mut dyn Stamper,
+        sink: &mut dyn EventSink,
+    ) -> Result<Option<RunOutcome>, RuntimeError> {
+        let schedule = waves.iter().map(|wave| (wave.as_slice(), false));
+        let passes = std::iter::repeat((&[] as &[usize], true));
+        for (wave, pass) in schedule.chain(passes) {
+            if pass && !parked.holds() {
+                break;
+            }
+            if pass && parked.stalled(resolve_scope.wf) {
+                recover::resolve_at_end(
+                    resolve_scope,
+                    parked,
+                    records,
+                    ok,
+                    cache_hits,
+                    stamper,
+                    sink,
+                );
+            }
+            let accumulators = (&mut *records, &mut *ok, &mut *cache_hits);
+            let early = self
+                .run_one_wave(
+                    wave,
+                    names,
+                    resolve_scope,
+                    run_ledger,
+                    parked,
+                    accumulators,
+                    stamper,
+                    sink,
+                )
+                .await?;
+            if early.is_some() {
+                return Ok(early);
+            }
+        }
+        // Mutual recovery cycles resolve against the final records.
+        recover::resolve_at_end(
+            resolve_scope,
+            parked,
+            records,
+            ok,
+            cache_hits,
+            stamper,
+            sink,
+        );
+        Ok(None)
+    }
+
+    /// One wave through the spine: admission (a task whose producer is
+    /// parked on a recovery or held waits · [`recover`]'s hold), the
+    /// dispatch and its streamed settle, then the two early-exit
+    /// boundaries — `Some(outcome)` returns the run NOW (a pause · the
+    /// budget boundary), `None` continues to the next wave. The
+    /// wave-frozen view moves OUT for the wave (same-wave tasks never
+    /// reference each other — checker law — and admission never releases
+    /// a task beside one it waits on, so the pipelines read upstream
+    /// records only) and back in after: the settles stream into a side
+    /// map while the frozen view stays borrowed.
     // The scope struct + accumulator trio ARE the settle surface —
     // mirrors `dispatch_settle_wave` itself.
     #[allow(clippy::too_many_arguments)]
@@ -1209,10 +1284,11 @@ where
         sink: &mut dyn EventSink,
     ) -> Result<Option<RunOutcome>, RuntimeError> {
         let (wf, bags) = (resolve_scope.wf, resolve_scope.bags);
+        let members = parked.admit(wave, wf);
         let frozen = std::mem::take(records);
         let streamed = self
             .dispatch_settle_wave(
-                wave,
+                &members,
                 wf,
                 &frozen,
                 (bags, permits, types),

@@ -18,16 +18,23 @@
 //! 3. **Retry on the spine** — after every settlement the covered parks
 //!    resolve (transitively: a resolution can cover another park) and
 //!    settle through the ONE emit site (`task_recovered` + terminal).
-//! 4. **Workflow-end** ([`resolve_at_end`]) — parks still waiting after
-//!    the last wave (mutual recovery cycles) resolve against the FINAL
-//!    records where every still-parked task reads as its PRE-recovery
-//!    FAILED record (recovery never rewrites the referent's history).
-//!    Bounded by task count — nothing hangs.
+//! 4. **Hold** ([`hold`]) — a task with a parked producer (or a held
+//!    one) is not dispatched with its wave: it waits, and a later wave or
+//!    a pass after the last wave dispatches it once that producer settled
+//!    (spec 03 · admitted once every edge producer settled). The gate then
+//!    judges the producer's final state, never a missing record.
+//! 5. **Workflow-end** ([`resolve_at_end`]) — parks still waiting after
+//!    the last wave (mutual recovery cycles, or a cycle through held
+//!    tasks once no held task can run) resolve against the FINAL records
+//!    where every still-parked task reads as its PRE-recovery FAILED
+//!    record (recovery never rewrites the referent's history), and a
+//!    recover target that never ran stays unresolved. Bounded by task
+//!    count — nothing hangs.
 //!
-//! Determinism: parks mutate only on the sequential settle spine, the
-//! side table is a `BTreeMap` (task-id order), and resolution consults
-//! nothing but the records — no clocks, signals or timeouts, so the
-//! event stream stays byte-identical for any wave-parallelism cap. On
+//! Determinism: parks and holds mutate only on the sequential settle
+//! spine, the side table is a `BTreeMap` (task-id order), and resolution
+//! consults nothing but the records — no clocks, signals or timeouts, so
+//! the event stream stays byte-identical for any wave-parallelism cap. On
 //! the streamed wave (#412) settles land in a SIDE map the caller
 //! merges after the wave, so the spine's terminal truth during the wave
 //! is `frozen-prior ∪ side-map` — both evolve only on that same spine.
@@ -35,8 +42,11 @@
 //! Boundaries (pinned by tests) · a `for_each` ITERATION never parks
 //! (the fan-out settles as one task — its collector downgrades a pending
 //! classification to the immediate render failure) · a run that PAUSES
-//! (ADR-099) drops its parks unemitted — those tasks simply have not
-//! happened yet and re-run on `--resume`, like the blocked prompt itself.
+//! (ADR-099) drops its parks and holds unemitted — those tasks simply
+//! have not happened yet and re-run on `--resume`, like the blocked
+//! prompt itself · at the budget or operator boundary the parks resolve
+//! against what ran, then every held task settles cancelled with the
+//! other unstarted ones, one frame each.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,9 +97,12 @@ pub(crate) struct ResolveScope<'a> {
 }
 
 /// The settle spine's park table — task-id ordered (`BTreeMap`), so
-/// every drain and the workflow-end pass are deterministic.
+/// every drain and the workflow-end pass are deterministic — and the
+/// tasks held behind it ([`hold`]), in the order they were held.
 pub(crate) struct ParkedRecoveries {
     entries: BTreeMap<String, Parked>,
+    /// Task indices (into `wf.tasks`) whose producer is parked or held.
+    held: Vec<usize>,
 }
 
 /// One parked finish, fully deconstructed (total — no placeholder
@@ -119,6 +132,7 @@ impl ParkedRecoveries {
     pub(crate) fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
+            held: Vec::new(),
         }
     }
 }
@@ -566,6 +580,8 @@ fn recover_template(wf: &RawWorkflow, index: usize) -> Option<&Value> {
 fn task_index(wf: &RawWorkflow, id: &str) -> Option<usize> {
     wf.tasks.iter().position(|t| t.value.id.value == id)
 }
+
+mod hold;
 
 #[cfg(test)]
 mod tests;

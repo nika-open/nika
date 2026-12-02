@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8432
+  classified_files: 8436
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5173
+    authored: 5177
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 36fec8ffacd75c86dab31355c26bf067b6a80e89735ecf63e3c2d930463f5e5e
+  sha256: a54e13c898f03f8330fb247d798cbd7fc15f4e008fbfbcb075188b37efd7a66c
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -89,7 +89,7 @@ files:
     - "docs/adr/adr-*.md YAML frontmatter"
 - path: "fuzz/Cargo.lock"
   class: generated
-  sha256: 70ed3abda7aacab8c93b6e80387c2e24b4a46109038ea3a7155e2cb9481c7d71
+  sha256: 9a34ebb44c3c300b99228026e6a41efcbd80a4a3f23bb954cc15f39d40423c9c
   evidence: "cargo's resolver writes it for the fuzz workspace; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against fuzz/Cargo.toml)"
@@ -152,17 +152,17 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2567
-  aggregate_sha256: 75ef5b54f75a71c5d4f93cceb854c8bd1cede1aa7f3f47dafa2b82ae0b850c62
+  aggregate_sha256: 054410814e82ff0250c00f37108fd859ad0de1bc691c204a6d169338e641a4e9
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
   match_count: 901
-  aggregate_sha256: 006474abf2d03a534a07fea615ebf982204a1ea02837dc234ad6c1328f596778
+  aggregate_sha256: 630940e83b75277ae1842c7f6abb1d1542e3d167f230419252ebc02545bf8a6a
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 715
-  aggregate_sha256: 85d21bdda143b043f0faa1e260719e4ff490dba3b7ecd4dae86ff0e5647af828
+  aggregate_sha256: 33ade3ebfdddb32769dff6800c3f2d9b97628cd5a6407f691d4c08d67124f90e
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 6b8f21018666265c905b7c72aa1b3839a6d39cff58b3a5d80cde713a956ac3e1
+  aggregate_sha256: a49b3bad404df610457b8337dfa9184176944fa7a1c537a08f567f8ce040bf0f
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -193,7 +193,7 @@ patterns:
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: 04c8ec5d9994f6c6b8b7bbbbbc4c256b68adbdb4ff0d6365e28a47bda0cc9d32
+  aggregate_sha256: 7bb6d9f6da6c02dbe253e6766bc9c417ef4c003438ce55e995dccbc5e0713007
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored
@@ -219,7 +219,7 @@ patterns:
 - glob: ".cargo/**"
   class: authored
   match_count: 3
-  aggregate_sha256: b2fc1188ecab270c9a597242574c9e47a54f3afe2c62418bff83d825bf733679
+  aggregate_sha256: 586f0c64c041e1687295d5ea0c1281ef405283725d805013a54c98de23bf0882
   evidence: "cargo config · audit.toml · mutants.toml — hand-kept workspace policy"
 - glob: "media/**"
   class: generated
@@ -241,14 +241,14 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 55
-  aggregate_sha256: edf5664eb612f4e7d146a4e481ba91c05c519228a78bcfbc0f6399a48f4e1f77
+  match_count: 59
+  aggregate_sha256: e9a9e24554500521726d6bf80d5c86acbaa472cae4d55fccd77b1414e94b6b2e
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: 1d8bd9c0c9fa078b148df0562a5a1df9800ee0b251ff227d79b25f9b0718f3f2
+  aggregate_sha256: cde9870df371252584336a5d1b3e1ee96d39408d91b608e8677efa8960c1947c
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored

@@ -227,8 +227,10 @@ read, where an engine that journaled the bytes served the recorded copy.
 What the law leaves outside: the result a run returns through `outputs:` keeps
 its bytes where the run hands it over (its stdout result, and the result a
 server stores for a job), the files the settled writes of a failed run created
-are moved aside as before, and an error message is text a tool wrote, not a
-recorded value.
+are moved aside as before, a gate journals the values its question shows as it
+shows them, and an error message is text, not a recorded value: a jq runtime
+error, which quotes the value it failed on, is bounded at both places a run
+evaluates jq.
 
 ### Rider — the durable human gate (`nika:prompt` pause)
 

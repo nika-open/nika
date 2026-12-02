@@ -64,9 +64,12 @@ of the same run reads them, and the run's result returns them (`--output json`,
 the `run_settled` line that closes a `--json` stream, and the result
 `nika serve` stores for a job in `state.json` under `.nika/serve/jobs/`). The
 files the settled writes of a failed run created, which it moves under
-`.nika/quarantine/`. And an error message, which is text a tool wrote: the
-invoke verb keeps the last 1,024 bytes of a tool's error content, and `nika:jq`
-bounds the runtime error that quotes a value (see `nika-builtin`).
+`.nika/quarantine/`. The values a gate shows with its question (`values` on the
+paused frame, each of at most 1,024 bytes of compact JSON), journaled as shown.
+And an error message, which is text: the invoke verb keeps the last 1,024 bytes
+of a tool's error content, and a jq runtime error, which quotes the value it
+failed on, is bounded at both places a run evaluates jq, the `nika:jq` tool and
+a task's `extract:` bindings (`nika_cap::jq_error_within_bound`).
 
 A record that withholds bytes cannot stand for its task's value, so a resume
 never serves it: a task whose value carries bytes, at any depth, runs again
@@ -88,10 +91,11 @@ withholds them. The reading is by key: a task whose own value carries a
 
 Two readers count what a journaled value withholds. `nika trace reproduce`
 compares both sides through `resume::journaled`, so the same bytes recorded
-inline by one engine and by digest by another are one value; a text no digest
-was taken of is never shown equal across the two. `nika trace flow` sizes an
-edge by the recorded text plus `resume::withheld_len`, the sum of the lengths
-that text states.
+inline by one engine and by digest by another are one value; a marker that
+states no digest (`bytes_withheld: {}`) proves nothing, so a value holding one
+is never shown equal to another, two such markers included. `nika trace flow`
+sizes an edge by the recorded text plus `resume::withheld_len`, the sum of the
+lengths that text states.
 
 `trace_format` is unchanged: the frame grammar and the payload keys are the
 same, and the value names what it withholds.

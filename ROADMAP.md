@@ -155,7 +155,7 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `f0f11bff3` (`f0f11bff321d412fdc411ed1f519290dbf99e82d`)             |
+| HEAD             | `01a4e6c5d` (`01a4e6c5d02e326adb01113bd3db57f4c13cd4fb`)             |
 | workspace        | v0.126.0                                  |
 | crates (workspace)| 90                                              |
 | crates (admitted)| 75                                             |
@@ -167,8 +167,8 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 | L2               | 5                                              |
 | L3               | 4                                              |
 | L4               | 31                                              |
-| lib tests        | (skipped — pass --no-quick to compute)                              |
-| clippy           | (skipped)                              |
+| lib tests        | 15901 passed, 0 failed                              |
+| clippy           | 0 warnings                              |
 
 > **Where it stood · 2026-09-30 (before 0.123).** Engine **v0.121.0** was
 > published (2026-09-25, `d71559be5`): bare `nika` opened the terminal

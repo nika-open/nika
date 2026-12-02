@@ -25,7 +25,7 @@ claim that the current candidate passed tests.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `f0f11bff3` (`f0f11bff321d412fdc411ed1f519290dbf99e82d`)             |
+| HEAD             | `01a4e6c5d` (`01a4e6c5d02e326adb01113bd3db57f4c13cd4fb`)             |
 | workspace        | v0.126.0                                  |
 | crates (workspace)| 90                                              |
 | crates (admitted)| 75                                             |
@@ -37,5 +37,5 @@ claim that the current candidate passed tests.
 | L2               | 5                                              |
 | L3               | 4                                              |
 | L4               | 31                                              |
-| lib tests        | (skipped — pass --no-quick to compute)                              |
-| clippy           | (skipped)                              |
+| lib tests        | 15901 passed, 0 failed                              |
+| clippy           | 0 warnings                              |

@@ -12,6 +12,7 @@
 
 use nika_error::codes::{self, NikaCode};
 use nika_error::traits::NikaErrorCode;
+use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
 use nika_kernel::ai::provider::ProviderError;
 use nika_types::cost::SpendOnFailure;
 
@@ -30,11 +31,13 @@ pub enum VerbInferError {
     },
 
     /// The ACP session of a declared `run.access.protocol: acp` one-shot
-    /// failed the task, typed by its own class (NIKA-1803 unavailable ·
-    /// NIKA-1804 the session died, the one transient row · NIKA-1805
-    /// refused: an unoffered model or effort, a read-back that does not
-    /// hold, a tool beat). The `agent:` twin under the same declaration
-    /// speaks the same codes; never erased into a provider failure.
+    /// failed the task, typed by its own class (unavailable · the session
+    /// died · refused: an unoffered model or effort, a read-back that does
+    /// not hold, a tool beat · the harness reported a failed turn). The
+    /// task's code is the spec's `NIKA-INFER-001`; the class and its
+    /// diagnostic number (NIKA-1803 · NIKA-1804 · NIKA-1805) are the
+    /// record's `details.access`. The `agent:` twin under the same
+    /// declaration speaks the same code and the same details.
     #[error("infer harness: {source}")]
     #[diagnostic(code(nika::access::infer_harness))]
     Harness {
@@ -220,7 +223,8 @@ impl VerbInferError {
     }
 
     /// The record's `details` (spec 05) of a cut answer: the text received and the
-    /// provider's stop reason. Every other failure, and any other error, carries none.
+    /// provider's stop reason. A failure of a declared seat carries its class and diagnostic
+    /// number at `access`. Every other failure, and any other error, carries none.
     #[must_use]
     pub fn details_of(err: &dyn NikaErrorCode) -> Option<serde_json::Value> {
         match err.as_any().downcast_ref::<Self>()? {
@@ -232,9 +236,41 @@ impl VerbInferError {
                 "partial_output": partial_output,
                 "stop_reason": stop_reason,
             })),
+            Self::Harness { source } => Some(access_details(source)),
             _ => None,
         }
     }
+}
+
+/// The `details` of a task a declared seat failed (spec 05): at `access`, the failure's
+/// `class` and the `diagnostic` number `nika explain` knows it by. The task's code is the
+/// spec's `NIKA-INFER-001` whatever the class, so this is where a reader tells them apart. A
+/// failed turn adds the adapter's `category`, whether it offered a retry (`retry_offered`)
+/// and, for a limit, `limit: unattributed`: the adapter does not say which limit it reached.
+fn access_details(source: &HarnessError) -> serde_json::Value {
+    let mut access = serde_json::json!({
+        "class": source.class(),
+        "diagnostic": source.nika_code().to_string(),
+    });
+    if let HarnessError::TurnFailed {
+        category,
+        retry_offered,
+        ..
+    } = source
+    {
+        access["category"] = serde_json::json!(match category {
+            TurnFailureCategory::Limit => "limit",
+            TurnFailureCategory::Request => "request",
+            TurnFailureCategory::Service => "service",
+            TurnFailureCategory::Access => "access",
+            _ => "unknown",
+        });
+        access["retry_offered"] = serde_json::json!(retry_offered);
+        if *category == TurnFailureCategory::Limit {
+            access["limit"] = serde_json::json!("unattributed");
+        }
+    }
+    serde_json::json!({ "access": access })
 }
 
 impl NikaErrorCode for VerbInferError {
@@ -260,21 +296,25 @@ impl NikaErrorCode for VerbInferError {
     /// is the `NIKA-INFER-001` family (a provider-resolution failure) ·
     /// `NIKA-434` → `NIKA-INFER-003` (usage unmetered) · `NIKA-435` →
     /// `NIKA-INFER-004` (empty answer · #651) · `NIKA-436` → `NIKA-INFER-005`
-    /// (answer cut at the output cap). `NIKA-432` (`InvalidParam`)
-    /// has NO spec row (an upstream-reject guard) — it keeps its numeric
-    /// wire form via the trait default.
+    /// (answer cut at the output cap). A failure of a declared seat
+    /// (`Harness`) is `NIKA-INFER-001` too: its diagnostic number is
+    /// internal and rides `details.access`, so `on_codes:` can name the
+    /// failure. `NIKA-432` (`InvalidParam`) has NO spec row (an
+    /// upstream-reject guard) — it keeps its numeric wire form via the
+    /// trait default.
     fn spec_code(&self) -> String {
         match self {
             Self::ProviderCall { .. }
             | Self::SchemaRefused { .. }
             | Self::HarnessAccess { .. }
             | Self::ModelResolution { .. }
-            | Self::AnswerInterrupted { .. } => "NIKA-INFER-001".to_owned(),
+            | Self::AnswerInterrupted { .. }
+            | Self::Harness { .. } => "NIKA-INFER-001".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-INFER-003".to_owned(),
             Self::EmptyAnswer { .. } => "NIKA-INFER-004".to_owned(),
             Self::AnswerCut { .. } => "NIKA-INFER-005".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
-            Self::InvalidParam { .. } | Self::Harness { .. } => self.nika_code().to_string(),
+            Self::InvalidParam { .. } => self.nika_code().to_string(),
         }
     }
 
@@ -286,7 +326,8 @@ impl NikaErrorCode for VerbInferError {
             // The provider interrupted the generation on its side: the next call can be served.
             Self::AnswerInterrupted { .. } => true,
             Self::ProviderCall { source, .. } => source.is_transient(),
-            // Only a session death heals on retry — of the SAME route.
+            // A session death, or a failed turn the adapter offers to retry, heals on
+            // retry — of the SAME route.
             Self::Harness { source } => source.is_transient(),
             // An empty answer at the SAME budget re-asks for the identical
             // failure — the remedy is `max_tokens`, never a retry (#651); a
@@ -526,48 +567,98 @@ mod tests {
         );
     }
 
-    /// The ACP one-shot keeps the harness's own access class (the `agent:`
-    /// twin's codes): its wire form is that code, it carries no spend, and
-    /// only a session death is transient.
+    /// A declared ACP one-shot that fails on its seat speaks the spec's inference code,
+    /// whatever its class (the `agent:` twin does the same): the class and the diagnostic
+    /// number are the record's `details.access`, the number stays what `nika explain` reads,
+    /// it carries no spend, and a session death is the one transient class without a failed
+    /// turn.
     #[test]
-    fn a_harness_failure_keeps_its_access_class() {
-        use nika_kernel::ai::harness::HarnessError;
+    fn a_harness_failure_speaks_the_inference_code_and_details_its_class() {
+        let reason = || "x".to_owned();
         let cases = [
             (
-                HarnessError::Unavailable {
-                    reason: "absent".to_owned(),
-                },
+                HarnessError::Unavailable { reason: reason() },
                 codes::NIKA_1803,
+                "unavailable",
                 false,
             ),
             (
-                HarnessError::Session {
-                    reason: "pipe closed".to_owned(),
-                },
+                HarnessError::Session { reason: reason() },
                 codes::NIKA_1804,
+                "session",
                 true,
             ),
             (
-                HarnessError::Refused {
-                    reason: "a tool beat".to_owned(),
-                },
+                HarnessError::Refused { reason: reason() },
                 codes::NIKA_1805,
+                "refused",
                 false,
             ),
             (
-                HarnessError::Selection {
-                    reason: "an unoffered effort".to_owned(),
-                },
+                HarnessError::Selection { reason: reason() },
                 codes::NIKA_1805,
+                "selection",
                 false,
             ),
         ];
-        for (source, code, transient) in cases {
+        for (source, code, class, transient) in cases {
             let err = VerbInferError::Harness { source };
             assert_eq!(err.nika_code(), code, "{err}");
-            assert_eq!(err.spec_code(), code.to_string(), "{err}");
+            assert_eq!(err.spec_code(), "NIKA-INFER-001", "{err}");
             assert_eq!(err.is_transient(), transient, "{err}");
             assert!(err.spend().is_none(), "{err}");
+            assert_eq!(
+                VerbInferError::details_of(&err),
+                Some(serde_json::json!({"access": {
+                    "class": class, "diagnostic": code.to_string()}})),
+                "{err}"
+            );
+        }
+    }
+
+    /// A failed turn adds what the adapter said of it: its category, whether it offered a
+    /// retry (its transience, and the diagnostic row it reads under) and, for a limit, that
+    /// the limit is not attributed.
+    #[test]
+    fn a_failed_turn_details_the_adapters_category_and_offer() {
+        let failed = |category, retry_offered| VerbInferError::Harness {
+            source: HarnessError::TurnFailed {
+                category,
+                retry_offered,
+                reason: "the harness reported a failed turn".to_owned(),
+            },
+        };
+        let limit = failed(TurnFailureCategory::Limit, false);
+        assert_eq!(limit.spec_code(), "NIKA-INFER-001");
+        assert!(!limit.is_transient());
+        assert_eq!(
+            limit.to_string(),
+            "infer harness: the harness reported a failed turn"
+        );
+        assert_eq!(
+            VerbInferError::details_of(&limit),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "unattributed", "retry_offered": false, "diagnostic": "NIKA-1805"}})
+            )
+        );
+        for (category, word) in [
+            (TurnFailureCategory::Request, "request"),
+            (TurnFailureCategory::Service, "service"),
+            (TurnFailureCategory::Access, "access"),
+            (TurnFailureCategory::Unknown, "unknown"),
+        ] {
+            let err = failed(category, true);
+            assert_eq!(err.spec_code(), "NIKA-INFER-001");
+            assert!(err.is_transient(), "the adapter offered a retry: {err}");
+            assert_eq!(
+                VerbInferError::details_of(&err),
+                Some(
+                    serde_json::json!({"access": {"class": "turn_failed", "category": word,
+                    "retry_offered": true, "diagnostic": "NIKA-1804"}})
+                ),
+                "{word}"
+            );
         }
     }
 }

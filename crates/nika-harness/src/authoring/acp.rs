@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The audited ACP completion profiles (Claude Code · Codex), never a generic agent permission.
 use futures_core::Stream;
-use nika_kernel::ai::harness::{HarnessError, HarnessEvent, HarnessRequest};
+use nika_kernel::ai::harness::{HarnessError, HarnessEvent, HarnessRequest, TurnFailureCategory};
 use nika_kernel::ai::provider::StopReason;
 use serde_json::{Value, json};
 use std::{fmt::Write as _, pin::Pin};
@@ -31,6 +31,18 @@ fn safe_error(error: &HarnessError) -> String {
         // so the author sees the exact option, value and discovered offer.
         HarnessError::Selection { reason } => {
             format!("ACP authoring refused: {reason}; no answer accepted")
+        }
+        // The adapter's report about the turn, told by its own category (a closed word, never
+        // its title): no refusal of the profile, no transport loss.
+        HarnessError::TurnFailed { category, .. } => {
+            let what = match category {
+                TurnFailureCategory::Limit => "a limit it reached, without saying which",
+                TurnFailureCategory::Request => "a request the provider rejected",
+                TurnFailureCategory::Service => "a service failure",
+                TurnFailureCategory::Access => "a denial by the account or a policy",
+                _ => "a failed turn",
+            };
+            format!("ACP authoring failed: the harness reported {what}; no answer accepted")
         }
         _ => "ACP authoring transport ended before a complete answer; no answer accepted".into(),
     }

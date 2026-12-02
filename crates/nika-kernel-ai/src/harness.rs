@@ -864,14 +864,67 @@ pub enum HarnessError {
         /// The refusal, naming the option, the value and the offer.
         reason: String,
     },
+    /// The harness served the turn and reported that it failed: the typed failure an adapter
+    /// attaches to a prompt's result (a limit it reached, a request the provider rejected, a
+    /// service failure). It is the adapter's report about a turn, never a refusal of the
+    /// access: the route was open and the prompt was sent. A failure that asks the person to
+    /// sign in again is [`Self::Unavailable`], not this.
+    #[error("{reason}")]
+    TurnFailed {
+        /// The adapter's own classification, never read from the failure's title.
+        category: TurnFailureCategory,
+        /// Whether the adapter offered to retry the turn: the one fact that makes this
+        /// failure transient.
+        retry_offered: bool,
+        /// What the harness reported, on one bounded line: Nika's words around the adapter's
+        /// title.
+        reason: String,
+    },
+}
+
+/// How an adapter classifies a turn it reports as failed ([`HarnessError::TurnFailed`]).
+/// `#[non_exhaustive]`: an adapter may come to name more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TurnFailureCategory {
+    /// A limit was reached. The adapter does not say which: a turn limit, a quota or a
+    /// budget, a full context and a retry limit all arrive under this one word.
+    Limit,
+    /// The provider rejected the request.
+    Request,
+    /// The service failed (an overload, a provider error the adapter cannot name).
+    Service,
+    /// The account or a policy denied the turn, with no sign-in offered.
+    Access,
+    /// A category this client does not know, or none stated.
+    Unknown,
 }
 
 impl HarnessError {
-    /// Whether retrying may succeed — only a session/transport death is
-    /// transient; an absent binary or a refusal never heals on retry.
+    /// Whether retrying may succeed: a session or transport death, and a failed turn the
+    /// adapter offers to retry. An absent binary, a refusal and a failed turn with no retry
+    /// offered never heal on retry.
     #[must_use]
     pub fn is_transient(&self) -> bool {
-        matches!(self, Self::Session { .. })
+        match self {
+            Self::Session { .. } => true,
+            Self::TurnFailed { retry_offered, .. } => *retry_offered,
+            Self::Unavailable { .. } | Self::Refused { .. } | Self::Selection { .. } => false,
+        }
+    }
+
+    /// The failure's class, one closed word: `unavailable`, `session`, `refused`, `selection`
+    /// or `turn_failed`. A task that fails on a declared access records it at
+    /// `error.details.access.class`.
+    #[must_use]
+    pub fn class(&self) -> &'static str {
+        match self {
+            Self::Unavailable { .. } => "unavailable",
+            Self::Session { .. } => "session",
+            Self::Refused { .. } => "refused",
+            Self::Selection { .. } => "selection",
+            Self::TurnFailed { .. } => "turn_failed",
+        }
     }
 }
 
@@ -1137,6 +1190,61 @@ mod tests {
             }
             .is_transient()
         );
+    }
+
+    /// A failed turn is its own class. The adapter's offer of a retry is its transience and
+    /// picks the diagnostic number it reads under (the session row when a retry may heal it,
+    /// the refusal row otherwise); the category never does. The other four classes keep their
+    /// word and their number.
+    #[test]
+    fn a_failed_turn_is_its_own_class_and_the_offered_retry_is_its_transience() {
+        use nika_error::traits::NikaErrorCode as _;
+        let failed = |category, retry_offered| HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason: "the harness reported a failed turn".into(),
+        };
+        for category in [
+            TurnFailureCategory::Limit,
+            TurnFailureCategory::Request,
+            TurnFailureCategory::Service,
+            TurnFailureCategory::Access,
+            TurnFailureCategory::Unknown,
+        ] {
+            for (retry_offered, number) in [(true, "NIKA-1804"), (false, "NIKA-1805")] {
+                let failure = failed(category, retry_offered);
+                assert_eq!(failure.class(), "turn_failed");
+                assert_eq!(failure.is_transient(), retry_offered, "{category:?}");
+                assert_eq!(failure.nika_code().to_string(), number, "{category:?}");
+                assert_eq!(failure.to_string(), "the harness reported a failed turn");
+            }
+        }
+        let reason = || "x".to_owned();
+        for (error, class, number) in [
+            (
+                HarnessError::Unavailable { reason: reason() },
+                "unavailable",
+                "NIKA-1803",
+            ),
+            (
+                HarnessError::Session { reason: reason() },
+                "session",
+                "NIKA-1804",
+            ),
+            (
+                HarnessError::Refused { reason: reason() },
+                "refused",
+                "NIKA-1805",
+            ),
+            (
+                HarnessError::Selection { reason: reason() },
+                "selection",
+                "NIKA-1805",
+            ),
+        ] {
+            assert_eq!(error.class(), class);
+            assert_eq!(error.nika_code().to_string(), number, "{class}");
+        }
     }
 
     #[test]

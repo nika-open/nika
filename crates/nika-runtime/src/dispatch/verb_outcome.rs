@@ -7,7 +7,7 @@
 //! threaded the lane through both arms); the bodies moved verbatim.
 
 use nika_error::traits::NikaErrorCode;
-use nika_kernel::ai::harness::ModelProvenance;
+use nika_kernel::ai::harness::{HarnessError, ModelProvenance, TurnFailureCategory};
 use nika_types::access::{AccessPlan, AccessRefused};
 use nika_types::cost::UnpricedReason;
 use nika_verb_agent::{AgentEvent, AgentOutput, AgentValue};
@@ -82,20 +82,39 @@ pub(super) fn infer_success(out: InferOutput, access: Option<AccessPlan>) -> Dis
 /// (the error's words · the seat's refusal text rides them), the next
 /// READY path the admission recorded and the one flag that pins it.
 /// The run fails as it always did; nothing falls through onto a metered
-/// path the author did not choose — the frame says what to pin.
+/// path the author did not choose — the frame says what to pin, and the
+/// class of the failure when its typed harness error names one.
 pub(super) fn seat_refused(
     seat_id: &str,
     err: &dyn NikaErrorCode,
     access: Option<&AccessPlan>,
 ) -> AccessRefused {
-    AccessRefused::from_plan(seat_id, err.to_string(), access)
+    let mut refused = AccessRefused::from_plan(seat_id, err.to_string(), access);
+    refused.class = harness_failure(err).map(|failure| failure.class().to_owned());
+    refused
+}
+
+/// The typed harness failure behind an error: the one a verb wraps when a
+/// declared seat failed its task (`agent:` and `infer:` alike), or the
+/// harness failure itself. Every other error holds none.
+fn harness_failure(err: &dyn NikaErrorCode) -> Option<&HarnessError> {
+    let any = err.as_any();
+    if let Some(nika_verb_agent::VerbAgentError::Harness { source, .. }) = any.downcast_ref() {
+        return Some(source);
+    }
+    if let Some(nika_verb_infer::VerbInferError::Harness { source }) = any.downcast_ref() {
+        return Some(source);
+    }
+    any.downcast_ref()
 }
 
 /// `access_refused` only when the error is a proven seat/access
 /// refusal (NIKA-1800..1805, an infer harness-access miss, or a
 /// harness error wrapped as agent inference). A tool, max-turns, or
 /// schema failure after a seat already ran is not a pin: teaching
-/// `--access api` there would lie.
+/// `--access api` there would lie. Nor is a turn the seat served and
+/// reported as failed (a limit it reached, a rejected request, a service
+/// failure): the access was open and the prompt was sent.
 pub(super) fn proven_seat_refusal(
     seat_id: &str,
     err: &dyn NikaErrorCode,
@@ -105,6 +124,11 @@ pub(super) fn proven_seat_refusal(
 }
 
 fn is_proven_access_refusal(err: &dyn NikaErrorCode) -> bool {
+    // A failed turn reads under a refusal's diagnostic number, so its own class decides
+    // first: only the adapter's `access` category says the access itself was denied.
+    if let Some(HarnessError::TurnFailed { category, .. }) = harness_failure(err) {
+        return *category == TurnFailureCategory::Access;
+    }
     let code = err.nika_code();
     if code.category == nika_error::codes::Category::Access {
         return (1800..=1805).contains(&code.num);
@@ -282,7 +306,7 @@ fn seat_facts(seat: nika_verb_agent::SeatReport) -> crate::usage::SeatFacts {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod proven_refusal_tests {
-    use nika_kernel::ai::harness::HarnessError;
+    use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
     use nika_kernel::ai::provider::ProviderError;
     use nika_types::blame::BlamePolarity;
     use nika_types::cost::SpendOnFailure;
@@ -399,5 +423,68 @@ mod proven_refusal_tests {
             !is_proven_access_refusal(&gate),
             "NIKA-1806 is a pause, not a pin"
         );
+    }
+
+    /// A turn the seat served and reported as failed at a limit is no proven refusal, on
+    /// either verb, although it reads under the refusal's diagnostic number: the frame stamps
+    /// nothing to pin. The adapter's own `access` category is the one failed turn that is.
+    /// A refusal keeps its row, which now names its class.
+    #[test]
+    fn a_failed_turn_at_a_limit_is_no_proven_refusal() {
+        let failed = |category| HarnessError::TurnFailed {
+            category,
+            retry_offered: false,
+            reason: "the harness reported a limit it reached".to_owned(),
+        };
+        let agent = |source| VerbAgentError::Harness {
+            source,
+            spend: Box::default(),
+        };
+        let limit = agent(failed(TurnFailureCategory::Limit));
+        assert_eq!(
+            nika_error::traits::NikaErrorCode::nika_code(&limit).to_string(),
+            "NIKA-1805"
+        );
+        assert_eq!(proven_seat_refusal("claude-code", &limit, None), None);
+        let infer = VerbInferError::Harness {
+            source: failed(TurnFailureCategory::Limit),
+        };
+        assert_eq!(proven_seat_refusal("claude-code", &infer, None), None);
+        for category in [
+            TurnFailureCategory::Request,
+            TurnFailureCategory::Service,
+            TurnFailureCategory::Unknown,
+        ] {
+            assert!(
+                !is_proven_access_refusal(&agent(failed(category))),
+                "{category:?}"
+            );
+        }
+        let denied = proven_seat_refusal(
+            "claude-code",
+            &agent(failed(TurnFailureCategory::Access)),
+            None,
+        )
+        .expect("the adapter says the access was denied");
+        assert_eq!(denied.class.as_deref(), Some("turn_failed"));
+        let refused = agent(HarnessError::Refused {
+            reason: "not signed in".to_owned(),
+        });
+        let row = proven_seat_refusal("claude-code", &refused, None).expect("a refusal");
+        assert_eq!(row.class.as_deref(), Some("refused"));
+        assert!(row.witness.contains("not signed in"), "{row:?}");
+        let session = VerbInferError::Harness {
+            source: HarnessError::Session {
+                reason: "wire died".to_owned(),
+            },
+        };
+        let row = proven_seat_refusal("codex", &session, None).expect("a session death");
+        assert_eq!(row.class.as_deref(), Some("session"));
+        // An infer harness-access miss carries no typed harness class.
+        let miss = VerbInferError::HarnessAccess {
+            detail: "not infer-grade".to_owned(),
+        };
+        let row = proven_seat_refusal("gemini-cli", &miss, None).expect("a miss");
+        assert_eq!(row.class, None);
     }
 }

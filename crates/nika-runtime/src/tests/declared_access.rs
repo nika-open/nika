@@ -378,11 +378,23 @@ async fn an_effort_the_selected_model_does_not_offer_refuses_with_zero_prompts()
         .expect("task_failed");
     let detail = text(failed, "detail").expect("detail");
     assert!(
-        detail.contains("NIKA-1805")
+        detail.starts_with("NIKA-INFER-001 · ")
             && detail.contains("`xhigh`")
             && detail.contains("low · medium · high"),
         "{detail}"
     );
+    // The code is the one a workflow names; the class and its diagnostic number are the
+    // record's details, and the proven refusal's row names the class too.
+    let recorded: Value =
+        serde_json::from_str(text(failed, "outcome").expect("outcome")).expect("json");
+    assert_eq!(
+        recorded["payload"]["error"]["details"]["access"],
+        json!({"class": "selection", "diagnostic": "NIKA-1805"})
+    );
+    let refused: Value =
+        serde_json::from_str(text(failed, "access_refused").expect("a refusal")).expect("json");
+    assert_eq!(refused["class"], "selection");
+    assert_eq!(refused["seat"], "codex");
 }
 
 /// The infer role over the codex ACP route is admitted at the gate: its
@@ -439,7 +451,7 @@ impl DynAgentBackend for GoneSeat {
 }
 
 /// `fallback: none` survives a run-time liveness failure: the task fails
-/// with the seat's typed code, and the READY API key is never dialed.
+/// with the seat's typed class, and the READY API key is never dialed.
 #[tokio::test]
 async fn a_seat_lost_at_the_call_fails_typed_and_never_falls_back() {
     let wf = workflow("high", "agent");
@@ -461,7 +473,16 @@ async fn a_seat_lost_at_the_call_fails_typed_and_never_falls_back() {
         .find(|e| e.kind == EventKind::TaskFailed)
         .expect("task_failed");
     let detail = text(failed, "detail").expect("detail");
-    assert!(detail.starts_with("NIKA-1803"), "{detail}");
+    assert!(detail.starts_with("NIKA-INFER-001 · "), "{detail}");
+    let recorded: Value =
+        serde_json::from_str(text(failed, "outcome").expect("outcome")).expect("json");
+    assert_eq!(
+        recorded["payload"]["error"]["details"]["access"],
+        json!({"class": "unavailable", "diagnostic": "NIKA-1803"})
+    );
+    let refused: Value =
+        serde_json::from_str(text(failed, "access_refused").expect("a refusal")).expect("json");
+    assert_eq!(refused["class"], "unavailable");
     assert_eq!(text(failed, "access_id"), Some("codex"));
     assert!(api.captured_requests().is_empty(), "no substitute route");
 }

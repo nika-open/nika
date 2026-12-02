@@ -201,7 +201,7 @@ async fn a_declared_service_tier_reaches_the_session_request_and_the_receipt() {
 }
 
 /// A tier the agent moved after it was applied refuses the answer under the declaration,
-/// like a moved model or effort (NIKA-1805).
+/// like a moved model or effort (the selection class, diagnostic NIKA-1805).
 #[tokio::test]
 async fn a_service_tier_moved_mid_turn_refuses_under_a_declaration() {
     let (verb, _) = seated_moving(None, &["service_tier=off"]);
@@ -211,12 +211,16 @@ async fn a_service_tier_moved_mid_turn_refuses_under_a_declaration() {
         .await
         .expect_err("not produced under the selection");
     assert!(matches!(err, VerbAgentError::Harness { .. }), "{err:?}");
-    assert_eq!(err.spec_code(), "NIKA-1805");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"access": {"class": "selection", "diagnostic": "NIKA-1805"}}))
+    );
     assert!(err.to_string().contains("service_tier=off"), "{err}");
 }
 
 #[tokio::test]
-async fn a_session_refusal_keeps_its_typed_access_code_under_a_declaration() {
+async fn a_session_refusal_keeps_its_typed_class_under_a_declaration() {
     let why = "the harness offers no reasoning effort `xhigh` for model `gpt-6-astra` — it offers: low · medium";
     let (verb, _) = seated(Some(why));
     let err = verb
@@ -224,7 +228,8 @@ async fn a_session_refusal_keeps_its_typed_access_code_under_a_declaration() {
         .await
         .expect_err("refused before the prompt");
     assert!(matches!(err, VerbAgentError::Harness { .. }), "{err:?}");
-    assert_eq!(err.spec_code(), "NIKA-1805");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(err.nika_code().to_string(), "NIKA-1805");
     assert!(err.to_string().contains("low · medium"), "{err}");
     let (verb, _) = seated(Some(why));
     let legacy = verb
@@ -253,8 +258,8 @@ async fn without_a_requirement_no_effort_is_asked_and_no_receipt_rides() {
 }
 
 /// `fallback: none` holds through the turn: a model the agent moved after
-/// it was applied refuses the answer (NIKA-1805); without a declaration the
-/// same move is no refusal.
+/// it was applied refuses the answer (the selection class, diagnostic
+/// NIKA-1805); without a declaration the same move is no refusal.
 #[tokio::test]
 async fn a_model_moved_mid_turn_refuses_under_a_declaration() {
     let (verb, _) = seated_moving(None, &["model=gpt-5.4"]);
@@ -263,7 +268,8 @@ async fn a_model_moved_mid_turn_refuses_under_a_declaration() {
         .await
         .expect_err("not produced under the selection");
     assert!(matches!(err, VerbAgentError::Harness { .. }), "{err:?}");
-    assert_eq!(err.spec_code(), "NIKA-1805");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(err.nika_code().to_string(), "NIKA-1805");
     let text = err.to_string();
     assert!(text.contains("model=gpt-5.4"), "{text}");
     assert!(text.contains("an explicit selection is exact"), "{text}");

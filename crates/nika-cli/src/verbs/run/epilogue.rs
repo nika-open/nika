@@ -258,11 +258,21 @@ pub(super) fn unsafe_to_paste(command: &str) -> Option<char> {
 /// row details), the input of the census-derived seat-escape gate
 /// (`nika_cli_host::probe::print_seat_escape` — printed only when THIS
 /// machine has a signed-in seat).
+///
+/// A task a seat served is no witness: the escape names a seat to pin,
+/// and one already ran the task. Its failure reads `NIKA-INFER-001` like
+/// a missing credential, and under a route the file declares another
+/// seat is refused by that declaration, so the line would teach a dead
+/// end. The terminal frame's `access` says which class served.
 pub(super) fn failure_witnesses(view: &crate::RunView) -> Vec<&str> {
     view.workflow_detail
         .iter()
         .map(String::as_str)
-        .chain(view.rows().iter().map(|row| row.detail.as_str()))
+        .chain(
+            (view.rows().iter())
+                .filter(|row| row.access.as_deref() != Some("harness"))
+                .map(|row| row.detail.as_str()),
+        )
         .collect()
 }
 
@@ -539,6 +549,41 @@ mod tests {
         let mut other = crate::RunView::new();
         other.workflow_detail = Some("NIKA-VAR-001 · unresolved reference".to_owned());
         assert!(!gate(&other));
+    }
+
+    /// A failure a seat served is no witness for the seat escape: the line
+    /// names a seat to pin, and a seat already ran the task (under a route
+    /// the file declares, another seat is refused by that declaration). The
+    /// same words on a task an API path served keep their witness.
+    #[test]
+    fn a_failure_a_seat_served_is_no_witness_for_the_seat_escape() {
+        use nika_types::resource::{KeyValue, Value as RValue};
+
+        let detail = "NIKA-INFER-001 · agent harness: the harness reported a failed turn \
+                      (error · service): the service is overloaded";
+        let failed_on = |access: &str| {
+            let failed = nika_cli_display_demo_bare(nika_event::EventKind::TaskFailed, 1)
+                .with_field(KeyValue::new("task", RValue::String("reply".to_owned())))
+                .with_field(KeyValue::new("detail", RValue::String(detail.to_owned())))
+                .with_field(KeyValue::new("access", RValue::String(access.to_owned())));
+            let mut view = crate::RunView::new();
+            view.apply(&failed);
+            view
+        };
+        let gate = |view: &crate::RunView| {
+            super::failure_witnesses(view)
+                .into_iter()
+                .any(nika_cli_host::probe::auth_class_witness)
+        };
+        assert!(
+            !gate(&failed_on("harness")),
+            "a seat served this task: naming a seat to pin is a dead end"
+        );
+        assert!(gate(&failed_on("api")), "an API path keeps its witness");
+        // The workflow's own detail is no task row: it keeps its witness.
+        let mut view = failed_on("harness");
+        view.workflow_detail = Some("NIKA-1800 · no access path survives admission".to_owned());
+        assert!(gate(&view));
     }
 
     // ── F6 · the `--output json` machine failure envelope ────────────

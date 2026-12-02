@@ -6,13 +6,17 @@
 //! runtime's attempt loop, against the real spawn and the real client.
 //!
 //! - an adapter whose identity probe does not answer inside the probe deadline (a real program
-//!   that sleeps; the clock is paused, so the 30 s deadline passes at once) is unanswered,
-//!   NIKA-1804 and transient: every declared attempt runs;
+//!   that sleeps; the clock is paused, so the 30 s deadline passes at once) is unanswered, the
+//!   session class (diagnostic NIKA-1804) and transient: every declared attempt runs;
 //! - a scripted codex-acp that answers `session/new` with `-32603` (« workspace routing
 //!   discovery timed out », measured on a loaded machine) is a session that did not open: the
 //!   same, and each attempt opens a new session;
 //! - the same answer carrying the adapter's `authentication_failed` kind is a lost sign-in:
-//!   NIKA-1803, final after its one attempt.
+//!   the unavailable class (diagnostic NIKA-1803), final after its one attempt.
+//!
+//! Every one of them fails the task `NIKA-INFER-001`, the code a `retry:` can name: a
+//! `retry.on_codes: [NIKA-INFER-001]` replays a seat failure of any class, a refusal included,
+//! on a declared route as on a pinned seat.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -51,8 +55,8 @@ fn workflow() -> RawWorkflow {
     .expect("the declared shape parses")
 }
 
-/// The plan the CLI resolves for the file alone: a signed-in codex seat, an unused API key.
-fn plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
+/// This machine: a signed-in codex seat, an unused API key.
+fn probes() -> [ProviderProbe; 2] {
     let readiness =
         |priced, locus, class| ProviderReadiness::new(true, true, None, None, priced, locus, class);
     let api = ProviderProbe::new(
@@ -74,15 +78,31 @@ fn plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
         "",
     )
     .with_serves(vec!["openai".to_owned()]);
+    [api, codex]
+}
+
+/// The plan the CLI resolves for the file alone.
+fn plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
     let requirement = (wf.run.as_ref())
         .and_then(|run| run.value.access_requirement())
         .expect("declared");
     nika_providers::resolve_execution_plan_declared(
         &[ModelNeed::new(MODEL, false, true)],
-        &[api, codex],
+        &probes(),
         None,
         VerbNeeds::new(false, true),
         Some(&requirement),
+    )
+}
+
+/// The plan the CLI resolves for a file that declares no route, launched with `--access codex`.
+fn pinned_plan() -> ExecutionAccessPlan {
+    nika_providers::resolve_execution_plan_declared(
+        &[ModelNeed::new(MODEL, false, true)],
+        &probes(),
+        Some("codex"),
+        VerbNeeds::new(false, true),
+        None,
     )
 }
 
@@ -145,7 +165,11 @@ async fn an_unanswered_identity_probe_is_retried_by_a_plain_retry() {
         .with_version_pin(nika_harness::VersionPin::new((0, 16), 1));
     let backend = Arc::new(nika_harness::SpawnedHarness::new(adapter));
     let (error, attempts) = run_on(backend).await;
-    assert_eq!(error.code, "NIKA-1804");
+    assert_eq!(error.code, "NIKA-INFER-001");
+    assert_eq!(
+        error.to_value()["details"]["access"],
+        json!({"class": "session", "diagnostic": "NIKA-1804"})
+    );
     assert!(error.transient);
     assert!(
         error
@@ -216,9 +240,9 @@ async fn an_internal_error_at_session_new_is_retried_and_a_lost_sign_in_is_not()
         "data":{"details":"workspace routing discovery timed out"}});
     let expired = json!({"code":-32603,"message":"Internal error",
         "data":{"errorKind":"authentication_failed"}});
-    for (error, code, transient, attempts) in [
-        (busy, "NIKA-1804", true, 3),
-        (expired, "NIKA-1803", false, 1),
+    for (error, class, diagnostic, transient, attempts) in [
+        (busy, "session", "NIKA-1804", true, 3),
+        (expired, "unavailable", "NIKA-1803", false, 1),
     ] {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let backend = Arc::new(FailingSessions {
@@ -226,14 +250,148 @@ async fn an_internal_error_at_session_new_is_retried_and_a_lost_sign_in_is_not()
             seen: Arc::clone(&seen),
         });
         let (record, reported) = run_on(backend).await;
-        assert_eq!(record.code, code);
+        assert_eq!(record.code, "NIKA-INFER-001", "{class}");
+        assert_eq!(
+            record.to_value()["details"]["access"],
+            json!({"class": class, "diagnostic": diagnostic})
+        );
         assert_eq!(record.transient, transient, "{}", record.message);
-        assert_eq!(reported, json!(attempts), "{code}");
+        assert_eq!(reported, json!(attempts), "{class}");
         let methods = seen.lock().expect("seen").clone();
         assert_eq!(
             methods,
             ["initialize", "session/new"].repeat(attempts),
             "one new session per attempt, never a prompt"
         );
+    }
+}
+
+/// The same task with a `retry:` that names the seat failure's code. `declared` writes the
+/// file's own codex ACP route; without it the seat is the launch's pin.
+fn workflow_naming_the_code(declared: bool) -> RawWorkflow {
+    let access = if declared {
+        "run:\n  access:\n    via: codex\n    protocol: acp\n    fallback: none\n"
+    } else {
+        ""
+    };
+    let yaml = format!(
+        "nika: harness-retry\nmodel: {MODEL}\npermits: {{}}\n{access}tasks:\n  ask:\n    retry: \
+         {{ max_attempts: 2, backoff_ms: 1, on_codes: [NIKA-INFER-001] }}\n    agent:\n      \
+         prompt: \"summarise the invariants\"\n"
+    );
+    nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("the shape parses")
+}
+
+/// A seat that refuses its first `refusals` sessions, then answers. A refusal is never
+/// transient, so a plain `retry:` leaves it final: only a code the task names replays it.
+struct RefusingSeat {
+    refusals: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl DynAgentBackend for RefusingSeat {
+    fn run_agent_boxed(
+        &self,
+        _request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        use nika_kernel::ai::harness::{HarnessEvent, HarnessOutcome};
+        let asked = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let refused = asked < self.refusals;
+        Box::pin(async move {
+            if refused {
+                return Err(HarnessError::Refused {
+                    reason: "the seat declined this session".to_owned(),
+                });
+            }
+            let done = HarnessEvent::Completed {
+                outcome: Box::new(HarnessOutcome::new("three invariants")),
+            };
+            Ok(Box::pin(futures_util::stream::iter([Ok(done)])) as HarnessEventStream)
+        })
+    }
+}
+
+/// One run of [`workflow_naming_the_code`] on a seat that refuses `refusals` sessions: the
+/// outcome, the events, and how many sessions the seat was asked for.
+async fn run_naming_the_code(declared: bool, refusals: usize) -> (RunOutcome, Vec<Event>, usize) {
+    let wf = workflow_naming_the_code(declared);
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "{report:?}");
+    let plan = if declared { plan(&wf) } else { pinned_plan() };
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert_eq!(plan.seat.as_deref(), Some("codex"), "declared {declared}");
+    let seat = Arc::new(RefusingSeat {
+        refusals,
+        asked: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(
+            Arc::new(nika_providers::ProviderRegistry::without_http(
+                nika_providers::ProvidersConfig::new(),
+            )),
+            MODEL,
+        ),
+        AgentVerb::new(
+            Arc::clone(&api),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            MODEL,
+        ),
+        MockClock::new(),
+        RuntimeConfig::default(),
+    )
+    .with_access_plan(plan)
+    .with_harness_backend(
+        Arc::clone(&seat) as Arc<dyn DynAgentBackend>,
+        "codex".into(),
+    )
+    .expect("seated");
+    let mut sink = VecSink::new();
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    assert!(api.captured_requests().is_empty(), "no substitute route");
+    let asked = seat.asked.load(std::sync::atomic::Ordering::SeqCst);
+    (outcome, sink.into_events(), asked)
+}
+
+/// A seat's failure carries the code a task can name. With `on_codes: [NIKA-INFER-001]` a
+/// refusal (final for a plain `retry:`) is replayed and the second session answers, under the
+/// file's declared route as under a pinned seat. A seat that refuses every session leaves that
+/// same code on the record, after both attempts.
+#[tokio::test]
+async fn on_codes_naming_infer_001_retries_a_declared_seat_failure() {
+    for declared in [true, false] {
+        let (outcome, events, asked) = run_naming_the_code(declared, 1).await;
+        let failed: Vec<&str> = (events.iter())
+            .filter(|e| e.kind == EventKind::TaskFailed)
+            .filter_map(|e| e.str_field("detail"))
+            .collect();
+        assert!(
+            outcome.ok,
+            "declared {declared}: the named code replays the refusal: {failed:?}"
+        );
+        assert_eq!(asked, 2, "declared {declared}: one refusal, one answer");
+        let retries = (events.iter())
+            .filter(|e| e.kind == EventKind::TaskRetrying)
+            .count();
+        assert_eq!(retries, 1, "declared {declared}");
+
+        let (outcome, _, asked) = run_naming_the_code(declared, usize::MAX).await;
+        assert!(!outcome.ok, "declared {declared}: every session refused");
+        let error = outcome.records["ask"].error.clone().expect("a failure");
+        assert_eq!(error.code, "NIKA-INFER-001", "declared {declared}");
+        assert!(!error.transient, "declared {declared}: {}", error.message);
+        assert_eq!(asked, 2, "declared {declared}: both attempts ran");
     }
 }

@@ -347,13 +347,8 @@ pub(crate) struct Failure {
 impl Failure {
     /// `message` for a failure whose typed `error` decides the closed identity.
     pub(crate) fn told(message: impl Into<String>, error: &HarnessError) -> Self {
-        let class = match error {
-            HarnessError::Unavailable { .. } => "unavailable",
-            HarnessError::Session { .. } => "session",
-            HarnessError::Refused { .. } => "refused",
-            HarnessError::Selection { .. } => "selection",
-            _ => "unknown",
-        };
+        // The kernel's own closed word: a class added there is named here, never `unknown`.
+        let class = error.class();
         // The one cause a typed constructor names: the sign-in sentinel `signed_out` builds from
         // the adapter's typed kind, compared exactly. No text or elapsed time is read for it.
         let cause = match error {

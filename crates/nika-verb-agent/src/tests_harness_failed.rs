@@ -48,6 +48,9 @@ enum Beat {
     Closed(HarnessOutcome),
     /// The stream's error: the client refused the turn, in these words.
     Refused(&'static str),
+    /// The stream's error: the adapter reported the turn as failed at a limit, with no retry
+    /// offered, in these words.
+    Limit(&'static str),
     /// The stream's error: the session died, in these words.
     Died(&'static str),
     /// The stream's error: the app's sign-in is gone, so the harness is unavailable.
@@ -98,6 +101,11 @@ impl futures_core::Stream for Playback {
                 outcome: Box::new(outcome),
             }),
             Beat::Refused(reason) => Err(HarnessError::Refused {
+                reason: reason.to_owned(),
+            }),
+            Beat::Limit(reason) => Err(HarnessError::TurnFailed {
+                category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
+                retry_offered: false,
                 reason: reason.to_owned(),
             }),
             Beat::Died(reason) => Err(HarnessError::Session {
@@ -229,9 +237,9 @@ fn declared() -> AccessRequirement {
 /// The ACP client's words for a lost sign-in.
 const SIGNED_OUT: &str = "the app's sign-in has expired or was revoked";
 
-/// The client's refusal of a turn claude-agent-acp failed at its turn limit.
-const LIMIT: &str =
-    "the harness reported a failed turn (error · limit): Reached maximum number of turns (1)";
+/// The client's words for a turn claude-agent-acp failed at its turn limit.
+const LIMIT: &str = "the harness reported a limit it reached and does not say which (turns, \
+     budget, context or retries); its report: \"Reached maximum number of turns (1)\"";
 
 /// A turn stopped at its limit, with counts: the report keeps them, their source, the stop, the
 /// context and the model, beside the failure as it was.
@@ -254,8 +262,9 @@ async fn a_stopped_turn_reports_its_counts_and_model() {
     );
 }
 
-/// The turn the client failed under a declared access (`NIKA-1805`), after its record with the
-/// counts sent beside the failure: the report keeps them; the failure is unchanged.
+/// The turn the client failed under a declared access, after its record with the counts sent
+/// beside the failure: the report keeps them; the failure is the limit the adapter reported,
+/// under the code a workflow names and its diagnostic number.
 #[tokio::test]
 async fn a_turn_the_client_failed_reports_the_counts_sent_with_it() {
     let mut input = AgentInput::new("audit");
@@ -266,9 +275,11 @@ async fn a_turn_the_client_failed_reports_the_counts_sent_with_it() {
         Some(counts(336, 150, 2000, 64)),
     );
     left.notices = 2;
-    let beats = vec![Beat::Chunk, Beat::Failed(left), Beat::Refused(LIMIT)];
+    let beats = vec![Beat::Chunk, Beat::Failed(left), Beat::Limit(LIMIT)];
     let (err, reports) = failed(input, beats).await;
-    assert_eq!(err.spec_code(), "NIKA-1805");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(err.nika_code().to_string(), "NIKA-1805");
+    assert!(!err.to_string().contains("refused"), "{err}");
     assert!(
         err.to_string()
             .contains("Reached maximum number of turns (1)")
@@ -302,7 +313,8 @@ async fn a_prompted_turn_without_a_record_is_one_call_of_unknown_counts() {
 /// no call, no report.
 #[tokio::test]
 async fn a_task_refused_before_its_prompt_reports_no_call() {
-    let (err, reports) = failed(AgentInput::new("audit"), vec![Beat::Refused(LIMIT)]).await;
+    let unopened = Beat::Refused("this session cannot be opened");
+    let (err, reports) = failed(AgentInput::new("audit"), vec![unopened]).await;
     assert_eq!(err.spec_code(), "NIKA-INFER-001");
     assert_eq!(reports, Vec::<AgentEvent>::new());
     let mut input = AgentInput::new("audit");
@@ -348,7 +360,7 @@ async fn a_failed_repair_reports_the_counts_of_both_prompts() {
         (
             vec![
                 Beat::Failed(turn("still", None, second.clone())),
-                Beat::Refused(LIMIT),
+                Beat::Limit(LIMIT),
             ],
             summed.clone(),
             None,

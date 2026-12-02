@@ -999,6 +999,9 @@ pub const NIKA_1802: NikaCode = NikaCode {
 /// or the app's sign-in expired. Dummy-readable: install the CLI or sign
 /// in again in the app, or choose an API key or a local engine instead.
 /// A probe that started and did not answer in time is NIKA-1804, never this.
+/// At admission it is the run's code; on a task that fails at run it is a
+/// diagnostic (`error.details.access.diagnostic`) and the task's code is the
+/// spec's `NIKA-INFER-001`.
 pub const NIKA_1803: NikaCode = NikaCode {
     num: 1803,
     category: Category::Access,
@@ -1008,7 +1011,9 @@ pub const NIKA_1803: NikaCode = NikaCode {
 /// NIKA-1804: The harness session died mid-run (process exit · wire
 /// breakdown), a probe of the CLI did not answer inside the probe deadline,
 /// or the harness reported a failed turn it offers to retry — the one
-/// TRANSIENT row of the family.
+/// TRANSIENT row of the family. A diagnostic, never a task's code: the
+/// task fails the spec's `NIKA-INFER-001` and its record keeps this number
+/// at `error.details.access.diagnostic`.
 pub const NIKA_1804: NikaCode = NikaCode {
     num: 1804,
     category: Category::Access,
@@ -1017,7 +1022,9 @@ pub const NIKA_1804: NikaCode = NikaCode {
 };
 /// NIKA-1805: The harness itself refused (auth absent on ITS side ·
 /// unsupported capability · a failed turn it offers no retry for) — its
-/// own words ride verbatim.
+/// own words ride verbatim. A diagnostic, never a task's code: the task
+/// fails the spec's `NIKA-INFER-001` and its record keeps this number at
+/// `error.details.access.diagnostic`.
 pub const NIKA_1805: NikaCode = NikaCode {
     num: 1805,
     category: Category::Access,

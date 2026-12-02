@@ -492,6 +492,42 @@ fn transport_errors_do_not_publish_peer_secrets() {
     assert!(why.contains("no answer accepted"));
 }
 
+/// A failed turn is told by the adapter's category, never by its title, and is neither a
+/// refusal of the profile nor a transport loss. Its identity is its own class, with the
+/// transience the adapter's offer of a retry gives it.
+#[test]
+fn a_failed_turn_is_told_by_its_category_and_keeps_its_class() {
+    use nika_kernel::ai::harness::TurnFailureCategory;
+    let failed = |category, retry_offered| HarnessError::TurnFailed {
+        category,
+        retry_offered,
+        reason: "its report: \"private-key-test-marker\"".into(),
+    };
+    let limit = failed(TurnFailureCategory::Limit, false);
+    let why = safe_error(&limit);
+    assert_eq!(
+        why,
+        "ACP authoring failed: the harness reported a limit it reached, without saying which; \
+         no answer accepted"
+    );
+    assert_eq!(
+        Failure::told(why, &limit).record()["failure"],
+        json!({"class":"turn_failed","code":"NIKA-1805","transient":false,"cause":"unknown"})
+    );
+    let service = failed(TurnFailureCategory::Service, true);
+    let why = safe_error(&service);
+    assert!(why.contains("a service failure"), "{why}");
+    assert!(!why.contains("private-key-test-marker"), "{why}");
+    assert!(
+        !why.contains("refused") && !why.contains("transport"),
+        "{why}"
+    );
+    assert_eq!(
+        Failure::told(why, &service).record()["failure"],
+        json!({"class":"turn_failed","code":"NIKA-1804","transient":true,"cause":"unknown"})
+    );
+}
+
 /// Nika's own selection refusal reaches the author verbatim (the option,
 /// the value and the discovered offer) while adapter text stays withheld.
 #[test]

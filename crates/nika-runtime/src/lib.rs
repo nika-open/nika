@@ -98,6 +98,7 @@ mod settlement;
 pub mod simulated;
 mod task;
 mod trust;
+mod unused_answers;
 mod usage;
 mod workflow_call;
 
@@ -153,6 +154,7 @@ pub use nika_verb_invoke::McpPlane;
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
+pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // Descended to `nika-dataflow` at the 15k wall — paths preserved. The three
 // modules keep their historical `crate::{expr,jq,record}` names so every
 // call site inside this crate reads exactly as it did before the move; the
@@ -192,6 +194,11 @@ pub struct RunOutcome {
     /// rider · run state `paused` · `ok` stays true — a pause is a
     /// decision point, never a failure). The payload the CLI surfaces.
     pub paused: Option<WorkflowPause>,
+    /// The `--answer` bindings this run was given and did not use, by task
+    /// id, each with why: a `when:` that closed, a task the run did not
+    /// reach. Empty when every answer was used and on a run given none. The
+    /// verdict never reads it.
+    pub unused_answers: BTreeMap<String, AnswerUnused>,
     /// Σ of METERED spend across the run (the same fold the terminal
     /// frame carries) · `None` when nothing was priced — absent is
     /// honest, a `0.0` nobody metered is not.
@@ -226,6 +233,7 @@ impl RunOutcome {
             outputs,
             cache_hits: Vec::new(),
             paused: None,
+            unused_answers: BTreeMap::new(),
             total_cost_usd: None,
             priced_calls: 0,
             unpriced_calls: 0,
@@ -1153,10 +1161,11 @@ where
         let mut outputs = resolve_outputs(wf, &records, bags);
         crate::secret::scrub_outputs(&mut outputs, bags.secrets);
         let snapshot = run_ledger.snapshot_at(self.clock.now());
+        let unused = unused_answers::of(&self.prompt_answers, wf, &records);
         let (ok, settlement) = settlement::finalize_outputs(
             wf,
             &outputs,
-            &records,
+            (&records, &unused),
             workflow_name,
             ok,
             &snapshot,
@@ -1165,6 +1174,7 @@ where
         );
         let mut outcome = RunOutcome::new(ok, records, outputs).with_settlement(settlement);
         outcome.cache_hits = cache_hits;
+        outcome.unused_answers = unused;
         outcome
     }
 
@@ -1227,10 +1237,15 @@ where
 
         if let Some(p) = paused {
             let snapshot = run_ledger.snapshot_at(self.clock.now());
-            let settlement = emit_paused(workflow_name, &p, records, &snapshot, stamper, sink);
+            // The task the run paused at asks by pausing: its answer is not an unused one.
+            let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
+            unused.remove(&p.task);
+            let told = (&*records, &unused);
+            let settlement = emit_paused(workflow_name, &p, told, &snapshot, stamper, sink);
             let mut outcome = RunOutcome::new(true, std::mem::take(records), BTreeMap::new());
             outcome.cache_hits = std::mem::take(cache_hits);
             outcome.paused = Some(p);
+            outcome.unused_answers = unused;
             return Ok(Some(outcome.with_settlement(settlement)));
         }
 
@@ -1253,6 +1268,7 @@ where
                 workflow_name,
                 std::mem::take(records),
                 std::mem::take(cache_hits),
+                &self.prompt_answers,
                 &run_ledger.snapshot_at(self.clock.now()),
                 cancelled,
                 stamper,
@@ -1394,11 +1410,15 @@ where
 /// only named in `withheld`). The
 /// F-P4 approval ticket rides additively (`approval_*` · NEP-0013): the
 /// pause serializes the capability the resumed run validates the
-/// `--answer` against — shown-hash · digest · nonce · mint · TTL.
+/// `--answer` against — shown-hash · digest · nonce · mint · TTL. The
+/// answers this leg was given and did not use ride it too.
 fn emit_paused(
     workflow_name: &str,
     pause: &WorkflowPause,
-    records: &BTreeMap<String, DataflowTaskRecord>,
+    (records, unused): (
+        &BTreeMap<String, DataflowTaskRecord>,
+        &BTreeMap<String, AnswerUnused>,
+    ),
     snapshot: &ledger::LedgerSnapshot,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
@@ -1445,6 +1465,7 @@ fn emit_paused(
     if let Some(notices) = pause.seat_notices.as_ref() {
         notices.push(&mut fields);
     }
+    fields.extend(unused_answers::field(unused));
     // The settlement so far rides the pause too (ADR-128): the tally and
     // the spend of what ran before the gate, the state `paused`.
     let settlement = settlement::settle_run(

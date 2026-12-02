@@ -2757,9 +2757,10 @@ pub use nika_cli_host::retention::GcReport
 pub use nika_cli_host::retention::Reason
 pub use nika_cli_host::retention::RetentionConfig
 pub use nika_cli_host::retention::collect
+pub use nika_cli_host::retention::collect_resuming
 pub use nika_cli_host::retention::newest_per_workflow
 pub fn nika_cli_host::retention::fmt_bytes(bytes: u64) -> alloc::string::String
-pub fn nika_cli_host::retention::gc_at_run_start(dir: &std::path::Path, no_gc: bool, dry_run: bool) -> core::option::Option<alloc::string::String>
+pub fn nika_cli_host::retention::gc_at_run_start(dir: &std::path::Path, (no_gc, dry_run): (bool, bool), resumed: core::option::Option<&std::path::Path>) -> core::option::Option<alloc::string::String>
 pub fn nika_cli_host::retention::gc_line(report: &nika_dap::retention::GcReport) -> alloc::string::String
 pub mod nika_cli_host::run_budget
 pub fn nika_cli_host::run_budget::plan_gate(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, effective: (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), max_cost_usd: core::option::Option<f64>, output_json: bool, plan: &nika_providers::plan::ExecutionAccessPlan, settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> core::result::Result<(), u8>

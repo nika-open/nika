@@ -45,19 +45,24 @@ pub enum TraceAction {
     /// Print the final card only.
     Show(TraceArgs),
     /// List the workspace trace store (`.nika/traces/`): age · size ·
-    /// workflow · terminal state (completed/failed/paused) · the
-    /// resume-candidate marker (★ — the newest of each workflow, the
-    /// trace retention never collects · ADR-100).
+    /// workflow · terminal state (completed/failed/paused, or `answered`
+    /// for a pause a later run answered) · the resume-candidate marker
+    /// (★ — the newest of each workflow, the trace retention never
+    /// collects · ADR-100).
     Ls {
         /// One JSON document (`traces: [{name, path, workflow, state,
-        /// paused_task, bytes, modified, newest}]`) instead of the table.
+        /// paused_task, awaits_answer, bytes, modified, newest}]`) instead
+        /// of the table. An answered pause keeps `state: "paused"`;
+        /// `awaits_answer` says whether it still waits.
         #[arg(long)]
         json: bool,
     },
     /// Remove traces from the store — one by name/path, `--older-than
-    /// <dur>`, or `--all`. Removing a paused trace refuses without
-    /// `--force` and names the unanswered prompt it would destroy
-    /// (ADR-100).
+    /// <dur>`, or `--all`. Removing a paused trace that still waits
+    /// refuses without `--force` and names the unanswered prompt it would
+    /// destroy (ADR-100); a pause a later run answered is removed like
+    /// any other trace, even while that run itself still waits: a
+    /// continuation resumes from its own journal.
     Rm {
         /// The trace to remove — a name from `trace ls` or a path.
         #[arg(required_unless_present_any = ["older_than", "all"],
@@ -69,7 +74,8 @@ pub enum TraceAction {
         /// Remove every trace in the store.
         #[arg(long)]
         all: bool,
-        /// Remove even a paused trace (destroys its unanswered prompt).
+        /// Remove even a paused trace that still waits (destroys its
+        /// unanswered prompt).
         #[arg(long)]
         force: bool,
     },

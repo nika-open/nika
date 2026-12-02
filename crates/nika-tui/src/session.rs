@@ -69,8 +69,9 @@ pub type RunOutcome = (u8, Option<PathBuf>);
 pub type CheckKey = Box<dyn Fn(&str) -> Result<nika_session::KeyCheck, String> + Send>;
 /// `nika run <workflow>` once, under the request's ceiling: (root, request).
 pub type RunOnce = Box<dyn Fn(&Path, &RunRequest) -> RunOutcome + Send>;
-/// `nika run --resume <trace> --answer <answer>`: (root, workflow, trace, answer).
-pub type RunResume = Box<dyn Fn(&Path, &Path, &Path, &str) -> RunOutcome + Send>;
+/// `nika run --resume <trace> --answer <answer>`, with the inputs the paused run was requested
+/// with: (root, workflow, trace, answer, vars).
+pub type RunResume = Box<dyn Fn(&Path, &Path, &Path, &str, &[String]) -> RunOutcome + Send>;
 
 /// Where the runtime's progress lines go while a turn runs: the shell's
 /// sink for the duration of one `submit_with`, nothing between turns.
@@ -141,6 +142,8 @@ pub enum Work {
         trace: PathBuf,
         /// `task=value`, the human's own.
         answer: String,
+        /// The `name=value` inputs the paused run was requested with, given again.
+        vars: Vec<String>,
     },
 }
 
@@ -752,6 +755,7 @@ impl Live {
                 workflow,
                 trace,
                 answer,
+                vars,
             } => {
                 self.run_started.store(true, Ordering::Release);
                 let label = self.launch_label(&workflow, None);
@@ -760,6 +764,7 @@ impl Live {
                     workflow,
                     trace,
                     answer,
+                    vars,
                 };
                 return self.run_or_handoff(work, label, beats);
             }
@@ -1582,7 +1587,8 @@ impl Live {
                 workflow,
                 trace,
                 answer,
-            } => (self.runners.run_resume)(&root, workflow, trace, answer),
+                vars,
+            } => (self.runners.run_resume)(&root, workflow, trace, answer, vars),
         };
         self.run_started.store(false, Ordering::Release);
         let Some(runtime) = self.runtime.as_mut() else {
@@ -1766,7 +1772,7 @@ mod project_view_tests {
             Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
             Runners {
                 run_once: Box::new(|_, _| panic!("nothing runs here")),
-                run_resume: Box::new(|_, _, _, _| panic!("nothing resumes here")),
+                run_resume: Box::new(|_, _, _, _, _| panic!("nothing resumes here")),
                 run_tapped: None,
             },
         )

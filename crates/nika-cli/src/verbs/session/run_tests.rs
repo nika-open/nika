@@ -123,6 +123,7 @@ fn paused_and_resumed_legs_return_their_own_traces() {
         Path::new("gate.nika"),
         &paused,
         "ask=true",
+        &[],
         theme(),
     );
     assert_eq!(code, exit::OK);
@@ -132,6 +133,50 @@ fn paused_and_resumed_legs_return_their_own_traces() {
     let evidence = std::fs::read_to_string(resumed).expect("resumed evidence");
     assert!(evidence.contains("workflow_completed"));
     assert_eq!(nika_trace::trace::manage::latest(), Some(foreign));
+}
+
+/// A gate whose question shows an input its caller gives.
+const NAMED_GATE: &str = "nika: session-named-gate\ninputs:\n  name: { type: string, default: nobody }\npermits: { tools: [\"nika:prompt\"] }\ntasks:\n  ask:\n    invoke: { tool: \"nika:prompt\", args: { mode: confirm, message: \"Confirm for ${{ inputs.name }}?\" } }\noutputs:\n  answer: ${{ tasks.ask.output }}\n";
+
+/// The Session's resume gives again the inputs it requested the paused run with. Without them
+/// the engine refuses the resume before any task and leaves no trace (#1959).
+#[test]
+fn a_resume_gives_again_the_inputs_the_paused_run_was_requested_with() {
+    let root = tempfile::tempdir().expect("project");
+    let _cwd = crate::cwd::enter(root.path()).expect("isolated cwd");
+    std::fs::write(root.path().join("named.nika"), NAMED_GATE).expect("workflow");
+    let mut asked = request(root.path(), "named.nika");
+    asked.vars = vec!["name=Ada".to_owned()];
+    let (code, trace) = run_once(root.path(), &asked, theme());
+    assert_eq!(code, exit::PAUSED);
+    let paused = trace.expect("exact paused trace");
+    let named = Path::new("named.nika");
+    let (code, trace) = run_resume(root.path(), named, &paused, "ask=true", &[], theme());
+    assert_eq!(
+        code,
+        exit::ENV,
+        "a resume that leaves the input out refuses"
+    );
+    assert_eq!(trace, None, "a refused resume leaves no trace");
+    let (code, trace) = run_resume(
+        root.path(),
+        named,
+        &paused,
+        "ask=true",
+        &asked.vars,
+        theme(),
+    );
+    assert_eq!(code, exit::OK, "given again, the paused run continues");
+    let resumed = trace.expect("exact resumed trace");
+    assert_ne!(resumed, paused);
+    let evidence = std::fs::read_to_string(resumed).expect("resumed evidence");
+    assert!(evidence.contains("workflow_completed"), "{evidence}");
+    // The caller's origin is `cli-operator`, or `ci-context` where the `CI` variable is set.
+    assert!(
+        evidence.contains(r#"{\"name\":\"cli-operator\"}"#)
+            || evidence.contains(r#"{\"name\":\"ci-context\"}"#),
+        "the resumed run records the input as its caller's: {evidence}"
+    );
 }
 
 /// The durable conversation over the ONE compiler: the intent is compiled

@@ -169,7 +169,7 @@ fn native_tui_session_cost_parent() {
     );
     let runners = Runners {
         run_once: Box::new(|_, _| panic!("this fixture never runs a workflow")),
-        run_resume: Box::new(|_, _, _, _| panic!("this fixture has no resume")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("this fixture has no resume")),
         run_tapped: None,
     };
     let route_root = root.clone();

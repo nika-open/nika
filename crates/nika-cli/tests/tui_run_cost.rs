@@ -186,7 +186,7 @@ fn native_tui_fixture_parent() {
     );
     let runners = Runners {
         run_once: Box::new(|_, _| panic!("fresh Run uses the reviewed lane")),
-        run_resume: Box::new(|_, _, _, _| panic!("fixture has no resume")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("fixture has no resume")),
         run_tapped: None,
     };
     let slot: ChildSlot = Arc::default();

@@ -268,7 +268,7 @@ impl core::ops::drop::Drop for nika_session_host::run::JobDoor
 pub fn nika_session_host::run::JobDoor::drop(&mut self)
 impl nika_session_host::run::RunDoor for nika_session_host::run::JobDoor
 pub fn nika_session_host::run::JobDoor::answer_review(&mut self, approve: bool, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::JobDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::JobDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _vars: &[alloc::string::String], _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::JobDoor::run(&mut self, _root: &std::path::Path, run: &nika_session_change::change::RunRequest, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::JobDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl<D> owo_colors::OwoColorize for nika_session_host::run::JobDoor
@@ -423,7 +423,7 @@ impl core::fmt::Debug for nika_session_host::run::LaneRunDoor
 pub fn nika_session_host::run::LaneRunDoor::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl nika_session_host::run::RunDoor for nika_session_host::run::LaneRunDoor
 pub fn nika_session_host::run::LaneRunDoor::answer_review(&mut self, approve: bool, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::LaneRunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::LaneRunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, vars: &[alloc::string::String], sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::LaneRunDoor::run(&mut self, root: &std::path::Path, run: &nika_session_change::change::RunRequest, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::LaneRunDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl<D> owo_colors::OwoColorize for nika_session_host::run::LaneRunDoor
@@ -459,7 +459,7 @@ impl core::fmt::Debug for nika_session_host::run::NoRunDoor
 pub fn nika_session_host::run::NoRunDoor::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl nika_session_host::run::RunDoor for nika_session_host::run::NoRunDoor
 pub fn nika_session_host::run::NoRunDoor::answer_review(&mut self, _approve: bool, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::NoRunDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::NoRunDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _vars: &[alloc::string::String], _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::NoRunDoor::run(&mut self, _root: &std::path::Path, _run: &nika_session_change::change::RunRequest, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::NoRunDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl<D> owo_colors::OwoColorize for nika_session_host::run::NoRunDoor
@@ -495,22 +495,22 @@ pub fn nika_session_host::run::Jobs::decide<'a>(&'a self, review: &'a str, appro
 pub fn nika_session_host::run::Jobs::settled<'a>(&'a self, id: &'a str) -> nika_session_host::run::JobFuture<'a, core::result::Result<nika_session_host::run::JobEnd, alloc::string::String>>
 pub trait nika_session_host::run::RunDoor: core::marker::Send
 pub fn nika_session_host::run::RunDoor::answer_review(&mut self, approve: bool, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::RunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::RunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, vars: &[alloc::string::String], sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::RunDoor::run(&mut self, root: &std::path::Path, run: &nika_session_change::change::RunRequest, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::RunDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl nika_session_host::run::RunDoor for nika_session_host::run::JobDoor
 pub fn nika_session_host::run::JobDoor::answer_review(&mut self, approve: bool, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::JobDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::JobDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _vars: &[alloc::string::String], _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::JobDoor::run(&mut self, _root: &std::path::Path, run: &nika_session_change::change::RunRequest, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::JobDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl nika_session_host::run::RunDoor for nika_session_host::run::LaneRunDoor
 pub fn nika_session_host::run::LaneRunDoor::answer_review(&mut self, approve: bool, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::LaneRunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::LaneRunDoor::resume(&mut self, root: &std::path::Path, workflow: &std::path::Path, trace: &std::path::Path, answer: &str, vars: &[alloc::string::String], sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::LaneRunDoor::run(&mut self, root: &std::path::Path, run: &nika_session_change::change::RunRequest, sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::LaneRunDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 impl nika_session_host::run::RunDoor for nika_session_host::run::NoRunDoor
 pub fn nika_session_host::run::NoRunDoor::answer_review(&mut self, _approve: bool, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
-pub fn nika_session_host::run::NoRunDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
+pub fn nika_session_host::run::NoRunDoor::resume(&mut self, _root: &std::path::Path, _workflow: &std::path::Path, _trace: &std::path::Path, _answer: &str, _vars: &[alloc::string::String], _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::NoRunDoor::run(&mut self, _root: &std::path::Path, _run: &nika_session_change::change::RunRequest, _sink: &dyn nika_display::run_story::RunSink) -> nika_session_host::run::RunStep
 pub fn nika_session_host::run::NoRunDoor::stopper(&mut self) -> core::option::Option<alloc::sync::Arc<dyn nika_session_host::run::RunStop>>
 pub trait nika_session_host::run::RunStop: core::marker::Send + core::marker::Sync

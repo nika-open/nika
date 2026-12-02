@@ -84,7 +84,13 @@ deprecated-but-shipping (as Chromium/Bazel use it). Resource rlimits + a
 confinement-took-effect self-test + the network-egress executed test are part of
 the Linux/CI completion arc.
 
-The ONE same-directory extension: an EXACT-file grant (no glob metacharacter)
+The prefix of an entry ends at its first `*`: `?`, `[` and `]` are literal
+characters of an entry, as the grant matcher reads them. An entry that holds
+one of them and no `*` used to bind its whole parent folder (and `./ch?pter/**`
+bound the workspace root). It now binds what it names, so a child that read a
+sibling of that entry is refused.
+
+The ONE same-directory extension: an EXACT-file grant (an entry without a `*`)
 also admits its SQLite journal family — `<db>-wal`, `<db>-shm`, `<db>-journal`
 — as three exact-path `literal` filters on the same rule, access class
 inherited. Without them a confined WAL open dies with `SQLITE_CANTOPEN` (14):

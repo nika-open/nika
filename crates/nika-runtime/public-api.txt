@@ -936,6 +936,61 @@ impl<T> typenum::type_operators::Same for nika_runtime::simulated::SimulatedShel
 pub type nika_runtime::simulated::SimulatedShell::Output = T
 impl<TraitVariantBlanketType> nika_kernel_core::io::process::ShellRun for nika_runtime::simulated::SimulatedShell where TraitVariantBlanketType: nika_kernel_core::io::process::ShellRunDyn
 pub async fn nika_runtime::simulated::SimulatedShell::run(&self, command: nika_kernel_core::io::process::ShellCommand) -> core::result::Result<nika_kernel_core::io::process::ShellResult, nika_kernel_core::io::process::ShellError>
+#[non_exhaustive] pub enum nika_runtime::AnswerUnused
+pub nika_runtime::AnswerUnused::NotReached
+pub nika_runtime::AnswerUnused::Skipped
+pub nika_runtime::AnswerUnused::WhenClosed
+impl nika_runtime::AnswerUnused
+pub const fn nika_runtime::AnswerUnused::as_str(self) -> &'static str
+impl core::clone::Clone for nika_runtime::AnswerUnused
+pub fn nika_runtime::AnswerUnused::clone(&self) -> nika_runtime::AnswerUnused
+impl core::cmp::Eq for nika_runtime::AnswerUnused
+impl core::cmp::PartialEq for nika_runtime::AnswerUnused
+pub fn nika_runtime::AnswerUnused::eq(&self, other: &nika_runtime::AnswerUnused) -> bool
+impl core::fmt::Debug for nika_runtime::AnswerUnused
+pub fn nika_runtime::AnswerUnused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_runtime::AnswerUnused
+impl core::marker::StructuralPartialEq for nika_runtime::AnswerUnused
+impl<D> owo_colors::OwoColorize for nika_runtime::AnswerUnused
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::AnswerUnused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::AnswerUnused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::AnswerUnused where U: core::convert::From<T>
+pub fn nika_runtime::AnswerUnused::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::AnswerUnused where U: core::convert::Into<T>
+pub type nika_runtime::AnswerUnused::Error = core::convert::Infallible
+pub fn nika_runtime::AnswerUnused::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::AnswerUnused where U: core::convert::TryFrom<T>
+pub type nika_runtime::AnswerUnused::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::AnswerUnused::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::AnswerUnused where T: core::clone::Clone
+pub type nika_runtime::AnswerUnused::Owned = T
+pub fn nika_runtime::AnswerUnused::clone_into(&self, target: &mut T)
+pub fn nika_runtime::AnswerUnused::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::AnswerUnused where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::AnswerUnused where T: ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::AnswerUnused where T: ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::AnswerUnused where T: core::clone::Clone
+pub unsafe fn nika_runtime::AnswerUnused::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::AnswerUnused
+pub fn nika_runtime::AnswerUnused::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::AnswerUnused where T: core::clone::Clone
+pub fn nika_runtime::AnswerUnused::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::AnswerUnused where T: 'static
+pub fn nika_runtime::AnswerUnused::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_runtime::AnswerUnused where T: core::marker::Copy
+pub fn nika_runtime::AnswerUnused::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::AnswerUnused where T: ?core::marker::Sized
+pub fn nika_runtime::AnswerUnused::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::AnswerUnused::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::AnswerUnused
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::AnswerUnused
+impl<T> typenum::type_operators::Same for nika_runtime::AnswerUnused
+pub type nika_runtime::AnswerUnused::Output = T
 #[non_exhaustive] pub enum nika_runtime::ScheduledForSource
 pub nika_runtime::ScheduledForSource::At
 pub nika_runtime::ScheduledForSource::Slot
@@ -1116,6 +1171,7 @@ pub nika_runtime::RunOutcome::records: alloc::collections::btree::map::BTreeMap<
 pub nika_runtime::RunOutcome::settlement: nika_event::settlement::RunSettlement
 pub nika_runtime::RunOutcome::total_cost_usd: core::option::Option<f64>
 pub nika_runtime::RunOutcome::unpriced_calls: u32
+pub nika_runtime::RunOutcome::unused_answers: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_runtime::AnswerUnused>
 impl nika_runtime::RunOutcome
 pub fn nika_runtime::RunOutcome::new(ok: bool, records: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dataflow::record::TaskRecord>, outputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::RunOutcome::with_settlement(self, settlement: nika_event::settlement::RunSettlement) -> Self
@@ -1389,6 +1445,7 @@ impl<T> tracing::instrument::Instrument for nika_runtime::WorkflowPause
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::WorkflowPause
 impl<T> typenum::type_operators::Same for nika_runtime::WorkflowPause
 pub type nika_runtime::WorkflowPause::Output = T
+pub const nika_runtime::UNUSED_ANSWERS_FIELD: &str
 pub fn nika_runtime::access_pin_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, probes: &[nika_providers_access::probe::ProviderProbe], access_pin: core::option::Option<&str>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal_bound(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, seated_on_harness: bool) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>

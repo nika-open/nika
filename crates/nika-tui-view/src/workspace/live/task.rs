@@ -326,7 +326,7 @@ impl LiveRun {
             return (title, lines_of(&rows, cells, canvas.ascii, canvas.color));
         };
         rows.push(measured(row, sep, voice));
-        rows.extend(said(row, sep, voice));
+        rows.extend(said(row, self.view.input_origin_note(row), sep, voice));
         rows.extend(harness_media(self.view.harness_media(id), voice));
         rows.extend(seat_tool_calls(self.view.harness_tool_calls(id), voice));
         rows.extend(self.child_section(id, sep, voice));
@@ -575,8 +575,11 @@ fn measured(row: &TaskRow, sep: &str, voice: Voice) -> (String, Role) {
 
 /// What the task's frames said beside its state: why it failed, its note,
 /// a warning, where an untrusted value was born, its identity hashes; each
-/// heading in `voice`, the frames' own words as they came.
-fn said(row: &TaskRow, sep: &str, voice: Voice) -> Vec<(String, Role)> {
+/// heading in `voice`, the frames' own words as they came. `input` is the
+/// run view's sentence for a value born at a declared input
+/// (`RunView::input_origin_note`): the storyboard's own words, and no
+/// warning. Content from outside keeps the warning line.
+fn said(row: &TaskRow, input: Option<String>, sep: &str, voice: Voice) -> Vec<(String, Role)> {
     let headed = |heading: &str, value: &str| {
         let words = voice.say(heading);
         fill(words, &[("{sep}", sep), ("{value}", value)])
@@ -593,7 +596,9 @@ fn said(row: &TaskRow, sep: &str, voice: Voice) -> Vec<(String, Role)> {
     if let Some(warning) = &row.warning {
         rows.push((headed("warning{sep}{value}", warning), Role::Warn));
     }
-    if let Some(source) = &row.integrity_source {
+    if let Some(words) = input {
+        rows.push((words, Role::Dim));
+    } else if let Some(source) = &row.integrity_source {
         let words = headed("untrusted value{sep}born at {value}", source);
         rows.push((words, Role::Warn));
     }
@@ -911,5 +916,111 @@ mod media_detail_tests {
         let raw = serde_json::json!({"images": [], "observed": 1, "expected": null,
             "complete": false});
         assert!(text(&raw).contains("terminal reports no count"));
+    }
+}
+
+#[cfg(test)]
+mod born_origin_tests {
+    use nika_display::run_story::RunFrame;
+
+    use super::*;
+
+    /// A leg whose one task `t` settled untrusted from `source`, after an
+    /// opening frame that records the file as the supplier of `flag`.
+    fn leg(source: &str) -> LiveRun {
+        let frame = |n: u32, kind: &str, fields: &str| {
+            format!(
+                r#"{{"correlation":null,"execution":{{"uuid":"01a0ef11-0212-70de-a8b3-99de9427fccc"}},"fields":[{fields}],"id":{{"uuid":"01a0ef11-03a7-74fb-bba0-{n:012x}"}},"kind":"{kind}","run":null,"timestamp":{n}}}"#
+            )
+        };
+        let field = |key: &str, value: &str| {
+            let value = serde_json::Value::String(value.to_owned());
+            format!(r#"{{"key":"{key}","value":{value}}}"#)
+        };
+        let opening = [
+            field("workflow", "w"),
+            field("inputs", r#"{"flag":"file"}"#),
+        ];
+        let settled = [
+            field("task", "t"),
+            field("integrity", "untrusted"),
+            field("integrity_source", source),
+        ];
+        let mut leg = LiveRun::asked("w.nika".to_owned(), false, true, None);
+        for line in [
+            frame(1, "workflow_started", &opening.join(",")),
+            frame(2, "task_started", &field("task", "t")),
+            frame(3, "task_completed", &settled.join(",")),
+        ] {
+            let frame = RunFrame::decode(&line);
+            assert!(
+                matches!(frame, Some(RunFrame::Event(_))),
+                "not an event: {line}"
+            );
+            if let Some(RunFrame::Event(event)) = frame {
+                leg.event(&event);
+            }
+        }
+        leg
+    }
+
+    const FRENCH: Voice = Voice {
+        lang: crate::lang::Lang::Fr,
+        ascii: false,
+    };
+
+    /// The card's lines that name `source`, each with the role it is
+    /// painted in.
+    fn born(source: &str, voice: Voice) -> Vec<(String, Role)> {
+        let canvas = Canvas::new(120, false, true);
+        let (_, body) = leg(source).detail("t", canvas, voice);
+        let role_of = |line: &Line<'_>| {
+            [Role::Warn, Role::Dim, Role::Bad, Role::Strong]
+                .into_iter()
+                .find(|tone| {
+                    line.spans.first().map(|span| span.style) == Some(role::style(*tone, true))
+                })
+        };
+        body.iter()
+            .map(|line| (line.to_string(), role_of(line)))
+            .filter(|(text, _)| text.contains(source))
+            .map(|(text, tone)| (text, tone.unwrap_or(Role::Accent)))
+            .collect()
+    }
+
+    /// A value born at a declared input: the card says the storyboard's own
+    /// sentence, and not as a warning. The sentence is the engine's, in
+    /// either language of the card.
+    #[test]
+    fn an_input_reads_as_on_the_storyboard_and_is_no_warning() {
+        let leg = leg("inputs.flag");
+        let view = leg.run_view();
+        let words = view.integrity_note(&view.rows()[0]);
+        assert_eq!(
+            words.as_deref(),
+            Some("inputs.flag (file default, untrusted)")
+        );
+        for voice in [Voice::default(), FRENCH] {
+            assert_eq!(
+                born("inputs.flag", voice),
+                [(
+                    "inputs.flag (file default, untrusted)".to_owned(),
+                    Role::Dim
+                )]
+            );
+        }
+    }
+
+    /// Content from outside keeps the card's own words and its warning.
+    #[test]
+    fn content_from_outside_keeps_its_words_and_its_warning() {
+        assert_eq!(
+            born("fetch_top", Voice::default()),
+            [("untrusted value · born at fetch_top".to_owned(), Role::Warn)]
+        );
+        assert_eq!(
+            born("fetch_top", FRENCH),
+            [("valeur non fiable · née à fetch_top".to_owned(), Role::Warn)]
+        );
     }
 }

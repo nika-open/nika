@@ -195,6 +195,91 @@ fn literal_prefix_extracts_the_directory_head() {
     assert_eq!(literal_prefix("./output/**"), "./output");
 }
 
+/// The prefix ends where the grant matcher sees a wildcard, at the first
+/// `*`. `?` and `[`…`]` are literal characters of a `permits.fs` entry, so
+/// a folder whose name holds one is granted by its own name, and an entry
+/// without a `*` is one exact path.
+#[test]
+fn literal_prefix_ends_at_the_first_star_and_nowhere_else() {
+    assert_eq!(
+        literal_prefix("/data/[Group] Title/**"),
+        "/data/[Group] Title"
+    );
+    assert_eq!(literal_prefix("/data/what?/*.txt"), "/data/what?");
+    assert_eq!(literal_prefix("/data/a[1].txt"), "/data/a[1].txt");
+    assert_eq!(literal_prefix("/data/what?"), "/data/what?");
+    assert_eq!(literal_prefix("/data/[x]*/y"), "/data");
+    assert_eq!(literal_prefix("[x]/**"), "[x]");
+}
+
+/// A grant on a folder whose name holds `[`, `]` or `?` reaches the
+/// profile as that folder, never as the folder above it.
+#[test]
+fn a_grant_with_literal_brackets_is_bound_by_its_own_folder() {
+    assert_eq!(
+        grant_subpath("/data/project/[Group] Title/**").unwrap(),
+        Some("/data/project/[Group] Title".to_owned())
+    );
+    assert_eq!(
+        grant_subpath("/data/project/what?/**").unwrap(),
+        Some("/data/project/what?".to_owned())
+    );
+    let mut spec = SandboxSpec::new();
+    spec.fs_read = vec!["/data/project/[Group] Title/**".to_owned()];
+    spec.fs_write = vec!["/data/project/out [v2]/**".to_owned()];
+    let p = build_profile(&spec, None).expect("profile");
+    assert!(
+        p.contains("(allow file-read* (subpath \"/data/project/[Group] Title\"))\n"),
+        "the read grant is its own folder:\n{p}"
+    );
+    assert!(
+        p.contains("(allow file-write* file-read* (subpath \"/data/project/out [v2]\"))\n"),
+        "the write grant is its own folder:\n{p}"
+    );
+    assert!(
+        !p.contains("(subpath \"/data/project\")"),
+        "the folder above is granted by no rule:\n{p}"
+    );
+}
+
+/// An entry that holds `?` or `[`…`]` and no `*` is one exact path, like
+/// any entry without a wildcard: it is bound by its own name, carries the
+/// three journal siblings of an exact file on its own rule, and its parent
+/// is listed by name only. The folder above is bound by no rule.
+#[test]
+fn an_exact_entry_with_literal_brackets_keeps_the_family_of_an_exact_file() {
+    for (file, write) in [
+        ("/data/state[1].db", true),
+        ("/data/what?.db", true),
+        ("/data/state[1].db", false),
+    ] {
+        let mut spec = SandboxSpec::new();
+        let access = if write {
+            spec.fs_write = vec![file.to_owned()];
+            "file-write* file-read*"
+        } else {
+            spec.fs_read = vec![file.to_owned()];
+            "file-read*"
+        };
+        let p = build_profile(&spec, None).unwrap();
+        let rule = format!(
+            "(allow {access} (subpath \"{file}\") (literal \"{file}-wal\") \
+             (literal \"{file}-shm\") (literal \"{file}-journal\"))"
+        );
+        assert!(p.contains(&rule), "{file}: the family rides its rule:\n{p}");
+        assert_eq!(
+            p.matches("(allow file-read-data (literal \"/data\"))")
+                .count(),
+            1,
+            "{file}: the parent is listed once, by name:\n{p}"
+        );
+        assert!(
+            !p.contains("(subpath \"/data\")"),
+            "{file}: the folder above is bound by no rule:\n{p}"
+        );
+    }
+}
+
 #[test]
 fn sbpl_string_escapes_quote_and_backslash() {
     assert_eq!(sbpl_string("/a/b").unwrap(), "\"/a/b\"");

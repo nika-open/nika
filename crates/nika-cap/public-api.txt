@@ -1157,8 +1157,10 @@ pub fn nika_cap::fetch_response_statuses(value: &serde_json::value::Value) -> co
 pub fn nika_cap::file_plumbing_computed_operand(program: &str, args: &[&str]) -> bool
 pub fn nika_cap::file_plumbing_computed_shell(line: &str) -> bool
 pub fn nika_cap::file_plumbing_host_escape<'a>(program: &str, args: &'a [&str], cwd: core::option::Option<&str>, admits: impl core::ops::function::Fn(&str) -> bool) -> core::option::Option<&'a str>
-pub fn nika_cap::file_plumbing_host_escape_shell<'a>(line: &'a str, cwd: core::option::Option<&str>, admits: impl core::ops::function::Fn(&str) -> bool) -> core::option::Option<&'a str>
+pub fn nika_cap::file_plumbing_host_escape_shell(line: &str, cwd: core::option::Option<&str>, admits: impl core::ops::function::Fn(&str) -> bool) -> core::option::Option<alloc::string::String>
 pub fn nika_cap::file_plumbing_path_operands<'a>(program: &str, args: &'a [&str]) -> alloc::vec::Vec<&'a str>
+pub fn nika_cap::file_plumbing_resolved_escape<'a>(program: &str, args: &'a [&str], cwd: core::option::Option<&str>, admits: impl core::ops::function::Fn(&str) -> bool) -> core::option::Option<&'a str>
+pub fn nika_cap::file_plumbing_resolved_escape_shell(line: &str, cwd: core::option::Option<&str>, admits: impl core::ops::function::Fn(&str) -> bool) -> core::option::Option<alloc::string::String>
 pub fn nika_cap::glob_admits(glob: &str, path: &str) -> bool
 pub fn nika_cap::glob_matches(glob: &str, value: &str) -> bool
 pub fn nika_cap::glob_walk_root(pattern: &str) -> alloc::string::String
@@ -1181,6 +1183,7 @@ pub fn nika_cap::pure_internal_for_all_calls(tool: &str) -> bool
 pub fn nika_cap::read_slot_paths(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> alloc::vec::Vec<nika_cap::SlotPath>
 pub fn nika_cap::required_fs_directions(tool: &str) -> core::option::Option<(bool, bool)>
 pub fn nika_cap::secondary_read_slots<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
+pub const fn nika_cap::shell_expands(c: char) -> bool
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static str>
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool

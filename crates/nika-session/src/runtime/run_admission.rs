@@ -383,6 +383,7 @@ impl SessionRuntime {
             &inputs.given,
             std::mem::take(&mut inputs.world),
         ));
+        self.door_vars.clone_from(&inputs.given);
         TurnOutcome::RunRequested {
             report,
             run: RunRequest {

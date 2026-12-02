@@ -274,6 +274,24 @@ const ROWS: &[(&str, &str)] = &[
          green, `paid_ready` does not",
     ),
     (
+        "jq-status-word",
+        "a jq program over the records of `nika:inspect` (`view: records`) compares a \
+         `.status` with a word the record never holds (`failed` · `succeeded` · `ok` · \
+         `skip` · `canceled` · …). A record's status is one of success · failure · \
+         skipped · cancelled, while the storyboard and the error lines say `failed`: \
+         `==` on such a word never matches and `!=` always holds, so a report built on \
+         it drops every failure without a word. Write the vocabulary's word. Read: a \
+         `nika:jq` whose `input:` is that inspect task's output (or a path under it, \
+         directly or through one `with:` binding) and an `extract:` binding on the \
+         inspect task, where one side is a `.status` path and the other one plain \
+         string. Silent on any other input, on a program that holds a `${{ }}` template, \
+         on a program that may hold a `status` of its own (it writes or updates one, \
+         computes a key, defines or loops a filter, rewrites entries, or reads a value \
+         from outside its input), and on a `.status` read after a stage that reshapes the \
+         records (an object built, `to_entries`, `add`, `INDEX`, a regex match or \
+         replacement). Advisory (`is_clean` ignores it)",
+    ),
+    (
         "infer-as-law",
         "an `infer:` asks the model to name a belt/level/score — that is the \
          law, not a fact. Extract integer facts, then `nika:jq` or \
@@ -341,6 +359,20 @@ const ROWS: &[(&str, &str)] = &[
          Advisory (`is_clean` ignores it)",
     ),
     (
+        "fs-literal-chars",
+        "a `permits.fs` entry that holds what a shell reads as a pattern: a `?`, \
+         or a bracket pair with no space in it that holds a range (`[0-9]`), \
+         opens with `!` or `^`, holds a POSIX class (`[[:digit:]]`) or is at most \
+         three characters long (`[Rr]`). An entry has two wildcards: `*` (any \
+         characters inside one name) and `**` (any number of folders). `?` and \
+         `[`…`]` are read as the characters themselves, so `./[0-9]*/**` matches \
+         a folder whose name starts with the text `[0-9]`, not with a digit. To \
+         match a set of names write `*`, or one entry per name; a name that \
+         really holds these characters is granted as written and needs no \
+         change. A longer name in brackets (`[Group] Title`, `[2024-05] report`) \
+         draws no hint. Advisory (`is_clean` ignores it)",
+    ),
+    (
         "branch-steering",
         "a task's `when:` reads, through a `with:` binding, the output of a \
          task that carries untrusted content (a fetch, an exec, an MCP result, \
@@ -366,24 +398,60 @@ const ROWS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
-    /// Every identity `hints.rs` can print — `hint("<kind>", …)` and the
-    /// struct-literal `kind: "<kind>"` form — has a row here, so `nika
-    /// explain <kind>` never 404s on a slot `check` just printed (#1038 · the
-    /// `documentation-host` and `silent-literal` kinds shipped without one).
+    /// The submodules of `hints.rs` that print a hint, with their source.
+    const PRINTING_MODULES: &[(&str, &str)] = &[
+        ("fs_literal_chars", include_str!("fs_literal_chars.rs")),
+        ("invoke", include_str!("invoke.rs")),
+        ("jq_as_map", include_str!("jq_as_map.rs")),
+        ("jq_status_word", include_str!("jq_status_word.rs")),
+        ("quarantine", include_str!("quarantine.rs")),
+    ];
+
+    /// The submodules of `hints.rs` that print none: this catalog, the jq
+    /// token reader two hints share, and tests.
+    const SILENT_MODULES: &[&str] = &[
+        "catalog",
+        "jq_read",
+        "prompt_answer",
+        "reasoning_cap",
+        "tests",
+    ];
+
+    /// Every identity `hints.rs` and its submodules can print —
+    /// `hint("<kind>", …)` and the struct-literal `kind: "<kind>"` form —
+    /// has a row here, so `nika explain <kind>` never 404s on a slot `check`
+    /// just printed (#1038 · the `documentation-host` and `silent-literal`
+    /// kinds shipped without one). A submodule is read only when it is
+    /// listed, so each `mod` of `hints.rs` must be listed as printing or not.
     #[test]
     fn every_hint_kind_the_scanner_prints_has_a_row() {
-        let source = include_str!("../hints.rs");
+        let root = include_str!("../hints.rs");
+        for line in root.lines() {
+            if let Some(name) = line
+                .strip_prefix("mod ")
+                .and_then(|rest| rest.strip_suffix(';'))
+            {
+                assert!(
+                    PRINTING_MODULES.iter().any(|(module, _)| *module == name)
+                        || SILENT_MODULES.contains(&name),
+                    "`mod {name};` of hints.rs is not listed: does it print a hint?"
+                );
+            }
+        }
         let mut kinds: Vec<String> = Vec::new();
-        for marker in ["hint(", "kind: "] {
-            let mut rest = source;
-            while let Some(at) = rest.find(marker) {
-                let after = rest[at + marker.len()..].trim_start();
-                if let Some(literal) = after.strip_prefix('"')
-                    && let Some(end) = literal.find('"')
-                {
-                    kinds.push(literal[..end].to_owned());
+        let sources = std::iter::once(root).chain(PRINTING_MODULES.iter().map(|(_, text)| *text));
+        for source in sources {
+            for marker in ["hint(", "kind: "] {
+                let mut rest = source;
+                while let Some(at) = rest.find(marker) {
+                    let after = rest[at + marker.len()..].trim_start();
+                    if let Some(literal) = after.strip_prefix('"')
+                        && let Some(end) = literal.find('"')
+                    {
+                        kinds.push(literal[..end].to_owned());
+                    }
+                    rest = &rest[at + marker.len()..];
                 }
-                rest = &rest[at + marker.len()..];
             }
         }
         kinds.sort();

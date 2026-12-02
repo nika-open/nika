@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 /// `resume_carry` (issue 772 · additive) is the run's own `--var`/
 /// `--model` tail, shell-quoted verbatim — the taught line's carry, so
 /// a machine consumer reconstructing the resume command drops nothing
-/// (the flag-less-resume refusal stays the backstop).
+/// (the backstop: a resume that drops the model, or an input the run was
+/// given, is refused and names it).
 #[must_use]
 pub fn paused_envelope_line(pause: &WorkflowPause, carry: &str) -> String {
     let approval = pause.approval.as_ref().map(|t| {
@@ -56,8 +57,8 @@ pub fn paused_envelope_line(pause: &WorkflowPause, carry: &str) -> String {
 /// with no human) while the piped-to `false` closed stdout and leaked
 /// a broken-pipe panic. A taught line must be paste-safe by
 /// construction — the run's own `--var`/`--model` carry rides verbatim
-/// for the same reason (a required-input workflow refuses a var-less
-/// resume · seo-live-review · 2026-07-31).
+/// for the same reason (a resume refuses without an input the paused run
+/// was given).
 #[must_use]
 pub fn resume_hint_line(
     file: &str,

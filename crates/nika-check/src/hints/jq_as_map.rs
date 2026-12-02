@@ -7,9 +7,11 @@
 //! admission (issue 1038 remainder) has somewhere to live.
 //!
 //! The program is read once, left to right, token by token as jaq's lexer
-//! delimits them: a comment is no code, a string is no code except inside
-//! its `\( … )`, and a word is a keyword only where jaq's parser reads one.
+//! delimits them (`jq_read`): a comment is no code, a string is no code
+//! except inside its `\( … )`, and a word is a keyword only where jaq's
+//! parser reads one.
 
+use super::jq_read::{Reader, Token, is_read};
 use super::{Hint, hint};
 use nika_schema::raw::RawInvokeAction;
 
@@ -52,25 +54,6 @@ pub(super) fn push_jq_as_map_hint(hints: &mut Vec<Hint>, id: &str, a: &RawInvoke
 /// that maps its output is in question (measured on 0.123.2).
 fn jq_maps_the_current_after_bind(expr: &str) -> bool {
     is_read(expr) && bare_map_after_bind(expr, || {})
-}
-
-/// Whether the scan reads the program: one the bound the run applies
-/// admits (`nika_cap::jq_program_bound`), so never more than its byte bound.
-/// A program that bound refuses is a finding of its own, and no hint is
-/// added to it. One refusal is read all the same: the `${{` of a template,
-/// which is no jq (the bound stops there as at any byte jaq refuses) and
-/// which the run replaces before jaq reads the program. The text around it
-/// is what the author wrote, and its length was judged first. Its depth was
-/// not, and costs the scan nothing: it keeps its open levels in a list and
-/// never recurses.
-fn is_read(expr: &str) -> bool {
-    match nika_cap::jq_program_bound(expr) {
-        Ok(()) => true,
-        Err(nika_cap::JqBound::Malformed { offset, .. }) => expr
-            .get(offset.saturating_sub(1)..)
-            .is_some_and(|rest| rest.starts_with("${{")),
-        Err(_) => false,
-    }
 }
 
 /// Whether a bare `map(` follows a `. as $name` before that binding's scope
@@ -117,22 +100,13 @@ fn is_read(expr: &str) -> bool {
 /// program itself names `then`, `elif`, `else` or `end`, inside an `if`.
 pub(super) fn bare_map_after_bind(expr: &str, tick: impl FnMut()) -> bool {
     let mut scan = Scan {
-        text: expr,
-        at: 0,
+        read: Reader::new(expr, tick),
         levels: vec![Level::new(Opener::Top, Stage::Builds, Fed::Bare)],
-        strings: Vec::new(),
         bound: 0,
         prev: Prev::Other,
-        tick,
     };
-    while scan.peek(0).is_some() {
-        let found = if scan.strings.last() == Some(&scan.levels.len()) {
-            scan.string_part();
-            false
-        } else {
-            scan.token()
-        };
-        if found {
+    while let Some(token) = scan.read.token() {
+        if scan.token(token) {
             return true;
         }
     }
@@ -226,37 +200,16 @@ impl Level {
 }
 
 struct Scan<'a, F> {
-    text: &'a str,
-    at: usize,
+    /// The reader of the program: every byte is read through it.
+    read: Reader<'a, F>,
     /// The open constructs, the program first. It is never closed.
     levels: Vec<Level>,
-    /// For each open string, how many levels were open where it began: the
-    /// scan reads text while that many are open, and code inside its `\(`.
-    strings: Vec<usize>,
     /// How many levels hold a binding in scope.
     bound: usize,
     prev: Prev,
-    tick: F,
 }
 
 impl<F: FnMut()> Scan<'_, F> {
-    /// The byte `ahead` of where the scan stands. Every read of the program
-    /// goes through here, and counts.
-    fn peek(&mut self, ahead: usize) -> Option<u8> {
-        (self.tick)();
-        self.text
-            .as_bytes()
-            .get(self.at.saturating_add(ahead))
-            .copied()
-    }
-
-    /// Advance past the bytes `keep` admits.
-    fn run(&mut self, keep: impl Fn(u8) -> bool) {
-        while self.peek(0).is_some_and(&keep) {
-            self.at += 1;
-        }
-    }
-
     fn set(&mut self, stage: Stage) {
         if let Some(level) = self.levels.last_mut() {
             level.stage = stage;
@@ -276,28 +229,20 @@ impl<F: FnMut()> Scan<'_, F> {
         self.levels.last().map_or(Fed::Bare, |l| l.fed)
     }
 
-    /// One token of code, or one byte of space. Whether it is the `(` of a
-    /// bare `map(` under a binding in scope.
-    fn token(&mut self) -> bool {
-        let Some(first) = self.peek(0) else {
-            return false;
-        };
-        let (text, start) = (self.text, self.at);
-        self.at += 1;
-        if first.is_ascii_whitespace() || first == 0x0B {
-            return false;
-        }
-        // jaq trims every Unicode space, not only the ASCII ones.
-        if first >= 0x80
-            && let Some(space) = text.get(start..).and_then(|rest| rest.chars().next())
-            && space.is_whitespace()
-        {
-            self.at = start.saturating_add(space.len_utf8());
-            return false;
-        }
-        if first == b'#' {
-            self.comment();
-            return false;
+    /// One token of the program. Whether it is the `(` of a bare `map(`
+    /// under a binding in scope.
+    fn token(&mut self, token: Token<'_>) -> bool {
+        // The text of a string is no code and changes nothing; the `\(`
+        // inside it opens code, read from what the string's stage received.
+        match token {
+            Token::Interpolation => {
+                let fed = self.fed();
+                self.levels
+                    .push(Level::new(Opener::Group, Stage::Builds, fed));
+                return false;
+            }
+            Token::Unquote(_) => return false,
+            _ => {}
         }
         let prev = std::mem::replace(&mut self.prev, Prev::Other);
         let named = self
@@ -305,82 +250,56 @@ impl<F: FnMut()> Scan<'_, F> {
             .last_mut()
             .is_some_and(|level| std::mem::take(&mut level.name));
         let stage = self.stage();
-        match first {
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                self.word_tail();
-                let word = text.get(start..self.at).unwrap_or_default();
-                if named {
-                    self.set(Stage::Builds);
-                } else {
-                    self.word(word, prev);
-                }
-            }
-            b'$' => {
-                self.run(is_word);
-                let named_one = self.at > start.saturating_add(1);
-                match stage {
-                    Stage::As { dot } if named_one => {
-                        if dot {
-                            self.bind();
-                        }
-                        self.set(Stage::Passes);
+        match token {
+            Token::Word(_) if named => self.set(Stage::Builds),
+            Token::Word(word) => self.word(word, prev),
+            Token::Var(name) => match stage {
+                Stage::As { dot } if name.len() > 1 => {
+                    if dot {
+                        self.bind();
                     }
-                    Stage::Label if named_one => self.set(Stage::Passes),
-                    _ => self.set(Stage::Builds),
+                    self.set(Stage::Passes);
                 }
+                Stage::Label if name.len() > 1 => self.set(Stage::Passes),
+                _ => self.set(Stage::Builds),
+            },
+            // A lone `.` opens a stage that hands on.
+            Token::Dot => {
+                self.prev = Prev::Dot;
+                self.set(if stage == Stage::Start {
+                    Stage::Passes
+                } else {
+                    Stage::Builds
+                });
             }
-            b'.' => self.dot(stage),
-            b'|' | b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' => {
-                self.run(|b| b"|=!<>+*/%".contains(&b));
-                self.symbol(text.get(start..self.at).unwrap_or_default(), stage);
+            Token::Recurse => {
+                self.prev = Prev::Dot;
+                self.set(Stage::Builds);
             }
-            b':' => self.set(Stage::Start),
-            b';' if self.opener() == Opener::Def => self.close_one(),
-            b';' => self.restart(),
-            b',' if self.opener() == Opener::Object => {
+            Token::Symbol(symbol) => self.symbol(symbol, stage),
+            Token::Colon => self.set(Stage::Start),
+            Token::Semi if self.opener() == Opener::Def => self.close_one(),
+            Token::Semi => self.restart(),
+            Token::Comma if self.opener() == Opener::Object => {
                 self.restart();
                 if let Some(level) = self.levels.last_mut() {
                     level.name = true;
                 }
             }
-            b'"' => {
-                self.strings.push(self.levels.len());
-                self.set(Stage::Builds);
-            }
-            b'(' | b'[' | b'{' => return self.open(first, prev, stage),
-            b')' | b']' | b'}' => self.close(),
-            b'0'..=b'9' | b'@' => {
-                self.number_or_format();
-                self.set(Stage::Builds);
-            }
-            // `,` as an operator, `?`, or a byte that is no jq: none of them
-            // starts or ends anything read here.
-            _ => self.set(Stage::Builds),
+            Token::Open(bracket) => return self.open(bracket, prev, stage),
+            Token::Close => self.close(),
+            // A field, a string, a number, a format, `,` as an operator,
+            // `?`, or a byte that is no jq: none of them starts or ends
+            // anything read here.
+            Token::Field(_)
+            | Token::Quote
+            | Token::Literal
+            | Token::Comma
+            | Token::Other(_)
+            | Token::Interpolation
+            | Token::Unquote(_) => self.set(Stage::Builds),
         }
         false
-    }
-
-    /// The rest of a word after its first byte, with one `::` module step,
-    /// as jaq's lexer reads it: `m::end` is one word, and no keyword.
-    fn word_tail(&mut self) {
-        self.run(is_word);
-        if self.peek(0) == Some(b':') && self.peek(1) == Some(b':') {
-            self.at += 2;
-            if matches!(self.peek(0), Some(b'@' | b'$')) {
-                self.at += 1;
-            }
-            self.run(is_word);
-        }
-    }
-
-    /// The rest of a number or of a format after its first byte. A number
-    /// keeps the `.` of its fraction, which is no path.
-    fn number_or_format(&mut self) {
-        self.run(is_word);
-        if self.peek(0) == Some(b'.') && self.peek(1).is_some_and(|b| b.is_ascii_digit()) {
-            self.at += 1;
-            self.run(is_word);
-        }
     }
 
     /// A word that is no name: the keyword it is, or a call.
@@ -402,29 +321,6 @@ impl<F: FnMut()> Scan<'_, F> {
                     self.prev = Prev::Map;
                 }
                 self.set(Stage::Builds);
-            }
-        }
-    }
-
-    /// `..`, `.key` or a lone `.`, which opens a stage that hands on.
-    fn dot(&mut self, stage: Stage) {
-        match self.peek(0) {
-            Some(b'.') => {
-                self.at += 1;
-                self.prev = Prev::Dot;
-                self.set(Stage::Builds);
-            }
-            Some(b) if b.is_ascii_alphabetic() || b == b'_' => {
-                self.run(is_word);
-                self.set(Stage::Builds);
-            }
-            _ => {
-                self.prev = Prev::Dot;
-                self.set(if stage == Stage::Start {
-                    Stage::Passes
-                } else {
-                    Stage::Builds
-                });
             }
         }
     }
@@ -484,9 +380,9 @@ impl<F: FnMut()> Scan<'_, F> {
         }
     }
 
-    /// Close the innermost level: what it bound is out of scope, a string
-    /// that began inside it is gone, and the stage it stood in goes on. A
-    /// `def` is no part of a stage: it leaves the one it stood in as it was.
+    /// Close the innermost level: what it bound is out of scope, and the
+    /// stage it stood in goes on. A `def` is no part of a stage: it leaves
+    /// the one it stood in as it was.
     fn close_one(&mut self) {
         if self.levels.len() < 2 {
             return;
@@ -494,16 +390,9 @@ impl<F: FnMut()> Scan<'_, F> {
         let Some(level) = self.levels.pop() else {
             return;
         };
-        (self.tick)();
+        self.read.count();
         if level.bound {
             self.bound = self.bound.saturating_sub(1);
-        }
-        while self
-            .strings
-            .last()
-            .is_some_and(|&home| home > self.levels.len())
-        {
-            self.strings.pop();
         }
         self.set(level.closed);
     }
@@ -532,50 +421,4 @@ impl<F: FnMut()> Scan<'_, F> {
         }
         level.fed = Fed::Bare;
     }
-
-    /// A `#` comment: to the end of its line, and on past each line that
-    /// ends with an odd number of backslashes (read before the line's one
-    /// carriage return), where jaq continues the comment.
-    fn comment(&mut self) {
-        let (mut odd, mut cr) = (false, false);
-        while let Some(byte) = self.peek(0) {
-            self.at += 1;
-            match byte {
-                b'\n' if !odd => return,
-                b'\\' => {
-                    odd = cr || !odd;
-                    cr = false;
-                }
-                b'\r' => {
-                    odd &= !cr;
-                    cr = true;
-                }
-                _ => (odd, cr) = (false, false),
-            }
-        }
-    }
-
-    /// One byte of an open string, an escape, its closing quote, or the
-    /// `\(` that opens code inside it.
-    fn string_part(&mut self) {
-        match self.peek(0) {
-            Some(b'"') => {
-                self.at += 1;
-                self.strings.pop();
-            }
-            Some(b'\\') => {
-                if self.peek(1) == Some(b'(') {
-                    let fed = self.fed();
-                    self.levels
-                        .push(Level::new(Opener::Group, Stage::Builds, fed));
-                }
-                self.at += 2;
-            }
-            _ => self.at += 1,
-        }
-    }
-}
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
 }

@@ -234,6 +234,7 @@ impl Host {
                 workflow,
                 trace,
                 answer,
+                ..
             } => json!({
                 "v": 1,
                 "event": "resume_requested",

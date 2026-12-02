@@ -47,10 +47,18 @@ pub fn run_args_with_access(
     args
 }
 
-/// Resume a paused Run of `workflow` at `trace` with the human's `answer`.
+/// Resume a paused Run of `workflow` at `trace` with the human's `answer`, giving again the
+/// inputs that Run was requested with (`vars`, each `name=value`): the engine refuses a resume
+/// that leaves one out.
 #[must_use]
-pub fn resume_args(root: &Path, workflow: &Path, trace: &Path, answer: &str) -> Vec<String> {
-    vec![
+pub fn resume_args(
+    root: &Path,
+    workflow: &Path,
+    trace: &Path,
+    answer: &str,
+    vars: &[String],
+) -> Vec<String> {
+    let mut args = vec![
         "run".into(),
         root.join(workflow).display().to_string(),
         "--json".into(),
@@ -58,12 +66,43 @@ pub fn resume_args(root: &Path, workflow: &Path, trace: &Path, answer: &str) -> 
         trace.display().to_string(),
         "--answer".into(),
         answer.into(),
-    ]
+    ];
+    for var in vars {
+        args.extend(["--var".into(), var.clone()]);
+    }
+    args
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resume_gives_again_every_input_after_its_answer() {
+        let root = Path::new("/project");
+        let trace = Path::new("/project/.nika/traces/t.ndjson");
+        let workflow = Path::new("one.nika");
+        let bare = resume_args(root, workflow, trace, "ask=true", &[]);
+        assert_eq!(
+            bare,
+            [
+                "run",
+                "/project/one.nika",
+                "--json",
+                "--resume",
+                "/project/.nika/traces/t.ndjson",
+                "--answer",
+                "ask=true",
+            ]
+        );
+        let vars = vec!["name=value with spaces".to_owned(), "tone=dry".to_owned()];
+        let args = resume_args(root, workflow, trace, "ask=true", &vars);
+        assert_eq!(&args[..bare.len()], &bare);
+        assert_eq!(
+            &args[bare.len()..],
+            &["--var", "name=value with spaces", "--var", "tone=dry"]
+        );
+    }
 
     #[test]
     fn a_run_carries_exactly_the_explicit_pin_without_changing_inputs_or_budget() {

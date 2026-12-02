@@ -24,6 +24,7 @@ pub(super) fn abort_unran(
     workflow_name: &str,
     mut records: BTreeMap<String, DataflowTaskRecord>,
     cache_hits: Vec<String>,
+    answers: &BTreeMap<String, serde_json::Value>,
     snapshot: &ledger::LedgerSnapshot,
     operator: bool,
     stamper: &mut dyn Stamper,
@@ -79,14 +80,14 @@ pub(super) fn abort_unran(
         (RunState::Failed, RunCause::Budget, detail, Some(error))
     };
     let settlement = settlement::settle_run(&records, snapshot, state, run_cause, error);
-    emit_terminal(
-        stamper,
-        sink,
-        &[("workflow", s(workflow_name)), ("detail", s(&detail))],
-        &settlement,
-    );
+    // An `--answer` for a task the boundary cancelled was not used.
+    let unused = crate::unused_answers::of(answers, wf, &records);
+    let mut fields = vec![("workflow", s(workflow_name)), ("detail", s(&detail))];
+    fields.extend(crate::unused_answers::field(&unused));
+    emit_terminal(stamper, sink, &fields, &settlement);
 
     let mut outcome = RunOutcome::new(false, records, BTreeMap::new()).with_settlement(settlement);
     outcome.cache_hits = cache_hits;
+    outcome.unused_answers = unused;
     outcome
 }

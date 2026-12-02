@@ -142,7 +142,7 @@ fn the_live_host_reads_only_what_a_relayed_leg_names() {
         Box::new(|_| Box::new(nika_session::ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("no plain run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: None,
         },
     )
@@ -269,7 +269,7 @@ fn a_reopen_repaints_history_and_runs_nothing() {
     };
     let refused = || Runners {
         run_once: Box::new(|_, _| panic!("no plain run")),
-        run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
         run_tapped: Some(Box::new(|_, _, _| panic!("no story tap"))),
     };
     let mut first = open(refused()).with_run_tapped_observed(Box::new(|_, _, sink| {
@@ -477,7 +477,7 @@ pub(crate) fn reopened_closing(
     };
     let refused = || Runners {
         run_once: Box::new(|_, _| panic!("no plain run")),
-        run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
         run_tapped: Some(Box::new(|_, _, _| panic!("no story tap"))),
     };
     let mut first = open(refused()).with_run_tapped_observed(Box::new(move |_, _, sink| {

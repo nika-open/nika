@@ -73,7 +73,7 @@ impl SessionReasoner for Route {
 fn runners() -> Runners {
     Runners {
         run_once: Box::new(|_, _| panic!("no plain Run in this fixture")),
-        run_resume: Box::new(|_, _, _, _| panic!("no resume in this fixture")),
+        run_resume: Box::new(|_, _, _, _, _| panic!("no resume in this fixture")),
         run_tapped: None,
     }
 }
@@ -736,7 +736,7 @@ fn a_run_is_observed_from_its_request_to_its_frames() {
         Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("no plain run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             // A story-only tap lent beside the typed one: the typed one wins.
             run_tapped: Some(Box::new(|_, _, _| panic!("the typed runner goes first"))),
         },
@@ -816,7 +816,7 @@ fn a_run_refused_before_its_first_frame_shows_its_told_reason() {
         Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("no plain run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: None,
         },
     )
@@ -855,7 +855,7 @@ fn a_story_only_tap_tells_its_story_and_no_frame() {
         Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("no plain run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: Some(Box::new(|_, _, busy: &std::sync::mpsc::Sender<String>| {
                 let _ = busy.send("a line of the story".to_owned());
                 (0, None, vec!["a line of the story".to_owned()])
@@ -903,7 +903,7 @@ fn the_typed_review_goes_first_and_only_after_the_session_admits_the_run() {
         Box::new(|_| Box::new(ScriptedReasoner::new(Vec::new()))),
         Runners {
             run_once: Box::new(|_, _| panic!("no plain run")),
-            run_resume: Box::new(|_, _, _, _| panic!("no resume")),
+            run_resume: Box::new(|_, _, _, _, _| panic!("no resume")),
             run_tapped: Some(Box::new(|_, _, _| panic!("the story tap is never first"))),
         },
     )

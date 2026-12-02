@@ -113,6 +113,9 @@ fsync durability or that a detached write has stopped.
   downstream of it runs again.
 - A run paused on a human gate exits 4 and resumes the same way, with
   the person's answer: `--resume <trace> --answer <task>=<value>`.
+- A resume gives again every `--var` the first run was given: the trace
+  keeps where each input came from, never its value. A resume that
+  leaves one out is refused before anything runs (exit 3) and names it.
 
 ## Secrets (masked, declared, sunk)
 
@@ -251,7 +254,10 @@ definition drops the role, so re-approving asks for it again.
   lines — drag into Jaeger UI (≥1.60) or POST to any OTLP/HTTP
   endpoint. Local file, zero collector, zero vendor.
 - `nika trace ls` shows the store; retention never collects the `★`
-  newest trace of each workflow. `nika trace rm --older-than <dur>`
+  newest trace of each workflow, nor a paused trace that still awaits
+  its answer. A pause a later run answered (it settled the gate, or
+  paused again) shows as `answered` and is kept and removed with that
+  run. `nika trace rm --older-than <dur>`
   prunes deliberately.
 - Audits cite `nika trace verify <trace>`, which reports the highest
   tier honestly attained: chain OK · SEALED (the `run_sealed`

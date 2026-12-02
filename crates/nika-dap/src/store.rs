@@ -23,7 +23,7 @@
 //! trace descent); the CLI keeps its display vocabulary (the age cell)
 //! and re-exports this seam at the old path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -32,6 +32,9 @@ use nika_event::{Event, EventKind};
 use crate::liveness::Liveness;
 
 use crate::recover::{RecoveredTrace, recover_events};
+
+mod continuations;
+pub use continuations::Continuations;
 
 /// Where run journals live, relative to the run's CWD (the workspace
 /// root by convention — the editor extension watches exactly this
@@ -64,8 +67,11 @@ pub enum TraceState {
     Failed,
     /// `workflow_cancelled` — a finished run stopped by decision.
     Cancelled,
-    /// `workflow_paused` — an UNANSWERED human gate (an obligation,
-    /// never garbage · the ADR-100 absolute exemption).
+    /// `workflow_paused` — the run stopped at a human gate. While no
+    /// scanned trace answered it, the gate is UNANSWERED (an obligation,
+    /// never garbage · the ADR-100 absolute exemption); once a
+    /// continuation settled the gate or paused again, the pause is
+    /// answered ([`Continuations::awaits_answer`] · #1968).
     Paused,
     /// No terminal event — a run in flight right now, or a torn trace
     /// from a crashed run (the age cap eventually clears the latter).
@@ -87,7 +93,8 @@ impl TraceState {
 
     /// A finished run (either verdict) — the population the keep-last-N
     /// observability window rotates over (ADR-100 D1: "completed-run
-    /// traces"). Paused runs are obligations; running ones aren't done.
+    /// traces"). A paused run is an obligation while it waits, and goes
+    /// with the run that answered it after; running ones aren't done.
     #[must_use]
     pub const fn is_finished(self) -> bool {
         matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
@@ -137,6 +144,9 @@ pub struct TraceMeta {
     /// When the run began: its opening `workflow_started` frame's time.
     /// `None` when no opening frame was read (or it predates 1970).
     pub(crate) started: Option<SystemTime>,
+    /// The tasks this journal settled ([`settled_tasks`]): what tells a
+    /// continuation that answered a gate from one that ended before it.
+    pub(crate) settled: BTreeSet<String>,
 }
 
 impl TraceMeta {
@@ -167,6 +177,7 @@ impl TraceMeta {
             project: None,
             children: Vec::new(),
             started: None,
+            settled: BTreeSet::new(),
         }
     }
 
@@ -203,6 +214,13 @@ impl TraceMeta {
     #[must_use]
     pub(crate) const fn with_started(mut self, started: Option<SystemTime>) -> Self {
         self.started = started;
+        self
+    }
+
+    /// Attach the tasks the journal settled.
+    #[must_use]
+    pub(crate) fn with_settled(mut self, settled: BTreeSet<String>) -> Self {
+        self.settled = settled;
         self
     }
 
@@ -415,12 +433,32 @@ fn read_meta(path: &Path) -> Result<(TraceMeta, Vec<DoubtWhy>), SkipWhy> {
     .with_resumed_from(field("resumed_from"))
     .with_identity(run_id, field("project_root_fingerprint"))
     .with_children(children.map(|child| child.trace_id).collect())
-    .with_started(started.and_then(|opening| at(opening.timestamp)));
+    .with_started(started.and_then(|opening| at(opening.timestamp)))
+    .with_settled(settled_tasks(&recovered.events));
     // A running trace asks its lease (ADR-129): alive · dead · unknown.
     if state == TraceState::Running {
         facts = facts.with_liveness(crate::liveness::probe(path));
     }
     Ok((facts, doubts))
+}
+
+/// The tasks a journal settled: every task it holds a terminal frame for
+/// that says the task was decided there (completed, failed, recovered or
+/// skipped). A cancelled task was not reached, and a cache hit repeats what
+/// an earlier journal settled.
+fn settled_tasks(events: &[Event]) -> BTreeSet<String> {
+    let settles = |kind: EventKind| {
+        matches!(
+            kind,
+            EventKind::TaskCompleted
+                | EventKind::TaskFailed
+                | EventKind::TaskRecovered
+                | EventKind::TaskSkipped
+        )
+    };
+    (events.iter().filter(|event| settles(event.kind)))
+        .filter_map(|event| str_field(event, "task").map(str::to_owned))
+        .collect()
 }
 
 /// A frame's time on the system clock; `None` before 1970.
@@ -661,13 +699,6 @@ pub fn resolve_handle(dir: &std::path::Path, handle: &str) -> Option<std::path::
 #[must_use]
 pub fn latest_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     scan(dir).into_iter().next().map(|meta| meta.path)
-}
-
-/// Facts for a trace OUTSIDE the store dir (an explicit path handle):
-/// the same one-file fold [`scan`] applies per entry.
-#[must_use]
-pub fn scan_foreign(path: &std::path::Path) -> Option<TraceMeta> {
-    scan(path.parent()?).into_iter().find(|t| t.path == path)
 }
 
 /// The journal a run's `execution` (`exe-<uuid>`) and `trace` ids name under
@@ -1065,15 +1096,70 @@ pub(crate) mod tests {
     pub(crate) fn stage_trace(dir: &Path, name: &str, body: &str, age: Duration) -> PathBuf {
         let path = dir.join(name);
         std::fs::write(&path, body).expect("trace staged");
+        backdate(&path, age);
+        path
+    }
+
+    /// Set a file's mtime `age` ago.
+    fn backdate(path: &Path, age: Duration) {
         let mtime = SystemTime::now()
             .checked_sub(age)
             .expect("test age fits the clock");
         let file = std::fs::File::options()
             .write(true)
-            .open(&path)
+            .open(path)
             .expect("reopen for times");
         file.set_times(std::fs::FileTimes::new().set_modified(mtime))
             .expect("mtime set");
+    }
+
+    /// One run of `workflow` written by the journal writer
+    /// ([`crate::journal::TraceFileSink`]): every frame carries the run's
+    /// execution and the file is named from its trace id. The opening
+    /// frame names the run it continued, when it continued one; the file
+    /// time is set `age` ago. Returns the journal's path.
+    pub(crate) fn written_run(
+        dir: &Path,
+        workflow: &str,
+        terminal: EventKind,
+        continued: Option<&str>,
+        age: Duration,
+    ) -> PathBuf {
+        let gate = continued.map(|_| EventKind::TaskCompleted);
+        written_leg(dir, workflow, (gate, terminal), continued, age)
+    }
+
+    /// [`written_run`], saying what the run did at the task a pause of
+    /// [`run_events`] names (`gate`): `Some(kind)` writes that frame for
+    /// it before the run's terminal, `None` writes none (the run ended
+    /// before the gate).
+    pub(crate) fn written_leg(
+        dir: &Path,
+        workflow: &str,
+        (gate, terminal): (Option<EventKind>, EventKind),
+        continued: Option<&str>,
+        age: Duration,
+    ) -> PathBuf {
+        use nika_runtime::EventSink as _;
+        let execution = nika_types::id::ExecutionId::generate();
+        let trace = nika_types::id::TraceId::from(execution);
+        let mut events = run_events(workflow, Some(terminal));
+        if let Some(kind) = gate {
+            events.insert(events.len() - 1, event(kind, "task", "gate", 15));
+        }
+        if let Some(link) = continued {
+            let link = KeyValue::new("resumed_from", Value::String(link.to_owned()));
+            events[0] = events[0].clone().with_field(link);
+        }
+        let mut sink = crate::journal::TraceFileSink::new(dir).for_execution(execution, trace);
+        for event in events {
+            sink.emit(event);
+        }
+        assert!(sink.error().is_none(), "the journal was written");
+        drop(sink);
+        let path = locate_trace(dir, &execution.to_string(), &trace.to_string())
+            .expect("the journal is where a run leaves it");
+        backdate(&path, age);
         path
     }
 

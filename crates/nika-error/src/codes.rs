@@ -631,7 +631,9 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              resume line taught on the frame.\n\n  \
              exits (pick one):\n    \
              · answer it at launch:       nika run <file> --answer <task>=<value>\n    \
-             · resume the paused trace:   nika run <file> --resume <trace> --answer <task>=<value>\n    \
+             · resume the paused trace:   nika run <file> --resume <trace> --answer <task>=<value>\n      \
+             with every --var the paused run was given: a resume that leaves one out \
+             refuses (exit 3) and names it\n    \
              · declare the unattended answer:  args: { …, default: <value> }\n    \
              · at a terminal, just run it — the gate asks you directly.\n",
         ),
@@ -933,6 +935,8 @@ fn boundary_contract_help(code: &str) -> Option<&'static str> {
              covers `data` itself, not `data/a.csv`\n    \
              · `data/*` covers ONE level (`*` never crosses `/`) · \
              `data/**` covers the subtree\n    \
+             · `*` and `**` are the only wildcards — `?`, `[` and `]` are \
+             read as the characters themselves\n    \
              · `net.http` entries are exact host names, never globs · \
              `exec:` lists program names\n\n  \
              exits (pick one):\n    \
@@ -958,7 +962,25 @@ fn boundary_contract_help(code: &str) -> Option<&'static str> {
              an interpolated binding) is judged HERE, at run. Two tools \
              over one tree may need two grants (the walker wants the \
              directory · the reader wants the files: `[\"./dir\", \
-             \"./dir/*\"]`).\n",
+             \"./dir/*\"]`).\n\n  \
+             One computed path meets this refusal at check, before the run: \
+             an operand of a file command in an `exec:` (`cat` · `tee` · \
+             `cp` · `mv` · `mkdir` · `touch` · `head` · `tail` · `ls`, the \
+             `native-first/002` set). `permits.exec` grants the program, not \
+             the files it opens: check reads each operand of these commands \
+             as a path the command opens and cannot judge a computed one. It \
+             refuses the task wherever that path would point, inside \
+             `permits.fs` included, unless `permits.fs.read` already opens \
+             the host's account file to the child: under a boundary that \
+             wide check leaves the operand to the run, and widening one to \
+             get there is no way out. Two ways out keep the `exec:`: write \
+             the operand as a literal, or as one whole `${{ const.name }}` in \
+             a `command:` list (a `shell:` line takes the literal only). \
+             Check reads both, and the run judges the resolved path again. A \
+             file whose path only the run knows (an item of a `for_each:`) \
+             goes through the file builtins, which take a computed path and \
+             judge it at run. No builtin moves or copies a folder: a folder \
+             `mv` or `cp` keeps the two ways above.\n",
         ),
         // #1582: the hop a redirect makes is judged like the URL in the file.
         "NIKA-SEC-005" => Some(
@@ -1761,6 +1783,51 @@ mod tests {
         assert!(
             help.contains("the effect was NOT intended") || help.contains("refusal is the feature"),
             "the honest not-intended arm survives: {help}"
+        );
+    }
+
+    /// The lesson said a computed path is judged at run, and `nika check`
+    /// refuses one: a computed operand of a file command. The lesson now
+    /// says what the refusal says: what is refused, why, and the two ways
+    /// that keep the `exec:`. The paragraph closes the lesson and is pinned
+    /// word for word; the check crate pins the list of commands on its side.
+    #[test]
+    fn sec_004_lesson_names_the_computed_operand_check_refuses() {
+        let help = spec_contract_help("NIKA-SEC-004").expect("teaches");
+        let paragraph = "\n\n  One computed path meets this refusal at check, before the run: \
+             an operand of a file command in an `exec:` (`cat` · `tee` · `cp` · `mv` · `mkdir` \
+             · `touch` · `head` · `tail` · `ls`, the `native-first/002` set). `permits.exec` \
+             grants the program, not the files it opens: check reads each operand of these \
+             commands as a path the command opens and cannot judge a computed one. It refuses \
+             the task wherever that path would point, inside `permits.fs` included, unless \
+             `permits.fs.read` already opens the host's account file to the child: under a \
+             boundary that wide check leaves the operand to the run, and widening one to get \
+             there is no way out. Two ways out keep the `exec:`: write the operand as a \
+             literal, or as one whole `${{ const.name }}` in a `command:` list (a `shell:` line \
+             takes the literal only). Check reads both, and the run judges the resolved path \
+             again. A file whose path only the run knows (an item of a `for_each:`) goes \
+             through the file builtins, which take a computed path and judge it at run. No \
+             builtin moves or copies a folder: a folder `mv` or `cp` keeps the two ways \
+             above.\n";
+        assert!(
+            help.ends_with(paragraph),
+            "the lesson closes on the file-command paragraph:\n{help}"
+        );
+        // The sentence before it still stands for every other computed path.
+        assert!(help.contains("is judged HERE, at run. Two tools"), "{help}");
+    }
+
+    /// The grant grammar names its wildcards: `?`, `[` and `]` are read as
+    /// the characters themselves, and nothing in the lesson said so.
+    #[test]
+    fn sec_004_lesson_says_which_characters_are_wildcards() {
+        let help = spec_contract_help("NIKA-SEC-004").expect("teaches");
+        assert!(
+            help.contains(
+                "\n    · `*` and `**` are the only wildcards — `?`, `[` and `]` are read as \
+                 the characters themselves\n"
+            ),
+            "{help}"
         );
     }
 

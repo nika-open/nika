@@ -140,6 +140,24 @@ full plugin path, teach one `nika` command per call (a chained line can be
 refused as a whole and a pipe hides exit 4), and the hook commands quote
 the plugin root so a path with a space still resolves.
 
+The kit follows two engine changes around a run that waits. A resume gives
+again every `--var` the first run was given, and the engine refuses one
+that leaves an input out (exit 3) and names it: the pending list repeats,
+by name, only the inputs the run was given by its caller and no longer the
+ones that ran on the workflow's default, `/nika:pending`, `/nika:run`,
+`/nika:trace`, the session map, the debugging, operating and authoring
+pages say it, and the hint after a refused `--resume` says to run the same
+resume line with what its refusal names, never to start over. A pause a
+later run answered is no longer a run that waits: the pending list takes
+the binary's own word (`awaits_answer` in `nika trace ls --json`) and
+holds no rule of its own, so with a binary that does not give it every
+paused run is listed as waiting. The debugging and operating pages say
+that an answered pause shows as `answered` and is removed with the run
+that answered it, that a resume which failed before the gate answered
+nothing and passes the pause on to the run resumed from it, and that
+`nika trace rm` refuses without `--force` to remove that failed run once
+the pause is answered through it.
+
 ## 0.125.2 — 2026-11-26
 
 Lockstep on the engine wave.

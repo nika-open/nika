@@ -63,7 +63,8 @@ carries the question (`message`), and
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pending.py"` prints it with the resume
 line. Show the question word for word, with the real destination and cost
 from step 1, and wait for the user's own answer. Then resume, repeating
-every `--var` you passed:
+every `--var` you passed (a resume that leaves one out is refused, exit 3,
+and names it):
 `nika run <file> <same flags and vars> --resume <trace_path> --answer <task>=<their answer>`.
 An answer is accepted for 15 minutes after the pause; when a background
 run paused longer ago than that, say that resuming will ask again.

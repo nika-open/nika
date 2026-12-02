@@ -666,6 +666,99 @@ tasks:
     );
 }
 
+/// A run as a person starts it into a pipe: no `--json`, the close on
+/// stdout. With `lane`, the extra flags of another lane.
+fn nika_run_close(dir: &Path, wf: &str, lane: &[&str], envs: &[(String, String)]) -> Output {
+    bin()
+        .args(["run", wf, "--color", "never"])
+        .args(lane)
+        .current_dir(dir)
+        .envs(envs.iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("binary runs")
+}
+
+/// The lines of a run's close that say what it wrote, as printed.
+fn wrote_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.trim_start().starts_with("wrote "))
+        .collect()
+}
+
+/// A run that writes one file and succeeds.
+const GREEN_WF: &str = r#"
+nika: quarantine-green
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["keep.txt"] }
+tasks:
+  first:
+    invoke: { tool: "nika:write", args: { path: "keep.txt", content: "all good" } }
+"#;
+
+/// A run's close names what THAT run wrote. After one failed run the
+/// project keeps a `.nika/quarantine` folder, and every later successful
+/// run said `wrote .nika/quarantine` because the folder existed; a
+/// `.nika/inference-choice.json` in the folder (the home, when a run
+/// starts there) was claimed the same way, and no run writes that file.
+/// The failed run says where its files went on stderr, from the teardown
+/// that moved them: its close prints before the move and cannot.
+#[test]
+fn a_runs_close_names_only_what_that_run_wrote() {
+    let dir = fail_dir();
+    let envs = signing_key(dir.path());
+
+    let failed = nika_run_close(dir.path(), "w.nika", &[], &envs);
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert_eq!(failed.status.code(), Some(1), "the run failed: {stderr}");
+    let qdir = format!(".nika/quarantine/{}", stamp(&journal(dir.path())));
+    let said: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains(".nika/quarantine"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            format!("nika run: the failed run's own files moved to {qdir}: semi.txt"),
+            format!(
+                "nika run: note.txt stays in place; its original is at {qdir}/originals/note.txt"
+            ),
+        ],
+        "the teardown says what it moved and what it kept"
+    );
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert_eq!(
+        wrote_lines(&stdout),
+        ["    wrote semi.txt (24B)", "    wrote .nika/traces"],
+        "the failed run's close prints before the move: {stdout}"
+    );
+
+    // The project now holds an earlier run's quarantine, and a file by the
+    // name the old close also looked for.
+    assert!(dir.path().join(&qdir).is_dir(), "the earlier quarantine");
+    std::fs::write(dir.path().join(".nika/inference-choice.json"), "{}").expect("a kept choice");
+    std::fs::write(dir.path().join("green.nika"), GREEN_WF).expect("workflow");
+
+    let green = nika_run_close(dir.path(), "green.nika", &[], &envs);
+    let stdout = String::from_utf8_lossy(&green.stdout);
+    assert_eq!(green.status.code(), Some(0), "the run succeeds: {stdout}");
+    assert_eq!(
+        wrote_lines(&stdout),
+        ["    wrote keep.txt (8B)", "    wrote .nika/traces"],
+        "a successful run moved nothing to quarantine: {stdout}"
+    );
+
+    // The machine-result lane prints the same close on stderr.
+    let machine = nika_run_close(dir.path(), "green.nika", &["--output", "json"], &envs);
+    let stderr = String::from_utf8_lossy(&machine.stderr);
+    assert_eq!(machine.status.code(), Some(0), "the run succeeds: {stderr}");
+    assert_eq!(
+        wrote_lines(&stderr),
+        ["    wrote keep.txt (8B)", "    wrote .nika/traces"],
+        "{stderr}"
+    );
+}
+
 /// (c) The negative acceptance, v1 semantics: after the quarantine, a
 /// follow-up run whose reader names the OLD path fails LOUD
 /// (`NIKA-BUILTIN-READ-001`) — the semi-written artifact cannot

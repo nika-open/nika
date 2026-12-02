@@ -289,10 +289,8 @@ pub(crate) fn check_shell_mode(command: &str) -> Result<(), ShellError> {
     // redirects `<`/`>` are NOT expansion — they stay allowed. (NFKC has
     // folded the fullwidth `＄` U+FF04 → `$`.) A genuine need goes through
     // nika-policy, which sets `pre_validated` — this check is then skipped.
-    if let Some(c) = normalized
-        .chars()
-        .find(|&c| matches!(c, '$' | '`' | '*' | '?' | '[' | '{' | '~' | '('))
-    {
+    // The list is `nika_cap::shell_expands`, shared with the file-plumbing door.
+    if let Some(c) = normalized.chars().find(|&c| nika_cap::shell_expands(c)) {
         return Err(ShellError::Blocked {
             reason: format!(
                 "shell-mode expansion/substitution char refused: {c:?} — use argv \

@@ -610,11 +610,13 @@ impl Outcome {
 pub(crate) enum Effect {
     /// Run the saved workflow once, as the Session requested it.
     Run(RunRequest),
-    /// Resume a paused run with the human's answer.
+    /// Resume a paused run with the human's answer and the inputs the Session requested that
+    /// run with. The inputs go to the run door only: no outcome on the wire carries a value.
     Resume {
         workflow: std::path::PathBuf,
         trace: std::path::PathBuf,
         answer: String,
+        vars: Vec<String>,
     },
     /// The human answered the run cost review this host holds.
     Reviewed { review: ReviewId, approve: bool },
@@ -689,6 +691,7 @@ pub(crate) fn project(outcome: TurnOutcome, wire: &mut Vec<Outcome>, effects: &m
             workflow,
             trace,
             answer,
+            vars,
         } => {
             let projected = Outcome::ResumeRequested {
                 workflow: text(&workflow),
@@ -699,6 +702,7 @@ pub(crate) fn project(outcome: TurnOutcome, wire: &mut Vec<Outcome>, effects: &m
                 workflow,
                 trace,
                 answer,
+                vars,
             });
             projected
         }

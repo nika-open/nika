@@ -362,13 +362,18 @@ fn grant_subpath(glob: &str) -> Result<Option<String>, CommandSandboxError> {
     Ok(Some(folded))
 }
 
-/// The literal directory prefix of a gitignore-style glob — everything before
-/// the first glob metacharacter, trimmed back to the last path separator so a
-/// directory boundary is kept. `./output/**` -> `./output`; `/data/lo*` ->
-/// `/data`; `/data/x.txt` -> `/data/x.txt`; `**/y` -> empty (no literal prefix).
+/// The literal directory prefix of a `permits.fs` entry — everything before
+/// the first `*`, trimmed back to the last path separator so a directory
+/// boundary is kept. `./output/**` -> `./output`; `/data/lo*` -> `/data`;
+/// `/data/x.txt` -> `/data/x.txt`; `**/y` -> empty (no literal prefix).
+///
+/// `*` is the one wildcard character of an entry: the grant matcher
+/// (`nika_cap::glob_admits`) reads `?` and `[`…`]` as literal characters, so
+/// the prefix runs through them. `/data/[Group] Title/**` -> `/data/[Group]
+/// Title`, the folder the entry names, never the folder above it.
 /// (Byte-identical to the sibling's `literal_prefix`.)
 fn literal_prefix(glob: &str) -> String {
-    let cut = glob.find(['*', '?', '[']).unwrap_or(glob.len());
+    let cut = glob.find('*').unwrap_or(glob.len());
     let head = &glob[..cut];
     match head.rfind('/') {
         Some(slash) if cut < glob.len() => head[..slash].to_owned(),
@@ -545,6 +550,50 @@ mod tests {
         assert_eq!(literal_prefix("/data/lo*"), "/data");
         assert_eq!(literal_prefix("/data/x.txt"), "/data/x.txt");
         assert_eq!(literal_prefix("**/y"), "");
+    }
+
+    /// The prefix ends where the grant matcher sees a wildcard, at the first
+    /// `*`. `?` and `[`…`]` are literal characters of a `permits.fs` entry,
+    /// so a folder whose name holds one is bound by its own name, and an
+    /// entry without a `*` is one exact path.
+    #[test]
+    fn literal_prefix_ends_at_the_first_star_and_nowhere_else() {
+        assert_eq!(
+            literal_prefix("/data/[Group] Title/**"),
+            "/data/[Group] Title"
+        );
+        assert_eq!(literal_prefix("/data/what?/*.txt"), "/data/what?");
+        assert_eq!(literal_prefix("/data/a[1].txt"), "/data/a[1].txt");
+        assert_eq!(literal_prefix("/data/what?"), "/data/what?");
+        assert_eq!(literal_prefix("/data/[x]*/y"), "/data");
+        assert_eq!(literal_prefix("[x]/**"), "[x]");
+    }
+
+    /// A grant on a folder whose name holds `[`, `]` or `?` reaches the
+    /// jail as a bind of that folder, never of the folder above it.
+    #[test]
+    fn a_grant_with_literal_brackets_is_bound_by_its_own_folder() {
+        assert_eq!(
+            grant_subpath("/data/project/[Group] Title/**").unwrap(),
+            Some("/data/project/[Group] Title".to_owned())
+        );
+        assert_eq!(
+            grant_subpath("/data/project/what?/**").unwrap(),
+            Some("/data/project/what?".to_owned())
+        );
+        let mut spec = SandboxSpec::new();
+        spec.fs_read = vec!["/data/project/[Group] Title/**".to_owned()];
+        let args = build_jail_args(&spec).unwrap();
+        let bound: Vec<&str> = args
+            .windows(3)
+            .filter(|w| w[0] == "--ro-bind-try")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(bound, vec!["/data/project/[Group] Title"]);
+        assert!(
+            !args.iter().any(|a| a == "/data/project"),
+            "the folder above is bound by no argument: {args:?}"
+        );
     }
 
     /// The jail denies network by default and re-shares only on request.

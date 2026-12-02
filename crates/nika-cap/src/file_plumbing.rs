@@ -199,7 +199,9 @@ fn sh_reading(word: &str) -> Option<String> {
 
 /// `line` with its line continuations joined, `None` when it holds none.
 /// `sh` removes a backslash and the newline after it before it reads
-/// words. A carriage return between the two goes with them.
+/// words. The door also joins across a carriage return between the two:
+/// that is its own rule, on the strict side, since the line as written
+/// is judged as well.
 fn continuations_joined(line: &str) -> Option<String> {
     let joined = line.replace("\\\r\n", "").replace("\\\n", "");
     (joined.len() < line.len()).then_some(joined)

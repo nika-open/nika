@@ -4,7 +4,11 @@
 //! The harness access REGISTRY (P3 B6 · R-5d) — the shipped adapter
 //! rows, in the vendor order the operator ratified (G-3: gemini-cli
 //! native → qwen-code native → kimi-code native → codex →
-//! claude-code; Anthropic is never the default example).
+//! claude-code; Anthropic is never the default example). A seat added
+//! since takes its place before claude-code, after the rows it joins,
+//! except Antigravity, which comes after claude-code: it is reached by a
+//! pin alone and runs no `infer:`, so nothing that reads this order
+//! proposes it first.
 //!
 //! A row is the adapter's pinned IDENTITY: the binary to spawn (never
 //! a shell line), the session argv, the version pin + the argv that
@@ -121,11 +125,12 @@ pub fn registry_with(
     Ok(rows)
 }
 
-/// The static table (G-3 order · native ACP first · Anthropic last). Every
-/// row pins the version range its probe reads; every identity is a measured
-/// `agentInfo.name`, never a guess (acp_measured_2026-09-22 in the campaign
-/// notes). Eight rows: gemini-cli · qwen-code · kimi-code · opencode · codex ·
-/// copilot · grok-build · claude-code.
+/// The static table (G-3 order · native ACP first · Anthropic last of the
+/// seats a model routes to · Antigravity, reached by a pin alone, after
+/// them). Every row pins the version range its probe reads; every identity
+/// is a measured `agentInfo.name`, never a guess (acp_measured_2026-09-22 in
+/// the campaign notes). Nine rows: gemini-cli · qwen-code · kimi-code ·
+/// opencode · codex · copilot · grok-build · claude-code · antigravity.
 fn rows() -> Result<Vec<AdapterRow>, HarnessError> {
     Ok(vec![
         AdapterRow {
@@ -250,7 +255,49 @@ fn rows() -> Result<Vec<AdapterRow>, HarnessError> {
             directory_auth: None,
             package: "@agentclientprotocol/claude-agent-acp (npm i -g · wraps the claude CLI's own auth · @zed-industries/claude-agent-acp is deprecated)",
         },
+        antigravity_row()?,
     ])
+}
+
+/// Google Antigravity's own ACP server.
+fn antigravity_row() -> Result<AdapterRow, HarnessError> {
+    Ok(AdapterRow {
+        // Measured 2026-12-02 (Antigravity CLI 1.5.22): `agy acp` speaks ACP v1 over stdio,
+        // `agentInfo.name` → `Antigravity ACP Server`, `agy --version` → the bare release.
+        // 1.1.8 has no `acp` subcommand: the pin refuses it, and the command-shape probe
+        // (`agy acp --help` names the protocol, on stderr) refuses any other program that only
+        // shares the short name. Model, effort and mode are config options
+        // (`model` · `thought_level` · `mode`), and the effort levels change with the model.
+        // Sign-in is the CLI's own (`agy acp --login`): a session that is not signed in answers
+        // `Authentication required` on `session/new`, which the client reads as a lost
+        // sign-in. The CLI has no local command that states the sign-in: `agy usage` exits 0
+        // signed in and 1 not, but it asks Google's service (about 2 s; 1 again, after 7 s,
+        // when the service cannot be reached), and the admission probe runs on every check and
+        // every run. So the auth surface is the file its ACP server keeps once a sign-in
+        // method was used, by presence alone: absent in a home that never signed in (after a
+        // refused `session/new` and after `agy usage` too), written the second `agy acp
+        // --login` ends, and present after an API key given over ACP. Not measured: a sign-in
+        // made only inside the interactive application. A signed-in account that may not run
+        // a turn still opens a session; its first turn says so. No credential variable
+        // crosses, so the seat runs on the CLI's own sign-in, never on an ambient API key. A
+        // turn this server could not run comes back as a finished turn, which the client
+        // reads from its result (`wire::unreported_failure`). It serves its own name, which
+        // no model carries (`antigravity` is no model provider), so the seat is reached by a
+        // pin alone and a `gemini/…` model is never routed here without one: the Gemini CLI
+        // seat and the API keep that name.
+        adapter: HarnessAdapter::new("antigravity", "agy")?
+            .with_args(vec!["acp".to_owned()])
+            .with_identities(vec!["Antigravity ACP Server".to_owned()])
+            .with_version_pin(VersionPin::new((1, 5), 1))
+            .with_command_shape_probe(
+                vec!["acp".to_owned(), "--help".to_owned()],
+                "Agent Client Protocol",
+            ),
+        serves: &["antigravity"],
+        auth: AuthProbe::HomeFile(".gemini/antigravity-cli/cache/acp-auth-state.json"),
+        directory_auth: None,
+        package: "Antigravity CLI (https://antigravity.google/docs/cli/acp · upgrade with `agy update` · sign in with `agy acp --login`)",
+    })
 }
 
 fn codex_row() -> Result<AdapterRow, HarnessError> {
@@ -290,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_ships_the_eight_rows_in_the_ratified_order() {
+    fn the_table_ships_the_nine_rows_in_the_ratified_order() {
         let rows = registry_with(&no_env).expect("the static table loads");
         let ids: Vec<&str> = rows.iter().map(|r| r.adapter.id.as_str()).collect();
         assert_eq!(
@@ -303,9 +350,12 @@ mod tests {
                 "codex",
                 "copilot",
                 "grok-build",
-                "claude-code"
+                "claude-code",
+                "antigravity"
             ],
-            "G-3 · native first · Anthropic is never the default example"
+            "G-3 · native first · Anthropic is never the default example · Antigravity, \
+             reached by a pin alone and with no `infer:`, is never proposed before a seat a \
+             model routes to"
         );
         let vocab: Vec<&str> = nika_types::access::HarnessRuntime::ALL
             .iter()
@@ -377,6 +427,65 @@ mod tests {
         assert!(
             !row.adapter.args.iter().any(|a| a == "--login"),
             "`acp --login` is device-code-then-exit, never the session argv"
+        );
+    }
+
+    #[test]
+    fn antigravity_is_its_own_acp_subcommand_under_its_own_name() {
+        let rows = registry_with(&no_env).expect("loads");
+        let row = rows
+            .iter()
+            .find(|r| r.adapter.id == "antigravity")
+            .expect("antigravity ships");
+        assert_eq!(row.adapter.command, "agy");
+        assert_eq!(row.adapter.args, vec!["acp".to_owned()]);
+        assert!(
+            row.adapter.answers_as("Antigravity ACP Server"),
+            "the measured `agentInfo.name` (1.5.22) is a declared identity"
+        );
+        assert!(
+            !row.adapter.probe_via_handshake,
+            "`agy --version` prints the release; handshake is the wrapper class"
+        );
+        assert_eq!(row.adapter.version_args, vec!["--version".to_owned()]);
+        assert!(
+            row.adapter.command_shape_probe.is_some(),
+            "a program that only shares the short name `agy` is refused before a session"
+        );
+        let pin = row.adapter.version_pin.as_ref().expect("pinned");
+        assert_eq!(
+            (pin.min, pin.max_major),
+            ((1, 5), 1),
+            "floor is the measured release line (1.5.22, 2026-12-02)"
+        );
+        assert!(pin.accepts(1, 5) && pin.accepts(1, 99));
+        assert!(!pin.accepts(1, 1), "1.1.8 has no `acp` subcommand");
+        assert!(!pin.accepts(2, 0), "a new major is a new dialect");
+        assert_eq!(
+            row.serves,
+            &["antigravity"],
+            "its own name: it never shadows the gemini-cli seat for a `gemini/…` model"
+        );
+        assert!(
+            rows.iter()
+                .filter(|other| other.adapter.id != "antigravity")
+                .all(|other| !other.serves.contains(&"antigravity")),
+            "no other row serves its name"
+        );
+        assert_eq!(
+            row.auth,
+            AuthProbe::HomeFile(".gemini/antigravity-cli/cache/acp-auth-state.json"),
+            "presence only: `agy usage` asks Google's service, and this probe runs on every \
+             check and every run"
+        );
+        assert!(row.directory_auth.is_none());
+        assert!(
+            row.adapter.passthrough_env.is_empty(),
+            "no variable crosses: the seat runs on the CLI's own sign-in"
+        );
+        assert!(
+            !row.adapter.args.iter().any(|a| a == "--login"),
+            "`acp --login` signs in and exits, never the session argv"
         );
     }
 
@@ -461,7 +570,8 @@ mod tests {
                 "opencode",
                 "copilot",
                 "grok-build",
-                "claude-code"
+                "claude-code",
+                "antigravity"
             ],
             "whitespace-tolerant removal"
         );
@@ -471,7 +581,7 @@ mod tests {
     fn an_unknown_kill_switch_entry_changes_nothing() {
         let env = |name: &str| (name == DISABLE_ENV).then(|| "not-an-adapter".to_owned());
         let rows = registry_with(&env).expect("loads");
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
     }
 
     #[test]

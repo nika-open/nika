@@ -848,7 +848,8 @@ pub nika_types::access::HarnessRuntime::display: &'static str
 pub nika_types::access::HarnessRuntime::id: &'static str
 pub nika_types::access::HarnessRuntime::not_installed: &'static str
 impl nika_types::access::HarnessRuntime
-pub const nika_types::access::HarnessRuntime::ALL: [Self; 8]
+pub const nika_types::access::HarnessRuntime::ALL: [Self; 9]
+pub const nika_types::access::HarnessRuntime::ANTIGRAVITY: Self
 pub const nika_types::access::HarnessRuntime::CLAUDE_CODE: Self
 pub const nika_types::access::HarnessRuntime::CODEX: Self
 pub const nika_types::access::HarnessRuntime::COPILOT: Self

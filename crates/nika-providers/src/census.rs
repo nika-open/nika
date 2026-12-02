@@ -365,6 +365,36 @@ mod tests {
         );
     }
 
+    /// Antigravity is reached by a pin alone and runs no `infer:`: beside another ready seat,
+    /// the census lists it last, and neither the best path nor the seat escape names it.
+    #[test]
+    fn a_ready_antigravity_seat_is_never_proposed_before_another_seat() {
+        let census = AccessCensus::from_parts(
+            &[],
+            vec![
+                SeatFact::new(
+                    "antigravity",
+                    vec!["antigravity".to_owned()],
+                    true,
+                    true,
+                    true,
+                ),
+                seat("claude-code", true, true, true),
+            ],
+        );
+        assert_eq!(census.seats_ready, ["claude-code", "antigravity"]);
+        assert_eq!(
+            census.best.as_ref().map(|p| p.id.as_str()),
+            Some("claude-code")
+        );
+        assert_eq!(
+            census.seat_escape().as_deref(),
+            Some(
+                "or use a seat present on this machine: `--access claude-code` (its login is judged at run)"
+            )
+        );
+    }
+
     /// Mutation pin for [`SeatFact::ready`]: inverting either leg
     /// (`signed_in` · `adapter_present`) must flip the census.
     #[test]

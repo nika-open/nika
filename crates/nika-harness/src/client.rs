@@ -133,6 +133,7 @@ where
             completion,
             progress,
             meta,
+            seat: start.as_ref().map(|start| start.adapter().to_owned()),
             start,
             agent_name: None,
             agent_version: None,
@@ -191,6 +192,10 @@ struct Driver<R, W> {
     meta: Option<Value>,
     /// The spawner's judgment of the `initialize` answer, taken when it is met (`start.rs`).
     start: Option<StartJudge>,
+    /// The id of the row the spawner launched, when a spawner opened this session: the key of
+    /// a reading that has to hold whatever the adapter says of itself
+    /// (`wire::unreported_failure`).
+    seat: Option<String>,
     /// The adapter's own name (`initialize` → `agentInfo.name`): the key its measured
     /// confinement is looked up by, never a guess from the command that spawned it.
     agent_name: Option<String>,
@@ -342,9 +347,10 @@ where
                     })? {
                         Incoming::Response { id, result } if id == prompt_id => {
                             let usage = wire::prompt_usage(&result);
-                            // NIK-275: a failed turn the adapter reports is never an answer.
-                            // The counts it sent beside the failure stay the turn's (`turn.rs`).
-                            if let Some(failure) = wire::turn_failure(&result) {
+                            // NIK-275: a failed turn the adapter reports is never an answer,
+                            // nor is one it ends as finished without running it (`turn.rs`).
+                            // The counts it sent beside the failure stay the turn's.
+                            if let Some(failure) = self.failed_turn(&result) {
                                 self.turn.counted(usage);
                                 return Err(failure);
                             }

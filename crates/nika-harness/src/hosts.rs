@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn every_program_a_shipped_row_starts_is_a_host() {
         let rows = registry_with(&|_| None).expect("the shipped table loads");
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
         for row in &rows {
             let command = Path::new(&row.adapter.command);
             assert!(

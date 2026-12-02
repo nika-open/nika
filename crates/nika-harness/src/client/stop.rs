@@ -143,7 +143,7 @@ where
             let line = read_bounded_line(&mut self.reader, &mut self.pending, self.idle).await;
             match wire::parse_line(&line.ok()?).ok()? {
                 Incoming::Response { id, result } if id == prompt_id => {
-                    if wire::turn_failure(&result).is_some() {
+                    if self.failed_turn(&result).is_some() {
                         return None;
                     }
                     let usage = wire::prompt_usage(&result);

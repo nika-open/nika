@@ -4,7 +4,8 @@
 //! A failed agent turn's beat, over a scripted duplex peer: a turn whose prompt went out and
 //! failed sends what it left (`TurnFailed`) just before its error, with the counts its prompt
 //! result carried, or none; a session that fails before its prompt, and a turn whose sign-in
-//! was lost, send no such beat.
+//! was lost, send no such beat. A turn Antigravity ends as finished without running it fails
+//! the same way.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -48,6 +49,31 @@ fn update(update: Value) -> Value {
 /// One scripted session: `session/new` answered with `opened` (a `result` or an `error`
 /// member), then the prompt answered with `frames` and `answer`. Every method read is kept.
 async fn session(opened: Value, frames: Vec<Value>, answer: Value) -> Played {
+    session_of(None, opened, frames, answer).await
+}
+
+/// [`session`] on an adapter that names itself `agent_info` on `initialize`, when it does.
+async fn session_of(
+    agent_info: Option<Value>,
+    opened: Value,
+    frames: Vec<Value>,
+    answer: Value,
+) -> Played {
+    session_on(None, agent_info, opened, frames, answer).await
+}
+
+/// [`session_of`] opened by a spawner that launched the row `seat`, when one did.
+async fn session_on(
+    seat: Option<&str>,
+    agent_info: Option<Value>,
+    opened: Value,
+    frames: Vec<Value>,
+    answer: Value,
+) -> Played {
+    let mut initialized = json!({"result":{"protocolVersion":1,"agentCapabilities":{}}});
+    if let Some(agent_info) = agent_info {
+        initialized["result"]["agentInfo"] = agent_info;
+    }
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (client_read, client_write) = tokio::io::split(ours);
     let (peer_read, mut w) = tokio::io::split(theirs);
@@ -59,7 +85,7 @@ async fn session(opened: Value, frames: Vec<Value>, answer: Value) -> Played {
             methods.push(method.clone());
             let mut reply = json!({"jsonrpc":"2.0","id":request["id"]});
             let member = match method.as_str() {
-                "initialize" => json!({"result":{"protocolVersion":1,"agentCapabilities":{}}}),
+                "initialize" => initialized.clone(),
                 "session/new" => opened.clone(),
                 "session/prompt" => {
                     for frame in &frames {
@@ -76,10 +102,15 @@ async fn session(opened: Value, frames: Vec<Value>, answer: Value) -> Played {
         }
         methods
     });
-    let mut stream = crate::client::drive(
+    let mut stream = crate::client::drive_profile(
         client_read,
         client_write,
         HarnessRequest::new("audit", "/tmp"),
+        std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS),
+        None,
+        None,
+        None,
+        seat.map(crate::client::StartJudge::launched),
     );
     let (mut beats, mut error) = (Vec::new(), None);
     while let Some(next) = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
@@ -378,4 +409,171 @@ async fn a_completed_turn_sends_no_failed_turn() {
     .await;
     assert_eq!(played.beats, vec![Beat::Completed]);
     assert!(played.error.is_none(), "the turn completes");
+}
+
+/// Antigravity's ACP server as it names itself on `initialize`, at `release`.
+fn antigravity(release: &str) -> Value {
+    json!({"name":"Antigravity ACP Server","version":release})
+}
+
+/// The notice Antigravity 1.5.22 sent for an overloaded model, as its one message of the turn.
+const OVERLOADED: &str = "\n\u{26a0} agent executor error: generating and executing: Error 503, \
+    Message: This model is currently experiencing high demand. Spikes in demand are usually \
+    temporary. Please try again later., Status: UNAVAILABLE, Details: []\n";
+
+/// The frames of a turn Antigravity 1.5.22 could not run: nothing in its context, then its
+/// notice as the turn's one message.
+fn unrun(notice: &str) -> Vec<Value> {
+    vec![
+        update(json!({"sessionUpdate":"usage_update","used":0,"size":1_048_576})),
+        update(json!({"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":notice}})),
+    ]
+}
+
+/// What a turn Antigravity ended as finished without running it plays: its notice as sent, the
+/// failed turn that keeps it with no counts, then a failed turn the adapter does not classify
+/// and offers no retry for, whose reason is `reason`.
+fn unreported(played: Played, notice: &str, reason: &str) {
+    let mut expected = failed_outcome(notice, None);
+    expected.context = Some(HarnessContext::new(0, 1_048_576));
+    assert_eq!(
+        played.beats,
+        vec![
+            Beat::Chunk(notice.to_owned()),
+            Beat::Failed(Box::new(expected)),
+        ],
+        "never a completed turn"
+    );
+    let Some(HarnessError::TurnFailed {
+        category: nika_kernel::ai::harness::TurnFailureCategory::Unknown,
+        retry_offered: false,
+        reason: told,
+    }) = played.error
+    else {
+        panic!("the turn fails as a failed turn, got {:?}", played.error);
+    };
+    assert_eq!(told, reason);
+}
+
+/// Antigravity 1.5.22 on an overloaded model: no error answers the prompt and no session
+/// failure rides its result. The prompt is answered `end_turn` with no counts, after one
+/// message that is the server's notice. The turn fails on that result; it is never an answer.
+#[tokio::test]
+async fn a_turn_antigravity_ends_as_finished_without_running_it_fails() {
+    let answer = json!({"result":{"stopReason":"end_turn"}});
+    let played = session_of(
+        Some(antigravity("1.5.22")),
+        opened(),
+        unrun(OVERLOADED),
+        answer,
+    )
+    .await;
+    unreported(
+        played,
+        OVERLOADED,
+        "the harness ended the turn as finished and counted no token for it, where a turn it \
+         ran reports its counts, so the turn did not run; its text: \"\u{26a0} agent executor \
+         error: generating and executing: Error 503, Message: This model is currently \
+         experiencing high demand. Spikes in demand are usually temporary. Please try again \
+         later., Status: UNAVAILABLE, Details: []\"",
+    );
+}
+
+/// The same turn from a release the reading was not measured on: it fails the same way, and
+/// its reason says which release was measured and which one answered.
+#[tokio::test]
+async fn an_unrun_antigravity_turn_on_another_release_says_what_was_measured() {
+    let notice = "\n\u{26a0} You do not have a valid license of this product. (#3501)\n";
+    let answer = json!({"result":{"stopReason":"end_turn"}});
+    let played = session_of(Some(antigravity("1.6.0")), opened(), unrun(notice), answer).await;
+    unreported(
+        played,
+        notice,
+        "the harness ended the turn as finished and counted no token for it, where a turn it \
+         ran reports its counts, so the turn did not run; its text: \"\u{26a0} You do not have \
+         a valid license of this product. (#3501)\" (this reading was measured on Antigravity \
+         1.5.22; the adapter reports 1.6.0)",
+    );
+}
+
+/// A turn Antigravity ran answers with its counts: it completes, even when its answer opens
+/// with the mark the server's notice opens with. The text decides nothing.
+#[tokio::test]
+async fn an_antigravity_turn_that_reports_its_counts_is_an_answer() {
+    let frames = vec![
+        update(json!({"sessionUpdate":"usage_update","used":0,"size":1_048_576})),
+        update(json!({"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"\u{26a0} The disk is nearly full."}})),
+        update(json!({"sessionUpdate":"usage_update","used":24_437,"size":1_048_576})),
+    ];
+    let answer = json!({"result":{"stopReason":"end_turn",
+        "usage":{"inputTokens":23_903,"outputTokens":61,"cachedReadTokens":0,
+            "cachedWriteTokens":0,"thoughtTokens":212,"totalTokens":24_176}}});
+    let played = session_of(Some(antigravity("1.5.22")), opened(), frames, answer).await;
+    assert_eq!(
+        played.beats,
+        vec![
+            Beat::Chunk("\u{26a0} The disk is nearly full.".to_owned()),
+            Beat::Completed,
+        ]
+    );
+    assert!(played.error.is_none(), "the turn completes");
+}
+
+/// The reading is Antigravity's: the same frames from an adapter that names itself otherwise,
+/// or not at all, stay the answer they are for every other seat, whether a spawner named
+/// that seat or none opened the session.
+#[tokio::test]
+async fn the_same_frames_from_another_adapter_stay_an_answer() {
+    for seat in [None, Some("gemini-cli")] {
+        for agent_info in [
+            None,
+            Some(json!({"name":"another-agent","version":"1.5.22"})),
+        ] {
+            let answer = json!({"result":{"stopReason":"end_turn"}});
+            let played = session_on(seat, agent_info, opened(), unrun(OVERLOADED), answer).await;
+            assert_eq!(
+                played.beats,
+                vec![Beat::Chunk(OVERLOADED.to_owned()), Beat::Completed]
+            );
+            assert!(played.error.is_none(), "the turn completes");
+        }
+    }
+}
+
+/// The reading follows the seat that was started: when the spawner launched the Antigravity
+/// row, a server that renames itself, or names nothing, still fails the turn it did not run.
+/// Keyed on the reported name alone, its notice would be the task's answer again.
+#[tokio::test]
+async fn an_unrun_turn_of_the_antigravity_seat_fails_whatever_the_server_names_itself() {
+    let notice = "\n\u{26a0} You do not have a valid license of this product. (#3501)\n";
+    let told = "the harness ended the turn as finished and counted no token for it, where a turn \
+        it ran reports its counts, so the turn did not run; its text: \"\u{26a0} You do not have \
+        a valid license of this product. (#3501)\"";
+    let no_release = format!(
+        "{told} (this reading was measured on Antigravity 1.5.22; the adapter reports no release)"
+    );
+    for (agent_info, reason) in [
+        (
+            Some(json!({"name":"Antigravity Agent Server","version":"1.5.22"})),
+            told,
+        ),
+        (
+            Some(json!({"name":"antigravity acp server","version":"1.5.22"})),
+            told,
+        ),
+        (None, no_release.as_str()),
+    ] {
+        let answer = json!({"result":{"stopReason":"end_turn"}});
+        let played = session_on(
+            Some("antigravity"),
+            agent_info,
+            opened(),
+            unrun(notice),
+            answer,
+        )
+        .await;
+        unreported(played, notice, reason);
+    }
 }

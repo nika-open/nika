@@ -485,3 +485,26 @@ fn a_failed_removal_in_a_chain_passed_on_keeps_the_later_members() {
     );
     assert!(cut.exists() && last.exists());
 }
+
+/// A leg that passed an answered pause on is held while that pause stays,
+/// even when it alone was chosen (a removal by age whose file times do not
+/// follow the chain): without it the pause would read as waiting. The leg
+/// of a pause that still waits answers nothing, and goes.
+#[test]
+fn a_leg_that_passed_an_answered_pause_on_is_held_while_the_pause_stays() {
+    let cut = || cut_leg("cut", TraceState::Failed, "b", "a", 2 * DAY, &["step"]);
+    let answered = vec![
+        run("pause", PAUSED, "a", 3 * DAY),
+        cut(),
+        leg("leg", OK, "c", "b", DAY),
+    ];
+    let mut handed = Vec::new();
+    let removed = remove_in_order(&answered, &BTreeSet::from([1]), &mut |path| {
+        handed.push(path.to_path_buf());
+        true
+    });
+    assert_eq!((removed, handed), (BTreeSet::new(), Vec::new()));
+    let waiting = vec![run("pause", PAUSED, "a", 3 * DAY), cut()];
+    let removed = remove_in_order(&waiting, &BTreeSet::from([1]), &mut |_| true);
+    assert_eq!(removed, BTreeSet::from([1]));
+}

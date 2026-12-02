@@ -29,6 +29,8 @@ use crate::store::{Continuations, TraceMeta};
 /// - the trace before it on its chain was chosen and is still there: a
 ///   removal that fails keeps every later member of its chain;
 /// - it answered a pause that stays, and no other run left answers it;
+/// - it passed on a pause that stays and was answered: the run that
+///   answered the pause reaches it through this one;
 /// - it is a child trace outside any chain, and a run that cites it is
 ///   still there.
 pub fn remove_in_order(
@@ -51,9 +53,11 @@ pub fn remove_in_order(
             !removed.contains(&pause)
                 && !(answers.by(pause).iter()).any(|&leg| leg != i && !chosen.contains(&leg))
         });
+        let carries = (answers.passes_on(i))
+            .is_some_and(|pause| !removed.contains(&pause) && !answers.awaits_answer(pause));
         let cited =
             !members.contains(&i) && (runs.roots_of[i].iter()).any(|root| !removed.contains(root));
-        if !behind && !orphans && !cited && remove(&traces[i].path) {
+        if !behind && !orphans && !carries && !cited && remove(&traces[i].path) {
             removed.insert(i);
         }
     }

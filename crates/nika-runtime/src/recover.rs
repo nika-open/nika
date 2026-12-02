@@ -18,16 +18,31 @@
 //! 3. **Retry on the spine** — after every settlement the covered parks
 //!    resolve (transitively: a resolution can cover another park) and
 //!    settle through the ONE emit site (`task_recovered` + terminal).
-//! 4. **Workflow-end** ([`resolve_at_end`]) — parks still waiting after
-//!    the last wave (mutual recovery cycles) resolve against the FINAL
-//!    records where every still-parked task reads as its PRE-recovery
-//!    FAILED record (recovery never rewrites the referent's history).
-//!    Bounded by task count — nothing hangs.
+//! 4. **Hold** ([`hold`]) — a task with a parked producer (or a held
+//!    one) is not dispatched with its wave: it waits, and a later wave or
+//!    a pass after the last wave dispatches it once that producer settled
+//!    (spec 03 · admitted once every edge producer settled). The gate then
+//!    judges the producer's final state, never a missing record.
+//! 5. **Forced rounds** ([`break_stall`] · [`resolve_at_end`]) — when,
+//!    after the last wave, every held task waits on a park (a stall), and
+//!    again at the end of the run, the fewest parks of every SINK loop of
+//!    the wait graph (recoveries awaiting one another, directly or
+//!    through a held task, and nothing outside the loop that could still
+//!    settle) resolve together against the records where their loop's
+//!    members read as their PRE-recovery FAILED record (recovery never
+//!    rewrites the referent's history): first those that await only
+//!    parks, all of them only when each awaits a held task (a recover
+//!    target that never ran stays unresolved). Then the covered parks
+//!    drain, a freed held task runs, and the next round goes on: a loop
+//!    that awaits a task outside it waits until that task settled, and a
+//!    park on no loop reads its target's real record, hold or no hold.
+//!    At the budget or operator boundary ([`resolve_at_abort`]) every
+//!    park is forced at once. Bounded by task count — nothing hangs.
 //!
-//! Determinism: parks mutate only on the sequential settle spine, the
-//! side table is a `BTreeMap` (task-id order), and resolution consults
-//! nothing but the records — no clocks, signals or timeouts, so the
-//! event stream stays byte-identical for any wave-parallelism cap. On
+//! Determinism: parks and holds mutate only on the sequential settle
+//! spine, the side table is a `BTreeMap` (task-id order), and resolution
+//! consults nothing but the records — no clocks, signals or timeouts, so
+//! the event stream stays byte-identical for any wave-parallelism cap. On
 //! the streamed wave (#412) settles land in a SIDE map the caller
 //! merges after the wave, so the spine's terminal truth during the wave
 //! is `frozen-prior ∪ side-map` — both evolve only on that same spine.
@@ -35,8 +50,11 @@
 //! Boundaries (pinned by tests) · a `for_each` ITERATION never parks
 //! (the fan-out settles as one task — its collector downgrades a pending
 //! classification to the immediate render failure) · a run that PAUSES
-//! (ADR-099) drops its parks unemitted — those tasks simply have not
-//! happened yet and re-run on `--resume`, like the blocked prompt itself.
+//! (ADR-099) drops its parks and holds unemitted — those tasks simply
+//! have not happened yet and re-run on `--resume`, like the blocked
+//! prompt itself · at the budget or operator boundary the parks resolve
+//! against what ran, then every held task settles cancelled with the
+//! other unstarted ones, one frame each.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,9 +105,12 @@ pub(crate) struct ResolveScope<'a> {
 }
 
 /// The settle spine's park table — task-id ordered (`BTreeMap`), so
-/// every drain and the workflow-end pass are deterministic.
+/// every drain and the workflow-end pass are deterministic — and the
+/// tasks held behind it ([`hold`]), in the order they were held.
 pub(crate) struct ParkedRecoveries {
     entries: BTreeMap<String, Parked>,
+    /// Task indices (into `wf.tasks`) whose producer is parked or held.
+    held: Vec<usize>,
 }
 
 /// One parked finish, fully deconstructed (total — no placeholder
@@ -119,6 +140,7 @@ impl ParkedRecoveries {
     pub(crate) fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
+            held: Vec::new(),
         }
     }
 }
@@ -368,16 +390,36 @@ fn drain_ready(
     }
 }
 
-/// The workflow-end pass (spec 05 §recover step 3 tail): drain what the
-/// final records cover, then resolve the rest — mutual recovery cycles —
-/// against a FROZEN view where every still-parked task reads as its
-/// PRE-recovery FAILED record (recovery never rewrites the referent's
-/// history; both sides of a cycle see the other's failure, whatever they
-/// themselves resolve to). Settles in task-id order. Also runs before a
-/// budget abort, so no parked task is left frameless.
+/// The workflow-end pass (spec 05 §recover step 3 tail): the forced
+/// rounds ([`force_rounds`]) until no park is left.
 // REASON: the settle surface + the park table — same shape as settle_or_park.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_at_end(
+    scope: &ResolveScope<'_>,
+    parked: &mut ParkedRecoveries,
+    records: &mut BTreeMap<String, TaskRecord>,
+    ok: &mut bool,
+    cache_hits: &mut Vec<String>,
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) {
+    let left = |parked: &ParkedRecoveries, _: &RawWorkflow| !parked.entries.is_empty();
+    force_rounds(
+        scope,
+        parked,
+        (records, ok, cache_hits),
+        stamper,
+        sink,
+        left,
+    );
+}
+
+/// The budget or operator boundary: drain what ran, then force EVERY park
+/// at once ([`force_resolve`]) — the tasks that did not run never will —
+/// so no parked task is left frameless before the abort cancels the rest.
+// REASON: the settle surface + the park table — same shape as settle_or_park.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_at_abort(
     scope: &ResolveScope<'_>,
     parked: &mut ParkedRecoveries,
     records: &mut BTreeMap<String, TaskRecord>,
@@ -391,21 +433,114 @@ pub(crate) fn resolve_at_end(
     drain_ready(
         scope, parked, &no_prior, records, ok, cache_hits, stamper, sink,
     );
-    if parked.entries.is_empty() {
+    let ids: Vec<String> = parked.entries.keys().cloned().collect();
+    force_resolve(
+        scope,
+        parked,
+        &ids,
+        (records, ok, cache_hits),
+        stamper,
+        sink,
+    );
+}
+
+/// A stall (after the last wave, every held task waits on a park): the
+/// forced rounds ([`force_rounds`]) until a held task can run again. Runs
+/// only on a pass (a run with a hold).
+// REASON: the settle surface + the park table — same shape as settle_or_park.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn break_stall(
+    scope: &ResolveScope<'_>,
+    parked: &mut ParkedRecoveries,
+    records: &mut BTreeMap<String, TaskRecord>,
+    ok: &mut bool,
+    cache_hits: &mut Vec<String>,
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) {
+    force_rounds(
+        scope,
+        parked,
+        (records, ok, cache_hits),
+        stamper,
+        sink,
+        ParkedRecoveries::stalled,
+    );
+}
+
+/// The one rule of the stall and of the end of a run: drain what the
+/// records cover, and while `blocked` holds, force the fewest parks of
+/// every sink loop together ([`ParkedRecoveries::sink_parks`] ·
+/// [`force_resolve`]), then drain again. A loop that awaits a task outside
+/// it waits until that task settled, and a park on no loop is never
+/// forced: it drains with its target's real record, hold or no hold.
+/// Each round forces at least one park, so the loop ends. The run-wide
+/// records are the whole truth here (merged after the wave · prior
+/// empty), and the rounds read nothing else: task-id order within a
+/// round, whatever the wave-parallelism cap.
+fn force_rounds(
+    scope: &ResolveScope<'_>,
+    parked: &mut ParkedRecoveries,
+    (records, ok, cache_hits): (
+        &mut BTreeMap<String, TaskRecord>,
+        &mut bool,
+        &mut Vec<String>,
+    ),
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+    blocked: fn(&ParkedRecoveries, &RawWorkflow) -> bool,
+) {
+    let no_prior = BTreeMap::new();
+    loop {
+        drain_ready(
+            scope, parked, &no_prior, records, ok, cache_hits, stamper, sink,
+        );
+        if !blocked(parked, scope.wf) {
+            return;
+        }
+        let ids = parked.sink_parks(scope.wf);
+        force_resolve(
+            scope,
+            parked,
+            &ids,
+            (records, ok, cache_hits),
+            stamper,
+            sink,
+        );
+    }
+}
+
+/// Resolve the parks `ids` against a FROZEN view where EVERY task still
+/// parked reads as its PRE-recovery FAILED record (recovery never rewrites
+/// the referent's history; the members of a loop see one another's
+/// failure, whatever they themselves resolve to · a sink loop awaits no
+/// other pending park, so only at the abort boundary does a forced park
+/// read one outside its loop), then settle them in that order (task-id
+/// order).
+fn force_resolve(
+    scope: &ResolveScope<'_>,
+    parked: &mut ParkedRecoveries,
+    ids: &[String],
+    (records, ok, cache_hits): (
+        &mut BTreeMap<String, TaskRecord>,
+        &mut bool,
+        &mut Vec<String>,
+    ),
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) {
+    if ids.is_empty() {
         return;
     }
     let mut view = records.clone();
     for (id, park) in &parked.entries {
-        view.insert(
-            id.clone(),
-            failed_view_record(&park.pending.failed.record, park.retries.len()),
-        );
+        let failed = failed_view_record(&park.pending.failed.record, park.retries.len());
+        view.insert(id.clone(), failed);
     }
-    let ids: Vec<String> = parked.entries.keys().cloned().collect();
     let mut resolved = Vec::with_capacity(ids.len());
     for id in ids {
-        if let Some(park) = parked.entries.remove(&id) {
-            resolved.push(resolve_parked(id, park, scope, &view));
+        if let Some(park) = parked.entries.remove(id) {
+            resolved.push(resolve_parked(id.clone(), park, scope, &view));
         }
     }
     for finish in resolved {
@@ -566,6 +701,8 @@ fn recover_template(wf: &RawWorkflow, index: usize) -> Option<&Value> {
 fn task_index(wf: &RawWorkflow, id: &str) -> Option<usize> {
     wf.tasks.iter().position(|t| t.value.id.value == id)
 }
+
+mod hold;
 
 #[cfg(test)]
 mod tests;

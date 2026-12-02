@@ -171,8 +171,10 @@ fn a_resume_gives_again_the_inputs_the_paused_run_was_requested_with() {
     assert_ne!(resumed, paused);
     let evidence = std::fs::read_to_string(resumed).expect("resumed evidence");
     assert!(evidence.contains("workflow_completed"), "{evidence}");
+    // The caller's origin is `cli-operator`, or `ci-context` where the `CI` variable is set.
     assert!(
-        evidence.contains(r#"{\"name\":\"cli-operator\"}"#),
+        evidence.contains(r#"{\"name\":\"cli-operator\"}"#)
+            || evidence.contains(r#"{\"name\":\"ci-context\"}"#),
         "the resumed run records the input as its caller's: {evidence}"
     );
 }

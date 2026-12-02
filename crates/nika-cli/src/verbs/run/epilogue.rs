@@ -611,8 +611,9 @@ mod tests {
     }
 
     /// A turn a seat served and reported as failed is no witness for the seat escape: the
-    /// line names a seat to pin, and a seat already ran the task. That holds under a pin and
-    /// under a declared route alike. The same words on a task an API path served keep their
+    /// line names a seat to pin, and a seat already ran the task. That holds wherever the record
+    /// names the class `turn_failed`, with or without a declared route. Under a launch pin with no
+    /// declaration the record names no class, so the line stays, as it did. The same words on a task an API path served keep their
     /// witness, and so does the workflow's own detail.
     #[test]
     fn a_turn_a_seat_served_is_no_witness_for_the_seat_escape() {

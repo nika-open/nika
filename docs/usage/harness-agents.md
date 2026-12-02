@@ -376,13 +376,14 @@ direct command does not meet the task's grade or failed.
   follows the failure (`on_error:`).
 - In the trace, the failed task's frame keeps `access` and `access_id` (the
   seat the plan chose). It carries `access_refused`, with the `class` beside
-  the seat and its words, for the classes `unavailable`, `session` (a
-  session that died during the turn included), `refused` and `selection`,
-  and for a `turn_failed` whose category is `access`; never for another
-  failed turn. Of the failures whose record names no class, an `infer:`
-  seat whose direct command does not meet the task's grade or failed
-  carries the row without a `class`; an `agent:` seat failure without a
-  declaration carries none.
+  the seat and its words, for the classes `unavailable`, `session` (a session
+  that died during the turn included), `refused` and `selection`, and for a
+  `turn_failed` whose category is `access`; never for another failed turn. A
+  task whose model is known only as it runs, when no seat can run it then,
+  records the class `unavailable` without the row. Of the failures whose
+  record names no class, an `infer:` seat whose direct command does not meet
+  the task's grade or failed carries the row without a `class`; an `agent:`
+  seat failure without a declaration carries none.
 - The run's closing lines suggest a seat to pin only where a pin can change
   the outcome. They do not for a failed task whose record's class is
   `turn_failed` (a seat already ran it), nor for a seat failure when the file

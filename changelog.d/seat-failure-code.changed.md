@@ -5,8 +5,10 @@
   where the same failure on a seat pinned at launch already failed
   `NIKA-INFER-001`. Both now fail `NIKA-INFER-001`, on `agent:` and on
   `infer:`, and so does a task whose model is known only as it runs when the
-  seat cannot run it then. `on_codes: [NIKA-INFER-001]` therefore replays or
-  catches a seat failure of every class, a lost sign-in or a refused
+  seat cannot run it then. A run refused before its first task has no task
+  and keeps the number, and a task that calls a child workflow refused that
+  way fails with the child's number. `on_codes: [NIKA-INFER-001]` therefore
+  replays or catches a seat failure of every class, a lost sign-in or a refused
   selection included, which no retry heals; a plain `retry:` replays the
   same failures as before. The number stays a diagnostic that `nika explain`
   describes: on `agent:` under a declared `run.access` or `run.reasoning`,

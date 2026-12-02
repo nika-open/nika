@@ -10,10 +10,11 @@ schema: 1
 tombstones:
   - id: nika-cli:metal
     reason: >-
-      candle 0.10 quantized rms-norm Metal kernel dies at first token.
-      release.yml keeps it off on purpose. Revisit when candle ships a
-      working kernel.
-    date: 2026-08-23
+      The metal feature now also enables candle-nn's Metal kernels, and
+      candle 0.11.1 runs the quantized Qwen3 forward on Apple GPUs; no
+      Metal build is qualified for a release yet. release.yml keeps it off
+      on purpose. Revisit with a Metal qualification on the release target.
+    date: 2026-12-02
 
 # An excluded crate that is a deliberate quarantine (own lockfile, own
 # feature graph) is not an orphan IF a named CI job is its judge.

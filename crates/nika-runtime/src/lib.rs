@@ -1177,11 +1177,11 @@ where
     ///
     /// A pass is a wave with no task of its own: it dispatches the held
     /// tasks that no longer wait. When every held task waits on a park
-    /// that only a held task could settle (a cycle through waiting tasks),
-    /// the workflow-end rule resolves the parks first. Each pass dispatches
-    /// at least one held task and none adds a hold, so the passes end
-    /// within the task count. A run with no park holds nothing and runs no
-    /// pass.
+    /// (a stall), the workflow-end rule first resolves only the parks on
+    /// a wait cycle ([`recover::break_stall`]); the other parks drain as
+    /// the tasks they await run. Each pass dispatches at least one held
+    /// task and none adds a hold, so the passes end within the task
+    /// count. A run with no park holds nothing and runs no pass.
     // The scope struct + accumulator trio ARE the settle surface —
     // mirrors `run_one_wave` itself.
     #[allow(clippy::too_many_arguments)]
@@ -1210,8 +1210,8 @@ where
             if pass && !parked.holds() {
                 break;
             }
-            if pass && parked.stalled(resolve_scope.wf) {
-                recover::resolve_at_end(
+            if pass {
+                recover::break_stall(
                     resolve_scope,
                     parked,
                     records,

@@ -11,8 +11,12 @@
 //! the sequential settle spine, so the split never depends on the
 //! wave-parallelism cap. With no park and no hold a wave passes unchanged,
 //! which keeps the stream of every other run byte-identical.
+//!
+//! The wait graph (read on a stall): a park points at each task it awaits
+//! that still waits itself (parked or held), and a held task at each such
+//! producer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::source::Spanned;
@@ -28,11 +32,12 @@ impl ParkedRecoveries {
     ///
     /// An index outside the task list is never held: it reaches the
     /// dispatch, which refuses it (NIKA-1701). A pass (an empty `wave`)
-    /// always releases at least one held task, so the passes end: when
-    /// none is free it releases them all and the gate cancels them,
-    /// loudly. The caller resolves a stalled park table first
-    /// ([`Self::stalled`]), after which a held task is always free unless
-    /// the precedence graph had a cycle, which the checker refuses.
+    /// always releases at least one held task, so the passes end. The
+    /// caller first resolves a stall ([`Self::stalled`]), so a pass that
+    /// finds no held task free has no park left either: every held task
+    /// then waits on another held task, a cycle in the precedence graph
+    /// that the checker refuses. Rather than loop, it releases them all and
+    /// the gate cancels them, loudly.
     pub(crate) fn admit(&mut self, wave: &[usize], wf: &RawWorkflow) -> Vec<usize> {
         if self.entries.is_empty() && self.held.is_empty() {
             return wave.to_vec();
@@ -57,9 +62,9 @@ impl ParkedRecoveries {
         !self.held.is_empty()
     }
 
-    /// Every held task still waits while a park remains: the recoveries
-    /// and the tasks waiting on them form a cycle no settle can break, so
-    /// only the workflow-end rule ([`super::resolve_at_end`]) progresses.
+    /// Every held task still waits while a park remains: no settle can
+    /// happen before the workflow-end rule resolves some park
+    /// ([`Self::stalled_parks`] names which).
     pub(crate) fn stalled(&self, wf: &RawWorkflow) -> bool {
         if self.held.is_empty() || self.entries.is_empty() {
             return false;
@@ -71,6 +76,51 @@ impl ParkedRecoveries {
                 .is_some_and(|task| waits(&task.value, &wf.tasks, &waiting))
         })
     }
+
+    /// The parks a stall resolves, in task-id order: those that sit on a
+    /// cycle of the wait graph (recoveries awaiting one another, directly
+    /// or through a held task). A park that only waits BEHIND a cycle is
+    /// left to drain once the cycle settled, with its target's real
+    /// record. In a stall (after the covered parks drained) every waiting
+    /// task waits on another one, so a cycle exists, and it holds a park:
+    /// held tasks alone cannot close one (a precedence cycle, which the
+    /// checker refuses). Should none be found, every park is named, which
+    /// is the workflow-end rule.
+    pub(crate) fn stalled_parks(&self, wf: &RawWorkflow) -> Vec<String> {
+        let waiting = waiting_ids(&self.entries, &self.held, wf);
+        let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (id, park) in &self.entries {
+            let awaited = park.pending.awaiting.iter().map(String::as_str);
+            next.insert(id, awaited.filter(|t| waiting.contains(t)).collect());
+        }
+        for task in self.held.iter().filter_map(|&index| wf.tasks.get(index)) {
+            let producers = producers(&task.value, &wf.tasks);
+            let blockers = producers.iter().filter_map(|p| waiting.get(p.as_str()));
+            next.insert(&task.value.id.value, blockers.copied().collect());
+        }
+        let on_cycle: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|id| reachable(&next, id.as_str()).contains(id.as_str()))
+            .cloned()
+            .collect();
+        if on_cycle.is_empty() {
+            return self.entries.keys().cloned().collect();
+        }
+        on_cycle
+    }
+}
+
+/// Every node reachable from `start` over at least one edge of `next`.
+fn reachable<'a>(next: &BTreeMap<&'a str, Vec<&'a str>>, start: &str) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    let mut queue: VecDeque<&str> = next.get(start).into_iter().flatten().copied().collect();
+    while let Some(node) = queue.pop_front() {
+        if seen.insert(node) {
+            queue.extend(next.get(node).into_iter().flatten().copied());
+        }
+    }
+    seen
 }
 
 /// The ids a task can wait on: every parked task and every held one.
@@ -86,17 +136,27 @@ fn waiting_ids<'a>(
     parked.keys().map(String::as_str).chain(held).collect()
 }
 
-/// Whether `task` has a producer in `waiting`: through a scheduling edge
-/// (the edges the gate judges · an `unwind` attachment never schedules) or
-/// as a member of a group it folds (one fan-in edge per member).
-fn waits(task: &RawTask, tasks: &[Spanned<RawTask>], waiting: &BTreeSet<&str>) -> bool {
-    let by_edge = nika_check::analyzer::edges::incoming_of(task)
-        .iter()
+/// The producers of `task` that admission waits for: those of its
+/// scheduling edges (the edges the gate judges · an `unwind` attachment
+/// never schedules) and the members of every group it folds (one fan-in
+/// edge per member).
+fn producers(task: &RawTask, tasks: &[Spanned<RawTask>]) -> Vec<String> {
+    let mut out: Vec<String> = nika_check::analyzer::edges::incoming_of(task)
+        .into_iter()
         .filter(|(_, kind)| kind.is_scheduling())
-        .any(|(producer, _)| waiting.contains(producer.as_str()));
-    by_edge
-        || crate::task::folded_groups(task, tasks)
-            .values()
-            .flatten()
-            .any(|member| waiting.contains(member.as_str()))
+        .map(|(producer, _)| producer)
+        .collect();
+    out.extend(
+        crate::task::folded_groups(task, tasks)
+            .into_values()
+            .flatten(),
+    );
+    out
+}
+
+/// Whether `task` has a producer in `waiting`.
+fn waits(task: &RawTask, tasks: &[Spanned<RawTask>], waiting: &BTreeSet<&str>) -> bool {
+    producers(task, tasks)
+        .iter()
+        .any(|producer| waiting.contains(producer.as_str()))
 }

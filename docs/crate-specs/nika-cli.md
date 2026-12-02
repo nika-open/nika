@@ -250,13 +250,14 @@ order it declares them in. Every producer settled before the gate
 closed (one whose `on_error.recover` waits on a later task holds its
 dependents until that recovery settles), so the row reads `↷ skipped`
 only when, as its cancellation folds, no task of the run has settled
-failed, skipped over an error or blocked. Otherwise it stays `⊘ blocked` and is counted, in both orders,
-with the sentence about the producer the frame names (`<task> settled
-skipped · no binding here admits that`, or `settled failed` when the
-failed one is declared first). The stream alone cannot prove ancestry,
-so a failure elsewhere in the run that settled earlier keeps the row
-blocked too. The reading is decided once, as the frame folds: what
-settles later changes nothing for that row.
+failed, skipped over an error or blocked. Otherwise it stays
+`⊘ blocked` and is counted, in both orders, with the sentence about the
+producer the frame names (`<task> settled skipped · no binding here
+admits that`, or `settled failed` when the failed one is declared
+first). The stream alone cannot prove ancestry, so a failure elsewhere
+in the run that settled earlier keeps the row blocked too. The reading
+is decided once, as the frame folds: what settles later changes nothing
+for that row.
 
 The ASCII column is a **first-class theme** (CI logs, legacy conhost, screen
 readers via `--no-progress`), not a degraded mode — snapshot tests pin BOTH.

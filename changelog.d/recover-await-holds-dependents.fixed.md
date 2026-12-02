@@ -6,7 +6,8 @@
   dependent now waits until the recovery settles, then runs with the
   recovered value, or is cancelled after it when the recovery fails.
   `after:` entries on the recovering task and a `group.*` fold that
-  includes it are judged on its final state too. When recoveries and the
-  tasks waiting on them form a cycle, the recoveries resolve at the end of
-  the run as recovery cycles already did, and one whose target never ran
-  fails.
+  includes it are judged on its final state too. One outcome changes:
+  when a recovery reads a task that waits for that same recovery,
+  directly or through other recoveries, no value can arrive. Such a run
+  used to succeed with `null` as the recovered value; it now fails with
+  `NIKA-VAR-001`.

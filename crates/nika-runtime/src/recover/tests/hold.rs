@@ -564,6 +564,164 @@ tasks:
     assert_eq!(calls(&shell).len(), 2, "only the two failing tasks ran");
 }
 
+/// A stall resolves only the recoveries on its cycle. `a` and `b` recover
+/// from each other (a cycle no settle breaks), `z` waits on `a`, and `h`
+/// recovers from `z`: `h` is not on the cycle, it only waits behind it.
+/// The cycle resolves by the workflow-end rule, `z` then runs, and `h`
+/// recovers with `z`'s real output once `z` settled.
+#[tokio::test]
+async fn a_stall_resolves_only_the_recoveries_on_its_cycle() {
+    let yaml = r#"
+nika: recover-hold-stall-scope
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.b.status }}
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  z:
+    after: { a: success }
+    exec: { command: ["echo", "z"] }
+  h:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.z.output }}
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "a boom")
+            .enqueue_fail(2, "b boom")
+            .enqueue_fail(3, "h boom")
+            .enqueue_ok("z\n");
+        let mut rig = Rig::new(shell);
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(
+            outcome.ok,
+            "every recovery had a value (cap {cap:?}): h = {:?} {:?} {:?}",
+            outcome.records["h"].status, outcome.records["h"].cause, outcome.records["h"].error,
+        );
+        for id in ["a", "b"] {
+            assert_eq!(
+                outcome.records[id].cause,
+                TerminalCause::Recovered,
+                "`{id}`"
+            );
+            assert_eq!(
+                outcome.records[id].output,
+                Value::String("failure".into()),
+                "`{id}` reads the other's pre-recovery failure (the cycle rule)"
+            );
+        }
+        assert_eq!(outcome.records["z"].status, TaskStatus::Success);
+        assert_eq!(outcome.records["h"].cause, TerminalCause::Recovered);
+        assert_eq!(
+            outcome.records["h"].output,
+            Value::String("z".into()),
+            "`h` awaited `z` and recovered with its output (cap {cap:?})"
+        );
+        for id in ["a", "b", "z", "h"] {
+            assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+        }
+        let order = [
+            frame_at(&events, EventKind::TaskCompleted, "a"),
+            frame_at(&events, EventKind::TaskStarted, "z"),
+            frame_at(&events, EventKind::TaskCompleted, "z"),
+            frame_at(&events, EventKind::TaskStarted, "h"),
+            frame_at(&events, EventKind::TaskRecovered, "h"),
+        ];
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "cap {cap:?}: {order:?}"
+        );
+    }
+}
+
+/// A recovery that awaits a member of a cycle is not on the cycle: once
+/// the stall forced `a` and `b`, `h` resolves with `a`'s RECOVERED record
+/// (not its pre-recovery failure), and `z`, held behind `h`, then runs.
+#[tokio::test]
+async fn a_recovery_behind_a_cycle_reads_the_cycle_s_recovered_value() {
+    let yaml = r#"
+nika: recover-hold-stall-behind
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.b.status }}
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  h:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.a.output }}
+  z:
+    after: { h: success }
+    exec: { command: ["echo", "z"] }
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "a boom")
+        .enqueue_fail(2, "b boom")
+        .enqueue_fail(3, "h boom")
+        .enqueue_ok("z\n");
+    let (outcome, events) = run_rig(yaml, Rig::new(shell)).await;
+
+    assert!(outcome.ok, "every recovery had a value");
+    assert_eq!(outcome.records["h"].cause, TerminalCause::Recovered);
+    assert_eq!(
+        outcome.records["h"].output,
+        Value::String("failure".into()),
+        "`h` read `a` once recovered"
+    );
+    assert_eq!(outcome.records["z"].status, TaskStatus::Success);
+    for id in ["a", "b", "h", "z"] {
+        assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+    }
+    assert!(
+        frame_at(&events, EventKind::TaskCompleted, "h")
+            < frame_at(&events, EventKind::TaskStarted, "z")
+    );
+}
+
+/// The empty-pass fallback of the admission: no held task is free and no
+/// park is left, so the pass releases every held task (in the order they
+/// were held) and the gate cancels them, rather than loop. A CHECKED
+/// workflow cannot get there (each held task would wait on another held
+/// one: a precedence cycle, NIKA-DAG-004), so the state is built by hand
+/// over an unchecked cyclic workflow.
+#[test]
+fn an_empty_pass_with_nothing_free_releases_every_held_task() {
+    let yaml = r#"
+nika: recover-hold-fallback
+tasks:
+  p:
+    after: { q: success }
+    exec: { command: ["p"] }
+  q:
+    after: { p: success }
+    exec: { command: ["q"] }
+"#;
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let mut parked = crate::recover::ParkedRecoveries::new();
+    parked.held = vec![1, 0];
+    assert!(!parked.stalled(&wf), "no park is left: not a stall");
+    assert_eq!(parked.admit(&[], &wf), [1, 0], "every held task, in order");
+    assert!(!parked.holds(), "nothing stays held");
+}
+
 /// The operator's stop while a dependent waits: at the boundary the
 /// recovery resolves against what ran (its target never did: it fails),
 /// then every unstarted task, the waiting one included, is cancelled by

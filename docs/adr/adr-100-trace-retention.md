@@ -90,11 +90,17 @@ itself paused, at that gate or a later one. A continuation that ended,
 or stopped, before the gate settled answers nothing: the pause waits
 again. It passes the pause on: a run resumed from it continues the same
 question, and the first run down that chain that settled the gate or
-paused answers the pause in its place, through at most 32 runs that
-answered nothing (a run further down answers nothing, and the pause
-waits). A run that passed a pause on is kept while the pause stays, and
-removed after it and before the run that answered it; a removal that
-fails keeps every later run of the chain. An answered pause is then kept
+paused answers the pause in its place, however many runs before it
+answered nothing (links that close a loop are dropped, so the walk
+ends). A run that passed a pause on to the run that answered it carries
+that answer: it is kept while the pause stays, and removed after it and
+before the run that answered it; a removal that fails keeps every later
+run of the chain. A run that passed on a pause that still waits carries
+nothing: it is a failed or stopped run under every cap. A run in
+progress (its writer holds its lease) keeps the runs it was resumed
+through and the pause behind them, and the collection at the start of a
+resume, which runs before the resumed run writes its journal, never
+removes the trace it resumes, nor those. An answered pause is then kept
 and removed with the run that answered it, the way a child trace is with
 the run that cites it: it stays while that run stays, and goes with it,
 for its reason. It is removed before that run, and a pause whose removal
@@ -129,8 +135,10 @@ skips collection for that invocation.
   <id>`); an answered pause is removed like any other trace, even while
   the run that answered it still waits (retention keeps both): that run
   resumes from its own journal, which serves the tasks the removed
-  journal had settled. `--all` and `--older-than` remove in retention's
-  order, a pause before the runs that passed it on and answered it.
+  journal had settled. A run that carries an answered pause refuses
+  without `--force` and names that pause (without it the pause waits
+  again). `--all` and `--older-than` remove in retention's order, a pause
+  before the runs that passed it on and answered it.
 
 ### D4 · Configuration
 

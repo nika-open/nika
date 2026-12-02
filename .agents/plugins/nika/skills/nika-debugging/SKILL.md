@@ -83,6 +83,8 @@ it with the run that answered it. A resume answers a pause when it settled
 the gate or paused again; one that failed or stopped before the gate did
 not, and that pause waits again until a run resumed from that failed one
 settles the gate or pauses: that run answers the pause in its place.
+Once it has, `nika trace rm` of the failed run between them refuses
+without `--force`: removing it makes that pause wait again.
 
 A failed run's card prints its own forensics line (`autopsy:
 nika trace peek <trace> <task>`) — start there, it points at the

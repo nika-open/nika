@@ -53,8 +53,7 @@ pub fn remove_in_order(
             !removed.contains(&pause)
                 && !(answers.by(pause).iter()).any(|&leg| leg != i && !chosen.contains(&leg))
         });
-        let carries = (answers.passes_on(i))
-            .is_some_and(|pause| !removed.contains(&pause) && !answers.awaits_answer(pause));
+        let carries = (answers.carries(i)).is_some_and(|pause| !removed.contains(&pause));
         let cited =
             !members.contains(&i) && (runs.roots_of[i].iter()).any(|root| !removed.contains(root));
         if !behind && !orphans && !carries && !cited && remove(&traces[i].path) {

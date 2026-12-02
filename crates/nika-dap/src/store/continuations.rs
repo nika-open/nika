@@ -19,7 +19,9 @@
 //! Such a leg passes the pause on. A run resumed from it continues the
 //! same question: the first leg down the chain that settled the gate, or
 //! paused, answers the pause, through every leg before it that answered
-//! nothing. Those legs stay what they are (a failed or stopped run).
+//! nothing, however many. Those legs stay what they are (a failed or
+//! stopped run); the ones a run resumed through on its way to the answer
+//! carry that answer, and the pause reads answered only while they stay.
 //!
 //! A pause frame that names no gate task (no released engine wrote one) is
 //! settled by a leg that completed its run, which got past every gate.
@@ -28,10 +30,6 @@ use std::collections::BTreeMap;
 
 use super::{TraceMeta, TraceState};
 
-/// How many legs that answered nothing a pause passes on through: a leg
-/// further down its chain links nothing, and the pause reads as waiting.
-pub(crate) const PASS_ON: usize = 32;
-
 /// The answers of one scan: for each paused trace, the scanned traces that
 /// answered it, and whether it still waits for its answer.
 ///
@@ -39,10 +37,10 @@ pub(crate) const PASS_ON: usize = 32;
 /// that trace's run id as its `resumed_from`, and no other scanned trace
 /// carries that run id. It answers a pause it continued when it also
 /// settled the pause's gate task, or is itself paused; otherwise it passes
-/// the pause on to the trace that continues it, through at most 32 legs
+/// the pause on to the trace that continues it, through any number of legs
 /// that answered nothing (see the module doc). Links that close a loop are
 /// dropped (a journal is untrusted input, and a genuine continuation never
-/// names a later run).
+/// names a later run), so every walk back ends.
 ///
 /// An answer is what one read of one directory holds, never more: a
 /// continuation that cannot be read, that was removed, or that was written
@@ -60,6 +58,9 @@ pub struct Continuations {
     /// The trace each trace continued, when it answers a pause or passes
     /// one on: the one before it on the pause's chain.
     after: Vec<Option<usize>>,
+    /// The answered pause each trace carries: it passed that pause on, and
+    /// a run that answered the pause was resumed through it.
+    carries: Vec<Option<usize>>,
 }
 
 impl Continuations {
@@ -85,11 +86,20 @@ impl Continuations {
         let waits = (traces.iter().zip(&by))
             .map(|(trace, by)| trace.state == TraceState::Paused && by.is_empty())
             .collect();
+        let mut carries = vec![None; traces.len()];
+        for (pause, legs) in by.iter().enumerate() {
+            for &leg in legs {
+                for at in back_to(&after, leg, pause) {
+                    carries[at] = Some(pause);
+                }
+            }
+        }
         Self {
             by,
             waits,
             passes,
             after,
+            carries,
         }
     }
 
@@ -114,10 +124,29 @@ impl Continuations {
         self.passes.get(i).copied().flatten()
     }
 
+    /// The answered pause the trace at `i` carries: it passed that pause
+    /// on, and a run that answered the pause was resumed through it, so the
+    /// pause reads answered only while it stays. `None` for any other trace,
+    /// a leg of a pause that still waits included.
+    #[must_use]
+    pub fn carries(&self, i: usize) -> Option<usize> {
+        self.carries.get(i).copied().flatten()
+    }
+
     /// The trace the one at `i` continued, when `i` answers a pause or
     /// passes one on: the trace before it on that pause's chain.
     pub(crate) fn after(&self, i: usize) -> Option<usize> {
         self.after.get(i).copied().flatten()
+    }
+
+    /// The traces behind the one at `i`, back to the pause it passes on:
+    /// the legs between them, then that pause. Empty when `i` passes no
+    /// pause on.
+    pub(crate) fn back_to_pause(&self, i: usize) -> Vec<usize> {
+        let Some(pause) = self.passes_on(i) else {
+            return Vec::new();
+        };
+        back_to(&self.after, i, pause).chain([pause]).collect()
     }
 
     /// How many traces stand before the one at `i` on its chain of pauses
@@ -152,15 +181,17 @@ fn continued(traces: &[TraceMeta]) -> Vec<Option<usize>> {
 }
 
 /// The pause `leg` continued: the first paused trace back along its
-/// `resumed_from` links, through at most [`PASS_ON`] legs, each of which
-/// settled none of the pause's gate. `None` when the links reach no pause,
-/// pass a leg that settled the gate (that leg answered it), or run past
-/// the bound.
+/// `resumed_from` links, through legs that each settled none of the
+/// pause's gate. `None` when the links reach no pause, or pass a leg that
+/// settled the gate (that leg answered it).
 fn pause_of(traces: &[TraceMeta], continued: &[Option<usize>], leg: usize) -> Option<usize> {
     let mut through = Vec::new();
     let mut at = continued[leg]?;
     while traces[at].state != TraceState::Paused {
-        if through.len() == PASS_ON {
+        // The links hold no loop (`without_loops`), so a walk visits each
+        // trace once at most and ends; the scan's size is a second guard no
+        // walk reaches, never a cut.
+        if through.len() == traces.len() {
             return None;
         }
         through.push(at);
@@ -169,6 +200,16 @@ fn pause_of(traces: &[TraceMeta], continued: &[Option<usize>], leg: usize) -> Op
     let paused = &traces[at];
     let settled_on_the_way = (through.iter()).any(|&cut| settles_gate(&traces[cut], paused));
     (!settled_on_the_way).then_some(at)
+}
+
+/// The traces between `leg` and `pause` on `pause`'s chain, read back
+/// along `after` from the one `leg` continued: empty when `leg` continued
+/// the pause itself.
+fn back_to(after: &[Option<usize>], leg: usize, pause: usize) -> impl Iterator<Item = usize> {
+    // The links hold no loop; the bound is a second guard.
+    std::iter::successors(after[leg], |&at| after[at])
+        .take_while(move |&at| at != pause)
+        .take(after.len())
 }
 
 /// Whether `leg`, a continuation of the pause `paused`, answered it: it is
@@ -390,20 +431,24 @@ mod tests {
         );
     }
 
-    /// A pause passes on through at most [`PASS_ON`] legs that answered
-    /// nothing. A leg further down links nothing: the pause reads as
-    /// waiting, as it does when its continuation cannot be read.
+    /// A pause passes on through every leg that answered nothing, however
+    /// many: the links hold no loop, so the walk back ends, and no count of
+    /// failed resumes cuts the chain.
     #[test]
-    fn a_pause_passes_on_through_a_bounded_number_of_legs() {
+    fn a_pause_passes_on_through_any_number_of_legs() {
         let chain = |cut: usize| -> Vec<Leg> {
             std::iter::repeat_n(CUT, cut)
                 .chain(std::iter::once(DONE))
                 .collect()
         };
-        let (by, waits) = after_chain(Some("gate"), &chain(PASS_ON));
-        assert_eq!((by, waits[0]), (vec![PASS_ON + 1], false), "at the bound");
-        let (by, waits) = after_chain(Some("gate"), &chain(PASS_ON + 1));
-        assert_eq!((by, waits[0]), (vec![], true), "past the bound");
+        let reads = [1, 32, 33, 200].map(|cut| {
+            let (by, waits) = after_chain(Some("gate"), &chain(cut));
+            (cut, by, waits[0])
+        });
+        assert_eq!(
+            reads,
+            [1, 32, 33, 200].map(|cut| (cut, vec![cut + 1], false))
+        );
     }
 
     /// A pause frame that names no gate task (no released engine wrote one:

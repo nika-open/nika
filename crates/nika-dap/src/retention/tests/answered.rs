@@ -291,8 +291,8 @@ fn a_pause_outlives_the_run_that_failed_before_its_gate() {
     };
     assert_eq!(
         plan_names(&store(&["step"]), &caps(10, 1)),
-        BTreeMap::new(),
-        "the run failed before the gate: nobody answered the pause, which keeps that run"
+        each(&["leg"], Reason::Aged),
+        "the run failed before the gate: it answered nothing, and ages out as a failed run"
     );
     assert_eq!(
         plan_names(&store(&["step", "gate"]), &caps(10, 1)),
@@ -336,7 +336,7 @@ fn written_chain(dir: &Path) -> [PathBuf; 3] {
 /// leaves the `refused` ones in place.
 fn removals(dir: &Path, refused: &[&Path]) -> Vec<String> {
     let mut order = Vec::new();
-    let _ = collect_by(dir, &caps(0, 1), SystemTime::now(), &mut |path| {
+    let _ = collect_by(dir, &caps(0, 1), SystemTime::now(), None, &mut |path| {
         let gone = !refused.contains(&path) && std::fs::remove_file(path).is_ok();
         if gone {
             order.push(name_of(path));
@@ -385,11 +385,13 @@ fn a_pause_whose_removal_fails_keeps_the_run_that_answered_it() {
     assert!(second.exists() && last.exists());
 }
 
-/// A pause passed on through a leg that failed before its gate: that leg
-/// stays while the pause stays, past every cap of its own, and goes with
-/// the run that answered the pause in its place, for that run's reason.
+/// A pause passed on through a leg that failed before its gate: once a run
+/// resumed through that leg answered the pause, the leg stays while the
+/// pause stays, past every cap of its own, and goes with the run that
+/// answered it, for that run's reason. While the pause still waits, the
+/// leg carries no answer: it is a failed run, and ages out as one.
 #[test]
-fn a_leg_that_passed_a_pause_on_stays_while_the_pause_stays() {
+fn a_leg_that_passed_a_pause_on_stays_while_it_carries_an_answer() {
     let cut = || cut_leg("cut", TraceState::Failed, "b", "a", 80 * DAY, &["step"]);
     let waiting = vec![
         run("pause", PAUSED, "a", 90 * DAY),
@@ -398,8 +400,8 @@ fn a_leg_that_passed_a_pause_on_stays_while_the_pause_stays() {
     ];
     assert_eq!(
         plan_names(&waiting, &caps(0, 1)),
-        BTreeMap::new(),
-        "the pause still waits: the leg that passed it on stays"
+        each(&["cut"], Reason::Aged),
+        "the pause still waits: the leg that passed it on is a failed run"
     );
     let answered = vec![
         run("pause", PAUSED, "a", 90 * DAY),
@@ -507,4 +509,169 @@ fn a_leg_that_passed_an_answered_pause_on_is_held_while_the_pause_stays() {
     let waiting = vec![run("pause", PAUSED, "a", 3 * DAY), cut()];
     let removed = remove_in_order(&waiting, &BTreeSet::from([1]), &mut |_| true);
     assert_eq!(removed, BTreeSet::from([1]));
+}
+
+/// A pause waits, and five resumes of it failed before its gate: none of
+/// them carries an answer, so each is a failed run, which ages out,
+/// rotates and leaves for the budget like any other, and only the newest
+/// failure is shielded from rotation and the budget. The pause stays.
+#[test]
+fn failed_resumes_of_a_waiting_pause_are_failed_runs() {
+    let failed = TraceState::Failed;
+    let cuts: Vec<TraceMeta> = (1..=5_u64)
+        .map(|n| {
+            let (name, id) = (format!("cut{n}"), format!("b{n}"));
+            cut_leg(&name, failed, &id, "a", (80 - n) * DAY, &["step"])
+        })
+        .collect();
+    let store = |more: &[TraceMeta]| {
+        let mut traces = vec![run("pause", PAUSED, "a", 90 * DAY)];
+        traces.extend(cuts.iter().cloned());
+        traces.extend(more.iter().cloned());
+        traces.push(run("newest", OK, "z", 3_600));
+        traces
+    };
+    let cut_names = ["cut1", "cut2", "cut3", "cut4", "cut5"];
+    assert_eq!(
+        plan_names(&store(&[]), &caps(10, 30)),
+        each(&cut_names, Reason::Aged),
+        "every failed resume ages out"
+    );
+    assert_eq!(
+        plan_names(&store(&[]), &caps(2, 365)),
+        each(&cut_names[..3], Reason::Rotated),
+        "the failed resumes rotate past the two newest, failures first"
+    );
+    let older = [
+        run("old1", OK, "o1", 70 * DAY),
+        run("old2", OK, "o2", 60 * DAY),
+    ];
+    let budget = RetentionConfig::new(10, Duration::from_secs(365 * DAY), 600);
+    assert_eq!(
+        plan_names(&store(&older), &budget),
+        each(&["old1", "old2", "cut1"], Reason::OverBudget),
+        "the successes leave for the budget first, then the oldest failure"
+    );
+}
+
+/// Two resumes of one pause failed before its gate, and a run resumed from
+/// the second answered it: the second carries that answer and stays with
+/// it; the first carries none, and ages out as a failed run.
+#[test]
+fn only_the_legs_on_the_way_to_the_answer_carry_it() {
+    let failed = TraceState::Failed;
+    let answered = vec![
+        run("pause", PAUSED, "a", 90 * DAY),
+        cut_leg("aside", failed, "b1", "a", 85 * DAY, &["step"]),
+        cut_leg("cut", failed, "b2", "a", 80 * DAY, &["step"]),
+        leg("leg", OK, "c", "b2", 2 * DAY),
+        run("newest", OK, "z", 3_600),
+    ];
+    assert_eq!(
+        plan_names(&answered, &caps(10, 30)),
+        each(&["aside"], Reason::Aged)
+    );
+    let alone = |i: usize| remove_in_order(&answered, &BTreeSet::from([i]), &mut |_| true);
+    assert_eq!(
+        (alone(1), alone(2)),
+        (BTreeSet::from([1]), BTreeSet::new()),
+        "chosen alone, the leg aside goes and the leg that carries the answer is held"
+    );
+}
+
+/// A run in flight resumed from a leg that failed before the gate: while
+/// its writer holds its lease, the collection keeps that leg and the pause
+/// it passes on (the run will answer through them); once the run ends,
+/// the leg is a failed run again.
+#[test]
+fn a_run_in_flight_keeps_the_legs_it_resumed_through() {
+    let failed = TraceState::Failed;
+    let store = |last: TraceMeta| {
+        vec![
+            run("pause", PAUSED, "a", 90 * DAY),
+            cut_leg("cut", failed, "b", "a", 80 * DAY, &["step"]),
+            cut_leg("aside", failed, "d", "a", 70 * DAY, &["step"]),
+            last,
+        ]
+    };
+    let live = cut_leg("live", TraceState::Running, "c", "b", 60, &[])
+        .with_liveness(Liveness::Alive { pid: 7 });
+    assert_eq!(
+        plan_names(&store(live), &caps(10, 30)),
+        each(&["aside"], Reason::Aged),
+        "the run in flight keeps the leg it resumed through"
+    );
+    let ended = cut_leg("ended", failed, "c", "b", 60, &["step"]);
+    assert_eq!(
+        plan_names(&store(ended), &caps(10, 30)),
+        each(&["aside", "cut"], Reason::Aged),
+        "the run ended before the gate: both legs are failed runs"
+    );
+}
+
+/// The collection at the start of a resume keeps the trace the run resumes
+/// and every trace behind it back to the pause it passes on, though each is
+/// a failed run past the age cap; a leg aside still goes.
+#[test]
+fn a_resume_keeps_the_trace_it_resumes_and_the_chain_behind_it() {
+    let failed = TraceState::Failed;
+    let store = vec![
+        run("pause", PAUSED, "a", 90 * DAY),
+        cut_leg("cut", failed, "b", "a", 85 * DAY, &["step"]),
+        cut_leg("again", failed, "c", "b", 80 * DAY, &["step"]),
+        cut_leg("aside", failed, "d", "a", 70 * DAY, &["step"]),
+        run("newest", OK, "z", 3_600),
+    ];
+    let names = |resumed: Option<usize>| -> BTreeMap<String, Reason> {
+        (plan_resuming(&store, &caps(10, 30), now(), resumed).into_iter())
+            .map(|(i, reason)| (store[i].name.clone(), reason))
+            .collect()
+    };
+    assert_eq!(names(None), each(&["again", "aside", "cut"], Reason::Aged));
+    assert_eq!(
+        names(Some(2)),
+        each(&["aside"], Reason::Aged),
+        "resuming `again` keeps it and the leg behind it"
+    );
+    assert_eq!(names(Some(3)), each(&["again", "cut"], Reason::Aged));
+}
+
+/// [`collect_resuming`] finds the trace the run names however the path is
+/// spelled, and keeps it; [`collect`] removes it.
+#[test]
+fn collect_resuming_keeps_the_trace_however_the_run_names_it() {
+    let days = |d: u64| Duration::from_secs(d * DAY);
+    let staged = || {
+        let dir = tempfile::tempdir().expect("dir");
+        let pause = written_run(
+            dir.path(),
+            "gatey",
+            EventKind::WorkflowPaused,
+            None,
+            days(90),
+        );
+        let link = (store::scan(dir.path()).into_iter())
+            .find(|t| t.path == pause)
+            .and_then(|t| t.run_id)
+            .expect("the journal names its run");
+        let failed = (None, EventKind::WorkflowFailed);
+        let cut = written_leg(dir.path(), "gatey", failed, Some(&link), days(85));
+        written_leg(dir.path(), "gatey", failed, Some(&link), days(80));
+        let done = EventKind::WorkflowCompleted;
+        written_run(dir.path(), "gatey", done, None, Duration::from_secs(60));
+        (dir, cut)
+    };
+    let (dir, cut) = staged();
+    let spelled = dir.path().join(".").join(name_of(&cut));
+    let report = collect_resuming(dir.path(), &caps(10, 30), SystemTime::now(), &spelled);
+    assert_eq!(
+        report.map(|r| r.aged),
+        Some(1),
+        "the other failed resume ages out"
+    );
+    assert!(cut.exists(), "the resumed trace stays");
+    let (dir, cut) = staged();
+    let report = collect(dir.path(), &caps(10, 30), SystemTime::now());
+    assert_eq!(report.map(|r| r.aged), Some(2));
+    assert!(!cut.exists(), "without the resume, it ages out");
 }

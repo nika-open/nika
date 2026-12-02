@@ -19,9 +19,12 @@
 //! last leg; while that leg is itself a pause that waits, the whole chain
 //! stays. A pause whose continuation ended before the gate, is gone, or
 //! cannot be read, waits again. A continuation that ended before the gate
-//! passes the pause on to the run resumed from it: it is a child of the
-//! pause, kept while the pause stays, and goes with it, removed after it
-//! and before the run that answered it ([`remove_in_order`]).
+//! passes the pause on to the run resumed from it. Once a run resumed
+//! through it answered the pause, that leg carries the answer: it is a
+//! child of the pause, kept while the pause stays, and goes with it,
+//! removed after it and before the run that answered it
+//! ([`remove_in_order`]). A leg of a pause that still waits carries
+//! nothing: it is a failed (or stopped) run, and goes as one.
 //!
 //! A failure outranks a success, so a batch of successful runs never
 //! rotates or budgets the evidence of a failure away:
@@ -49,7 +52,7 @@
 //! - a child goes only with its root, for the root's reason, and stays
 //!   while its root stays, past the age cap too; a child several roots
 //!   reach goes with the last of them, and a paused child that still
-//!   waits never goes, nor does a leg that passes it on;
+//!   waits never goes;
 //! - the budget removes a whole run, the root with its children and
 //!   their bytes, at the root's place in its order;
 //! - a child whose parent is gone from disk is an ordinary trace;
@@ -59,6 +62,15 @@
 //!   of its children, so it is neither rotated nor removed for the budget
 //!   while that run lives, for at most a day after its start. A journal this
 //!   host cannot vouch for, or with no opening frame, holds nothing.
+//!
+//! A run resumed from a leg that passed a pause on answers through that
+//! leg, so the leg and every trace back to the pause must outlive the run:
+//!
+//! - a journal whose writer holds its lease keeps the legs it was resumed
+//!   through and the pause they pass on, under every cap, while it lives;
+//! - the collection at the start of a resume ([`collect_resuming`]) runs
+//!   before the run writes its journal: it never removes the trace the run
+//!   resumes, nor the legs and the pause behind it.
 //!
 //! Collection is FAIL-OPEN end to end: a broken GC must never block a
 //! run. But a SUCCESSFUL collection speaks exactly ONE stderr line —
@@ -281,14 +293,31 @@ impl Reason {
 /// root written after a journal whose writer holds its lease began is
 /// neither rotated nor budgeted while it lives, for at most a day after
 /// that start (it may be a child the run has not cited yet). The budget
-/// reaches a failed root only once nothing else is left to remove.
+/// reaches a failed root only once nothing else is left to remove. A run
+/// whose writer holds its lease keeps the legs it was resumed through and
+/// the pause they pass on (see the module doc).
 #[must_use]
 pub fn plan(traces: &[TraceMeta], cfg: &RetentionConfig, now: SystemTime) -> Vec<(usize, Reason)> {
+    plan_resuming(traces, cfg, now, None)
+}
+
+/// [`plan`], at the start of a run that resumes the trace at `resumed`:
+/// that trace, and the legs and the pause behind it, are never marked.
+fn plan_resuming(
+    traces: &[TraceMeta],
+    cfg: &RetentionConfig,
+    now: SystemTime,
+    resumed: Option<usize>,
+) -> Vec<(usize, Reason)> {
     let answers = Continuations::of(traces);
     let runs = Runs::of(traces, &answers);
+    let stays: BTreeSet<usize> = (0..traces.len())
+        .filter(|&i| answers.awaits_answer(i))
+        .chain(standing(traces, &answers, resumed))
+        .collect();
     let root = |i: usize| runs.is_root(i);
     let newest = newest_where(traces, root);
-    let exempt = |i: usize| answers.awaits_answer(i) || newest.contains(&i);
+    let exempt = |i: usize| stays.contains(&i) || newest.contains(&i);
     let last_failure = newest_where(traces, |i| root(i) && failed(&traces[i]));
     let shielded = |i: usize| exempt(i) || last_failure.contains(&i);
     let held = |i: usize| matches!(traces[i].liveness, Some(Liveness::Alive { .. }));
@@ -321,7 +350,7 @@ pub fn plan(traces: &[TraceMeta], cfg: &RetentionConfig, now: SystemTime) -> Vec
     // usage but are never collected (the budget may stay unmet by design
     // — fixture: the newest survives even alone over budget).
     let mut gone: BTreeSet<usize> = (0..traces.len())
-        .filter(|&i| runs.goes(i, &answers, &marked).is_some())
+        .filter(|&i| runs.goes(i, &stays, &marked).is_some())
         .collect();
     let mut total: u64 = traces
         .iter()
@@ -339,7 +368,7 @@ pub fn plan(traces: &[TraceMeta], cfg: &RetentionConfig, now: SystemTime) -> Vec
             }
             marked.insert(i, Reason::OverBudget);
             for j in std::iter::once(i).chain(runs.descendants[i].iter().copied()) {
-                if runs.goes(j, &answers, &marked).is_some() && gone.insert(j) {
+                if runs.goes(j, &stays, &marked).is_some() && gone.insert(j) {
                     total = total.saturating_sub(traces[j].bytes);
                 }
             }
@@ -347,7 +376,7 @@ pub fn plan(traces: &[TraceMeta], cfg: &RetentionConfig, now: SystemTime) -> Vec
     }
 
     (0..traces.len())
-        .filter_map(|i| runs.goes(i, &answers, &marked).map(|reason| (i, reason)))
+        .filter_map(|i| runs.goes(i, &stays, &marked).map(|reason| (i, reason)))
         .collect()
 }
 
@@ -384,15 +413,15 @@ impl Runs {
             })
             .collect();
         // The pause a run answered is its child too: it goes with that run.
-        // A leg that passed a pause on is the pause's child: it stays while
-        // the pause stays, and goes with the run that answered it.
+        // A leg that carries that answer is the pause's child: it stays
+        // while the pause stays, and goes with the run that answered it.
         for pause in 0..traces.len() {
             for &leg in answers.by(pause) {
                 cites[leg].push(pause);
             }
         }
         for leg in 0..traces.len() {
-            if let Some(pause) = answers.passes_on(leg) {
+            if let Some(pause) = answers.carries(leg) {
                 cites[pause].push(leg);
             }
         }
@@ -424,21 +453,19 @@ impl Runs {
 
     /// Why trace `i` goes once the roots in `marked` go: a root by its own
     /// mark, a child once every root that reaches it is marked, for the
-    /// first one's reason. A paused child that still waits never goes, nor
-    /// does a leg that passes it on.
+    /// first one's reason. A trace that `stays` (a pause that still waits, a
+    /// trace a run stands on) never goes.
     fn goes(
         &self,
         i: usize,
-        answers: &Continuations,
+        stays: &BTreeSet<usize>,
         marked: &BTreeMap<usize, Reason>,
     ) -> Option<Reason> {
+        if stays.contains(&i) {
+            return None;
+        }
         if self.is_root(i) {
             return marked.get(&i).copied();
-        }
-        let passes_a_waiting_pause =
-            (answers.passes_on(i)).is_some_and(|p| answers.awaits_answer(p));
-        if answers.awaits_answer(i) || passes_a_waiting_pause {
-            return None;
         }
         let reasons: Option<Vec<Reason>> = self.roots_of[i]
             .iter()
@@ -446,6 +473,24 @@ impl Runs {
             .collect();
         reasons?.first().copied()
     }
+}
+
+/// The traces a run stands on: the legs each journal whose writer holds
+/// its lease was resumed through and the pause they pass on, and the trace
+/// `resumed`, the one the run about to start resumes, with the legs and
+/// the pause behind it.
+fn standing(
+    traces: &[TraceMeta],
+    answers: &Continuations,
+    resumed: Option<usize>,
+) -> BTreeSet<usize> {
+    let live =
+        (0..traces.len()).filter(|&i| matches!(traces[i].liveness, Some(Liveness::Alive { .. })));
+    let mut stands: BTreeSet<usize> = resumed.into_iter().collect();
+    for leg in live.chain(resumed) {
+        stands.extend(answers.back_to_pause(leg));
+    }
+    stands
 }
 
 /// The newest trace of each workflow (ANY state) — the standing resume
@@ -596,27 +641,49 @@ impl GcReport {
 /// that errors keeps every later member of that chain.
 #[must_use = "a successful collection MUST speak its line (D2) — dropping the report is silent deletion"]
 pub fn collect(dir: &Path, cfg: &RetentionConfig, now: SystemTime) -> Option<GcReport> {
-    collect_by(dir, cfg, now, &mut |path| {
-        let gone = std::fs::remove_file(path).is_ok();
-        if gone {
-            crate::liveness::remove_lease(path);
-            crate::spill::remove_values(path);
-        }
-        gone
-    })
+    collect_by(dir, cfg, now, None, &mut remove_journal)
+}
+
+/// [`collect`] at the start of a run that resumes the trace at `resumed`.
+/// The collection runs before that run writes its journal, so no scanned
+/// trace names the resumed one yet: this pass never removes it, nor the
+/// legs it was resumed through and the pause they pass on, which the run
+/// answers through. A `resumed` outside `dir` keeps nothing more.
+#[must_use = "a successful collection MUST speak its line (D2) — dropping the report is silent deletion"]
+pub fn collect_resuming(
+    dir: &Path,
+    cfg: &RetentionConfig,
+    now: SystemTime,
+    resumed: &Path,
+) -> Option<GcReport> {
+    collect_by(dir, cfg, now, Some(resumed), &mut remove_journal)
+}
+
+/// Remove one journal and what rides beside it; true when it is gone.
+fn remove_journal(path: &Path) -> bool {
+    let gone = std::fs::remove_file(path).is_ok();
+    if gone {
+        crate::liveness::remove_lease(path);
+        crate::spill::remove_values(path);
+    }
+    gone
 }
 
 /// [`collect`], removing each journal through `remove` (true when it is
 /// gone): the order and the holds are [`remove_in_order`]'s, the removal is
-/// the caller's.
+/// the caller's. `resumed` is the trace the run about to start resumes.
 fn collect_by(
     dir: &Path,
     cfg: &RetentionConfig,
     now: SystemTime,
+    resumed: Option<&Path>,
     remove: &mut dyn FnMut(&Path) -> bool,
 ) -> Option<GcReport> {
     let traces = store::scan(dir);
-    let planned: BTreeMap<usize, Reason> = plan(&traces, cfg, now).into_iter().collect();
+    let resumed = resumed.and_then(|path| position_of(&traces, path));
+    let planned: BTreeMap<usize, Reason> = plan_resuming(&traces, cfg, now, resumed)
+        .into_iter()
+        .collect();
     let chosen: BTreeSet<usize> = planned.keys().copied().collect();
     let removed = remove_in_order(&traces, &chosen, remove);
     if removed.is_empty() {
@@ -640,6 +707,16 @@ fn collect_by(
         traces.len() - removed.len(),
         kept_bytes,
     ))
+}
+
+/// The scanned trace at `path`, named as the run names it (relative or
+/// absolute, through links).
+fn position_of(traces: &[TraceMeta], path: &Path) -> Option<usize> {
+    let wanted = std::fs::canonicalize(path).ok();
+    traces.iter().position(|trace| {
+        trace.path == path
+            || (wanted.is_some() && std::fs::canonicalize(&trace.path).ok() == wanted)
+    })
 }
 
 /// The durable approval claim store (#1466) — `$HOME/.nika/approval-claims`,

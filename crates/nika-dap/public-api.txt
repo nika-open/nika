@@ -4718,6 +4718,7 @@ impl<T> zvariant::optional::NoneValue for nika_dap::retention::RetentionConfig w
 pub type nika_dap::retention::RetentionConfig::NoneType = T
 pub fn nika_dap::retention::RetentionConfig::null_value() -> T
 pub fn nika_dap::retention::collect(dir: &std::path::Path, cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime) -> core::option::Option<nika_dap::retention::GcReport>
+pub fn nika_dap::retention::collect_resuming(dir: &std::path::Path, cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime, resumed: &std::path::Path) -> core::option::Option<nika_dap::retention::GcReport>
 pub fn nika_dap::retention::newest_per_workflow(traces: &[nika_dap::store::TraceMeta]) -> alloc::collections::btree::set::BTreeSet<usize>
 pub fn nika_dap::retention::plan(traces: &[nika_dap::store::TraceMeta], cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime) -> alloc::vec::Vec<(usize, nika_dap::retention::Reason)>
 pub fn nika_dap::retention::prune_claims(home: &std::path::Path, cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime) -> core::option::Option<usize>
@@ -5441,6 +5442,7 @@ pub struct nika_dap::store::Continuations
 impl nika_dap::store::Continuations
 pub fn nika_dap::store::Continuations::awaits_answer(&self, i: usize) -> bool
 pub fn nika_dap::store::Continuations::by(&self, i: usize) -> &[usize]
+pub fn nika_dap::store::Continuations::carries(&self, i: usize) -> core::option::Option<usize>
 pub fn nika_dap::store::Continuations::of(traces: &[nika_dap::store::TraceMeta]) -> Self
 impl core::clone::Clone for nika_dap::store::Continuations
 pub fn nika_dap::store::Continuations::clone(&self) -> nika_dap::store::Continuations

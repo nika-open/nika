@@ -22,11 +22,14 @@
 //! that still wait, `ls --json` keeps `state: "paused"` and adds
 //! `awaits_answer`, and `rm` removes it like any other trace. The
 //! retention policy and this verb ask the same [`Continuations`] of the
-//! same scan. They differ on one case: retention keeps an answered pause
-//! while the run that answered it stays, and `rm --all` removes it even
-//! when that run still waits, since a continuation resumes from its own
-//! journal (the tasks the removed journal settled are served from it).
+//! same scan, and remove in the same order: a pause before the legs that
+//! passed it on, those before the run that answered it. They differ on one
+//! case: retention keeps an answered pause while the run that answered it
+//! stays, and `rm --all` removes it even when that run still waits, since
+//! a continuation resumes from its own journal (the tasks the removed
+//! journal settled are served from it).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -464,8 +467,29 @@ fn facts_in(traces: Vec<TraceMeta>, path: &Path) -> Option<(TraceMeta, bool)> {
 /// SKIPPED without `--force` — each skip is spoken (never a silent hold),
 /// the rest report as one summary line. Who waits is read once, before any
 /// removal: a pause and the run that answered it both go, and an
-/// answered pause goes even when that run is kept because it waits.
+/// answered pause goes even when that run is kept because it waits. They
+/// go in the order retention removes in
+/// ([`nika_dap::retention::remove_in_order`]): a pause before the legs
+/// that passed it on and the run that answered it, so a removal that
+/// stops midway never leaves a pause reading as waiting.
 fn rm_bulk(dir: &Path, cutoff: Option<Duration>, force: bool, theme: Theme) -> VerbOutput {
+    rm_bulk_by(dir, (cutoff, force), theme, &mut |path| {
+        let gone = std::fs::remove_file(path).is_ok();
+        if gone {
+            nika_dap::liveness::remove_lease(path);
+        }
+        gone
+    })
+}
+
+/// [`rm_bulk`], removing each journal through `remove` (true when it is
+/// gone): which traces go and in what order is decided here.
+pub(crate) fn rm_bulk_by(
+    dir: &Path,
+    (cutoff, force): (Option<Duration>, bool),
+    theme: Theme,
+    remove: &mut dyn FnMut(&Path) -> bool,
+) -> VerbOutput {
     use std::fmt::Write as _;
     let now = SystemTime::now();
     let traces = store::scan(dir);
@@ -482,26 +506,17 @@ fn rm_bulk(dir: &Path, cutoff: Option<Duration>, force: bool, theme: Theme) -> V
             theme.paint(Role::Dim, "nothing to remove — the store is already clean")
         ));
     }
-    let (mut removed, mut freed) = (0usize, 0u64);
-    let mut kept_paused: Vec<&store::TraceMeta> = Vec::new();
-    for &i in &matches {
-        let trace = &traces[i];
-        if continuations.awaits_answer(i) && !force {
-            kept_paused.push(trace);
-            continue;
-        }
-        if std::fs::remove_file(&trace.path).is_ok() {
-            nika_dap::liveness::remove_lease(&trace.path);
-            removed += 1;
-            freed += trace.bytes;
-        }
-    }
+    let kept = |i: &usize| continuations.awaits_answer(*i) && !force;
+    let chosen: BTreeSet<usize> = matches.iter().copied().filter(|i| !kept(i)).collect();
+    let removed = nika_dap::retention::remove_in_order(&traces, &chosen, remove);
+    let freed: u64 = removed.iter().map(|&i| traces[i].bytes).sum();
     let mut out = format!(
-        "removed {removed} trace(s) · {} freed",
+        "removed {} trace(s) · {} freed",
+        removed.len(),
         retention::fmt_bytes(freed)
     );
-    for trace in kept_paused {
-        let _ = write!(out, "\n{}", paused_refusal(trace));
+    for &i in matches.iter().filter(|i| kept(i)) {
+        let _ = write!(out, "\n{}", paused_refusal(&traces[i]));
     }
     VerbOutput::ok(out)
 }

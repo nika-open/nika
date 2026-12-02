@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::display::theme::Theme;
 use crate::exit;
-use crate::trace::manage::{RmTarget, ls_in, ls_json_in, rm_in};
+use crate::trace::manage::{RmTarget, ls_in, ls_json_in, rm_bulk_by, rm_in};
 use crate::trace::store::tests::{event, ndjson, run_events, stage_trace, temp_store};
 
 fn plain() -> Theme {
@@ -286,4 +286,93 @@ fn a_pause_waits_again_when_its_continuation_failed_before_the_gate() {
     assert_eq!(state_of(&text, "asked.ndjson"), "answered", "{text}");
     assert_eq!(awaits(&dir), Some(false));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A store whose pause (`asked.ndjson`) was passed on: resumed once into a
+/// run that failed before the gate (`cut.ndjson`), then that run resumed
+/// into one that settled the gate and ended (`leg.ndjson`).
+fn store_with_a_pause_passed_on(name: &str) -> PathBuf {
+    let dir = temp_store(name);
+    let stage = |file: &str, body: &str, hours: u64| {
+        stage_trace(&dir, file, body, Duration::from_secs(hours * HOUR));
+    };
+    stage(
+        "asked.ndjson",
+        &run_of("gatey", EventKind::WorkflowPaused, 1, None),
+        4,
+    );
+    let cut = leg_of("gatey", (None, EventKind::WorkflowFailed), 2, Some(1));
+    stage("cut.ndjson", &cut, 3);
+    let leg = run_of("gatey", EventKind::WorkflowCompleted, 3, Some(2));
+    stage("leg.ndjson", &leg, 2);
+    dir
+}
+
+/// A pause passed on through a run that failed before the gate is answered
+/// by the run resumed from that one: `trace ls` says `answered`, and
+/// `trace rm` removes it without `--force`.
+#[test]
+fn a_pause_passed_on_through_a_failed_run_reads_answered() {
+    let dir = store_with_a_pause_passed_on("passed-on");
+    let text = ls_in(&dir, plain()).text;
+    assert_eq!(state_of(&text, "asked.ndjson"), "answered", "{text}");
+    assert_eq!(state_of(&text, "cut.ndjson"), "failed", "{text}");
+    assert!(!text.contains("paused"), "{text}");
+    let rm = rm_in(
+        &dir,
+        &RmTarget::One("asked.ndjson".to_owned()),
+        false,
+        plain(),
+    );
+    assert_eq!(rm.code, exit::OK, "{}", rm.text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The journals `trace rm --all` hands its remover, in order, through a
+/// remover that removes only the first `take` of them.
+fn rm_all_order(dir: &Path, take: usize) -> Vec<String> {
+    let mut order = Vec::new();
+    let out = rm_bulk_by(dir, (None, false), plain(), &mut |path| {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+        order.push(name.to_owned());
+        order.len() <= take && std::fs::remove_file(path).is_ok()
+    });
+    assert_eq!(out.code, exit::OK, "{}", out.text);
+    order
+}
+
+/// `trace rm --all` removes a pause before the runs that answered it, and
+/// a leg that passed a pause on before the run after it, so a removal that
+/// stops after its first journal never leaves a pause reading as waiting.
+#[test]
+fn rm_all_removes_a_pause_before_the_runs_that_answered_it() {
+    let dir = store_with_an_answered_pause("rm-all-order");
+    std::fs::remove_file(dir.join("waiting.ndjson")).expect("the waiting pause goes");
+    assert_eq!(
+        rm_all_order(&dir, usize::MAX),
+        ["asked.ndjson", "leg.ndjson"]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+
+    let dir = store_with_a_pause_passed_on("rm-all-order-passed-on");
+    assert_eq!(
+        rm_all_order(&dir, usize::MAX),
+        ["asked.ndjson", "cut.ndjson", "leg.ndjson"]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+
+    for store in [store_with_an_answered_pause, store_with_a_pause_passed_on] {
+        let dir = store("rm-all-stops");
+        let _ = rm_all_order(&dir, 1);
+        let doc: serde_json::Value = serde_json::from_str(&ls_json_in(&dir).text).expect("json");
+        let waiting: Vec<&str> = (doc["traces"].as_array().expect("the rows").iter())
+            .filter(|row| row["awaits_answer"] == true)
+            .filter_map(|row| row["name"].as_str())
+            .collect();
+        assert!(
+            waiting.iter().all(|name| *name == "waiting.ndjson"),
+            "{waiting:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

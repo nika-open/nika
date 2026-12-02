@@ -39,10 +39,10 @@ pub(crate) const PASS_ON: usize = 32;
 /// that trace's run id as its `resumed_from`, and no other scanned trace
 /// carries that run id. It answers a pause it continued when it also
 /// settled the pause's gate task, or is itself paused; otherwise it passes
-/// the pause on to the trace that continues it, at most [`PASS_ON`] legs
-/// down (see the module doc). Links that close a loop are dropped (a
-/// journal is untrusted input, and a genuine continuation never names a
-/// later run).
+/// the pause on to the trace that continues it, through at most 32 legs
+/// that answered nothing (see the module doc). Links that close a loop are
+/// dropped (a journal is untrusted input, and a genuine continuation never
+/// names a later run).
 ///
 /// An answer is what one read of one directory holds, never more: a
 /// continuation that cannot be read, that was removed, or that was written

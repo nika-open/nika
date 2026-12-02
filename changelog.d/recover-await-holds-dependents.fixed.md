@@ -12,8 +12,8 @@
   now sees that task as it ended, where it used to see it as failed (an
   `output` of `null`), unless the run is stopped or runs out of budget
   first. When a loop goes through a task that waits on one of its
-  recoveries, the loop's recoveries that read another recovery now
-  settle first and read it as failed, so that the waiting task can run
+  recoveries, the loop's recoveries that read only other recoveries now
+  settle first and read them as failed, so that the waiting task can run
   and the recovery that reads it gets its result. That task used to be
   cancelled, the recovery that read it got `null`, and the others read
   that recovery as it ended. When every recovery of such a loop reads a

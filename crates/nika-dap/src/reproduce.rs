@@ -213,7 +213,7 @@ fn outputs_equal(rec: Option<&str>, new: Option<&str>) -> bool {
                 serde_json::from_str::<serde_json::Value>(r),
                 serde_json::from_str::<serde_json::Value>(n),
             ) {
-                (Ok(rv), Ok(nv)) => rv == nv || same_bytes(&rv, &nv),
+                (Ok(rv), Ok(nv)) => same_value(&rv, &nv),
                 _ => r == n,
             }
         }
@@ -221,13 +221,18 @@ fn outputs_equal(rec: Option<&str>, new: Option<&str>) -> bool {
     }
 }
 
-/// Whether two outputs that differ as recorded are the same value recorded
-/// two ways: an engine that journaled opaque bytes inline against one that
-/// journals their length and digest. Both sides are read through the
-/// projection a journal is written through, so the bytes compare by digest.
-/// A text no digest was taken of proves nothing either way: such a pair
-/// stays different.
-fn same_bytes(rec: &serde_json::Value, new: &serde_json::Value) -> bool {
+/// Whether two recorded outputs are the same value. Opaque bytes are
+/// recorded two ways, inline by an earlier engine and by length and digest
+/// since: both sides are read through the projection a journal is written
+/// through, so the same bytes compare equal by their digest whichever way
+/// each journal holds them. A marker that states no digest stands for a text
+/// no one measured and proves nothing: a value holding one is never the same
+/// as another, two equal markers included, as for any two values the
+/// comparison cannot tell apart.
+fn same_value(rec: &serde_json::Value, new: &serde_json::Value) -> bool {
+    if rec == new {
+        return every_measure_is_stated(rec);
+    }
     let (rec, new) = (
         nika_runtime::resume::journaled(rec),
         nika_runtime::resume::journaled(new),
@@ -579,15 +584,23 @@ mod tests {
                 "{recorded} · {fresh}"
             );
         }
-        // A text no digest was taken of: two of them recorded inline differ
-        // as they always did, and one is never shown equal to a journal
-        // that kept no digest of it.
+    }
+
+    /// A text no digest was taken of proves nothing. A journal that kept no
+    /// digest of it is never shown equal to anything, another such journal
+    /// included: both markers read the same, whatever the two texts were.
+    #[test]
+    fn a_marker_that_states_no_digest_reproduces_nothing() {
         let torn = r#"{"bytes_base64":"not base64!"}"#;
         let unmeasured = r#"{"bytes_base64":null,"bytes_withheld":{}}"#;
+        // Beside a page whose digest both journals state.
+        let beside = format!("[{WITHHELD},{unmeasured}]");
         for (recorded, fresh) in [
             (torn, r#"{"bytes_base64":"nor this"}"#),
             (torn, unmeasured),
             (unmeasured, torn),
+            (unmeasured, unmeasured),
+            (beside.as_str(), beside.as_str()),
         ] {
             assert_eq!(
                 verdict_of(recorded, fresh),
@@ -595,7 +608,8 @@ mod tests {
                 "{recorded} · {fresh}"
             );
         }
-        assert_eq!(verdict_of(unmeasured, unmeasured), Verdict::Reproduced);
+        // Two journals that hold the same text inline hold the same value.
+        assert_eq!(verdict_of(torn, torn), Verdict::Reproduced);
     }
 
     #[test]

@@ -12,9 +12,9 @@
 //! wave-parallelism cap. With no park and no hold a wave passes unchanged,
 //! which keeps the stream of every other run byte-identical.
 //!
-//! The wait graph (read on a stall): a park points at each task it awaits
-//! that still waits itself (parked or held), and a held task at each such
-//! producer.
+//! The wait graph (read by a forced round): a park points at each task it
+//! awaits that still waits itself (parked or held), and a held task at
+//! each such producer.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -63,8 +63,8 @@ impl ParkedRecoveries {
     }
 
     /// Every held task still waits while a park remains: no settle can
-    /// happen before the workflow-end rule resolves some park
-    /// ([`Self::stalled_parks`] names which).
+    /// happen before a forced round resolves some park
+    /// ([`Self::parks_to_force`] names which).
     pub(crate) fn stalled(&self, wf: &RawWorkflow) -> bool {
         if self.held.is_empty() || self.entries.is_empty() {
             return false;
@@ -77,16 +77,17 @@ impl ParkedRecoveries {
         })
     }
 
-    /// The parks a stall resolves, in task-id order: those that sit on a
-    /// cycle of the wait graph (recoveries awaiting one another, directly
-    /// or through a held task). A park that only waits BEHIND a cycle is
-    /// left to drain once the cycle settled, with its target's real
-    /// record. In a stall (after the covered parks drained) every waiting
-    /// task waits on another one, so a cycle exists, and it holds a park:
-    /// held tasks alone cannot close one (a precedence cycle, which the
-    /// checker refuses). Should none be found, every park is named, which
-    /// is the workflow-end rule.
-    pub(crate) fn stalled_parks(&self, wf: &RawWorkflow) -> Vec<String> {
+    /// The parks the next forced round resolves, in task-id order: those
+    /// on a cycle of the wait graph (recoveries awaiting one another,
+    /// directly or through a held task). A park that only waits BEHIND a
+    /// cycle is left to drain once the cycle settled, with its target's
+    /// real record. Once the covered parks drained, a stall or the end of
+    /// a run always holds a cycle (every waiting task waits on another
+    /// one, and held tasks alone cannot close one: that would be a
+    /// precedence cycle, which the checker refuses). When none is left (a
+    /// park awaiting a task that will not run, at the budget or operator
+    /// boundary), every park is named.
+    pub(crate) fn parks_to_force(&self, wf: &RawWorkflow) -> Vec<String> {
         let waiting = waiting_ids(&self.entries, &self.held, wf);
         let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, park) in &self.entries {

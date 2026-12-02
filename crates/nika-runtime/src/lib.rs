@@ -1177,8 +1177,8 @@ where
     ///
     /// A pass is a wave with no task of its own: it dispatches the held
     /// tasks that no longer wait. When every held task waits on a park
-    /// (a stall), the workflow-end rule first resolves only the parks on
-    /// a wait cycle ([`recover::break_stall`]); the other parks drain as
+    /// (a stall), the forced rounds first resolve only the parks on a
+    /// wait cycle ([`recover::break_stall`]); the other parks drain as
     /// the tasks they await run. Each pass dispatches at least one held
     /// task and none adds a hold, so the passes end within the task
     /// count. A run with no park holds nothing and runs no pass.
@@ -1238,7 +1238,7 @@ where
                 return Ok(early);
             }
         }
-        // Mutual recovery cycles resolve against the final records.
+        // What is still parked (recovery cycles) resolves by the same rounds.
         recover::resolve_at_end(
             resolve_scope,
             parked,

@@ -691,6 +691,126 @@ tasks:
     );
 }
 
+/// The same reader with NOTHING held behind it: the end of the run applies
+/// the stall's rule (force the cycle, then drain the rest), so `h` reads
+/// `a` as recovered here too, whether or not a task waits behind `h`.
+#[tokio::test]
+async fn a_recovery_behind_a_cycle_reads_the_same_value_with_no_hold() {
+    let yaml = r#"
+nika: recover-hold-end-behind
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.b.status }}
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  h:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.a.output }}
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "a boom")
+            .enqueue_fail(2, "b boom")
+            .enqueue_fail(3, "h boom");
+        let mut rig = Rig::new(shell);
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(outcome.ok, "every recovery had a value (cap {cap:?})");
+        for id in ["a", "b"] {
+            assert_eq!(
+                outcome.records[id].output,
+                Value::String("failure".into()),
+                "`{id}` still reads the other's pre-recovery failure"
+            );
+        }
+        assert_eq!(outcome.records["h"].cause, TerminalCause::Recovered);
+        assert_eq!(
+            outcome.records["h"].output,
+            Value::String("failure".into()),
+            "`h` read `a` once recovered (cap {cap:?})"
+        );
+        for id in ["a", "b", "h"] {
+            assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+        }
+        assert!(
+            frame_at(&events, EventKind::TaskCompleted, "a")
+                < frame_at(&events, EventKind::TaskStarted, "h"),
+            "`h` settles after the cycle it reads (cap {cap:?})"
+        );
+    }
+}
+
+/// Recoveries that read each other resolve as before, even when one of
+/// them also reads a recovery that is not on any loop (`q`, which only
+/// reads the other pair): the forced `a` still reads every task that is
+/// parked at that moment as failed (`q` included), exactly the end-of-run
+/// view it always had. Only `q`, read by no one it reads, changes: it
+/// drains after `c` and `d` settled, and reads `c` as recovered.
+#[tokio::test]
+async fn a_loop_that_reads_a_recovery_off_any_loop_resolves_as_before() {
+    let yaml = r#"
+nika: recover-hold-two-loops
+permits: { exec: true }
+tasks:
+  a:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: "${{ tasks.b.status }}/${{ tasks.q.status }}"
+  b:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.a.status }}
+  q:
+    exec: { shell: "exit 3" }
+    on_error:
+      recover: ${{ tasks.c.status }}
+  c:
+    exec: { shell: "exit 4" }
+    on_error:
+      recover: ${{ tasks.d.status }}
+  d:
+    exec: { shell: "exit 5" }
+    on_error:
+      recover: ${{ tasks.c.status }}
+"#;
+    let shell = MockShell::new()
+        .enqueue_fail(1, "a boom")
+        .enqueue_fail(2, "b boom")
+        .enqueue_fail(3, "q boom")
+        .enqueue_fail(4, "c boom")
+        .enqueue_fail(5, "d boom");
+    let (outcome, events) = run_rig(yaml, Rig::new(shell)).await;
+
+    let read = |id: &str| {
+        (
+            outcome.records[id].cause,
+            outcome.records[id].output.clone(),
+        )
+    };
+    let recovered = |text: &str| (TerminalCause::Recovered, Value::String(text.into()));
+    assert!(
+        outcome.ok,
+        "a = {:?} {:?}",
+        read("a"),
+        outcome.records["a"].error
+    );
+    assert_eq!(read("a"), recovered("failure/failure"), "`a` as before");
+    for id in ["b", "c", "d"] {
+        assert_eq!(read(id), recovered("failure"), "`{id}` as before");
+    }
+    assert_eq!(read("q"), recovered("success"), "`q` read `c` recovered");
+    for id in ["a", "b", "q", "c", "d"] {
+        assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+    }
+}
+
 /// The empty-pass fallback of the admission: no held task is free and no
 /// park is left, so the pass releases every held task (in the order they
 /// were held) and the gate cancels them, rather than loop. A CHECKED

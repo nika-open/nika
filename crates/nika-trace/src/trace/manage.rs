@@ -423,6 +423,9 @@ pub(crate) fn rm_in(dir: &Path, target: &RmTarget, force: bool, theme: Theme) ->
 /// without `--force` and names the unanswered task it carries (the
 /// ADR-100 D3 contract — a forced removal must know what it destroys); a
 /// pause a later run answered carries none and goes like any other trace.
+/// A run that passed a pause on to the run that answered it refuses too,
+/// naming that pause: without it the pause waits again, and answering it
+/// again would run the gated tasks twice.
 fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     let Some(path) = resolve_handle(dir, handle) else {
         return VerbOutput::env(format!(
@@ -434,13 +437,17 @@ fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     // named unreadable file proceeds (it is junk to the whole surface).
     let meta =
         facts_in(store::scan(dir), &path).or_else(|| facts_in(store::scan(path.parent()?), &path));
-    if let Some((meta, awaits_answer)) = &meta
-        && *awaits_answer
+    if let Some(facts) = &meta
         && !force
     {
-        return VerbOutput::env(paused_refusal(meta));
+        if facts.awaits_answer {
+            return VerbOutput::env(paused_refusal(&facts.meta));
+        }
+        if let Some(pause) = &facts.carries {
+            return VerbOutput::env(carried_refusal(&facts.meta, pause));
+        }
     }
-    let bytes = meta.as_ref().map_or(0, |(m, _)| m.bytes);
+    let bytes = meta.as_ref().map_or(0, |facts| facts.meta.bytes);
     let removal = std::fs::remove_file(&path);
     if removal.is_ok() {
         nika_dap::liveness::remove_lease(&path);
@@ -455,12 +462,29 @@ fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     }
 }
 
-/// The facts of the trace at `path` among `traces`, one scan of the folder
-/// that holds it, and whether it is a pause that still waits there.
-fn facts_in(traces: Vec<TraceMeta>, path: &Path) -> Option<(TraceMeta, bool)> {
+/// What one scan of the folder that holds a trace says of it.
+struct Facts {
+    /// The trace's own facts.
+    meta: TraceMeta,
+    /// Whether it is a pause that still waits there.
+    awaits_answer: bool,
+    /// The answered pause it carries there, when it carries one.
+    carries: Option<TraceMeta>,
+}
+
+/// The [`Facts`] of the trace at `path` among `traces`, one scan of the
+/// folder that holds it.
+fn facts_in(traces: Vec<TraceMeta>, path: &Path) -> Option<Facts> {
     let at = traces.iter().position(|t| t.path == path)?;
-    let awaits_answer = Continuations::of(&traces).awaits_answer(at);
-    traces.into_iter().nth(at).map(|meta| (meta, awaits_answer))
+    let continuations = Continuations::of(&traces);
+    let carries = (continuations.carries(at)).and_then(|pause| traces.get(pause).cloned());
+    let awaits_answer = continuations.awaits_answer(at);
+    let meta = traces.into_iter().nth(at)?;
+    Some(Facts {
+        meta,
+        awaits_answer,
+        carries,
+    })
 }
 
 /// Bulk removal (`--older-than` · `--all`): pauses that still wait are
@@ -528,6 +552,20 @@ fn paused_refusal(meta: &store::TraceMeta) -> String {
     format!(
         "{}: this trace carries an unanswered prompt for task `{task}` — --force removes it anyway",
         meta.name
+    )
+}
+
+/// The refusal of a run that carries an answered pause — names the pause
+/// it links, what removing it does, then the lever.
+fn carried_refusal(meta: &store::TraceMeta, pause: &store::TraceMeta) -> String {
+    let prompt = (pause.paused_task.as_deref()).map_or_else(
+        || "its prompt".to_owned(),
+        |task| format!("its prompt for task `{task}`"),
+    );
+    format!(
+        "{}: this trace links the pause {} to the run that answered {prompt}; without it that \
+         pause waits again — --force removes it anyway",
+        meta.name, pause.name
     )
 }
 

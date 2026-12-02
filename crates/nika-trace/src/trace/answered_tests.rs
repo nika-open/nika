@@ -376,3 +376,43 @@ fn rm_all_removes_a_pause_before_the_runs_that_answered_it() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// `trace rm <leg>` of a run that passed a pause on to the run that
+/// answered it refuses without `--force`, naming the pause it links: without
+/// that run the pause waits again, and answering it again would run the
+/// gated tasks twice. `--force` removes it, and the pause waits again.
+#[test]
+fn rm_one_refuses_a_run_that_carries_an_answered_pause() {
+    let dir = store_with_a_pause_passed_on("rm-one-carries");
+    let one = |force: bool| {
+        rm_in(
+            &dir,
+            &RmTarget::One("cut.ndjson".to_owned()),
+            force,
+            plain(),
+        )
+    };
+    let refused = one(false);
+    assert_eq!(
+        (refused.code, refused.text.as_str()),
+        (
+            exit::ENV,
+            "cut.ndjson: this trace links the pause asked.ndjson to the run that answered its \
+             prompt for task `gate`; without it that pause waits again — --force removes it anyway"
+        )
+    );
+    assert!(dir.join("cut.ndjson").exists());
+    let forced = one(true);
+    assert_eq!(forced.code, exit::OK, "{}", forced.text);
+    assert!(!dir.join("cut.ndjson").exists());
+    let doc: serde_json::Value = serde_json::from_str(&ls_json_in(&dir).text).expect("json");
+    let asked = (doc["traces"].as_array().expect("the rows").iter())
+        .find(|row| row["name"] == "asked.ndjson")
+        .map(|row| row["awaits_answer"].clone());
+    assert_eq!(
+        asked,
+        Some(serde_json::Value::Bool(true)),
+        "the pause waits again"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -28,11 +28,13 @@ every such task as a `[harness]` hint (`nika explain harness`).
   (the `sessionFailure` extension, which codex-acp and claude-agent-acp
   implement). A rejected model or an exhausted retry limit then fails the task
   with the harness's own error, instead of returning that error as the answer.
-  A failure the harness offers to retry is transient (`NIKA-1804`, so `retry:`
-  may replay the task); one that asks you to sign in again reads as an expired
-  sign-in; any other is a refusal (`NIKA-1805`). A harness without such a
+  A failure the harness offers to retry is transient, so `retry:` may replay
+  the task; one that asks you to sign in again reads as an expired sign-in;
+  any other is final. None is a refusal of the access: the prompt was sent,
+  and the harness reports what became of the turn. A harness without such a
   report still returns its error as text, and Nika does not read answer text
-  to guess a failure.
+  to guess a failure. [The code of a task that fails on a
+  seat](#the-code-of-a-task-that-fails-on-a-seat) says what the task records.
 
 **On every permission the harness asks** (journaled as `permit_checked`):
 
@@ -232,9 +234,10 @@ the rest of that folder. Nika looks for such an entry right before the
 session's process would start, on every kind of session of the seat: an
 `agent:` task, an ACP `infer:` turn, an authoring session, an offer listing
 and a conversation. When it finds one, the session fails as a refusal that
-`retry:` does not replay, and the message names each entry it found. An
-`agent:` task reports it as `NIKA-1805` when the run declares its access; an
-ACP `infer:` turn reports `NIKA-1805` always. A `.codex` that is a link
+`retry:` does not replay, and the message names each entry it found. The
+task fails `NIKA-INFER-001`; an `agent:` task whose run declares its access,
+and an ACP `infer:` turn always, record the class `refused` and the
+diagnostic `NIKA-1805` in `error.details.access`. A `.codex` that is a link
 counts as present, wherever it leads and even when it leads nowhere. Move the
 entry out of the project, or run the task from a directory that has none.
 
@@ -317,6 +320,77 @@ not rely on `permits:` alone on a harness seat: run it on an API or local model
 (the native agent loop judges every tool call), or in a container or a
 throwaway checkout.
 
+## The code of a task that fails on a seat
+
+A task that fails on a seat fails `NIKA-INFER-001`, on `agent:` and on
+`infer:`, whether the workflow declares `run.access` or the seat was pinned at
+launch. So does a task whose model is known only as it runs, when the seat
+cannot run it then. It is the code `retry.on_codes` and `on_error.on_codes`
+can name. A seat failure never gives a task the number `NIKA-1803`,
+`NIKA-1804` or `NIKA-1805` as its code: they are diagnostics, which
+`nika explain` describes. (A run refused before its first task is another
+matter: it has no task, and its refusal carries the number itself. A task
+that calls a child workflow refused that way fails with the child's
+number.)
+
+The task's record says which failure it was, at `error.details.access`, for
+these failures:
+
+- on `agent:` under a declared `run.access` or `run.reasoning`, every failure
+  of the seat itself;
+- on `infer:` under a declared `run.access.protocol: acp`, every failure of
+  the seat's one-shot;
+- on `infer:` over a seat's direct command, declared or pinned at launch,
+  only a seat check that did not answer in time (`session`);
+- on `agent:`, declared or not, a seat that delivered more images than the
+  four a save writes (`refused`);
+- under a declared `run.access` or `run.reasoning`, a task whose model is
+  known only as it runs, when the seat cannot run it then (`unavailable`).
+
+Every other failure carries no `details.access`, seat failures included: an
+`agent:` seat failure without a declaration, and an `infer:` seat whose
+direct command does not meet the task's grade or failed.
+
+| Key | Value |
+|---|---|
+| `class` | `unavailable` (the adapter is absent, or the application's sign-in is gone) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed) |
+| `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
+| `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other |
+| `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |
+| `limit` | on a `limit` category only: `unattributed` |
+
+- A limit the harness reports does not say which limit it was. A turn limit,
+  an exhausted quota or budget, a full context and a retry limit all arrive
+  under the category `limit`, and the title beside it is the harness's
+  prose, which Nika does not parse. The message says so and quotes the
+  title: `the harness reported a limit it reached and does not say which
+  (turns, budget, context or retries); its report: "…"`. It never says the
+  access was refused, and never names `max_turns` as the cause.
+- A plain `retry:` replays only a transient failure: the `session` class,
+  and a `turn_failed` whose `retry_offered` is true.
+- `retry.on_codes: [NIKA-INFER-001]` replays every class, a lost sign-in or
+  a refused selection included, which no retry heals: each attempt fails the
+  same way until `max_attempts`. This is also what the same list does on a
+  seat pinned at launch and on an API model. A list cannot select by class.
+  To act on one class, read `error.details.access.class` in a task that
+  follows the failure (`on_error:`).
+- In the trace, the failed task's frame keeps `access` and `access_id` (the
+  seat the plan chose). It carries `access_refused`, with the `class` beside
+  the seat and its words, for the classes `unavailable`, `session` (a session
+  that died during the turn included), `refused` and `selection`, and for a
+  `turn_failed` whose category is `access`; never for another failed turn. A
+  task whose model is known only as it runs, when no seat can run it then,
+  records the class `unavailable` without the row. Of the failures whose
+  record names no class, an `infer:` seat whose direct command does not meet
+  the task's grade or failed carries the row without a `class`; an `agent:`
+  seat failure without a declaration carries none.
+- The run's closing lines suggest a seat to pin only where a pin can change
+  the outcome. They do not for a failed task whose record's class is
+  `turn_failed` (a seat already ran it), nor for a seat failure when the file
+  names its seat with `run.access.via` (another seat is refused by that
+  declaration, and the same one changes nothing). A seat that was absent or
+  signed out served nothing: its failure keeps the suggestion otherwise.
+
 ## Limits a task declares on a seat
 
 A seat runs its own agent loop, so Nika sends a limit the task declares only
@@ -339,30 +413,31 @@ the same task as a blocker.
   in a workflow that declares `run.access`: limits of 1 and 2 stopped a task
   that needed three model requests, and a limit of 8 let it complete. The
   session reported each stopped turn as failed, in its own words
-  (`Reached maximum number of turns (N)`, N being the limit sent), and the
-  task failed `NIKA-1805`. Not measured: a seat reached without a declared
+  (`Reached maximum number of turns (N)`, N being the limit sent), under the
+  category `limit`. Not measured: a seat reached without a declared
   `run.access`, whether the count is per prompt or per session, any other
   release, and the deprecated package the seat still admits.
 - A first turn that stops at the limit gets no schema repair prompt, and
-  fails:
-  - as a turn the application reports as failed: `NIKA-1805` when the
-    workflow declares `run.access` (the case measured), `NIKA-INFER-001`
-    when it does not (read in the code, not measured);
+  fails `NIKA-INFER-001`, whether or not the workflow declares `run.access`:
+  - as a turn the application reports as failed (the case measured): a
+    limit it does not attribute, its report quoted. Under a declared
+    `run.access` the record holds `class: turn_failed`, `category: limit`
+    and `limit: unattributed`;
   - with the stop reason `max_turn_requests`, a shape Nika handles but did
-    not observe on a live seat: `NIKA-INFER-001`, whether or not the
-    workflow declares `run.access`.
+    not observe on a live seat: the one signal that names a turn limit, in
+    its own words.
 
   A repair, when one is sent, is a second prompt of the same session under
   the same options; how Claude Code counts it against the limit is its own.
 - The native agent loop fails an exhausted `max_turns` with
   `NIKA-AGENT-001`; a seat never does. On a seat a stop at the limit is
-  `NIKA-1805` or `NIKA-INFER-001`, as above, because the application reports
-  its turn limit and its budget limit in the same shape, and gives its retry
-  limit the same stop reason: the stop does not say which limit was reached.
-  A `retry.on_codes` or `on_error.on_codes` list written for `NIKA-AGENT-001`
-  does not match a seat's stop. Those lists can name `NIKA-INFER-001` but not
-  `NIKA-1805`, which is outside the form they accept: under a declared
-  `run.access`, catch the stop with an `on_error:` that has no `on_codes`.
+  `NIKA-INFER-001`, as above, because the application reports its turn limit
+  and its budget limit in the same shape, and gives its retry limit the same
+  stop reason: the stop does not say which limit was reached. A
+  `retry.on_codes` or `on_error.on_codes` list written for `NIKA-AGENT-001`
+  does not match a seat's stop; one that names `NIKA-INFER-001` does, with
+  or without a declared `run.access`, and matches every other failure of the
+  seat too.
 - A task without `max_turns` sends no limit, and the session keeps Claude
   Code's own loop. The default of 10 turns is the native agent loop's, never
   a seat's.
@@ -525,9 +600,9 @@ task's `model_reported` (source `adapter_usage_update`) and the selection
 receipt's `responder`, beside the model the session confirmed. Under
 `fallback: none`, only a reported model that is demonstrably another one
 (another model line, version or release date) than the model the task named
-refuses the answer (`NIKA-1805`), as a model the application moved during
-the turn does; a spelling Nika cannot place is only recorded, and a task
-that named no model is never refused for a model that moved during the
+refuses the answer (the `selection` class), as a model the application moved
+during the turn does; a spelling Nika cannot place is only recorded, and a
+task that named no model is never refused for a model that moved during the
 turn. The counts are the application's word: Nika does not verify them, and
 a subscription seat stays unpriced.
 
@@ -662,8 +737,8 @@ run:
 - The session decides whether the selected model offers a fast tier. Codex
   lists the option only for a model that supports one. When the option is
   missing, or the read-back does not hold the value, the task fails
-  `NIKA-1805` before any prompt is sent. Nika never serves `fast` at the
-  regular tier.
+  `NIKA-INFER-001` before any prompt is sent, with the class `selection` in
+  `error.details.access`. Nika never serves `fast` at the regular tier.
 - The binding was measured on codex-acp 1.13.1 and is held for that release.
   Another release of the adapter refuses a declared tier until it is
   measured: install 1.13.1, or remove the key.
@@ -769,9 +844,10 @@ answer is a `nika/access-offer@1` document:
 - The tiers are `unobserved`, with the reason, on an adapter or a release
   whose speed control is not measured (anything but codex-acp 1.13.1 today).
 - A session that gives no offer is a row with `"status": "unavailable"`, the
-  code a run would meet before its prompt (`NIKA-1803` adapter absent,
-  silent or outside its pin; `NIKA-1804` session death; `NIKA-1805`
-  refused) and a reason.
+  engine's number for what a run would meet before its prompt (`NIKA-1803`
+  adapter absent, silent or outside its pin; `NIKA-1804` session death;
+  `NIKA-1805` refused) and a reason. A task that meets the same failure
+  records that number as its diagnostic, under the code `NIKA-INFER-001`.
 - A row is an observation with a time. It is kept 60 seconds (15 when
   unavailable) and served again meanwhile, so a page that asks often opens a
   session rarely. One reading runs at a time; a ninth concurrent request

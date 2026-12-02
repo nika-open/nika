@@ -9,5 +9,5 @@
   `adapter_usage_update`) and the receipt's responder, beside the configured
   model; under an exact selection, a reported model that is demonstrably
   another one (another model line, version or release date) refuses the
-  answer with NIKA-1805, as a model moved during the turn does, and a
-  spelling Nika cannot place is only recorded.
+  answer (the `selection` class, diagnostic NIKA-1805), as a model moved
+  during the turn does, and a spelling Nika cannot place is only recorded.

@@ -3426,6 +3426,7 @@ impl<T> zvariant::optional::NoneValue for nika_display::state::RunView where T: 
 pub type nika_display::state::RunView::NoneType = T
 pub fn nika_display::state::RunView::null_value() -> T
 pub struct nika_display::state::TaskRow
+pub nika_display::state::TaskRow::access: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::agent: core::option::Option<nika_display::state::AgentProgress>
 pub nika_display::state::TaskRow::attempts: core::option::Option<u64>
 pub nika_display::state::TaskRow::cached: bool
@@ -3443,6 +3444,7 @@ pub nika_display::state::TaskRow::note: alloc::string::String
 pub nika_display::state::TaskRow::output_json: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::recovered: bool
 pub nika_display::state::TaskRow::retried_on: core::option::Option<alloc::string::String>
+pub nika_display::state::TaskRow::seat_failure: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::started_ms: core::option::Option<i64>
 pub nika_display::state::TaskRow::started_note: core::option::Option<alloc::string::String>
 pub nika_display::state::TaskRow::state: nika_display::state::TaskState

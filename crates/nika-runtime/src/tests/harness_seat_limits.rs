@@ -63,7 +63,12 @@ async fn session(
         heard.lock().expect("heard").push(request.clone());
         let config = |model: &str, mode: &str| {
             json!([
-                select("model", "model", model, &["default", "echo"]),
+                select(
+                    "model",
+                    "model",
+                    model,
+                    &["default", "echo", "claude-opus-5-5"]
+                ),
                 select("mode", "mode", mode, &["default", "plan"])
             ])
         };
@@ -153,6 +158,7 @@ struct Ran {
     outcome: RunOutcome,
     opened: usize,
     heard: Vec<Value>,
+    events: Vec<Event>,
 }
 
 impl Ran {
@@ -186,8 +192,21 @@ async fn run_seat(id: &str, name: &'static str, body: &str, result: Value) -> Ra
         "nika: seat-limits\nmodel: mock/echo\npermits: {{}}\ntasks:\n  ask:\n    agent:\n      \
          prompt: \"audit the parser\"\n{body}"
     );
+    run_yaml(&yaml, "mock/echo", id, name, result, None).await
+}
+
+/// One run of the workflow `yaml`, whose model is `model`, on the seat `id`, under the
+/// launch's `plan` when there is one (a file that declares its route has one).
+async fn run_yaml(
+    yaml: &str,
+    model: &str,
+    id: &str,
+    name: &'static str,
+    result: Value,
+    plan: Option<nika_providers::ExecutionAccessPlan>,
+) -> Ran {
     let wf = nika_schema::parse(
-        &yaml,
+        yaml,
         nika_schema::FileId::new(0),
         nika_schema::ParseMode::Strict,
     )
@@ -210,17 +229,21 @@ async fn run_seat(id: &str, name: &'static str, body: &str, result: Value) -> Ra
             Arc::new(nika_providers::ProviderRegistry::without_http(
                 nika_providers::ProvidersConfig::new(),
             )),
-            "mock/echo",
+            model,
         ),
         AgentVerb::new(
             Arc::clone(&api),
             invoke,
             Arc::new(MockToolDefinitionProvider::new()),
-            "mock/echo",
+            model,
         ),
         MockClock::new(),
         RuntimeConfig::default(),
-    )
+    );
+    let runtime = match plan {
+        Some(plan) => runtime.with_access_plan(plan),
+        None => runtime,
+    }
     .with_harness_backend(Arc::clone(&seat) as Arc<dyn DynAgentBackend>, id.into())
     .expect("seated");
     let mut sink = VecSink::new();
@@ -244,6 +267,7 @@ async fn run_seat(id: &str, name: &'static str, body: &str, result: Value) -> Ra
         outcome,
         opened: seat.opened.load(Ordering::SeqCst),
         heard,
+        events: sink.into_events(),
     }
 }
 
@@ -328,14 +352,16 @@ const STOPPED_AT_THE_LIMIT: &str = "agent harness ended its turn without complet
      (the task's `max_turns:` when the seat was sent one, otherwise the harness's own); recover \
      the text received through on_error:";
 
-/// A turn the adapter failed at its turn limit, as a run without a declared access fails it.
-const FAILED_AT_THE_LIMIT: &str = "agent inference failed: provider error: harness refused: the \
-     harness reported a failed turn (error · limit): Reached maximum number of turns (3)";
+/// A turn the adapter failed at its turn limit, as a run without a declared access fails it: a
+/// limit the adapter does not attribute, never a refusal.
+const FAILED_AT_THE_LIMIT: &str = "agent inference failed: provider error: the harness reported \
+     a limit it reached and does not say which (turns, budget, context or retries); its report: \
+     \"Reached maximum number of turns (3)\"";
 
 /// A first prompt that ends at the declared limit fails and writes no second prompt, with a
-/// `schema:` (whose session keeps room for a repair) as without. This run declares no access
-/// (`run.access`), so both shapes fail `NIKA-INFER-001`; the verb's tests pin `NIKA-1805` for a
-/// failed turn under a declared one. claude-agent-acp 0.81.1 ends such a turn with the stop
+/// `schema:` (whose session keeps room for a repair) as without. Both shapes fail
+/// `NIKA-INFER-001`, as they do under a declared access (`run.access`), which the test below
+/// runs. claude-agent-acp 0.81.1 ends such a turn with the stop
 /// reason `max_turn_requests`, or, when the SDK's result is an error (`error_max_turns`), with
 /// a `limit` session failure titled with the SDK's own error words (`errors.join(", ")`, here
 /// "Reached maximum number of turns (3)", the words of the CLI result `nika-harness` records):
@@ -378,4 +404,101 @@ async fn a_first_prompt_at_the_declared_limit_fails_and_writes_no_second_prompt(
             assert_eq!(ran.opened, 1, "schema {with_schema} {result}: one session");
         }
     }
+}
+
+/// The plan the CLI resolves for a file that declares the Claude Code ACP route: a signed-in
+/// seat, an unused API key.
+fn declared_claude_plan(wf: &RawWorkflow, model: &str) -> nika_providers::ExecutionAccessPlan {
+    use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    use nika_types::access::AccessClass;
+    let readiness =
+        |priced, locus, class| ProviderReadiness::new(true, true, None, None, priced, locus, class);
+    let api = ProviderProbe::new(
+        "anthropic",
+        true,
+        true,
+        "ANTHROPIC_API_KEY",
+        false,
+        readiness(true, ExecutionLocus::Cloud, AccessClass::Api),
+        "https://api.anthropic.com",
+    );
+    let seat = ProviderProbe::new(
+        "claude-code",
+        false,
+        true,
+        "",
+        false,
+        readiness(false, ExecutionLocus::Loopback, AccessClass::Harness),
+        "",
+    )
+    .with_serves(vec!["anthropic".to_owned()]);
+    let requirement = (wf.run.as_ref())
+        .and_then(|run| run.value.access_requirement())
+        .expect("declared");
+    nika_providers::resolve_execution_plan_declared(
+        &[nika_providers::ModelNeed::new(model, false, true)],
+        &[api, seat],
+        None,
+        nika_providers::VerbNeeds::new(false, true),
+        Some(&requirement),
+    )
+}
+
+/// A limit the seat reports under a declared access is the seat's report of a limit, never an
+/// access refusal. The file declares the Claude Code route and `max_turns: 3`; the adapter
+/// fails the turn with a `limit` session failure that offers no retry. The task fails with the
+/// code a workflow can name, its words say neither that the access was refused nor that
+/// `max_turns` was the cause (the adapter does not say which limit), the frame names the seat
+/// that served and stamps no access refusal, and the record's details carry the class, the
+/// adapter's category and the diagnostic number.
+#[tokio::test]
+async fn a_limit_reported_on_a_declared_seat_is_not_an_access_refusal() {
+    const MODEL: &str = "anthropic/claude-opus-5-5";
+    let yaml = format!(
+        "nika: seat-limits\nmodel: {MODEL}\npermits: {{}}\nrun:\n  access:\n    via: \
+         claude-code\n    protocol: acp\n    fallback: none\ntasks:\n  ask:\n    agent:\n      \
+         prompt: \"audit the parser\"\n      max_turns: 3\n"
+    );
+    let failed = json!({"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"version":1,
+        "sessionFailure":{"id":"turn-1:error","revision":1,"category":"limit",
+        "severity":"error","title":"Reached maximum number of turns (3)",
+        "actions":["new_session"]}}}}});
+    let wf = nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let plan = declared_claude_plan(&wf, MODEL);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    let ran = run_yaml(&yaml, MODEL, "claude-code", claude(), failed, Some(plan)).await;
+    assert!(!ran.outcome.ok, "the task fails");
+    let frame = (ran.events.iter().rev())
+        .find(|e| e.kind == EventKind::TaskFailed && e.str_field("task") == Some("ask"))
+        .expect("the task_failed frame");
+    let detail = frame.str_field("detail").expect("detail");
+    assert!(detail.starts_with("NIKA-INFER-001 · "), "{detail}");
+    assert_eq!(
+        ran.session_new()["params"]["_meta"]["claudeCode"]["options"]["maxTurns"],
+        3,
+        "the declared limit reached the seat: {detail}"
+    );
+    assert!(!detail.contains("refused"), "{detail}");
+    assert!(!detail.contains("max_turns"), "{detail}");
+    assert!(
+        detail.contains("\"Reached maximum number of turns (3)\""),
+        "the adapter's own report is quoted: {detail}"
+    );
+    assert_eq!(frame.str_field("access_refused"), None, "{detail}");
+    assert_eq!(frame.str_field("access"), Some("harness"));
+    assert_eq!(frame.str_field("access_id"), Some("claude-code"));
+    let outcome: Value =
+        serde_json::from_str(frame.str_field("outcome").expect("outcome")).expect("JSON");
+    let access = json!({"class": "turn_failed", "category": "limit", "limit": "unattributed",
+        "retry_offered": false, "diagnostic": "NIKA-1805"});
+    assert_eq!(outcome["payload"]["error"]["details"]["access"], access);
+    let error = ran.outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.code, "NIKA-INFER-001");
+    assert!(!error.transient, "the adapter offered no retry");
+    assert_eq!(error.to_value()["details"]["access"], access);
 }

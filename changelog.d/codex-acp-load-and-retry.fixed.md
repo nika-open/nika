@@ -11,8 +11,10 @@
   another deadline on a machine that needs one. A probe that does not answer
   in time is NIKA-1804, the transient class, so a plain `retry:` replays it,
   and so is the `--version` attestation of a direct one-shot `infer:`, which
-  was a final NIKA-INFER-001; a program that cannot be found or started is
-  still NIKA-1803 and final, and `nika explain NIKA-1803` now says so. A run
+  was final; a program that cannot be found or started is still NIKA-1803
+  and final, and `nika explain NIKA-1803` now says so. (These numbers name
+  the class of the failure, as `nika explain` describes it: the task's own
+  code is `NIKA-INFER-001` whatever the class.) A run
   proves an adapter once: the first good proof serves every later agent task
   and every later ACP `infer:` turn of the run, repairs included, where each
   of them probed again (an unanswered or failed proof is not kept, and a

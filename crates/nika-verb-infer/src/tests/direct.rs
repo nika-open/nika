@@ -235,7 +235,12 @@ fn an_unanswered_attestation_is_transient_and_a_refusal_is_not() {
         seat: "claude-code",
         detail: "spawn-time attestation of `claude`: `--version` did not answer in 30s".to_owned(),
     });
-    assert_eq!(unanswered.spec_code(), "NIKA-1804");
+    assert_eq!(unanswered.spec_code(), "NIKA-INFER-001");
+    assert_eq!(unanswered.nika_code().to_string(), "NIKA-1804");
+    assert_eq!(
+        VerbInferError::details_of(&unanswered),
+        Some(serde_json::json!({"access": {"class": "session", "diagnostic": "NIKA-1804"}}))
+    );
     assert!(unanswered.is_transient());
     assert_eq!(
         unanswered.to_string(),

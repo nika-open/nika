@@ -25,6 +25,7 @@ use nika_error::codes::{
     NIKA_469, NIKA_470, NIKA_471, NIKA_1806, NikaCode,
 };
 use nika_error::traits::NikaErrorCode;
+use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
 use nika_kernel::ai::provider::ProviderError;
 use nika_kernel::ai::tool_defs::ToolDefsError;
 use nika_types::blame::BlamePolarity;
@@ -342,11 +343,13 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
-    /// The user's agent harness itself failed the task, typed by its own
-    /// class (NIKA-1803 unavailable · NIKA-1804 the session died, the one
-    /// transient row · NIKA-1805 refused: an unoffered model or effort, a
-    /// configuration it did not confirm on read-back). Never erased into a
-    /// provider failure: the access family names what to fix.
+    /// The user's agent harness itself failed the task under a declared
+    /// access, typed by its own class (unavailable · the session died · the
+    /// harness or the selection refused · the harness reported a failed
+    /// turn). The task's code is the spec's `NIKA-INFER-001`, the code the
+    /// same failure has without a declaration; the class and its diagnostic
+    /// number (NIKA-1803 · NIKA-1804 · NIKA-1805) are the record's
+    /// `details.access`, never the code a workflow reads.
     #[error("agent harness: {source}")]
     #[diagnostic(code(nika::access::agent_harness))]
     Harness {
@@ -444,8 +447,9 @@ impl VerbAgentError {
     /// message the `schema:` rejected beside every violation it holds; the last assistant
     /// text of an exhausted budget (spec 02 §agent, termination outcomes). Each text is kept
     /// whole here: the run's redacting sink cuts it to its first 64 KiB in the trace, after the
-    /// secrets in it are masked (a cut first could split one). Every other failure, and any
-    /// other error, carries none.
+    /// secrets in it are masked (a cut first could split one). A failure of a declared seat
+    /// carries its class and diagnostic number at `access`. Every other failure, and any other
+    /// error, carries none.
     #[must_use]
     pub fn details_of(err: &dyn NikaErrorCode) -> Option<serde_json::Value> {
         match err.as_any().downcast_ref::<Self>()? {
@@ -490,9 +494,41 @@ impl VerbAgentError {
             Self::NoImage { partial_output, .. } => Some(serde_json::json!({
                 "partial_output": partial_output,
             })),
+            Self::Harness { source, .. } => Some(access_details(source)),
             _ => None,
         }
     }
+}
+
+/// The `details` of a task a declared seat failed (spec 05): at `access`, the failure's
+/// `class` and the `diagnostic` number `nika explain` knows it by. The task's code is the
+/// spec's `NIKA-INFER-001` whatever the class, so this is where a reader tells them apart. A
+/// failed turn adds the adapter's `category`, whether it offered a retry (`retry_offered`)
+/// and, for a limit, `limit: unattributed`: the adapter does not say which limit it reached.
+fn access_details(source: &HarnessError) -> serde_json::Value {
+    let mut access = serde_json::json!({
+        "class": source.class(),
+        "diagnostic": source.nika_code().to_string(),
+    });
+    if let HarnessError::TurnFailed {
+        category,
+        retry_offered,
+        ..
+    } = source
+    {
+        access["category"] = serde_json::json!(match category {
+            TurnFailureCategory::Limit => "limit",
+            TurnFailureCategory::Request => "request",
+            TurnFailureCategory::Service => "service",
+            TurnFailureCategory::Access => "access",
+            _ => "unknown",
+        });
+        access["retry_offered"] = serde_json::json!(retry_offered);
+        if *category == TurnFailureCategory::Limit {
+            access["limit"] = serde_json::json!("unattributed");
+        }
+    }
+    serde_json::json!({ "access": access })
 }
 
 /// A stopped seat turn's message, before its recovery hint: what the turn's word means. The two
@@ -571,9 +607,12 @@ impl NikaErrorCode for VerbAgentError {
     /// code through (`NIKA-SEC-004` · `NIKA-SEC-005`) — the refusal is
     /// the same verdict whether it stopped a bare `invoke` task or an
     /// agent loop, so the wire says the same thing (one voice with the
-    /// runtime's `security_err`). The remaining variants (`InvalidParam`
-    /// · `ToolDefs` · `Stalled`) have no spec namespace row — they keep
-    /// their numeric wire form via the trait default.
+    /// runtime's `security_err`). A failure of a declared seat (`Harness`)
+    /// is the same `NIKA-INFER-001` as without a declaration: its
+    /// diagnostic number is internal and rides `details.access`, so
+    /// `on_codes:` can name the failure. The remaining variants
+    /// (`InvalidParam` · `ToolDefs` · `Stalled`) have no spec namespace
+    /// row — they keep their numeric wire form via the trait default.
     fn spec_code(&self) -> String {
         match self {
             Self::OperatorStopped { .. } => {
@@ -588,13 +627,13 @@ impl NikaErrorCode for VerbAgentError {
             Self::Inference { .. }
             | Self::TurnInterrupted { .. }
             | Self::HarnessStopped { .. }
-            | Self::HarnessStoppedBeforeTurn { .. } => "NIKA-INFER-001".to_owned(),
+            | Self::HarnessStoppedBeforeTurn { .. }
+            | Self::Harness { .. } => "NIKA-INFER-001".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
             | Self::ToolDefs { .. }
             | Self::Stalled { .. }
-            | Self::Harness { .. }
             | Self::HarnessGate { .. } => self.nika_code().to_string(),
         }
     }
@@ -627,7 +666,8 @@ impl NikaErrorCode for VerbAgentError {
             Self::Inference { source, .. } => source.is_transient(),
             // The kernel seam is terminal-by-default (its own contract).
             Self::ToolDefs { source } => source.is_transient(),
-            // Only a session death heals on retry — of the SAME route.
+            // A session death, or a failed turn the adapter offers to retry, heals on
+            // retry — of the SAME route.
             Self::Harness { source, .. } => source.is_transient(),
         }
     }

@@ -997,7 +997,7 @@ async fn execute_output_json_lane(
     if code == exit::WORKFLOW {
         let mut err = std::io::stderr().lock();
         nika_cli_host::probe::print_seat_escape(
-            epilogue::failure_witnesses(sink.view()),
+            epilogue::failure_witnesses(sink.view(), wf),
             "nika run: ",
             &mut err,
         );
@@ -1275,7 +1275,7 @@ fn fold_lane_verdict(
     if code == exit::WORKFLOW {
         let mut out = std::io::stdout().lock();
         nika_cli_host::probe::print_seat_escape(
-            epilogue::failure_witnesses(sink.view()),
+            epilogue::failure_witnesses(sink.view(), wf),
             "  ",
             &mut out,
         );

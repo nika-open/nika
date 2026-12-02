@@ -301,7 +301,7 @@ mod tests {
         // Another code on an agent task: a hard failure, never a pause.
         assert!(
             harness_gate_block(
-                &failed_finish_msg("fix", "NIKA-1804", "harness session failed: x"),
+                &failed_finish_msg("fix", "NIKA-INFER-001", "harness session failed: x"),
                 &wf
             )
             .is_none()

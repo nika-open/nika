@@ -172,7 +172,9 @@ workflow file, never of the request: it rides the source bytes, so the snapshot
 digest binds it and a replayed request never re-reads it. A resident without the
 token answers 422 for the same source. A tier the route cannot carry leaves a
 failed job with `NIKA-1800` and no settlement; a tier the session refuses
-leaves `settlement.error` with `NIKA-1805` and the task. The per-call
+leaves `settlement.error` with `NIKA-INFER-001` and the task (the task's
+record in the sealed journal holds the class `selection` and the diagnostic
+`NIKA-1805` at `error.details.access`). The per-call
 `access_selection` receipt, with its `service_tier` block, stays in the sealed
 journal: no HTTP object carries it.
 

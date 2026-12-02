@@ -716,6 +716,14 @@ pub struct AccessRefused {
     pub next_ready: Option<alloc::string::String>,
     /// The one flag that pins that path (`--access <id>`).
     pub pin: Option<alloc::string::String>,
+    /// The class of the seat's failure, when its typed error names one
+    /// (`unavailable` · `session` · `refused` · `selection` ·
+    /// `turn_failed`). Absent on a refusal that carries no typed class.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub class: Option<alloc::string::String>,
 }
 
 impl AccessRefused {
@@ -730,6 +738,7 @@ impl AccessRefused {
             witness: witness.into(),
             next_ready: None,
             pin: None,
+            class: None,
         }
     }
 
@@ -1254,5 +1263,26 @@ mod readiness_tests {
         let ranked = AccessRefused::from_plan("codex", "selection refused", Some(&plan));
         assert_eq!(ranked.next_ready.as_deref(), Some("codex-team"));
         assert_eq!(ranked.pin.as_deref(), Some("--access codex-team"));
+    }
+
+    /// A refusal names its class only when it has one: without one its wire form keeps the
+    /// four keys it always had, and a row written before the class existed still reads.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_refusal_names_its_class_only_when_it_has_one() {
+        let mut refused = AccessRefused::new("codex", "exited 1");
+        assert_eq!(refused.class, None);
+        let bare = serde_json::to_value(&refused).expect("json");
+        assert_eq!(
+            bare,
+            serde_json::json!({"seat":"codex","witness":"exited 1","next_ready":null,"pin":null})
+        );
+        let read: AccessRefused = serde_json::from_value(bare).expect("an older row reads");
+        assert_eq!(read, refused);
+        refused.class = Some("refused".into());
+        let classed = serde_json::to_value(&refused).expect("json");
+        assert_eq!(classed["class"], "refused");
+        let read: AccessRefused = serde_json::from_value(classed).expect("a classed row reads");
+        assert_eq!(read, refused);
     }
 }

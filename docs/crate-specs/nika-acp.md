@@ -131,6 +131,10 @@ pub struct HarnessSession { /* connection, child: KillOnDrop, caps */ }
 Errors: `NikaErrorCode` one-voice · new rows in the **NIKA-1803..1849** span
 (the access block · 1800-1802 taken): adapter-not-found · version-outside-pin ·
 handshake-refused · session-died · update-overflow. Each teaches its fix line.
+These numbers are what `nika_code()` returns and `nika explain` describes. A
+task that fails on a seat never carries one as its code: its code is the
+spec's `NIKA-INFER-001`, and under a declared `run.access` its record holds
+the failure's class and the number at `error.details.access`.
 
 ## 4 · Confinement (the nika-mcp discipline, lifted — with ONE deliberate difference)
 

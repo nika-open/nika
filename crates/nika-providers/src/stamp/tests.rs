@@ -124,3 +124,20 @@ fn a_refused_seat_names_what_to_pin() {
     push_access_refused_field(&mut none, None);
     assert!(none.is_empty());
 }
+
+/// A refusal whose typed error names its class says so beside what to pin; one that names
+/// none keeps the four keys it always had.
+#[test]
+fn a_refused_seat_names_its_class_when_it_has_one() {
+    let mut refused = nika_types::access::AccessRefused::new("codex", "no effort `xhigh`");
+    refused.class = Some("selection".to_owned());
+    let mut fields = Vec::new();
+    push_access_refused_field(&mut fields, Some(&refused));
+    let json: serde_json::Value =
+        serde_json::from_str(text(&fields, "access_refused")).expect("json");
+    assert_eq!(
+        json,
+        serde_json::json!({"seat":"codex","witness":"no effort `xhigh`","next_ready":null,
+            "pin":null,"class":"selection"})
+    );
+}

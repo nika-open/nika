@@ -276,13 +276,17 @@ fn frames(text: &str, kind: &str, task: &str) -> Vec<Value> {
         .collect()
 }
 
-/// One field of a frame, read as the JSON text it carries.
-fn carried(frame: &Value, key: &str) -> Value {
-    let text = (frame["fields"].as_array().into_iter().flatten())
+/// One field of a frame, as the text it carries.
+fn text_of<'a>(frame: &'a Value, key: &str) -> &'a str {
+    (frame["fields"].as_array().into_iter().flatten())
         .find(|kv| kv["key"] == key)
         .and_then(|kv| kv["value"].as_str())
-        .unwrap_or_else(|| panic!("the frame carries `{key}`"));
-    serde_json::from_str(text).expect("JSON text")
+        .unwrap_or_else(|| panic!("the frame carries `{key}` as a text"))
+}
+
+/// One field of a frame, read as the JSON text it carries.
+fn carried(frame: &Value, key: &str) -> Value {
+    serde_json::from_str(text_of(frame, key)).expect("JSON text")
 }
 
 /// A room holding the workflow and its source file.
@@ -606,4 +610,72 @@ fn a_fan_out_over_binary_pages_journals_no_run_of_a_file() {
             "the --json stream holds a run of page {at}"
         );
     }
+}
+
+/// A binary read whose `extract:` binding fails on the value it read.
+const EXTRACT: &str = r#"nika: extract-bytes
+permits:
+  tools: ["nika:read"]
+  fs: { read: ["./in/**"] }
+tasks:
+  r:
+    invoke: { tool: "nika:read", args: { path: "./in/page.bin", binary: true } }
+    extract: { first: "explode" }
+"#;
+
+/// jq quotes the value it failed on, whole. A binding that fails on a
+/// megabyte read keeps the head and the tail of that message and states its
+/// length: the failure is journaled in a few hundred characters, no file
+/// under `.nika/` holds a run of the file past that excerpt, and nothing sits
+/// beside the journal.
+#[test]
+fn a_binding_that_fails_on_a_binary_read_journals_a_bounded_excerpt() {
+    let bytes = seeded_bytes(1024 * 1024, 0x6a71_6572);
+    let room = copy_room(&bytes);
+    let room = room.path();
+    std::fs::write(room.join("extract.nika"), EXTRACT).expect("workflow");
+    let run = nika(room, &["run", "extract.nika", "--json", "--color", "never"]);
+    assert_ne!(run.status.code(), Some(0), "{:.2000}", said(&run));
+
+    let (files, dirs, weight) = dot_nika(room);
+    let beside: Vec<&PathBuf> = (dirs.iter())
+        .filter(|dir| dir.extension().is_some_and(|ext| ext == "values"))
+        .collect();
+    assert!(
+        beside.is_empty(),
+        "nothing sits beside the journal: {beside:?} · .nika/ weighs {weight} bytes"
+    );
+    let raw = std::fs::read_to_string(journal(room)).expect("journal");
+    let failed = frames(&raw, "task_failed", "r");
+    assert_eq!(failed.len(), 1, "the read fails at its binding");
+    let encoded = base64(&bytes);
+    let quoted = format!(
+        r#"cannot use {{"bytes_base64":"{encoded}","len":{}}} as string"#,
+        bytes.len()
+    );
+    let expected = format!(
+        "NIKA-VAR-004 · output binding `first` · jq runtime error: {}…{} ({} characters in full)",
+        &quoted[..200],
+        &quoted[quoted.len() - 40..],
+        quoted.len()
+    );
+    let detail = text_of(&failed[0], "detail");
+    assert!(
+        detail == expected,
+        "{} characters, {} expected: {detail:.160}",
+        detail.chars().count(),
+        expected.chars().count()
+    );
+
+    // Past the excerpt: no run of the file's text, and none of its bytes.
+    let runs = runs_of(&bytes, &encoded[200..encoded.len() - 40]);
+    let found = holding(&files, &runs);
+    assert!(
+        found.is_empty(),
+        "files under .nika/ hold a run of the file past the excerpt: {found:?}"
+    );
+    assert!(
+        !holds(&run.stdout, &runs),
+        "the --json stream holds none either"
+    );
 }

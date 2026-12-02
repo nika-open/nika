@@ -17,11 +17,15 @@
 //! pause contract holds here too — removing a `paused` trace REFUSES
 //! without `--force` and names the unanswered task it would destroy.
 //!
-//! A pause a later run continued is answered (#1968): `ls` says
-//! `answered` and counts only the pauses that still wait, `ls --json`
-//! keeps `state: "paused"` and adds `awaits_answer`, and `rm` removes it
-//! like any other trace. The retention policy and this verb ask the same
-//! [`Continuations`] of the same scan.
+//! A pause a later run answered (it settled the gate, or paused again)
+//! is answered (#1968): `ls` says `answered` and counts only the pauses
+//! that still wait, `ls --json` keeps `state: "paused"` and adds
+//! `awaits_answer`, and `rm` removes it like any other trace. The
+//! retention policy and this verb ask the same [`Continuations`] of the
+//! same scan. They differ on one case: retention keeps an answered pause
+//! while the run that answered it stays, and `rm --all` removes it even
+//! when that run still waits, since a continuation resumes from its own
+//! journal (the tasks the removed journal settled are served from it).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -165,7 +169,7 @@ pub fn ls(theme: Theme) -> VerbOutput {
 /// `nika trace ls --json` — the store's facts as one JSON document
 /// (#1247): every trace with its name, path, workflow, terminal state, the
 /// awaiting task when paused, whether that pause still waits for its answer
-/// (`awaits_answer` · #1968: false once a later run continued it, and for
+/// (`awaits_answer` · #1968: false once a later run answered it, and for
 /// every trace that is not paused), size, mtime, and whether it is the
 /// newest of its workflow (the resume candidate). Retention never collects
 /// a newest root; a newest child trace a run cites goes with that run.
@@ -281,7 +285,7 @@ fn render_ls(traces: &[TraceMeta], dir: &Path, now: SystemTime, theme: Theme) ->
 /// The state cell, painted semantically (never decoratively): a paused
 /// trace is an OBLIGATION (warn) · a failure is red · the rest stay
 /// calm. Sober registers (no colour) keep the bare word. A pause a later
-/// run continued (`awaits_answer` false) reads `answered`, calm: nothing
+/// run answered (`awaits_answer` false) reads `answered`, calm: nothing
 /// waits there any more (#1968).
 fn state_cell(trace: &store::TraceMeta, awaits_answer: bool, theme: Theme) -> String {
     if trace.state == TraceState::Paused && !awaits_answer {
@@ -415,7 +419,7 @@ pub(crate) fn rm_in(dir: &Path, target: &RmTarget, force: bool, theme: Theme) ->
 /// Remove ONE named trace. A `paused` trace that still waits refuses
 /// without `--force` and names the unanswered task it carries (the
 /// ADR-100 D3 contract — a forced removal must know what it destroys); a
-/// pause a later run continued carries none and goes like any other trace.
+/// pause a later run answered carries none and goes like any other trace.
 fn rm_one(dir: &Path, handle: &str, force: bool) -> VerbOutput {
     let Some(path) = resolve_handle(dir, handle) else {
         return VerbOutput::env(format!(
@@ -459,7 +463,8 @@ fn facts_in(traces: Vec<TraceMeta>, path: &Path) -> Option<(TraceMeta, bool)> {
 /// Bulk removal (`--older-than` · `--all`): pauses that still wait are
 /// SKIPPED without `--force` — each skip is spoken (never a silent hold),
 /// the rest report as one summary line. Who waits is read once, before any
-/// removal: a pause and the run that continued it both go.
+/// removal: a pause and the run that answered it both go, and an
+/// answered pause goes even when that run is kept because it waits.
 fn rm_bulk(dir: &Path, cutoff: Option<Duration>, force: bool, theme: Theme) -> VerbOutput {
     use std::fmt::Write as _;
     let now = SystemTime::now();

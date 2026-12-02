@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::display::theme::Theme;
 use crate::exit;
 use crate::trace::manage::{RmTarget, ls_in, ls_json_in, rm_in};
-use crate::trace::store::tests::{ndjson, run_events, stage_trace, temp_store};
+use crate::trace::store::tests::{event, ndjson, run_events, stage_trace, temp_store};
 
 fn plain() -> Theme {
     Theme::new(false, false, false)
@@ -25,10 +25,27 @@ fn plain() -> Theme {
 
 /// One run's journal body: every frame carries the execution `run`, as the
 /// journal writer stamps it, and the opening frame names the run it
-/// continued, when it continued one.
+/// continued, when it continued one. A continuation settles the task the
+/// pause names (`gate`) before its terminal.
 fn run_of(workflow: &str, terminal: EventKind, run: u128, continued: Option<u128>) -> String {
+    let gate = continued.map(|_| EventKind::TaskCompleted);
+    leg_of(workflow, (gate, terminal), run, continued)
+}
+
+/// [`run_of`], saying what the run did at the task the pause names:
+/// `Some(kind)` writes that frame for `gate`, `None` writes none (the run
+/// ended before the gate).
+fn leg_of(
+    workflow: &str,
+    (gate, terminal): (Option<EventKind>, EventKind),
+    run: u128,
+    continued: Option<u128>,
+) -> String {
     let execution = |n: u128| ExecutionId::new(Uuid::from_u128(n));
     let mut events = run_events(workflow, Some(terminal));
+    if let Some(kind) = gate {
+        events.insert(events.len() - 1, event(kind, "task", "gate", 15));
+    }
     if let Some(from) = continued {
         let link = TraceId::from(execution(from)).to_string();
         events[0] = events[0]
@@ -216,5 +233,57 @@ fn a_pause_waits_again_once_its_continuation_is_removed() {
     );
     assert_eq!(rm("asked.ndjson").code, exit::ENV);
     assert!(dir.join("asked.ndjson").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A pause whose only continuation failed before the gate was answered by
+/// nobody: `trace ls` still says `paused` and counts it, `trace ls --json`
+/// says it awaits its answer, and `trace rm` refuses it without `--force`.
+/// The same continuation failing after the gate answers it.
+#[test]
+fn a_pause_waits_again_when_its_continuation_failed_before_the_gate() {
+    let staged = |name: &str, gate: Option<EventKind>| {
+        let dir = temp_store(name);
+        let stage = |file: &str, body: &str, hours: u64| {
+            stage_trace(&dir, file, body, Duration::from_secs(hours * HOUR));
+        };
+        let paused = run_of("gatey", EventKind::WorkflowPaused, 1, None);
+        stage("asked.ndjson", &paused, 3);
+        let cut = leg_of("gatey", (gate, EventKind::WorkflowFailed), 2, Some(1));
+        stage("cut.ndjson", &cut, 2);
+        dir
+    };
+    let awaits = |dir: &Path| {
+        let doc: serde_json::Value = serde_json::from_str(&ls_json_in(dir).text).expect("json");
+        let rows = doc["traces"].as_array().expect("the rows").clone();
+        let asked = rows.iter().find(|row| row["name"] == "asked.ndjson");
+        asked.and_then(|row| row["awaits_answer"].as_bool())
+    };
+
+    let dir = staged("cut-before-the-gate", None);
+    let text = ls_in(&dir, plain()).text;
+    assert_eq!(state_of(&text, "asked.ndjson"), "paused", "{text}");
+    assert!(text.contains(" · 1 paused · "), "{text}");
+    assert_eq!(awaits(&dir), Some(true));
+    let rm = rm_in(
+        &dir,
+        &RmTarget::One("asked.ndjson".to_owned()),
+        false,
+        plain(),
+    );
+    assert_eq!(
+        (rm.code, rm.text.as_str()),
+        (
+            exit::ENV,
+            "asked.ndjson: this trace carries an unanswered prompt for task `gate` — --force removes it anyway"
+        )
+    );
+    assert!(dir.join("asked.ndjson").exists());
+    let _ = std::fs::remove_dir_all(dir);
+
+    let dir = staged("cut-after-the-gate", Some(EventKind::TaskFailed));
+    let text = ls_in(&dir, plain()).text;
+    assert_eq!(state_of(&text, "asked.ndjson"), "answered", "{text}");
+    assert_eq!(awaits(&dir), Some(false));
     let _ = std::fs::remove_dir_all(dir);
 }

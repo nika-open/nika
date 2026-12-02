@@ -46,7 +46,7 @@ pub enum TraceAction {
     Show(TraceArgs),
     /// List the workspace trace store (`.nika/traces/`): age · size ·
     /// workflow · terminal state (completed/failed/paused, or `answered`
-    /// for a pause a later run continued) · the resume-candidate marker
+    /// for a pause a later run answered) · the resume-candidate marker
     /// (★ — the newest of each workflow, the trace retention never
     /// collects · ADR-100).
     Ls {
@@ -60,8 +60,9 @@ pub enum TraceAction {
     /// Remove traces from the store — one by name/path, `--older-than
     /// <dur>`, or `--all`. Removing a paused trace that still waits
     /// refuses without `--force` and names the unanswered prompt it would
-    /// destroy (ADR-100); a pause a later run continued is removed like
-    /// any other trace.
+    /// destroy (ADR-100); a pause a later run answered is removed like
+    /// any other trace, even while that run itself still waits: a
+    /// continuation resumes from its own journal.
     Rm {
         /// The trace to remove — a name from `trace ls` or a path.
         #[arg(required_unless_present_any = ["older_than", "all"],

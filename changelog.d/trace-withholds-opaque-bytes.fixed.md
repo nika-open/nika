@@ -17,11 +17,11 @@
   is text, not a recorded value: a jq runtime error quotes the value it
   failed on, and one over 240 characters now keeps its first 200 and its
   last 40 and states its length, at both places a run evaluates jq, the
-  `nika:jq` tool and a task's `extract:` bindings. Until now a binary read
-  whose binding failed journaled the whole text of the file on its failure
-  frames, and beside the journal past 1 MiB. The run keeps the bytes: a
-  later task of the same run reads them, and the result the run returns
-  through `outputs:` carries them on stdout (`--output json`, the
+  `nika:jq` tool and a task's `extract:` bindings. Until now a binding that
+  failed on the value of a binary read journaled the whole text of the file
+  on its failure frames, and beside the journal past 1 MiB. The run keeps
+  the bytes: a later task of the same run reads them, and the result the run
+  returns through `outputs:` carries them on stdout (`--output json`, the
   `run_settled` line of `--json`) and in the result `nika serve` stores for
   a job (`state.json` under `.nika/serve/jobs/`). A failed run still moves
   the files its settled writes created under `.nika/quarantine/`, and a gate

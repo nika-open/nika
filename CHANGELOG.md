@@ -16,6 +16,1137 @@ section below at tag time (`bash scripts/release/changelog-assemble.sh --fold
 pull requests collided on 2026-08-24 with no source overlap between them, and
 `--check` refuses a hand-written bullet in this section.
 
+## [0.126.0](https://github.com/nika-open/nika/compare/v0.125.2..v0.126.0) - 2026-12-02
+
+### Added
+
+- **`nika check` says how a `permits.fs` entry that reads like a shell
+  pattern reads.** An entry has two wildcards, `*` and `**`; `?` and
+  `[`…`]` are read as the characters themselves, so
+  `read: ["./[0-9] - Part*/**"]` matches a folder whose name starts with
+  the text `[0-9] - Part`, not with a digit, and the run was the first to
+  say so (`NIKA-SEC-004`). The new `fs-literal-chars` hint is drawn by a
+  `?`, or by a bracket pair with no space in it that holds a range
+  (`0-9`), opens with `!` or `^`, holds a POSIX class (`[:digit:]`) or is
+  at most three characters long (`[Rr]`): it names the entry, what it
+  holds and the text a path must hold for the entry to match it. One hint
+  names eight patterns at most and says how many more the entry holds. A
+  longer name in brackets (`[Group] Title`) draws none.
+  `nika explain fs-literal-chars` and the grant grammar of
+  `nika explain NIKA-SEC-004` say the same. This hint changes no match.
+- **The trace records the tool calls a harness seat reported, asked or
+  not.** An `agent:` task on a seat journals one `agent_tool_call_observed`
+  row per tool call its adapter reported over ACP, when the call ends or at
+  the turn's end with the last status it reported. The row holds the call's
+  id, kind, title and status, its first 8 paths and the count of the
+  others, the sizes of its raw input and output (never their content), its
+  update count and whether the adapter asked about it; an asked call's
+  `permit_checked` row carries the same `tool_call_id`, attempt and item.
+  Each title and path is bounded as received (a title to 16 KiB, a path to
+  4 KiB), then folded onto one line and masked (the head of a run secret at
+  a bound is masked from 4 bytes), before the display cut: a title over
+  1 KiB shows its longest head and tail of at most 512 bytes each around
+  the count of bytes left out. An id is bounded to 256 bytes and never
+  folded; it is masked where a whole secret occurs in it, with no head rule.
+  A `think` call keeps its row but not its title. A task records at most 256
+  rows, and one last row counts the rows left out. A call whose ask pauses
+  the run has no row, nor has any call still open then. The row is the
+  adapter's own report, never a decision:
+  `permits:` still judges only what is asked, and an adapter's own start-up
+  processes are not tool calls and have no row. The live view of a run
+  shows a task's latest 8 rows, and on the `codex` seat the session-mode
+  row says what became of the session's title. Spec 17 states the row.
+
+### Changed
+
+- **A resume that drops a `--var` the paused run was given now exits 3 and
+  names it.** `nika run <file> --resume <trace>` used to run an input the
+  first run took from `--var` on the workflow's `default:` when the resume
+  did not pass it again, without a word: a gate computed from that input
+  could close, and the run ended exit 0 having done nothing. The trace
+  records where each input came from, never its value. A resume now refuses,
+  before any task runs and before any trace is written, when an input the
+  recorded run was given by its caller (`--var`, `--var name=@env:VAR`,
+  `--inputs-json`) is not given again: ``nika run: --resume: the paused run
+  was given `replace` (--var); this resume does not give it, so it would run
+  on the workflow's default — pass the same --var replace=… again, or start
+  a fresh run (no --resume)``. The machine faces carry the code
+  `resume_input_missing`. An input declared `required` never reaches that
+  judgment: left out, it is refused first by the required-input check
+  (`NIKA-1708`), exit 3 as well. Values are not compared: an input given
+  again with another value still proceeds, and the tasks that read it run
+  again. A script that left a `--var` out on purpose passes the default's
+  value explicitly. A trace recorded before 0.107.0 holds no input origin
+  and resumes as before. `nika session` gives a run's inputs again when it
+  resumes that run's pause, in line mode, in the TUI and through its host.
+  It keeps them in memory only: after the Session is closed and opened
+  again, the resume of a pause it reads back from its record is refused with
+  the same line, and that run is resumed from the shell with its `--var`. An
+  `--answer` whose gate did not ask is now named at the end of the run, on
+  stderr, and the exit code does not change: ``nika run: --answer confirmer
+  was not used: its when: closed, so the gate did not ask``, or `the run
+  ended before reaching it`, or `the run paused before reaching it`. The
+  run's terminal trace frame carries it in `unused_answers`. An `agent:`
+  task that ran without asking is not judged.
+- **An `agent:` task on the Claude Code seat no longer loads your Claude
+  configuration.** Nika opens the session with the user, project and local
+  settings files turned off, no MCP server, and auto memory and claude.ai
+  connectors off. Their permission rules (allow, ask and deny alike),
+  sandbox settings, hooks, `CLAUDE.md` and memory files, skills, plugins
+  and MCP servers are not loaded; the agent keeps its built-in tools,
+  judged by `permits:` through its permission asks. A `deny` or `ask` rule
+  that narrowed Claude Code in one of those files no longer applies: a
+  restriction that must hold belongs in a managed policy, which still
+  applies, as do the plugins built into Claude Code and the global
+  `~/.claude.json`. A task that relied on an instruction file says it in
+  its prompt, and one that used an MCP server of yours through the seat
+  calls it from the workflow (`invoke:` with
+  `tool: "mcp:<server>/<tool>"`). A task that names no model still runs on
+  the one your Claude settings name; Nika now selects it itself and reads
+  it back, so the trace records the model the session started on. A
+  session that rejects that selection, or does not keep the model until
+  the prompt, ends before any prompt is sent; a model it moves to during
+  the turn is recorded and refuses nothing, where a move of a model the
+  task names still refuses the answer under `fallback: none`. A sign-in, a
+  cloud provider switch, a proxy or a certificate bundle set only in a
+  settings file (`apiKeyHelper`, `env`) is no longer loaded: sign in to
+  Claude Code itself, and set `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` or
+  `NODE_EXTRA_CA_CERTS` in the environment Nika runs in, which Nika now
+  hands to this seat. `nika check`, `nika explain harness` and the run's
+  `permit_checked` record say what this seat loads.
+- **A Codex session that would see a project's `.codex` configuration no
+  longer opens.** codex-acp marks the directory of every session as a
+  trusted project, so Codex applied the `.codex` entry of that directory
+  and of each parent up to the repository root, with the MCP servers,
+  permissions and hooks it may define, outside Nika's judgment. Nika now
+  looks for such an entry right before the process of any session on the
+  `codex` seat starts: an `agent:` task, an ACP `infer:` turn, authoring,
+  an offer listing and a conversation, a scratch directory Nika creates
+  included. It refuses the session and names each entry found (the task
+  fails `NIKA-INFER-001`; an `agent:` task under a declared access, and an
+  ACP `infer:` turn always, record the diagnostic `NIKA-1805`). A `.codex`
+  that is a link counts, wherever it leads, and so does an entry that
+  cannot be looked at; a session directory named with `..` is refused. The
+  seat is the `codex` row, a
+  command named `codex-acp`, or a row that declares a name codex-acp
+  reports; your own Codex home, named as an absolute path, is not
+  counted. Move the entry out of the project, or run the task from a
+  directory that has none.
+- **Nika titles a Codex session before its first prompt when codex-acp
+  lets a client do so, and turns codex-acp's prompt suggestions off.** On
+  the `codex` seat, an adapter that advertises `sessionCapabilities.title`
+  at `initialize` receives `session/set_title` right after `session/new`
+  (an offer listing gets no title), titled with the kind of session
+  (`Nika agent`, `Nika infer`, `Nika authoring` or `Nika conversation`),
+  never with the prompt or a value. No other seat receives it. The answer
+  is waited for up to the `initialize` deadline (30 seconds by default),
+  or half the frame bound when that is shorter, and the session goes on
+  whatever comes: an answer that arrives later, a result or an error, is
+  passed over. A conversation's opening record says what the adapter
+  answered (`title_call`: `accepted`, `refused` or `unanswered`). By
+  codex-acp 2.12.0's documentation, an accepted title stops the title it
+  would otherwise generate from the first prompt with a second model
+  call; the same documentation says Codex may refuse to title a session
+  that has no first message yet. Neither was observed on a live seat.
+  Every session on the `codex` seat starts its adapter with
+  `CODEX_ACP_PROMPT_SUGGESTIONS=false`. codex-acp 1.13.1, the release the
+  seat is measured on, makes no suggestions but lets no client set a
+  title: to title a session it sends the first prompt's text to a second
+  model of the same account, outside the run's token counts, and Nika
+  cannot prevent it.
+- **`dom_smoothie`, the readability library behind `extract: article`, comes
+  from crates.io again (0.18.2).** Since 0.119.0 the build took it from a fork
+  that settled candidate score ties in document order. Upstream released that
+  fix in 0.18.1, which the workspace now requires as a minimum, so the engine
+  has no git dependency left: `cargo deny` allows no git source, and the Nix
+  flake vendors none. One behaviour follows the registry release: on a page
+  that reaches the readability stage, an image marked `loading="lazy"` whose
+  class does not contain `lazy`, and whose `src` or `srcset` is neither empty
+  nor a `data:` URL, keeps that address, even when it is a placeholder file;
+  the earlier build copied another attribute that looked like an image
+  address (`data-src`, for example) into its `src` or `srcset`. The article
+  Markdown of such a page can name a different image URL. An image whose
+  class contains `lazy` is treated as before.
+- **`fromjson` and the jq results a run reads refuse a value nested deeper
+  than 127 levels, as `serde_json` does, with a typed error.** In a task's
+  output bindings, in the `nika:jq` builtin (which the `mode: jq`
+  extraction of `nika:fetch` uses) and in the compiler's verification of a
+  transform, `fromjson` refuses a text that nests arrays and objects deeper
+  than 127 levels with a jq error `try` catches (`cannot parse JSON nested
+  deeper than 127 levels`); within the bound it reads as before. The input
+  an evaluation reads, the value it emits and the value an error carries
+  are held to the same depth: a binding fails with `NIKA-VAR-004`, the
+  builtin with `NIKA-BUILTIN-JQ-001` and the compiler's seat gets a refusal
+  it repairs from, each naming which of the three nests too deep. An
+  isolated `nika:jq` evaluation reads and answers the same 127 levels as
+  one in process, in the same words. Behaviour change: two values that
+  were read before are now refused, a `fromjson` text deeper than 127
+  levels and an input the engine assembles deeper than 127 levels (for
+  example `{rows: …}` around a value already 127 levels deep). New public
+  items in `nika_dataflow::jq`: `natives`, `check_input`, `render`,
+  `render_error` and `TooNested`.
+- **A task that fails on a seat under a declared access fails
+  `NIKA-INFER-001`.** With `run.access` in the file, a task whose seat
+  failed carried an internal number as its code (`NIKA-1803`, `NIKA-1804` or
+  `NIKA-1805`), which `retry.on_codes` and `on_error.on_codes` cannot name,
+  where the same failure on a seat pinned at launch already failed
+  `NIKA-INFER-001`. Both now fail `NIKA-INFER-001`, on `agent:` and on
+  `infer:`, and so does a task whose model is known only as it runs when the
+  seat cannot run it then. A run refused before its first task has no task
+  and keeps the number, and a task that calls a child workflow refused that
+  way fails with the child's number. `on_codes: [NIKA-INFER-001]` therefore
+  replays or catches a seat failure of every class, a lost sign-in or a refused
+  selection included, which no retry heals; a plain `retry:` replays the
+  same failures as before. The number stays a diagnostic that `nika explain`
+  describes: on `agent:` under a declared `run.access` or `run.reasoning`,
+  and on `infer:` under `run.access.protocol: acp`, the task's record holds
+  it at `error.details.access.diagnostic`, beside the failure's `class`
+  (`unavailable`, `session`, `refused`, `selection` or `turn_failed`), and a
+  workflow or a script that compared a task's code with one of the three
+  numbers reads that instead. A turn the application served and reported as
+  failed is now its own class, `turn_failed`, with the application's
+  `category` and whether it offered a retry (`retry_offered`), where it read
+  as a refused access or a dead session. A limit it reports does not say
+  which limit it was (a turn limit, a quota or a budget, a full context, a
+  retry limit): the message now says so and quotes the report, with or
+  without a declared access, instead of opening `harness refused:`, and the
+  record says `limit: unattributed`. The trace's `access_refused` row gains
+  the `class`; it is written for the classes `unavailable`, `session`,
+  `refused` and `selection`, and for a failed turn only when its category is
+  `access`. The run's closing lines do not suggest a seat to pin for a
+  failed task whose class is `turn_failed`, nor for a seat failure when the
+  file names its seat with `run.access.via`.
+- **A seat's record says when its adapter runs a release other than the one
+  its boundary was measured on.** What each measured row (`codex`,
+  `claude-code` and `gemini-cli`) does without asking was measured on one
+  adapter release (codex-acp 1.13.1, claude-agent-acp 0.81.1, gemini-cli
+  0.62.0). A row holds for the adapter that names itself as the row's
+  adapter on `initialize`. On another release of that adapter that the seat
+  still accepts, Nika applies the same rule: it selects and reads back the
+  same mode, refuses before the prompt when the adapter does not keep it,
+  and still reads a Codex command ask as leaving its sandbox. The
+  `permit_checked` record of that session now adds one sentence after the
+  measured text: "What the harness does without asking was measured on
+  {measured release}; this session's adapter reports release
+  `{its release}`, on which it was not measured." When the adapter does not
+  offer the mode or does not confirm it, the refusal ends with the same
+  sentence. A release that does not read as `MAJOR.MINOR.PATCH` is never
+  taken for the measured one, and an empty one is read as no release. An
+  adapter the seat admits under another name, such as the deprecated
+  `@zed-industries/claude-agent-acp`, has no measured row and runs
+  unmeasured. On the `codex` and `claude-code` seats, which judge the
+  release reported at the handshake, a release outside the accepted range is
+  refused as before, and the refusal now names the maintained package and
+  the release its boundary was measured on; the `gemini-cli` seat keeps its
+  own refusal of a `gemini --version` outside its range. For the adapters
+  the two rows name, a model named for a run or a Session conversation is
+  selected only through the session's model option, on every release the
+  seat accepts: a model only the adapter's older model list names refuses
+  before the prompt instead of being sent through `session/set_model`, and
+  an access offer reports it as not offered. An adapter admitted under
+  another name keeps the older model list. `initialize` now names the client
+  (`clientInfo`: `nika` and the engine's version).
+- **A refused request of an ACP seat selects the adapter's one-time
+  refusal.** Nika answered a request you refused at the gate (`--answer
+  <task>=false`) with `cancelled`, the protocol's word for calling the turn
+  off. It now selects the first `reject_once` option the adapter offers, as
+  the conversation path already did, and never a remembered refusal. What
+  follows is the adapter's: some options let the agent go on without the
+  tool, where the refusal could end the turn before, and others still end it
+  (in the codex-acp 1.13.1 source, as read, a file change offers only "No,
+  and tell Codex what to do differently"). An adapter that offers no
+  one-time refusal still hears `cancelled`, and so does a request the engine
+  never answered.
+- **A limit an `agent:` task declares on a seat is sent to the seat or
+  refused before anything is sent.** On the `claude-code` seat, `max_turns`
+  is now sent to the session as its `maxTurns` option, beside the options
+  that keep your Claude configuration out; Claude Code counts the turns,
+  not Nika. Measured with claude-agent-acp 0.81.1 in a workflow that
+  declares `run.access`, the session stops at the limit and reports the
+  turn as failed, in its own words (`Reached maximum number of turns (N)`),
+  and the task fails `NIKA-INFER-001`, as it does without a declared
+  `run.access` (read in the code, not measured) and when a session ends the
+  turn with the stop reason `max_turn_requests` instead. Such a first turn
+  gets no schema repair. An `on_codes` list that names `NIKA-INFER-001`
+  catches the stop.
+  A task without `max_turns` still sends no limit: the default of 10 turns
+  is the native agent loop's. On every other seat `max_turns` is refused,
+  and so is `temperature` on every seat, where both used to be dropped in
+  silence: the run refuses the task before the seat is asked for a session
+  (`NIKA-465`, the field named), and `nika check` names the same task as a
+  blocker, one line per task, in the words it already used for `tools:`.
+  Drop `max_turns:` or run the task on the `claude-code` seat or an API or
+  local model; drop `temperature:` or run the task on an API or local
+  model.
+- **An `agent:` task on an ACP seat without `schema:` takes the turn's last
+  message as its output, and a turn's messages no longer run together.** The
+  messages of a turn were appended with nothing between them: an agent that
+  said `before`, wrote a file, then said `after: written` gave the output
+  `beforeafter: written`. The output is now `after: written`, the last
+  message, the one a `schema:` already judged. A tool call starts a new
+  message, and so does a chunk that carries another `messageId`; a blank
+  last message is passed over, and a turn of one message gives the same
+  output as before. The turn's whole text puts each message on a line of its
+  own: Nika places a line break before a message that follows text, except
+  where the text already ends with one or the message starts with one (`\n`
+  or `\r\n`). That line break counts toward the 4 MiB one turn may hold. It
+  applies to an agent task and to workflow authoring on an ACP seat, whose
+  answer is still the first complete JSON object in the whole text, so an
+  answer object the line break splits inside a string no longer parses. Of
+  a completed task's turn, a later task reads only `tasks.<id>.output`, the
+  last message (`message` under `images:`); the earlier messages are in the
+  trace, at the task's `seat_transcript` (its first 64 KiB). A workflow that
+  read them from the output must have the agent say again in its last
+  message what a later task needs. A failed task a later task may read
+  (`on_error:`) gives `tasks.<id>.error.details.partial_output`, which holds
+  every message of the turn, each on its own line, for every failure that
+  keeps the text received: a stopped turn, a `schema:` miss, and an
+  `images: { save: }` task that got no image (`NIKA-AGENT-007`). A turn of
+  one message keeps that message there, or, for `NIKA-AGENT-007` under
+  `schema:`, the object validated in it.
+
+### Fixed
+
+- **An answered pause no longer stays in the trace store for good.** A run
+  that stops at a `nika:prompt` gate and is then answered leaves two traces,
+  the paused one and the one that continued it, and trace retention never
+  removed a paused trace: every answered gate kept one trace for good. A
+  paused trace is now answered once another trace of the same store and the
+  same workflow names it as the run it continued (`resumed_from`), provided
+  no other trace carries its run id, and that continuation settled the gate
+  (its task completed, failed, was recovered or was skipped there) or paused
+  again. A continuation that ended or stopped before the gate answers
+  nothing, and the pause waits again. Such a continuation passes the pause
+  on: the first run down the chain of runs resumed from it that settles the
+  gate or pauses again answers the pause, however many runs before it
+  answered nothing. Retention then keeps and removes an answered pause with
+  the run that answered it, for that run's reason: it no longer counts as an
+  obligation, stays while that run stays, is removed before it, and a chain
+  of pauses goes with its last leg. A run that passed a pause on to the run
+  that answered it is kept while that pause stays, and is removed after it
+  and before the run that answered it; a run that passed on a pause that
+  still waits is a failed run, and ages out as one. A run in progress keeps
+  the runs it was resumed through, and the collection at the start of
+  `nika run --resume` never removes the trace the run resumes: it used to
+  remove a trace past the caps there, and the resume then failed. A pause
+  nobody answered is still never removed, and a pause whose continuation is
+  gone or unreadable waits again. `nika trace ls` prints `answered` for an
+  answered pause and its totals line counts only the pauses that still
+  wait; `nika trace ls --json` keeps `state: "paused"` and adds
+  `awaits_answer` to every row; `nika trace rm` removes an answered pause
+  without `--force`, and refuses without `--force` a run that links an
+  answered pause to the run that answered it, naming that pause; `nika
+  trace rm --all` and `--older-than` remove in retention's order, a pause
+  before the runs that answered it.
+- **Check hints now clear when their advice is followed.** The
+  `assert-quarantine` hint fires only for a `nika:write`/`nika:edit` the
+  assert does not gate, names those writers, and says what the run really
+  quarantines: any failed run moves the files such writers created, a file
+  that existed before stays in place, and a writer on the failure path keeps
+  its file. A writer the assert waits for, through `with:`, `after:` or a
+  `group.<name>` read, is not listed, and a writer that reads the assert's
+  `.error`, or reads a task that does, is told `after: failure`, the gate
+  that keeps the record of the failure, never `after: success`, which would
+  leave it nothing to run on, since a passing assert cancels it. A workflow
+  whose assert gates every write reaches zero hints. `unproven-law` no
+  longer counts a jq over an infer task's `.status` as a law, and its advice
+  says the proof reads known facts, never the model's answer.
+  `redundant-gate` now says when `after: terminal` beside a `.error` read
+  leaves the task cancelled on success.
+- **`check` judges the file a `nika:fetch` multipart part sends.** The
+  part's `path` is judged against `permits.fs.read` before the run, and
+  `--infer-permits` grants it. The drift hint counts it as a use of the
+  grant that covers it, and names no read grant for removal when the
+  `multipart:` list is a `${{ }}` template or holds a part that is not an
+  object. The drift hint also counts a `prompt`/`system`/`schema`
+  `{ file: }` as a use of its read grant, and the `permits: {}` hint is no
+  longer offered to a workflow that reads a project file.
+- **More refusals and hints name the shape the run accepts.** A literal
+  `nika:date` instant without `Z` or an offset (`2026-11-24`) is refused at
+  check with the RFC 3339 form to write, as the run refuses it. An
+  arithmetic operator in `${{ }}` says arithmetic is not in the expression
+  subset and points at `nika:jq`; a `-` adds that a key holding a `-` is
+  read in brackets (`output['content-type']`), and an integer past the
+  64-bit range says the range the subset reads. A jq `label` used without a
+  `$` variable names the keyword. The `skipped-read` advice also names the
+  status test that untrusted content cannot steer, and the `redundant-gate`
+  advice names the status read for a task that must run whatever its
+  producer did.
+- **A Codex ACP task on a busy machine is retried by its `retry:` block.**
+  Before a session opens, Nika asks the adapter for its version, its
+  `initialize` answer and, for Codex, its MCP and feature listings, and it
+  gave each answer 10 seconds. On a heavily loaded machine those listings
+  sometimes took longer, and the run failed with NIKA-1803 as if the adapter
+  were not installed: a class no retry replays, so
+  `retry: { max_attempts: 3 }` ran one attempt (since 0.123.0 for the Codex
+  listings, since 0.109.0 for the version probe). Every identity and profile
+  probe now waits 30 seconds, the same as the `initialize` handshake of a
+  session, and `NIKA_HARNESS_PROBE_SECS` (whole seconds, 1 to 600) sets
+  another deadline on a machine that needs one. A probe that does not answer
+  in time is NIKA-1804, the transient class, so a plain `retry:` replays it,
+  and so is the `--version` attestation of a direct one-shot `infer:`, which
+  was final; a program that cannot be found or started is still NIKA-1803
+  and final, and `nika explain NIKA-1803` now says so. (These numbers name
+  the class of the failure, as `nika explain` describes it: the task's own
+  code is `NIKA-INFER-001` whatever the class.) A run
+  proves an adapter once: the first good proof serves every later agent task
+  and every later ACP `infer:` turn of the run, repairs included, where each
+  of them probed again (an unanswered or failed proof is not kept, and a
+  Codex proof is proven again once the Codex home or a configuration layer
+  that can add or enable an MCP server changes: the user's `config.toml`,
+  `/etc/codex/config.toml`, `managed_config.toml`, `requirements.toml` and,
+  on macOS, the `com.openai.codex` managed preferences; so an MCP server
+  defined during the run is disabled too). The proof does not read a
+  trusted project's own `.codex/config.toml` in the session's directory: a
+  server defined there is not among those the profile disables. An error
+  answer to `initialize`, `session/new` or a model, effort, tier or mode
+  selection is now read like an error answer to the prompt: Codex answering
+  `session/new` with an internal error (`-32603`, "workspace routing
+  discovery timed out") is NIKA-1804 and retried, where it was NIKA-1805 and
+  final (since 0.109.0). A lost sign-in (`authentication_failed`, or ACP's
+  authentication-required code `-32000`) stays NIKA-1803 and final, and
+  every other error code (parse error, invalid request, unknown method,
+  invalid params, resource not found, or a code ACP does not define) stays
+  NIKA-1805 and final. An error answer to the prompt itself is read by the
+  same codes when the adapter names no kind of its own: a `-32000` there is
+  the lost sign-in, NIKA-1803, and an undefined code a final NIKA-1805,
+  where both were NIKA-1804 and retried; `-32603` stays NIKA-1804, except
+  when Codex names it an exhausted usage quota (`usageLimitExceeded`): that
+  is a final NIKA-1805, as Codex's typed turn failure already reported it.
+  Trace retention no longer rotates the evidence of a failure away: the
+  newest failed trace of each workflow is never rotated
+  or removed for the size budget, failed traces fill a workflow's kept count
+  before successful ones, and the budget removes every successful trace it
+  may before a failed one (since 0.99.0, ten successful runs rotated a
+  failed trace out). The 30-day age cap still ends a failed trace. The
+  budget never removes the trace of a run still in flight (its writer
+  holds its lease, or this host cannot tell), where it could remove that
+  journal under its writer, and a run whose writer died counts as failed.
+- **A Codex prompt that fails on an exhausted quota now shows Codex's own
+  words beside the JSON-RPC code.**
+- **An ACP authoring seat answers only from a turn that ended.** A
+  harness seated by `nika compile --authoring-model <harness>/<model>`
+  (every harness but `codex`) took each completed turn for an answer: a
+  turn the model refused, one cut at its output limit, one stopped at the
+  harness's own limit of model requests and one that was cancelled all
+  handed what they had said to the compiler as if the turn had finished.
+  Such a turn, and one that ends with any other stop word, now fails the
+  authoring call with an `authoring_provider` diagnostic that names the
+  harness and the stop reason, never the turn's text. Only `end_turn`
+  answers. A harness that stops its turn `cancelled` after a tool ask the
+  seat denied now fails the call too, where its text used to pass. The
+  receipt still records the call with the tool asks it denied. The
+  `codex/<model>` seat, which runs `codex exec` rather than ACP, is
+  unchanged.
+- **The refusal of a computed operand of a file command says what check
+  refuses, and why.** In an `exec:`, `nika check` refuses a computed
+  operand of `cat`, `tee`, `cp`, `mv`, `mkdir`, `touch`, `head`, `tail` or
+  `ls`, wherever the path would point, unless `permits.fs.read` already
+  opens the host's account file to the child. Its message said « the run
+  refuses a host path » about operands that all sat inside `permits.fs`,
+  and `nika explain NIKA-SEC-004` said a computed path is judged at run.
+  The message, the lesson and the closing line of that page now say one
+  thing: check reads each operand of these commands as a path the command
+  opens and cannot judge a computed one, and two ways out keep the `exec:`,
+  a literal, or one whole `${{ const.name }}` in a `command:` list (a
+  `shell:` line takes the literal only). A file whose path only the run
+  knows goes through the file builtins, judged at run; no builtin moves or
+  copies a folder, so a folder `mv` or `cp` keeps those two ways. The rule
+  itself is unchanged.
+- **A refusal under an exact `permits.fs` entry says how a builtin reads
+  it.** With `fs.read: ["."]`, `nika:read` of `./x/a.jpg` printed « keep the
+  path inside the declared fs.read (.) », which read as a contradiction. For
+  a builtin file tool an entry without a wildcard names one path, and the
+  refusal now says so and names two entries: « for `nika:read` the declared
+  fs.read entry `.` names one path, `.` itself, not the paths under it
+  (`./x/a.jpg` admits this path, `./**` everything under `.`) ». For a
+  builtin call the first is the entry `nika check --infer-permits` writes;
+  with several such entries above the path, the deepest is the one named.
+  An `images.save`, which may write several files, is named the folder
+  entry alone. A path outside the workspace (`~/notes/a.md` under `~`), or
+  one under an entry that leaves it, gets the sentence and no entry to
+  paste, and an `exec:` child, which the OS sandbox judges, is not told it.
+  The boundary is unchanged and the finding still prints no fix.
+- **`nika explain` teaches the `nika:read` and `nika:remove_file` codes.**
+  `NIKA-BUILTIN-REMOVE_FILE-002` printed the same namespace text as a number
+  no builtin emits, so an author could not tell which code meant « file not
+  found » without a probe. `READ-002` (the path could not be read and is not
+  missing: a directory among the causes, and a refusal the open itself
+  meets, which carries `NIKA-SEC-004` in its message), `READ-003` (text mode
+  got no UTF-8 text: `binary: true` for a binary file), `REMOVE_FILE-001`
+  (the arguments or the path shape, before any effect) and `REMOVE_FILE-002`
+  (the removal failed, a missing file included) now each name their causes
+  and an exit. Reading a folder's files names the grants it needs:
+  `nika:glob` in `permits.tools`, and in `permits.fs.read` the smallest pair
+  that works, `["<the folder>", "<the folder>/*"]`, with `<the folder>/**`
+  for files deeper in the tree. Letting a missing file pass names the
+  `on_codes:` filter and what else it recovers. A code without a lesson says
+  that `nika explain` holds none for it and that the runtime message names
+  the cause.
+- **A seat task that fails after its prompt went out counts its call.** The
+  seat was asked on your subscription and its cost is unknown, so the run's
+  report reads `unpriced (1 call)` instead of `unmetered`, the settlement
+  counts one unpriced call (`cost_unpriced: subscription_quota` on the
+  failure), and the failure keeps what the seat reported, as a completed
+  turn does: the token counts, `usage_source`, the context, the estimate and
+  the model it reported. Claude Code's counts sent with its turn-limit
+  failure are kept; a turn that reported none says
+  `usage_source: unreported`, its tokens unknown, never 0. A failed schema
+  repair counts both prompts it reported. A task refused before any prompt
+  still counts no call. A lost sign-in counts no call unless the seat
+  reported output with it; then it keeps its counts and counts one call.
+- **The Gear One picks are Qwen3 files, the one GGUF family `nika model
+  serve` accepts.** The pull `nika welcome` and `nika doctor` propose lands
+  in the models dir the built-in server reads, and that server accepts one
+  family (`general.architecture: qwen3`). The standard pick (16 GB) was
+  `gemma-3-12b-it` (`gemma3`) and the default (24 GB) and workstation (64
+  GB) picks were `Qwen3.8-27B` (`qwen35`): files of families the server
+  refuses. They are now `Qwen3-8B` Q4_K_M (5.0 GB), `Qwen3-14B` Q4_K_M (9.0
+  GB) and `Qwen3-32B` Q5_K_M (23.2 GB), whose published metadata says
+  `qwen3`. Each row of the table states its family, a row of another family
+  is never the machine's pick, and a test holds every row to the family the
+  server names and each tier to its pull. Those three picks are thinking
+  models, and the built-in server sends plain ChatML and strips no think
+  block. The lite pick is unchanged; its download now reads 2.5 GB, the
+  size of its file (it read 5.5 GB). No pick is marked verified: no file of
+  the table was loaded or served for this change.
+- **The timeout hint no longer shortens the deadline that just expired.**
+  `nika explain NIKA-INFER-001` and the 408 failure of a buffered `infer:`
+  call suggested `timeout: 7m` on the task: 420 s, against the 600 s the
+  call had been given. Both texts now say what the number is, the total the
+  call was given (the task's `timeout:` or, when the task states none,
+  600 s, local or cloud), and when a longer `timeout:` helps. A provider
+  that sends bytes while the model works (response headers, keep-alive) is
+  cut at that total, so a longer `timeout:` gives the call that long. A
+  connection that delivers nothing for 600 s is closed whatever the task
+  states (measured: `timeout: 15m` failed at 600.0 s), so there only a
+  smaller non-reasoning model answers sooner. An authentication failure ends
+  with this lesson: it now stops at the part about reaching the model and
+  its key, and no longer tells a refused key about `timeout:`. The agent kit
+  no longer advises `timeout: "300s"` or `"7m"` for a local provider.
+- **A task whose value comes from a declared input no longer reads as an
+  alarm.** The storyboard, `nika trace outputs` and `nika trace peek`
+  printed `untrusted input from inputs.<name>` on every task a declared
+  input reached, even for a `bool` whose value was the file's own default.
+  They now print `inputs.<name> (<who supplied it>, untrusted)`, where who
+  supplied it is what the run recorded in its opening frame: `file
+  default`, `command line`, `command line in CI`, `environment` or `calling
+  program`. An input the frame does not name reads `launch input`: that is
+  every input of a child run, its own defaults included, and every input of
+  a trace from an older engine. For a default the run did not override, the
+  row reads `inputs.flag (file default, untrusted)`. The terminal UI's task
+  card prints the same words for an input, no longer as a warning. The
+  trust rule is the same: an input stays untrusted unless a `lift:` trusts
+  it, and the trace's JSON keeps `integrity_source`. A value born at a task
+  (a fetch, an exec, a tool result) or at a `group.<name>` fold keeps
+  `untrusted input from <origin>`. The label names one origin, the first
+  untrusted one the row's references met: a row that reads an input and
+  then a fetched page names the input and says nothing of the page. First
+  means the first reference read within one text; across the arguments of
+  a call it is the order of their names, not the order they are written
+  in. The surfaces take the words from one function.
+- **`[jq-as-map]` reads what a stage pipes into a map.** An expression whose
+  one map read `.guide | split("\n") | map(line)` was told that its `map(`
+  rode the current value; the map read the array the pipeline built. After a
+  `. as $name`, the hint now fires on a `map(` that no stage pipes a value
+  into between the binding and the map: `. as $c | map(.n)`, and a map at
+  the head of a group, of an object entry, of an argument or of an `if`
+  branch that nothing was piped to. A map that a stage pipes into is silent
+  (`$rows | map(...)`, a map after a `reduce`), and a construct reads what
+  was piped to its stage: `.items | {total: (map(.price) | add)}` maps
+  `.items` and is silent. A binding (`E as $x`, `E as [$a, $b]`, `E as {a:
+  $x}`), a `label $x`, a `select(...)` and a lone `.` build nothing, so a
+  map after their pipe still hints; any other stage counts as one that
+  builds, a filter that returns its input included (`debug`, `values`). A
+  comma is the operator it is in jq: `.rows | length, map(.n)` maps `.rows`
+  and is silent, and only the commas of an object start a pipeline. The
+  binding's scope ends at the bracket that closes the construct it sits in,
+  at the `;` of a `def` body or an argument, at the `then`, `elif`, `else`
+  or `end` of an `if`, and at the comma that ends an object entry. A comment
+  is no code, a string is code only inside its `\( … )`, `map` is matched as
+  a word (`remap(` is none, `map (` is one), and a word of an `if` is a
+  keyword only where jq reads one (not as the key of `{start, end}`). The
+  expression is read once, each byte a bounded number of times, and only
+  when the bound a run applies to a jq program admits it; one that bound
+  stops at a `${{ … }}` template is read as written.
+- **`nika check` hints when a jq program compares a record's status with a
+  word the record never holds.** `nika:inspect` with `view: records`
+  reports a failed task as `failure`, while the storyboard and the error
+  lines say `failed`: a report built on the records with `select(.status ==
+  "failed")` matches nothing and drops every failure without a word. The
+  new hint `[jq-status-word]` names the word and the status it stands for
+  (`failed`, `fail`, `error` for `failure`; `succeeded`, `successful`, `ok`,
+  `done`, `completed` for `success`; `skip` for `skipped`; `canceled`,
+  `cancel` for `cancelled`; a status word written in another case). It
+  reads a program only where its input is the records: a `nika:jq` whose
+  `input:` is the output of that inspect task, or a path under it, directly
+  or through one `with:` binding, and an `extract:` binding on the inspect
+  task. It fires on an `==` or `!=` between a path that ends in `.status`
+  and one plain string, and stays silent on any other input, on a program
+  that holds a `${{ … }}` template, on a program that writes or updates a
+  `status` of its own, on a `.status` read after a stage that reshapes the
+  records (an object built, `to_entries`, `add`, `INDEX`, a regex match or
+  replacement), and on a comparison made through a group, a bound name or
+  `IN(…)`. `nika explain jq-status-word` teaches it. The
+  `[jq-as-map]` hint reads its program through the same token reader as
+  before, now shared by both hints.
+- **The `native-first/002` hint no longer says the builtins cover a folder
+  move.** On `mv ./old dir ./new dir` it said `nika:read`/`nika:write`
+  « cover it », and no builtin moves or renames a directory. For `mv` it
+  now names the file case the builtins cover (`nika:read` with
+  `binary: true`, then `nika:write`, then `nika:remove_file`) and says a
+  folder rename stays an `exec:`; `cp` says the same of a directory copy.
+  Both say how that `exec:` is written (its paths as literals, and in a
+  `command:` argv each may be one whole `${{ const.name }}`: `nika check`
+  refuses any other templated operand when `permits.fs` grants no host
+  read) and that it still fails under `--native-strict`.
+  `nika explain native-first/002` no longer gives
+  `nika:read`/`nika:write`/`nika:glob` as the answer for a folder. The
+  other file-plumbing programs keep their advice.
+- **Every `*` in a `permits.fs` segment is a wildcard.** Only the first one
+  was: `read: ["./*Part*/**"]` asked for a folder whose name ends in a
+  literal `Part*`, so `nika run` refused a folder named
+  `1 - Part One (001-032)` with `NIKA-SEC-004` (and `nika check` said the
+  same of a literal path, with a `NIKA-DRIFT-001` hint that the entry
+  matched nothing). `*` now matches any run of characters inside a segment,
+  as many times as it is written, at check and at run alike. `?` and
+  `[`…`]` are still read as literal characters. A one-segment pattern such
+  as `*` or `*.*` never matches the parent segment `..`: under
+  `read: ["../*.*/**"]`, `nika check` now refuses `../../x` as the run
+  does.
+- **A task that depends on a recovering task now gets the recovered
+  value.** When a task's `on_error: { recover: … }` read a task that had
+  not finished yet, a task depending on the failing one was judged before
+  the recovery settled: it was cancelled as blocked by that task, while
+  the run could still succeed. The dependent now waits until the
+  recovery settles, then runs with the recovered value, or is cancelled
+  after it when the recovery fails. `after:` entries on the recovering
+  task and a `group.*` fold that includes it are judged on its final
+  state too. Recoveries that read each other, with no task in between,
+  still read each other as failed, as before. When such a loop is
+  involved, a recovery that reads a recovering task outside its own loop
+  now sees that task as it ended, where it used to see it as failed (an
+  `output` of `null`), unless the run is stopped or runs out of budget
+  first. When a loop goes through a task that waits on one of its
+  recoveries, the loop's recoveries that read only other recoveries now
+  settle first and read them as failed, so that the waiting task can run
+  and the recovery that reads it gets its result. That task used to be
+  cancelled, the recovery that read it got `null`, and the others read
+  that recovery as it ended. When every recovery of such a loop reads a
+  task that waits on the loop, they now fail with `NIKA-VAR-001`; such a
+  run used to succeed with `null` as the recovered value.
+- **A kept run keeps every child trace it started, and `nika trace verify`
+  names a child trace that is missing.** A `for_each` over
+  `invoke: { workflow: ./round.nika }` wrote one child trace per item, but
+  the item rows did not name them, and trace retention counted each child
+  as a run of its own workflow: with 41 items, the next run kept the ten
+  newest children and removed the others, while the parent that ran them
+  stayed. Each item row now names the trace its child workflow wrote
+  (`child`, the trace file name), whatever the row's status: a `recovered`
+  row names it beside the child's error code, and a `cancelled` row, an
+  item the batch stopped while its child ran, names the trace that child
+  had opened. A task that `on_error:` skipped or recovered keeps its
+  `child` row too; before, a failed child an `on_error: skip` passed over
+  was cited nowhere and went at the next collection. A retried child call
+  keeps one trace per attempt, and each is cited: the `task_retrying` frame
+  names the trace of the attempt it replays (`child`, the same row as a
+  terminal's), and an item row names its earlier attempts' traces
+  (`child_attempts`, oldest first) beside `child`, the last one, an
+  abandoned iteration's included. Retention now counts
+  a run by its root trace: a child never counts toward its workflow's kept
+  count, stays as long as its parent stays, even past the age cap, and
+  goes with its parent, for the parent's reason. A paused child never
+  goes. The size budget removes a whole run, the parent with its children.
+  A child whose parent is already gone is an ordinary trace. A run still
+  in flight cites its children only once its fan-out ends, so while it
+  runs no trace written after it began is rotated or removed for the size
+  budget: a `nika run` started beside a long fan-out no longer removes the
+  children that fan-out has not cited yet. Only a run whose writer holds
+  its lease shields them, for at most a day after it began; a journal this
+  host cannot vouch for (no lease, another host) shields nothing. `nika trace
+  verify` on a parent now adds one line for each child trace it cites that
+  is not beside its journal, naming the trace, its task and, for a
+  `for_each`, the item; the tier and the exit code do not change.
+- **A run's close no longer says `wrote .nika/quarantine` for a folder an
+  earlier run left.** In a project that holds a `.nika/quarantine` folder
+  from an earlier failed run, a later successful run printed `wrote
+  .nika/quarantine` in its close, because the line was pushed when the
+  folder existed. `wrote .nika/inference-choice.json` was pushed the same
+  way when that file sat under the run's folder, and no run writes it. Of
+  the engine's own files, the close now names `.nika/traces` only, when
+  the run recorded a trace. A failed run's close prints before its files
+  move, so it does not name the quarantine either: the run says it on
+  stderr once the move is done (`nika run: the failed run's own files moved
+  to .nika/quarantine/<run>: <files>`, and one line for each file that
+  stays in place).
+- **A confined macOS tool that fails on a file in the per-user temp folder
+  is told where to look.** `sips` writes its scratch file in the per-user
+  temp folder (`/var/folders/…/T`, from `confstr`) whatever `TMPDIR` says:
+  under a confined `exec:`, `sips … --out ./out/t.jpg` exited 13 with
+  `Error: Cannot write to file /var/folders/…/T/<uuid>`, and the run
+  reported the tool's own failure (`NIKA-EXEC-001`). On macOS, a non-zero
+  exit whose stderr has a failure line naming a file directly in that
+  folder (`…/T/<name>`) is now classified as the sandbox's refusal
+  (`NIKA-SEC-001`), after the denials stderr reports. The reason names the
+  file and the folder, says that `TMPDIR` does not move it and that the
+  sandbox admits the folder only through `permits.fs`, and says that the
+  tool's own failure on that file reads the same. A path deeper in the
+  folder (a `nika try` room, a `mktemp -d` workspace, the run's per-spawn
+  scratch) is never classified, nor is a line that states another cause in
+  one of seven standard texts (`No such file or directory`, `No space left
+  on device`, `Is a directory`, `Not a directory`, `File exists`, `File
+  name too long`, `Too many open files`): a script that is not there stays
+  the tool's exit. Under `capture: structured` a classified exit now fails
+  the task instead of returning `exit_code` data, as a denied exit already
+  did; the status is in the reason. `nika explain NIKA-SEC-001` describes
+  the class.
+- **A cost cap no longer refuses an unpriced model on a harness seat.**
+  A run seated on a harness (Codex, Claude Code and their kin) that named
+  a model the catalog does not price was refused under any
+  `--max-cost-usd`, with NIKA-1709 ("cloud model … is unpriced"), right
+  after `nika run` had printed that the seat's subscription bounds the
+  seat's own spend. Two gates judged the cap one after the other: the
+  command's preflight read the access plan and admitted the run, then the
+  run's own launch gate judged it as unseated and refused it. Measured
+  with nika 0.125.1 on the Claude Code seat and `anthropic/haiku`:
+  refused as unpriced under a cap of half a dollar, while the same file
+  with no model named was admitted. Both gates now ask one function
+  (`nika_runtime::seated_on_harness`), and it answers as the router does:
+  a run is seated when the plan names a seat for every model the launch
+  can resolve. So a pinned seat also seats a model that only a binding
+  names. A run with a model no seat serves, one on a key for instance,
+  is not seated and keeps the whole cap. On a seat the cap still refuses
+  an id this binary cannot resolve, an unpriced paid media call and a
+  priced floor above it.
+- **A seat turn paused at the permission gate counts its call.** The prompt
+  had gone out on your subscription when the application asked for something
+  the workflow's `permits:` do not cover, yet the paused run counted no call
+  and read `unmetered`. The pause now counts that turn as one call of
+  unknown cost: the `workflow_paused` frame carries `unpriced_calls: 1`, the
+  report `nika run` prints reads `unpriced (1 call)`, and
+  `nika trace outputs` ends its totals with `≥ $0.00 (1 unpriced)`. The
+  attempt that runs after your answer counts its own call on the resumed
+  run, and a conversational session's cost line adds the legs. A leg that
+  stopped at its gate, read afterwards, now counts what its pause settled
+  instead of `no model usage recorded`, under the general reason unless
+  another task of that leg names one: the seat's own appears once a later
+  leg's task names it. A gate that fails its task
+  instead of pausing the run names the call on the failure
+  (`cost_unpriced: subscription_quota`, `usage_source: unreported`).
+- **An ACP seat's notice no longer enters a task's answer, and the run now
+  shows it.** Nika tells an ACP application that it reads session notices on
+  every session it opens for one task or one request. The application then
+  sends a notice (a mode it could not start in, a fallback it took, a
+  configuration warning, a hook that failed) apart from its answer, where it
+  used to write it as text at the start of the task's output. A notice is
+  never part of the output, of the message a `schema:` judges or of
+  `seat_transcript`, splits no message and fails nothing, whatever its
+  severity. An `agent:` task's terminal frame (completed, failed, cancelled
+  or skipped by `on_error: skip`), and the `workflow_paused` frame of a task
+  paused at its harness's gate, record `seat_notice_count` (at least the
+  notices that arrived) and `seat_notices` (the latest 32, each with its
+  attempt, the index of its item under `for_each`, its severity, title and
+  description). A host's label on every line of a notice's description that
+  is not blank, `<name> says: `, the name 1 to 80 UTF-16 units without a
+  colon, as Claude Code puts before each line of a hook's message (the
+  title's label, or the description's first line's when the title has none,
+  that line keeping it; also a line that is only the label without its
+  blank, an empty last line the adapter trimmed), is taken off first, from
+  any seat's notice, so a secret on several lines of a hook's message is
+  seen as written. Each title and description is then folded onto one line,
+  masked, then cut to 256 and 1,000 characters: the run masks every one of
+  its secrets, as written or JSON-escaped (serde_json's escaping), wherever
+  it appears in the folded words, also when one secret holds or overlaps
+  another, a secret split between the title and the description at one of
+  its blanks or line breaks, and the head, from 4 bytes, of a secret the
+  byte bound cut. A failure whose recovery never ran now carries the usage
+  receipt on its frame too. After the task rows, the live view and the plain
+  summary print one line per notice, a skipped task's included, three a task
+  at most, then one line saying how many more arrived; the live view cuts a
+  task id past 24 columns and each line to 80 columns. A conversation kept
+  open across turns still sends an empty capability object. An `infer:` task
+  over ACP and the calls workflow authoring makes to a seat read a notice
+  apart from the answer but neither record nor show it, and an `on_finally`
+  cleanup step records none. An application that cannot send notices apart
+  still writes them in its text, and Nika does not try to recognise them
+  there. A provider's error message and the ACP wire's received words now
+  also drop the format characters the display refuses to print.
+- **An `agent:` task on a seat gets one repair of a final message that
+  misses its `schema:`.** A seat's final message that did not validate
+  failed the task with NIKA-INFER-002 at once, and the trace kept only the
+  first violation: an agent that worked for minutes and answered with one
+  key missing lost the whole run (since 0.124.0). The message now gets one
+  repair prompt in the same session, which still holds the agent's work: it
+  lists every violation and the schema, asks for the final message only,
+  and shows in the trace as an `agent_nudge` with reason `schema_repair`.
+  The repair must fit the task's `max_tokens_total` (a budget already met
+  fails NIKA-AGENT-002). On an ACP seat that reports no token usage, the
+  cap cannot judge the single repair turn. A repaired
+  message that misses again, a session the application closed with its
+  final message, or a repair turn that
+  never answers (the application exits, errors or goes silent) or that an
+  exact selection refuses (the agent moved the model, effort or tier) fails
+  NIKA-INFER-002 with the first message kept, and
+  `task_failed` now carries the rejected message (`partial_output`) and
+  every violation (up to 32, then a count). A violation no longer copies the
+  value it judged, which for a type miss at the root was the whole message:
+  it names the place and the rule (`/tags: value is not of type "array"`),
+  in the repair prompt, the error message and the API agent's re-ask alike.
+  Nor does it quote the message's own keys: unexpected keys and bad
+  property names are counted against the names and patterns the schema
+  declares (`2 additional properties not allowed (the schema allows:
+  "title")`), a path segment the schema does not declare reads `*`, and
+  each violation keeps at most 256 bytes.
+  The trace keeps the first 64 KiB of the message, cut only after the run's
+  secrets in it are masked; `on_error:` reads the message whole, with those
+  secrets masked as in every failed task's record.
+  NIKA-AGENT-001 and NIKA-AGENT-002 keep their
+  `partial_output` too, as spec 02 says. `on_codes: [NIKA-INFER-002]` in a
+  `retry:` block replays the task on a new session. `nika explain` no
+  longer closes a code only a run raises (NIKA-INFER-002, the agent budget
+  codes, timeouts, cancellations and the others) with « `nika check`
+  catches this before a run ever starts »: it says the run raises it, and
+  says which part check does catch for NIKA-INFER-004 and NIKA-VAR-006.
+  The note `nika check` prints for an agent task on a seat says so too,
+  where it said the seat got no repair.
+- **A task's `timeout:` stops a seat's turn and keeps its text.** The run
+  used to drop the session when the timer fired, losing what the application
+  had written. Nika now sends one `session/cancel`, answers each open
+  permission request `cancelled`, sends no schema repair, and reads on for
+  up to 5 seconds while the application ends its turn, then closes the
+  session when the application offers `session/close` (up to 2 seconds).
+  The task still fails with `NIKA-TIMEOUT-001` and is never retried; its
+  error now keeps the turn's text, masked, as `partial_output`, with the
+  application's `stop_reason`; during a schema repair it keeps the first
+  answer alone, with no `stop_reason`.
+  The stopped turn counts as one unpriced call, with the counts the
+  application reported for it, and a first answer whose repair the timer
+  kept from the application counts once. A timer that fires before the
+  first prompt is written sends none. A permission asked while the session
+  closes is never granted. A seat task ends at most 8 seconds after its
+  `timeout:`, and a retry does not open a new session after it. Every seat
+  session now runs in its own process group, which ends with the session
+  however it ends; with claude-agent-acp 0.81.1 and codex-acp 1.13.1,
+  nothing a stopped session had started was left running.
+- **The `schema:` of an ACP seat task and its repair judge the turn's last
+  message.** A tool call always starts a new message, and so does a chunk
+  whose `messageId` differs from the current message's or that carries an id
+  after chunks without one, so narration before a tool call is no longer
+  parsed as the answer. A failure keeps every message of the turn; a success
+  of several messages keeps the whole text in the trace (`seat_transcript`,
+  its first 64 KiB, with the run's secrets masked). One turn may hold 4 MiB
+  of text.
+- **An ACP seat task records the context, cost estimate and model its
+  adapter reported.** The context occupancy of the latest `usage_update`
+  rides as `context_used` and `context_size`, and Claude's session cost as
+  `cost_estimate`, the adapter's own unbilled estimate with its currency: it
+  never becomes `cost_usd` or reaches a cost ceiling, an update without a
+  cost clears it, and a cost whose currency is not three capital letters, or
+  whose amount is negative or not a finite number, is dropped. The model
+  Claude reports having answered with is the task's `model_reported` (source
+  `adapter_usage_update`) and the receipt's responder, beside the configured
+  model; under an exact selection, a reported model that is demonstrably
+  another one (another model line, version or release date) refuses the
+  answer (the `selection` class, diagnostic NIKA-1805), as a model moved
+  during the turn does, and a spelling Nika cannot place is only recorded.
+- **An `agent:` task on an ACP seat completes only when its turn ended.**
+  Nika dropped the stop reason of a seat's turn, so a turn the model
+  refused, one the adapter cut at its output limit and one that hit the
+  adapter's own request limit all completed the task as if the agent had
+  finished. `end_turn` still completes, and so does a seat backend that
+  reports no stop reasons at all. `max_tokens` now fails NIKA-AGENT-006 like
+  a cut final message. `refusal`, `max_turn_requests`, `cancelled` and a
+  stop word Nika does not know fail NIKA-INFER-001 with the reason named. A
+  turn that ends `cancelled` was called off by the adapter, on its own or
+  after a refusal, or stopped on a request Nika could only cancel. A failure
+  keeps the text received at `partial_output`, masked like every failed
+  record, and keeps the token counts the seat reported.
+- **An ACP seat task records the token counts its adapter reported and holds
+  `max_tokens_total` to them.** The token counts of the adapter's
+  `session/prompt` result now ride the task (`tokens`, `tokens_in`,
+  `tokens_out`, with `usage_source: adapter_prompt_result`), weighed like a
+  native turn's, so `max_tokens_total` refuses a repair when the first turn
+  reached or passed it, with NIKA-AGENT-002; counts too large to add up, in
+  one turn or across a turn and its repair, are unknown. An answer with no
+  counts (Codex sends `usage: null` on a turn that failed) leaves `tokens`
+  unknown instead of 0, says `usage_source: unreported`, and marks a
+  declared ceiling `token_ceiling: unjudged`.
+- **Secret repairs no longer tell the author to widen where a secret may
+  go.** A SEC-006 or SEC-007 repair never gives a new host, nor a `to:` sink
+  beside the ones the secret's rules name, as the fix; where a way out needs
+  one, the repair names it as a decision for the person who owns the secret.
+  A value that reaches a task through another task's record keeps the
+  secret's rule as it is; the repair names a `when:` guard or an `after:`
+  order instead. A URL that is the secret itself is taught `host_from_self`
+  only when `permits.net.http` names the hosts the rule pins and nothing
+  else, and no other repair of the same check grants there a host the rule
+  does not pin, and it says that `permits.net.http` bounds the URL at run,
+  so a host added there later is one the URL in the secret can reach;
+  otherwise the repair names the hosts the change would let the URL reach
+  and leaves them to the person who owns the secret. A host refusal reads
+  every rule of the secret on that sink, in any order: when one pins the
+  destination, the missing `permits.net.http` grant is the repair; otherwise
+  the repair names every host the rules clear. A rule whose `host:` names
+  the destination in another form (case, a trailing dot, an international
+  name) is told the form the URL reads, a `host:` with a wildcard is told
+  that it takes one literal host, one rule for each host under the wildcard
+  that the task sends to, a wildcard rule that does not cover the
+  destination is named apart and never given as a host to point the request
+  at, a `host:` rule on `exec` is told that check reads no host from a
+  command, to take the secret out of the task or restructure, and, when the
+  command writes a URL and its host, that sending the request with
+  `nika:fetch` needs that tool in `permits.tools` and a rule on it in place
+  of the one on `exec`, a move left to the owner of the secret, and a URL
+  that takes its host from `const:` is told to write it in the URL. A repair
+  that names a `permits.net.http` grant (NIKA-SEC-004, NIKA-AUTH-006,
+  NIKA-SEC-005 on a loopback host, a SEC-006 leak on a missing grant), and
+  the hosts and notes of `check --infer-permits`, ask one rule. While a rule
+  reads its host from the secret (`host_from_self`), in the file or in the
+  self shape the same check teaches, `permits.net.http` bounds that URL at
+  run, so the repair is the plain grant only when every secret the request
+  carries has an `egress:` rule allowing that tool and the host written in
+  the request's URL, and every such URL, its secret carried by the request
+  or not, is pinned to that host by a rule of its secret on the sink that
+  reads the host, unless the request sends to that URL itself, through any
+  sink, under a rule the file writes (a self shape the check teaches stands
+  for the owner's `host:` pin and is never left out); this holds for a
+  request that carries no secret too. Otherwise it says where the secret
+  would go (with, when a rule of it on `exec` names that host, that check
+  reads no host from a command), gives the narrow ways (a destination the
+  file already allows for that secret, when a rule of it names a network
+  sink, or the secret out of the request), and leaves the new destination to
+  the person who owns the secret; beside such a URL, it names each secret
+  whose URL the grant would let reach the host and the sink it would reach
+  it through, offers another host only when a rule of every secret the
+  request carries admits one that `permits.net.http` already admits, and
+  leaves that reach to the person who owns each secret. For a request that
+  sends to the URL in a secret itself, under a rule of the file that reads
+  its host from that secret, once `permits.net.http` names a host, the note
+  says that the URL reaches only the hosts named there at run and leaves
+  another host to the person who owns the secret. The secrets a request
+  carries are the ones the SECRETS laws track, a `group.<name>` read
+  included; a guard in `when:` carries none. `check --infer-permits` leaves
+  out a host the request's secret is not cleared for, marks the net face
+  partial and prints one line naming the task, the secret and the host,
+  under a review header that now reads
+  `# review — effects this block leaves out:`. The report's `permits.notes`,
+  which `check --json` and the MCP server's `nika_check` print, carry the
+  same notes as `check --infer-permits`. When no rule of the secret pins a
+  host, the SECRETS row offers an exact rule form only when the secret has
+  one rule and one task reaches one destination it can pin: a `host:` pin
+  for a literal host, `host_from_self` for a secret URL, none for a URL
+  whose host is not written in it (a `${{ }}` value, `const:` included), for
+  an agent, which the row says chooses its hosts at run among
+  `permits.net.http`, or for a secret with several rules or tasks. A `host:`
+  form whose host the declared `permits.net.http` does not admit says to add
+  that host first when a repair of the same check is that plain grant;
+  otherwise it leaves that grant to the person who decides it, naming each
+  URL read from a secret that the grant would let reach the host. The
+  `host_from_self` form is not offered beside a grant the same check prints.
+  Beside a rule that pins another host, the form that pins this one is
+  printed only when that one rule keeps every send of the secret. The row
+  says the URL is the secret only when every rule of the secret on a sink
+  that reaches hosts reads its host from it. `check --json` adds `carrier`
+  on a secret finding, `pins` on a used secret and `host_from_self` on a
+  clearance, and the leak `reason` takes three new values:
+  `HostOnSelfDestination`, `ExecDestination` and `ConstDestination`.
+- **A Session led by a signed-in app over ACP no longer runs the messages
+  of one turn together.** An agent that said `before`, wrote a file, then
+  said `after: written` was shown and kept as `beforeafter: written`. The
+  turn's answer now reaches the Session as an `agent:` task's text does,
+  each message on a line of its own: the Session shows `before` and
+  `after: written` on two lines and keeps that text as the turn's answer,
+  in its conversation record and in what a new agent session reads of the
+  conversation. A tool call starts a new message, and so does a chunk that
+  carries another `messageId` or an id after chunks without one; the
+  chunks of one message are joined with nothing between them, and a
+  thought or a notice splits none. Nika places no line break where the
+  text already ends with one or the message starts with one (`\n` or
+  `\r\n`), nor before the first words of a turn.
+- **A task that waits on a task its own gate skipped reads as skipped, not
+  blocked.** When `b` waits `after: { a: success }` and a closed `when:`
+  skips `a`, `nika run` printed `⊘ b blocked · a settled skipped · no
+  binding here admits that` and the meter counted `1 blocked`, on a run
+  that exits 0. That row now reads `↷ b skipped · a was skipped`, down a
+  chain of such tasks too, and the meter no longer counts it as blocked.
+  An empty `for_each` on `a` reads the same. The terminal UI agrees: the
+  run's graph, its task list, the task's detail, the run card and the
+  run's count say skipped for that task. A task that waits on an error
+  `on_error: { skip: true }` passed over still reads as blocked and is
+  counted. The row reads skipped only when nothing in the run had failed,
+  been skipped over an error or been blocked by the time its gate closed:
+  the run names one producer per closed gate, so a task that waits on a
+  skipped task and on a failed one reads blocked whichever it declares
+  first, and so does a task whose gate closed after a failure elsewhere
+  in the run. The run record is unchanged: the task's status stays
+  `cancelled`.
+- **Tests no longer start a real host program.** A test that reached a
+  presence check, a sign-in check, a version probe or a session through the
+  shipped harness rows started the program the row names (`codex`,
+  `codex-acp`, `claude`, `gemini`, `copilot` and the others) when it was
+  installed on the developer's machine, under their own sign-in, and the
+  `nika welcome` tests wrote the developer's
+  `~/.nika/inference-choice.json`. The repository's `.cargo/config.toml`
+  now sets `NIKA_HARNESS_HOSTS=off` for every process Cargo starts
+  (`cargo test`, `cargo nextest run`, `cargo run`): each host program is
+  then absent, not found on `PATH`, its sign-in unreadable, its probe or
+  session refused as a missing binary (NIKA-1803), and nothing starts.
+  The runtime findings of `nika doctor` and `nika welcome` then say each
+  runtime was not looked for and name the switch, never that it is not
+  installed; the access paths `nika doctor` lists keep their install line.
+  `NIKA_HARNESS_HOSTS=on` starts hosts again for a live suite or a
+  `cargo run`; an installed `nika` reads no Cargo configuration and starts
+  hosts as before. The welcome tests keep their seat choice in a home of
+  their own.
+- **The trace records the bytes a workflow moves by length and digest.** A
+  value that holds opaque bytes (an object whose `bytes_base64` is a string,
+  as `nika:read` with `binary: true` returns) was journaled whole, twice, on
+  its task's terminal frame, and a frame over 1 MiB moved it beside the
+  journal under `<trace>.values/`: a 512 KiB copy left 1.4 MiB under
+  `.nika/`, and its trace now weighs what the trace of a 16-byte copy
+  weighs, to the digits of a length. Every such object, at any depth of a
+  success value and whatever produced it, now reaches the journal as the
+  same object with `bytes_base64: null` and `bytes_withheld: {len, sha256}`:
+  the length and the sha256 of the bytes `nika:write` would write from that
+  text (`{}` when the write would refuse it). This holds for `output` and
+  the outcome's `value` on `task_completed` and `task_cache_hit`, for the
+  `outputs` of the terminal frame, for the name a `for_each` gives each item
+  (on its `items` rows, in its notes and in the error of an item that
+  failed), and for the same frames on `--json`: none of them holds the
+  bytes, and nothing is kept beside the journal for them. The run keeps
+  the bytes: a later task of the same run reads them, and the result the run
+  returns through `outputs:` carries them on stdout (`--output json`, the
+  `run_settled` line of `--json`) and in the result `nika serve` stores for
+  a job (`state.json` under `.nika/serve/jobs/`). A failed run still moves
+  the files its settled writes created under `.nika/quarantine/`. A task
+  whose value carries bytes, at any depth, runs again on a resume, with its
+  effects and its cost: a read, and also a child workflow, a tool call or a
+  model call that hands such an object on. The resume says how many records
+  that concerns (`record(s) hold bytes by length and digest`, and that their
+  tasks run again), also when it serves nothing else, and a task that reads
+  those bytes is still served from the journal while its inputs are
+  unchanged. So a resume fails at the read when the source file was deleted
+  or moved since the first run, where the earlier engine served the recorded
+  copy. A journal written before this change, with its bytes inline, resumes
+  as before, and `nika trace reproduce` reads the same bytes as reproduced
+  whichever way each journal holds them; a marker that states no digest
+  (`bytes_withheld: {}`) reproduces nothing, another such marker included.
+  `nika trace flow` sizes an edge by the recorded text plus the bytes it
+  withholds. `trace_format` is unchanged. An earlier engine resumes a
+  journal written by this one only under `--resume-compat`; it then serves
+  the marker as the task's value, and a `nika:write` of it refuses
+  `bytes_base64: null` rather than write a wrong file.
+
+### Security
+
+- **`curve25519-dalek`'s AVX-512 advisory is assessed, not waved through.**
+  RUSTSEC-2026-0620 reports a wrong scalar multiplication in the AVX-512
+  backend. Versions 4.0.0 to 4.1.3, the one the engine locks, are affected
+  only when compiled with nightly and run on an AVX-512 CPU; every release
+  binary is built with the pinned stable toolchain, and the nightly CI
+  checks ship nothing. It arrives only through `ed25519-dalek` 2, which
+  signs and verifies the transparency log entries. `deny.toml` and
+  `.cargo/audit.toml` record the reason and when to look again; the fix,
+  `curve25519-dalek` 5.1 with `ed25519-dalek` 3, is a separate change.
+- **A path operand of a file command is folded before it is judged: its
+  `..` segments are resolved.** The run gate and `nika check` judge the path
+  that an `exec:` operand of `cat`, `cp`, `mv` and the other file commands
+  names. This holds for a `command:` list. A `shell:` line is read word by
+  word, not parsed as a shell parses it: the gate judges the file commands
+  it recognises there, with the quotes and backslashes of a word removed and
+  a line continuation joined, and what it does not read is left to the OS
+  jail. At run a relative operand is judged under the working directory of
+  the command, and on a shell line an operand that holds a character the
+  shell expands is refused. The OS jail binds the folder an entry names: its
+  prefix ends at the first `*`, since `?`, `[` and `]` are literal
+  characters of an entry, and an entry on a folder above the workspace
+  covers that folder and nothing above it. This changes what the jail binds
+  for an `exec:` child: an entry that holds `?` or `[` and no `*` used to
+  bind its whole parent folder, and `./ch?pter/**` bound the workspace root.
+  Such an entry now binds what it names, so a child that read a sibling of
+  that entry is refused by the jail.
+- **A jq program that recurses too deep fails its task instead of ending the
+  process.** A deeply recursive jq program could end the process that
+  evaluated it, with no error and no terminal record in the trace: in an
+  output binding (`extract:`), in the `nika:jq` builtin (and the `jq:`
+  extraction of `nika:fetch`, which shares its evaluator), in the compiler
+  when it verifies a transform, and in the isolated helper of a rehearsal.
+  Every jq evaluation of the engine now runs on a stack of its own, 16 MiB
+  whatever the thread that asks, and stops once less than 1 MiB of it is
+  left when a term of the program is entered. The builtins fail with
+  `NIKA-BUILTIN-JQ-001`, a binding with `NIKA-VAR-004`, and the compiler's
+  seat gets a refusal it repairs from; each says `jq evaluation stopped`,
+  the stack one evaluation is given, and what to do. The failure is not
+  transient: a retry runs the same program. The run settles and writes its
+  terminal record, and a `nika serve` resident keeps serving its other
+  jobs. Behaviour change: how deep a program may recurse no longer depends
+  on the thread that evaluates it; a process started with a main-thread
+  stack above 16 MiB admitted deeper recursions there than it does now.
+  Evaluation time and memory are not bounded here. New public items:
+  `nika_cap::JqEvalBound`, and `nika_dataflow::jq::guarded` with `Guarded`
+  and `Segment`. `nika-dataflow` no longer builds with `panic = "abort"`:
+  the stop is an unwind.
+- **jq programs are bounded before they are read.** `nika check`, the
+  `nika:jq` and `nika:fetch` builtins, the `extract:` bindings and the
+  compiler, when it verifies a transform, now refuse a jq program longer
+  than 64 KiB, one that jq's lexer refuses (named at its first such byte,
+  with what was expected there), or one nested deeper than 256 estimated
+  levels, with one shared bound. `check` reports `NIKA-VAR-005`, the
+  builtins `NIKA-BUILTIN-JQ-001` and a binding `NIKA-VAR-004`. The estimate
+  may count more levels than jq builds, never fewer: each operator, keyword,
+  path step, `,`, `;` and string part after the first counts one wherever it
+  stands, and a group in parentheses, brackets or braces counts once, as
+  deep as its deepest part, as does the body of a `def`. The left side of an
+  update (`|=`, `=`, `+=` and the others) counts again, three times over,
+  every group in it whole, since jq updates each part of it inside the one
+  before. Behaviour change: a working program past the bound is now refused,
+  measured at the bound: an array literal of more than 248 numbers or
+  strings or of more than 122 objects, an object literal of more than 248
+  entries with literal values or of more than 82 whose values are two-step
+  paths, a pipe of more than 126 stages, a path of more than 252 steps, a
+  string with more than 126 escapes between runs of text, an `if` with more
+  than 82 `elif`s whose conditions are paths, a run of more than 124 `def`s,
+  a call with more than 248 arguments, an update whose left side is a group
+  of more than 29 pipe stages, a path of more than 61 steps or an `if` with
+  a branch of more than 28 stages (26 when the `if` stands in parentheses),
+  a chain of more than 31 updates, more than 14 updates each in the right
+  side of the one before, or three updates nested so of more than 15 stages
+  each. The refusal says to group a long section in parentheses, as
+  `[(1, 2), (3, 4)]` (on the left of an update, to shorten what the update
+  changes), to move a literal list into `const:` or an input, or to split
+  the step across tasks. The `check` finding says the run refuses the
+  program too. The exact decimal laws the compiler emits pass, and the rule
+  it writes after them stands in a group of its own, which leaves it room
+  for 109 pipe stages after the order laws and 77 after the order and
+  arithmetic laws; every literal program of the examples, the pack and the
+  specification passes. An `output:` binding jq cannot parse says what jq
+  expected and where it stopped, and no longer prints the program.
+  `nika_cap::JqBound` implements `std::error::Error`. The bound judges the
+  program's text, not its evaluation.
+- **The run masks a secret also where a line break stands inside it.** Every
+  text the run masks (the trace's fields, a failed task's record, the
+  `outputs:` map; a seat's notices keep their own rule) masks each secret as
+  written or JSON-escaped also when line feeds stand between its bytes, the
+  escape `\n` of a JSON text included, so a secret an agent said across two
+  messages of a turn is masked whole in the turn's whole text. Every place a
+  secret stands is found before any is masked: two secrets that overlap, or
+  a secret said twice in a row, become one `***`.
+- **`nika check` and the run refuse a secret in a builtin's path argument.**
+  `nika:read` and `nika:write` `path`, a media generator's `output_dir`
+  and `filename_prefix`, each `nika:image_compose` `inputs[k]` and every
+  other filesystem slot a builtin declares name the file or the directory
+  the call reads or writes. A secret there was a send that an `egress:`
+  rule for the tool could clear.
+  - **What is judged now.** A secret reaching a path argument is
+    `NIKA-SEC-006` whatever its `egress:`, the tool's own rule included,
+    since a path is never a secret. The finding gives the path from the
+    secret to the field and points to naming the path in the file, or to
+    `inputs:` or `const:`. Every other argument stays a send the tool's
+    rule decides, and the journey counts the path with the call, as it
+    counts the call's other arguments.
+  - **At run.** A run holding a report older than this check refuses such
+    a task before it renders the call, with `NIKA-SEC-006` and a message
+    naming the task, the field and the path from the secret.
 ## [0.125.2](https://github.com/nika-open/nika/compare/v0.125.1..v0.125.2) - 2026-11-26
 
 Nika 0.125.2 is a corrective release. It brings the secret flow of `nika check` to every field where

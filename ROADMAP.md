@@ -154,7 +154,7 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 | field            | value                                          |
 |------------------|------------------------------------------------|
 | HEAD             | `f0f11bff3` (`f0f11bff321d412fdc411ed1f519290dbf99e82d`)             |
-| workspace        | v0.125.2                                  |
+| workspace        | v0.126.0                                  |
 | crates (workspace)| 90                                              |
 | crates (admitted)| 75                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |

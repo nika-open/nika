@@ -61,20 +61,40 @@ fn advice(side: &str, entry: &str) -> Option<String> {
     ))
 }
 
+/// The longest content of a bracket pair the scan reads, in characters. A
+/// class a person writes is far shorter, and a longer pair draws no hint.
+const PAIR_MAX: usize = 64;
+
 /// What in an entry reads like a pattern of a shell, each once, in the
 /// order written: a `?`, and a `[`…`]` inside one name whose content is a
 /// character class ([`is_class`]), as written. A bracket that holds a `*`
 /// is passed over: the entry reads that `*` as its own wildcard.
 fn patterns(entry: &str) -> Vec<String> {
+    scan(entry).0
+}
+
+/// [`patterns`], with the number of characters the scan looked at. The
+/// scan is one pass: its cursor only moves forward, and from a `[` it
+/// looks ahead at no more than [`PAIR_MAX`] characters of content. An entry
+/// with no `]` holds no pair, so only its `?` is looked for.
+fn scan(entry: &str) -> (Vec<String>, usize) {
     let mut found: Vec<String> = Vec::new();
     let mut note = |pattern: &str| {
         if !found.iter().any(|known| known == pattern) {
             found.push(pattern.to_owned());
         }
     };
+    // Reading the entry once for a `]` is the first of the steps.
+    let mut steps = entry.len();
+    let marks: &[char] = if entry.contains(']') {
+        &['?', '[']
+    } else {
+        &['?']
+    };
     for name in entry.split('/') {
         let mut rest = name;
-        while let Some(at) = rest.find(['?', '[']) {
+        while let Some(at) = rest.find(marks) {
+            steps += at + 1;
             // Both marks are one byte long: `after` is what follows the mark.
             let (mark, after) = rest[at..].split_at(1);
             if mark == "?" {
@@ -82,49 +102,65 @@ fn patterns(entry: &str) -> Vec<String> {
                 rest = after;
                 continue;
             }
-            match bracket(after) {
-                Some((content, tail)) if !content.contains('*') && is_class(content) => {
+            match bracket(after, &mut steps) {
+                Some((content, tail))
+                    if !content.contains('*') && is_class(content, &mut steps) =>
+                {
                     note(&format!("[{content}]"));
                     rest = tail;
                 }
                 _ => rest = after,
             }
         }
+        steps += rest.len();
     }
-    found
+    (found, steps)
 }
 
 /// The content of the bracket pair opened just before `after`, and what
-/// follows its `]`. A POSIX class inside the pair (`[:digit:]`) is read
-/// whole, so the `]` that ends it does not close the pair.
-fn bracket(after: &str) -> Option<(&str, &str)> {
-    let mut at = 0;
-    while let Some(rest) = after.get(at..).filter(|rest| !rest.is_empty()) {
-        if let Some(end) = posix_class_len(rest) {
-            at += end;
+/// follows its `]`, when that content is at most [`PAIR_MAX`] characters
+/// long. A POSIX class inside the pair (`[:digit:]`) is read whole, so the
+/// `]` that ends it does not close the pair.
+fn bracket<'a>(after: &'a str, steps: &mut usize) -> Option<(&'a str, &'a str)> {
+    let (mut at, mut read) = (0, 0);
+    while read <= PAIR_MAX {
+        let rest = &after[at..];
+        *steps += 1;
+        if let Some(len) = posix_class_len(rest, steps) {
+            // A class is ASCII: as many characters as bytes.
+            at += len;
+            read += len;
         } else if let Some(tail) = rest.strip_prefix(']') {
             return Some((&after[..at], tail));
         } else {
-            at += rest.chars().next().map_or(1, char::len_utf8);
+            at += rest.chars().next()?.len_utf8();
+            read += 1;
         }
     }
     None
 }
 
 /// The length of the POSIX class `text` opens with (`[:name:]`, the name
-/// made of ASCII letters), if it opens with one.
-fn posix_class_len(text: &str) -> Option<usize> {
+/// made of ASCII letters, [`PAIR_MAX`] of them at most), if it opens with
+/// one. The letters are read once, and nothing after them but the `:]`.
+fn posix_class_len(text: &str, steps: &mut usize) -> Option<usize> {
     let name = text.strip_prefix("[:")?;
-    let end = name.find(":]")?;
-    (end > 0 && name[..end].chars().all(|c| c.is_ascii_alphabetic())).then_some(end + 4)
+    let letters = name
+        .bytes()
+        .take(PAIR_MAX)
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    *steps += letters;
+    (letters > 0 && name[letters..].starts_with(":]")).then_some(letters + 4)
 }
 
 /// Is the content of a `[`…`]` what a shell reads as a character class? It
 /// holds no white space, and it is at most three characters long, opens
 /// with `!` or `^`, holds a POSIX class, or holds a range ([`is_range`]).
 /// An empty pair is none.
-fn is_class(content: &str) -> bool {
+fn is_class(content: &str, steps: &mut usize) -> bool {
     let chars: Vec<char> = content.chars().collect();
+    *steps += chars.len();
     if chars.is_empty() || chars.iter().any(|c| c.is_whitespace()) {
         return false;
     }
@@ -132,7 +168,7 @@ fn is_class(content: &str) -> bool {
         || matches!(chars[0], '!' | '^')
         || content
             .char_indices()
-            .any(|(at, _)| posix_class_len(&content[at..]).is_some())
+            .any(|(at, _)| posix_class_len(&content[at..], steps).is_some())
         || (1..chars.len() - 1).any(|dash| chars[dash] == '-' && is_range(&chars, dash))
 }
 
@@ -359,6 +395,60 @@ mod tests {
         ] {
             assert_eq!(hints_under(permits), Vec::new(), "{permits}");
         }
+    }
+
+    /// The scan is one pass with a bounded look-ahead, and its work is
+    /// counted, not timed: the characters it looks at. An entry of `[:`
+    /// repeated 5,000 times holds no `]`, so it is read twice and no more.
+    /// With a `]` in it the count stays under a budget per character that
+    /// the length of the entry does not move.
+    #[test]
+    fn the_scan_reads_an_entry_in_bounded_work() {
+        const REPEATS: usize = 5_000;
+        let open = "[:".repeat(REPEATS);
+        assert_eq!(super::scan(&open), (Vec::new(), 2 * open.len()));
+        // From one `[` the scan looks ahead at no more than PAIR_MAX + 1
+        // characters, a class name it tries is read up to PAIR_MAX letters,
+        // and a pair it finds is read twice more by the rule: under
+        // 6 × (PAIR_MAX + 2) per character, with the two readings of the
+        // whole entry.
+        let per_character = 6 * (super::PAIR_MAX + 2);
+        let entries = [
+            format!("{open}]"),
+            format!("]{open}"),
+            format!("{}:]]", "[:".repeat(REPEATS)),
+            format!("{}]", "[:a".repeat(REPEATS)),
+            format!("{}]", "[:alpha".repeat(REPEATS)),
+            format!("{}]", "[".repeat(2 * REPEATS)),
+            "[a]".repeat(REPEATS),
+            "[[:alpha:]]".repeat(REPEATS),
+        ];
+        let mut over: Vec<String> = Vec::new();
+        for entry in &entries {
+            let (_, steps) = super::scan(entry);
+            let budget = entry.len() * per_character;
+            if steps > budget {
+                let shape: String = entry.chars().take(12).collect();
+                over.push(format!(
+                    "{steps} steps for {} characters (budget {budget}): {shape}…",
+                    entry.len()
+                ));
+            }
+        }
+        assert!(over.is_empty(), "{}", over.join("\n"));
+        // The rule is the one of the other tests: the last three characters
+        // before the `]` are a pair of at most three.
+        assert_eq!(super::patterns(&format!("{open}]")), ["[:[:]"]);
+    }
+
+    /// A pair is read up to `PAIR_MAX` characters of content. One character
+    /// more and it is not read as a pair, so it draws no hint.
+    #[test]
+    fn a_pair_longer_than_the_scan_reads_draws_no_hint() {
+        let fits = format!("[!{}]", "a".repeat(super::PAIR_MAX - 1));
+        assert_eq!(super::patterns(&format!("./{fits}/x")), [fits]);
+        let too_long = format!("./[!{}]/x", "a".repeat(super::PAIR_MAX));
+        assert_eq!(super::patterns(&too_long), Vec::<String>::new());
     }
 
     /// What the hint says is what the matcher does (`nika_cap::glob_admits`,

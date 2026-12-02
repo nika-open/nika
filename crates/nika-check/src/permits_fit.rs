@@ -767,7 +767,7 @@ fn check_exec_fs(
             permits.jail_admits_read(p)
         }) {
             out.push(fs_escape(
-                id, "shell", path, "fs.read", permits, false, child,
+                id, "shell", &path, "fs.read", permits, false, child,
             ));
         } else if !admits_host && nika_cap::file_plumbing_computed_shell(&line.value) {
             out.push(computed_plumbing_escape(id, None));

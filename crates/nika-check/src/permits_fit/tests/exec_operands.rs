@@ -566,6 +566,83 @@ fn a_shell_word_is_judged_as_the_shell_reads_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A line continuation is joined before the line is read: a backslash and
+/// the newline after it are gone when the shell reads its words, and the
+/// finding names the word the shell reads. The line as written is judged
+/// too, so a command continued over two lines keeps the verdict it had,
+/// and a continuation after the command word leaves one command.
+#[test]
+fn a_line_continuation_is_joined_before_the_line_is_read() {
+    let in_tree = "{read: ['./in/**']}";
+    let data = "{read: ['/srv/data/**']}";
+    let no_match = |word: &str| {
+        format!("`shell` requested path `{word}` does not match permits.fs.read lexically")
+    };
+    // (fs, line, how the one finding opens)
+    let refused: Vec<(&str, &str, String)> = vec![
+        (in_tree, "cat a/..\\\n/../x", no_match("a/../../x")),
+        (in_tree, "cat a/.\\\n./.\\\n./x", no_match("a/../../x")),
+        (in_tree, "cat a/.\\\r\n./.\\\r\n./x", no_match("a/../../x")),
+        (
+            data,
+            "cat /srv/data/sub/..\\\n/../other/notes.txt",
+            no_match("/srv/data/sub/../../other/notes.txt"),
+        ),
+        (
+            data,
+            "cat /srv/data/sub/.\\\n./.\\\n./other/notes.txt",
+            no_match("/srv/data/sub/../../other/notes.txt"),
+        ),
+        (
+            data,
+            "cat \\\n/srv/other/notes.txt",
+            no_match("/srv/other/notes.txt"),
+        ),
+        (
+            data,
+            "c\\\nat /srv/other/notes.txt",
+            no_match("/srv/other/notes.txt"),
+        ),
+        // The verdict it had: the line as written holds a lone backslash,
+        // a word the read side is asked about.
+        (in_tree, "cat a.txt \\\nb.txt", no_match("\\")),
+    ];
+    // Every row is read, and the rows that differ are named together.
+    let mut wrong: Vec<String> = Vec::new();
+    for (fs, line, opens) in &refused {
+        let found = scan_escapes(&operand_shell(fs, &[line]));
+        let agrees = found.len() == 1
+            && found[0].task == "work"
+            && found[0].category == "fs"
+            && found[0].detail.starts_with(opens.as_str());
+        if !agrees {
+            wrong.push(format!(
+                "{line:?} under {fs}: one finding expected, got {found:?}"
+            ));
+        }
+    }
+    let admitted: &[(&str, &str)] = &[
+        ("{read: ['./**']}", "cat a.txt \\\nb.txt"),
+        (
+            "{read: ['./**', '/srv/data/**']}",
+            "cat \\\n/srv/data/notes.txt",
+        ),
+        (
+            "{read: ['./**', '/srv/data/**']}",
+            "cat /srv/data/sub/.\\\n./notes.txt",
+        ),
+    ];
+    for (fs, line) in admitted {
+        let found = scan_escapes(&operand_shell(fs, &[line]));
+        if !found.is_empty() {
+            wrong.push(format!(
+                "{line:?} under {fs}: no finding expected, got {found:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// For an exec child this lane asks the read side only. A file command
 /// whose operand sits under a host grant on the write side is refused here,
 /// inside the granted folder as well as outside it, and the finding names

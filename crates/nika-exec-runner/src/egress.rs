@@ -591,7 +591,7 @@ fn refuse_host_plumbing(
     };
     if command.shell {
         return match nika_cap::file_plumbing_resolved_escape_shell(&command.program, cwd, admits) {
-            Some(path) => Err(blocked(path)),
+            Some(path) => Err(blocked(&path)),
             None => Ok(()),
         };
     }

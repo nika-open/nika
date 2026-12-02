@@ -720,6 +720,55 @@ async fn a_shell_word_is_judged_as_the_shell_reads_it() {
     assert_door_rows_in(&in_an_argv, &["argv"], false).await;
 }
 
+/// A line continuation is joined before the line is read: a backslash and
+/// the newline after it are gone when the shell reads its words, and the
+/// refusal names the word the shell reads. The line as written is judged
+/// too, so a command continued over two lines reaches the backend where it
+/// did, and a continuation after the command word leaves one command.
+/// These are ordinary lines.
+#[tokio::test]
+async fn a_line_continuation_is_joined_before_the_line_is_read() {
+    let here = std::env::current_dir().unwrap();
+    let all = format!("{}/**", here.to_string_lossy());
+    let data = "/srv/data/**";
+    let refused: [(&str, &[&str], &str); 7] = [
+        (&all, &["cat", "a/..\\\n/../x"], "a/../../x"),
+        (&all, &["cat", "a/.\\\n./.\\\n./x"], "a/../../x"),
+        (&all, &["cat", "a/.\\\r\n./.\\\r\n./x"], "a/../../x"),
+        (
+            data,
+            &["cat", "/srv/data/sub/..\\\n/../other/notes.txt"],
+            "/srv/data/sub/../../other/notes.txt",
+        ),
+        (
+            data,
+            &["cat", "/srv/data/sub/.\\\n./.\\\n./other/notes.txt"],
+            "/srv/data/sub/../../other/notes.txt",
+        ),
+        (
+            data,
+            &["cat", "\\\n/srv/other/notes.txt"],
+            "/srv/other/notes.txt",
+        ),
+        (
+            data,
+            &["c\\\nat", "/srv/other/notes.txt"],
+            "/srv/other/notes.txt",
+        ),
+    ];
+    let rows: Vec<DoorRow> = refused
+        .iter()
+        .map(|(grant, argv, word)| door_row(READ, grant, None, argv, Some(word)))
+        .collect();
+    assert_door_rows_in(&rows, &["shell"], false).await;
+    let admitted = [
+        door_row(READ, &all, None, &["cat", "a.txt", "\\\nb.txt"], None),
+        door_row(READ, &all, None, &["cat", "\\\nb.txt"], None),
+        door_row(READ, &all, None, &["cat", "sub/.\\\n./b.txt"], None),
+    ];
+    assert_door_rows_in(&admitted, &["shell"], false).await;
+}
+
 /// On a shell line a file command's operand that holds a character the
 /// shell expands is refused wherever it points: absolute, under a `cwd:`,
 /// or inside the tree. The door cannot name the path such a word becomes.

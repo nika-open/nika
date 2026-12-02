@@ -170,7 +170,7 @@ fn shell_segments(line: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whitespace tokens of one simple-command, the quotes around each one
-/// stripped. The split is at white space, inside quotes too.
+/// stripped. A segment is cut into words at white space.
 fn command_tokens(segment: &str) -> Vec<&str> {
     segment
         .split_whitespace()
@@ -197,6 +197,14 @@ fn sh_reading(word: &str) -> Option<String> {
         .then(|| word.chars().filter(|c| !syntax(*c)).collect())
 }
 
+/// `line` with its line continuations joined, `None` when it holds none.
+/// `sh` removes a backslash and the newline after it before it reads
+/// words. A carriage return between the two goes with them.
+fn continuations_joined(line: &str) -> Option<String> {
+    let joined = line.replace("\\\r\n", "").replace("\\\n", "");
+    (joined.len() < line.len()).then_some(joined)
+}
+
 /// Is `word` the command word of a file command, as written or as the
 /// shell reads it ([`sh_reading`])?
 fn names_file_command(word: &str) -> bool {
@@ -215,9 +223,16 @@ pub fn file_plumbing_computed_operand(program: &str, args: &[&str]) -> bool {
         .any(|o| o.contains("${{"))
 }
 
-/// File-plumbing on an `exec.shell` line whose operand is computed.
+/// File-plumbing on an `exec.shell` line whose operand is computed. A
+/// line continuation is joined before the line is read, and the line as
+/// written is read too.
 #[must_use]
 pub fn file_plumbing_computed_shell(line: &str) -> bool {
+    continuations_joined(line).is_some_and(|joined| computed_on(&joined)) || computed_on(line)
+}
+
+/// [`file_plumbing_computed_shell`] for one reading of the line.
+fn computed_on(line: &str) -> bool {
     for segment in shell_segments(line) {
         let tokens = command_tokens(segment);
         if tokens.is_empty() || tokens[0].contains("${{") || !names_file_command(tokens[0]) {
@@ -239,19 +254,30 @@ pub fn file_plumbing_computed_shell(line: &str) -> bool {
 /// line is still this door (`cat /etc/passwd; echo ${{ x }}`). `admits`
 /// is asked about the folded path, as in [`file_plumbing_host_escape`].
 ///
+/// A `shell:` line is read word by word, not parsed as a shell parses it:
+/// the gate judges the file commands it recognises there, with the quotes
+/// and backslashes of a word removed and a line continuation joined, and
+/// what it does not read is left to the OS jail.
+///
 /// A word is judged as written and as the shell reads it: `sh` removes
 /// the quotes and the backslashes of a word before the command receives
 /// it, so the door removes them before it folds the path. The command
-/// word is read the same way. The word returned is the one written.
+/// word is read the same way.
+///
+/// A line continuation is joined before the line is read: `sh` removes a
+/// backslash and the newline after it before it cuts words. The joined
+/// line is judged first and the line as written after it, and the word
+/// returned is the first one either reading refuses, as that reading
+/// holds it.
 ///
 /// This reads the line an author wrote. A line the run has resolved goes
 /// to [`file_plumbing_resolved_escape_shell`].
 #[must_use]
-pub fn file_plumbing_host_escape_shell<'a>(
-    line: &'a str,
+pub fn file_plumbing_host_escape_shell(
+    line: &str,
     cwd: Option<&str>,
     admits: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
+) -> Option<String> {
     shell_escape(line, cwd, &admits, Words::Authored)
 }
 
@@ -264,15 +290,32 @@ pub fn file_plumbing_host_escape_shell<'a>(
 /// cannot know into what: such an operand is the one returned, wherever
 /// it points, and `admits` is not asked.
 #[must_use]
-pub fn file_plumbing_resolved_escape_shell<'a>(
-    line: &'a str,
+pub fn file_plumbing_resolved_escape_shell(
+    line: &str,
     cwd: Option<&str>,
     admits: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
+) -> Option<String> {
     shell_escape(line, cwd, &admits, Words::Resolved)
 }
 
-fn shell_escape<'a>(
+/// The one loop of check and of both run forms, over the two readings of
+/// a line: with its line continuations joined, then as written.
+fn shell_escape(
+    line: &str,
+    cwd: Option<&str>,
+    admits: &impl Fn(&str) -> bool,
+    words: Words,
+) -> Option<String> {
+    let joined = continuations_joined(line);
+    joined
+        .as_deref()
+        .and_then(|joined| reading_escape(joined, cwd, admits, words))
+        .or_else(|| reading_escape(line, cwd, admits, words))
+        .map(str::to_owned)
+}
+
+/// [`shell_escape`] for one reading of the line.
+fn reading_escape<'a>(
     line: &'a str,
     cwd: Option<&str>,
     admits: &impl Fn(&str) -> bool,
@@ -362,7 +405,7 @@ mod tests {
     #[test]
     fn shell_cat_passwd_is_an_escape() {
         assert_eq!(
-            file_plumbing_host_escape_shell("cat /etc/passwd", None, |_| false),
+            file_plumbing_host_escape_shell("cat /etc/passwd", None, |_| false).as_deref(),
             Some("/etc/passwd")
         );
         assert_eq!(
@@ -401,7 +444,8 @@ mod tests {
         assert_eq!(
             file_plumbing_host_escape_shell("cat /etc/passwd; echo ${{ inputs.x }}", None, |_| {
                 false
-            }),
+            })
+            .as_deref(),
             Some("/etc/passwd"),
             "a literal host path is this door even when the line also templates"
         );
@@ -492,7 +536,7 @@ mod tests {
                 "argv operand {operand:?}"
             );
             assert_eq!(
-                file_plumbing_host_escape_shell(&format!("tee {operand}"), None, admits),
+                file_plumbing_host_escape_shell(&format!("tee {operand}"), None, admits).as_deref(),
                 refused,
                 "shell operand {operand:?}"
             );
@@ -506,7 +550,8 @@ mod tests {
                 Some(operand)
             );
             assert_eq!(
-                file_plumbing_host_escape_shell(&format!("cat {operand}"), Some("/srv/ws"), in_ws),
+                file_plumbing_host_escape_shell(&format!("cat {operand}"), Some("/srv/ws"), in_ws)
+                    .as_deref(),
                 Some(operand)
             );
         }
@@ -587,11 +632,11 @@ mod tests {
     #[test]
     fn quotes_are_stripped_before_a_shell_operand_is_judged() {
         assert_eq!(
-            file_plumbing_host_escape_shell("cat \"/etc/passwd\"", None, |_| false),
+            file_plumbing_host_escape_shell("cat \"/etc/passwd\"", None, |_| false).as_deref(),
             Some("/etc/passwd")
         );
         assert_eq!(
-            file_plumbing_host_escape_shell("cat '/etc/passwd'", None, |_| false),
+            file_plumbing_host_escape_shell("cat '/etc/passwd'", None, |_| false).as_deref(),
             Some("/etc/passwd")
         );
     }
@@ -601,7 +646,7 @@ mod tests {
         assert!(!file_plumbing_computed_shell("echo hi |"));
         assert!(file_plumbing_computed_shell("| cat ${{ inputs.p }}"));
         assert_eq!(
-            file_plumbing_host_escape_shell("| cat /etc/passwd", None, |_| false),
+            file_plumbing_host_escape_shell("| cat /etc/passwd", None, |_| false).as_deref(),
             Some("/etc/passwd")
         );
         assert_eq!(
@@ -613,7 +658,8 @@ mod tests {
     #[test]
     fn a_flag_is_not_a_shell_operand_under_an_absolute_cwd() {
         assert_eq!(
-            file_plumbing_host_escape_shell("tail -n /var/log/syslog", Some("/srv/app"), |_| false),
+            file_plumbing_host_escape_shell("tail -n /var/log/syslog", Some("/srv/app"), |_| false)
+                .as_deref(),
             Some("/var/log/syslog")
         );
     }
@@ -650,7 +696,7 @@ mod tests {
             ("/opt/${{x/cat /srv/other/notes.txt", "/srv/other/notes.txt"),
         ] {
             assert_eq!(
-                file_plumbing_resolved_escape_shell(line, None, admits),
+                file_plumbing_resolved_escape_shell(line, None, admits).as_deref(),
                 Some(operand),
                 "resolved line {line:?}"
             );
@@ -705,7 +751,7 @@ mod tests {
             assert_eq!(seen.into_inner(), vec![(*asked).to_owned()], "{operand:?}");
             let line = format!("cat {operand}");
             assert_eq!(
-                file_plumbing_resolved_escape_shell(&line, *cwd, |_| true),
+                file_plumbing_resolved_escape_shell(&line, *cwd, |_| true).as_deref(),
                 Some(*operand),
                 "shell {line:?} under cwd {cwd:?}"
             );
@@ -727,7 +773,7 @@ mod tests {
         // On a shell line the place of the character in the word does not
         // matter (`a_resolved_shell_word_the_shell_expands_is_refused_wherever_it_points`).
         assert_eq!(
-            file_plumbing_resolved_escape_shell("cat /srv/data/a~b", None, |_| true),
+            file_plumbing_resolved_escape_shell("cat /srv/data/a~b", None, |_| true).as_deref(),
             Some("/srv/data/a~b")
         );
     }
@@ -776,23 +822,22 @@ mod tests {
             ("c'a't /srv/other/notes.txt", "/srv/other/notes.txt"),
         ] {
             assert_eq!(
-                file_plumbing_host_escape_shell(line, None, in_data),
+                file_plumbing_host_escape_shell(line, None, in_data).as_deref(),
                 Some(word),
                 "authored {line}"
             );
             assert_eq!(
-                file_plumbing_resolved_escape_shell(line, None, in_data),
+                file_plumbing_resolved_escape_shell(line, None, in_data).as_deref(),
                 Some(word),
                 "resolved {line}"
             );
         }
     }
 
-    /// The door splits a line at white space, inside quotes too: a quoted
-    /// name with a space is two words for it, each judged on its own. The
-    /// rows pin what it does today.
+    /// A quoted name that holds a space is admitted where it was before.
+    /// The rows pin what the grants are asked about for such a name.
     #[test]
-    fn a_quoted_name_with_a_space_is_two_words_for_the_door() {
+    fn a_quoted_name_with_a_space_keeps_its_verdict() {
         assert_eq!(
             judged_shell("cat 'my file.txt'", None),
             Vec::<String>::new()
@@ -801,6 +846,65 @@ mod tests {
             judged_shell("cat '/srv/data/my file.txt'", None),
             vec!["/srv/data/my".to_owned()]
         );
+    }
+
+    /// A line continuation is joined before the line is read: a backslash
+    /// and the newline after it are gone when the shell cuts its words. The
+    /// joined line is judged first, and the word returned is the one it
+    /// holds. The line as written is judged after it, so a command
+    /// continued over two lines keeps the verdict it had.
+    #[test]
+    fn a_line_continuation_is_joined_before_the_line_is_read() {
+        let in_data = |p: &str| crate::glob_admits("/srv/data/**", p);
+        let rows: &[(&str, Option<&str>)] = &[
+            ("cat a/..\\\n/../x", Some("a/../../x")),
+            ("cat a/.\\\n./.\\\n./x", Some("a/../../x")),
+            ("cat a/.\\\r\n./.\\\r\n./x", Some("a/../../x")),
+            (
+                "cat /srv/data/sub/..\\\n/../other/notes.txt",
+                Some("/srv/data/sub/../../other/notes.txt"),
+            ),
+            (
+                "cat /srv/data/sub/.\\\n./.\\\n./other/notes.txt",
+                Some("/srv/data/sub/../../other/notes.txt"),
+            ),
+            ("cat \\\n/srv/other/notes.txt", Some("/srv/other/notes.txt")),
+            ("c\\\nat /srv/other/notes.txt", Some("/srv/other/notes.txt")),
+            (
+                "echo a; c\\\nat /srv/other/notes.txt",
+                Some("/srv/other/notes.txt"),
+            ),
+            // The verdict it had: the line as written holds a lone
+            // backslash, a word the grants are asked about.
+            ("cat a.txt \\\nb.txt", Some("\\")),
+            ("cat /srv/data/a.txt \\\n/srv/data/b.txt", Some("\\")),
+            ("cat /srv/data/sub/.\\\n./notes.txt", None),
+            ("cat /srv/data/a.txt\\\n", None),
+            ("echo a \\\nb", None),
+        ];
+        let mut wrong: Vec<String> = Vec::new();
+        for (line, expected) in rows {
+            let authored = file_plumbing_host_escape_shell(line, None, in_data);
+            let resolved = file_plumbing_resolved_escape_shell(line, None, in_data);
+            let expected = expected.map(str::to_owned);
+            if authored != expected || resolved != expected {
+                wrong.push(format!(
+                    "{line:?}: expected {expected:?}, authored {authored:?}, resolved {resolved:?}"
+                ));
+            }
+        }
+        // A file command whose computed operand follows a continuation is
+        // one command for the computed reading too.
+        for (line, computed) in [
+            ("c\\\nat ${{ inputs.p }}", true),
+            ("cat \\\n${{ inputs.p }}", true),
+            ("echo \\\n${{ inputs.p }}", false),
+        ] {
+            if file_plumbing_computed_shell(line) != computed {
+                wrong.push(format!("{line:?}: computed expected {computed}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// On a resolved shell line a file command's operand that holds a
@@ -826,7 +930,11 @@ mod tests {
                 asked.set(true);
                 true
             });
-            assert_eq!(hit, Some(*operand), "shell {line:?} under cwd {cwd:?}");
+            assert_eq!(
+                hit.as_deref(),
+                Some(*operand),
+                "shell {line:?} under cwd {cwd:?}"
+            );
             assert!(!asked.get(), "{line:?}: the grants are not asked");
             let args = [*operand];
             assert_eq!(

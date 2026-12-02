@@ -23,7 +23,7 @@ with `nika run <file> --dry-run` never wait for them.
    line carries the FULL trace path — start there when you have it.
 1. **Locate the run**: `nika trace ls` — age · size · workflow ·
    terminal state (completed/failed/paused, and `answered` for a pause a
-   later run continued) · `★` marks the newest
+   later run answered) · `★` marks the newest
    trace of each workflow (the resume candidate). Address a trace by
    its store path — `.nika/traces/<name>` — everywhere below (`ls`
    prints bare names; the readers take the path form on every
@@ -77,9 +77,11 @@ Inspect the reported cache hits rather than predicting them from a success
 line alone. Removing a paused trace that still awaits its answer refuses
 without `--force` and names the prompt it would destroy — that
 refusal is protecting an answer, not being difficult. A pause a later run
-continued (`answered` in `nika trace ls`, `"awaits_answer": false` in its
+answered (`answered` in `nika trace ls`, `"awaits_answer": false` in its
 JSON) is removed like any settled trace, and retention keeps and removes
-it with the run that continued it.
+it with the run that answered it. A resume answers a pause when it settled
+the gate or paused again; one that failed or stopped before the gate did
+not, and that pause waits again.
 
 A failed run's card prints its own forensics line (`autopsy:
 nika trace peek <trace> <task>`) — start there, it points at the

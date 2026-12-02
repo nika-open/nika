@@ -13,8 +13,8 @@ left during lunch. Find them and let the user answer in one step.
    that, never « nothing waits ». Without the kit's scripts, use
    `nika trace ls --json` and read the `workflow_paused` frame of each
    paused trace whose row says `"awaits_answer": true`. A binary that
-   does not print that field: a paused trace whose run id appears as
-   another trace's `resumed_from` was already answered.
+   does not print that field cannot say which pause was answered: treat
+   every paused trace as waiting.
 2. For each waiting run, show three things only: which workflow, the
    question as it was asked, and how long ago. Several runs asking the
    same question? Show them together and ask once.

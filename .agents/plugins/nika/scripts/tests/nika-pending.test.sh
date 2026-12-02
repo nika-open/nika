@@ -11,8 +11,8 @@
 # repeats, by name, the inputs the run was given by its caller and leaves
 # out the ones that ran on the workflow's default · a pause the binary says
 # no longer awaits an answer is not listed, and one it says still waits is,
-# whatever another trace names · a binary that does not say falls back on
-# the trace that names the pause as the run it continued.
+# whatever another trace names · the script holds no rule of its own: with
+# a binary that does not say, every paused run is listed as waiting.
 #
 # Usage: nika-pending.test.sh  (exit 0 = all green)
 set -uo pipefail
@@ -116,8 +116,8 @@ check "the JSON names the inputs to repeat, and only those" "$out" '"inputs_to_r
 
 out="$(pending unsaid)"
 rc_is "a binary that does not say still lists what waits" 4 $?
-refuse "without the binary's word, a pause another trace continued is not listed" "$out" "legacy is waiting"
-check "and one no trace continued is" "$out" "standing is waiting at \`approve\`"
+check "without the binary's word, a pause another trace names is still listed" "$out" "legacy is waiting at \`approve\`"
+check "and so is one no trace names" "$out" "standing is waiting at \`approve\`"
 
 out="$(pending other-shape)"
 rc_is "an answer of another shape is an empty list" 0 $?

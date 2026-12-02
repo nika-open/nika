@@ -148,11 +148,13 @@ ones that ran on the workflow's default, `/nika:pending`, `/nika:run`,
 `/nika:trace`, the session map, the debugging, operating and authoring
 pages say it, and the hint after a refused `--resume` says to run the same
 resume line with what its refusal names, never to start over. A pause a
-later run continued is no longer a run that waits: the pending list takes
+later run answered is no longer a run that waits: the pending list takes
 the binary's own word (`awaits_answer` in `nika trace ls --json`) and
-falls back on `resumed_from` with a binary that does not give it, and the
-debugging and operating pages say that such a pause shows as `answered`
-and is removed with the run that continued it.
+holds no rule of its own, so with a binary that does not give it every
+paused run is listed as waiting. The debugging and operating pages say
+that an answered pause shows as `answered` and is removed with the run
+that answered it, and that a resume which failed before the gate answered
+nothing.
 
 ## 0.125.2 — 2026-11-26
 

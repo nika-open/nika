@@ -24,10 +24,9 @@ it. The trace keeps where each input came from, never its value, so the
 resume line names each such input and leaves its value to the reader. An
 input that ran on the workflow's default is not repeated.
 
-A paused run still waits when the binary says so (`awaits_answer` in
-`nika trace ls --json`). A binary that does not say is read as before: a
-pause another trace names as the run it continued (`resumed_from`) is
-taken as answered.
+Whether a paused run still waits is the binary's to say (`awaits_answer`
+in `nika trace ls --json`): this script holds no rule of its own. With a
+binary that does not say, every paused run is listed as waiting.
 
 A trace line that is JSON without being an event is skipped: it never
 hides a run that waits. The search for the workflow file a run names is
@@ -202,9 +201,6 @@ def frames(path):
                 }
                 if event.get("kind") == "workflow_started":
                     started = fields
-                    execution = event.get("execution")
-                    uuid = execution.get("uuid") if isinstance(execution, dict) else ""
-                    started["_execution"] = uuid if isinstance(uuid, str) else ""
                 elif event.get("kind") == "workflow_paused":
                     paused = fields
     except OSError:
@@ -265,23 +261,18 @@ def given_inputs(started):
 
 def pending(project):
     traces = trace_store(project)
-    continued = {t.get("resumed_from") for t in traces if isinstance(t.get("resumed_from"), str) and t.get("resumed_from")}
     waiting = []
     files = None
     for trace in traces:
         if trace.get("state") != "paused":
             continue
-        # The binary's own word, when it gives one: an answered pause is not listed.
-        said = trace.get("awaits_answer")
-        if said is False:
+        # The binary's own word: an answered pause is not listed. Without it, the pause waits.
+        if trace.get("awaits_answer") is False:
             continue
         path = inside_trace_store(project, trace.get("path"))
         if path is None:
             continue
         started, paused = frames(path)
-        execution = str(started.get("_execution") or "").replace("-", "")
-        if said is not True and execution and execution in continued:
-            continue
         try:
             minted = int(paused.get("approval_minted_at_ms", 0)) / 1000
             ttl = int(paused.get("approval_ttl_seconds", 0))

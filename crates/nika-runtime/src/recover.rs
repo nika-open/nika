@@ -25,18 +25,19 @@
 //!    judges the producer's final state, never a missing record.
 //! 5. **Forced rounds** ([`break_stall`] · [`resolve_at_end`]) — when,
 //!    after the last wave, every held task waits on a park (a stall), and
-//!    again at the end of the run, the parks of every SINK loop of the
-//!    wait graph (recoveries awaiting one another, directly or through a
-//!    held task, and nothing outside the loop that could still settle)
-//!    resolve together against the records where their loop's members
-//!    read as their PRE-recovery FAILED record (recovery never rewrites
-//!    the referent's history), and a recover target that never ran stays
-//!    unresolved. Then the covered parks drain, and the next round goes
-//!    on: a loop that awaits a task outside it waits until that task
-//!    settled, and a park on no loop reads its target's real record, hold
-//!    or no hold. At the budget or operator boundary
-//!    ([`resolve_at_abort`]) every park is forced at once. Bounded by task
-//!    count — nothing hangs.
+//!    again at the end of the run, the fewest parks of every SINK loop of
+//!    the wait graph (recoveries awaiting one another, directly or
+//!    through a held task, and nothing outside the loop that could still
+//!    settle) resolve together against the records where their loop's
+//!    members read as their PRE-recovery FAILED record (recovery never
+//!    rewrites the referent's history): first those that await only
+//!    parks, all of them only when each awaits a held task (a recover
+//!    target that never ran stays unresolved). Then the covered parks
+//!    drain, a freed held task runs, and the next round goes on: a loop
+//!    that awaits a task outside it waits until that task settled, and a
+//!    park on no loop reads its target's real record, hold or no hold.
+//!    At the budget or operator boundary ([`resolve_at_abort`]) every
+//!    park is forced at once. Bounded by task count — nothing hangs.
 //!
 //! Determinism: parks and holds mutate only on the sequential settle
 //! spine, the side table is a `BTreeMap` (task-id order), and resolution
@@ -468,8 +469,8 @@ pub(crate) fn break_stall(
 }
 
 /// The one rule of the stall and of the end of a run: drain what the
-/// records cover, and while `blocked` holds, force the parks of every
-/// sink loop together ([`ParkedRecoveries::sink_parks`] ·
+/// records cover, and while `blocked` holds, force the fewest parks of
+/// every sink loop together ([`ParkedRecoveries::sink_parks`] ·
 /// [`force_resolve`]), then drain again. A loop that awaits a task outside
 /// it waits until that task settled, and a park on no loop is never
 /// forced: it drains with its target's real record, hold or no hold.

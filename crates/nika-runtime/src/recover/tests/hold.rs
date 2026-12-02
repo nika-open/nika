@@ -9,6 +9,7 @@
 //! (`base` → `mid` → `source`), so it settles in a LATER wave than the
 //! dependent's, which is the shape the older await tests never built.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use nika_kernel::process::{ShellCommand, ShellError, ShellResult};
@@ -932,6 +933,125 @@ tasks:
         );
         assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
     }
+}
+
+/// A loop through a held task forces the fewest recoveries: `f` reads
+/// `x`, `x` needs `g`, and `g` reads `f`. Only `g` reads a recovery (`f`,
+/// as failed, as recoveries that read each other do); `f` reads a task
+/// that has not run. Forcing `g` alone lets `x` run, and `f` then
+/// recovers with `x`'s real output.
+#[tokio::test]
+async fn a_loop_through_a_held_task_forces_the_recovery_that_reads_a_recovery() {
+    let yaml = r#"
+nika: recover-hold-fewest
+permits: { exec: true }
+tasks:
+  f:
+    exec: { shell: "exit 1" }
+    on_error:
+      recover: ${{ tasks.x.output }}
+  g:
+    exec: { shell: "exit 2" }
+    on_error:
+      recover: ${{ tasks.f.status }}
+  x:
+    with: { v: "${{ tasks.g.output }}" }
+    exec: { command: ["x", "${{ with.v }}"] }
+"#;
+    for cap in [Some(1), None] {
+        let shell = MockShell::new()
+            .enqueue_fail(1, "f boom")
+            .enqueue_fail(2, "g boom")
+            .enqueue_ok("xv\n");
+        let mut rig = Rig::new(shell.clone());
+        rig.cap = cap;
+        let (outcome, events) = run_rig(yaml, rig).await;
+
+        assert!(
+            outcome.ok,
+            "cap {cap:?}: f = {:?} {:?}",
+            outcome.records["f"].status, outcome.records["f"].error
+        );
+        let read = |id: &str| {
+            (
+                outcome.records[id].cause,
+                outcome.records[id].output.clone(),
+            )
+        };
+        let recovered = |text: &str| (TerminalCause::Recovered, Value::String(text.into()));
+        assert_eq!(read("g"), recovered("failure"), "`g` reads `f` as failed");
+        assert_eq!(
+            read("x"),
+            (TerminalCause::Normal, Value::String("xv".into()))
+        );
+        assert_eq!(read("f"), recovered("xv"), "`f` recovers with `x`'s output");
+        assert_eq!(
+            calls(&shell)[2],
+            vec!["x".to_owned(), "failure".to_owned()],
+            "`x` ran on `g`'s recovered value"
+        );
+        for id in ["f", "g", "x"] {
+            assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
+        }
+        let order = [
+            frame_at(&events, EventKind::TaskCompleted, "g"),
+            frame_at(&events, EventKind::TaskStarted, "x"),
+            frame_at(&events, EventKind::TaskCompleted, "x"),
+            frame_at(&events, EventKind::TaskStarted, "f"),
+        ];
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "cap {cap:?}: {order:?}"
+        );
+    }
+}
+
+/// The work of one forced round is linear. A loop `a`↔`b` with a chain of
+/// 5000 recoveries behind it (`t1` reads `a`, each `t<k>` reads the one
+/// before) has one sink, `a` and `b`, found in exactly V+E steps (a node
+/// entered or an edge followed), where a search per node would take
+/// about N²/2.
+#[test]
+fn a_round_finds_the_sink_loop_in_linear_steps() {
+    const CHAIN: usize = 5000;
+    let names: Vec<String> = (1..=CHAIN).map(|k| format!("t{k}")).collect();
+    let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    next.insert("a", vec!["b"]);
+    next.insert("b", vec!["a"]);
+    for (k, name) in names.iter().enumerate() {
+        let before = if k == 0 { "a" } else { names[k - 1].as_str() };
+        next.insert(name.as_str(), vec![before]);
+    }
+    let edges: usize = next.values().map(Vec::len).sum();
+    let (sinks, steps) = crate::recover::hold::sink_loops(&next);
+
+    assert_eq!(sinks.keys().copied().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(sinks["a"], sinks["b"], "one loop");
+    assert_eq!(steps, next.len() + edges, "each node and edge once");
+    assert_eq!(steps, 2 * (CHAIN + 2));
+}
+
+/// The search is iterative: a single loop of 100 000 waits (deeper than a
+/// recursive search's stack could follow) is found whole, still in V+E
+/// steps.
+#[test]
+fn a_very_long_loop_is_found_without_recursion() {
+    const LENGTH: usize = 100_000;
+    let names: Vec<String> = (0..LENGTH).map(|k| format!("c{k:06}")).collect();
+    let next: BTreeMap<&str, Vec<&str>> = names
+        .iter()
+        .enumerate()
+        .map(|(k, name)| (name.as_str(), vec![names[(k + 1) % LENGTH].as_str()]))
+        .collect();
+    let (sinks, steps) = crate::recover::hold::sink_loops(&next);
+
+    assert_eq!(sinks.len(), LENGTH, "every node is on the loop");
+    assert_eq!(
+        sinks.values().collect::<BTreeSet<_>>().len(),
+        1,
+        "a single loop"
+    );
+    assert_eq!(steps, 2 * LENGTH);
 }
 
 /// The empty-pass fallback of the admission: no held task is free and no

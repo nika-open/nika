@@ -16,7 +16,7 @@
 //! awaits that still waits itself (parked or held), and a held task at
 //! each such producer.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::source::Spanned;
@@ -77,36 +77,45 @@ impl ParkedRecoveries {
         })
     }
 
-    /// The parks the next forced round resolves, in task-id order: those
-    /// of every SINK loop of the wait graph, a strongly connected
-    /// component that no wait edge leaves (recoveries awaiting one
+    /// The parks the next forced round resolves, in task-id order. Only
+    /// the SINK loops of the wait graph are forced: the strongly connected
+    /// components that no wait edge leaves (recoveries awaiting one
     /// another, directly or through a held task, and nothing outside the
     /// loop that could still settle). A loop that also awaits a task
     /// outside it is forced only once that task settled, and a park on no
     /// loop drains with its target's real record: round after round, the
-    /// sinks follow the reverse topological order of the condensation.
+    /// loops go in reverse topological order of the condensation.
+    ///
+    /// Within a sink loop, the fewest parks: first those that await only
+    /// parks (they read the loop's other recoveries as failed, as
+    /// recoveries that read each other always did), which can free a held
+    /// task of the loop to run, so a park that awaits it then drains with
+    /// its real record. Only when no park of the loop qualifies (each one
+    /// awaits a held task) are they all forced, and a target that never
+    /// ran is unresolved.
+    ///
     /// Once the covered parks drained, a stall or the end of a run always
     /// holds a sink loop with a park (every waiting task waits on another
     /// one, and held tasks alone cannot close a loop: that would be a
     /// precedence cycle, which the checker refuses). Should none be found,
-    /// every park is named.
+    /// every park is named. One round is O(V+E) ([`sink_loops`]).
     pub(crate) fn sink_parks(&self, wf: &RawWorkflow) -> Vec<String> {
         let next = self.wait_graph(wf);
-        let reach: BTreeMap<&str, BTreeSet<&str>> =
-            next.keys().map(|&id| (id, reachable(&next, id))).collect();
-        let reaches = |from: &str, to: &str| {
-            from == to || reach.get(from).is_some_and(|seen| seen.contains(to))
+        let (loop_of, _) = sink_loops(&next);
+        let is_park = |id: &str| self.entries.contains_key(id);
+        let reads_parks = |id: &str| {
+            next.get(id)
+                .is_some_and(|targets| targets.iter().all(|&target| is_park(target)))
         };
-        let in_sink = |id: &str| {
-            reach
-                .get(id)
-                .is_some_and(|seen| seen.iter().all(|&other| reaches(other, id)))
-        };
-        let parks: Vec<String> = self
-            .entries
-            .keys()
-            .filter(|id| in_sink(id.as_str()))
-            .cloned()
+        let first: BTreeSet<usize> = loop_of
+            .iter()
+            .filter(|&(&id, _)| is_park(id) && reads_parks(id))
+            .map(|(_, &number)| number)
+            .collect();
+        let parks: Vec<String> = loop_of
+            .iter()
+            .filter(|&(&id, number)| is_park(id) && (!first.contains(number) || reads_parks(id)))
+            .map(|(&id, _)| id.to_owned())
             .collect();
         if parks.is_empty() {
             return self.entries.keys().cloned().collect();
@@ -133,16 +142,120 @@ impl ParkedRecoveries {
     }
 }
 
-/// Every node reachable from `start` over at least one edge of `next`.
-fn reachable<'a>(next: &BTreeMap<&'a str, Vec<&'a str>>, start: &str) -> BTreeSet<&'a str> {
-    let mut seen = BTreeSet::new();
-    let mut queue: VecDeque<&str> = next.get(start).into_iter().flatten().copied().collect();
-    while let Some(node) = queue.pop_front() {
-        if seen.insert(node) {
-            queue.extend(next.get(node).into_iter().flatten().copied());
+/// The loops of a wait graph that no edge leaves (its sink strongly
+/// connected components): each of their nodes mapped to its loop's
+/// number, in node order, and the steps the search took (a node entered
+/// or an edge followed: exactly V+E). One iterative Tarjan pass, so a
+/// long chain cannot exhaust the stack.
+pub(super) fn sink_loops<'a>(
+    next: &BTreeMap<&'a str, Vec<&'a str>>,
+) -> (BTreeMap<&'a str, usize>, usize) {
+    let slot: BTreeMap<&str, usize> = next.keys().enumerate().map(|(i, &id)| (id, i)).collect();
+    let edges: Vec<Vec<usize>> = next
+        .values()
+        .map(|targets| {
+            targets
+                .iter()
+                .filter_map(|t| slot.get(t).copied())
+                .collect()
+        })
+        .collect();
+    let mut search = Tarjan::new(edges.len());
+    for root in 0..edges.len() {
+        search.visit(root, &edges);
+    }
+    let mut leaves = vec![false; search.found];
+    for (node, targets) in edges.iter().enumerate() {
+        for &target in targets {
+            if search.component[node] != search.component[target] {
+                leaves[search.component[node]] = true;
+            }
         }
     }
-    seen
+    let sinks = next
+        .keys()
+        .zip(&search.component)
+        .filter(|&(_, &number)| !leaves[number])
+        .map(|(&id, &number)| (id, number))
+        .collect();
+    (sinks, search.steps)
+}
+
+/// Tarjan's strongly connected components, iterative (an explicit call
+/// stack of `(node, next edge)`): every node is entered once and every
+/// edge followed once.
+struct Tarjan {
+    /// Discovery number of each node (`usize::MAX`: not entered yet).
+    order: Vec<usize>,
+    low: Vec<usize>,
+    on_stack: Vec<bool>,
+    /// Component number of each node, numbered as they close.
+    component: Vec<usize>,
+    stack: Vec<usize>,
+    calls: Vec<(usize, usize)>,
+    entered: usize,
+    found: usize,
+    steps: usize,
+}
+
+impl Tarjan {
+    fn new(count: usize) -> Self {
+        Self {
+            order: vec![usize::MAX; count],
+            low: vec![0; count],
+            on_stack: vec![false; count],
+            component: vec![usize::MAX; count],
+            stack: Vec::new(),
+            calls: Vec::new(),
+            entered: 0,
+            found: 0,
+            steps: 0,
+        }
+    }
+
+    fn enter(&mut self, node: usize) {
+        self.order[node] = self.entered;
+        self.low[node] = self.entered;
+        self.entered += 1;
+        self.stack.push(node);
+        self.on_stack[node] = true;
+        self.calls.push((node, 0));
+        self.steps += 1;
+    }
+
+    fn visit(&mut self, root: usize, edges: &[Vec<usize>]) {
+        if self.order[root] != usize::MAX {
+            return;
+        }
+        self.enter(root);
+        while let Some(top) = self.calls.last_mut() {
+            let node = top.0;
+            if let Some(&target) = edges[node].get(top.1) {
+                top.1 += 1;
+                self.steps += 1;
+                if self.order[target] == usize::MAX {
+                    self.enter(target);
+                } else if self.on_stack[target] {
+                    self.low[node] = self.low[node].min(self.order[target]);
+                }
+                continue;
+            }
+            self.calls.pop();
+            if let Some(&(parent, _)) = self.calls.last() {
+                self.low[parent] = self.low[parent].min(self.low[node]);
+            }
+            if self.low[node] == self.order[node] {
+                while let Some(member) = self.stack.pop() {
+                    self.on_stack[member] = false;
+                    self.component[member] = self.found;
+                    if member == node {
+                        break;
+                    }
+                }
+                self.found += 1;
+            }
+        }
+    }
 }
 
 /// The ids a task can wait on: every parked task and every held one.

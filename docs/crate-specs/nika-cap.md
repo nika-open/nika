@@ -273,6 +273,15 @@ error text the consumer's refusal contains. The three evaluators run every
 probe; the checker compiles every program and loads every shadow. Both are
 additive constants, and the crate keeps no jaq dependency.
 
+`jq_error_within_bound(message)` (`jq_error.rs`) is the bound a run keeps on
+the message of a jq runtime error. jq quotes the value it failed on whole
+(`cannot use <value> as string`), and a value has no bound: a message over 240
+characters keeps its first 200 and its last 40, an ellipsis between them, and
+states its length. The two evaluators of a run call it, the `nika:jq` builtin
+and a task's `extract:` bindings; the compiler's verified transform, which
+runs a program over the example its seat wrote, reports jq's message as it is.
+The function reads text only, so the crate still keeps no jaq dependency.
+
 ---
 
 ### 3.5 Task-bound filesystem arguments (0.123 compiler slice A2)

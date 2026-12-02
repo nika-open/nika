@@ -34,6 +34,7 @@ mod hash;
 mod http_client;
 mod integrity;
 mod jq_bound;
+mod jq_error;
 mod permits;
 mod shape;
 pub mod sink;
@@ -81,6 +82,8 @@ pub use fit::{expand_home_grant, glob_admits, lexically_normalize};
 pub use jq_bound::{
     JqBound, JqEvalBound, MAX_JQ_PROGRAM_BYTES, MAX_JQ_PROGRAM_DEPTH, jq_program_bound,
 };
+// The bound every jq seam of a run keeps on the message of a runtime error, which quotes a value.
+pub use jq_error::jq_error_within_bound;
 // P3 B5 · the harness permission-bridge judge (the pure half — the
 // wire facts' translation into the declared boundary's verdict).
 pub use fetch_response::fetch_response_statuses;

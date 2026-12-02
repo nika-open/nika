@@ -6,13 +6,16 @@
 // carve-out as resume_e2e.rs).
 #![allow(clippy::disallowed_types)]
 
-//! #1968 · `nika trace rm --all` on a chain of pauses.
+//! #1968 · chains of pauses on the real binary.
 //!
 //! A run that pauses twice leaves two journals: the first pause, answered,
 //! and the run that continued it and waits at the second gate. `rm --all`
 //! removes the answered pause and keeps the one that waits. This suite
 //! establishes what the kept journal is worth alone: it resumes, and the
 //! tasks the removed journal had settled are served from the kept one.
+//!
+//! A resume that fails before the gate passes the pause on: the run resumed
+//! from that failed one answers the pause in its place.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -71,10 +74,11 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf8")
 }
 
-/// The journals the project holds, by name.
+/// The journals the project holds, by name (none before its first run).
 fn journals(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir.join(".nika").join("traces"))
-        .expect("trace dir")
+        .into_iter()
+        .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name.ends_with(".ndjson"))
@@ -172,4 +176,120 @@ fn a_waiting_pause_resumes_after_rm_all_removed_the_pause_it_answered() {
         said.contains("resumed · 3 skipped (cache hit) · 2 ran live"),
         "{said}"
     );
+}
+
+/// A gate after a task that fails when the input `ok` is false, and the
+/// action the gate guards.
+const PASS_ON: &str = r#"nika: pass-on
+inputs:
+  ok: { type: bool, default: true }
+permits:
+  tools: ["nika:jq", "nika:prompt"]
+tasks:
+  before:
+    invoke: { tool: "nika:jq", args: { input: "${{ inputs.ok }}", expression: 'if . then "before" else error("not ok") end' } }
+  gate:
+    after: { before: success }
+    invoke: { tool: "nika:prompt", args: { message: "Go?" } }
+  act:
+    with: { ok: "${{ tasks.gate.output }}" }
+    when: ${{ with.ok == true }}
+    invoke: { tool: "nika:jq", args: { input: 3, expression: '"acted"' } }
+outputs:
+  acted: ${{ tasks.act.output }}
+"#;
+
+/// Run `nika run pass.nika --no-gc` with `args` and the exit code it must
+/// end with; returns the journal the run added.
+fn leg(dir: &Path, args: &[&str], code: i32) -> String {
+    let before = journals(dir);
+    let run = nika(dir, &[&["run", "pass.nika", "--no-gc"][..], args].concat());
+    assert_eq!(run.status.code(), Some(code), "{}", text(&run.stderr));
+    (journals(dir).into_iter())
+        .find(|name| !before.contains(name))
+        .expect("the run's journal")
+}
+
+/// The pause at `gate`, then its resume with `ok=false`, which fails at the
+/// task before the gate. Returns the two journals, in that order.
+fn passed_on(dir: &Path) -> (String, String) {
+    std::fs::write(dir.join("pass.nika"), PASS_ON).expect("workflow");
+    let pause = leg(dir, &[], 4);
+    let from = format!(".nika/traces/{pause}");
+    let resumed = [
+        "--resume",
+        &from,
+        "--var",
+        "ok=false",
+        "--answer",
+        "gate=true",
+    ];
+    let cut = leg(dir, &resumed, 1);
+    let mut listed = vec![(pause.clone(), true), (cut.clone(), false)];
+    listed.sort();
+    assert_eq!(awaiting(dir), listed, "the failed run answered nothing");
+    (pause, cut)
+}
+
+/// The run resumed from a resume that failed before the gate answers the
+/// pause in its place. Resumed without the answer, it asks again and only
+/// it waits; resumed in turn with the answer, the run completes, nothing
+/// waits, and `trace rm --all` removes the whole chain.
+#[test]
+fn a_pause_is_passed_on_through_a_resume_that_failed_before_its_gate() {
+    let dir = project("passed-on");
+    let (pause, cut) = passed_on(&dir);
+    let from = format!(".nika/traces/{cut}");
+    let again = leg(&dir, &["--resume", &from, "--var", "ok=true"], 4);
+    let mut listed = vec![
+        (pause.clone(), false),
+        (cut.clone(), false),
+        (again.clone(), true),
+    ];
+    listed.sort();
+    assert_eq!(
+        awaiting(&dir),
+        listed,
+        "only the run that asked again waits"
+    );
+
+    let from = format!(".nika/traces/{again}");
+    let answer = [
+        "--resume",
+        &from,
+        "--var",
+        "ok=true",
+        "--answer",
+        "gate=true",
+    ];
+    let done = leg(&dir, &answer, 0);
+    let mut listed = vec![(pause, false), (cut, false), (again, false), (done, false)];
+    listed.sort();
+    assert_eq!(awaiting(&dir), listed, "nothing waits");
+
+    let removed = nika(&dir, &["trace", "rm", "--all"]);
+    let said = text(&removed.stdout) + &text(&removed.stderr);
+    assert!(said.contains("removed 4 trace(s)"), "{said}");
+    assert_eq!(journals(&dir), Vec::<String>::new());
+}
+
+/// The run resumed from a resume that failed before the gate, given the
+/// answer, settles the gate and completes: the pause reads answered.
+#[test]
+fn a_pause_is_answered_by_a_run_resumed_from_a_failed_resume() {
+    let dir = project("answered-through");
+    let (pause, cut) = passed_on(&dir);
+    let from = format!(".nika/traces/{cut}");
+    let answer = [
+        "--resume",
+        &from,
+        "--var",
+        "ok=true",
+        "--answer",
+        "gate=true",
+    ];
+    let done = leg(&dir, &answer, 0);
+    let mut listed = vec![(pause, false), (cut, false), (done, false)];
+    listed.sort();
+    assert_eq!(awaiting(&dir), listed, "nothing waits");
 }

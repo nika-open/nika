@@ -18,7 +18,10 @@
 //! for its reason, removed before it. A chain of pauses goes with its
 //! last leg; while that leg is itself a pause that waits, the whole chain
 //! stays. A pause whose continuation ended before the gate, is gone, or
-//! cannot be read, waits again.
+//! cannot be read, waits again. A continuation that ended before the gate
+//! passes the pause on to the run resumed from it: it is a child of the
+//! pause, kept while the pause stays, and goes with it, removed after it
+//! and before the run that answered it ([`remove_in_order`]).
 //!
 //! A failure outranks a success, so a batch of successful runs never
 //! rotates or budgets the evidence of a failure away:
@@ -46,7 +49,7 @@
 //! - a child goes only with its root, for the root's reason, and stays
 //!   while its root stays, past the age cap too; a child several roots
 //!   reach goes with the last of them, and a paused child that still
-//!   waits never goes;
+//!   waits never goes, nor does a leg that passes it on;
 //! - the budget removes a whole run, the root with its children and
 //!   their bytes, at the root's place in its order;
 //! - a child whose parent is gone from disk is an ordinary trace;
@@ -72,6 +75,9 @@ use std::time::{Duration, SystemTime};
 
 use crate::liveness::Liveness;
 use crate::store::{self, Continuations, TraceMeta, TraceState};
+
+mod removal;
+pub use removal::remove_in_order;
 
 /// The `traces.keep` rung, file-side (D-2026-08-11-N5) — discovery
 /// from `start`, mapped onto the SAME age-cap semantics the env var
@@ -347,8 +353,9 @@ pub fn plan(traces: &[TraceMeta], cfg: &RetentionConfig, now: SystemTime) -> Vec
 
 /// The runs a scan holds: each root with the child traces its citations
 /// reach, at any depth. A run cites the child traces it started, and the
-/// pause it answered (#1968). A trace no scanned trace cites is a root,
-/// and so is a cited one no root reaches (a cycle).
+/// pause it answered (#1968); a pause cites the legs that passed it on. A
+/// trace no scanned trace cites is a root, and so is a cited one no root
+/// reaches (a cycle).
 struct Runs {
     /// The roots whose citations reach each trace, in index order: empty
     /// for a root.
@@ -377,9 +384,16 @@ impl Runs {
             })
             .collect();
         // The pause a run answered is its child too: it goes with that run.
+        // A leg that passed a pause on is the pause's child: it stays while
+        // the pause stays, and goes with the run that answered it.
         for pause in 0..traces.len() {
             for &leg in answers.by(pause) {
                 cites[leg].push(pause);
+            }
+        }
+        for leg in 0..traces.len() {
+            if let Some(pause) = answers.passes_on(leg) {
+                cites[pause].push(leg);
             }
         }
         let mut is_child = vec![false; traces.len()];
@@ -410,7 +424,8 @@ impl Runs {
 
     /// Why trace `i` goes once the roots in `marked` go: a root by its own
     /// mark, a child once every root that reaches it is marked, for the
-    /// first one's reason. A paused child that still waits never goes.
+    /// first one's reason. A paused child that still waits never goes, nor
+    /// does a leg that passes it on.
     fn goes(
         &self,
         i: usize,
@@ -420,7 +435,9 @@ impl Runs {
         if self.is_root(i) {
             return marked.get(&i).copied();
         }
-        if answers.awaits_answer(i) {
+        let passes_a_waiting_pause =
+            (answers.passes_on(i)).is_some_and(|p| answers.awaits_answer(p));
+        if answers.awaits_answer(i) || passes_a_waiting_pause {
             return None;
         }
         let reasons: Option<Vec<Reason>> = self.roots_of[i]
@@ -573,9 +590,10 @@ impl GcReport {
 ///
 /// Fail-open per file: a removal that errors (a vanished file · a
 /// permission wall) leaves that trace counted as kept, with the children
-/// it cites, and continues — never an error, never a veto on the run. An
-/// answered pause goes before the run that answered it, and a pause whose
-/// removal errors keeps that run.
+/// it cites, and continues — never an error, never a veto on the run. The
+/// order is [`remove_in_order`]'s: an answered pause goes before the legs
+/// that passed it on, and they before the run that answered it; a removal
+/// that errors keeps every later member of that chain.
 #[must_use = "a successful collection MUST speak its line (D2) — dropping the report is silent deletion"]
 pub fn collect(dir: &Path, cfg: &RetentionConfig, now: SystemTime) -> Option<GcReport> {
     collect_by(dir, cfg, now, &mut |path| {
@@ -588,45 +606,9 @@ pub fn collect(dir: &Path, cfg: &RetentionConfig, now: SystemTime) -> Option<GcR
     })
 }
 
-/// The pause each run answered ([`Continuations::by`], read from the run's
-/// side): a run names at most one.
-fn answered_by(answers: &Continuations, traces: usize) -> BTreeMap<usize, usize> {
-    (0..traces)
-        .flat_map(|pause| answers.by(pause).iter().map(move |&leg| (leg, pause)))
-        .collect()
-}
-
-/// The order a collection removes its planned traces in. Answered pauses
-/// first, the earliest of a chain first: a pause goes before the run that
-/// answered it, so a collection that stops midway never leaves a pause
-/// standing without that run (it would read as waiting, and answering it
-/// would run again what the run already did). Then the roots, then the
-/// children they cite.
-fn removal_order(
-    runs: &Runs,
-    answers: &Continuations,
-    answered: &BTreeMap<usize, usize>,
-    planned: &BTreeMap<usize, Reason>,
-) -> Vec<(usize, Reason)> {
-    // How many pauses a trace's own answers reach, down its chain. The
-    // links hold no loop; the bound is a second guard.
-    let depth = |i: usize| {
-        std::iter::successors(Some(i), |at| answered.get(at).copied())
-            .take(planned.len() + 1)
-            .count()
-    };
-    let (mut pauses, rest): (Vec<_>, Vec<_>) = planned
-        .iter()
-        .map(|(&i, &reason)| (i, reason))
-        .partition(|&(i, _)| !answers.by(i).is_empty());
-    pauses.sort_by_key(|&(i, _)| depth(i));
-    let (roots, children): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&(i, _)| runs.is_root(i));
-    pauses.into_iter().chain(roots).chain(children).collect()
-}
-
 /// [`collect`], removing each journal through `remove` (true when it is
-/// gone): the order and the holds are decided here, the removal is the
-/// caller's.
+/// gone): the order and the holds are [`remove_in_order`]'s, the removal is
+/// the caller's.
 fn collect_by(
     dir: &Path,
     cfg: &RetentionConfig,
@@ -634,35 +616,21 @@ fn collect_by(
     remove: &mut dyn FnMut(&Path) -> bool,
 ) -> Option<GcReport> {
     let traces = store::scan(dir);
-    let answers = Continuations::of(&traces);
-    let runs = Runs::of(&traces, &answers);
     let planned: BTreeMap<usize, Reason> = plan(&traces, cfg, now).into_iter().collect();
-    let answered = answered_by(&answers, traces.len());
-    let mut removed: BTreeMap<usize, Reason> = BTreeMap::new();
-    for (i, reason) in removal_order(&runs, &answers, &answered, &planned) {
-        // A run stays while the pause it answered stays with no other run
-        // left to answer it: that pause would read as waiting again.
-        let orphans = answered.get(&i).is_some_and(|pause| {
-            !removed.contains_key(pause)
-                && !(answers.by(*pause).iter()).any(|&leg| leg != i && !planned.contains_key(&leg))
-        });
-        // A cited child goes only once every root that cites it went, so
-        // a root whose removal failed keeps its children. An answered
-        // pause goes before the run that answered it instead.
-        let cited = answers.by(i).is_empty()
-            && (runs.roots_of[i].iter()).any(|root| !removed.contains_key(root));
-        if !orphans && !cited && remove(&traces[i].path) {
-            removed.insert(i, reason);
-        }
-    }
+    let chosen: BTreeSet<usize> = planned.keys().copied().collect();
+    let removed = remove_in_order(&traces, &chosen, remove);
     if removed.is_empty() {
         return None;
     }
-    let count = |r: Reason| removed.values().filter(|&&v| v == r).count();
+    let count = |r: Reason| {
+        (removed.iter())
+            .filter(|i| planned.get(i) == Some(&r))
+            .count()
+    };
     let kept_bytes = traces
         .iter()
         .enumerate()
-        .filter(|(i, _)| !removed.contains_key(i))
+        .filter(|(i, _)| !removed.contains(i))
         .map(|(_, t)| t.bytes)
         .sum();
     Some(GcReport::new(

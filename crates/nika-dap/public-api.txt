@@ -4721,6 +4721,7 @@ pub fn nika_dap::retention::collect(dir: &std::path::Path, cfg: &nika_dap::reten
 pub fn nika_dap::retention::newest_per_workflow(traces: &[nika_dap::store::TraceMeta]) -> alloc::collections::btree::set::BTreeSet<usize>
 pub fn nika_dap::retention::plan(traces: &[nika_dap::store::TraceMeta], cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime) -> alloc::vec::Vec<(usize, nika_dap::retention::Reason)>
 pub fn nika_dap::retention::prune_claims(home: &std::path::Path, cfg: &nika_dap::retention::RetentionConfig, now: std::time::SystemTime) -> core::option::Option<usize>
+pub fn nika_dap::retention::remove_in_order(traces: &[nika_dap::store::TraceMeta], chosen: &alloc::collections::btree::set::BTreeSet<usize>, remove: &mut dyn core::ops::function::FnMut(&std::path::Path) -> bool) -> alloc::collections::btree::set::BTreeSet<usize>
 pub mod nika_dap::seal
 #[non_exhaustive] pub enum nika_dap::seal::KeyFile
 pub nika_dap::seal::KeyFile::Absent

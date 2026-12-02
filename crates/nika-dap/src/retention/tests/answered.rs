@@ -3,7 +3,8 @@
 
 //! #1968 · an answered pause is a child of the run that continued it: it
 //! goes with that run, for that run's reason, and a pause nobody continued
-//! is still never removed.
+//! is still never removed. A leg that passed a pause on is the pause's
+//! child: it stays while the pause stays.
 
 use super::*;
 use crate::store::tests::{written_leg, written_run};
@@ -275,8 +276,9 @@ fn a_collection_removes_an_answered_pause_written_by_the_journal_writer() {
 }
 
 /// A pause whose only continuation failed before the gate was answered by
-/// nobody: the failed run ages out on its own and the pause is never
-/// marked. The same run failing after the gate takes the pause with it.
+/// nobody: the pause is never marked, and the failed run, which passes it
+/// on, stays with it. The same run failing after the gate takes the pause
+/// with it.
 #[test]
 fn a_pause_outlives_the_run_that_failed_before_its_gate() {
     let failed = TraceState::Failed;
@@ -289,8 +291,8 @@ fn a_pause_outlives_the_run_that_failed_before_its_gate() {
     };
     assert_eq!(
         plan_names(&store(&["step"]), &caps(10, 1)),
-        each(&["leg"], Reason::Aged),
-        "the run failed before the gate: nobody answered the pause"
+        BTreeMap::new(),
+        "the run failed before the gate: nobody answered the pause, which keeps that run"
     );
     assert_eq!(
         plan_names(&store(&["step", "gate"]), &caps(10, 1)),
@@ -381,4 +383,105 @@ fn a_pause_whose_removal_fails_keeps_the_run_that_answered_it() {
         "the first pause goes; the second stays, with the run that answered it"
     );
     assert!(second.exists() && last.exists());
+}
+
+/// A pause passed on through a leg that failed before its gate: that leg
+/// stays while the pause stays, past every cap of its own, and goes with
+/// the run that answered the pause in its place, for that run's reason.
+#[test]
+fn a_leg_that_passed_a_pause_on_stays_while_the_pause_stays() {
+    let cut = || cut_leg("cut", TraceState::Failed, "b", "a", 80 * DAY, &["step"]);
+    let waiting = vec![
+        run("pause", PAUSED, "a", 90 * DAY),
+        cut(),
+        run("newest", OK, "z", 3_600),
+    ];
+    assert_eq!(
+        plan_names(&waiting, &caps(0, 1)),
+        BTreeMap::new(),
+        "the pause still waits: the leg that passed it on stays"
+    );
+    let answered = vec![
+        run("pause", PAUSED, "a", 90 * DAY),
+        cut(),
+        leg("leg", OK, "c", "b", 70 * DAY),
+        run("newest", OK, "z", 3_600),
+    ];
+    assert_eq!(
+        plan_names(&answered, &caps(0, 1)),
+        each(&["cut", "leg", "pause"], Reason::Rotated),
+        "the run that answered the pause rotates and takes the chain with it"
+    );
+    assert_eq!(
+        plan_names(&answered, &caps(10, 365)),
+        BTreeMap::new(),
+        "a kept answer keeps its chain"
+    );
+    let asked_again = vec![
+        run("pause", PAUSED, "a", 90 * DAY),
+        cut(),
+        leg("again", PAUSED, "c", "b", 70 * DAY),
+        run("newest", OK, "z", 3_600),
+    ];
+    assert_eq!(
+        plan_names(&asked_again, &caps(0, 1)),
+        BTreeMap::new(),
+        "the leg that asked again waits: the whole chain stays"
+    );
+}
+
+/// A chain written by the journal writer, oldest first: a pause, the run
+/// resumed from it that failed before the gate, the run resumed from that
+/// one that settled the gate and ended, and a newer run. Returns the
+/// first three journals.
+fn written_pass_on(dir: &Path) -> [PathBuf; 3] {
+    let days = |d: u64| Duration::from_secs(d * DAY);
+    let done = EventKind::WorkflowCompleted;
+    let link = |path: &Path| {
+        (store::scan(dir).into_iter())
+            .find(|t| t.path == path)
+            .and_then(|t| t.run_id)
+            .expect("the journal names its run")
+    };
+    let pause = written_run(dir, "gatey", EventKind::WorkflowPaused, None, days(90));
+    let failed = (None, EventKind::WorkflowFailed);
+    let cut = written_leg(dir, "gatey", failed, Some(&link(&pause)), days(85));
+    let last = written_run(dir, "gatey", done, Some(&link(&cut)), days(80));
+    written_run(dir, "gatey", done, None, Duration::from_secs(60));
+    [pause, cut, last]
+}
+
+/// A chain passed on is removed pause first, then the leg that passed it
+/// on, then the run that answered it.
+#[test]
+fn a_pause_passed_on_is_removed_before_the_legs_after_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let [pause, cut, last] = written_pass_on(dir.path());
+    assert_eq!(
+        removals(dir.path(), &[]),
+        [name_of(&pause), name_of(&cut), name_of(&last)]
+    );
+}
+
+/// A failed removal in a chain passed on keeps every later member: the
+/// pause still reads answered on the next scan.
+#[test]
+fn a_failed_removal_in_a_chain_passed_on_keeps_the_later_members() {
+    let dir = tempfile::tempdir().expect("dir");
+    let [pause, cut, last] = written_pass_on(dir.path());
+    assert_eq!(removals(dir.path(), &[&pause]), Vec::<String>::new());
+    assert!(pause.exists() && cut.exists() && last.exists());
+    let traces = store::scan(dir.path());
+    let answers = Continuations::of(&traces);
+    let waiting = (0..traces.len()).filter(|&i| answers.awaits_answer(i));
+    assert_eq!(waiting.count(), 0, "no pause of the chain reads as waiting");
+
+    let dir = tempfile::tempdir().expect("dir");
+    let [pause, cut, last] = written_pass_on(dir.path());
+    assert_eq!(
+        removals(dir.path(), &[&cut]),
+        [name_of(&pause)],
+        "the pause goes; the leg that passed it on stays, and so does the run after it"
+    );
+    assert!(cut.exists() && last.exists());
 }

@@ -15,20 +15,34 @@
 //! paused, at that gate or a later one, and so carries the question
 //! forward. A continuation that ended, or stopped, before the gate settled
 //! answered nothing: the question was put to nobody, and the pause waits.
+//!
+//! Such a leg passes the pause on. A run resumed from it continues the
+//! same question: the first leg down the chain that settled the gate, or
+//! paused, answers the pause, through every leg before it that answered
+//! nothing. Those legs stay what they are (a failed or stopped run).
+//!
+//! A pause frame that names no gate task (no released engine wrote one) is
+//! settled by a leg that completed its run, which got past every gate.
 
 use std::collections::BTreeMap;
 
 use super::{TraceMeta, TraceState};
 
+/// How many legs that answered nothing a pause passes on through: a leg
+/// further down its chain links nothing, and the pause reads as waiting.
+pub(crate) const PASS_ON: usize = 32;
+
 /// The answers of one scan: for each paused trace, the scanned traces that
 /// answered it, and whether it still waits for its answer.
 ///
-/// A trace continues a pause when it records the same workflow and names
-/// the pause's run id as its `resumed_from`, and no other scanned trace
-/// carries that run id. It answers the pause when it also settled the
-/// pause's gate task, or is itself paused (see the module doc). Links that
-/// close a loop are dropped (a journal is untrusted input, and a genuine
-/// continuation never names a later run).
+/// A trace continues another when it records the same workflow and names
+/// that trace's run id as its `resumed_from`, and no other scanned trace
+/// carries that run id. It answers a pause it continued when it also
+/// settled the pause's gate task, or is itself paused; otherwise it passes
+/// the pause on to the trace that continues it, at most [`PASS_ON`] legs
+/// down (see the module doc). Links that close a loop are dropped (a
+/// journal is untrusted input, and a genuine continuation never names a
+/// later run).
 ///
 /// An answer is what one read of one directory holds, never more: a
 /// continuation that cannot be read, that was removed, or that was written
@@ -40,6 +54,12 @@ pub struct Continuations {
     by: Vec<Vec<usize>>,
     /// Whether each trace is a pause nobody answered.
     waits: Vec<bool>,
+    /// The pause each trace passes on, when it continued one and answered
+    /// nothing.
+    passes: Vec<Option<usize>>,
+    /// The trace each trace continued, when it answers a pause or passes
+    /// one on: the one before it on the pause's chain.
+    after: Vec<Option<usize>>,
 }
 
 impl Continuations {
@@ -47,17 +67,30 @@ impl Continuations {
     /// answered, and by which traces. Indices are positions in `traces`.
     #[must_use]
     pub fn of(traces: &[TraceMeta]) -> Self {
-        let continues = without_loops(answered_pauses(traces));
+        let continued = without_loops(continued(traces));
         let mut by = vec![Vec::new(); traces.len()];
-        for (leg, pause) in continues.iter().enumerate() {
-            if let Some(pause) = *pause {
+        let mut passes = vec![None; traces.len()];
+        let mut after = vec![None; traces.len()];
+        for leg in 0..traces.len() {
+            let Some(pause) = pause_of(traces, &continued, leg) else {
+                continue;
+            };
+            after[leg] = continued[leg];
+            if answers(&traces[leg], &traces[pause]) {
                 by[pause].push(leg);
+            } else {
+                passes[leg] = Some(pause);
             }
         }
         let waits = (traces.iter().zip(&by))
             .map(|(trace, by)| trace.state == TraceState::Paused && by.is_empty())
             .collect();
-        Self { by, waits }
+        Self {
+            by,
+            waits,
+            passes,
+            after,
+        }
     }
 
     /// The scanned traces that answered the pause at `i`, in scan order.
@@ -73,12 +106,33 @@ impl Continuations {
     pub fn awaits_answer(&self, i: usize) -> bool {
         self.waits.get(i).copied().unwrap_or(false)
     }
+
+    /// The pause the trace at `i` passes on: it continued that pause,
+    /// directly or through legs that answered nothing, and answered
+    /// nothing itself. `None` for any other trace.
+    pub(crate) fn passes_on(&self, i: usize) -> Option<usize> {
+        self.passes.get(i).copied().flatten()
+    }
+
+    /// The trace the one at `i` continued, when `i` answers a pause or
+    /// passes one on: the trace before it on that pause's chain.
+    pub(crate) fn after(&self, i: usize) -> Option<usize> {
+        self.after.get(i).copied().flatten()
+    }
+
+    /// How many traces stand before the one at `i` on its chain of pauses
+    /// and legs ([`Self::after`], followed back).
+    pub(crate) fn depth(&self, i: usize) -> usize {
+        // The links hold no loop; the bound is a second guard.
+        std::iter::successors(self.after(i), |&at| self.after(at))
+            .take(self.after.len())
+            .count()
+    }
 }
 
-/// The pause each trace answered, when it did: a paused trace of the same
-/// workflow whose run id is the trace's `resumed_from`, carried by no other
-/// scanned trace, and whose gate the trace settled or carries forward.
-fn answered_pauses(traces: &[TraceMeta]) -> Vec<Option<usize>> {
+/// The trace each trace continued: the one scanned trace that carries its
+/// `resumed_from` run id, recorded for the same workflow, never itself.
+fn continued(traces: &[TraceMeta]) -> Vec<Option<usize>> {
     // Each run id's one carrier; `None` once a second trace carries it.
     let mut carrier: BTreeMap<&str, Option<usize>> = BTreeMap::new();
     for (i, trace) in traces.iter().enumerate() {
@@ -91,26 +145,52 @@ fn answered_pauses(traces: &[TraceMeta]) -> Vec<Option<usize>> {
     }
     (traces.iter().enumerate())
         .map(|(leg, trace)| {
-            let pause = (*carrier.get(trace.resumed_from.as_deref()?)?)?;
-            let paused = &traces[pause];
-            let continues = pause != leg
-                && paused.state == TraceState::Paused
-                && paused.workflow == trace.workflow;
-            (continues && answers(trace, paused)).then_some(pause)
+            let from = (*carrier.get(trace.resumed_from.as_deref()?)?)?;
+            (from != leg && traces[from].workflow == trace.workflow).then_some(from)
         })
         .collect()
 }
 
-/// Whether `leg`, a continuation of the pause `paused`, answered it: it is
-/// itself paused, or it holds a terminal frame for the pause's gate task.
-fn answers(leg: &TraceMeta, paused: &TraceMeta) -> bool {
-    leg.state == TraceState::Paused
-        || (paused.paused_task.as_deref()).is_some_and(|gate| leg.settled.contains(gate))
+/// The pause `leg` continued: the first paused trace back along its
+/// `resumed_from` links, through at most [`PASS_ON`] legs, each of which
+/// settled none of the pause's gate. `None` when the links reach no pause,
+/// pass a leg that settled the gate (that leg answered it), or run past
+/// the bound.
+fn pause_of(traces: &[TraceMeta], continued: &[Option<usize>], leg: usize) -> Option<usize> {
+    let mut through = Vec::new();
+    let mut at = continued[leg]?;
+    while traces[at].state != TraceState::Paused {
+        if through.len() == PASS_ON {
+            return None;
+        }
+        through.push(at);
+        at = continued[at]?;
+    }
+    let paused = &traces[at];
+    let settled_on_the_way = (through.iter()).any(|&cut| settles_gate(&traces[cut], paused));
+    (!settled_on_the_way).then_some(at)
 }
 
-/// Drop the links that close a loop. Each trace names at most one pause, so
-/// taking away, again and again, a trace nobody left names leaves exactly
-/// the traces of a loop: their links go, and what they named waits again.
+/// Whether `leg`, a continuation of the pause `paused`, answered it: it is
+/// itself paused, or it settled the pause's gate.
+fn answers(leg: &TraceMeta, paused: &TraceMeta) -> bool {
+    leg.state == TraceState::Paused || settles_gate(leg, paused)
+}
+
+/// Whether `leg` settled the gate `paused` waits at: it holds a terminal
+/// frame for the gate task, or, when the pause frame names no task, it
+/// completed its run.
+fn settles_gate(leg: &TraceMeta, paused: &TraceMeta) -> bool {
+    match paused.paused_task.as_deref() {
+        Some(gate) => leg.settled.contains(gate),
+        None => leg.state == TraceState::Succeeded,
+    }
+}
+
+/// Drop the links that close a loop. Each trace names at most one trace it
+/// continued, so taking away, again and again, a trace nobody left names
+/// leaves exactly the traces of a loop: their links go, and a pause among
+/// them waits again.
 fn without_loops(mut continues: Vec<Option<usize>>) -> Vec<Option<usize>> {
     let mut named = vec![0usize; continues.len()];
     for &pause in continues.iter().flatten() {
@@ -181,78 +261,226 @@ mod tests {
         tasks.iter().map(|task| (*task).to_owned()).collect()
     }
 
-    /// A pause of `gatey` at `gate` (run `a`) and the one trace that
-    /// continued it: in `state`, paused at `paused_at` when it paused, and
-    /// holding a terminal frame for each task of `settles`. Says whether
-    /// the pause still waits.
-    fn waits_after(state: TraceState, paused_at: Option<&str>, settles: &[&str]) -> bool {
-        let mut leg =
-            trace("leg", "gatey", state, Some("b"), Some("a")).with_settled(settled(settles));
-        leg.paused_task = paused_at.map(str::to_owned);
-        let traces = [trace("pause", "gatey", PAUSED, Some("a"), None), leg];
+    /// One leg of a chain: its state, the gate it paused at when it paused,
+    /// and the tasks it holds a terminal frame for.
+    type Leg = (TraceState, Option<&'static str>, &'static [&'static str]);
+
+    /// A leg that failed at `step`, before any gate.
+    const CUT: Leg = (TraceState::Failed, None, &["step"]);
+    /// A leg that settled `gate` and completed its run.
+    const DONE: Leg = (OK, None, &["step", "gate"]);
+
+    /// A pause of `gatey` waiting at `gate` (run `r0`), then `legs`, each
+    /// resumed from the trace before it. Says which traces answered the
+    /// pause and, pause first, which traces still wait.
+    fn after_chain(gate: Option<&str>, legs: &[Leg]) -> (Vec<usize>, Vec<bool>) {
+        let id = |n: usize| format!("r{n}");
+        let mut pause = trace("pause", "gatey", PAUSED, Some(&id(0)), None);
+        pause.paused_task = gate.map(str::to_owned);
+        let mut traces = vec![pause];
+        for (n, (state, paused_at, settles)) in legs.iter().enumerate() {
+            let (name, run, from) = (format!("leg{}", n + 1), id(n + 1), id(n));
+            let mut leg = trace(&name, "gatey", *state, Some(&run), Some(&from))
+                .with_settled(settled(settles));
+            leg.paused_task = paused_at.map(str::to_owned);
+            traces.push(leg);
+        }
         let links = Continuations::of(&traces);
         assert_eq!(
             links.by(0).is_empty(),
             links.awaits_answer(0),
             "a pause waits exactly when no trace answered it"
         );
-        links.awaits_answer(0)
+        let waits = (0..traces.len()).map(|i| links.awaits_answer(i)).collect();
+        (links.by(0).to_vec(), waits)
+    }
+
+    /// One row: its name, the legs after the pause, the traces that
+    /// answered the pause, and which traces wait, pause first.
+    type Row = (
+        &'static str,
+        &'static [Leg],
+        &'static [usize],
+        &'static [bool],
+    );
+
+    /// What [`after_chain`] reads for each row, beside what the row wants.
+    fn check_rows(gate: Option<&str>, rows: &[Row]) {
+        type Read = (Vec<usize>, Vec<bool>);
+        let read: Vec<(&str, Read)> = (rows.iter())
+            .map(|(row, legs, _, _)| (*row, after_chain(gate, legs)))
+            .collect();
+        let wanted: Vec<(&str, Read)> = (rows.iter())
+            .map(|(row, _, by, waits)| (*row, (by.to_vec(), waits.to_vec())))
+            .collect();
+        assert_eq!(read, wanted);
     }
 
     /// A continuation answers a pause when it settled the pause's gate, or
     /// when it is itself paused and carries the question forward. One that
     /// ended, or stopped, before the gate settled answers nothing: the
-    /// pause waits again.
+    /// pause waits again, and the next leg resumed from it answers the
+    /// pause in its place. Each row: the legs after the pause, the traces
+    /// that answered the pause, and which traces wait, pause first.
     #[test]
     fn a_leg_answers_only_when_it_settled_the_gate_or_paused_again() {
-        let failed = TraceState::Failed;
-        let rows = [
-            ("completed the gate", OK, None, &["step", "gate"][..], false),
+        const FAILED: TraceState = TraceState::Failed;
+        let rows: [Row; 9] = [
+            ("completed the gate", &[DONE], &[1], &[false, false]),
             (
                 "failed after the gate",
-                failed,
-                None,
-                &["step", "gate", "after"][..],
-                false,
+                &[(FAILED, None, &["step", "gate", "after"])],
+                &[1],
+                &[false, false],
             ),
             (
                 "paused again at the same gate",
-                PAUSED,
-                Some("gate"),
-                &["step"][..],
-                false,
+                &[(PAUSED, Some("gate"), &["step"])],
+                &[1],
+                &[false, true],
             ),
             (
                 "paused at a later gate",
-                PAUSED,
-                Some("later"),
-                &["step", "gate"][..],
-                false,
+                &[(PAUSED, Some("later"), &["step", "gate"])],
+                &[1],
+                &[false, true],
             ),
-            ("failed before the gate", failed, None, &["step"][..], true),
+            ("failed before the gate", &[CUT], &[], &[true, false]),
             (
                 "no terminal frame, no gate frame",
-                TraceState::Running,
-                None,
-                &[][..],
-                true,
+                &[(TraceState::Running, None, &[])],
+                &[],
+                &[true, false],
             ),
             (
                 "cancelled before the gate",
-                TraceState::Cancelled,
-                None,
-                &["step"][..],
-                true,
+                &[(TraceState::Cancelled, None, &["step"])],
+                &[],
+                &[true, false],
+            ),
+            (
+                "completed the gate through a failed leg",
+                &[CUT, DONE],
+                &[2],
+                &[false, false, false],
+            ),
+            (
+                "paused at the gate through a failed leg",
+                &[CUT, (PAUSED, Some("gate"), &["step"])],
+                &[2],
+                &[false, false, true],
             ),
         ];
-        let read: Vec<(&str, bool)> = rows
-            .iter()
-            .map(|(row, state, paused_at, settles, _)| {
-                (*row, waits_after(*state, *paused_at, settles))
-            })
-            .collect();
-        let wanted: Vec<(&str, bool)> = rows.iter().map(|row| (row.0, row.4)).collect();
-        assert_eq!(read, wanted);
+        check_rows(Some("gate"), &rows);
+    }
+
+    /// Two legs in a row that failed before the gate both pass the pause
+    /// on: the leg resumed from the second one that settles the gate
+    /// answers it, and nothing waits.
+    #[test]
+    fn two_failed_legs_in_a_row_pass_the_pause_on() {
+        assert_eq!(
+            after_chain(Some("gate"), &[CUT, CUT, DONE]),
+            (vec![3], vec![false; 4])
+        );
+        assert_eq!(
+            after_chain(Some("gate"), &[CUT, CUT]),
+            (vec![], vec![true, false, false]),
+            "with no leg after them, the pause waits"
+        );
+    }
+
+    /// A pause passes on through at most [`PASS_ON`] legs that answered
+    /// nothing. A leg further down links nothing: the pause reads as
+    /// waiting, as it does when its continuation cannot be read.
+    #[test]
+    fn a_pause_passes_on_through_a_bounded_number_of_legs() {
+        let chain = |cut: usize| -> Vec<Leg> {
+            std::iter::repeat_n(CUT, cut)
+                .chain(std::iter::once(DONE))
+                .collect()
+        };
+        let (by, waits) = after_chain(Some("gate"), &chain(PASS_ON));
+        assert_eq!((by, waits[0]), (vec![PASS_ON + 1], false), "at the bound");
+        let (by, waits) = after_chain(Some("gate"), &chain(PASS_ON + 1));
+        assert_eq!((by, waits[0]), (vec![], true), "past the bound");
+    }
+
+    /// A pause frame that names no gate task (no released engine wrote one:
+    /// the frame has carried `task` since its first writer) is answered by
+    /// a leg that completed its run, which got past every gate, or that
+    /// paused again. A leg that failed or stopped passes it on.
+    #[test]
+    fn a_pause_that_names_no_gate_is_answered_by_a_run_that_completed() {
+        const FAILED: TraceState = TraceState::Failed;
+        let rows: [Row; 5] = [
+            (
+                "completed",
+                &[(OK, None, &["step", "ask"])],
+                &[1],
+                &[false, false],
+            ),
+            (
+                "paused again",
+                &[(PAUSED, Some("ask"), &["step"])],
+                &[1],
+                &[false, true],
+            ),
+            (
+                "failed after a task",
+                &[(FAILED, None, &["step", "ask"])],
+                &[],
+                &[true, false],
+            ),
+            (
+                "cancelled",
+                &[(TraceState::Cancelled, None, &["step"])],
+                &[],
+                &[true, false],
+            ),
+            (
+                "completed through a failed leg",
+                &[CUT, (OK, None, &["step", "ask"])],
+                &[2],
+                &[false, false, false],
+            ),
+        ];
+        check_rows(None, &rows);
+    }
+
+    /// A loop of `resumed_from` links is ignored, never walked: legs that
+    /// name each other link nothing, nor does a leg resumed from one of
+    /// them, and a loop through the pause itself answers nothing.
+    #[test]
+    fn a_loop_of_legs_that_answered_nothing_links_nothing() {
+        let failed = TraceState::Failed;
+        let cut = |name: &str, run: &str, from: &str| {
+            trace(name, "gatey", failed, Some(run), Some(from)).with_settled(settled(&["step"]))
+        };
+        let beside = [
+            trace("pause", "gatey", PAUSED, Some("a"), None),
+            cut("one", "b", "c"),
+            cut("two", "c", "b"),
+            trace("leg", "gatey", OK, Some("d"), Some("b")),
+        ];
+        assert_eq!(
+            read(&beside),
+            [
+                (vec![], true),
+                (vec![], false),
+                (vec![], false),
+                (vec![], false)
+            ]
+        );
+        let through = [
+            trace("pause", "gatey", PAUSED, Some("a"), Some("c")),
+            cut("cut", "b", "a"),
+            trace("leg", "gatey", OK, Some("c"), Some("b")),
+        ];
+        assert_eq!(
+            read(&through),
+            [(vec![], true), (vec![], false), (vec![], false)]
+        );
     }
 
     /// What the links say of every trace: who continued it, and whether it

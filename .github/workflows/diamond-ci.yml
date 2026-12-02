@@ -305,9 +305,9 @@ jobs:
         with:
           tool: cargo-hack
       - name: check feature powerset (no dev deps)
-        # `metal` (nika-infer-local) pulls candle-core/metal → the Apple-GPU
-        # `metal` crate, which only builds on macOS/iOS. Exclude it from the
-        # Linux feature-matrix; a macOS runner would cover it if we add one.
+        # `metal` (nika-infer-local) turns on candle's Apple-GPU backend
+        # (candle-metal-kernels and objc2-metal). Exclude it from the Linux
+        # feature-matrix; a macOS runner would cover it if we add one.
         run: cargo hack --feature-powerset --no-dev-deps --exclude-features metal check --workspace
       - name: test the xcap-gated screen backend
         # nika-screen's pure-logic tests (region-bounds validation · capture

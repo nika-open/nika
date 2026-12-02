@@ -7,7 +7,8 @@
   `?`, or by a bracket pair with no space in it that holds a range
   (`0-9`), opens with `!` or `^`, holds a POSIX class (`[:digit:]`) or is
   at most three characters long (`[Rr]`): it names the entry, what it
-  holds and the text a path must hold for the entry to match it. A longer
-  name in brackets (`[Group] Title`) draws none.
+  holds and the text a path must hold for the entry to match it. One hint
+  names eight patterns at most and says how many more the entry holds. A
+  longer name in brackets (`[Group] Title`) draws none.
   `nika explain fs-literal-chars` and the grant grammar of
   `nika explain NIKA-SEC-004` say the same. The matcher is unchanged.

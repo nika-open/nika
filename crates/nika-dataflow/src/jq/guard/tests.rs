@@ -481,6 +481,7 @@ fn names(text: &str, word: &str) -> bool {
 /// that still name the unguarded kind are known and none of them runs a program a workflow
 /// wrote: the checker only compiles, the others are test modules. Only the guard implements
 /// jaq's data-kind trait and its lookup trait, beside one test module that measures its cost.
+/// The three install `nika_dataflow::jq::natives` and read and write through the depth bound.
 /// A new evaluator, one of the three moved back, or a second data kind fails here: run it under
 /// `nika_dataflow::jq::guarded`, or add its file below with the reason it is safe.
 #[test]
@@ -557,6 +558,17 @@ fn no_evaluator_of_the_workspace_runs_outside_the_guard() {
         assert!(
             text.contains("guarded(|segment|") && text.contains("segment.ctx("),
             "{evaluator} evaluates under the guard"
+        );
+        // And with the engine's natives, its JSON held to the depth serde reads: `fromjson`
+        // bounded, the input measured, the output and an error's message written by the bound.
+        assert!(
+            text.contains("natives()")
+                && !text.contains("jaq_json::funs()")
+                && text.contains("check_input(&bytes)")
+                && text.contains("render(&value)")
+                && text.contains("render_error(&error)"),
+            "{evaluator} installs nika_dataflow::jq::natives and reads and writes through the \
+             depth bound"
         );
     }
 }

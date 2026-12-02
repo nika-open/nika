@@ -83,6 +83,7 @@ timeout boundary (spec 03 · catchable · never retryable).
 
 | `AuthoringContextError` (nika-session) | **wrapped-intermediate** · configuration, missing knowledge and changed-snapshot refusals become `AuthoringError::Context` before the seated authoring boundary. The Session renders this wrapper as a refusal with no write or substituted context. Its existing `AuthoringError` admission trigger still owns eventual registry classification; this intermediate enum does not mint a second range. |
 | `PendingTransformError` (nika-compile) | **wrapped-intermediate** · stale or malformed continuations are rendered as the existing authoring outcome diagnostic, not machinery errors; no execution authority or new error-code range is created. |
+| `TooNested` (nika-dataflow) §jq-depth | **wrapped-intermediate** · names which value of a jq evaluation nests deeper than `MAX_JSON_DEPTH` (the input, the output or the value an error carries). Each evaluator flattens it onto its existing code: the output binding's `NIKA-VAR-004`, the builtin's `NIKA-BUILTIN-JQ-001` and the cognition transform refusal; no new error-code range is created. |
 
 ## Open follow-ups (deferred-with-trigger)
 

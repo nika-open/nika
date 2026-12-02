@@ -12,7 +12,7 @@ use super::Refusal;
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
-use nika_dataflow::jq::{Guarded, Segment, guarded};
+use nika_dataflow::jq::{Guarded, Segment, check_input, guarded, natives, render, render_error};
 use serde_json::Value;
 
 /// The engine's data: JSON values, and a lookup table whose every read checks the stack left.
@@ -71,11 +71,7 @@ fn run_on(
         .chain(jaq_json::defs())
         .chain(corrections)
         .chain(clock);
-    let funs = jaq_core::funs()
-        .chain(jaq_std::funs())
-        .chain(jaq_json::funs())
-        .filter(|f| nika_cap::install_jq_native(f.0))
-        .chain(extra);
+    let funs = natives().chain(extra);
     let arena = Arena::default();
     let modules = Loader::new(defs)
         .load(
@@ -113,7 +109,10 @@ fn run_on(
             Ok(value) => value,
             Err(exception) => {
                 return Err(Refusal(match exception.get_err() {
-                    Ok(error) => format!("the program fails on the example: {error}"),
+                    Ok(error) => match render_error(&error) {
+                        Ok(error) => format!("the program fails on the example: {error}"),
+                        Err(bound) => format!("the program fails on the example: {bound}"),
+                    },
                     Err(_) => "the program uses process control the engine withholds".to_owned(),
                 }));
             }
@@ -123,7 +122,8 @@ fn run_on(
                 "the program emits more than one value; a binding needs exactly one".to_owned(),
             ));
         }
-        let text = value.to_string();
+        let text = render(&value)
+            .map_err(|bound| Refusal(format!("the program fails on the example: {bound}")))?;
         if text.len() > MAX_OUTPUT_BYTES {
             return Err(Refusal(
                 "the example output is larger than the verifier reads".to_owned(),
@@ -141,6 +141,7 @@ fn run_on(
 
 pub(super) fn to_val(value: &Value) -> Result<Val, Refusal> {
     let bytes = serde_json::to_vec(value).map_err(|e| Refusal(e.to_string()))?;
+    check_input(&bytes).map_err(|bound| Refusal(format!("the example is refused: {bound}")))?;
     read::parse_single(&bytes).map_err(|e| Refusal(format!("the input is not valid JSON: {e}")))
 }
 
@@ -293,6 +294,87 @@ mod tests {
                 .expect("the worker starts");
             worker.join().expect("the worker returns");
         }
+    }
+
+    /// A seat's example or program far deeper than the depth `serde_json` reads is a refusal the
+    /// seat repairs from, before jaq's reader or writer recurses on it: a text `fromjson` reads
+    /// (a value when `try` catches it), an output and the value an error carries. The 127 levels
+    /// serde reads still evaluate, and 128 are refused. In a child: a value that ended it fails
+    /// this test, never the test runner.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "the test binary starts itself as a child and reads the one variable it set"
+    )]
+    fn a_value_deeper_than_serde_reads_is_a_refusal_the_seat_repairs_from() {
+        if std::env::var_os(CHILD).is_none() {
+            let path = concat!(
+                module_path!(),
+                "::a_value_deeper_than_serde_reads_is_a_refusal_the_seat_repairs_from"
+            );
+            let name = path.split_once("::").map_or(path, |(_, name)| name);
+            let child = std::process::Command::new(std::env::current_exe().expect("the binary"))
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the child starts");
+            let said = String::from_utf8_lossy(&child.stderr);
+            assert!(
+                child.status.success()
+                    && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "a deep value ended the child ({}): {said:.2000}",
+                child.status
+            );
+            return;
+        }
+        let refused = |program: &str, input: serde_json::Value| match run(program, &input) {
+            Err(Refusal(reason)) => reason,
+            Ok(value) => panic!("{program:.80} was not refused: {value:.80}"),
+        };
+        let text = json!("[".repeat(100_000));
+        assert_eq!(
+            run("try (fromjson | length) catch \"refused\"", &text),
+            Ok(json!("refused"))
+        );
+        for (program, input, says) in [
+            (
+                "fromjson | length",
+                text,
+                "cannot parse JSON nested deeper than 127 levels",
+            ),
+            (
+                "fromjson",
+                json!(format!("{}1{}", "[".repeat(128), "]".repeat(128))),
+                "cannot parse JSON nested deeper than 127 levels",
+            ),
+            (
+                "reduce range(10000) as $_ (null; [.])",
+                json!(null),
+                "the output nests arrays and objects deeper than 127 levels",
+            ),
+            (
+                "reduce range(128) as $_ (1; [.])",
+                json!(null),
+                "the output nests arrays and objects deeper than 127 levels",
+            ),
+            (
+                "reduce range(10000) as $_ (null; [.]) | .a",
+                json!(null),
+                "the error carries a value nested deeper than 127 levels",
+            ),
+            (
+                "length",
+                (0..128).fold(json!(1), |inner, _| json!([inner])),
+                "the input nests arrays and objects deeper than 127 levels",
+            ),
+        ] {
+            let reason = refused(program, input);
+            assert!(reason.contains(says), "{program:.60}: {reason:.300}");
+        }
+        let deepest = (0..127).fold(json!(1), |inner, _| json!([inner]));
+        assert_eq!(run(".", &deepest), Ok(deepest.clone()));
+        assert_eq!(run("tojson | fromjson", &deepest), Ok(deepest));
     }
 
     /// One language: the verifier's runner and the extensible builder with no natives answer

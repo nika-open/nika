@@ -1,4 +1,4 @@
-- **Local models decode faster on the CPU and keep more memory.** Measured
+- **Local models decode faster on the CPU and use more memory.** Measured
   on one Apple Silicon machine with Qwen3 models: with short prompts, in a
   test process that loads the model twice, the 0.6B and 4B models decoded
   1.7 to 3.3 times as fast on average and peaked 0.46 to 1.1 GiB higher.

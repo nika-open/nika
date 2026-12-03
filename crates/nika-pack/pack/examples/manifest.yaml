@@ -290,7 +290,7 @@ showcase:
     sha256_16: 9bf761953eb80650
 snippets:
   - file: examples/snippets/delegate.nika
-    sha256_16: 9c24f8e7c8fc88db
+    sha256_16: 5806a45a08d0015d
   - file: examples/snippets/hello-ai.nika
     sha256_16: 6bbe2af81a483b68
   - file: examples/snippets/hello.nika

@@ -46,7 +46,11 @@
 //! prompt-taint inversion, the drift ENGINE.md's step 1 forbids by
 //! construction.
 
+use crate::ToolWhitelist;
 use crate::permits::glob_matches;
+
+/// The builtin whose result is network content.
+const INGRESS_BUILTIN: &str = "nika:fetch";
 
 /// The coarse integrity label carried by one task's output record
 /// (closed at v1 — the `TerminalCause`-style discipline: a new lattice
@@ -148,6 +152,22 @@ pub fn tool_grant_admits_ingress(grant: &str) -> bool {
     !grant.starts_with('!') && (grant.starts_with("mcp:") || glob_matches(grant, "nika:fetch"))
 }
 
+/// Does an agent's `tools:` whitelist admit an untrusted-ingress tool? It
+/// admits `nika:fetch`, or it may admit some `mcp:*` tool (server-provided
+/// content is untrusted by construction; the servers name their tools, so
+/// the reading is [`ToolWhitelist::may_admit_prefixed`], fail-closed).
+///
+/// The whitelist twin of [`tool_grant_admits_ingress`]: an agent's list is
+/// an ordered rule list read with the runtime's own matcher (a `*` anywhere
+/// in a name, `**` across separators, the last matching rule deciding), so
+/// `["nika:*", "!nika:fetch"]` admits no ingress and `["nika:f*"]` does.
+/// The check's content-flow pass and trifecta legs and the runtime's
+/// integrity label all read THIS one.
+#[must_use]
+pub fn whitelist_admits_ingress(tools: &ToolWhitelist) -> bool {
+    tools.admits(INGRESS_BUILTIN) || tools.may_admit_prefixed("mcp:")
+}
+
 /// Does an invoked tool id name an untrusted-ingress source (v1)?
 /// `nika:fetch` exactly, or any `mcp:*` server — fail-closed UNLESS the
 /// caller resolved the catalog's `content_trust` mark for the server
@@ -216,6 +236,25 @@ mod tests {
             "first-party local builtins are not ingress"
         );
         assert!(!tool_grant_admits_ingress("nika:connectome/*"));
+    }
+
+    /// An agent's list is read as a list: the order and the runtime's
+    /// globs decide, entry by entry the reading would differ.
+    #[test]
+    fn a_whitelist_admits_ingress_as_the_runtime_reads_it() {
+        let admits = |tools: &[&str]| whitelist_admits_ingress(&ToolWhitelist::new(tools));
+        assert!(admits(&["nika:fetch"]));
+        assert!(admits(&["nika:**"]));
+        assert!(admits(&["nika:f*"]), "a `*` inside a name covers fetch");
+        assert!(admits(&["mcp:browser/*"]));
+        assert!(admits(&["**"]), "`**` reaches every MCP tool");
+        assert!(
+            !admits(&["nika:*", "!nika:fetch"]),
+            "the later negation wins"
+        );
+        assert!(!admits(&["mcp:browser/*", "!mcp:**"]));
+        assert!(!admits(&["*"]), "a bare `*` admits no namespaced tool");
+        assert!(!admits(&["nika:read", "nika:write"]));
     }
 
     #[test]

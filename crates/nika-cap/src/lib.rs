@@ -40,6 +40,7 @@ mod shape;
 pub mod sink;
 mod subsume;
 mod system_voice;
+mod tool_whitelist;
 mod trifecta;
 mod witness;
 
@@ -95,7 +96,9 @@ pub use sink::code_bearing_path_class;
 // F-O1 PR-1 · the runtime integrity label (the Integ axis of RS-06's
 // trifecta Value) + the shared untrusted-ingress source predicates
 // (check≡run by construction).
-pub use integrity::{Integrity, invoke_tool_is_ingress, tool_grant_admits_ingress};
+pub use integrity::{
+    Integrity, invoke_tool_is_ingress, tool_grant_admits_ingress, whitelist_admits_ingress,
+};
 pub use permits::{ExecPermit, FsPermits, NetPermits, Permits, glob_matches};
 // W4 « the authority » (spec 10) — the effect vocabulary. The `policy:`
 // block and its judge died with the 9-key envelope (2026-08-13); the
@@ -114,6 +117,10 @@ pub use trifecta::{
     TaintWitness, TrifectaMitigation, TrifectaSubject, TrifectaVerdict, TrifectaViolation,
     trifecta_verdict,
 };
+// The agent `tools:` whitelist matcher (spec 02): the runtime admits each
+// agent tool call through it and the check reads what an agent can call
+// through it, so both read one list the same way.
+pub use tool_whitelist::ToolWhitelist;
 // NEP-0007 · the permit-decision witness (descended from nika-runtime at
 // the 15k wall · P3 B5 — the decision over a Permits boundary is
 // capability-boundary data).

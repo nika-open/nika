@@ -433,3 +433,12 @@ authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/053-infer-v
 authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/054-infer-vision-path-from-fetch-trifecta-refused
 authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/055-agent-images-save-rendered-path-absent-permits-refused
 authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/056-agent-images-save-rendered-path-no-write-grant-refused
+authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/003-agent-fetch-before-exec-violation
+composition	NIKA-SEC-015	check-reject	conformance/tests/deep/composition/018-net-before-child-exec-refused/input.yaml
+authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/057-agent-holding-the-three-legs-refused
+authority	(positive)	positive-check	conformance/tests/core/authority/058-agent-holding-the-three-legs-gated-passes
+authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/004-mcp-tool-before-exec-violation
+composition	NIKA-SEC-015	check-reject	conformance/tests/deep/composition/019-mcp-child-before-exec-refused/input.yaml
+composition	NIKA-SEC-015	check-reject	conformance/tests/deep/composition/020-child-whose-graph-does-not-analyse-refused/input.yaml
+authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/059-agent-holding-the-three-legs-choice-gate-untested-refused
+authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/005-templated-notify-channel-before-exec-violation

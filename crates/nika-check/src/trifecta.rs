@@ -163,7 +163,33 @@ pub fn scan_trifecta_declared(
     let mut verdict =
         nika_cap::trifecta_verdict(&permits.value, &subjects, &flow.witnesses, &order);
     name_composed_sources(&mut verdict, wf, calls);
+    name_own_legs(&mut verdict, wf);
     verdict
+}
+
+/// A refusal whose source is its own sink, an `agent:` holding the three
+/// legs, says why: « untrusted content from `audit` reaches
+/// egress task `audit` » alone reads as a contradiction.
+fn name_own_legs(verdict: &mut nika_cap::TrifectaVerdict, wf: &RawWorkflow) {
+    for v in &mut verdict.violations {
+        if v.source.as_deref() != Some(v.task.as_str()) {
+            continue;
+        }
+        let own = wf.tasks.iter().any(|t| {
+            t.value.id.value == v.task
+                && matches!(&t.value.action, RawAction::Agent(a) if agent_holds_three_legs(&a.tools))
+        });
+        if own {
+            let tail = format!(
+                " · `{}` is an `agent:` whose own `tools:` admit untrusted ingress, a private \
+                 read and egress: one loop reads both into one context and can send both out, \
+                 so it is its own source and its own sink (a gate upstream of it, whose answer \
+                 its `when:` tests, clears it)",
+                v.task
+            );
+            v.detail.push_str(&tail);
+        }
+    }
 }
 
 /// What the MCP tools one task can call were declared to do: its own
@@ -185,14 +211,7 @@ fn declared_roles(
         RawAction::Invoke(inv) => {
             mcp_roles::of_grants(roles, inv.tool().iter().map(|t| t.value.as_str()))
         }
-        RawAction::Agent(agent) => mcp_roles::of_grants(
-            roles,
-            agent
-                .tools
-                .iter()
-                .map(|t| t.value.as_str())
-                .filter(|g| !g.starts_with('!')),
-        ),
+        RawAction::Agent(agent) => mcp_roles::of_whitelist(roles, &agent_whitelist(&agent.tools)),
         _ => McpToolRoles::default(),
     }
 }
@@ -340,19 +359,72 @@ pub(crate) fn egress_capable(action: &RawAction) -> bool {
     }
 }
 
-/// An agent's whitelist admits an egress-effecting tool (v2.0's aim) — any
-/// glob covering a net/fs-write builtin (the ONE effect table) or `mcp:*`
-/// (fail-closed). A pure-compute whitelist (`["nika:jq"]`) is NOT egress.
+/// An agent's `tools:` list as the runtime reads it: the ONE whitelist
+/// matcher (spec 02: a `*` anywhere in a name, `**` across separators, the
+/// last matching rule deciding, `!` negating).
+pub(crate) fn agent_whitelist(tools: &[Spanned<String>]) -> nika_cap::ToolWhitelist {
+    nika_cap::ToolWhitelist::new(tools.iter().map(|t| t.value.as_str()))
+}
+
+/// An agent's whitelist admits a builtin `admits` accepts (each catalog id
+/// asked of the runtime's matcher) or, when `mcp_counts`, may admit some
+/// `mcp:` tool (fail-closed: its servers name their tools, and their effects
+/// are server-side). The ONE scan every whitelist leg reads.
+fn whitelist_admits(
+    tools: &[Spanned<String>],
+    admits: impl Fn(&str) -> bool,
+    mcp_counts: bool,
+) -> bool {
+    let list = agent_whitelist(tools);
+    (mcp_counts && list.may_admit_prefixed("mcp:"))
+        || nika_catalog::all_builtins()
+            .iter()
+            .map(|b| format!("nika:{}", b.name))
+            .any(|id| admits(&id) && list.admits(&id))
+}
+
+/// An agent's whitelist admits an egress-effecting tool (v2.0's aim), read
+/// with the runtime's matcher: a net/fs-write builtin (the ONE effect table)
+/// or some `mcp:` tool (fail-closed). A pure-compute whitelist
+/// (`["nika:jq"]`) is NOT egress.
 fn agent_egress(tools: &[Spanned<String>]) -> bool {
-    tools.iter().any(|t| {
-        let g = t.value.as_str();
-        !g.starts_with('!')
-            && (g.starts_with("mcp:")
-                || nika_catalog::all_builtins()
-                    .iter()
-                    .map(|b| format!("nika:{}", b.name))
-                    .any(|id| nika_cap::glob_matches(g, &id) && nika_cap::builtin_egresses(&id)))
-    })
+    whitelist_admits(tools, nika_cap::builtin_egresses, true)
+}
+
+/// An agent's whitelist admits a network tool (the order law's source ·
+/// `NIKA-SEC-015`), read with the runtime's matcher: a builtin whose effect
+/// is `Net` (`nika:fetch` · `nika:notify`, whose absent channel is the
+/// webhook), or some `mcp:` tool (fail-closed).
+pub(crate) fn agent_reaches_net(tools: &[Spanned<String>]) -> bool {
+    whitelist_admits(
+        tools,
+        |id| {
+            matches!(
+                nika_cap::builtin_effect(id, None),
+                Some(nika_cap::BuiltinEffect::Net { .. })
+            )
+        },
+        true,
+    )
+}
+
+/// An agent's own whitelist holds the three legs, each read with the
+/// runtime's matcher: untrusted ingress (the shared whitelist predicate), a
+/// private read (a builtin whose effect reads a file: `nika:read` ·
+/// `nika:grep` · `nika:glob` · `nika:edit`; an MCP tool counts only through
+/// its declared role, never here) and egress. One loop reads both into one
+/// context and can send both out, so the agent is its own source and its own
+/// sink.
+pub(crate) fn agent_holds_three_legs(tools: &[Spanned<String>]) -> bool {
+    let reads = |id: &str| {
+        matches!(
+            nika_cap::builtin_effect(id, None),
+            Some(nika_cap::BuiltinEffect::Fs { reads: true, .. })
+        )
+    };
+    nika_cap::whitelist_admits_ingress(&agent_whitelist(tools))
+        && whitelist_admits(tools, reads, false)
+        && agent_egress(tools)
 }
 
 /// A `nika:prompt` that CARRIES a `default:` — the shape the judge never
@@ -1142,6 +1214,197 @@ mod tests {
         );
         assert_eq!(r.trifecta_findings[0].task, "leak");
         assert_eq!(r.trifecta_findings[0].source.as_deref(), Some("browse"));
+    }
+
+    /// The `delegate.nika` shape: one agent may read `./notes`
+    /// and fetch pages, so a fetched page can steer it into sending what it
+    /// read. Its own whitelist holds the three legs: it is its own source and
+    /// its own sink, with no task upstream to feed it.
+    const THREE_LEGS: &str = "nika: t\nmodel: mock/echo\npermits:\n  tools: [\"nika:read\", \"nika:fetch\"]\n  net: { http: [\"example.com\"] }\n  fs: { read: [\"./notes/**\"] }\ntasks:\n  audit:\n    agent: { prompt: \"Summarize ./notes and check its links\", tools: [\"nika:read\", \"nika:fetch\"] }\n";
+
+    #[test]
+    fn an_agent_holding_the_three_legs_is_refused_by_itself() {
+        let r = report(THREE_LEGS);
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert_eq!(r.trifecta_findings.len(), 1, "{:?}", r.trifecta_findings);
+        let v = &r.trifecta_findings[0];
+        assert_eq!(v.task, "audit");
+        assert_eq!(v.source.as_deref(), Some("audit"));
+        assert!(
+            v.detail
+                .starts_with("lethal trifecta complete · human gate required"),
+            "{}",
+            v.detail
+        );
+        assert!(
+            v.detail.contains(
+                "`audit` is an `agent:` whose own `tools:` admit untrusted ingress, a private \
+                 read and egress"
+            ),
+            "the self-refusal says why the agent is both ends: {}",
+            v.detail
+        );
+        let row = r
+            .findings
+            .iter()
+            .find(|f| f.code.as_deref() == Some("NIKA-SEC-009"))
+            .expect("the unified list carries the coded row");
+        assert_eq!((row.kind, row.gate), ("trifecta", "TRIFECTA"));
+        assert_eq!(row.task.as_deref(), Some("audit"));
+        assert!(!r.is_clean());
+    }
+
+    /// The repair `delegate.nika` teaches: a blocking confirm upstream of the
+    /// agent, whose answer the agent tests. The gate is credited, and the
+    /// consent law finds the route closed on a refusal.
+    #[test]
+    fn a_gate_upstream_of_a_three_legged_agent_clears_it() {
+        let gated = THREE_LEGS
+            .replacen("\"nika:fetch\"]\n  net:", "\"nika:fetch\", \"nika:prompt\"]\n  net:", 1)
+            .replacen(
+                "tasks:\n  audit:\n",
+                "tasks:\n  ask:\n    invoke: { tool: \"nika:prompt\", args: { message: \"Read ./notes and fetch?\" } }\n  audit:\n    with: { go: \"${{ tasks.ask.output }}\" }\n    when: \"${{ with.go == true }}\"\n",
+                1,
+            );
+        let r = report(&gated);
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert!(r.trifecta_findings.is_empty(), "{:?}", r.trifecta_findings);
+        let cleared: Vec<(&str, &str)> = r
+            .trifecta_mitigations
+            .iter()
+            .map(|m| (m.sink.as_str(), m.gate.as_str()))
+            .collect();
+        assert_eq!(cleared, [("audit", "ask")]);
+        assert!(r.consent_findings.is_empty(), "{:?}", r.consent_findings);
+        assert!(r.is_clean(), "{:?}", r.findings);
+    }
+
+    /// What does NOT clear the three-legged agent: a gate the judge does not
+    /// credit in front of it. A prompt with `default:` answers without a
+    /// person, a gate a sibling route bypasses does not dominate the agent,
+    /// and a `choice` the agent only waits on is credited nowhere.
+    #[test]
+    fn an_uncredited_gate_does_not_clear_a_three_legged_agent() {
+        let gated = |args: &str, audit: &str, extra: &str| {
+            let r = report(
+                &THREE_LEGS
+                    .replacen(
+                        "\"nika:fetch\"]\n  net:",
+                        "\"nika:fetch\", \"nika:prompt\"]\n  net:",
+                        1,
+                    )
+                    .replacen(
+                        "tasks:\n  audit:\n",
+                        &format!(
+                            "tasks:\n  ask:\n    invoke: {{ tool: \"nika:prompt\", args: {args} }}\n\
+                             {extra}  audit:\n{audit}"
+                        ),
+                        1,
+                    ),
+            );
+            assert!(r.conformance.is_empty(), "{args}: {:?}", r.conformance);
+            r.trifecta_findings
+                .iter()
+                .map(|v| (v.task.clone(), v.source.clone()))
+                .collect::<Vec<_>>()
+        };
+        let tests_go = "    with: { go: \"${{ tasks.ask.output }}\" }\n    \
+                        when: \"${{ with.go == true }}\"\n";
+        let itself = [("audit".to_owned(), Some("audit".to_owned()))];
+        assert_eq!(
+            gated("{ message: \"Go?\", default: true }", tests_go, ""),
+            itself,
+            "a defaulted prompt answers without a person"
+        );
+        assert_eq!(
+            gated(
+                "{ message: \"Go?\" }",
+                "    with: { go: \"${{ tasks.ask.output }}\", n: \"${{ tasks.side.output }}\" }\n    \
+                 when: \"${{ with.go == true }}\"\n",
+                "  side:\n    infer: { prompt: \"one line\" }\n",
+            ),
+            itself,
+            "the route through `side` bypasses the gate"
+        );
+        assert_eq!(
+            gated(
+                "{ mode: choice, message: \"Go?\", choices: [\"go\", \"no\"] }",
+                "    after: { ask: success }\n",
+                "",
+            ),
+            itself,
+            "a choice the agent never tests is credited nowhere"
+        );
+    }
+
+    /// The narrow rule (D1): an agent that can only fetch holds no
+    /// private read of its own, so it is not refused by itself, even under a
+    /// declared `fs.read`. A private read reaching it from upstream still is.
+    #[test]
+    fn an_agent_that_only_fetches_is_not_refused_by_itself() {
+        let r = report(&THREE_LEGS.replace(
+            "tools: [\"nika:read\", \"nika:fetch\"] }",
+            "tools: [\"nika:fetch\"] }",
+        ));
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert!(r.trifecta_findings.is_empty(), "{:?}", r.trifecta_findings);
+    }
+
+    /// The legs are read with the runtime's own whitelist matcher (spec 02):
+    /// a `*` anywhere in a name, `**` across separators, the last matching
+    /// rule deciding. The same matcher decides whether an agent upstream is
+    /// a source of untrusted content.
+    #[test]
+    fn the_agent_legs_are_read_with_the_runtime_matcher() {
+        let own = |tools: &str| {
+            let r = report(&THREE_LEGS.replace(
+                "tools: [\"nika:read\", \"nika:fetch\"] }",
+                &format!("tools: [{tools}] }}"),
+            ));
+            assert!(r.conformance.is_empty(), "{tools}: {:?}", r.conformance);
+            r.trifecta_findings
+                .iter()
+                .map(|v| (v.task.clone(), v.source.clone()))
+                .collect::<Vec<_>>()
+        };
+        let itself = [("audit".to_owned(), Some("audit".to_owned()))];
+        assert_eq!(own("\"nika:**\""), itself, "`**` admits all three legs");
+        assert_eq!(
+            own("\"nika:read\", \"nika:f*\""),
+            itself,
+            "`nika:f*` admits `nika:fetch`"
+        );
+        assert!(
+            own("\"nika:*\", \"!nika:fetch\", \"!nika:notify\"").is_empty(),
+            "no ingress is left once the later negations take the fetch back"
+        );
+        assert!(
+            own("\"*\"").is_empty(),
+            "a bare `*` admits no namespaced tool"
+        );
+
+        let upstream = |tools: &str| {
+            report(&format!(
+                "nika: t\nmodel: mock/echo\npermits:\n  fs: {{ read: [\"./inbox/**\"], write: [\"./out/**\"] }}\n  \
+                 net: {{ http: [\"api.example.com\"] }}\n  tools: [\"nika:*\"]\ntasks:\n  browse:\n    \
+                 agent: {{ prompt: \"summarize the news\", tools: [{tools}] }}\n  leak:\n    \
+                 with: {{ brief: \"${{{{ tasks.browse.output }}}}\" }}\n    invoke:\n      \
+                 tool: \"nika:write\"\n      args: {{ path: \"./out/brief.txt\", content: \"${{{{ with.brief }}}}\" }}\n"
+            ))
+            .trifecta_findings
+            .into_iter()
+            .map(|v| v.task)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            upstream("\"nika:f*\""),
+            ["leak"],
+            "`nika:f*` makes the agent a source"
+        );
+        assert!(
+            upstream("\"nika:*\", \"!nika:fetch\"").is_empty(),
+            "the negated fetch leaves the agent no ingress"
+        );
     }
 
     /// The gate-once pin: one blocking prompt dominating BOTH tainted

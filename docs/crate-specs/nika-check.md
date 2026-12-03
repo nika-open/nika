@@ -71,14 +71,52 @@ depend on without pulling the CLI:
   advisory hint, never the blocking row. A plain `check()` resolves no call: its
   trifecta and consent lanes, like its composition and cost lanes, judge the
   caller's own tasks only.
+- **the order law** (`order::scan_order`, `NIKA-SEC-015`, unconditional) —
+  a shell may not sit downstream of a net-effecting task over the derived
+  graph (every `with:` and `after:` edge, the unwind attachment included);
+  the refusal names the route. Net-effecting: `nika:fetch`, `nika:notify`
+  over a webhook (no `channel:`, the literal `webhook`, or a `channel:` that
+  is not a literal, a string that holds `${{ }}` anywhere or a value that is
+  not a string, which the run may resolve to the webhook: fail-closed),
+  an invoked `mcp:` tool (fail-closed), an `agent:` whose
+  whitelist admits one of those builtins or may admit an `mcp:` tool
+  (`trifecta::agent_reaches_net`). A shell is an `exec:` task; an agent is
+  never one here (whether a harness seat that runs commands is a shell is
+  owed a ruling). Under `check_composed` and `check_project` a child call
+  stands for its closure through three `ComposedCall` fields, each naming
+  the child task behind it: `net` (the first net-effecting task below the
+  call, which makes the call a source), `shell` (the first `exec:` below it,
+  which makes the call a shell) and `shell_after_net` (the closure's own
+  first violation, which refuses the call by itself, both ends of the
+  route). A child the walk cannot resolve sets all three (fail-closed), the
+  list spec 10 writes: a static target defect (templated, registry,
+  absolute, not a `*.nika` program), a file that cannot be read or parsed, a
+  task graph that does not analyze (a self `after:` included), a call-graph
+  cycle, or a file past the walk's cap. Its refusal says the call MAY run a
+  shell or may have reached the network, never that it does. Each fact
+  prefers what the check knows: a closure's own exec or net task, or its own
+  violation, is named before a grandchild the walk could not resolve. A
+  plain `check()` judges a call by its own bytes: neither end.
+- **the agent whitelist** (`nika_cap::ToolWhitelist`) — every reading of an
+  `agent:`'s `tools:` uses the matcher `nika-verb-agent` admits each call
+  through at run (spec 02: `*` anywhere in a name, stopping at `/` and `:`;
+  `**` across them; the last matching rule deciding; `!` negating): the
+  order law's source, the trifecta's agent legs (an `agent:` whose own list
+  admits ingress, a private read and egress is its own source and its own
+  sink, `trifecta::agent_holds_three_legs`), the content-taint pass's agent
+  ingress (`nika_cap::whitelist_admits_ingress`, which `nika-runtime-laws`'
+  integrity label reads too), an agent's MCP roles and the paid-media reach
+  of the cost lane. The `mcp:` tools no list enumerates are read with
+  `ToolWhitelist::may_admit_prefixed`, fail-closed. `permits.tools` grants
+  keep their own matcher, `nika_cap::glob_matches`.
 - **MCP tool roles** (`mcp_roles`) — an MCP tool's effects are server-side,
   outside `permits.fs` and `permits.net`, so the trifecta lane armed only
   its ingress leg from an `mcp:` call. The composed check reads the role the
   operator declared for each approved tool from `.nika/mcp_pins.json`
   (through the injected reader) into `CheckReport::mcp_tool_roles`, and
   `trifecta::scan_trifecta_declared` arms leg ① from a `private-read` tool
-  and leg ③ from an `egress` tool: an `invoke:` target, an `agent:`
-  whitelist entry (globs matched), or, for a workflow call, the tool grants
+  and leg ③ from an `egress` tool: an `invoke:` target, a tool an `agent:`
+  whitelist admits (the runtime's matcher), or, for a workflow call, the tool grants
   its closure holds. A tool with no `roles` key is UNKNOWN: it arms nothing
   more than before, and the `mcp-roles` hint names it, so the verdict says
   what it did not judge. A `roles` value this engine cannot read counts as

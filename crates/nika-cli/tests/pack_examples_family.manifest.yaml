@@ -270,11 +270,14 @@ entries:
   - slug: model-bench
     expect: { rc: 0 }
     needs: ollama-model
-  # delegate: red ONLY under the mock plane — the canned agent plan reads
-  # the literal path `mock`, which the declared `fs.read` set refuses
-  # (NIKA-SEC-004). The healthy seat is a real local model.
+  # delegate: its agent holds the three legs of the lethal trifecta, so a
+  # blocking confirm gate stands in front of it and an unattended run
+  # pauses there (rc 4). The agent's own run is red ONLY under the mock
+  # plane — the canned agent plan reads the literal path `mock`, which the
+  # declared `fs.read` set refuses (NIKA-SEC-004). The healthy seat is a
+  # real local model.
   - slug: snippets/delegate
-    expect: { rc: 0 }
+    expect: { rc: 4 }
     needs: ollama-model
   # #1544: the shipped try door stages its own demo release and reaches
   # the human gate without supplying a production version or signing it.

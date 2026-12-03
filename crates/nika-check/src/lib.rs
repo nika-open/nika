@@ -717,7 +717,7 @@ fn gated_scans(
     (
         trifecta::scan_trifecta_declared(wf, edges, topo_waves, calls, roles),
         consent::scan_consent(wf, edges, topo_waves, calls),
-        order::scan_order(wf, edges),
+        order::scan_order(wf, edges, calls),
     )
 }
 

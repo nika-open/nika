@@ -5,9 +5,12 @@
 //! lattice — [`super::flow`] tracks secret CONFIDENTIALITY): does untrusted
 //! content actually REACH a task's effect surface, and from which ingress?
 //! Sources: invoked `nika:fetch` · `mcp:*` (fail-closed) · `agent:` with an
-//! ingress whitelist · `exec:`. Propagation mirrors [`super::flow`] with three
-//! inversions: `infer:`/`agent:` outputs ARE tainted when their prompt sees
-//! it · under a declared `fs.read`, a task that reads a file a tainted
+//! ingress whitelist · `exec:`. An `agent:` whose own whitelist also admits a
+//! private read and egress taints its own effect, as its own source (one
+//! loop reads both into one context and can send both out). Propagation
+//! mirrors [`super::flow`] with three inversions: `infer:`/`agent:` outputs
+//! ARE tainted when their prompt sees it · under a declared `fs.read`, a
+//! task that reads a file a tainted
 //! WRITER left earlier is tainted (the file channel argv and bindings cannot
 //! see · [`super::file_channel`]): an `exec:` whatever the file, a builtin
 //! read (nika-cap's read slots) when its path may be one the writer wrote ·
@@ -359,7 +362,9 @@ impl Lens<'_> {
         arrived: Option<String>,
         mcp_trusted: &dyn Fn(&str) -> bool,
     ) -> Reached {
-        let effect = arrived.or_else(|| self.file_read(&task.action));
+        let effect = arrived
+            .or_else(|| self.file_read(&task.action))
+            .or_else(|| self.own_legs(task));
         // Output taint: born-source wins; else effect flows out (inversion).
         let (born, writes) = classify(&task.action, mcp_trusted);
         let output = if born && self.follows_born {
@@ -379,6 +384,19 @@ impl Lens<'_> {
             output,
             written,
         }
+    }
+
+    /// The origin an `agent:` holding the three legs gives its own effect:
+    /// its whitelist admits ingress, a private read and egress, so what it
+    /// fetches reaches what it sends with no task upstream, and it is the
+    /// source. Born content only: the arguments and files passes
+    /// follow what enters a closure from outside.
+    fn own_legs(&self, task: &RawTask) -> Option<String> {
+        let RawAction::Agent(agent) = &task.action else {
+            return None;
+        };
+        (self.follows_born && crate::trifecta::agent_holds_three_legs(&agent.tools))
+            .then(|| task.id.value.clone())
     }
 
     /// The origin a task reads through the file channel: an `exec:` reads
@@ -669,9 +687,7 @@ pub(super) fn classify(action: &RawAction, mcp_trusted: &dyn Fn(&str) -> bool) -
     match action {
         RawAction::Exec(_) => (true, true),
         RawAction::Agent(a) => (
-            a.tools
-                .iter()
-                .any(|t| nika_cap::tool_grant_admits_ingress(t.value.as_str())),
+            nika_cap::whitelist_admits_ingress(&crate::trifecta::agent_whitelist(&a.tools)),
             false,
         ),
         RawAction::Invoke(inv) => {

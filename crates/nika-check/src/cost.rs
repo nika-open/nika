@@ -427,9 +427,8 @@ fn invoke_media(task: &RawTask, invoke: &nika_schema::raw::RawInvokeAction) -> O
 /// The paid-media builtins an `agent:` may call through its tools: the model
 /// picks the provider at run, so each is decided at run, judged before its
 /// request under a cap (C-D3). A tool is reachable when the `tools:`
-/// whitelist admits it (the last matching rule decides, `!` excludes; the
-/// grant forms `nika:*` and the exact name, read with the permits glob) and
-/// `permits.tools` grants it.
+/// whitelist admits it (read with the runtime's matcher: the last matching
+/// rule decides, `!` excludes) and `permits.tools` grants it.
 fn agent_media(
     wf: &RawWorkflow,
     task: &RawTask,
@@ -441,19 +440,8 @@ fn agent_media(
     ["nika:image_generate", "nika:tts_generate"]
         .into_iter()
         .filter(|tool| {
-            let admitted = agent.tools.iter().fold(false, |verdict, rule| {
-                let (negated, glob) = match rule.value.strip_prefix('!') {
-                    Some(glob) => (true, glob),
-                    None => (false, rule.value.as_str()),
-                };
-                // A bare `*` admits no namespaced tool in a whitelist.
-                if glob != "*" && nika_cap::glob_matches(glob, tool) {
-                    !negated
-                } else {
-                    verdict
-                }
-            });
-            admitted && permits.value.allows_tool(tool)
+            crate::trifecta::agent_whitelist(&agent.tools).admits(tool)
+                && permits.value.allows_tool(tool)
         })
         .map(|tool| MediaCost {
             task: task.id.value.clone(),

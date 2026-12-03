@@ -102,6 +102,29 @@ pub struct ComposedCall {
     /// consent lane advises instead of refusing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub effect_conditional: bool,
+    /// The first task, in the child or a workflow below it, that reaches
+    /// the network (a net-effecting task of the order law: `nika:fetch` ·
+    /// `nika:notify` · an `mcp:` tool · an `agent:` whose whitelist admits
+    /// one), or the workflow the check could not resolve. The order law
+    /// (`NIKA-SEC-015`) judges the call as a net-effecting task when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    /// The first `exec:` task, in the child or a workflow below it, or the
+    /// workflow the check could not resolve. The order law judges the call
+    /// as a shell when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// The closure's own order-law violation (a shell downstream of a
+    /// net-effecting task in the child or a workflow below it), or the
+    /// workflow the check could not resolve. The order law refuses the call
+    /// itself when set: it is both ends of the route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_after_net: Option<String>,
+    /// Which of the three order facts above stand for a workflow the check
+    /// could not resolve: a guess (fail-closed), worded « may » by the order
+    /// law, never « does ».
+    #[serde(skip)]
+    pub(crate) order_guessed: OrderGuessed,
     /// The entries of the caller's own `permits:` this call uses or may use
     /// (spec 14 law 3): never dead while the call exists.
     pub grants: Permits,
@@ -125,9 +148,29 @@ impl ComposedCall {
             },
             effect: Some(why.to_owned()),
             effect_conditional: false,
+            net: Some(why.to_owned()),
+            shell: Some(why.to_owned()),
+            shell_after_net: Some(why.to_owned()),
+            order_guessed: OrderGuessed {
+                net: true,
+                shell: true,
+                shell_after_net: true,
+            },
             grants: Permits::new(),
         }
     }
+}
+
+/// Which order facts of a [`ComposedCall`] stand for a workflow the check
+/// could not resolve.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OrderGuessed {
+    /// The `net` fact is a guess.
+    pub(crate) net: bool,
+    /// The `shell` fact is a guess.
+    pub(crate) shell: bool,
+    /// The `shell_after_net` fact is a guess.
+    pub(crate) shell_after_net: bool,
 }
 
 /// Where one kind of untrusted content entering a call goes in its child
@@ -168,6 +211,8 @@ impl CallFlow {
 struct Witness {
     via: Vec<String>,
     what: String,
+    /// It stands for a workflow the check could not resolve (fail-closed).
+    guess: bool,
 }
 
 impl Witness {
@@ -175,6 +220,15 @@ impl Witness {
         Self {
             via: Vec::new(),
             what,
+            guess: false,
+        }
+    }
+
+    /// A witness that stands for what an unresolved workflow may do.
+    fn guess(what: String) -> Self {
+        Self {
+            guess: true,
+            ..Self::here(what)
         }
     }
 
@@ -185,6 +239,7 @@ impl Witness {
                 .chain(self.via.iter().cloned())
                 .collect(),
             what: self.what.clone(),
+            guess: self.guess,
         }
     }
 
@@ -225,6 +280,45 @@ impl Flow {
     }
 }
 
+/// What a closure brings to the order law (spec 10 · `NIKA-SEC-015`),
+/// before rendering.
+#[derive(Debug, Clone, Default)]
+struct OrderFacts {
+    /// The first net-effecting task.
+    net: Option<Witness>,
+    /// The first `exec:` task.
+    shell: Option<Witness>,
+    /// The closure's own first violation.
+    shell_after_net: Option<Witness>,
+}
+
+impl OrderFacts {
+    fn everywhere(why: &str) -> Self {
+        let w = Some(Witness::guess(why.to_owned()));
+        Self {
+            net: w.clone(),
+            shell: w.clone(),
+            shell_after_net: w,
+        }
+    }
+
+    /// The first fact of each kind, a known one before a guess: what is
+    /// already known stays, and a guess (a workflow the walk could not
+    /// resolve) gives way to the first fact the check knows.
+    fn fill(&mut self, net: Option<Witness>, shell: Option<Witness>) {
+        prefer_known(&mut self.net, net);
+        prefer_known(&mut self.shell, shell);
+    }
+}
+
+/// Keep `slot`, unless it is empty or a guess that `new` knows better.
+fn prefer_known(slot: &mut Option<Witness>, new: Option<Witness>) {
+    let Some(new) = new else { return };
+    if slot.as_ref().is_none_or(|old| old.guess && !new.guess) {
+        *slot = Some(new);
+    }
+}
+
 /// Faces of a workflow's reach its inferred needs cannot list exactly.
 #[derive(Debug, Clone, Copy, Default)]
 #[allow(
@@ -250,6 +344,9 @@ struct Reach {
     effect: Option<Witness>,
     /// Only behind a gate the check cannot decide from a caller.
     effect_conditional: bool,
+    /// The order law's facts ([`ComposedCall::net`] · [`ComposedCall::shell`]
+    /// · [`ComposedCall::shell_after_net`]).
+    order: OrderFacts,
     /// Every workflow below resolved.
     resolved: bool,
     /// The union of each workflow's inferred needs (`super::permits_infer`).
@@ -273,6 +370,7 @@ impl Reach {
             },
             effect: Some(Witness::here(why.to_owned())),
             effect_conditional: false,
+            order: OrderFacts::everywhere(why),
             resolved: false,
             needs: Permits::new(),
             opaque: Permits::new(),
@@ -290,6 +388,18 @@ impl Reach {
             files: self.files.render(target),
             effect: self.effect.as_ref().map(|w| w.render(target)),
             effect_conditional: self.effect_conditional,
+            net: self.order.net.as_ref().map(|w| w.render(target)),
+            shell: self.order.shell.as_ref().map(|w| w.render(target)),
+            shell_after_net: self
+                .order
+                .shell_after_net
+                .as_ref()
+                .map(|w| w.render(target)),
+            order_guessed: OrderGuessed {
+                net: self.order.net.as_ref().is_some_and(|w| w.guess),
+                shell: self.order.shell.as_ref().is_some_and(|w| w.guess),
+                shell_after_net: self.order.shell_after_net.as_ref().is_some_and(|w| w.guess),
+            },
             grants: Permits::new(),
         }
     }
@@ -385,6 +495,10 @@ fn reach_of_file(
             if reach.ingress.is_none() {
                 reach.ingress = below.ingress.as_ref().map(|w| w.under(target));
             }
+            let under = |w: &Option<Witness>| w.as_ref().map(|w| w.under(target));
+            reach
+                .order
+                .fill(under(&below.order.net), under(&below.order.shell));
             let sink = Sink::of_closure(below.effect.is_some(), below.effect_conditional);
             acts.push((sink, below.effect.as_ref().map(|w| w.under(target))));
             reach.resolved &= below.resolved;
@@ -397,6 +511,11 @@ fn reach_of_file(
             if reach.ingress.is_none() {
                 reach.ingress = born_ingress(task_id, &task.value.action).map(Witness::here);
             }
+            reach.order.fill(
+                net_what(task_id, &task.value.action).map(Witness::here),
+                matches!(task.value.action, RawAction::Exec(_))
+                    .then(|| Witness::here(format!("task `{task_id}` is an `exec:`"))),
+            );
             acts.push(if crate::trifecta::egress_capable(&task.value.action) {
                 let what = egress_what(task_id, &task.value.action);
                 (Sink::Proven, Some(Witness::here(what)))
@@ -422,6 +541,7 @@ fn reach_of_file(
             reach.born = judged.flow(Entry::Born);
             reach.args = judged.flow(Entry::Args);
             reach.files = judged.flow(Entry::Files);
+            reach.order.shell_after_net = judged.order_violation();
         }
         Err(_) => {
             reach = Reach::unresolved(
@@ -443,13 +563,70 @@ struct Judged<'a> {
 }
 
 impl Judged<'_> {
-    /// Where the content `entry` names goes in this child.
-    fn flow(&self, entry: Entry) -> Flow {
-        let calls: Vec<ComposedCall> = self
-            .nested
+    /// Each call this child makes, as its own lanes read it.
+    fn calls(&self) -> Vec<ComposedCall> {
+        self.nested
             .iter()
             .map(|(task, (target, reach))| reach.as_call(task, target))
+            .collect()
+    }
+
+    /// The first route on which a shell of this child sits downstream of one
+    /// of its net-effecting tasks (the order law over the child itself, its
+    /// calls standing for their closures), named where it sits. A route the
+    /// check knows comes before one that stands for a workflow it could not
+    /// resolve: a guess names the violation only when nothing else does.
+    fn order_violation(&self) -> Option<Witness> {
+        let witnesses: Vec<Witness> = crate::order::scan_order(self.wf, self.edges, &self.calls())
+            .iter()
+            .map(|found| self.witness_of(found))
             .collect();
+        witnesses
+            .iter()
+            .find(|w| !w.guess)
+            .or_else(|| witnesses.first())
+            .cloned()
+    }
+
+    /// One order refusal of this child, as the witness its caller reads.
+    fn witness_of(&self, found: &crate::order::OrderFinding) -> Witness {
+        let nested = |id: &str| self.nested.get(id);
+        if found.source == found.sink
+            && let Some((target, below)) = nested(&found.sink)
+            && let Some(w) = &below.order.shell_after_net
+        {
+            return w.under(target);
+        }
+        let guessed = |id: &str, fact: fn(&OrderFacts) -> &Option<Witness>| {
+            nested(id)
+                .is_some_and(|(_, below)| fact(&below.order).as_ref().is_some_and(|w| w.guess))
+        };
+        let shell_guess = guessed(&found.sink, |o| &o.shell);
+        let net_guess = guessed(&found.source, |o| &o.net);
+        let shell = match (nested(&found.sink).is_some(), shell_guess) {
+            (true, true) => "calls a workflow the check cannot resolve, which may run a shell,",
+            (true, false) => "calls a workflow that runs a shell",
+            (false, _) => "runs a shell",
+        };
+        let source = if net_guess {
+            format!(
+                "`{}`, a call the check cannot resolve (it may reach the network)",
+                found.source
+            )
+        } else {
+            format!("the network task `{}`", found.source)
+        };
+        let what = format!("task `{}` {shell} downstream of {source}", found.sink);
+        if shell_guess || net_guess {
+            Witness::guess(what)
+        } else {
+            Witness::here(what)
+        }
+    }
+
+    /// Where the content `entry` names goes in this child.
+    fn flow(&self, entry: Entry) -> Flow {
+        let calls = self.calls();
         // The catalog's MCP trust mark has no reader yet: every server is
         // untrusted, as in the trifecta lane itself.
         let mcp_trusted = |_: &str| false;
@@ -580,6 +757,7 @@ fn own_reach(wf: &RawWorkflow, declared: Option<&Permits>) -> Reach {
         files: Flow::default(),
         effect: None,
         effect_conditional: false,
+        order: OrderFacts::default(),
         resolved: true,
         needs: inferred.permits,
         opaque: declared.map_or_else(Permits::new, |d| faces_of(d, opaque)),
@@ -625,6 +803,24 @@ fn born_ingress(task_id: &str, action: &RawAction) -> Option<String> {
             format!("task `{task_id}` is an `agent:` whose `tools:` admit a fetch or MCP tool")
         }
         _ => format!("task `{task_id}` brings untrusted content in"),
+    })
+}
+
+/// The witness of a task the order law judges net-effecting by itself (the
+/// SAME predicate, [`crate::order::net_effecting`]), else `None`.
+fn net_what(task_id: &str, action: &RawAction) -> Option<String> {
+    if !crate::order::net_effecting(action) {
+        return None;
+    }
+    Some(match action {
+        RawAction::Invoke(invoke) => match invoke.tool() {
+            Some(tool) => format!("task `{task_id}` invokes `{}`", tool.value),
+            None => format!("task `{task_id}` calls a workflow"),
+        },
+        RawAction::Agent(_) => {
+            format!("task `{task_id}` is an `agent:` whose `tools:` admit a network tool")
+        }
+        _ => format!("task `{task_id}` reaches the network"),
     })
 }
 

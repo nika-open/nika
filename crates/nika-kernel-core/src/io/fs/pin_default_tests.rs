@@ -145,3 +145,30 @@ fn a_send_backend_and_its_base_blanket_refuse_typed_without_any_io() -> std::io:
     assert_eq!(fs.0.count(), 1);
     Ok(())
 }
+
+/// The contained read's default is the pin's: refused typed, naming the path, without
+/// awaiting and without any read member served in its place.
+#[test]
+fn a_backend_without_a_contained_walk_refuses_typed_without_any_io() -> std::io::Result<()> {
+    let path = Path::new("refs/style.png");
+    let base = UnpinnedBaseFs::default();
+    let refused =
+        complete_now(FsRead::read_contained(&base, path, 8)).map_err(std::io::Error::other)?;
+    assert!(
+        matches!(&refused, Err(FsError::PinUnavailable { path: named }) if named == "refs/style.png"),
+        "{refused:?}"
+    );
+    let sent = UnpinnedSendFs::default();
+    let refused = complete_now(send_future(FsReadDyn::read_contained(&sent, path, 8)))
+        .map_err(std::io::Error::other)?;
+    assert!(
+        matches!(&refused, Err(FsError::PinUnavailable { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        (base.0.count(), sent.0.count()),
+        (0, 0),
+        "no read in its place"
+    );
+    Ok(())
+}

@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
-use nika_kernel::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 
 use crate::TokioFs;
 
@@ -184,6 +186,14 @@ impl FsReadDyn for AnchoredFs {
                 .await
                 .map_err(|e| self.spelled_error(e, &host, path)),
         }
+    }
+
+    /// The contained read walked from the root, never from the process working directory: a
+    /// path inside the root below it, any other from the filesystem root, with no link followed
+    /// at any component; a root that cannot be held refuses `RootUnavailable`. An error names
+    /// the caller's own spelling below the root.
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        crate::contained_off_worker(self.root.clone(), path, limit).await
     }
 }
 

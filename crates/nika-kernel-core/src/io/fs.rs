@@ -136,6 +136,16 @@ pub enum FsError {
         path: String,
     },
 
+    /// The directory a contained read walks below could not be held, so
+    /// nothing below it was opened ([`FsRead::read_contained`]).
+    #[error("the root `{root}` cannot be held: {reason}")]
+    RootUnavailable {
+        /// The root, as the backend was given it.
+        root: String,
+        /// Why it could not be held.
+        reason: String,
+    },
+
     /// Any other I/O failure.
     #[error("filesystem I/O error: {reason}")]
     Io {
@@ -164,6 +174,23 @@ impl FsError {
             },
         }
     }
+}
+
+/// What a bounded read ([`FsRead::read_contained`]) handed over: the whole
+/// file, or the word that it holds more than the limit. A file is never cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BoundedRead {
+    /// The whole file: at most the limit's bytes.
+    Whole(Bytes),
+    /// The file holds more than the limit, and nothing past it was read. `len`
+    /// is the size its open handle reported before any byte was read, or, for
+    /// a file that grew while it was read, the bytes the read met: the limit
+    /// and one more.
+    Over {
+        /// At least this many bytes.
+        len: u64,
+    },
 }
 
 /// Read-only filesystem operations.
@@ -208,6 +235,34 @@ pub trait FsRead: Send + Sync {
         &self,
         path: &Path,
     ) -> impl std::future::Future<Output = Result<Bytes, FsError>> + Send {
+        let refused = FsError::PinUnavailable {
+            path: path.display().to_string(),
+        };
+        async move { Err(refused) }
+    }
+
+    /// Read the regular file `path` names, at most `limit` bytes of it,
+    /// through held directories: a symbolic link at any component the backend
+    /// walks is refused ([`FsError::SymlinkRefused`], nothing followed), and so
+    /// is a node that is not a regular file, without waiting for a FIFO peer.
+    /// A file holding more than `limit` bytes is [`BoundedRead::Over`], judged
+    /// by its open handle's size before any byte is read and by what the read
+    /// meets, so at most `limit + 1` bytes are ever read. A root the backend
+    /// walks below that cannot be held is [`FsError::RootUnavailable`], never
+    /// a read without it.
+    ///
+    /// Which components a backend walks, and from which root, is its own
+    /// statement. The default refuses with [`FsError::PinUnavailable`] without
+    /// any I/O: a backend with no contained walk never serves another read in
+    /// its place.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only).
+    fn read_contained(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> impl std::future::Future<Output = Result<BoundedRead, FsError>> + Send {
+        let _ = limit;
         let refused = FsError::PinUnavailable {
             path: path.display().to_string(),
         };

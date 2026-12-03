@@ -217,6 +217,37 @@ async fn a_contained_read_and_a_nested_new_write_stay_in_the_room() {
     );
 }
 
+/// The room's contained read is its own walk: the whole file under the limit, `Over` by the
+/// file's size past it, a link at a component refused, and a file within the limit but past
+/// the room's byte bound refused as the room's read refuses it.
+#[tokio::test]
+async fn the_contained_read_is_the_rooms_walk_under_both_bounds() {
+    use nika_kernel::fs::BoundedRead;
+    let room = Room::with_limits(&[("data/a.png", "0123456789")], RoomLimits::new(8, 8));
+    let path = Path::new("./data/a.png");
+    assert_eq!(
+        room.fs.read_contained(path, 4).await.unwrap(),
+        BoundedRead::Over { len: 10 }
+    );
+    let refused = room.fs.read_contained(path, 64).await;
+    assert!(
+        matches!(&refused, Err(FsError::InvalidData { reason, .. }) if reason.contains("room bound of 8")),
+        "{refused:?}"
+    );
+    let room = Room::new(&[("data/a.png", "0123456789")]);
+    std::os::unix::fs::symlink(room.host("data"), room.host("alias")).unwrap();
+    let whole = room.fs.read_contained(path, 10).await.unwrap();
+    assert_eq!(
+        whole,
+        BoundedRead::Whole(bytes::Bytes::from_static(b"0123456789"))
+    );
+    let linked = room.fs.read_contained(Path::new("alias/a.png"), 64).await;
+    assert!(
+        matches!(&linked, Err(FsError::SymlinkRefused { .. })),
+        "{linked:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_backend_refuses_escapes_by_itself() {
     // Every target is the test's own: a sentinel beside the room, in the private parent.

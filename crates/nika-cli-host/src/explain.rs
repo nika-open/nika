@@ -303,8 +303,7 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
         // walked only when the run reads it.
         "NIKA-FILE-001" => {
             "`nika check` catches a project file whose path breaks the path law before a run; \
-             a symbolic link on the way to an agent's `vision:` file, or a run root its read \
-             cannot hold, is the RUN's verdict."
+             a symbolic link on the way to an agent's `vision:` file is the RUN's verdict."
         }
         // schema_typing.rs: check refuses a `for_each` over a declared non-array.
         "NIKA-VAR-006" => {
@@ -888,8 +887,7 @@ mod tests {
             (
                 "NIKA-FILE-001",
                 "catches a project file whose path breaks the path law before a run",
-                "a symbolic link on the way to an agent's `vision:` file, or a run root its \
-                 read cannot hold, is the RUN's verdict.",
+                "a symbolic link on the way to an agent's `vision:` file is the RUN's verdict.",
             ),
         ] {
             let out = run(code);

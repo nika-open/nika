@@ -196,7 +196,7 @@ async fn a_contained_read_answers_whole_bytes_or_over_without_them() {
 }
 
 #[tokio::test]
-async fn a_contained_read_names_a_link_and_an_unheld_root_file_001() {
+async fn a_contained_read_names_a_link_file_001_and_an_unheld_root_a_read_failure() {
     let refusals = [
         (
             FsError::SymlinkRefused {
@@ -210,7 +210,7 @@ async fn a_contained_read_names_a_link_and_an_unheld_root_file_001() {
                 root: "/gone".to_owned(),
                 reason: "missing".to_owned(),
             },
-            "NIKA-FILE-001",
+            "NIKA-BUILTIN-READ-002",
             "`/gone`",
         ),
         (

@@ -34,7 +34,7 @@ use crate::record::TaskErrorRecord;
 /// The builtin that reads a vision file, and the code its boundary refuses with.
 const READ: &str = "nika:read";
 const OUTSIDE: &str = "NIKA-SEC-004";
-/// A symbolic link on the way to a seat's file, or a root its read cannot hold.
+/// A symbolic link on the way to a seat's file.
 const LINKED: &str = "NIKA-FILE-001";
 /// The read's own canonical codes (stdlib `nika:read`): no file at the path, and any other
 /// read failure.

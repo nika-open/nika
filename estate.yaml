@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: fdf0e2f652a57e33a9e01fbc10edbcce2949945a876b88d4e8d11c74ba20d31b
+  aggregate_sha256: cc4c4d49bf23f9977abf9b0a65270cc4c8ebfad01fc6827c3e069e8433942ff7
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2594
-  aggregate_sha256: 46c339ef325f9bda81e0377ebf6c4122c21b8e95ba30e990bf543824f2050cdf
+  aggregate_sha256: cbbdf3bf311550d1df8d9464bdceb6c0c5e5796cf52f17d26e6c176244f1f4c3
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored

@@ -25,10 +25,12 @@ mod write_tests;
 
 /// The engine-internal argument of the binary `nika:read` the runtime makes for an agent's
 /// `vision:` file (spec 02 §Reference images): the most bytes the read takes. The read is then
-/// the backend's contained one ([`FsReadDyn::read_contained`]): a symbolic link at any component,
-/// or a root that cannot be held, is `NIKA-FILE-001`; only a regular file is read; and a file
-/// past the limit answers `{ over: true, len }` without its bytes, never cut. It narrows a binary
-/// read and never widens one, and it is not part of the stdlib surface.
+/// the backend's contained one ([`FsReadDyn::read_contained`]): a symbolic link at any component
+/// is `NIKA-FILE-001`; only a regular file is read; and a file past the limit answers
+/// `{ over: true, len }` without its bytes, never cut. Any other failure, a root that cannot be
+/// held included, keeps `nika:read`'s own codes. The argument is not in the stdlib's documented
+/// surface, but it is reachable from a tool call, and it only narrows a binary read: it never
+/// widens one.
 pub const CONTAINED_READ_ARG: &str = "contained_max_bytes";
 
 /// `nika:read` — text (default) or binary. Returns the file content.
@@ -74,8 +76,8 @@ pub(crate) async fn read<F: FsReadDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
 }
 
 /// The contained binary read ([`CONTAINED_READ_ARG`]): `{ bytes_base64, len }` for the whole
-/// file, `{ over: true, len }` without bytes past `limit`. A link on the way, or a root that
-/// cannot be held, is `NIKA-FILE-001`; any other failure keeps `nika:read`'s own codes.
+/// file, `{ over: true, len }` without bytes past `limit`. A link on the way is `NIKA-FILE-001`;
+/// any other failure, a root that cannot be held included, keeps `nika:read`'s own codes.
 async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> BuiltinOutcome {
     const LINKED: &str = "NIKA-FILE-001";
     match fs.read_contained(Path::new(path), limit).await {
@@ -93,10 +95,6 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
                 "`{link}` is a symbolic link on the way to `{path}`: the file is read through \
                  real directories only, never through a link"
             ),
-        )),
-        Err(FsError::RootUnavailable { root, reason }) => Err(BuiltinFailure::new(
-            LINKED,
-            format!("the root `{root}` cannot be held ({reason}), so `{path}` is not read"),
         )),
         Err(other) => Err(read_failure(other, path)),
     }

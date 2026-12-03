@@ -17,11 +17,12 @@
 //!    and nothing is opened;
 //! 3. the read, through `nika:read` under the same boundary on its canonical path (one
 //!    `permit_checked` frame; `NIKA-SEC-004` when the path resolves outside the grant), as the
-//!    fs seam's contained read ([`nika_builtin::file::CONTAINED_READ_ARG`]): every directory from the run's root to
-//!    the file is opened without following a symbolic link (for a file outside the project,
-//!    every directory from the filesystem root), so a link at any component is
-//!    `NIKA-FILE-001`, as is a root that cannot be held; only a regular file is read, and a
-//!    FIFO is never waited on. A link refusal so applies only to a path the grant admits;
+//!    fs seam's contained read ([`nika_builtin::file::CONTAINED_READ_ARG`]): every directory
+//!    from the run's root to the file is opened without following a symbolic link (for a file
+//!    outside the project, every directory from the filesystem root), so a link at any
+//!    component is `NIKA-FILE-001`; only a regular file is read, and a FIFO is never waited on.
+//!    A root that cannot be held keeps the read's own code (`NIKA-BUILTIN-READ-002`). A link
+//!    refusal so applies only to a path the grant admits;
 //! 4. the limits: 6 MiB per file, judged by the open file's size before its bytes are read and
 //!    never reading past 6 MiB and one byte, and 8 MiB per task (per item under `for_each`,
 //!    since each item dispatches on its own); then a PNG, JPEG, GIF or WebP type read from the

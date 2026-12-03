@@ -535,16 +535,22 @@ silent).
   answered ones by their own evidence. The drop itself is unchanged
   (spec 03 aborts the remaining iterations immediately).
 - Its tool receipts follow the same law (2026-10-14). Each dispatch on
-  the attempt loop records the finite reported `cost_usd` of every tool
-  success it receives under its own child of the attempt's stopped-call
-  slot, whether the result was read or a ready `mcp:` reply was dropped
-  unread. A dispatch that returns carries that spend in its outcome, and
-  the leaf debits it as before. One dropped first debits the receipts'
-  total once (`ledger::UnreturnedSpend`), under the tool id for a direct
-  invoke and unattributed for an agent, whose returned tool spend rides
-  its resolved model. The task keeps its failed or cancelled state with no
-  output, row or checkpoint; as for the requests above, its own frame
-  carries no cost.
+  the attempt loop records the finite reported `cost_usd` of every success
+  of a media builtin the engine bills (`nika:image_generate`,
+  `nika:tts_generate`) under its own child of the attempt's stopped-call
+  slot, and the typed spend of every failed call that had already billed,
+  whether the result was read or a ready `mcp:` reply was dropped unread.
+  A tool's own figure is spend only for the media builtins the engine
+  bills (`nika_verb_invoke::reported_spend`, 2026-12-03): what an `mcp:`
+  tool reports about its own cost, or what a data builtin such as
+  `nika:jq` passes on, stays data in the task output, and neither the
+  ledger nor a cost cap counts it. A dispatch that returns carries that
+  spend in its outcome, and the leaf debits it as before. One dropped
+  first debits the receipts' total once (`ledger::UnreturnedSpend`),
+  under the tool id for a direct invoke and unattributed for an agent,
+  whose returned tool spend rides its resolved model. The task keeps its
+  failed or cancelled state with no output, row or checkpoint; as for the
+  requests above, its own frame carries no cost.
 - Item rows tell `cancelled` from `never_started` (B8 · 2026-09-28 ·
   spec 03/17, a closed-vocabulary extension for the next MINOR after
   0.121). `run_fan_out` wraps each iteration future in

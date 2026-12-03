@@ -311,3 +311,4 @@ impl<T> core::convert::From<T> for nika_verb_invoke::mcp::StoppedCallSlot
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::StoppedCallSlot where T: 'static
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_verb_invoke::reported_spend(tool: &str, value: &serde_json::value::Value) -> core::option::Option<f64>

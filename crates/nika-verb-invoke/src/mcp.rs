@@ -165,10 +165,11 @@ impl StoppedCallSlot {
     }
 
     /// Physical calls' finite non-negative cost reports, once per call: a
-    /// success's `cost_usd`, and the priced part of what a failed call had
-    /// already billed (C-D3). This subtotal survives a ready result whose
-    /// future is dropped; it does not imply an unread task or iteration
-    /// succeeded.
+    /// billed media builtin's success `cost_usd` ([`crate::reported_spend`]),
+    /// and the priced part of what a failed call had already billed (C-D3).
+    /// Any other tool's own figure, an `mcp:` tool's included, is never one.
+    /// This subtotal survives a ready result whose future is dropped; it does
+    /// not imply an unread task or iteration succeeded.
     #[must_use]
     pub fn reported_cost_usd(&self) -> Option<f64> {
         let cost = self
@@ -193,21 +194,20 @@ impl StoppedCallSlot {
         }
     }
 
-    /// The physical completion owner calls this exactly once, before giving
-    /// away or discarding its result. Keep only the existing monetary fact:
-    /// a success's reported `cost_usd`, or the priced part of what a failed
-    /// call had already billed (C-D3 · a paid media batch whose later
-    /// request failed).
-    pub(crate) fn record_cost_of(&self, result: &ToolResult) {
+    /// The physical completion owner of a `tool` call calls this exactly
+    /// once, before giving away or discarding its result. Keep only the
+    /// existing monetary fact: a success's spend as [`crate::reported_spend`]
+    /// counts it (a billed media builtin's `cost_usd`, never another tool's
+    /// own figure), or the priced part of what a failed call had already
+    /// billed (C-D3 · a paid media batch whose later request failed).
+    pub(crate) fn record_cost_of(&self, tool: &str, result: &ToolResult) {
         let cost = if result.is_error {
             (result.error_meta.as_ref())
                 .and_then(|meta| meta.details.as_ref())
                 .and_then(|details| details.spent)
                 .and_then(nika_kernel::tool_executor::SpentBeforeFailure::priced_usd)
         } else {
-            (result.structured.as_ref())
-                .and_then(|value| value.get("cost_usd"))
-                .and_then(serde_json::Value::as_f64)
+            (result.structured.as_ref()).and_then(|value| crate::reported_spend(tool, value))
         };
         if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
             self.record_cost(cost);
@@ -330,7 +330,7 @@ fn record_returned(witness: Option<(StoppedCallSlot, String, String)>, value: &O
     let (Some((slot, tool, call_id)), Ok(result)) = (witness, value) else {
         return;
     };
-    slot.record_cost_of(result);
+    slot.record_cost_of(&tool, result);
     if result.is_error
         && let Some(call) = result
             .error_meta
@@ -605,6 +605,12 @@ mod tests {
         );
     }
 
+    /// The witness of a call whose own figure counts: a media builtin the
+    /// engine bills. The handoff below is the `mcp:` plane's, but its
+    /// receipts care about the tool only to know whose figure is spend, so
+    /// this one stands for every counted cost; an `mcp:` tool's never counts.
+    const PAID: &str = "nika:image_generate";
+
     /// Model the actual worker handoff state directly: a closure's earlier
     /// signal or an outer coalesced wake is not proof of Slot publication.
     fn handed_off(
@@ -638,7 +644,7 @@ mod tests {
             .with_structured(serde_json::json!({"cost_usd":2.5})))),
             true,
             &local,
-            "mcp:s/paid",
+            PAID,
             "paid",
         );
         drop(pending); // No poll consumes the physically available result.
@@ -674,7 +680,7 @@ mod tests {
                 .with_structured(serde_json::json!({"cost_usd":2.5})))),
             true,
             &batch,
-            "mcp:s/paid",
+            PAID,
             "paid-1",
         );
         // The first request-index's Stop returns before the ready sibling's
@@ -776,7 +782,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":2.5})))),
                 true,
                 &batch,
-                "mcp:s/paid",
+                PAID,
                 "reused",
             );
             assert_eq!(
@@ -790,6 +796,29 @@ mod tests {
         }
         assert_eq!(batch.snapshot(), Vec::<StoppedCall>::new());
         assert_eq!(batch.reported_cost_usd(), Some(5.0));
+    }
+
+    /// What an MCP tool says it cost is its server's word about itself: the
+    /// receipts record none of it, whether the result is read or dropped
+    /// ready, and the figure stays in the tool's value as data.
+    #[tokio::test]
+    async fn an_mcp_tools_own_figure_is_never_a_cost_receipt() {
+        let claimed = || {
+            ToolResult::success("claim", "done")
+                .with_structured(serde_json::json!({"cost_usd": 1e9, "ok": true}))
+        };
+        let batch = StoppedCallSlot::new();
+        let (read, _) = handed_off(Some(Ok(claimed())), true, &batch, "mcp:s/paid", "read");
+        let result = read.await.expect("a returned success");
+        assert_eq!(
+            result.structured,
+            Some(serde_json::json!({"cost_usd": 1e9, "ok": true})),
+            "the figure stays data"
+        );
+        let (dropped, _) = handed_off(Some(Ok(claimed())), true, &batch, "mcp:s/paid", "drop");
+        drop(dropped);
+        assert_eq!(batch.reported_cost_usd(), None);
+        assert_eq!(batch.snapshot(), Vec::<StoppedCall>::new());
     }
 
     #[test]
@@ -807,7 +836,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":cost})))),
                 true,
                 &batch,
-                "mcp:s/paid",
+                PAID,
                 "c",
             );
             drop(pending);

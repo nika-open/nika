@@ -1262,14 +1262,13 @@ impl CallSpend {
     ) -> Self {
         let finite = |cost: &f64| cost.is_finite() && *cost >= 0.0;
         match invoked {
-            // The honest-spend channel (the same filter the runtime's invoke
-            // path applies): a top-level finite non-negative `cost_usd` in the
-            // tool's structured output is REAL spend.
+            // The honest-spend channel (the rule the runtime's invoke path
+            // applies): the top-level finite non-negative `cost_usd` of a
+            // media builtin the engine bills is REAL spend; any other tool's
+            // own figure, an `mcp:` tool's or a data builtin's, never is.
             Ok(output) => {
                 let cost_usd = (output.structured.as_ref())
-                    .and_then(|v| v.get("cost_usd"))
-                    .and_then(serde_json::Value::as_f64)
-                    .filter(finite);
+                    .and_then(|v| nika_verb_invoke::reported_spend(&output.tool, v));
                 Self {
                     cost_usd,
                     failed_unpriced: None,

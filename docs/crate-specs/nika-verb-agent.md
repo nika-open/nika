@@ -598,8 +598,10 @@ call that billed without a figure stays charged at its floor. Nothing
 refused reaches the executor, so nothing bills; the model may choose a
 priced model, the keyless `system` voice, or a `local` or `mock` provider.
 Without a cap the call runs. A priced call's `cost_usd` (the builtin's bill
-from the dated media table), and the priced part of what a failed call had
-already billed (`ToolErrorDetails::spent`), join `AgentOutput::tools_cost_usd`,
+from the dated media table: a tool's own figure is spend only for the media
+builtins the engine bills, `nika_verb_invoke::reported_spend`), and the priced
+part of what a failed call had already billed (`ToolErrorDetails::spent`),
+join `AgentOutput::tools_cost_usd`,
 which the runtime adds to the task's spend. A returned paid media call that
 reported no `cost_usd` is named once per call in `AgentOutput::tools_unpriced`
 (`missing_catalog_price`, or `provider_did_not_report_usage` for a priced

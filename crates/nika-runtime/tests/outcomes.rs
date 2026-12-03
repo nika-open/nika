@@ -581,10 +581,12 @@ async fn row_cancelled_upstream() {
 }
 
 /// Row 9 · cancelled(budget) — the run crossed `--max-cost-usd`; this
-/// task was UNSTARTED when the cap hit (NIKA-RUN-1704 semantics).
+/// task was UNSTARTED when the cap hit (NIKA-RUN-1704 semantics). The
+/// spend is a media builtin's, which the engine bills (the mock provider:
+/// no launch floor, the executor answers with the bill).
 #[tokio::test]
 async fn row_cancelled_budget() {
-    let yaml = "nika: w\npermits: { tools: [\"nika:jq\"] }\ntasks:\n  a:\n    invoke: { tool: \"nika:jq\", args: { input: { x: 1 }, expression: \".\" } }\n  b:\n    with: { prev: \"${{ tasks.a.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".\" } }\n";
+    let yaml = "nika: w\npermits:\n  tools: [\"nika:jq\", \"nika:image_generate\"]\n  fs: { write: [\"./out/**\"] }\ntasks:\n  a:\n    invoke: { tool: \"nika:image_generate\", args: { provider: mock, prompt: \"a star\", output_dir: \"./out\" } }\n  b:\n    with: { prev: \"${{ tasks.a.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".\" } }\n";
     let tools = MockToolExecutor::new().enqueue_ok(
         ToolResult::success("c1", "done")
             .with_structured(serde_json::json!({ "cost_usd": 0.06, "ok": true })),

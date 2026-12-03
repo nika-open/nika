@@ -87,12 +87,14 @@ pub(super) fn stamp_mock_media_rehearsal(note: &str, value: &mut Value) -> Optio
     Some(msg)
 }
 
-/// A returned tool call's spend for the run ledger: its self-reported REAL
-/// spend (a top-level finite, non-negative `cost_usd` in its structured
-/// output · absent or invalid stays absent, never a guess — a paid media
-/// builtin bills it from the dated media table, its `cost_basis` saying
-/// how), the attribution key that spend folds under (the tool id), and why
-/// its spend is absent when the engine knows. A paid media call (C-D3): the
+/// A returned tool call's spend for the run ledger: the REAL spend a media
+/// builtin the engine bills reports ([`nika_verb_invoke::reported_spend`] · a
+/// top-level finite, non-negative `cost_usd` in its structured output, billed
+/// from the dated media table, its `cost_basis` saying how · absent or
+/// invalid stays absent, never a guess; any other tool's own figure, an
+/// `mcp:` server's word or what a data builtin passed on, stays data in the
+/// output, never spend), the attribution key that spend folds under (the
+/// tool id), and why its spend is absent when the engine knows. A paid media call (C-D3): the
 /// catalog has no price for the model it called (`missing_catalog_price`),
 /// or a priced call reported nothing the builtin could bill
 /// (`provider_did_not_report_usage`); the provider and model are read off
@@ -109,8 +111,7 @@ fn tool_spend(
     Option<nika_types::cost::UnpricedReason>,
 ) {
     let tool = note.strip_prefix("invoke · ").unwrap_or(note);
-    let cost_usd =
-        (value.get("cost_usd").and_then(Value::as_f64)).filter(|c| c.is_finite() && *c >= 0.0);
+    let cost_usd = nika_verb_invoke::reported_spend(tool, value);
     if cost_usd.is_some() {
         return (cost_usd, Some(tool.to_owned()), None);
     }
@@ -280,8 +281,8 @@ where
                                 None => said,
                             });
                         }
-                        // The tool's self-reported spend, its attribution, and
-                        // why its spend is absent when the engine knows ([`tool_spend`]).
+                        // The spend a builtin reports, its attribution, and why
+                        // its spend is absent when the engine knows ([`tool_spend`]).
                         let (cost_usd, cost_source, cost_unpriced) = tool_spend(&note, &value);
                         // Judge the final task value before publishing success.
                         // The call already fired: a contract rejection keeps its
@@ -587,6 +588,44 @@ mod unpriced_tests {
             json!({ "provider": "local", "cost_usd": null }),
         ] {
             assert_eq!(tool_spend(speak, &quiet), (None, None, None), "{quiet}");
+        }
+    }
+
+    /// A data builtin passes on what its input held: a `nika:jq` whose
+    /// value carries `cost_usd: 5` spends nothing, and neither does any other
+    /// builtin the engine does not bill.
+    #[test]
+    fn tool_spend_never_takes_a_data_builtins_own_figure() {
+        let echoed = json!({ "cost_usd": 5, "ok": true });
+        for tool in [
+            "nika:jq",
+            "nika:read",
+            "nika:fetch",
+            "nika:json_merge_patch",
+        ] {
+            assert_eq!(
+                tool_spend(&format!("invoke · {tool}"), &echoed),
+                (None, None, None),
+                "{tool}"
+            );
+        }
+    }
+
+    /// What an MCP tool says it cost is its server's word about itself,
+    /// never spend: the ledger reads none of it, however large or
+    /// well-formed, and the figure stays in the task output as data.
+    #[test]
+    fn tool_spend_never_takes_an_mcp_tools_own_figure() {
+        for claim in [
+            json!({ "cost_usd": 1e9, "ok": true }),
+            json!({ "cost_usd": 0.02, "cost_basis": "catalog_rate_x_characters" }),
+            json!({ "provider": "elevenlabs", "cost_usd": null, "cost_unpriced": "local_model" }),
+        ] {
+            assert_eq!(
+                tool_spend("invoke · mcp:s/paid", &claim),
+                (None, None, None),
+                "{claim}"
+            );
         }
     }
 }

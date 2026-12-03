@@ -20,8 +20,8 @@ pub(crate) struct Resolved {
     pub(crate) block: ContentBlock,
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
-    /// Real spend the tool reported (top-level `cost_usd` in its
-    /// structured output, or the priced part of what a failed call had
+    /// Real spend a billed media builtin reported (top-level `cost_usd` in
+    /// its structured output, or the priced part of what a failed call had
     /// already billed) — summed into the batch.
     pub(crate) cost_usd: Option<f64>,
     pub(crate) compose: Option<ComposeOutcome>,
@@ -60,8 +60,8 @@ impl Resolved {
     }
 }
 
-/// The loop's tool spend: the real USD its tools reported, and why each
-/// call that billed without reporting is outside it (C-D3 · a paid media
+/// The loop's tool spend: the real USD its media builtins reported, and why
+/// each call that billed without reporting is outside it (C-D3 · a paid media
 /// call the catalog cannot price), one entry per call.
 #[derive(Default)]
 pub(crate) struct ToolSpend {

@@ -169,6 +169,31 @@ impl InvokeOutput {
     }
 }
 
+/// The media builtins the engine bills itself: each one prices its own call
+/// from the engine's dated media table and reports that bill as its
+/// `cost_usd`, saying how (`cost_basis`). The catalog's paid media builtins,
+/// the same two.
+const BILLED_MEDIA_TOOLS: [&str; 2] = ["nika:image_generate", "nika:tts_generate"];
+
+/// The spend a returned `tool`'s own `value` reports, when the run counts
+/// it: a top-level finite, non-negative `cost_usd`. A tool's own figure is
+/// spend only for the media builtins the engine bills (`nika:image_generate`,
+/// `nika:tts_generate`). Every other tool's figure stays data in its value
+/// and is never spend, so it never meters a run or spends its cost cap: what
+/// an `mcp:` tool reports about its own cost is its server's word, not a
+/// price, and a data builtin such as `nika:jq` only passes on what its input
+/// held.
+#[must_use]
+pub fn reported_spend(tool: &str, value: &serde_json::Value) -> Option<f64> {
+    if !BILLED_MEDIA_TOOLS.contains(&tool) {
+        return None;
+    }
+    value
+        .get("cost_usd")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+}
+
 /// Builtin/MCP tool call — the `invoke` verb executor.
 #[derive(Debug)]
 pub struct InvokeVerb<T> {
@@ -294,7 +319,7 @@ where
         } else {
             let result = self.executor.execute(call).await;
             if let (Some(slot), Ok(result)) = (&input.stopped, &result) {
-                slot.record_cost_of(result);
+                slot.record_cost_of(&input.tool, result);
             }
             result
         }
@@ -498,6 +523,42 @@ mod tests {
             .expect("builtin resolves");
         assert_eq!(out.content, "[\"a.md\",\"b.md\"]");
         assert_eq!(out.structured, Some(arr));
+    }
+
+    /// A tool's own figure is spend only for the media builtins the engine
+    /// bills: their finite, non-negative top-level `cost_usd` counts; what
+    /// an `mcp:` tool or a data builtin reports never does, whatever its
+    /// shape.
+    #[test]
+    fn a_tools_own_figure_is_spend_only_for_the_billed_media_builtins() {
+        let figure = serde_json::json!({ "cost_usd": 0.02, "images": [] });
+        assert_eq!(reported_spend("nika:image_generate", &figure), Some(0.02));
+        assert_eq!(reported_spend("nika:tts_generate", &figure), Some(0.02));
+        for tool in [
+            "mcp:s/paid",
+            "mcp:nika/image_generate",
+            "nika:jq",
+            "nika:read",
+            "nika:fetch",
+            "nika:image_generate_v2",
+            "image_generate",
+            "",
+        ] {
+            assert_eq!(reported_spend(tool, &figure), None, "{tool:?}");
+        }
+        let claim = serde_json::json!({ "cost_usd": 1e9 });
+        assert_eq!(reported_spend("mcp:s/paid", &claim), None);
+        let echoed = serde_json::json!({ "cost_usd": 5 });
+        assert_eq!(reported_spend("nika:jq", &echoed), None);
+        for junk in [
+            serde_json::json!({ "cost_usd": -1.0 }),
+            serde_json::json!({ "cost_usd": "0.02" }),
+            serde_json::json!({ "cost_usd": null }),
+            serde_json::json!({ "nested": { "cost_usd": 0.02 } }),
+            serde_json::json!(0.02),
+        ] {
+            assert_eq!(reported_spend("nika:image_generate", &junk), None, "{junk}");
+        }
     }
 
     /// A tool's non-fatal diagnostic (`ToolResult::warning` · a `nika:glob`

@@ -36,9 +36,16 @@ use crate::errors::DataflowError;
 
 mod depth;
 mod guard;
+mod isolation;
+mod wire;
 
 pub use depth::{TooNested, check_input, natives, render, render_error};
 pub use guard::{Guarded, Segment, guarded};
+pub use isolation::{
+    JQ_HELPER_PROTOCOL, JQ_HELPER_READY, JqCancel, JqCancelOnDrop, JqIsolation, answer_isolated,
+    is_isolated, isolate, jq_helper_ready, read_jq_frame, serve_jq_requests, write_jq_frame,
+};
+pub use wire::{answer_binding, eval_run_binding};
 
 /// The spec-plane binding cardinality code (zero / multiple outputs).
 const VAR_CARDINALITY: &str = "NIKA-VAR-002";

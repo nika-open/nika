@@ -1258,7 +1258,7 @@ fn eval_all_bindings(
 ) -> Result<BTreeMap<String, Value>, TaskErrorRecord> {
     let mut named = BTreeMap::new();
     for (name, program) in &task.extract {
-        let value = crate::jq::eval_binding(&name.value, &program.value, output, jq_clock)
+        let value = crate::jq::eval_run_binding(&name.value, &program.value, output, jq_clock)
             .map_err(|err| {
                 TaskErrorRecord::new(
                     err.spec_code(),

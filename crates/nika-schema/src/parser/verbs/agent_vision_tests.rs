@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! Spec 02 §Reference images at parse: an agent's `vision:` is a closed list of 1 to 8
+//! entries, each `{ source: file, path }` or `{ source: url, url }`, neither value empty and
+//! no other key. Anything else is `NIKA-PARSE` before any path is judged; `infer.vision`
+//! keeps its own shape.
+
+use std::fmt::Write as _;
+
+use crate::error::SchemaError;
+use crate::parser::{ParseMode, parse};
+use crate::source::FileId;
+
+fn parse_strict(yaml: &str) -> Result<crate::raw::RawWorkflow, SchemaError> {
+    parse(yaml, FileId::new(0), ParseMode::Strict)
+}
+
+/// One `agent:` task whose `vision:` is `body` (indented under the field).
+fn agent(body: &str) -> String {
+    format!(
+        "nika: look\ntasks:\n  look:\n    agent:\n      prompt: \"Describe it.\"\n      \
+         vision:{body}"
+    )
+}
+
+fn files(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        let _ = write!(
+            out,
+            "\n        - source: file\n          path: \"./refs/{i}.png\""
+        );
+    }
+    out + "\n"
+}
+
+fn refused(yaml: &str) -> String {
+    let err = parse_strict(yaml).expect_err("the shape is refused at parse");
+    let code = err.spec_code().to_string();
+    assert!(code.starts_with("NIKA-PARSE"), "{code}: {err}");
+    err.to_string()
+}
+
+#[test]
+fn one_to_eight_file_or_url_entries_parse() {
+    for n in [1, 8] {
+        parse_strict(&agent(&files(n))).expect("1 to 8 entries parse");
+    }
+    let url = "\n        - source: url\n          url: \"https://example.com/a.png\"\n";
+    parse_strict(&agent(url)).expect("the schema admits `source: url`: the route refuses it");
+}
+
+#[test]
+fn an_empty_list_or_a_ninth_entry_is_refused_at_parse() {
+    let empty = refused(&agent(" []\n"));
+    assert!(empty.contains("at least one entry"), "{empty}");
+    let nine = refused(&agent(&files(9)));
+    assert!(nine.contains("at most 8"), "{nine}");
+}
+
+#[test]
+fn an_empty_path_or_url_is_refused_at_parse() {
+    let path = refused(&agent("\n        - source: file\n          path: \"\"\n"));
+    assert!(path.contains("empty `path`"), "{path}");
+    let url = refused(&agent("\n        - source: url\n          url: \"\"\n"));
+    assert!(url.contains("empty `url`"), "{url}");
+}
+
+#[test]
+fn an_entry_outside_the_closed_shape_is_refused_at_parse() {
+    for entry in [
+        "\n        - path: \"./refs/a.png\"\n",
+        "\n        - source: file\n          path: \"./refs/a.png\"\n          detail: high\n",
+        "\n        - source: file\n",
+        "\n        - source: file\n          path: \"./a.png\"\n          url: \"https://e.com/a.png\"\n",
+        "\n        - source: url\n          url: \"https://e.com/a.png\"\n          path: \"./a.png\"\n",
+    ] {
+        refused(&agent(entry));
+    }
+}
+
+/// `infer.vision` is unchanged: the agent's bounds do not reach it.
+#[test]
+fn infer_vision_keeps_its_own_shape() {
+    let yaml = format!(
+        "nika: look\nmodel: openai/gpt-4o-mini\ntasks:\n  look:\n    infer:\n      prompt: \
+         \"Describe it.\"\n      vision:{}",
+        files(9)
+    );
+    parse_strict(&yaml).expect("an infer task keeps its own list");
+}

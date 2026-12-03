@@ -61,7 +61,12 @@ pub(crate) const AGENT_KEYS: &[&str] = &[
     "temperature",
     "schema",
     "images",
+    "vision",
 ];
+
+/// The entries an `agent:` task's `vision:` list may hold (spec `02-verbs.md` §Reference
+/// images): 1 to 8.
+const AGENT_VISION_MAX: usize = nika_types::media::VISION_MAX_ENTRIES;
 
 /// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images).
 pub(crate) const AGENT_IMAGES_KEYS: &[&str] = &["save"];
@@ -305,7 +310,54 @@ fn parse_agent_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawAgentAct
     action.temperature = parse_temperature(cx, body)?;
     (action.schema, action.schema_file) = parse_schema(cx, body)?;
     action.images = parse_agent_images(cx, body)?;
+    action.vision = parse_agent_vision(cx, body)?;
     Ok(action)
+}
+
+/// `vision:` on an `agent:` — the `infer.vision` entries in a closed shape (spec `02-verbs.md`
+/// §Reference images): each entry names its `source:`, a file entry a non-empty `path:` and
+/// no `url:`, a url entry a non-empty `url:` and no `path:`, no other key, and the list holds
+/// 1 to 8 entries. Anything else is refused here, before any path is judged.
+fn parse_agent_vision(
+    cx: &Cx<'_>,
+    body: &MarkedMappingNode,
+) -> Result<Vec<Spanned<VisionInput>>, SchemaError> {
+    let Some(node) = body.get_node("vision") else {
+        return Ok(Vec::new());
+    };
+    let entries = parse_vision(cx, body)?;
+    let count = entries.len();
+    if count == 0 || count > AGENT_VISION_MAX {
+        let message = if count == 0 {
+            "an agent's `vision` holds at least one entry: drop the field, or name an image \
+             `{ source: file, path: <path> }`"
+                .to_owned()
+        } else {
+            format!(
+                "an agent's `vision` holds at most {AGENT_VISION_MAX} entries, and this one \
+                 holds {count}"
+            )
+        };
+        return Err(SchemaError::Validation {
+            message,
+            span: cx.span(node.span()),
+        });
+    }
+    for entry in &entries {
+        let (key, value) = match &entry.value {
+            VisionInput::File { path } => ("path", path),
+            VisionInput::Url { url } => ("url", url),
+        };
+        if value.value.is_empty() {
+            return Err(SchemaError::Validation {
+                message: format!(
+                    "an agent's `vision` entry has an empty `{key}`: it names no image"
+                ),
+                span: Some(value.span),
+            });
+        }
+    }
+    Ok(entries)
 }
 
 /// `images:` — `{ save?: <path> }` (spec `02-verbs.md` §Harness images). A mapping with
@@ -1542,3 +1594,6 @@ mod argv_command {
         assert!(err.to_string().contains("must be a string"), "{err}");
     }
 }
+
+#[cfg(test)]
+mod agent_vision_tests;

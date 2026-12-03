@@ -370,8 +370,8 @@ to be supplied by the deployment.
 
 By default, a `secrets.<name>` value reaching ANY effect, an `exec:` or
 `invoke:` sink, OR an `infer:`/`agent:` **prompt** (`prompt:` + `system:`,
-and an `infer:` task's `vision:` entries: the URL the provider fetches, the
-file path that chooses the bytes it receives),
+and an `infer:` or `agent:` task's `vision:` entries: the URL the provider
+fetches, the file path that chooses the bytes it receives),
 is a **blocking leak**: the engine masks its own output but cannot follow a
 secret a subprocess, a tool, or a third-party provider re-emits (`nika check`
 refuses the workflow — `NIKA-SEC-006`, the taint path in the diagnostic;
@@ -636,9 +636,11 @@ no file + CEL + `nika:jq`): zero fs, zero net, zero shell, zero tools, zero
 env passthrough (its children see the runner env floor plus their task
 `env:` maps, nothing else). That property is checkable BEFORE the run. An
 `infer:` that names a `vision:` file or a `{ file: }` project file reads it,
-so it needs an `fs.read` grant
-([02 §Vision inputs](./02-verbs.md#vision-inputs--vision-normative));
-a `vision:` URL, which the provider fetches, needs none.
+and so does an `agent:` that names a `vision:` file, so each needs an
+`fs.read` grant
+([02 §Vision inputs](./02-verbs.md#vision-inputs--vision-normative) ·
+[§Reference images](./02-verbs.md#reference-images--vision-normative));
+an `infer:` `vision:` URL, which the provider fetches, needs none.
 
 > #### 🔴 `permits: {}` MUST be identical to an absent block · corrected 2026-08-11
 >

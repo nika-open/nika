@@ -86,11 +86,12 @@ impl Written {
 }
 
 /// The places a task reads files: a builtin invoke's read slots (nika-cap's),
-/// an `infer:`'s `vision:` files (spec 02 §Vision inputs: a literal path at its
-/// spot, a templated one anywhere); empty when it reads none.
+/// an `infer:`'s or an `agent:`'s `vision:` files (spec 02 §Vision inputs ·
+/// §Reference images: a literal path at its spot, a templated one anywhere);
+/// empty when it reads none.
 pub(super) fn read_spots(action: &RawAction) -> Vec<Spot> {
-    if let RawAction::Infer(a) = action {
-        return super::permits_fit::vision_files(a)
+    if matches!(action, RawAction::Infer(_) | RawAction::Agent(_)) {
+        return super::permits_fit::vision_files(action.vision())
             .map(|path| {
                 if path.value.contains("${{") {
                     Spot::Anywhere

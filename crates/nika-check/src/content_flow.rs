@@ -395,7 +395,7 @@ impl Lens<'_> {
         let RawAction::Agent(agent) = &task.action else {
             return None;
         };
-        (self.follows_born && crate::trifecta::agent_holds_three_legs(&agent.tools))
+        (self.follows_born && crate::trifecta::agent_holds_three_legs(agent))
             .then(|| task.id.value.clone())
     }
 

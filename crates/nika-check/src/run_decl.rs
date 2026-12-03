@@ -32,13 +32,26 @@
 //! The wire code is the dedicated `NIKA-PARSE-028` mint (NEP-0010 ·
 //! registered by the 87f764a pack resync — this lane's generic
 //! NIKA-PARSE-019 era ended when the spec-side follow-up landed).
+//!
+//! The same lane judges the route a file declares against an agent's
+//! `vision:` (spec 02 §Reference images): `run.access.protocol: api` is the
+//! engine's own loop, which has no session to send the images to, and
+//! `acp` is a seat, which takes no `source: url` entry because Nika never
+//! fetches the image. Each is `NIKA-INFER-006`, a request the declared route
+//! cannot carry as written. With no protocol declared the route resolves at
+//! launch: the run refuses before the first request, never this lane.
 
-use nika_schema::raw::{RawAction, RawWorkflow};
+use nika_schema::raw::{RawAction, RawWorkflow, VisionInput};
 use nika_schema::types::RunEntropy;
+use nika_types::access::AccessProtocol;
 
 /// The wire code of a body-level run-declaration contradiction — the
 /// dedicated `entropy: none` × structural-source mint (NEP-0010).
 pub(crate) const RUN_DECL_CODE: &str = "NIKA-PARSE-028";
+
+/// The wire code of an agent `vision:` the declared route cannot carry as
+/// written (spec 02 §Reference images).
+pub(crate) const VISION_ROUTE_CODE: &str = "NIKA-INFER-006";
 
 /// One `run:` declaration the workflow body contradicts (F-P3).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -46,20 +59,78 @@ pub(crate) const RUN_DECL_CODE: &str = "NIKA-PARSE-028";
 pub struct RunDeclFinding {
     /// The offending task.
     pub task: String,
-    /// The entropy source the task uses (`retry` jitter · `nika:uuid`).
+    /// What the task uses that the declaration refuses: an entropy source
+    /// (`retry jitter` · `nika:uuid`), or `vision` for a route that cannot
+    /// carry the task's reference images.
     pub source: &'static str,
     /// The witness sentence (the declaration × the source).
     pub detail: String,
     /// The two repairs (declare the stream · or drop the source).
     pub fix: String,
+    /// The canonical spec code: `NIKA-PARSE-028` for an entropy source,
+    /// `NIKA-INFER-006` for a route that cannot carry `vision:`.
+    pub code: &'static str,
 }
 
 impl RunDeclFinding {
     /// The canonical spec code this finding stamps.
     #[must_use]
     pub fn wire_code(&self) -> &'static str {
-        RUN_DECL_CODE
+        self.code
     }
+}
+
+/// Every body-level contradiction of the `run:` declaration: the entropy
+/// law (F-P3) and the route an agent's `vision:` needs.
+#[must_use]
+pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
+    let mut out = scan_run_decl(wf);
+    out.extend(scan_vision_route(wf));
+    out
+}
+
+/// An agent's `vision:` against the declared `run.access.protocol` (spec 02
+/// §Reference images, module docs): `api` refuses the field, `acp` a
+/// `source: url` entry. One finding per task.
+fn scan_vision_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
+    let protocol = (wf.run.as_ref())
+        .and_then(|run| run.value.access.as_ref())
+        .and_then(|access| access.protocol);
+    let mut out = Vec::new();
+    for task in &wf.tasks {
+        let RawAction::Agent(agent) = &task.value.action else {
+            continue;
+        };
+        let id = task.value.id.value.as_str();
+        let url = agent
+            .vision
+            .iter()
+            .any(|entry| matches!(entry.value, VisionInput::Url { .. }));
+        let (detail, fix) = match protocol {
+            Some(AccessProtocol::Api) if !agent.vision.is_empty() => (
+                "`run.access.protocol: api` runs this `agent:` on the engine's own loop, which \
+                 has no session to send `vision:` images to — the run refuses it before the \
+                 first request, nothing sent",
+                "declare a seat (`run.access: { via: codex, protocol: acp }`), or drop `vision:`",
+            ),
+            Some(AccessProtocol::Acp) if url => (
+                "`run.access.protocol: acp` runs this `agent:` on a seat, and a `vision:` \
+                 `source: url` entry asks the application to fetch the image, which Nika never \
+                 does — the run refuses it before the session opens, nothing sent",
+                "point the entry at a file the engine reads (`{ source: file, path: <path> }`) \
+                 inside `permits.fs.read`, or drop it",
+            ),
+            _ => continue,
+        };
+        out.push(RunDeclFinding {
+            task: id.to_owned(),
+            source: "vision",
+            detail: detail.to_owned(),
+            fix: fix.to_owned(),
+            code: VISION_ROUTE_CODE,
+        });
+    }
+    out
 }
 
 /// Scan a workflow for body-level contradictions of `entropy: none`
@@ -97,6 +168,7 @@ pub(crate) fn scan_run_decl(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
                 fix: "set `jitter: false` (the capped backoff alone is deterministic) · or \
                       declare `entropy: { seeded: N }` and name the stream"
                     .to_owned(),
+                code: RUN_DECL_CODE,
             });
         }
         let uuid_call = match &task.action {
@@ -115,6 +187,7 @@ pub(crate) fn scan_run_decl(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
                 fix: "drop the uuid call (derive the id from run-seeded data) · or \
                       declare `entropy: { seeded: N }` and accept the seeded lane"
                     .to_owned(),
+                code: RUN_DECL_CODE,
             });
         }
     }
@@ -236,7 +309,12 @@ mod tests {
             .into_iter()
             .map(|row| row.code.to_string())
             .collect();
-        for code in ["NIKA-PARSE-026", "NIKA-PARSE-027", RUN_DECL_CODE] {
+        for code in [
+            "NIKA-PARSE-026",
+            "NIKA-PARSE-027",
+            RUN_DECL_CODE,
+            VISION_ROUTE_CODE,
+        ] {
             assert!(
                 registered.contains(code),
                 "`{code}` is not in the canon registry (spec/05-errors.md SSOT)"

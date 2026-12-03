@@ -18,7 +18,10 @@
 //! - an `agent:` on a seat refuses a `tools:` whitelist (NIKA-465): the harness runs its own;
 //!   so do a `max_turns` on a seat that is sent no turn limit (all but `claude-code`, which
 //!   is sent it) and a `temperature` on any seat, both refused at run before anything is sent;
-//! - `images:` is a seat's field: an `agent:` the plan does not seat refuses it (NIKA-465).
+//! - `images:` is a seat's field: an `agent:` the plan does not seat refuses it (NIKA-465);
+//! - `vision:` on an `agent:` rides a seat only, in its `source: file` entries: the plan that
+//!   seats no agent refuses the field, and a seat refuses a `source: url` entry, both before
+//!   anything is sent (NIKA-INFER-006).
 //!
 //! The tasks a seat serves are also returned: their `[cost]` hints, which push
 //! `max_tokens`/`max_tokens_total`, would make the run refuse or price the seat as an API.
@@ -94,19 +97,46 @@ pub(super) fn judge(
             (RawAction::Agent(agent), Some(seat)) => {
                 out.seated.insert(id.to_owned());
                 out.blockers.extend(agent_unapplied(id, seat, agent));
+                out.blockers.extend(vision_url_on_seat(id, seat, agent));
             }
-            (RawAction::Agent(agent), None) if agent.images.is_some() => {
-                out.blockers.push(format!(
-                    "seat · `{id}` declares `images:`, which collects what an agent \
-                     application delivers on its own session, and no seat serves it here \
-                     (the run refuses it, NIKA-465) — declare `run.access: {{ via: codex, \
-                     protocol: acp }}` or drop `images:`"
-                ));
+            (RawAction::Agent(agent), None) => {
+                if agent.images.is_some() {
+                    out.blockers.push(format!(
+                        "seat · `{id}` declares `images:`, which collects what an agent \
+                         application delivers on its own session, and no seat serves it here \
+                         (the run refuses it, NIKA-465) — declare `run.access: {{ via: codex, \
+                         protocol: acp }}` or drop `images:`"
+                    ));
+                }
+                if !agent.vision.is_empty() {
+                    out.blockers.push(format!(
+                        "seat · `{id}` declares `vision:`, whose images an agent application \
+                         receives with its session's first prompt, and no seat serves it here: \
+                         the engine's own loop has no session to send them to (the run refuses \
+                         it before the first request, NIKA-INFER-006) — declare `run.access: \
+                         {{ via: codex, protocol: acp }}` or drop `vision:`"
+                    ));
+                }
             }
             _ => {}
         }
     }
     out
+}
+
+/// The blocker of an `agent:` on `seat` whose `vision:` holds a `source: url` entry: Nika never
+/// fetches the image, and the application would, so the run refuses it before the session
+/// opens (spec 02 §Reference images · NIKA-INFER-006).
+fn vision_url_on_seat(id: &str, seat: &str, agent: &RawAgentAction) -> Option<String> {
+    let url = (agent.vision.iter()).any(|entry| matches!(entry.value, VisionInput::Url { .. }));
+    url.then(|| {
+        format!(
+            "seat · `{id}` is an agent: on `{seat}` whose `vision:` holds a `source: url` \
+             entry: Nika never fetches the image, and the application would, so the run \
+             refuses it before the session opens (NIKA-INFER-006) — point the entry at a file \
+             inside `permits.fs.read` (`{{ source: file, path: <path> }}`), or drop it"
+        )
+    })
 }
 
 /// The blocker of an `agent:` that sets what Nika cannot send `seat`, as the run refuses it

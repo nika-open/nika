@@ -255,6 +255,17 @@ pub fn scrub_outputs(outputs: &mut BTreeMap<String, Value>, resolved: &BTreeMap<
     }
 }
 
+/// The run's resolved secrets as a tool call carries them: the masker's own needles, each value
+/// raw and JSON-escaped, so a transport judges a rendered request by the forms this sink masks.
+#[must_use]
+pub fn call_secrets(resolved: &BTreeMap<String, Value>) -> nika_kernel::http::RequestSecrets {
+    nika_kernel::http::RequestSecrets::new(
+        needles_of(resolved)
+            .into_iter()
+            .flat_map(|needle| [needle.raw, needle.escaped]),
+    )
+}
+
 /// Rewrite every needle inside a JSON value, at any depth, by the sink's
 /// one rule (the `hits` module) · a secret nested in a returned object or
 /// array leaks exactly as loudly as one at the top.

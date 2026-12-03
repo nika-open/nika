@@ -378,7 +378,9 @@ impl NikaErrorCode for HttpError {
             Self::SsrfBlocked { .. } => NIKA_142,
             Self::TooLarge { .. } => NIKA_143,
             Self::Unsupported { .. } => NIKA_144,
-            Self::HostNotAllowed { .. } => NIKA_145,
+            // A hop refused at the transport's own boundary, like a host outside the declared
+            // one: the same diagnostic class, so no new code.
+            Self::HostNotAllowed { .. } | Self::RedirectWouldCarrySecret { .. } => NIKA_145,
             Self::Other { .. } => NIKA_149,
         }
     }

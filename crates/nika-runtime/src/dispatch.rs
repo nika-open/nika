@@ -865,11 +865,7 @@ where
                     .with_retry_forbidden(true);
             }
         };
-        let mut input = InvokeInput::new(tool);
-        input.args = args;
-        input.stopped.clone_from(&ctx.stopped);
-        // The task `timeout:` rides the call: a fetch honors it (stdlib §fetch).
-        input.timeout = ctx.deadline;
+        let input = invoke_input(tool, args, ctx, scope);
         // F-P6 · the gated firing lane (PREVIEW → tamper seam → COMMIT
         // gate → run · `dispatch/commit.rs` owns the binding).
         let dispatched = self
@@ -1223,7 +1219,8 @@ where
     }
 
     /// P3 B5 · the bridge's inputs: the workflow's declared boundary
-    /// (judged in-verb for a harness) + the operator's bound `--answer`.
+    /// (judged in-verb for a harness) + the operator's bound `--answer`,
+    /// and the run's secrets for the native loop's builtin calls.
     fn bridge_inputs(input: &mut AgentInput, scope: &Scope<'_>, ctx: &DispatchCtx<'_>) {
         input.permits = scope.permits().cloned();
         input.gate_answer.clone_from(&ctx.gate_answer);
@@ -1232,6 +1229,8 @@ where
         // C-D3 · the loop judges each paid media tool call against the run's
         // remaining USD before its request, as the invoke dispatch guard does.
         input.cost_remaining_usd = ctx.child_budget;
+        // The run's secrets ride every builtin call of the loop, as they ride an `invoke:` call.
+        input.secrets = crate::secret::call_secrets(scope.secrets());
     }
 
     /// Parse the composer-resolved skill texts one agent action names
@@ -1337,6 +1336,24 @@ pub(crate) fn system_with_skills(system: Option<String>, docs: &[nika_schema::Sk
         }
     }
     out
+}
+
+/// The invoke verb's input for one call: its rendered args and the run's stop slot, the task
+/// `timeout:` (a fetch honors it, stdlib §fetch), and the run's secrets (a fetch drops a header
+/// that carries one on a redirect to another origin, and refuses a hop that would resend one in
+/// its URL or body).
+fn invoke_input(
+    tool: String,
+    args: serde_json::Value,
+    ctx: &DispatchCtx<'_>,
+    scope: &Scope<'_>,
+) -> InvokeInput {
+    let mut input = InvokeInput::new(tool);
+    input.args = args;
+    input.stopped.clone_from(&ctx.stopped);
+    input.timeout = ctx.deadline;
+    input.secrets = crate::secret::call_secrets(scope.secrets());
+    input
 }
 
 /// F1 (field report 2026-07-04) — the task `timeout:` must arrive on the

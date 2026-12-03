@@ -2203,6 +2203,7 @@ version = "0.126.0"
 dependencies = [
  "miette",
  "nika-error",
+ "nika-kernel-core",
  "serde",
  "serde_json",
  "thiserror",

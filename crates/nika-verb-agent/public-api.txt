@@ -1011,6 +1011,7 @@ pub nika_verb_agent::AgentInput::prompt: alloc::string::String
 pub nika_verb_agent::AgentInput::requirement: core::option::Option<nika_types::access::selection::AccessRequirement>
 pub nika_verb_agent::AgentInput::schema: core::option::Option<serde_json::value::Value>
 pub nika_verb_agent::AgentInput::seat_stop: core::option::Option<nika_kernel_ai::harness::stop::HarnessStop>
+pub nika_verb_agent::AgentInput::secrets: nika_kernel_core::io::http::RequestSecrets
 pub nika_verb_agent::AgentInput::stopped: core::option::Option<nika_verb_invoke::mcp::StoppedCallSlot>
 pub nika_verb_agent::AgentInput::system: core::option::Option<alloc::string::String>
 pub nika_verb_agent::AgentInput::temperature: core::option::Option<f32>

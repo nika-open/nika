@@ -59,6 +59,7 @@ use std::sync::{Arc, OnceLock};
 
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
+use nika_kernel::http::RequestSecrets;
 use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn, ToolRunStart};
 
 pub use errors::VerbInvokeError;
@@ -84,6 +85,10 @@ pub struct InvokeInput {
     /// The task's `timeout:` (spec 03): rides the tool call as its deadline,
     /// so a builtin with its own transport deadline (`nika:fetch`) honors it.
     pub timeout: Option<std::time::Duration>,
+    /// The run's resolved secrets: they ride the tool call, so a builtin whose transport follows
+    /// redirects (`nika:fetch`, `nika:notify`) keeps them from following a request to another
+    /// origin.
+    pub secrets: RequestSecrets,
 }
 
 impl InvokeInput {
@@ -96,6 +101,7 @@ impl InvokeInput {
             call_id: None,
             stopped: None,
             timeout: None,
+            secrets: RequestSecrets::default(),
         }
     }
 
@@ -263,6 +269,7 @@ where
         if let Some(deadline) = input.timeout {
             call = call.with_deadline(deadline);
         }
+        call = call.with_secrets(input.secrets);
 
         // An `mcp:` name rides the installed plane (offloaded · the plane
         // is sync); everything else — and every name without a plane —
@@ -446,6 +453,25 @@ mod tests {
 
     fn verb(mock: MockTool) -> InvokeVerb<MockTool> {
         InvokeVerb::new(Arc::new(mock))
+    }
+
+    /// The run's secrets ride the tool call, where a builtin's transport reads them.
+    #[tokio::test]
+    async fn the_run_secrets_ride_the_tool_call() {
+        let mock = Arc::new(MockTool::ok("done"));
+        let mut input = InvokeInput::new("nika:fetch");
+        input.secrets = RequestSecrets::new(["first-secret-value", "second-secret-value"]);
+        InvokeVerb::new(Arc::clone(&mock))
+            .run(input)
+            .await
+            .expect("the tool answers");
+        let calls = mock.seen.lock().unwrap();
+        let forms: Vec<&str> = calls[0].secrets().values().collect();
+        assert_eq!(forms, ["first-secret-value", "second-secret-value"]);
+        assert_eq!(
+            format!("{:?}", calls[0].secrets()),
+            "RequestSecrets(2 forms)"
+        );
     }
 
     #[tokio::test]

@@ -374,6 +374,7 @@ impl ReqwestHttp {
         let mut body = request.body;
         let mut headers = request.headers;
         let mut url = request.url;
+        let secrets = request.secrets;
 
         // First attempt + up to max_redirects follow-ups.
         for _hop in 0..=u32::from(self.config.max_redirects) {
@@ -413,17 +414,20 @@ impl ReqwestHttp {
                 // DIFFERENT host (the SSRF layer only blocks PRIVATE
                 // targets — public→public credential leak is its own
                 // class). Matches curl / reqwest redirect-policy behaviour.
-                if !same_origin(&vetted, &next) {
-                    strip_sensitive_headers(&mut headers);
-                }
                 // Method/body demotion (RFC 9110 §15.4): 303 → GET for
                 // every method EXCEPT HEAD (which stays HEAD); 301/302
                 // demote POST → GET (de-facto standard); 307/308 preserve.
+                // Decided first: a hop that keeps its body is judged on it.
                 let demote = (status == reqwest::StatusCode::SEE_OTHER
                     && method != reqwest::Method::HEAD)
                     || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
                         || status == reqwest::StatusCode::FOUND)
                         && method == reqwest::Method::POST);
+                if !same_origin(&vetted, &next) {
+                    strip_sensitive_headers(&mut headers);
+                    let kept_body = if demote { None } else { body.as_deref() };
+                    cross_origin_secret_hop(&next, kept_body, &mut headers, &secrets)?;
+                }
                 if demote {
                     method = reqwest::Method::GET;
                     body = None;
@@ -632,6 +636,37 @@ fn strip_body_headers(headers: &mut std::collections::BTreeMap<String, String>) 
 /// Drop every header whose lowercased name is in `drop_list`.
 fn retain_without(headers: &mut std::collections::BTreeMap<String, String>, drop_list: &[&str]) {
     headers.retain(|key, _| !drop_list.contains(&key.to_ascii_lowercase().as_str()));
+}
+
+/// What a hop to another origin may carry of the run's secrets: a header whose value holds one is
+/// dropped, beside the fixed credential list (a name the author chose, such as a vendor's own
+/// token header, is not on that list). A hop that would resend a secret anyway is refused before
+/// any contact: in its URL, whatever the status, or in `kept_body`, the body the hop resends
+/// (`None` when the redirect drops it). The refusal names the host, never the secret.
+fn cross_origin_secret_hop(
+    next: &url::Url,
+    kept_body: Option<&[u8]>,
+    headers: &mut std::collections::BTreeMap<String, String>,
+    secrets: &nika_kernel::io::http::RequestSecrets,
+) -> Result<(), HttpError> {
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    headers.retain(|_, value| !secrets.found_in(value.as_bytes()));
+    let host = || next.host_str().unwrap_or_default().to_owned();
+    if secrets.found_in_url(next.as_str().as_bytes()) {
+        return Err(HttpError::RedirectWouldCarrySecret {
+            host: host(),
+            carrier: "the URL",
+        });
+    }
+    if kept_body.is_some_and(|bytes| secrets.found_in(bytes)) {
+        return Err(HttpError::RedirectWouldCarrySecret {
+            host: host(),
+            carrier: "the request body",
+        });
+    }
+    Ok(())
 }
 
 /// Two URLs share an origin when scheme, host, and effective port all

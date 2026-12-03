@@ -17,7 +17,9 @@ use bytes::Bytes;
 use nika_cap::JqClock;
 use nika_extract::{ExtractMode, ExtractOptions};
 use nika_kernel::io::fs::{FsMetaDyn, FsReadDyn};
-use nika_kernel::io::http::{HttpError, HttpGetDyn, HttpMethod, HttpPostDyn, HttpRequest};
+use nika_kernel::io::http::{
+    HttpError, HttpGetDyn, HttpMethod, HttpPostDyn, HttpRequest, RequestSecrets,
+};
 
 use crate::permits::FsBoundary;
 use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str};
@@ -38,6 +40,14 @@ pub(crate) fn net_security_failure(e: &HttpError) -> Option<BuiltinFailure> {
         HttpError::SsrfBlocked { url } => Some(BuiltinFailure::new(
             crate::permits::SEC_SSRF,
             format!("SSRF blocked · `{url}` resolves to a loopback/private/metadata target"),
+        )),
+        HttpError::RedirectWouldCarrySecret { host, carrier } => Some(BuiltinFailure::new(
+            crate::permits::SEC_DENIED,
+            format!(
+                "a redirect to another origin, `{host}`, would receive a secret in {carrier} · \
+                 the hop was refused before any contact; a secret is sent only to the host the \
+                 request names"
+            ),
         )),
         _ => None,
     }
@@ -130,7 +140,7 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
     boundary: &FsBoundary,
     args: &Args,
     jq_clock: JqClock,
-    deadline: Option<std::time::Duration>,
+    (deadline, secrets): (Option<std::time::Duration>, &RequestSecrets),
 ) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-FETCH-001";
     let url = req_str(args, "url", C)?;
@@ -152,6 +162,7 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
     if let Some(deadline) = deadline {
         request.timeout = Some(deadline);
     }
+    request.secrets = secrets.clone();
     let retry_safe = effect_safe_retry(&method, &request);
     // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
     // else to .post() — but a test double serves both identically and the
@@ -358,7 +369,7 @@ pub(crate) async fn fetch<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>
         boundary,
         args,
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        None,
+        (None, &RequestSecrets::default()),
     )
     .await
 }
@@ -681,16 +692,28 @@ pub(crate) fn is_transient_status(status: u16) -> bool {
     matches!(status, 500..=599 | 408 | 429)
 }
 
+/// [`notify_with_secrets`] for a run that resolved no secret (the tests).
+#[cfg(test)]
+pub(crate) async fn notify<H: HttpPostDyn>(http: &H, args: &Args) -> BuiltinOutcome {
+    notify_with_secrets(http, args, &RequestSecrets::default()).await
+}
+
 /// `nika:notify` — send an alert. `webhook` MUST work (POST the message);
 /// other channels are feature-gated → `NIKA-BUILTIN-NOTIFY-001` when
 /// unconfigured (stdlib §notify). A Slack or Discord webhook gets the
 /// body its receiver reads ([`notify::Receiver`]), and a refused delivery
-/// names the receiver's own answer.
+/// names the receiver's own answer. The run's `secrets` ride the request,
+/// so a redirect to another origin drops a header that holds one and
+/// refuses a hop that would resend one.
 ///
 /// SECURITY: `target:` is workflow-controlled — callers MUST inject an
 /// SSRF-guarding `H` (production = `ReqwestHttp` with
 /// `SsrfMode::Enforce`); this layer never re-implements the guard.
-pub(crate) async fn notify<H: HttpPostDyn>(http: &H, args: &Args) -> BuiltinOutcome {
+pub(crate) async fn notify_with_secrets<H: HttpPostDyn>(
+    http: &H,
+    args: &Args,
+    secrets: &RequestSecrets,
+) -> BuiltinOutcome {
     const C1: &str = "NIKA-BUILTIN-NOTIFY-001";
     const C2: &str = "NIKA-BUILTIN-NOTIFY-002";
     let channel = opt_str(args, "channel", C1)?.unwrap_or("webhook");
@@ -705,6 +728,7 @@ pub(crate) async fn notify<H: HttpPostDyn>(http: &H, args: &Args) -> BuiltinOutc
     let severity = opt_str(args, "severity", C1)?.unwrap_or("info");
 
     let mut request = HttpRequest::post(target);
+    request.secrets = secrets.clone();
     request
         .headers
         .insert("content-type".to_owned(), "application/json".to_owned());

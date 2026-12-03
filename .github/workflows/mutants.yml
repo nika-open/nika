@@ -8,6 +8,24 @@ name: Mutants Nightly
 # and honours .cargo/mutants.toml exclusions. Slow by nature (minutes/crate) ·
 # nightly + dispatch only, never a PR gate.
 #
+# Each job gets the time ITS crate needs. One 90-minute limit for all gave no
+# verdict at all to the slowest crates: nika-types (76-88 min when it finished,
+# cancelled at 90 on five of nine nights), nika-cap (cancelled every night
+# since 2026-11-29) and nika-schema (no verdict in nine nights). A limit below
+# is 1.5x to 2.1x the longest complete run measured on the nine nights to
+# 2026-12-03, setup included: nika-catalog 110 min for 72, nika-tmpl 40 for
+# 19, a third of nika-types 60 for about 30. A crate without a complete run
+# is sized from a local round-robin sample (`--shard 0/K --sharding
+# round-robin`) times the CI/local ratio of the crates measured both ways
+# (1.15 to 2.33).
+#
+# A crate too slow for one job runs as SHARDS (`cargo mutants --shard K/N`).
+# A shard gives no verdict: it records its counts, and the `budget` job sums
+# every shard's record and judges the SUM against the crate's floor or budget.
+# The script refuses a sum with a shard missing (one that timed out or lost
+# its runner left no record), so a shard count changed in one matrix but not
+# the other fails loudly instead of judging part of the crate.
+#
 # Security note: schedule/dispatch triggers only · no user-controlled strings ·
 # the matrix value reaches the shell via env-var indirection.
 
@@ -21,29 +39,56 @@ permissions:
 
 jobs:
   mutants:
-    name: mutants · ${{ matrix.crate }}
+    name: mutants · ${{ matrix.crate }} ${{ matrix.shards && format('· shard {0}/{1}', matrix.shard, matrix.shards) || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.minutes }}
+    env:
+      # cargo-mutants builds in a copy of the tree; pointing every build at
+      # the cached target is what lets the cache below save the dependency
+      # builds (without it, `target` held nothing the run had built).
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     strategy:
       fail-fast: false
       matrix:
-        # Each crate is its own job (fail-fast: false, 90 min each), so this
-        # list widens without any crate's cost reaching another's.
-        crate:
-          # The capability boundary itself.
-          - nika-cap
+        # Each entry is its own job (fail-fast: false), so this list widens
+        # without any crate's cost reaching another's.
+        include:
+          # The capability boundary itself. 34-49 min until 2026-11-28; from
+          # 2026-11-29 (bf4b4f8e4 added jq_bound.rs, 872 lines, and 1,281
+          # lines of its tests) cancelled at 90 every night. 1075 mutants; a
+          # 1/16 sample ran at 5.4 s a mutant locally (tests 3 s each run),
+          # so about 97 min locally and 110 to 225 min here.
+          - crate: nika-cap
+            minutes: 300
           # Added 2026-08-13. These six carry a `GATE5-EXEMPT` marker, and
           # until today that marker attested ITSELF: check-gate5-attestation.sh
           # greps for its presence and calls the crate attested, so a budget
           # could drift to nothing and CI would stay green. The floor script
           # already honours BUDGET mode for them; they simply were never RUN.
           # A declaration is not a measurement.
-          - nika-types
-          - nika-cel
-          - nika-catalog
-          - nika-catalog-codegen
-          - nika-tmpl
-          - nika-schema
+          # Longest complete run: 16 min.
+          - crate: nika-cel
+            minutes: 30
+          # Longest complete run: 72 min.
+          - crate: nika-catalog
+            minutes: 110
+          # Longest complete run: 45 min.
+          - crate: nika-catalog-codegen
+            minutes: 70
+          # Longest complete run: 19 min (the three 50-55 min jobs of
+          # 24-26 November lost their runner and gave no verdict).
+          - crate: nika-tmpl
+            minutes: 40
+          # 76-88 min whole: three shards of about 30 min each.
+          - {crate: nika-types, shard: 0, shards: 3, minutes: 60}
+          - {crate: nika-types, shard: 1, shards: 3, minutes: 60}
+          - {crate: nika-types, shard: 2, shards: 3, minutes: 60}
+          # 1528 mutants; a 1/32 sample ran at 2.7 s a mutant locally, so about
+          # 64 min locally and 75 to 150 min here: four shards of 20-40 min.
+          - {crate: nika-schema, shard: 0, shards: 4, minutes: 75}
+          - {crate: nika-schema, shard: 1, shards: 4, minutes: 75}
+          - {crate: nika-schema, shard: 2, shards: 4, minutes: 75}
+          - {crate: nika-schema, shard: 3, shards: 4, minutes: 75}
           # NOT added, and the reason is the point. nika-a11y · nika-screen ·
           # nika-input · nika-browser are platform-sensitive, and the floor
           # script's own header documents that `-- --lib` on ubuntu mutates the
@@ -60,19 +105,107 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Cache cargo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # One cache per crate, since each crate builds its own dependencies:
+      # with one key for every job, the first job to finish saved its own
+      # dependencies and every later night hit that key exactly, so no other
+      # crate ever saved. The shards of one crate build the same dependencies
+      # and share its entry; the first shard to finish saves it, and the save
+      # of the others is refused with a warning. Keyed on the pinned toolchain,
+      # the crate and Cargo.lock, restored from the newest entry of the same
+      # toolchain and crate when Cargo.lock moved (it moves most days), and
+      # saved by the last step even when the gate fails.
+      - name: Restore cargo cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: mutants-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.crate }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.crate }}-
 
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked
 
       - name: Mutation floor · ${{ matrix.crate }}
+        if: ${{ !matrix.shards }}
         env:
           CRATE: ${{ matrix.crate }}
         run: bash scripts/ci/check-mutation-floor.sh "$CRATE"
+
+      - name: Mutation shard · ${{ matrix.crate }} ${{ matrix.shard }}/${{ matrix.shards }}
+        if: ${{ matrix.shards }}
+        env:
+          CRATE: ${{ matrix.crate }}
+          SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+          RECORD: mutants-shards/${{ matrix.crate }}-${{ matrix.shard }}.txt
+        run: bash scripts/ci/check-mutation-floor.sh "$CRATE" --shard "$SHARD" --record "$RECORD"
+
+      - name: Upload shard record
+        if: ${{ matrix.shards }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-${{ matrix.crate }}-shard-${{ matrix.shard }}
+          path: mutants-shards/
+          if-no-files-found: error
+          retention-days: 7
+
+      # Only the dependency builds are worth keeping: the workspace crates'
+      # own units (the baseline and every mutant build), their incremental
+      # state and binaries change every night. Measured on macOS with the
+      # default dev profile, the kept builds are 124 MiB for nika-cel and
+      # 483 MiB for nika-schema, the largest dependency set, before
+      # compression; the registry adds the sources of each crate's
+      # dependencies and of cargo-mutants.
+      - name: Keep only dependency builds in the cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        run: bash scripts/ci/prune-mutants-cache.sh target
+
+      - name: Save cargo cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.crate }}-${{ hashFiles('Cargo.lock') }}
+
+  budget:
+    name: mutants · ${{ matrix.crate }} · sum of ${{ matrix.shards }} shards
+    needs: mutants
+    # Runs whatever the shards did: a shard that failed, timed out or lost its
+    # runner left no record, and this job must say so rather than be skipped.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Same shard counts as the `mutants` matrix; a mismatch is refused as
+        # a missing or foreign shard, never judged.
+        include:
+          - {crate: nika-types, shards: 3}
+          - {crate: nika-schema, shards: 4}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A pattern that matches no artifact must not end the job here: the
+      # gate below names the shards whose record is missing.
+      - name: Download shard records
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-${{ matrix.crate }}-shard-*
+          path: mutants-shards
+          merge-multiple: true
+
+      - name: Mutation budget · ${{ matrix.crate }} over its shards
+        env:
+          CRATE: ${{ matrix.crate }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          mkdir -p mutants-shards
+          bash scripts/ci/check-mutation-floor.sh "$CRATE" --sum-shards "$SHARDS" mutants-shards

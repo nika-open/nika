@@ -901,6 +901,12 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
 mod notice;
 pub(crate) use notice::{is_notice, notice};
 
+// ─── A failed turn the adapter does not report ──────────────────────
+
+/// The reading of a turn an adapter ends as finished without running it.
+mod unreported;
+pub(crate) use unreported::{EndedTurn, unreported_failure};
+
 // ─── Wire error ─────────────────────────────────────────────────────
 
 /// A wire-level defect (invalid JSON · unclassifiable envelope).

@@ -917,6 +917,18 @@ impl SpawnedHarness {
             adapter.judge_handshake(initialize).map(|_| ())
         })
     }
+
+    /// What every session of this row is opened with: the row's id, and the judgment of its
+    /// `initialize` answer when the row's identity is that answer ([`Self::start_judge`]). A
+    /// row proven before the spawn is named all the same, so a reading keyed on the seat
+    /// holds whatever the adapter says of itself.
+    pub(crate) fn session_start(&self) -> crate::client::StartJudge {
+        if self.adapter.probe_via_handshake {
+            self.start_judge()
+        } else {
+            crate::client::StartJudge::launched(self.adapter.id.clone())
+        }
+    }
 }
 
 /// A call whose deadline passed before its adapter started: nothing was spawned.
@@ -1003,7 +1015,7 @@ impl SpawnedHarness {
         now: Option<crate::authoring::acp::codex::ConfigStamp>,
         call: Option<&(Deadline, crate::authoring::acp::Progress)>,
     ) -> Result<(Option<crate::client::StartJudge>, Vec<(String, String)>), HarnessError> {
-        let start = (self.adapter.probe_via_handshake).then(|| self.start_judge());
+        let start = Some(self.session_start());
         let mut kept = self.proven.0.lock().await;
         if let Some(profile_env) = kept.as_ref().and_then(|kept| kept.serves(now.as_ref())) {
             return Ok((start, profile_env));
@@ -1757,3 +1769,8 @@ mod deadline_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod session_group_tests;
+
+/// The Antigravity row started as a process: its sessions know the row they run.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_seat_tests;

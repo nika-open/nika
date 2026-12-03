@@ -1127,7 +1127,7 @@ mod tests {
     fn the_env_registry_wrapper_delegates_and_reads_the_switch() {
         // NIKA_HARNESS_DISABLE is unset in this process → the full table.
         let rows = crate::registry().expect("the live env loads");
-        assert_eq!(rows.len(), 8, "registry() reads the real env boundary");
+        assert_eq!(rows.len(), 9, "registry() reads the real env boundary");
     }
 
     /// The sync façade is FOR sync callers (doctor) — so the test is
@@ -1164,7 +1164,8 @@ mod tests {
                 "codex",
                 "copilot",
                 "grok-build",
-                "claude-code"
+                "claude-code",
+                "antigravity"
             ]
         );
         for fact in &facts {

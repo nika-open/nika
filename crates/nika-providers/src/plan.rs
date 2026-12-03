@@ -673,6 +673,60 @@ mod tests {
         assert_eq!(plan.seat, None);
     }
 
+    /// The Antigravity seat serves its own name, not `gemini`: two unproven seats of one
+    /// provider are ordered by id, where `antigravity` would come before `gemini-cli`. Beside
+    /// a signed-in Gemini CLI seat, a `gemini/…` agent lane stays that seat's with no other
+    /// candidate. The name `antigravity` bridges to this seat alone, and no model carries it:
+    /// the models rung refuses that prefix, so the seat is reached by a pin
+    /// (`a_pin_seats_a_gemini_model_on_antigravity`).
+    #[cfg(feature = "access-harness")]
+    #[test]
+    fn the_antigravity_seat_never_shadows_the_gemini_cli_seat() {
+        let probes = vec![
+            harness_probe("antigravity", &["antigravity"], true),
+            harness_probe("gemini-cli", &["gemini"], true),
+        ];
+        for (model, seat) in [
+            ("gemini/gemini-2.5-flash", "gemini-cli"),
+            ("antigravity/a-model-it-offers", "antigravity"),
+        ] {
+            let need = ModelNeed::new(model, false, true);
+            let plan = resolve_execution_plan(&[need], &probes, None);
+            let lane = plan.lane(model).expect("admitted");
+            assert_eq!(lane.plan.access, seat, "{model}");
+            assert_eq!(lane.candidates, 1, "{model}: one seat serves the name");
+            assert_eq!(plan.seat.as_deref(), Some(seat), "{model}");
+        }
+        let refusal = crate::profile::resolve_refusal("antigravity/a-model-it-offers")
+            .expect("`antigravity` is a seat, not a model provider");
+        assert!(
+            refusal
+                .why
+                .contains("provider `antigravity` does not resolve"),
+            "{}",
+            refusal.why
+        );
+    }
+
+    /// The way onto the Antigravity seat is a pin: the model keeps its provider's name, and
+    /// the pin seats it there with the signed-in Gemini CLI seat left aside.
+    #[cfg(feature = "access-harness")]
+    #[test]
+    fn a_pin_seats_a_gemini_model_on_antigravity() {
+        let probes = vec![
+            harness_probe("antigravity", &["antigravity"], true),
+            harness_probe("gemini-cli", &["gemini"], true),
+        ];
+        let model = "gemini/gemini-2.5-flash";
+        let need = ModelNeed::new(model, false, true);
+        let plan = resolve_execution_plan(&[need], &probes, Some("antigravity"));
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        let lane = plan.lane(model).expect("admitted");
+        assert_eq!(lane.plan.access, "antigravity");
+        assert_eq!(lane.plan.chosen, AccessClass::Harness);
+        assert_eq!(plan.seat.as_deref(), Some("antigravity"));
+    }
+
     /// No configured path at all: the lane is REFUSED with the env-var
     /// witness — the plan is not admitted, the run stops before task 1
     /// (the key used to « sail to the endpoint »).

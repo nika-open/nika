@@ -7,7 +7,7 @@ fn doctor_teaches_access_classes_and_live_seat_pins() {
     let detail = &super::access_class_finding().detail;
     assert!(detail.contains("--access classes:"), "{detail}");
     assert!(
-        detail.contains("harness seats: claude-code · codex"),
+        detail.contains("harness seats: antigravity · claude-code · codex"),
         "{detail}"
     );
     assert!(detail.contains("ACP wrapper ids are not pins"), "{detail}");
@@ -17,13 +17,14 @@ fn doctor_teaches_access_classes_and_live_seat_pins() {
 #[test]
 fn doctor_lists_every_agentic_cli_runtime() {
     let findings = super::harness_findings();
-    assert_eq!(findings.len(), 8, "{findings:?}");
+    assert_eq!(findings.len(), 9, "{findings:?}");
     let text: String = findings
         .iter()
         .map(|f| format!("{} {}", f.label, f.detail))
         .collect::<Vec<_>>()
         .join("\n");
     for token in [
+        "antigravity",
         "claude-code",
         "codex",
         "copilot",

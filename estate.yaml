@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: 69d1b58c346de9dd3839cc95d2dad817d2e7e4e5cdb6946581dac9fe84c671c1
+  sha256: 672e056e613d9313b82cb55a69528ddd6eaaac3640913d430aec38a8708ac49e
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: e4dbac7a110fa4f6da2e539fd4f7369685b10c8c7460ec71852b8acaea233cf5
+  aggregate_sha256: 78d2783ca2519c693f98732199233e950b570399e6e5491da215722ad0e2c40a
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -157,7 +157,7 @@ patterns:
 - glob: "crates/**/tests/**"
   class: authored
   match_count: 903
-  aggregate_sha256: bc51521ac8829e884e2a6d2d811708837e1e0c9dad5a12fdcf02595068b038aa
+  aggregate_sha256: 0b3ca6c29bde8fc959cac1ece8536bf540c94dee854767cba96acb3d8407b793
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored

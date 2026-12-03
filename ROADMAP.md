@@ -155,8 +155,8 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `01a4e6c5d` (`01a4e6c5d02e326adb01113bd3db57f4c13cd4fb`)             |
-| workspace        | v0.126.0                                  |
+| HEAD             | `2f18a5369` (`2f18a53695cd24ac42c3eba5e8a4671248baac76`)             |
+| workspace        | v0.126.1                                  |
 | crates (workspace)| 90                                              |
 | crates (admitted)| 75                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |
@@ -167,7 +167,7 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 | L2               | 5                                              |
 | L3               | 4                                              |
 | L4               | 31                                              |
-| lib tests        | 15901 passed, 0 failed                              |
+| lib tests        | 15906 passed, 0 failed                              |
 | clippy           | 0 warnings                              |
 
 > **Where it stood · 2026-09-30 (before 0.123).** Engine **v0.121.0** was

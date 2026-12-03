@@ -158,6 +158,10 @@ nothing and passes the pause on to the run resumed from it, and that
 `nika trace rm` refuses without `--force` to remove that failed run once
 the pause is answered through it.
 
+## 0.126.1 — 2026-12-03
+
+Lockstep on the engine wave.
+
 ## 0.126.0 — 2026-12-02
 
 Lockstep on the engine wave.

@@ -1,0 +1,27 @@
+# Reference images for an agent application (spec 02 §Reference images): the
+# task runs on a seat; the engine reads each file inside permits.fs.read and
+# sends its bytes with the session's first prompt. A document edit elsewhere
+# keeps the vision list whole.
+nika: seat-vision
+model: openai/gpt-6-luna
+run:
+  access:
+    via: codex
+    protocol: acp
+permits:
+  fs:
+    read: ["./refs/**"]
+    write: ["./out/**"]
+tasks:
+  draw:
+    agent:
+      prompt: "Draw a red paper boat in the style of the attached images."
+      vision:
+        - source: file
+          path: "./refs/style.png"
+        - source: file
+          path: "./refs/palette.jpg"
+      images:
+        save: "./out/boat.png"
+outputs:
+  boat: ${{ tasks.draw.output.images[0].sha256 }}

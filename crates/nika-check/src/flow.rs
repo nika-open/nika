@@ -1217,7 +1217,13 @@ fn sink_fields(action: &RawAction) -> Vec<&str> {
             fields.extend(vision_fields(&a.vision));
             fields
         }
-        RawAction::Agent(a) => prompt_system_fields(a.prompt.value.as_str(), a.system.as_ref()),
+        // An `agent:`'s `vision:` entries ride its first prompt to the seat's
+        // application (spec 02 §Reference images): the same sink fields.
+        RawAction::Agent(a) => {
+            let mut fields = prompt_system_fields(a.prompt.value.as_str(), a.system.as_ref());
+            fields.extend(vision_fields(&a.vision));
+            fields
+        }
         // The message never formats the action: it carries prompts, arguments and secret
         // references.
         #[allow(
@@ -1228,8 +1234,9 @@ fn sink_fields(action: &RawAction) -> Vec<&str> {
     }
 }
 
-/// The text of every `vision:` entry of an `infer:` action (spec 02 §Vision
-/// inputs): a `source: url`'s URL and a `source: file`'s path. A source form
+/// The text of every `vision:` entry of an `infer:` or an `agent:` action
+/// (spec 02 §Vision inputs · §Reference images): a `source: url`'s URL and a
+/// `source: file`'s path. A source form
 /// this build does not know carries no text here (the run refuses it unwired).
 fn vision_fields(
     items: &[nika_schema::Spanned<nika_schema::raw::VisionInput>],

@@ -22,8 +22,9 @@ use nika_fs::{Drained, EffectLedger, OwnedDir, RoomLimits, RootedFs};
 use nika_kernel::blob::BlobStoreDyn;
 use nika_kernel::{BlobError, BlobMetadata};
 
-/// The decoded size one received image may have.
-pub const IMAGE_MAX_BYTES: u64 = 6 * 1024 * 1024;
+/// The decoded size one received image may have: the cap every image path shares
+/// ([`nika_types::media::IMAGE_MAX_BYTES`]).
+pub const IMAGE_MAX_BYTES: u64 = nika_types::media::IMAGE_MAX_BYTES;
 /// One operation's budget: the image, its MIME sidecar and the directories it
 /// creates (`.nika`, `blobs`, the shard). Writes are never refunded.
 const ROOM: (u64, u64) = (IMAGE_MAX_BYTES + 4096, 8);

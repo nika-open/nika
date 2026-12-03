@@ -1270,6 +1270,7 @@ pub nika_schema::raw::action::RawAction::Infer(alloc::boxed::Box<nika_schema::ra
 pub nika_schema::raw::action::RawAction::Invoke(nika_schema::raw::action::RawInvokeAction)
 impl nika_schema::raw::action::RawAction
 pub fn nika_schema::raw::action::RawAction::verb(&self) -> &'static str
+pub fn nika_schema::raw::action::RawAction::vision(&self) -> &[nika_source::span::Spanned<nika_schema::raw::action::VisionInput>]
 impl core::clone::Clone for nika_schema::raw::action::RawAction
 pub fn nika_schema::raw::action::RawAction::clone(&self) -> nika_schema::raw::action::RawAction
 impl core::fmt::Debug for nika_schema::raw::action::RawAction
@@ -1455,6 +1456,7 @@ pub nika_schema::raw::action::RawAgentAction::system: core::option::Option<nika_
 pub nika_schema::raw::action::RawAgentAction::system_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::action::RawAgentAction::temperature: core::option::Option<nika_source::span::Spanned<f64>>
 pub nika_schema::raw::action::RawAgentAction::tools: alloc::vec::Vec<nika_source::span::Spanned<alloc::string::String>>
+pub nika_schema::raw::action::RawAgentAction::vision: alloc::vec::Vec<nika_source::span::Spanned<nika_schema::raw::action::VisionInput>>
 impl nika_schema::raw::action::RawAgentAction
 pub fn nika_schema::raw::action::RawAgentAction::new(prompt: nika_source::span::Spanned<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_schema::raw::action::RawAgentAction
@@ -1970,6 +1972,7 @@ pub nika_schema::raw::RawAction::Infer(alloc::boxed::Box<nika_schema::raw::actio
 pub nika_schema::raw::RawAction::Invoke(nika_schema::raw::action::RawInvokeAction)
 impl nika_schema::raw::action::RawAction
 pub fn nika_schema::raw::action::RawAction::verb(&self) -> &'static str
+pub fn nika_schema::raw::action::RawAction::vision(&self) -> &[nika_source::span::Spanned<nika_schema::raw::action::VisionInput>]
 impl core::clone::Clone for nika_schema::raw::action::RawAction
 pub fn nika_schema::raw::action::RawAction::clone(&self) -> nika_schema::raw::action::RawAction
 impl core::fmt::Debug for nika_schema::raw::action::RawAction
@@ -2194,6 +2197,7 @@ pub nika_schema::raw::RawAgentAction::system: core::option::Option<nika_source::
 pub nika_schema::raw::RawAgentAction::system_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::RawAgentAction::temperature: core::option::Option<nika_source::span::Spanned<f64>>
 pub nika_schema::raw::RawAgentAction::tools: alloc::vec::Vec<nika_source::span::Spanned<alloc::string::String>>
+pub nika_schema::raw::RawAgentAction::vision: alloc::vec::Vec<nika_source::span::Spanned<nika_schema::raw::action::VisionInput>>
 impl nika_schema::raw::action::RawAgentAction
 pub fn nika_schema::raw::action::RawAgentAction::new(prompt: nika_source::span::Spanned<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_schema::raw::action::RawAgentAction

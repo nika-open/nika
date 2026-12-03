@@ -2509,6 +2509,7 @@ pub fn nika_check::RunCertificate::__clone_box(&self, _: dyn_clone::sealed::Priv
 impl<T> nika_error::traits::AsAny for nika_check::RunCertificate where T: 'static
 pub fn nika_check::RunCertificate::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::RunDeclFinding
+pub nika_check::RunDeclFinding::code: &'static str
 pub nika_check::RunDeclFinding::detail: alloc::string::String
 pub nika_check::RunDeclFinding::fix: alloc::string::String
 pub nika_check::RunDeclFinding::source: &'static str

@@ -143,6 +143,13 @@ pub const NIKA_115: NikaCode = NikaCode {
     severity: Severity::Error,
     slug: "fs-pin-unavailable",
 };
+/// Filesystem root unavailable (a contained read could not hold the root it walks below).
+pub const NIKA_116: NikaCode = NikaCode {
+    num: 116,
+    category: Category::FileIo,
+    severity: Severity::Error,
+    slug: "fs-root-unavailable",
+};
 /// Filesystem other I/O error.
 pub const NIKA_119: NikaCode = NikaCode {
     num: 119,
@@ -238,6 +245,7 @@ impl NikaErrorCode for FsError {
             Self::InvalidData { .. } => NIKA_113,
             Self::SymlinkRefused { .. } => NIKA_114,
             Self::PinUnavailable { .. } => NIKA_115,
+            Self::RootUnavailable { .. } => NIKA_116,
             Self::Io { .. } => NIKA_119,
         }
     }
@@ -445,6 +453,11 @@ mod tests {
         .nika_code();
         let _ = FsError::PinUnavailable {
             path: String::new(),
+        }
+        .nika_code();
+        let _ = FsError::RootUnavailable {
+            root: String::new(),
+            reason: String::new(),
         }
         .nika_code();
         let _ = FsError::Io {

@@ -283,6 +283,7 @@ impl nika_kernel_core::io::fs::FsReadDyn for nika_fs::AnchoredFs
 pub async fn nika_fs::AnchoredFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::AnchoredFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::AnchoredFs::read_contained(&self, path: &std::path::Path, limit: u64) -> core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::read_pinned(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl nika_kernel_core::io::fs::FsWriteDyn for nika_fs::AnchoredFs
@@ -326,6 +327,7 @@ impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsRead for nika_fs::Anch
 pub async fn nika_fs::AnchoredFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::AnchoredFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::AnchoredFs::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::AnchoredFs::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::AnchoredFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsWrite for nika_fs::AnchoredFs where TraitVariantBlanketType: nika_kernel_core::io::fs::FsWriteDyn
@@ -623,6 +625,7 @@ impl nika_kernel_core::io::fs::FsReadDyn for nika_fs::RootedFs
 pub async fn nika_fs::RootedFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::RootedFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::RootedFs::read_contained(&self, path: &std::path::Path, limit: u64) -> core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::read_pinned(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl nika_kernel_core::io::fs::FsWriteDyn for nika_fs::RootedFs
@@ -660,6 +663,7 @@ impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsRead for nika_fs::Root
 pub async fn nika_fs::RootedFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::RootedFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::RootedFs::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::RootedFs::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::RootedFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsWrite for nika_fs::RootedFs where TraitVariantBlanketType: nika_kernel_core::io::fs::FsWriteDyn
@@ -685,6 +689,7 @@ impl nika_kernel_core::io::fs::FsReadDyn for nika_fs::TokioFs
 pub async fn nika_fs::TokioFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::TokioFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::TokioFs::read_contained(&self, path: &std::path::Path, limit: u64) -> core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::read_pinned(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl nika_kernel_core::io::fs::FsWriteDyn for nika_fs::TokioFs
@@ -728,6 +733,7 @@ impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsRead for nika_fs::Toki
 pub async fn nika_fs::TokioFs::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_fs::TokioFs::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::TokioFs::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::TokioFs::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::TokioFs::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl<TraitVariantBlanketType> nika_kernel_core::io::fs::FsWrite for nika_fs::TokioFs where TraitVariantBlanketType: nika_kernel_core::io::fs::FsWriteDyn

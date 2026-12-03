@@ -23,7 +23,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use globset::GlobMatcher;
-use nika_kernel::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 use nix::dir::{Dir, Type};
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, openat, renameat};
@@ -236,6 +238,33 @@ impl FsReadDyn for RootedFs {
     /// CANCEL SAFETY: cancel-safe (read-only).
     async fn read_pinned(&self, path: &Path) -> Result<Bytes, FsError> {
         self.read(path).await
+    }
+
+    /// The room's read already walks every component without following a symlink: the
+    /// contained read is that walk, judged by the open file's size first and then by what the
+    /// read meets. A file past `limit` is `Over`; one within `limit` but past the room's own
+    /// byte bound refuses as the room's read does.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only); a drain waits for a dropped read.
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        let relative = room_relative(path)?;
+        let (room, named) = (Arc::clone(&self.room), path.to_path_buf());
+        let bound = self.ledger.byte_bound();
+        self.blocking(None, path, move || {
+            let (parents, name) = split_leaf(&relative, &named)?;
+            let mut file = open_regular(&open_dirs(&room, parents, &named)?, name, &named)?;
+            let size = (file.metadata())
+                .map_err(|error| FsError::from_io(&error, &named))?
+                .len();
+            match crate::contained::bounded(&mut file, size, limit.min(bound)) {
+                Ok(BoundedRead::Over { len }) if len <= limit => Err(FsError::InvalidData {
+                    path: shown(&named),
+                    reason: format!("larger than the room bound of {bound} bytes"),
+                }),
+                read => read.map_err(|error| FsError::from_io(&error, &named)),
+            }
+        })
+        .await
     }
 }
 

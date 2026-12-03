@@ -27,7 +27,7 @@ never a parallel list):
 
 | Effect category | Carried by | Granted by |
 |---|---|---|
-| `fs` (read · write) | `nika:read` · `nika:grep` · `nika:write` · `nika:edit` · `nika:remove_file` (write · no read) · file-writing media builtins · the files whose content reaches a model provider (an `infer:` `vision:` file · a `skills:` entry · a `{ file: }` project file · read) · an `agent:` `images.save` (write) | `permits.fs.read` / `permits.fs.write` (path globs) |
+| `fs` (read · write) | `nika:read` · `nika:grep` · `nika:write` · `nika:edit` · `nika:remove_file` (write · no read) · file-writing media builtins · the files whose content reaches a model provider or an agent application (an `infer:` or `agent:` `vision:` file · a `skills:` entry · a `{ file: }` project file · read) · an `agent:` `images.save` (write) | `permits.fs.read` / `permits.fs.write` (path globs) |
 | `net` | `nika:fetch` · `nika:notify` (webhook) · any URL-reaching builtin | `permits.net.http` (host allowlist · SSRF floor beneath) |
 | `exec` | the `exec:` verb | `permits.exec` (`false` · `true` · program allowlist) |
 | `tools` | the `invoke:` verb surface | `permits.tools` (id globs) |
@@ -56,7 +56,13 @@ Two derived facts the engine computes and no author writes:
   neither it is **pure compute**: zero required effects (provider egress,
   a `vision:` URL the provider fetches included, is governed by the secrets
   flow rules, not by a capability category: a secret in any `vision:` entry
-  is the `infer` sink's, `NIKA-SEC-006` unless sanctioned).
+  is the `infer` sink's, `NIKA-SEC-006` unless sanctioned). An `agent:`
+  task's `vision:` files are `fs` reads the same way
+  ([02 §Reference images](./02-verbs.md#reference-images--vision-normative)):
+  each is judged by `permits.fs.read` before it is opened, and at run each
+  read's decision writes one `permit_checked` frame
+  ([17](./17-trace.md#the-permit-witness-normative--required--nep-0007)); a
+  secret in one of its entries is the `agent` sink's.
 - **The workflow's needed boundary** — the union of its tasks' required
   effects, as a `permits:` block (`nika check --infer-permits` prints
   it; the round-trip law holds: the inferred block re-checks clean).
@@ -358,7 +364,19 @@ upstream of the agent, and the agent tests its answer (`with: { go:
 `core/authority/059-agent-holding-the-three-legs-choice-gate-untested-refused`
 (refused: a `choice` gate the agent only waits on is credited nowhere).
 Its whitelist is read with the [02](./02-verbs.md#tool-whitelist--glob-semantics)
-matcher, as the order law reads it.
+matcher, as the order law reads it. A `source: file` entry of its `vision:`
+([02 §Reference images](./02-verbs.md#reference-images--vision-normative)),
+whatever its path form, is a private read of the agent's own, as a read tool
+in that whitelist is, because the engine puts the file's bytes in the
+agent's context before its first prompt: an agent whose whitelist admits
+ingress and egress and that holds one holds the three legs by itself, and
+the same credited gate clears it
+(`core/authority/065-agent-vision-file-with-fetch-refused` and
+`core/authority/067-agent-vision-rendered-path-with-fetch-refused` refused,
+`core/authority/066-agent-vision-file-with-fetch-gated-passes` clean). The
+tools an application on a seat brings of its own (a shell, a web search)
+are outside this reading of `tools:`: the ruling on them is still owed, as
+it is for the order law above.
 
 ## Secret flow refusals carry their codes (normative)
 

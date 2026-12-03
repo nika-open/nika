@@ -175,20 +175,31 @@ fn name_own_legs(verdict: &mut nika_cap::TrifectaVerdict, wf: &RawWorkflow) {
         if v.source.as_deref() != Some(v.task.as_str()) {
             continue;
         }
-        let own = wf.tasks.iter().any(|t| {
-            t.value.id.value == v.task
-                && matches!(&t.value.action, RawAction::Agent(a) if agent_holds_three_legs(&a.tools))
+        let own = wf.tasks.iter().find_map(|t| match &t.value.action {
+            RawAction::Agent(a) if t.value.id.value == v.task && agent_holds_three_legs(a) => {
+                agent_private_read(a)
+            }
+            _ => None,
         });
-        if own {
-            let tail = format!(
-                " · `{}` is an `agent:` whose own `tools:` admit untrusted ingress, a private \
-                 read and egress: one loop reads both into one context and can send both out, \
-                 so it is its own source and its own sink (a gate upstream of it, whose answer \
-                 its `when:` tests, clears it)",
-                v.task
-            );
-            v.detail.push_str(&tail);
-        }
+        let legs = match own {
+            Some(OwnRead::Whitelist) => {
+                "own `tools:` admit untrusted ingress, a private read \
+                 and egress"
+            }
+            Some(OwnRead::Vision) => {
+                "own `tools:` admit untrusted ingress and egress, and \
+                 whose `vision:` holds a `source: file` entry, whatever its path form (a private \
+                 read: the engine reads the file into its context)"
+            }
+            None => continue,
+        };
+        let tail = format!(
+            " · `{}` is an `agent:` whose {legs}: one loop reads both into one context and can \
+             send both out, so it is its own source and its own sink (a gate upstream of it, \
+             whose answer its `when:` tests, clears it)",
+            v.task
+        );
+        v.detail.push_str(&tail);
     }
 }
 
@@ -408,23 +419,48 @@ pub(crate) fn agent_reaches_net(tools: &[Spanned<String>]) -> bool {
     )
 }
 
-/// An agent's own whitelist holds the three legs, each read with the
-/// runtime's matcher: untrusted ingress (the shared whitelist predicate), a
-/// private read (a builtin whose effect reads a file: `nika:read` ·
-/// `nika:grep` · `nika:glob` · `nika:edit`; an MCP tool counts only through
-/// its declared role, never here) and egress. One loop reads both into one
-/// context and can send both out, so the agent is its own source and its own
-/// sink.
-pub(crate) fn agent_holds_three_legs(tools: &[Spanned<String>]) -> bool {
+/// Where an `agent:` gets a private read of its own (spec 10 §The credited
+/// gate · 02 §Reference images).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnRead {
+    /// Its whitelist admits a builtin whose effect reads a file (`nika:read`
+    /// · `nika:grep` · `nika:glob` · `nika:edit`; an MCP tool counts only
+    /// through its declared role, never here).
+    Whitelist,
+    /// Its `vision:` holds a `source: file` entry, whatever its path form:
+    /// the engine reads the file and puts its bytes in the agent's context
+    /// before the first prompt. A `source: url` entry is never one.
+    Vision,
+}
+
+/// The private read an `agent:` holds by itself, if any: its whitelist
+/// first, then a `source: file` entry of its `vision:`. The tools an
+/// application on a seat brings of its own (a shell, a web search) are not
+/// read here: the ruling on them is still owed.
+pub(crate) fn agent_private_read(agent: &nika_schema::raw::RawAgentAction) -> Option<OwnRead> {
     let reads = |id: &str| {
         matches!(
             nika_cap::builtin_effect(id, None),
             Some(nika_cap::BuiltinEffect::Fs { reads: true, .. })
         )
     };
-    nika_cap::whitelist_admits_ingress(&agent_whitelist(tools))
-        && whitelist_admits(tools, reads, false)
-        && agent_egress(tools)
+    if whitelist_admits(&agent.tools, reads, false) {
+        return Some(OwnRead::Whitelist);
+    }
+    let file = (agent.vision.iter())
+        .any(|entry| matches!(entry.value, nika_schema::raw::VisionInput::File { .. }));
+    file.then_some(OwnRead::Vision)
+}
+
+/// An agent holds the three legs by itself, each read with the runtime's
+/// matcher: its whitelist admits untrusted ingress (the shared whitelist
+/// predicate) and egress, and it holds a private read of its own
+/// ([`agent_private_read`]). One loop reads both into one context and can
+/// send both out, so the agent is its own source and its own sink.
+pub(crate) fn agent_holds_three_legs(agent: &nika_schema::raw::RawAgentAction) -> bool {
+    nika_cap::whitelist_admits_ingress(&agent_whitelist(&agent.tools))
+        && agent_private_read(agent).is_some()
+        && agent_egress(&agent.tools)
 }
 
 /// A `nika:prompt` that CARRIES a `default:` — the shape the judge never

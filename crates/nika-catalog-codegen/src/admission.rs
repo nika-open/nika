@@ -601,7 +601,7 @@ mod tests {
     fn each_rate_law_refuses_alone_and_admits_its_boundary() {
         const MAX: u64 = 9_007_199_254_740_991;
         let over = MAX + 1;
-        for bad in [
+        for (probe_no, bad) in [
             probe("context_tokens = 1000", "context_tokens = 0"),
             probe("max_output_tokens = 100", "max_output_tokens = 0"),
             probe("input_nano_per_token = 20", "input_nano_per_token = 0"),
@@ -624,8 +624,11 @@ mod tests {
             with("served_models = [\"model-a\"]\n"),
             with("served_models = [\"model a\"]\n"),
             with("served_models = [\"model\\u0007a\"]\n"),
-        ] {
-            assert!(refused(&bad), "{bad}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(refused(&bad), "rate probe {probe_no} was admitted");
         }
         for (good, emitted) in [
             (probe(LAST, "cached_nano_per_token = 20\n"), "cached: 20,"),
@@ -661,8 +664,12 @@ mod tests {
                 "context_tokens: 1,",
             ),
         ] {
-            let out = generate(good.as_bytes()).unwrap_or_else(|e| panic!("{good}: {e}"));
-            assert!(out.contains(emitted), "{emitted} in {out}");
+            let out = generate(good.as_bytes())
+                .unwrap_or_else(|_| panic!("the probe that emits `{emitted}` was refused"));
+            assert!(
+                out.contains(emitted),
+                "the generated tariff lacks `{emitted}`"
+            );
         }
     }
 

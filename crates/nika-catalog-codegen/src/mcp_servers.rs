@@ -960,7 +960,10 @@ mod tests {
             s.status_note = status.map(|_| "supported clients only".to_string());
             let src = generate_mcp_servers_rs(&[s]);
             let emitted = format!("status: crate::types::McpStatus::{variant},");
-            assert!(src.contains(&emitted), "{emitted} in {src}");
+            assert!(
+                src.contains(&emitted),
+                "the generated table lacks `{emitted}`"
+            );
             assert_eq!(
                 src.contains("status_note: Some("),
                 status.is_some(),

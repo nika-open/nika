@@ -470,6 +470,8 @@ mod pause_boundary;
 #[cfg(test)]
 mod request_lifecycle;
 #[cfg(test)]
+mod resident_jq_pool;
+#[cfg(test)]
 mod session;
 #[cfg(test)]
 mod shutdown;

@@ -36,9 +36,13 @@ tokio = { workspace = true, features = ["process", "io-util", "sync", "time", "r
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { workspace = true }
+# L0 · the jq isolation seam the helper pool answers (JqIsolation · JqCancel · the frames and
+# the ready line its helpers speak). L1 → L0, no cycle possible.
+nika-dataflow = { path = "../nika-dataflow", version = "0.126.1" }
 
 [dev-dependencies]
 proptest = { workspace = true }
+serde_json = { workspace = true }   # the jq helper pool's tests: bindings' inputs and values
 tokio    = { workspace = true, features = ["process", "io-util", "sync", "time", "rt", "macros"] }
 # The #605 agreement test (blocklist::tests): the static check and the
 # runtime floor must return the SAME verdict on the same literal argv —

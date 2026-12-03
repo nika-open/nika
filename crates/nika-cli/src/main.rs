@@ -789,7 +789,63 @@ fn main() -> std::process::ExitCode {
         };
         return std::process::ExitCode::from(nika_exec_runner::serve_stdio(10, serve));
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == nika_builtin::data::JQ_POOL_WORD)
+    {
+        return serve_jq_helper();
+    }
     pipe_hygiene::guard(real_main)
+}
+
+/// A pooled jq helper of this binary's own pool (`install_jq_pool`): one request after another
+/// from its stdin, each answered on its stdout, until the pool closes its stdin. It exits within
+/// about 200 ms of its parent changing (`nika_exec_runner::exit_when_parent_changes`). Where it
+/// cannot watch its parent, and on a target other than Linux and macOS, it exits 72 without
+/// serving.
+fn serve_jq_helper() -> std::process::ExitCode {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let watched = nika_exec_runner::exit_when_parent_changes().is_ok();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let watched = false;
+    if !watched {
+        return std::process::ExitCode::from(72);
+    }
+    let mut output = std::io::BufWriter::new(std::io::stdout().lock());
+    let served = nika_builtin::data::jq_serve_pool(
+        &jq_helper_identity(),
+        &mut std::io::stdin().lock(),
+        &mut output,
+    );
+    if served.is_ok() {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::from(72)
+    }
+}
+
+/// Evaluate every run-time jq program of this process (an `extract:` binding, `nika:jq`,
+/// `nika:fetch` with `mode: jq`) in separate helper processes, each this binary started with
+/// `JQ_POOL_WORD`. A helper that names another engine in its ready line is not used. The pool
+/// starts its first helper on the first such evaluation, so a verb that evaluates none starts
+/// none. Where this binary cannot name its own file, its evaluations stay in this process, as
+/// before.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn install_jq_pool() {
+    if let Ok(binary) = nika_exec_runner::JqPool::this_binary() {
+        let _installed = nika_exec_runner::JqPool::new(
+            binary,
+            [nika_builtin::data::JQ_POOL_WORD],
+            &jq_helper_identity(),
+        )
+        .install();
+    }
+}
+
+/// The engine a jq helper of this binary names in its ready line: its version and build.
+fn jq_helper_identity() -> String {
+    let identity = nika_runtime::engine_identity();
+    format!("{} {}", identity.engine_version(), identity.build_sha())
 }
 
 /// `nika-mcp`'s read of a tool's pins in the compile door's words. An unreadable registry or
@@ -824,6 +880,8 @@ fn real_main() -> std::process::ExitCode {
     // never the server: this binary is the one place that names both crates.
     let _installed =
         nika_onboard::compile::room::install_pin_lookup(std::sync::Arc::new(compile_pin));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    install_jq_pool();
     // RAMS-13 · the full surface on demand: `--help --all` prints the
     // SAME tree with nothing hidden (the craft plus the documented
     // `arm` door lead the default help; protocols · trust cycle ·

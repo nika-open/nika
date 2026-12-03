@@ -169,6 +169,74 @@ impl<T> core::convert::From<T> for nika_dataflow::jq::Guarded
 pub fn nika_dataflow::jq::Guarded::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Guarded where T: 'static
 pub fn nika_dataflow::jq::Guarded::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_dataflow::jq::JqCancel
+impl nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::cancel(&self)
+pub fn nika_dataflow::jq::JqCancel::current() -> Self
+pub fn nika_dataflow::jq::JqCancel::is_cancellable(&self) -> bool
+pub fn nika_dataflow::jq::JqCancel::is_cancelled(&self) -> bool
+pub fn nika_dataflow::jq::JqCancel::new() -> Self
+pub fn nika_dataflow::jq::JqCancel::on_drop(&self) -> nika_dataflow::jq::JqCancelOnDrop
+pub fn nika_dataflow::jq::JqCancel::release(&self)
+pub fn nika_dataflow::jq::JqCancel::scope<R>(&self, work: impl core::ops::function::FnOnce() -> R) -> R
+pub fn nika_dataflow::jq::JqCancel::watch(&self, stop: alloc::boxed::Box<(dyn core::ops::function::FnOnce() + core::marker::Send)>) -> bool
+impl core::clone::Clone for nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::clone(&self) -> nika_dataflow::jq::JqCancel
+impl core::default::Default for nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::default() -> Self
+impl core::fmt::Debug for nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_dataflow::jq::JqCancel
+impl<T, U> core::convert::Into<U> for nika_dataflow::jq::JqCancel where U: core::convert::From<T>
+pub fn nika_dataflow::jq::JqCancel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dataflow::jq::JqCancel where U: core::convert::Into<T>
+pub type nika_dataflow::jq::JqCancel::Error = core::convert::Infallible
+pub fn nika_dataflow::jq::JqCancel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dataflow::jq::JqCancel where U: core::convert::TryFrom<T>
+pub type nika_dataflow::jq::JqCancel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dataflow::jq::JqCancel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dataflow::jq::JqCancel where T: core::clone::Clone
+pub type nika_dataflow::jq::JqCancel::Owned = T
+pub fn nika_dataflow::jq::JqCancel::clone_into(&self, target: &mut T)
+pub fn nika_dataflow::jq::JqCancel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dataflow::jq::JqCancel where T: 'static + ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dataflow::jq::JqCancel where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dataflow::jq::JqCancel where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dataflow::jq::JqCancel where T: core::clone::Clone
+pub unsafe fn nika_dataflow::jq::JqCancel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dataflow::jq::JqCancel where T: core::clone::Clone
+pub fn nika_dataflow::jq::JqCancel::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dataflow::jq::JqCancel where T: 'static
+pub fn nika_dataflow::jq::JqCancel::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_dataflow::jq::JqCancelOnDrop(_)
+impl core::fmt::Debug for nika_dataflow::jq::JqCancelOnDrop
+pub fn nika_dataflow::jq::JqCancelOnDrop::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for nika_dataflow::jq::JqCancelOnDrop
+pub fn nika_dataflow::jq::JqCancelOnDrop::drop(&mut self)
+impl<D> owo_colors::OwoColorize for nika_dataflow::jq::JqCancelOnDrop
+impl<T, U> core::convert::Into<U> for nika_dataflow::jq::JqCancelOnDrop where U: core::convert::From<T>
+pub fn nika_dataflow::jq::JqCancelOnDrop::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dataflow::jq::JqCancelOnDrop where U: core::convert::Into<T>
+pub type nika_dataflow::jq::JqCancelOnDrop::Error = core::convert::Infallible
+pub fn nika_dataflow::jq::JqCancelOnDrop::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dataflow::jq::JqCancelOnDrop where U: core::convert::TryFrom<T>
+pub type nika_dataflow::jq::JqCancelOnDrop::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dataflow::jq::JqCancelOnDrop::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dataflow::jq::JqCancelOnDrop where T: 'static + ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancelOnDrop::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dataflow::jq::JqCancelOnDrop where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancelOnDrop::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dataflow::jq::JqCancelOnDrop where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::JqCancelOnDrop::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dataflow::jq::JqCancelOnDrop
+pub fn nika_dataflow::jq::JqCancelOnDrop::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dataflow::jq::JqCancelOnDrop where T: 'static
+pub fn nika_dataflow::jq::JqCancelOnDrop::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_dataflow::jq::Segment(_)
 impl nika_dataflow::jq::Segment
 pub fn nika_dataflow::jq::Segment::ctx<'a>(&'a self, lut: &'a jaq_core::Lut<nika_dataflow::jq::Guarded>, vars: jaq_core::filter::Vars<jaq_json::Val>) -> jaq_core::filter::Ctx<'a, nika_dataflow::jq::Guarded>
@@ -191,12 +259,25 @@ impl<T> core::convert::From<T> for nika_dataflow::jq::Segment
 pub fn nika_dataflow::jq::Segment::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Segment where T: 'static
 pub fn nika_dataflow::jq::Segment::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_dataflow::jq::JQ_HELPER_PROTOCOL: u32
+pub const nika_dataflow::jq::JQ_HELPER_READY: &str
+pub trait nika_dataflow::jq::JqIsolation: core::marker::Send + core::marker::Sync
+pub fn nika_dataflow::jq::JqIsolation::answer(&self, request: &[u8], cancel: &nika_dataflow::jq::JqCancel) -> core::result::Result<alloc::vec::Vec<u8>, nika_cap::jq_helper::JqNoAnswer>
+pub fn nika_dataflow::jq::answer_binding(request: &[u8]) -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn nika_dataflow::jq::answer_isolated(request: &[u8]) -> core::option::Option<core::result::Result<alloc::vec::Vec<u8>, nika_cap::jq_helper::JqNoAnswer>>
 pub fn nika_dataflow::jq::check_input(text: &[u8]) -> core::result::Result<(), nika_dataflow::jq::TooNested>
 pub fn nika_dataflow::jq::eval_binding(name: &str, program: &str, input: &serde_json::value::Value, clock: nika_cap::expr::JqClock) -> core::result::Result<serde_json::value::Value, nika_dataflow::DataflowError>
+pub fn nika_dataflow::jq::eval_run_binding(name: &str, program: &str, input: &serde_json::value::Value, clock: nika_cap::expr::JqClock) -> core::result::Result<serde_json::value::Value, nika_dataflow::DataflowError>
 pub fn nika_dataflow::jq::guarded<R>(work: impl core::ops::function::FnOnce(&nika_dataflow::jq::Segment) -> R) -> core::result::Result<R, nika_cap::jq_bound::JqEvalBound>
+pub fn nika_dataflow::jq::is_isolated() -> bool
+pub fn nika_dataflow::jq::isolate(isolation: alloc::sync::Arc<dyn nika_dataflow::jq::JqIsolation>) -> bool
+pub fn nika_dataflow::jq::jq_helper_ready(identity: &str) -> alloc::vec::Vec<u8>
 pub fn nika_dataflow::jq::natives() -> impl core::iter::traits::iterator::Iterator<Item = jaq_core::native::Fun<nika_dataflow::jq::Guarded>>
+pub fn nika_dataflow::jq::read_jq_frame(input: &mut dyn alloc::io::read::Read, max: u64) -> core::io::error::Result<core::option::Option<alloc::vec::Vec<u8>>>
 pub fn nika_dataflow::jq::render(value: &jaq_json::Val) -> core::result::Result<alloc::string::String, nika_dataflow::jq::TooNested>
 pub fn nika_dataflow::jq::render_error(error: &jaq_core::exn::Error<jaq_json::Val>) -> core::result::Result<alloc::string::String, nika_dataflow::jq::TooNested>
+pub fn nika_dataflow::jq::serve_jq_requests(input: &mut dyn alloc::io::read::Read, output: &mut dyn core::io::write::Write, max_request: u64, identity: &str, answer: &mut dyn core::ops::function::FnMut(&[u8]) -> alloc::vec::Vec<u8>) -> core::io::error::Result<()>
+pub fn nika_dataflow::jq::write_jq_frame(output: &mut dyn core::io::write::Write, payload: &[u8]) -> core::io::error::Result<()>
 pub mod nika_dataflow::record
 #[non_exhaustive] pub enum nika_dataflow::record::TaskStatus
 pub nika_dataflow::record::TaskStatus::Cancelled

@@ -62,6 +62,7 @@ pub mod write_origins;
 use std::sync::Arc;
 
 use nika_cap::JqClock;
+use nika_dataflow::jq::JqCancel;
 use nika_kernel::ai::tool_defs::ToolDefinitionProviderDyn;
 use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
@@ -528,6 +529,10 @@ where
     /// model-controlled cost — it runs on the blocking pool so a heavy
     /// expression can't starve the async executor (the nika-ocr/a11y
     /// precedent).
+    ///
+    /// CANCEL SAFETY: dropping this future cancels the evaluation's
+    /// [`JqCancel`]: a helper process running it is closed; one in process
+    /// runs to its end on its pool thread.
     async fn route_jq(
         &self,
         name: &str,
@@ -535,7 +540,9 @@ where
         clock: JqClock,
     ) -> Result<BuiltinOutcome, ToolExecError> {
         let owned = args.clone();
-        tokio::task::spawn_blocking(move || data::jq_with_clock(&owned, clock))
+        let cancel = JqCancel::new();
+        let _cancelled_on_drop = cancel.on_drop();
+        tokio::task::spawn_blocking(move || cancel.scope(|| data::jq_with_clock(&owned, clock)))
             .await
             .map_err(|e| ToolExecError::ExecutionFailed {
                 name: name.to_owned(),

@@ -35,6 +35,7 @@ mod http_client;
 mod integrity;
 mod jq_bound;
 mod jq_error;
+mod jq_helper;
 mod permits;
 mod shape;
 pub mod sink;
@@ -86,6 +87,8 @@ pub use jq_bound::{
 };
 // The bound every jq seam of a run keeps on the message of a runtime error, which quotes a value.
 pub use jq_error::jq_error_within_bound;
+// The error of a jq evaluation that got no answer from a helper process.
+pub use jq_helper::JqNoAnswer;
 // P3 B5 · the harness permission-bridge judge (the pure half — the
 // wire facts' translation into the declared boundary's verdict).
 pub use fetch_response::fetch_response_statuses;

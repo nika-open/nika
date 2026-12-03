@@ -2532,6 +2532,7 @@ name = "nika-exec-runner"
 version = "0.126.1"
 dependencies = [
  "nika-cap",
+ "nika-dataflow",
  "nika-kernel",
  "nika-schema",
  "nika-types",

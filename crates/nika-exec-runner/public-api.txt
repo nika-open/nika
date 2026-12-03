@@ -74,7 +74,11 @@ impl core::fmt::Debug for nika_exec_runner::EgressEvent
 pub fn nika_exec_runner::EgressEvent::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for nika_exec_runner::EgressEvent
 impl<D> owo_colors::OwoColorize for nika_exec_runner::EgressEvent
+impl<Q, K> equivalent::Equivalent<K> for nika_exec_runner::EgressEvent where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::EgressEvent::equivalent(&self, key: &K) -> bool
 impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::EgressEvent where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::EgressEvent where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::EgressEvent::equivalent(&self, key: &K) -> bool
 pub fn nika_exec_runner::EgressEvent::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_exec_runner::EgressEvent where U: core::convert::From<T>
 pub fn nika_exec_runner::EgressEvent::into(self) -> U
@@ -98,6 +102,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::EgressEvent where T: co
 pub unsafe fn nika_exec_runner::EgressEvent::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::EgressEvent
 pub fn nika_exec_runner::EgressEvent::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::EgressEvent where T: core::clone::Clone
+pub fn nika_exec_runner::EgressEvent::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::EgressEvent where T: 'static
 pub fn nika_exec_runner::EgressEvent::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_exec_runner::Ended
@@ -114,7 +120,11 @@ pub fn nika_exec_runner::Ended::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> 
 impl core::marker::Copy for nika_exec_runner::Ended
 impl core::marker::StructuralPartialEq for nika_exec_runner::Ended
 impl<D> owo_colors::OwoColorize for nika_exec_runner::Ended
+impl<Q, K> equivalent::Equivalent<K> for nika_exec_runner::Ended where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Ended::equivalent(&self, key: &K) -> bool
 impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Ended where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Ended where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Ended::equivalent(&self, key: &K) -> bool
 pub fn nika_exec_runner::Ended::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_exec_runner::Ended where U: core::convert::From<T>
 pub fn nika_exec_runner::Ended::into(self) -> U
@@ -138,6 +148,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::Ended where T: core::cl
 pub unsafe fn nika_exec_runner::Ended::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::Ended
 pub fn nika_exec_runner::Ended::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::Ended where T: core::clone::Clone
+pub fn nika_exec_runner::Ended::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::Ended where T: 'static
 pub fn nika_exec_runner::Ended::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_exec_runner::Caps
@@ -156,7 +168,11 @@ pub fn nika_exec_runner::Caps::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> c
 impl core::marker::Copy for nika_exec_runner::Caps
 impl core::marker::StructuralPartialEq for nika_exec_runner::Caps
 impl<D> owo_colors::OwoColorize for nika_exec_runner::Caps
+impl<Q, K> equivalent::Equivalent<K> for nika_exec_runner::Caps where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Caps::equivalent(&self, key: &K) -> bool
 impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Caps where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Caps where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Caps::equivalent(&self, key: &K) -> bool
 pub fn nika_exec_runner::Caps::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_exec_runner::Caps where U: core::convert::From<T>
 pub fn nika_exec_runner::Caps::into(self) -> U
@@ -180,6 +196,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::Caps where T: core::clo
 pub unsafe fn nika_exec_runner::Caps::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::Caps
 pub fn nika_exec_runner::Caps::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::Caps where T: core::clone::Clone
+pub fn nika_exec_runner::Caps::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::Caps where T: 'static
 pub fn nika_exec_runner::Caps::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_exec_runner::EgressDecision
@@ -195,7 +213,11 @@ impl core::fmt::Debug for nika_exec_runner::EgressDecision
 pub fn nika_exec_runner::EgressDecision::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for nika_exec_runner::EgressDecision
 impl<D> owo_colors::OwoColorize for nika_exec_runner::EgressDecision
+impl<Q, K> equivalent::Equivalent<K> for nika_exec_runner::EgressDecision where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::EgressDecision::equivalent(&self, key: &K) -> bool
 impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::EgressDecision where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::EgressDecision where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::EgressDecision::equivalent(&self, key: &K) -> bool
 pub fn nika_exec_runner::EgressDecision::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_exec_runner::EgressDecision where U: core::convert::From<T>
 pub fn nika_exec_runner::EgressDecision::into(self) -> U
@@ -219,6 +241,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::EgressDecision where T:
 pub unsafe fn nika_exec_runner::EgressDecision::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::EgressDecision
 pub fn nika_exec_runner::EgressDecision::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::EgressDecision where T: core::clone::Clone
+pub fn nika_exec_runner::EgressDecision::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::EgressDecision where T: 'static
 pub fn nika_exec_runner::EgressDecision::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_exec_runner::EgressProxy
@@ -248,6 +272,40 @@ impl<T> core::convert::From<T> for nika_exec_runner::EgressProxy
 pub fn nika_exec_runner::EgressProxy::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_exec_runner::EgressProxy where T: 'static
 pub fn nika_exec_runner::EgressProxy::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_exec_runner::JqPool
+impl nika_exec_runner::JqPool
+pub fn nika_exec_runner::JqPool::busy(&self) -> usize
+pub fn nika_exec_runner::JqPool::idle(&self) -> usize
+pub fn nika_exec_runner::JqPool::install(self) -> core::option::Option<alloc::sync::Arc<Self>>
+pub fn nika_exec_runner::JqPool::new<A: core::convert::Into<std::ffi::os_str::OsString>>(program: impl core::convert::Into<std::path::PathBuf>, args: impl core::iter::traits::collect::IntoIterator<Item = A>, identity: &str) -> Self
+pub fn nika_exec_runner::JqPool::started(&self) -> usize
+pub fn nika_exec_runner::JqPool::this_binary() -> core::io::error::Result<std::path::PathBuf>
+pub fn nika_exec_runner::JqPool::with_env(self, name: impl core::convert::Into<std::ffi::os_str::OsString>, value: impl core::convert::Into<std::ffi::os_str::OsString>) -> Self
+pub fn nika_exec_runner::JqPool::with_idle(self, idle_for: core::time::Duration) -> Self
+pub fn nika_exec_runner::JqPool::with_keep(self, keep: usize) -> Self
+impl core::fmt::Debug for nika_exec_runner::JqPool
+pub fn nika_exec_runner::JqPool::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl nika_dataflow::jq::isolation::JqIsolation for nika_exec_runner::JqPool
+pub fn nika_exec_runner::JqPool::answer(&self, request: &[u8], cancel: &nika_dataflow::jq::isolation::JqCancel) -> core::result::Result<alloc::vec::Vec<u8>, nika_cap::jq_helper::JqNoAnswer>
+impl<D> owo_colors::OwoColorize for nika_exec_runner::JqPool
+impl<T, U> core::convert::Into<U> for nika_exec_runner::JqPool where U: core::convert::From<T>
+pub fn nika_exec_runner::JqPool::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_exec_runner::JqPool where U: core::convert::Into<T>
+pub type nika_exec_runner::JqPool::Error = core::convert::Infallible
+pub fn nika_exec_runner::JqPool::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_exec_runner::JqPool where U: core::convert::TryFrom<T>
+pub type nika_exec_runner::JqPool::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_exec_runner::JqPool::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_exec_runner::JqPool where T: 'static + ?core::marker::Sized
+pub fn nika_exec_runner::JqPool::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_exec_runner::JqPool where T: ?core::marker::Sized
+pub fn nika_exec_runner::JqPool::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_exec_runner::JqPool where T: ?core::marker::Sized
+pub fn nika_exec_runner::JqPool::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_exec_runner::JqPool
+pub fn nika_exec_runner::JqPool::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_exec_runner::JqPool where T: 'static
+pub fn nika_exec_runner::JqPool::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_exec_runner::Lane
 impl nika_exec_runner::Lane
 pub async fn nika_exec_runner::Lane::collect(&self, program: &std::path::Path, args: &[&str], stdin: &[u8], caps: nika_exec_runner::Caps, deadline: std::time::Instant) -> core::io::error::Result<nika_exec_runner::Collected>
@@ -295,7 +353,11 @@ impl core::fmt::Display for nika_exec_runner::Terminated
 pub fn nika_exec_runner::Terminated::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for nika_exec_runner::Terminated
 impl<D> owo_colors::OwoColorize for nika_exec_runner::Terminated
+impl<Q, K> equivalent::Equivalent<K> for nika_exec_runner::Terminated where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Terminated::equivalent(&self, key: &K) -> bool
 impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Terminated where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+impl<Q, K> hashbrown::Equivalent<K> for nika_exec_runner::Terminated where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_exec_runner::Terminated::equivalent(&self, key: &K) -> bool
 pub fn nika_exec_runner::Terminated::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_exec_runner::Terminated where U: core::convert::From<T>
 pub fn nika_exec_runner::Terminated::into(self) -> U
@@ -321,6 +383,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::Terminated where T: cor
 pub unsafe fn nika_exec_runner::Terminated::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::Terminated
 pub fn nika_exec_runner::Terminated::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::Terminated where T: core::clone::Clone
+pub fn nika_exec_runner::Terminated::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::Terminated where T: 'static
 pub fn nika_exec_runner::Terminated::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_exec_runner::TokioShell
@@ -361,6 +425,8 @@ impl<T> core::clone::CloneToUninit for nika_exec_runner::TokioShell where T: cor
 pub unsafe fn nika_exec_runner::TokioShell::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_exec_runner::TokioShell
 pub fn nika_exec_runner::TokioShell::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_exec_runner::TokioShell where T: core::clone::Clone
+pub fn nika_exec_runner::TokioShell::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_exec_runner::TokioShell where T: 'static
 pub fn nika_exec_runner::TokioShell::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> nika_kernel_core::io::process::ShellExecutor for nika_exec_runner::TokioShell where T: nika_kernel_core::io::process::ShellRun + nika_kernel_core::io::process::ShellCancel
@@ -368,9 +434,11 @@ impl<TraitVariantBlanketType> nika_kernel_core::io::process::ShellCancel for nik
 pub async fn nika_exec_runner::TokioShell::cancel(&self, id: &str) -> core::result::Result<(), nika_kernel_core::io::process::ShellError>
 impl<TraitVariantBlanketType> nika_kernel_core::io::process::ShellRun for nika_exec_runner::TokioShell where TraitVariantBlanketType: nika_kernel_core::io::process::ShellRunDyn
 pub async fn nika_exec_runner::TokioShell::run(&self, command: nika_kernel_core::io::process::ShellCommand) -> core::result::Result<nika_kernel_core::io::process::ShellResult, nika_kernel_core::io::process::ShellError>
+pub const nika_exec_runner::MAX_LIVE_HELPERS: usize
 pub const nika_exec_runner::SERVE_FAILED: u8
 pub const nika_exec_runner::SERVE_NO_CPU_LIMIT: u8
 pub async fn nika_exec_runner::collect(program: &std::path::Path, args: &[&str], stdin: &[u8], caps: nika_exec_runner::Caps, deadline: std::time::Instant) -> core::io::error::Result<nika_exec_runner::Collected>
+pub fn nika_exec_runner::exit_when_parent_changes() -> core::io::error::Result<()>
 pub fn nika_exec_runner::proxy_env(port: u16) -> [(&'static str, alloc::string::String); 13]
 pub fn nika_exec_runner::serve_stdio(cpu_seconds: u64, serve: impl core::ops::function::FnOnce(&mut dyn alloc::io::read::Read, &mut dyn core::io::write::Write) -> core::io::error::Result<()>) -> u8
 pub fn nika_exec_runner::stderr_journal_for(boundary: impl core::convert::Into<alloc::string::String>) -> nika_exec_runner::EgressObserver

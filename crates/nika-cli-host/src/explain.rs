@@ -291,6 +291,21 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
              reasoning seat before a run; a blank answer under any other cap is the RUN's \
              verdict."
         }
+        // run_decl.rs: check refuses the routes the declared lane cannot carry; the files
+        // themselves are read only at run (spec 02 §Reference images).
+        "NIKA-INFER-006" => {
+            "`nika check` catches an agent's `vision:` on the engine's own loop and a \
+             `source: url` entry on a declared seat before a run; a route resolved only at \
+             launch, a file past the size limits and bytes of another type are the RUN's \
+             verdict."
+        }
+        // project_files.rs: check judges a project file's path; an agent's `vision:` file is
+        // walked only when the run reads it.
+        "NIKA-FILE-001" => {
+            "`nika check` catches a project file whose path breaks the path law before a run; \
+             a symbolic link on the way to an agent's `vision:` file, or a run root its read \
+             cannot hold, is the RUN's verdict."
+        }
         // schema_typing.rs: check refuses a `for_each` over a declared non-array.
         "NIKA-VAR-006" => {
             "`nika check` catches a `for_each` over a constant or an input declared as a \
@@ -855,6 +870,43 @@ mod tests {
             "the honest split is taught:\n{}",
             exec.text
         );
+    }
+
+    /// Spec 02 §Reference images: the two codes an agent's `vision:` refuses with are partly
+    /// check's and partly the run's, and each closer says which half is which, never only
+    /// « `nika check` catches this ».
+    #[test]
+    fn the_reference_image_codes_say_what_check_catches_and_what_the_run_decides() {
+        for (code, check, run_only) in [
+            (
+                "NIKA-INFER-006",
+                "catches an agent's `vision:` on the engine's own loop and a `source: url` entry \
+                 on a declared seat before a run",
+                "a route resolved only at launch, a file past the size limits and bytes of \
+                 another type are the RUN's verdict.",
+            ),
+            (
+                "NIKA-FILE-001",
+                "catches a project file whose path breaks the path law before a run",
+                "a symbolic link on the way to an agent's `vision:` file, or a run root its \
+                 read cannot hold, is the RUN's verdict.",
+            ),
+        ] {
+            let out = run(code);
+            assert_eq!(out.code, exit::OK, "{code} is a canon row");
+            assert!(
+                out.text.contains(check)
+                    && out.text.ends_with(&format!("{run_only}\n"))
+                    && !out.text.contains("catches this before a run ever starts"),
+                "{code}:\n{}",
+                out.text
+            );
+            let rows = nika_pack::error_codes();
+            assert!(
+                rows.iter().any(|row| row.code == code),
+                "{code} left the canon"
+            );
+        }
     }
 
     /// NIK-402 · a code check cannot raise never closes on « `nika check` catches this »:

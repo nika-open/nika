@@ -58,12 +58,17 @@ fn map_line(view: &RunView, theme: Theme, tick: usize) -> Option<String> {
     let total: usize = plan.iter().map(Vec::len).sum();
     let with_ids = total <= 8;
     let sep = format!(" {} ", theme.paint(Role::Dim, "⇉"));
+    // The task the live clock shows running (#2010) spins like a running row.
+    let live = view.in_flight().map(|(id, _)| id);
     let waves: Vec<String> = plan
         .iter()
         .map(|wave| {
             let nodes: Vec<String> = wave
                 .iter()
-                .map(|id| map_node(by_id.get(id.as_str()).copied(), id, theme, tick, with_ids))
+                .map(|id| {
+                    let row = by_id.get(id.as_str()).copied();
+                    map_node(row, id, theme, tick, (with_ids, live == Some(id.as_str())))
+                })
                 .collect();
             nodes.join(if with_ids { " · " } else { "" })
         })
@@ -71,9 +76,21 @@ fn map_line(view: &RunView, theme: Theme, tick: usize) -> Option<String> {
     Some(format!("     {}", waves.join(&sep)))
 }
 
-/// One map node: the state-painted glyph (+ id on small runs).
-fn map_node(row: Option<&TaskRow>, id: &str, theme: Theme, tick: usize, with_id: bool) -> String {
-    let (glyph, role) = match row.map(|r| &r.state) {
+/// One map node: the state-painted glyph (+ id on small runs). `live`
+/// marks the task the live clock shows running: it spins like a running row.
+fn map_node(
+    row: Option<&TaskRow>,
+    id: &str,
+    theme: Theme,
+    tick: usize,
+    (with_id, live): (bool, bool),
+) -> String {
+    let state = if live {
+        Some(&TaskState::Running)
+    } else {
+        row.map(|r| &r.state)
+    };
+    let (glyph, role) = match state {
         Some(TaskState::Running) => {
             let spin = theme.verb_spin(row.and_then(row_verb), tick);
             return if with_id {
@@ -395,7 +412,7 @@ fn meter_line(view: &RunView, theme: &Theme) -> String {
         n => format!("{n} recovered · "),
     };
     #[allow(clippy::cast_precision_loss)] // display-only seconds
-    let secs = view.elapsed_ms as f64 / 1000.0;
+    let secs = view.shown_elapsed_ms() as f64 / 1000.0;
     let meter = format!(
         "── {}/{} done · {failed}{blocked}{repaired}{cost} · elapsed {secs:.1}s ",
         view.done_count(),
@@ -528,6 +545,13 @@ fn plain_totals_line(view: &RunView, theme: &Theme) -> String {
 /// retrying row's LIVE elapsed against the latest stamp the fold has
 /// seen. Rows that never ran show nothing — never an invented number.
 fn row_wall(row: &TaskRow, view: &RunView) -> Option<String> {
+    // The task the live clock shows running (#2010): its own timer, from
+    // its wave's dispatch, while the stream is still mute about it.
+    if let Some((id, ran)) = view.in_flight()
+        && id == row.id
+    {
+        return Some(fmt_wall_ms(ran));
+    }
     match row.state {
         TaskState::Ok | TaskState::Failed => row.wall_ms().map(fmt_wall_ms),
         // A paused gate reads like a running row frozen at the pause
@@ -646,10 +670,12 @@ fn row_glyph(row: &TaskRow, view: &RunView, theme: &Theme, tick: usize) -> Strin
     // A RUNNING row animates in its verb's OWN motion (the website's
     // tile vocabulary: sampling · scanline · roundtrip · orbit), verb
     // from the started note — the same derivation as the chip column.
-    if row.state == TaskState::Running && theme.animate && !theme.ascii {
+    // The task the live clock shows running (#2010) wears the running glyph.
+    let live = view.in_flight().is_some_and(|(id, _)| id == row.id);
+    if (row.state == TaskState::Running || live) && theme.animate && !theme.ascii {
         return theme.verb_spin(row_verb(row), tick);
     }
-    theme.glyph(row.state, tick)
+    theme.glyph(if live { TaskState::Running } else { row.state }, tick)
 }
 
 /// The verb word out of a row's started note (`infer · <model>` …).

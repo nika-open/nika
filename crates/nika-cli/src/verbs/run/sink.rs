@@ -61,6 +61,13 @@ pub struct FoldSink<W: Write> {
     /// The spinner phase — advanced by the timer rider, read by every
     /// repaint (events repaint at the CURRENT phase, never reset it).
     tick: usize,
+    /// The first frame's stamp and the instant it arrived: the anchor the
+    /// timer rider reads the live clock from (#2010), in the stream's own
+    /// milliseconds whatever clock stamped them.
+    opened: Option<(i64, std::time::Instant)>,
+    /// The live clock reading the last sober repaint showed (unix ms):
+    /// without motion the timer repaints once a second, not ten times.
+    clock_painted_ms: Option<i64>,
     /// The LIVING MAP's topology — the checked projection the run verb
     /// injects before driving. Every Live repaint redraws the wire art
     /// with each node painted by its CURRENT state (the same geometry
@@ -127,10 +134,11 @@ impl<W: Write> EventSink for FoldHandle<W> {
     }
 }
 
-/// The spinner rider — ticks the shared fold ~10×/s while the run sits
+/// The timer rider — ticks the shared fold ~10×/s while the run sits
 /// at an await point (exactly the provider/subprocess wait a frozen
-/// frame misreads as a hang). The caller aborts it the moment the run
-/// settles; the executor's drop reaps it regardless.
+/// frame misreads as a hang): the live clock moves and the spinner
+/// turns. The caller aborts it the moment the run settles; the
+/// executor's drop reaps it regardless.
 pub(super) fn spawn_spinner<W: Write + Send + 'static>(
     fold: SharedFold<W>,
 ) -> tokio::task::JoinHandle<()> {
@@ -176,27 +184,55 @@ impl<W: Write> FoldSink<W> {
             resume_carry: String::new(),
             last_lines: 0,
             tick: 0,
+            opened: None,
+            clock_painted_ms: None,
             map: None,
             error: None,
         }
     }
 
-    /// One spinner beat — advance the phase and repaint, but ONLY while
-    /// something is actually running on the animated Live surface (a
-    /// settled screen must not churn; sober registers never tick).
+    /// One timer beat: read the live clock off the first frame's anchor
+    /// and hand it to [`Self::spin_at`]. Before the first frame there is
+    /// nothing to time.
     pub(super) fn spin(&mut self) {
-        if self.mode != RenderMode::Live
-            || !self.theme.animate
-            || self.error.is_some()
-            || !self
-                .view
-                .rows()
-                .iter()
-                .any(|r| r.state == crate::TaskState::Running)
+        let Some((first_ms, at)) = self.opened else {
+            return;
+        };
+        let ran = i64::try_from(at.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.spin_at(first_ms.saturating_add(ran));
+    }
+
+    /// One timer beat at `now_ms` (the stream's unix ms). A task's frames
+    /// reach the fold only at its settle, so the view is mute while it
+    /// runs (#2010): the beat sets the live clock, which moves the elapsed
+    /// readout and draws the task certainly running, then repaints the
+    /// Live surface while the run is open. An animated theme repaints on
+    /// every beat (the spinner turns); a sober one once a second, so the
+    /// readout still moves without motion. A settled screen never churns:
+    /// past its terminal frame the view ignores the clock.
+    pub(super) fn spin_at(&mut self, now_ms: i64) {
+        if self.mode != RenderMode::Live || self.error.is_some() {
+            return;
+        }
+        let open = self.view.set_live_now(now_ms);
+        let running = self
+            .view
+            .rows()
+            .iter()
+            .any(|r| r.state == crate::TaskState::Running);
+        if !open && !running {
+            return;
+        }
+        if self.theme.animate {
+            self.tick = self.tick.wrapping_add(1);
+        } else if !open
+            || self
+                .clock_painted_ms
+                .is_some_and(|at| now_ms.saturating_sub(at) < 1_000)
         {
             return;
         }
-        self.tick = self.tick.wrapping_add(1);
+        self.clock_painted_ms = Some(now_ms);
         if let Err(e) = self.repaint() {
             self.error = Some(e);
         }
@@ -462,6 +498,9 @@ impl<W: Write> EventSink for FoldSink<W> {
     fn emit(&mut self, event: Event) {
         if self.error.is_some() {
             return;
+        }
+        if self.opened.is_none() {
+            self.opened = Some((event.timestamp.unix_ms(), std::time::Instant::now()));
         }
         self.view.apply(&event);
         // `Live` repaints in place (TTY cursor control) · `Plain`
@@ -831,6 +870,58 @@ mod tests {
         }
         let settled = fold.writer.len();
         fold.spin();
+        assert_eq!(fold.writer.len(), settled, "no churn after settle");
+    }
+
+    /// The live clock (#2010): mid-flight the stream is mute, so the
+    /// frame sat at `elapsed 0.0s` with the running task drawn pending
+    /// until it settled. A sober timer beat repaints once a second with
+    /// the readout and the head of the wave moving; a settled screen
+    /// never churns.
+    #[test]
+    fn the_timer_moves_the_clock_while_the_stream_is_mute() {
+        use nika_event::EventKind;
+        use nika_types::resource::{KeyValue, Value};
+        let at = |kind, ms, task: Option<&str>| {
+            let event = demo::bare_event(kind, ms);
+            match task {
+                Some(t) => event.with_field(KeyValue::new("task", Value::String(t.to_owned()))),
+                None => event,
+            }
+        };
+        let theme = Theme::new(false, false, false); // sober: no motion
+        let mut fold = FoldSink::new(Vec::new(), theme, RenderMode::Live);
+        fold.set_plan(vec![vec!["slow".to_owned(), "quick".to_owned()]]);
+        fold.emit(at(EventKind::WorkflowStarted, 1_000, None));
+        fold.emit(at(EventKind::TaskScheduled, 1_001, Some("slow")));
+        fold.emit(at(EventKind::TaskScheduled, 1_001, Some("quick")));
+
+        let mute = fold.writer.len();
+        fold.spin_at(13_000);
+        let painted = String::from_utf8_lossy(&fold.writer[mute..]).into_owned();
+        assert!(painted.contains("elapsed 12.0s"), "{painted:?}");
+        assert!(
+            painted
+                .lines()
+                .any(|line| line.contains("slow") && line.contains("12.0s")),
+            "the head of the wave runs with its own timer: {painted:?}"
+        );
+
+        let once = fold.writer.len();
+        fold.spin_at(13_500);
+        assert_eq!(
+            fold.writer.len(),
+            once,
+            "a sober timer repaints once a second"
+        );
+        fold.spin_at(14_000);
+        assert!(fold.writer.len() > once, "the next second repaints");
+
+        fold.emit(at(EventKind::TaskCompleted, 23_000, Some("slow")));
+        fold.emit(at(EventKind::TaskCompleted, 23_001, Some("quick")));
+        fold.emit(at(EventKind::WorkflowCompleted, 23_002, None));
+        let settled = fold.writer.len();
+        fold.spin_at(30_000);
         assert_eq!(fold.writer.len(), settled, "no churn after settle");
     }
 

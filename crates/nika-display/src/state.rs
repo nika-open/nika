@@ -290,6 +290,9 @@ pub struct RunView {
     /// The static wave plan (task ids per wave · from the check report) —
     /// side information the run verb injects; the fold never derives it.
     plan_waves: Option<Vec<Vec<String>>>,
+    /// The reader's wall clock (unix ms) as the run verb's timer last set
+    /// it — display only, never folded from an event (`set_live_now`).
+    live_now_ms: Option<i64>,
     rows: Vec<TaskRow>,
     item_pages: BTreeMap<String, crate::item_pages::Pages>,
     index: BTreeMap<String, usize>,
@@ -424,6 +427,80 @@ impl RunView {
     #[must_use]
     pub fn plan(&self) -> Option<&[Vec<String>]> {
         self.plan_waves.as_deref()
+    }
+
+    /// Set the live clock: the reader's wall clock, in the stream's unix
+    /// ms. A task's frames reach the fold only when it settles, so the
+    /// stream is mute while it runs; the run verb's timer calls this so
+    /// the elapsed readout and the task certainly running keep moving
+    /// (#2010). Display only: nothing is folded, and a view before its
+    /// opening frame or after its terminal one ignores the clock, so a
+    /// settled view reads the same with or without it (a replay never
+    /// sets it). Returns whether the run is open, i.e. the clock applies.
+    pub fn set_live_now(&mut self, now_ms: i64) -> bool {
+        self.live_now_ms = Some(now_ms);
+        self.live_now().is_some()
+    }
+
+    /// The live clock while the run is open: `None` before the opening
+    /// frame, after a terminal frame (completed · failed · cancelled ·
+    /// paused) and when no timer set it.
+    fn live_now(&self) -> Option<i64> {
+        let open = self.first_ts_ms.is_some()
+            && self.verdict.is_none()
+            && !self.cancelled
+            && self.paused_task.is_none();
+        if open { self.live_now_ms } else { None }
+    }
+
+    /// The elapsed readout: the folded span, carried forward by the live
+    /// clock while the run is open — never backwards (a frame stamped
+    /// before the clock's last reading keeps the larger value).
+    pub(crate) fn shown_elapsed_ms(&self) -> u64 {
+        self.live_now()
+            .zip(self.first_ts_ms)
+            .and_then(|(now, first)| u64::try_from(now.saturating_sub(first)).ok())
+            .map_or(self.elapsed_ms, |live| live.max(self.elapsed_ms))
+    }
+
+    /// The task the live clock shows running, with how long it has run
+    /// (ms): the first unsettled member of the first unsettled wave. The
+    /// runtime dispatches a wave's members together and settles them in
+    /// plan order, so that member is certainly still running: its settle
+    /// would reach the stream first. A later member may already be done
+    /// and waiting behind it, so it stays drawn as pending. Its clock
+    /// starts at the last settle of the waves before (the opening frame
+    /// for the first). `None` without a live clock or a plan, and once
+    /// the member's own frames arrived (the fold then draws it).
+    #[must_use]
+    pub fn in_flight(&self) -> Option<(&str, u64)> {
+        let now = self.live_now()?;
+        let plan = self.plan_waves.as_deref()?;
+        let row = |id: &str| self.index.get(id).and_then(|&i| self.rows.get(i));
+        let settled = |id: &str| {
+            row(id).is_some_and(|r| {
+                matches!(
+                    r.state,
+                    TaskState::Ok | TaskState::Failed | TaskState::Skipped | TaskState::Cancelled
+                )
+            })
+        };
+        let at = plan
+            .iter()
+            .position(|wave| wave.iter().any(|id| !settled(id)))?;
+        let head = plan.get(at)?.iter().find(|id| !settled(id))?;
+        if row(head)?.state != TaskState::Pending {
+            return None;
+        }
+        let opened = plan
+            .iter()
+            .take(at)
+            .flatten()
+            .filter_map(|id| row(id).and_then(|r| r.ended_ms))
+            .max()
+            .or(self.first_ts_ms)?;
+        let ran = u64::try_from(now.saturating_sub(opened)).unwrap_or(0);
+        Some((head.as_str(), ran))
     }
 
     /// How many REPAIRS the run made — feeds the verdict card and the
@@ -934,6 +1011,7 @@ fn recovered_items(row: &TaskRow) -> usize {
 
 #[cfg(test)]
 mod tests {
+    mod live_clock_tests;
     mod media_tests;
     mod pause_spend_tests;
     mod tool_call_tests;

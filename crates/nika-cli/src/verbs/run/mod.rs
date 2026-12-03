@@ -1341,8 +1341,9 @@ fn fold_lane_verdict(
 /// the rider is a spawned task and the stdout guard is thread-bound;
 /// per-write locking is fine because every REDRAW rides one DEC-2026
 /// synchronized frame anyway. The shape tails ride the INTERACTIVE
-/// surface only; the braille beat spawns for Live + motion only (the
-/// fold re-checks both on every tick).
+/// surface only; the timer rider spawns for Live, with or without
+/// motion: the live clock moves either way (#2010), the braille phase
+/// only with motion (the fold re-checks both on every tick).
 fn shared_fold(
     theme: Theme,
     mode: RenderMode,
@@ -1362,9 +1363,8 @@ fn shared_fold(
         fold.show_outputs(true);
     }
     let fold = std::sync::Arc::new(std::sync::Mutex::new(fold));
-    let spinner = theme
-        .animate
-        .then(|| sink::spawn_spinner(std::sync::Arc::clone(&fold)));
+    let spinner =
+        (mode == RenderMode::Live).then(|| sink::spawn_spinner(std::sync::Arc::clone(&fold)));
     (fold, spinner)
 }
 

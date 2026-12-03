@@ -349,6 +349,24 @@ fn a_saved_seat_image_chained_into_image_fx_checks_clean() {
     );
 }
 
+/// Antigravity's path is useful as a message. Requiring a save on the same seat would
+/// spend a turn before discovering that it did not send the bytes.
+#[test]
+fn antigravity_path_only_image_cannot_fulfil_a_save() {
+    let workflow = "nika: draw\nrun: { access: { via: antigravity, protocol: acp } }\n\
+        permits: { fs: { write: ['out/**'] } }\ntasks:\n  draw:\n    agent:\n      prompt: draw\n";
+    let save = format!("{workflow}      images: {{ save: 'out/image.png' }}\n");
+    let result = audit(&save);
+    assert!(
+        seat_blockers(&result)
+            .iter()
+            .any(|b| b.contains("NIKA-AGENT-007"))
+    );
+    assert_eq!(result.verdict.layers.run_ready(), Some(false));
+    assert!(seat_blockers(&audit(workflow)).is_empty());
+    assert!(seat_blockers(&audit(&format!("{workflow}      images: {{}}\n"))).is_empty());
+}
+
 /// An `agent:` task `fix` on `via` over ACP, its body extended by `body`.
 fn seat_agent(via: &str, model: &str, body: &str) -> String {
     format!(

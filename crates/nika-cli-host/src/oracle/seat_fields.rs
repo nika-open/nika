@@ -18,6 +18,8 @@
 //! - an `agent:` on a seat refuses a `tools:` whitelist (NIKA-465): the harness runs its own;
 //!   so do a `max_turns` on a seat that is sent no turn limit (all but `claude-code`, which
 //!   is sent it) and a `temperature` on any seat, both refused at run before anything is sent;
+//! - Antigravity reports the path of a generated image in its message. A requested save
+//!   requires bytes on the session (NIKA-AGENT-007); the report alone cannot satisfy it;
 //! - `images:` is a seat's field: an `agent:` the plan does not seat refuses it (NIKA-465).
 //!
 //! The tasks a seat serves are also returned: their `[cost]` hints, which push
@@ -94,6 +96,19 @@ pub(super) fn judge(
             (RawAction::Agent(agent), Some(seat)) => {
                 out.seated.insert(id.to_owned());
                 out.blockers.extend(agent_unapplied(id, seat, agent));
+                if seat == "antigravity"
+                    && agent
+                        .images
+                        .as_ref()
+                        .is_some_and(|images| images.value.save.is_some())
+                {
+                    out.blockers.push(format!(
+                        "seat · `{id}` requests `images.save` on Antigravity, which reports its \
+                         generated file path in the final message. Saving requires image bytes on \
+                         the session (NIKA-AGENT-007). Omit `images:` and return the reported \
+                         path through the task output."
+                    ));
+                }
             }
             (RawAction::Agent(agent), None) if agent.images.is_some() => {
                 out.blockers.push(format!(

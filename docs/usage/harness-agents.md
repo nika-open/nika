@@ -1005,6 +1005,38 @@ never routed here: the Gemini CLI seat and the API keep that name.
   when Antigravity draws, it sends no image on the session. It writes the
   file in its own folder and names it in its answer.
 
+### Generate one image from the terminal
+
+Use a build containing #2000. The v0.126.1 tag predates that change. To check a build that
+also prints 0.126.1, look for `antigravity` in the seats listed by `nika run --help`.
+
+Save this as `image.nika` and run `nika run image.nika --var 'prompt=A lighthouse in fog' --output json`.
+
+```yaml
+nika: image
+inputs:
+  prompt: { type: string, required: true }
+run:
+  access: { via: antigravity, protocol: acp, fallback: none }
+permits: {}
+tasks:
+  draw:
+    agent:
+      prompt: "Generate one PNG for this brief and return the absolute path reported by your image tool: ${{ inputs.prompt }}"
+      max_tokens_total: 16000
+      schema:
+        type: object
+        required: [image]
+        properties:
+          image: { type: string, pattern: '^/[^\r\n]+\.png$' }
+outputs:
+  image: ${{ tasks.draw.output.image }}
+```
+
+The `image` output names the file that Antigravity reports. The workflow validates the
+shape of its answer. The file stays in Antigravity's artifact directory. A permission
+request outside the workflow's grants can pause the run for approval.
+
 ### A turn Antigravity does not run
 
 Antigravity does not report a turn it could not run. Measured on 1.5.22, an

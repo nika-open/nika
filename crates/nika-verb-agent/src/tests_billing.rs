@@ -545,6 +545,8 @@ async fn a_data_builtins_own_figure_never_spends_the_loops_cap() {
 /// spend. Under a $1 cap, a call that claims $1e9 leaves the cap untouched:
 /// the next paid image ($0.02 on xAI) is admitted and sent, and only the
 /// builtin's figure reaches the fold and the receipts.
+/// Known gap today: spec 02 §The cost of an MCP call refuses an unpriced call under a cap;
+/// that refusal will flip this test.
 #[tokio::test]
 async fn an_mcp_tools_own_figure_never_spends_the_loops_cap() {
     let provider = Arc::new(

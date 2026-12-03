@@ -156,9 +156,10 @@ fn invoke_meters_a_top_level_cost_usd_from_structured_output() {
 }
 
 /// The builtins whose own figure is spend are exactly the catalog's paid
-/// media builtins, the ones the engine bills from its dated media table: a
-/// new paid media builtin is metered from its first run, and no other
-/// builtin's figure ever is.
+/// media builtins, the ones the engine bills from its dated media table, and
+/// no other builtin's figure is. A paid media builtin added to the catalog
+/// fails this test until it also joins `BILLED_MEDIA_TOOLS` in
+/// `nika-verb-invoke` and the expected pair at the end.
 #[test]
 fn only_the_catalogs_paid_media_builtins_report_spend() {
     let figure = serde_json::json!({ "cost_usd": 1.0 });

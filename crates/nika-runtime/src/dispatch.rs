@@ -647,7 +647,10 @@ where
     /// journaled: a dispatch dropped before it returns still debits every
     /// request it sent, once (B7 · E17-F1); a returned one carries its own.
     /// Its tool receipts follow the same law: dropped first, it debits the
-    /// known cost of every tool success it received, read or not, once.
+    /// known cost of every tool call it received, read or not, once: a
+    /// billed media builtin's own figure
+    /// ([`nika_verb_invoke::reported_spend`]) or the part a failed call had
+    /// already billed.
     pub(crate) async fn dispatch(
         &self,
         action: &RawAction,

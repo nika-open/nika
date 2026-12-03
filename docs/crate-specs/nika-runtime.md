@@ -927,15 +927,17 @@ floor; one that billed without a figure leaves it counted consumed (never as
 spend); one dropped in flight (a `fail_fast` sibling, a `timeout:`, a Stop)
 may have rendered and billed: its floor stays consumed and the ledger counts
 one unpriced call. The builtin bills each returned priced call from the same
-table (`cost_usd` with its `cost_basis`), the commit path meters it like any
-tool's reported spend, and the ledger debits it, so a capped run trips its
-cap mid-run, a `for_each` over an expression included (its launch floor is
-zero). A failed call keeps what it had already billed: the builtin attaches
-it to its error (`ToolErrorDetails::spent`, a Gemini `n:` batch's rendered
-images, a render that failed after its answer, an unpriced request that broke
-after it left), the commit path puts it on the failed dispatch (`cost_usd`
-under the tool's key, `cost_unpriced` for an unknown part), and the attempt
-loop debits it per attempt, so a retry is judged against what is left. An
+table (`cost_usd` with its `cost_basis`), the commit path meters it as a
+billed media builtin's own figure (`nika_verb_invoke::reported_spend`; no
+other tool's own figure is spend), and the ledger debits it, so a capped
+run trips its cap mid-run, a `for_each` over an expression included (its
+launch floor is zero). A failed call keeps what it had already billed: the
+builtin attaches it to its error (`ToolErrorDetails::spent`, a Gemini `n:`
+batch's rendered images, a render that failed after its answer, an unpriced
+request that broke after it left), the commit path puts it on the failed
+dispatch (`cost_usd` under the tool's key, `cost_unpriced` for an unknown
+part), and the attempt loop debits it per attempt, so a retry is judged
+against what is left. An
 `agent:` receives the ledger's remaining USD at dispatch
 (`AgentInput::cost_remaining_usd`, a snapshot net of the floors in flight),
 and its loop judges each media tool call with the same verdict before the

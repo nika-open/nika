@@ -1242,9 +1242,10 @@ where
 }
 
 /// What one dispatched tool call spent, read from its outcome (C-D3): the
-/// real USD it reported (a success's `cost_usd`, or the priced part of what
-/// a failed call had already billed), why the rest of what a failed call
-/// billed is unknown, and whether the call billed without a figure.
+/// real USD it reported (a billed media builtin's own `cost_usd`, or the
+/// priced part of what a failed call had already billed), why the rest of
+/// what a failed call billed is unknown, and whether the call billed
+/// without a figure.
 #[derive(Debug, Clone, Copy, Default)]
 struct CallSpend {
     cost_usd: Option<f64>,

@@ -89,6 +89,9 @@ impl Count {
 /// releases its item. `boom` fails ordinarily; any other item succeeds and
 /// claims [`CLAIMED_USD`], or, when `billed`, fails having already billed
 /// [`BILLED_USD`] (the typed spend a failed call carries).
+/// Fixture only: in production only `nika-builtin` (image, tts) attaches that
+/// typed spend; an `mcp:` tool carries it here so the drop paths debit a
+/// positive figure.
 #[derive(Default)]
 struct Calls {
     billed: bool,
@@ -467,27 +470,23 @@ fn a_timeout_debits_a_ready_unread_failures_billed_spend_once() {
     );
 }
 
-#[test]
-fn a_fail_fast_drop_never_debits_what_a_ready_unread_sibling_claims() {
-    // Both items wait at their calls; `boom` publishes its failure. The
-    // next poll takes `boom`; while it settles, the clock releases `paid`,
-    // whose publication wakes the collector that poll registered (queued
-    // behind `boom`). The collector fails fast and drops `paid` unread.
-    let boom_first = |calls: &Calls, published: &Publications| {
-        calls.began.reach(2, "both items began");
-        calls.release("boom");
-        published.0.reach(1, "boom's failure was never published");
-        calls.defer_release("paid");
-    };
-    let ran = run(
-        FAIL_FAST,
-        Timer::Absent,
-        MockProvider::new("mock"),
-        Some(&boom_first),
-    );
+/// Both items wait at their calls; `boom` publishes its failure. The next
+/// poll takes `boom`; while it settles, the clock releases `paid`, whose
+/// publication wakes the collector that poll registered (queued behind
+/// `boom`). The collector fails fast and drops `paid` unread.
+fn boom_first(calls: &Calls, published: &Publications) {
+    calls.began.reach(2, "both items began");
+    calls.release("boom");
+    published.0.reach(1, "boom's failure was never published");
+    calls.defer_release("paid");
+}
+
+/// The fan failed fast on `boom`, with `paid` released in-poll, published,
+/// and dropped unread: a cancelled row, no stopped call.
+fn assert_paid_dropped_unread(ran: &Ran) {
     assert_eq!(ran.calls.take_deferred(), None, "paid was released in-poll");
     assert_eq!(ran.published.0.get(), 2);
-    assert_failed_without_credit(&ran, TerminalCause::VerbError, "NIKA-451");
+    assert_failed_without_credit(ran, TerminalCause::VerbError, "NIKA-451");
     let failed = ran
         .sink
         .events()
@@ -499,15 +498,44 @@ fn a_fail_fast_drop_never_debits_what_a_ready_unread_sibling_claims() {
     assert_eq!(items[1]["item"], "paid");
     assert_eq!(
         items[1]["status"], "cancelled",
-        "an unread success earns no row"
+        "an unread result earns no row"
     );
     assert!(ran.spend.stopped_calls.is_empty());
+}
+
+#[test]
+fn a_fail_fast_drop_never_debits_what_a_ready_unread_sibling_claims() {
+    let ran = run(
+        FAIL_FAST,
+        Timer::Absent,
+        MockProvider::new("mock"),
+        Some(&boom_first),
+    );
+    assert_paid_dropped_unread(&ran);
     assert_never_debited(&ran);
 }
 
 #[test]
-fn an_agent_timeout_never_debits_what_its_ready_unread_tool_claims() {
-    let provider = MockProvider::new("mock").enqueue_response(InferResponse::new(
+fn a_fail_fast_drop_debits_a_ready_unread_siblings_billed_spend_once() {
+    let billed = Calls {
+        billed: true,
+        ..Calls::default()
+    };
+    let ran = run_with(
+        FAIL_FAST,
+        Timer::Absent,
+        MockProvider::new("mock"),
+        Some(&boom_first),
+        billed,
+    );
+    assert_paid_dropped_unread(&ran);
+    assert_debited_once(&ran.spend, Some("mcp:s/paid"));
+    assert_debited_once(&ran.ledger.snapshot(), Some("mcp:s/paid"));
+}
+
+/// An agent whose one turn calls `mcp:s/paid`.
+fn one_paid_turn() -> MockProvider {
+    MockProvider::new("mock").enqueue_response(InferResponse::new(
         vec![ContentBlock::ToolUse {
             id: "agent-paid-1".into(),
             name: "mcp:s/paid".into(),
@@ -515,12 +543,39 @@ fn an_agent_timeout_never_debits_what_its_ready_unread_tool_claims() {
         }],
         TokenUsage::default(),
         StopReason::ToolUse,
-    ));
+    ))
+}
+
+#[test]
+fn an_agent_timeout_never_debits_what_its_ready_unread_tool_claims() {
+    let provider = one_paid_turn();
     let ran = run(TIMED_AGENT, Timer::AfterPublication, provider.clone(), None);
     assert_failed_without_credit(&ran, TerminalCause::Timeout, "NIKA-TIMEOUT-001");
     assert_eq!(provider.captured_requests().len(), 1);
     assert!(ran.spend.stopped_calls.is_empty());
     assert_never_debited(&ran);
+}
+
+#[test]
+fn an_agent_timeout_debits_its_ready_unread_tools_billed_spend_once() {
+    let billed = Calls {
+        billed: true,
+        ..Calls::default()
+    };
+    let provider = one_paid_turn();
+    let ran = run_with(
+        TIMED_AGENT,
+        Timer::AfterPublication,
+        provider.clone(),
+        None,
+        billed,
+    );
+    assert_failed_without_credit(&ran, TerminalCause::Timeout, "NIKA-TIMEOUT-001");
+    assert_eq!(provider.captured_requests().len(), 1);
+    assert!(ran.spend.stopped_calls.is_empty());
+    // The agent's unreturned spend is unattributed: no source is named.
+    assert_debited_once(&ran.spend, None);
+    assert_debited_once(&ran.ledger.snapshot(), None);
 }
 
 #[test]

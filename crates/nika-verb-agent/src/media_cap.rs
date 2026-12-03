@@ -95,9 +95,11 @@ impl MediaAllowance {
         }
     }
 
-    /// A tool call returned: `cost` its reported spend (charged whatever the
-    /// tool), and an admitted paid media call (`held`) releases its floor,
-    /// which stays charged when it billed without a figure (`unread`).
+    /// A tool call returned: `cost` its spend as the loop reads it (a billed
+    /// media builtin's own figure or a failed call's billed part, never
+    /// another tool's own figure), and an admitted paid media call (`held`)
+    /// releases its floor, which stays charged when it billed without a
+    /// figure (`unread`).
     pub(crate) fn settle(&self, held: Option<Held>, cost: Option<f64>, unread: bool) {
         let mut charged = self.charged();
         charged.tools += cost.unwrap_or(0.0);

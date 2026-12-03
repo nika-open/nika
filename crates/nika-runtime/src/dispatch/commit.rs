@@ -101,16 +101,16 @@ pub(super) fn stamp_mock_media_rehearsal(note: &str, value: &mut Value) -> Optio
 /// the tool's own output, which names the ones it called. The keyless `system` voice bills no provider, so no cap refuses
 /// it, but its local compute is unpriced, never free: it says so itself
 /// (`local_model`, [`builtin_unpriced`]). Local and mock media and every
-/// other tool's absent spend stay unmetered.
+/// other tool's absent spend stay unmetered. `tool` is the called tool's
+/// id as dispatched, never read back from a display note.
 fn tool_spend(
-    note: &str,
+    tool: &str,
     value: &Value,
 ) -> (
     Option<f64>,
     Option<String>,
     Option<nika_types::cost::UnpricedReason>,
 ) {
-    let tool = note.strip_prefix("invoke · ").unwrap_or(note);
     let cost_usd = nika_verb_invoke::reported_spend(tool, value);
     if cost_usd.is_some() {
         return (cost_usd, Some(tool.to_owned()), None);
@@ -118,7 +118,7 @@ fn tool_spend(
     // A paid provider's unknown spend speaks first: an engine builtin's own
     // word never relabels a bill as local work.
     let unpriced = nika_check::analyzer::media_spend_unpriced(tool, value)
-        .or_else(|| builtin_unpriced(note, value, None));
+        .or_else(|| builtin_unpriced(tool, value, None));
     (None, None, unpriced)
 }
 
@@ -283,7 +283,7 @@ where
                         }
                         // The spend a builtin reports, its attribution, and why
                         // its spend is absent when the engine knows ([`tool_spend`]).
-                        let (cost_usd, cost_source, cost_unpriced) = tool_spend(&note, &value);
+                        let (cost_usd, cost_source, cost_unpriced) = tool_spend(&tool, &value);
                         // Judge the final task value before publishing success.
                         // The call already fired: a contract rejection keeps its
                         // spend and attestation, and follows the ordinary typed
@@ -484,8 +484,7 @@ pub(crate) fn gate(preview: &str, request: &Value) -> Option<CommitGate> {
 /// ledger, only with no priced spend, and only in the closed vocabulary — a
 /// data-shaped builtin (`nika:jq` can emit any key) or an MCP server's output
 /// never labels the ledger, and an unknown word is no claim.
-fn builtin_unpriced(note: &str, value: &Value, cost_usd: Option<f64>) -> Option<UnpricedReason> {
-    let tool = note.trim_start_matches("invoke · ");
+fn builtin_unpriced(tool: &str, value: &Value, cost_usd: Option<f64>) -> Option<UnpricedReason> {
     if cost_usd.is_some() || tool != "nika:tts_generate" {
         return None;
     }
@@ -504,37 +503,24 @@ mod unpriced_tests {
         let system =
             json!({ "provider": "system", "cost_usd": null, "cost_unpriced": "local_model" });
         assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &system, None),
+            builtin_unpriced("nika:tts_generate", &system, None),
             Some(UnpricedReason::LocalModel)
         );
         // A priced spend is never relabelled.
         assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &system, Some(0.02)),
+            builtin_unpriced("nika:tts_generate", &system, Some(0.02)),
             None
         );
         // An MCP server's output never speaks into the ledger.
-        assert_eq!(
-            builtin_unpriced("invoke · mcp:srv/tool", &system, None),
-            None
-        );
+        assert_eq!(builtin_unpriced("mcp:srv/tool", &system, None), None);
         // An unknown word, or none, is no claim.
         let odd = json!({ "cost_unpriced": "free" });
-        assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &odd, None),
-            None
-        );
-        assert_eq!(
-            builtin_unpriced("invoke · nika:jq", &json!([1]), None),
-            None
-        );
+        assert_eq!(builtin_unpriced("nika:tts_generate", &odd, None), None);
+        assert_eq!(builtin_unpriced("nika:jq", &json!([1]), None), None);
         // A data-shaped builtin can emit any key: its output is workflow
         // data, never a word in the run's ledger.
         for tool in ["nika:jq", "nika:json_merge_patch", "nika:fetch"] {
-            assert_eq!(
-                builtin_unpriced(&format!("invoke · {tool}"), &system, None),
-                None,
-                "{tool}"
-            );
+            assert_eq!(builtin_unpriced(tool, &system, None), None, "{tool}");
         }
     }
 
@@ -544,7 +530,7 @@ mod unpriced_tests {
     /// other absence stays unmetered.
     #[test]
     fn tool_spend_keeps_the_system_voice_local_and_paid_media_unknown() {
-        let speak = "invoke · nika:tts_generate";
+        let speak = "nika:tts_generate";
         let system =
             json!({ "provider": "system", "cost_usd": null, "cost_unpriced": "local_model" });
         assert_eq!(
@@ -580,7 +566,7 @@ mod unpriced_tests {
         );
         let xai = json!({ "provider": "xai", "cost_usd": 0.02 });
         assert_eq!(
-            tool_spend("invoke · nika:image_generate", &xai),
+            tool_spend("nika:image_generate", &xai),
             (Some(0.02), Some("nika:image_generate".to_owned()), None)
         );
         for quiet in [
@@ -603,11 +589,7 @@ mod unpriced_tests {
             "nika:fetch",
             "nika:json_merge_patch",
         ] {
-            assert_eq!(
-                tool_spend(&format!("invoke · {tool}"), &echoed),
-                (None, None, None),
-                "{tool}"
-            );
+            assert_eq!(tool_spend(tool, &echoed), (None, None, None), "{tool}");
         }
     }
 
@@ -622,7 +604,7 @@ mod unpriced_tests {
             json!({ "provider": "elevenlabs", "cost_usd": null, "cost_unpriced": "local_model" }),
         ] {
             assert_eq!(
-                tool_spend("invoke · mcp:s/paid", &claim),
+                tool_spend("mcp:s/paid", &claim),
                 (None, None, None),
                 "{claim}"
             );

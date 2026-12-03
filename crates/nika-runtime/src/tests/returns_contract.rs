@@ -62,6 +62,7 @@ fn workflow(input: &Value, contract: Option<&str>, policy: &str) -> String {
 /// [`workflow`] on a media builtin the engine bills, the only kind of tool
 /// whose own `cost_usd` is spend; the test's executor answers with the value
 /// ([`billed`]).
+/// Fixture only: a real `provider: mock` call bills nothing; spend keys on the tool.
 fn media_workflow(contract: Option<&str>, policy: &str) -> String {
     let returns = contract.map_or_else(String::new, |ty| format!("    returns: {ty}\n"));
     format!(

@@ -754,7 +754,9 @@ mod tests {
     fn unresolved_drop_keeps_unknown_or_not_sent_even_if_a_late_success_arrives() {
         for (began, outcome) in [(true, StopOutcome::Unknown), (false, StopOutcome::NotSent)] {
             let batch = StoppedCallSlot::new();
-            let (pending, stop) = handed_off(None, began, &batch, "mcp:s/t", "pending");
+            // A tool whose own figure counts: only the drop decision keeps
+            // the late figure out of the receipts, not the tool gate.
+            let (pending, stop) = handed_off(None, began, &batch, PAID, "pending");
             let handoff = Arc::clone(&pending.shared);
             drop(pending);
             assert!(stop.is_cancelled());
@@ -765,7 +767,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":9.0}))));
             assert_eq!(
                 batch.snapshot(),
-                vec![StoppedCall::new("mcp:s/t", "pending", outcome)]
+                vec![StoppedCall::new(PAID, "pending", outcome)]
             );
             assert_eq!(batch.reported_cost_usd(), None);
         }

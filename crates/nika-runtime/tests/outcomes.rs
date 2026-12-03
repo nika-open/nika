@@ -584,6 +584,7 @@ async fn row_cancelled_upstream() {
 /// task was UNSTARTED when the cap hit (NIKA-RUN-1704 semantics). The
 /// spend is a media builtin's, which the engine bills (the mock provider:
 /// no launch floor, the executor answers with the bill).
+/// Fixture only: a real `provider: mock` call bills nothing; spend keys on the tool.
 #[tokio::test]
 async fn row_cancelled_budget() {
     let yaml = "nika: w\npermits:\n  tools: [\"nika:jq\", \"nika:image_generate\"]\n  fs: { write: [\"./out/**\"] }\ntasks:\n  a:\n    invoke: { tool: \"nika:image_generate\", args: { provider: mock, prompt: \"a star\", output_dir: \"./out\" } }\n  b:\n    with: { prev: \"${{ tasks.a.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".\" } }\n";

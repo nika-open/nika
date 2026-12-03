@@ -175,9 +175,12 @@ impl OwnedDir {
         Ok(bytes)
     }
 
-    /// Whether a component of `relative` is a symbolic link. A no-follow open refuses one with
-    /// ELOOP or ENOTDIR depending on the platform and the component, so a look names it.
-    fn names_a_link(&self, relative: &Path) -> bool {
+    /// Whether a component of `relative` below this directory is a symbolic link, looked at
+    /// without following any and without opening the final file (spec 02 §Reference images:
+    /// a link between the project root and a `vision:` file fails before the file is read). A
+    /// component that is missing, or a path that is not contained, names no link: `false`.
+    #[must_use]
+    pub fn names_a_link(&self, relative: &Path) -> bool {
         let Ok(mut parent) = self.fd.try_clone() else {
             return false;
         };

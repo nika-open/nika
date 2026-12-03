@@ -170,7 +170,8 @@ impl<'e> TaskFacts<'e> {
             | EventKind::AgentComposeChecked
             | EventKind::AgentBudgetCheckpoint
             | EventKind::AgentImageObserved
-            | EventKind::AgentToolCallObserved => self.tasks.entry(task).or_default().agent = true,
+            | EventKind::AgentToolCallObserved
+            | EventKind::AgentVisionSent => self.tasks.entry(task).or_default().agent = true,
             _ => {}
         }
     }

@@ -297,6 +297,8 @@ pub nika_verb_agent::observe::AgentEvent::ToolsSelected::turn: u32
 pub nika_verb_agent::observe::AgentEvent::ToolsSelected::universe: u32
 pub nika_verb_agent::observe::AgentEvent::TurnStarted
 pub nika_verb_agent::observe::AgentEvent::TurnStarted::turn: u32
+pub nika_verb_agent::observe::AgentEvent::VisionSent
+pub nika_verb_agent::observe::AgentEvent::VisionSent::vision_image: alloc::string::String
 impl nika_verb_agent::observe::AgentEvent
 pub fn nika_verb_agent::observe::AgentEvent::harness_image(&self) -> core::option::Option<&nika_kernel_ai::harness::HarnessImage>
 pub fn nika_verb_agent::observe::AgentEvent::image_row(&self, attempt: u32, iteration: core::option::Option<u32>) -> core::option::Option<serde_json::value::Value>
@@ -630,6 +632,8 @@ pub nika_verb_agent::AgentEvent::ToolsSelected::turn: u32
 pub nika_verb_agent::AgentEvent::ToolsSelected::universe: u32
 pub nika_verb_agent::AgentEvent::TurnStarted
 pub nika_verb_agent::AgentEvent::TurnStarted::turn: u32
+pub nika_verb_agent::AgentEvent::VisionSent
+pub nika_verb_agent::AgentEvent::VisionSent::vision_image: alloc::string::String
 impl nika_verb_agent::observe::AgentEvent
 pub fn nika_verb_agent::observe::AgentEvent::harness_image(&self) -> core::option::Option<&nika_kernel_ai::harness::HarnessImage>
 pub fn nika_verb_agent::observe::AgentEvent::image_row(&self, attempt: u32, iteration: core::option::Option<u32>) -> core::option::Option<serde_json::value::Value>
@@ -1017,6 +1021,7 @@ pub nika_verb_agent::AgentInput::system: core::option::Option<alloc::string::Str
 pub nika_verb_agent::AgentInput::temperature: core::option::Option<f32>
 pub nika_verb_agent::AgentInput::timeout: core::option::Option<core::time::Duration>
 pub nika_verb_agent::AgentInput::tools: alloc::vec::Vec<alloc::string::String>
+pub nika_verb_agent::AgentInput::vision: alloc::vec::Vec<nika_verb_agent::AgentVisionImage>
 impl nika_verb_agent::AgentInput
 pub fn nika_verb_agent::AgentInput::new(prompt: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_verb_agent::AgentInput::with_requirement(self, requirement: core::option::Option<&nika_types::access::selection::AccessRequirement>) -> Self
@@ -1126,6 +1131,50 @@ impl<T> core::convert::From<T> for nika_verb_agent::AgentVerb<P, T, D>
 pub fn nika_verb_agent::AgentVerb<P, T, D>::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_agent::AgentVerb<P, T, D> where T: 'static
 pub fn nika_verb_agent::AgentVerb<P, T, D>::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_agent::AgentVisionImage
+pub nika_verb_agent::AgentVisionImage::image: nika_kernel_ai::harness::HarnessPromptImage
+pub nika_verb_agent::AgentVisionImage::record: alloc::string::String
+impl nika_verb_agent::AgentVisionImage
+pub fn nika_verb_agent::AgentVisionImage::new(image: nika_kernel_ai::harness::HarnessPromptImage, record: alloc::string::String) -> Self
+impl core::clone::Clone for nika_verb_agent::AgentVisionImage
+pub fn nika_verb_agent::AgentVisionImage::clone(&self) -> nika_verb_agent::AgentVisionImage
+impl core::cmp::Eq for nika_verb_agent::AgentVisionImage
+impl core::cmp::PartialEq for nika_verb_agent::AgentVisionImage
+pub fn nika_verb_agent::AgentVisionImage::eq(&self, other: &nika_verb_agent::AgentVisionImage) -> bool
+impl core::fmt::Debug for nika_verb_agent::AgentVisionImage
+pub fn nika_verb_agent::AgentVisionImage::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_agent::AgentVisionImage
+impl<D> owo_colors::OwoColorize for nika_verb_agent::AgentVisionImage
+impl<Q, K> equivalent::Equivalent<K> for nika_verb_agent::AgentVisionImage where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_agent::AgentVisionImage::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_verb_agent::AgentVisionImage where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_agent::AgentVisionImage::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_verb_agent::AgentVisionImage where U: core::convert::From<T>
+pub fn nika_verb_agent::AgentVisionImage::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_agent::AgentVisionImage where U: core::convert::Into<T>
+pub type nika_verb_agent::AgentVisionImage::Error = core::convert::Infallible
+pub fn nika_verb_agent::AgentVisionImage::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_agent::AgentVisionImage where U: core::convert::TryFrom<T>
+pub type nika_verb_agent::AgentVisionImage::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_agent::AgentVisionImage::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_agent::AgentVisionImage where T: core::clone::Clone
+pub type nika_verb_agent::AgentVisionImage::Owned = T
+pub fn nika_verb_agent::AgentVisionImage::clone_into(&self, target: &mut T)
+pub fn nika_verb_agent::AgentVisionImage::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_agent::AgentVisionImage where T: 'static + ?core::marker::Sized
+pub fn nika_verb_agent::AgentVisionImage::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_agent::AgentVisionImage where T: ?core::marker::Sized
+pub fn nika_verb_agent::AgentVisionImage::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_agent::AgentVisionImage where T: ?core::marker::Sized
+pub fn nika_verb_agent::AgentVisionImage::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_agent::AgentVisionImage where T: core::clone::Clone
+pub unsafe fn nika_verb_agent::AgentVisionImage::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_agent::AgentVisionImage
+pub fn nika_verb_agent::AgentVisionImage::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_verb_agent::AgentVisionImage where T: core::clone::Clone
+pub fn nika_verb_agent::AgentVisionImage::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_verb_agent::AgentVisionImage where T: 'static
+pub fn nika_verb_agent::AgentVisionImage::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_agent::GuardConfig
 pub nika_verb_agent::GuardConfig::error_streak_nudge: u32
 pub nika_verb_agent::GuardConfig::max_reflections: u32

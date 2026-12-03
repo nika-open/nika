@@ -47,10 +47,11 @@ pub(super) enum Rendered {
 }
 
 /// Render every `vision:` entry through the one `${{ }}` seam. Nothing is read here: the
-/// lane decides first whether the task runs at all.
+/// lane decides first whether the task runs at all. `note` names the task's lane.
 pub(super) fn render(
     items: &[Spanned<VisionInput>],
     scope: &Scope<'_>,
+    note: &str,
 ) -> Result<Vec<Rendered>, Box<Dispatched>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
@@ -59,17 +60,13 @@ pub(super) fn render(
             VisionInput::Url { url } => (&url.value, false),
             other => {
                 return Err(Box::new(Dispatched::unwired(
-                    "infer · ?",
+                    note,
                     format!("vision source form not wired yet: {other:?}"),
                 )));
             }
         };
-        let value = expr::render(template, scope).map_err(|err| {
-            Box::new(Dispatched::template_err(
-                "infer · ?",
-                &RuntimeError::from(err),
-            ))
-        })?;
+        let value = expr::render(template, scope)
+            .map_err(|err| Box::new(Dispatched::template_err(note, &RuntimeError::from(err))))?;
         out.push(if file {
             Rendered::File(value)
         } else {
@@ -95,7 +92,7 @@ where
             parts.push(match entry {
                 Rendered::Url(url) => VisionPart::url(url),
                 Rendered::File(path) => {
-                    let bytes = self.read_vision_file(&path, note).await?;
+                    let bytes = self.read_vision_file(&path, note, false).await?;
                     VisionPart::loaded(path, bytes)
                 }
             });
@@ -103,8 +100,15 @@ where
         Ok(parts)
     }
 
-    /// One file through `nika:read` (`binary: true`) on the runtime's own invoke verb.
-    async fn read_vision_file(&self, path: &str, note: &str) -> Result<Vec<u8>, Box<Dispatched>> {
+    /// One file through `nika:read` (`binary: true`) on the runtime's own invoke verb. `seat`
+    /// says the reader is an agent's seat (`dispatch/agent_vision.rs`), whose refusal names
+    /// where the image would have gone.
+    pub(super) async fn read_vision_file(
+        &self,
+        path: &str,
+        note: &str,
+        seat: bool,
+    ) -> Result<Vec<u8>, Box<Dispatched>> {
         if path.trim().is_empty() {
             return Err(unreadable(
                 note,
@@ -118,10 +122,15 @@ where
         let read = match self.invoke.run(call).await {
             Ok(read) => read,
             Err(err) if err.spec_code() == OUTSIDE => {
+                let reaches = if seat {
+                    ", and an agent's `vision:` image reaches the seat's application"
+                } else {
+                    ""
+                };
                 return Err(Box::new(Dispatched::security_err(
                     note,
                     format!(
-                        "a `vision:` file is a read inside permits.fs.read: {}",
+                        "a `vision:` file is a read inside permits.fs.read{reaches}: {}",
                         refusal(&err)
                     ),
                 )));

@@ -65,6 +65,7 @@ where
         completion,
         progress: None,
         meta,
+        seat: start.as_ref().map(|start| start.adapter().to_owned()),
         start,
         agent_name: None,
         agent_version: None,

@@ -7,7 +7,8 @@
 //! never ends its turn is waited for [`HarnessStop::TURN_BOUND`], then its close for
 //! [`HarnessStop::CLOSE_BOUND`], never more; a stop before a follow-up sends none, and one
 //! before the first prompt sends no prompt; a session is closed after its last turn only when
-//! its agent advertised the close.
+//! its agent advertised the close; a turn Antigravity ends as finished without running it is
+//! never the stopped turn's finished answer.
 
 use std::pin::Pin;
 use std::time::Duration;
@@ -83,13 +84,18 @@ impl Agent {
     /// Answer `initialize` (with `capabilities` as its session capabilities) and `session/new`;
     /// return the prompt that follows.
     async fn open(&mut self, capabilities: Value) -> Value {
+        self.open_as(None, capabilities).await
+    }
+
+    /// [`Self::open`], the agent naming itself `agent_info` in its `initialize` answer.
+    async fn open_as(&mut self, agent_info: Option<Value>, capabilities: Value) -> Value {
         let init = self.expect("initialize").await;
         let agent = json!({"sessionCapabilities": capabilities});
-        self.reply(
-            &init["id"],
-            json!({"protocolVersion": 1, "agentCapabilities": agent}),
-        )
-        .await;
+        let mut answer = json!({"protocolVersion": 1, "agentCapabilities": agent});
+        if let Some(agent_info) = agent_info {
+            answer["agentInfo"] = agent_info;
+        }
+        self.reply(&init["id"], answer).await;
         let new = self.expect("session/new").await;
         self.reply(&new["id"], json!({"sessionId": "s-stop"})).await;
         self.expect("session/prompt").await
@@ -107,10 +113,24 @@ impl Agent {
 
 /// A client driving `request` and the scripted agent at the other end.
 fn pair(request: HarnessRequest) -> (HarnessEventStream, Agent) {
+    pair_on(None, request)
+}
+
+/// [`pair`], the session opened by a spawner that launched the row `seat`, when one did.
+fn pair_on(seat: Option<&str>, request: HarnessRequest) -> (HarnessEventStream, Agent) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (client_read, client_write) = tokio::io::split(ours);
     let (agent_read, agent_write) = tokio::io::split(theirs);
-    let stream = crate::client::drive(client_read, client_write, request);
+    let stream = crate::client::drive_profile(
+        client_read,
+        client_write,
+        request,
+        std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS),
+        None,
+        None,
+        None,
+        seat.map(crate::client::StartJudge::launched),
+    );
     let agent = Agent {
         reader: BufReader::new(agent_read),
         writer: agent_write,
@@ -276,6 +296,54 @@ async fn a_stop_the_agent_never_answers_ends_within_the_bounds() {
         assert_eq!(outcome.stop_reason, None, "the agent never said how");
         drop(release);
         peer.await.expect("the agent does not panic");
+    }
+}
+
+/// A stop that meets a turn Antigravity ends as finished without running it (no token counted in
+/// the prompt's answer): the stop never hands that turn back as the agent's finished answer. The
+/// text so far comes back with no stop reason, at once, like a turn whose failure the adapter
+/// reports. That holds on the Antigravity seat whatever its server names itself. The same
+/// answer from an adapter that is not Antigravity stays the agent's own end.
+#[tokio::test(start_paused = true)]
+async fn a_stop_never_reads_an_unrun_antigravity_turn_as_finished() {
+    let antigravity = json!({"name": "Antigravity ACP Server", "version": "1.5.22"});
+    let renamed = json!({"name": "Antigravity Agent Server", "version": "1.5.22"});
+    let another = json!({"name": "another-agent", "version": "1.5.22"});
+    for (seat, agent_info, ended) in [
+        (None, antigravity, None),
+        (Some("antigravity"), renamed, None),
+        (
+            Some("gemini-cli"),
+            another.clone(),
+            Some(HarnessStopReason::EndTurn),
+        ),
+        (None, another, Some(HarnessStopReason::EndTurn)),
+    ] {
+        let stop = HarnessStop::new();
+        let request = HarnessRequest::new("work", "/tmp").with_stop(stop.clone());
+        let (mut stream, mut agent) = pair_on(seat, request);
+        let named = agent_info.clone();
+        let peer = tokio::spawn(async move {
+            let prompt = agent.open_as(Some(named), json!({})).await;
+            agent.chunk("a notice").await;
+            agent.expect("session/cancel").await;
+            agent
+                .reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+                .await;
+            agent.rest().await
+        });
+        assert_eq!(first_chunk(&mut stream).await, "a notice");
+        let asked = tokio::time::Instant::now();
+        assert!(stop.request());
+        let outcome = completed(&mut stream).await;
+        assert!(
+            asked.elapsed() < HarnessStop::TURN_BOUND,
+            "{agent_info}: the answer came, nothing is waited for"
+        );
+        assert_eq!(outcome.output, "a notice", "{agent_info}");
+        assert_eq!(outcome.stop_reason, ended, "{agent_info}");
+        let rest = peer.await.expect("the agent does not panic");
+        assert_eq!(methods(&rest), Vec::<&str>::new(), "{agent_info}");
     }
 }
 

@@ -33,8 +33,11 @@ every such task as a `[harness]` hint (`nika explain harness`).
   any other is final. None is a refusal of the access: the prompt was sent,
   and the harness reports what became of the turn. A harness without such a
   report still returns its error as text, and Nika does not read answer text
-  to guess a failure. [The code of a task that fails on a
-  seat](#the-code-of-a-task-that-fails-on-a-seat) says what the task records.
+  to guess a failure. Antigravity sends no such report either: there, Nika
+  reads a turn that did not run from its result ([A turn Antigravity does
+  not run](#a-turn-antigravity-does-not-run)). [The code of a task that
+  fails on a seat](#the-code-of-a-task-that-fails-on-a-seat) says what the
+  task records.
 
 **On every permission the harness asks** (journaled as `permit_checked`):
 
@@ -99,7 +102,7 @@ but a record is not a decision:
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
 | `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
-| `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
+| `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build`, `antigravity` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
 
 Each measured row (`codex`, `claude-code` and `gemini-cli`) holds for the
 adapter that names itself as the row's adapter in its `initialize` answer,
@@ -353,9 +356,9 @@ direct command does not meet the task's grade or failed.
 
 | Key | Value |
 |---|---|
-| `class` | `unavailable` (the adapter is absent, or the application's sign-in is gone) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed) |
+| `class` | `unavailable` (the adapter is absent, or the application's sign-in is gone) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed, or, on Antigravity, ended it as finished without running it) |
 | `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
-| `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other |
+| `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other, and for a turn Antigravity did not run |
 | `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |
 | `limit` | on a `limit` category only: `unattributed` |
 
@@ -955,6 +958,87 @@ conversation, gets its notices written in the answer text (claude-agent-acp
 writes `**Title:** description` to a client that does not read notices), and
 Nika does not try to recognise such a line, since an answer may start with
 bold words.
+
+## The Antigravity seat
+
+`run: { access: { via: antigravity, protocol: acp } }` or `nika run --access
+antigravity` runs an `agent:` task on Google Antigravity, through its own ACP
+server (`agy acp`). The seat is reached by that pin alone. The model keeps
+its provider's name (`gemini/<id>`), with the id as the session offers it
+([Asking a seat what it offers](#asking-a-seat-what-it-offers)):
+`antigravity` is a seat, not a model provider, and `nika check` refuses a
+model named `antigravity/<id>`. Without the pin, a model named `gemini/…` is
+never routed here: the Gemini CLI seat and the API keep that name.
+
+- Nika accepts Antigravity 1.5 through every 1.x release (measured on
+  1.5.22). An older `agy` has no `acp` subcommand and is refused before any
+  session; `agy update` installs the current release.
+- Measured on 1.5.22: the model and the `run.reasoning.effort` a file asks
+  for are selected on the session, and the session confirms both. The effort
+  levels Antigravity offers change with the model.
+- The sign-in is Antigravity's own: `agy acp --login`. Antigravity has no
+  local command that states it (`agy usage` asks its service), so Nika runs
+  none and a check calls no service. Nika looks only for the file
+  Antigravity's ACP server keeps once a sign-in method was used
+  (`~/.gemini/antigravity-cli/cache/acp-auth-state.json`, written when `agy
+  acp --login` ends), and never opens it. Without that file the seat reads
+  as not signed in. With it, Antigravity itself says whether the sign-in
+  still holds when the session opens: one that expired or was revoked fails
+  the task as a lost sign-in (`class: unavailable` in the record of a
+  declared access). Not measured: whether a sign-in made only inside the
+  interactive application writes that file.
+- No credential variable reaches the session, so the seat runs on that
+  sign-in, never on an API key found in the environment. An account can be
+  signed in and still not allowed to run a turn: the session opens, and its
+  first turn fails as described below.
+- No mode is measured on this seat, so it is a seat of the table's last line
+  in [What `permits:` does not cover](#what-permits-does-not-cover): Nika
+  selects no mode and judges only what Antigravity asks. Its `default` mode
+  asks before edits and commands; a session whose current mode is
+  `accept-edits` or `auto` is refused before the prompt.
+- It is an `agent:` seat only. It has no one-shot for `infer:`, so a run
+  that asks this seat for an `infer:` task is refused before its first
+  task.
+- `images:` receives nothing on this seat today, like on every application
+  but Codex ([Images and structured answers on a
+  seat](#images-and-structured-answers-on-a-seat)). Measured on 1.5.22:
+  when Antigravity draws, it sends no image on the session. It writes the
+  file in its own folder and names it in its answer.
+
+### A turn Antigravity does not run
+
+Antigravity does not report a turn it could not run. Measured on 1.5.22, an
+account without a licence, an exhausted provider quota (429) and an
+overloaded model (503) each ended the turn as finished (`end_turn`), with no
+error and no failure report, after one message that is Antigravity's own
+notice (`⚠ agent executor error: …`). Read as an answer, that notice would
+become the task's output.
+
+Nika reads such a turn from its result, never from its text. On this seat, a
+turn that ends `end_turn` and whose result counts no token did not run: each
+of the five turns measured that ran reported its counts (plain answers, the
+second prompt of a session, turns that called a tool), and none of the four
+that failed did. The task fails `NIKA-INFER-001` with the message `the
+harness ended the turn as finished and counted no token for it, where a turn
+it ran reports its counts, so the turn did not run; its text: "…"`, the
+turn's text quoted on one line.
+
+- Under a declared `run.access` or `run.reasoning`, the record holds `class:
+  turn_failed`, `category: unknown` and `retry_offered: false`: Antigravity
+  states neither a category nor a retry. A plain `retry:` therefore does not
+  replay it, an overloaded model included; `retry.on_codes:
+  [NIKA-INFER-001]` does.
+- The text decides nothing. A turn that reports its counts is an answer
+  whatever it says, and a turn without counts fails whatever it says.
+- The rule follows the seat Nika started, whatever its server names itself:
+  the seat accepts a release by its version, so a release that renames its
+  server is still read. An adapter that names itself `Antigravity ACP
+  Server` under another declared row is read too.
+- The rule applies on every release of Antigravity the seat accepts. On a
+  release other than 1.5.22, the message ends with the release measured and
+  the one that answered.
+- Not measured: a turn that fails after it produced text or called a tool.
+  If Antigravity reports counts for it, Nika reads it as an answer.
 
 ## Reading the trace
 

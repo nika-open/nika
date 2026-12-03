@@ -542,8 +542,9 @@ fn adapters_not_compiled_in() -> PinRefusal {
 }
 
 const NO_RUNTIME_INSTALLED: &str = "No agentic CLI runtime is installed. Install \
-     Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, OpenCode or Qwen \
-     Code, or choose an API key or a local engine instead (`nika doctor --verbose` lists them).";
+     Antigravity, Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, \
+     OpenCode or Qwen Code, or choose an API key or a local engine instead (`nika doctor \
+     --verbose` lists them).";
 
 /// The verbs a pinned seat must serve — decides WHICH binary presence the
 /// pin needs: an infer-grade seat spawns the PRODUCT (`codex`), an

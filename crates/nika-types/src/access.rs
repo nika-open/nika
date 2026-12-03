@@ -116,12 +116,12 @@ impl fmt::Display for AccessClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct HarnessRuntime {
-    /// The `--access` token (`claude-code` · `codex` · `copilot` · `gemini-cli` ·
-    /// `grok-build` · `kimi-code` · `opencode` · `qwen-code`).
+    /// The `--access` token (`antigravity` · `claude-code` · `codex` · `copilot` ·
+    /// `gemini-cli` · `grok-build` · `kimi-code` · `opencode` · `qwen-code`).
     pub id: &'static str,
     /// Human name for doctor and refusal lines (`Claude Code`).
     pub display: &'static str,
-    /// Product CLI on `PATH` (`claude` · `codex` · `gemini`).
+    /// Product CLI on `PATH` (`claude` · `codex` · `gemini` · `agy`).
     pub detect_bin: &'static str,
     /// ACP speaker `argv[0]` (may differ from [`Self::detect_bin`]).
     pub acp_bin: &'static str,
@@ -186,6 +186,14 @@ impl HarnessRuntime {
         acp_bin: "grok",
         not_installed: "Grok Build is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
     };
+    /// Google Antigravity (native ACP · `agy acp`).
+    pub const ANTIGRAVITY: Self = Self {
+        id: "antigravity",
+        display: "Antigravity",
+        detect_bin: "agy",
+        acp_bin: "agy",
+        not_installed: "Antigravity is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+    };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
         id: "claude-code",
@@ -195,8 +203,10 @@ impl HarnessRuntime {
         not_installed: "Claude Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
     };
 
-    /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last).
-    pub const ALL: [Self; 8] = [
+    /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model
+    /// routes to). Antigravity comes after them: it is reached by a pin alone and runs no
+    /// `infer:`, so a census or a default that reads this order never proposes it first.
+    pub const ALL: [Self; 9] = [
         Self::GEMINI_CLI,
         Self::QWEN_CODE,
         Self::KIMI_CODE,
@@ -205,6 +215,7 @@ impl HarnessRuntime {
         Self::COPILOT,
         Self::GROK_BUILD,
         Self::CLAUDE_CODE,
+        Self::ANTIGRAVITY,
     ];
 
     /// Look up a live `--access` token. Retired aliases are not here.
@@ -226,7 +237,7 @@ impl HarnessRuntime {
     /// The one help/docs vocabulary (` · ` separated, same day as `--help`).
     #[must_use]
     pub const fn vocabulary() -> &'static str {
-        "claude-code · codex · copilot · gemini-cli · grok-build · kimi-code · opencode · qwen-code"
+        "antigravity · claude-code · codex · copilot · gemini-cli · grok-build · kimi-code · opencode · qwen-code"
     }
 
     /// Dummy-readable line when the product CLI is present but the ACP
@@ -1103,7 +1114,7 @@ mod tests {
 
     #[test]
     fn harness_runtime_tokens_are_one_name_each_and_never_a_class() {
-        assert_eq!(HarnessRuntime::ALL.len(), 8);
+        assert_eq!(HarnessRuntime::ALL.len(), 9);
         for (i, a) in HarnessRuntime::ALL.iter().enumerate() {
             for b in &HarnessRuntime::ALL[i + 1..] {
                 assert_ne!(a.id, b.id, "one name per runtime");
@@ -1132,6 +1143,7 @@ mod tests {
         );
         let vocab = HarnessRuntime::vocabulary();
         for id in [
+            "antigravity",
             "claude-code",
             "codex",
             "copilot",
@@ -1152,6 +1164,17 @@ mod tests {
             HarnessRuntime::CLAUDE_CODE
                 .acp_missing()
                 .contains("claude-agent-acp")
+        );
+        // A native seat whose CLI predates its ACP mode is told to upgrade, never to install
+        // a wrapper that does not exist.
+        assert_eq!(
+            HarnessRuntime::lookup("antigravity"),
+            Some(HarnessRuntime::ANTIGRAVITY)
+        );
+        assert_eq!(
+            HarnessRuntime::ANTIGRAVITY.acp_missing(),
+            "Antigravity is installed, but Nika could not start its ACP mode. \
+             Upgrade it or choose an API key or a local engine instead (`nika doctor --verbose` lists them)."
         );
     }
 }

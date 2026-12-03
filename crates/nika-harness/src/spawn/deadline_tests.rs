@@ -177,7 +177,10 @@ async fn a_good_proof_is_kept_for_the_run_and_an_unanswered_one_is_not() {
         .prove()
         .await
         .expect("the unanswered proof was not kept");
-    assert!(start.is_none() && env.is_empty());
+    // A row proven before the spawn lends no judgment of `initialize`; the session is still
+    // told which row it runs.
+    let start = start.expect("every spawned session is told its row");
+    assert!(!start.judges() && start.adapter() == seat.adapter.id && env.is_empty());
     assert_eq!(answers(), 1);
     let clone = seat.clone();
     for kept in [&seat, &clone, &seat] {

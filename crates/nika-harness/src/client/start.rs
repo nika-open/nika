@@ -47,11 +47,11 @@ pub(crate) fn start_timeout() -> Duration {
 /// A judgment of an `initialize` result: admitted, or the refusal.
 type Judgment = dyn Fn(&Value) -> Result<(), HarnessError> + Send;
 
-/// The judgment a spawner lends the session it opens: the adapter it
-/// launched, and what that adapter's `initialize` answer must say.
+/// What a spawner lends the session it opens: the adapter it launched and, when that adapter's
+/// identity is its `initialize` answer, what that answer must say.
 pub(crate) struct StartJudge {
     adapter: String,
-    judge: Box<Judgment>,
+    judge: Option<Box<Judgment>>,
 }
 
 impl StartJudge {
@@ -62,8 +62,29 @@ impl StartJudge {
     ) -> Self {
         Self {
             adapter: adapter.into(),
-            judge: Box::new(judge),
+            judge: Some(Box::new(judge)),
         }
+    }
+
+    /// The adapter `adapter` was launched and its identity was proven before the spawn: its
+    /// `initialize` answer is awaited like any other session's, and the session still knows
+    /// which row it runs.
+    pub(crate) fn launched(adapter: impl Into<String>) -> Self {
+        Self {
+            adapter: adapter.into(),
+            judge: None,
+        }
+    }
+
+    /// The id of the row the spawner launched.
+    pub(crate) fn adapter(&self) -> &str {
+        &self.adapter
+    }
+
+    /// Whether the `initialize` answer is judged with the spawner's judgment.
+    #[cfg(test)]
+    pub(crate) fn judges(&self) -> bool {
+        self.judge.is_some()
     }
 
     fn unavailable(&self, what: &str) -> HarnessError {
@@ -162,7 +183,9 @@ where
 
     /// The `initialize` result, judged by the spawner when it lent a judge.
     async fn initialize_answer(&mut self) -> Result<Value, HarnessError> {
-        let Some(start) = self.start.take() else {
+        let Some((start, judge)) = (self.start.take())
+            .and_then(|mut start| start.judge.take().map(|judge| (start, judge)))
+        else {
             return self.await_response(ID_INITIALIZE, "initialize").await;
         };
         let bound = start_timeout().min(self.idle);
@@ -184,7 +207,7 @@ where
             }
             Ok(answered) => answered?,
         };
-        (start.judge)(&value)?;
+        judge(&value)?;
         Ok(value)
     }
 }

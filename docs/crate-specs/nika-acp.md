@@ -206,7 +206,16 @@ transient session failure, any other a refusal; codex-acp offers `retry` on a
 `service` failure. This holds on `infer:` as on `agent:`. Without the extension
 codex-acp returns that error as answer text and `end_turn`, which the client cannot
 tell from an answer and never pattern-matches; claude-agent-acp rejects the prompt
-with a JSON-RPC error instead. The prompt session also advertises session
+with a JSON-RPC error instead. Antigravity's ACP server (measured on 1.5.22) ignores the
+extension: a turn it could not run (no licence, a 429, a 503) is answered `end_turn` with no
+`usage`, after one message that is its own notice, where every turn it ran carries `usage`.
+The client reads that from the result, never from the text (`wire::unreported_failure`): on
+the Antigravity seat, an `end_turn` result without `usage` is a failed turn
+(`HarnessError::TurnFailed`, category unknown, no retry offered), on every release the seat's
+pin admits, and its reason says so when the release is not the measured one. The seat is the
+row the spawner started (`StartJudge` names it to every spawned session), whatever the server
+names itself, so a release that renames it fails closed; an adapter that names itself
+`Antigravity ACP Server` under another declared row is read the same. The prompt session also advertises session
 notices (`clientCapabilities.session.notices: {}`), so it sends
 `{"_meta":{"jetbrains":{"air":{"capabilities":["sessionFailure"],"version":1}}},"session":{"notices":{}}}`;
 the conversation and the handshake probe send `{}`. An adapter told so sends a
@@ -250,7 +259,7 @@ or `current_mode_update` away from the held mode ends the session. The table is
 | codex (codex-acp 1.13.1 · codex 0.156.1) | `agent` (Codex's auto-reviewer approves for the client) | `read-only` (approval `on-request`, reviewed by the client, over a `workspaceWrite` sandbox) | reads any file; writes the project, `/tmp` and `$TMPDIR`; runs any program in that sandbox; network off unless it asks. No mode is a read-only sandbox: without an `fs.write` grant the project stays writable |
 | claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
-| qwen-code · kimi-code · opencode · copilot · grok-build | — | none measured: nothing is selected; a current mode that visibly approves on its own (`auto`, `accept`, `full`, `yolo`, `bypass` …) refuses the session | everything it does without asking |
+| qwen-code · kimi-code · opencode · copilot · grok-build · antigravity | — | none measured: nothing is selected; a current mode that visibly approves on its own (`auto`, `accept`, `full`, `yolo`, `bypass` …) refuses the session | everything it does without asking |
 
 A row is found by the adapter's `agentInfo.name` and holds the releases it was measured on as
 data (`HarnessBoundary::releases`); `HarnessBoundary::for_release` answers measured, carried or

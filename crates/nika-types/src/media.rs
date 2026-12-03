@@ -24,27 +24,28 @@ pub const VISION_MAX_ENTRIES: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageType {
-    /// PNG (`\x89PNG`).
+    /// PNG (the 8-byte signature `\x89PNG\r\n\x1a\n`).
     Png,
     /// JPEG (`FF D8 FF`).
     Jpeg,
-    /// GIF (`GIF8`).
+    /// GIF (`GIF87a` or `GIF89a`).
     Gif,
     /// WebP (`RIFF` … `WEBP`).
     Webp,
 }
 
 impl ImageType {
-    /// The type the leading bytes declare, if they open with one of the four signatures.
+    /// The type the leading bytes declare, if they open with one of the four whole
+    /// signatures: a prefix of one names no type.
     #[must_use]
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
-        if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Some(Self::Png);
         }
         if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
             return Some(Self::Jpeg);
         }
-        if bytes.starts_with(b"GIF8") {
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
             return Some(Self::Gif);
         }
         if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
@@ -226,10 +227,11 @@ mod tests {
 
     #[test]
     fn the_four_signatures_name_their_types_and_media_types() {
-        let cases: [(&[u8], ImageType, &str); 4] = [
-            (b"\x89PNG", ImageType::Png, "image/png"),
+        let cases: [(&[u8], ImageType, &str); 5] = [
+            (b"\x89PNG\r\n\x1a\n", ImageType::Png, "image/png"),
             (&[0xFF, 0xD8, 0xFF], ImageType::Jpeg, "image/jpeg"),
-            (b"GIF8", ImageType::Gif, "image/gif"),
+            (b"GIF87a", ImageType::Gif, "image/gif"),
+            (b"GIF89a", ImageType::Gif, "image/gif"),
             (b"RIFF\0\0\0\0WEBP", ImageType::Webp, "image/webp"),
         ];
         for (bytes, ty, mime) in cases {
@@ -244,8 +246,14 @@ mod tests {
             b"".as_slice(),
             b"API_KEY=not-an-image\n",
             b"\x89PN",
+            b"\x89PNG",
+            b"\x89PNG then any text",
+            b"\x89PNG\r\n\x1a",
             &[0xFF, 0xD8],
             b"GIF",
+            b"GIF8",
+            b"GIF88a",
+            b"GIF8 then any text",
             b"RIFF\0\0\0\0WAVE",
             b"RIFF\0\0\0\0WEB",
         ] {

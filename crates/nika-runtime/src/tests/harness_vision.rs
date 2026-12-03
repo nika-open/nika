@@ -515,18 +515,20 @@ async fn a_url_entry_on_a_seat_refuses_infer_006_before_any_read() {
     assert_eq!(ran.sessions, 0, "no session opened");
 }
 
-/// A file past 6 MiB, files past 8 MiB together, or bytes of another type (whatever the
-/// extension) refuse `NIKA-INFER-006`, not transient, before the session opens; the reads made
-/// keep their frames.
+/// A file past 6 MiB (judged by its size before its bytes are read), files past 8 MiB
+/// together, or bytes of another type (whatever the extension) refuse `NIKA-INFER-006`, not
+/// transient, before the session opens; the reads made keep their frames.
 #[tokio::test]
 async fn a_file_past_a_limit_or_of_another_type_refuses_infer_006_and_opens_no_session() {
     let project = Project::new("limits");
     project.file("refs/big.png", &png_of(6 * MIB + 1));
+    project.file("refs/seven.png", &png_of(7 * MIB));
     project.file("refs/half-a.png", &png_of(9 * MIB / 2));
     project.file("refs/half-b.png", &png_of(9 * MIB / 2));
     project.file("refs/notes.png", b"plain text, named like an image");
     for (entries, reads, says) in [
         (vec![file("./refs/big.png")], 1, "6291457 bytes"),
+        (vec![file("./refs/seven.png")], 1, "7340032 bytes"),
         (
             vec![file("./refs/half-a.png"), file("./refs/half-b.png")],
             2,
@@ -592,33 +594,204 @@ async fn an_entry_listed_twice_is_read_twice_sent_twice_and_counted_twice() {
     );
 }
 
-/// A symbolic link between the project root and the file (a directory on the way, or the
-/// file's own name) refuses `NIKA-FILE-001` before the file is read, even when it points
-/// inside the grant.
+/// A symbolic link at any component on the way to a file the grant admits (the first
+/// directory, one in the middle, the file's own name, one a `..` would step back across, or
+/// one on the path of a file outside the project) refuses `NIKA-FILE-001` after the read's one
+/// `permit_checked` frame and before any byte is read, even when it points inside the grant.
 #[tokio::test]
-async fn a_link_between_the_project_root_and_the_file_refuses_file_001_before_the_read() {
+async fn a_link_at_any_component_refuses_file_001_before_the_file_is_read() {
     let project = Project::new("links");
+    let outside = Project::new("links-outside");
     let real = project.file("real/style.png", &png(8, 8, "real"));
+    project.file("real/sub/keep.txt", b"");
+    project.file("deep/keep.txt", b"");
     project.link("refs", &project.0.join("real"));
     project.link("named/style.png", &real);
-    for path in ["./refs/style.png", "./named/style.png"] {
+    project.link("deep/mid", &project.0.join("real"));
+    project.link("deep/hop", &project.0.join("real/sub"));
+    outside.file("real/style.png", &png(8, 8, "away"));
+    outside.link("alias", &outside.0.join("real"));
+    let away = outside.0.join("alias/style.png");
+    let away = away.to_string_lossy();
+    let outside_grant = format!("{}/**", outside.0.display());
+    let grant = grant(&[
+        "./refs/**",
+        "./named/**",
+        "./real/**",
+        "./deep/**",
+        &outside_grant,
+    ]);
+    for path in [
+        "./refs/style.png",
+        "./deep/mid/style.png",
+        "./named/style.png",
+        "./deep/hop/../style.png",
+        &*away,
+    ] {
         let ran = run(
             &project,
-            &look(
-                &grant(&["./refs/**", "./named/**", "./real/**"]),
-                "",
-                "",
-                &[file(path)],
-            ),
+            &look(&grant, "", "", &[file(path)]),
             Some(Seat::new(true, &[])),
         )
         .await;
         let error = ran.error("look");
-        assert_eq!(error.code, "NIKA-FILE-001", "{path}");
+        assert_eq!(error.code, "NIKA-FILE-001", "{path}: {}", error.message);
+        assert!(!error.transient, "{path}");
         assert!(error.message.contains("symbolic link"), "{}", error.message);
-        assert!(ran.reads().is_empty(), "{path}: the file was not read");
+        assert_eq!(
+            ran.reads(),
+            ["allow"],
+            "{path}: judged once, then refused at the walk"
+        );
         assert_eq!(ran.sessions, 0, "{path}: no session opened");
     }
+}
+
+/// The grant is judged first: a path outside `permits.fs.read` on its text (a link on its way
+/// included) refuses `NIKA-SEC-004` with one deny frame and nothing opened; a path the text
+/// admits whose link resolves outside refuses `NIKA-SEC-004` at the read's own canonical
+/// judgment. Each names where the image would have gone, never `NIKA-FILE-001`.
+#[tokio::test]
+async fn a_path_outside_the_grant_refuses_sec_004_before_any_link_is_judged() {
+    let project = Project::new("outside-grant");
+    let away = Project::new("outside-grant-away");
+    project.file("refs/style.png", &png(8, 8, "in"));
+    project.link("alias", &project.0.join("refs"));
+    let secret = away.file("secret.png", &png(8, 8, "away"));
+    project.link("refs/out.png", &secret);
+    let plain = grant(&["./refs/**"]);
+    let by_text = format!("{plain}const:\n  dir: alias\n");
+    for (permits, path, why) in [
+        (
+            by_text.as_str(),
+            "./${{ const.dir }}/style.png",
+            "outside by its text",
+        ),
+        (plain.as_str(), "./refs/out.png", "resolves outside"),
+    ] {
+        let ran = run(
+            &project,
+            &look(permits, "", "", &[file(path)]),
+            Some(Seat::new(true, &[])),
+        )
+        .await;
+        let error = ran.error("look");
+        assert_eq!(error.code, "NIKA-SEC-004", "{why}: {}", error.message);
+        assert!(!error.transient, "{why}");
+        assert!(
+            error.message.contains("reaches the seat's application"),
+            "{why}: {}",
+            error.message
+        );
+        assert_eq!(ran.reads(), ["deny"], "{why}: one deny frame");
+        assert!(ran.sent().is_empty(), "{why}");
+        assert_eq!(ran.sessions, 0, "{why}: no session opened");
+    }
+}
+
+/// A FIFO the grant admits is opened without waiting for a writer and refused as no regular
+/// file, with the read's own code, before the session opens: the run never hangs on it.
+#[tokio::test]
+async fn a_fifo_in_the_grant_is_refused_without_waiting() {
+    use nika_kernel::process::{ShellCommand, ShellRunDyn as _};
+    let project = Project::new("fifo");
+    project.file("refs/keep.txt", b"");
+    let pipe = project.0.join("refs/pipe.png");
+    let made = nika_exec_runner::TokioShell::new()
+        .run(ShellCommand::new("mkfifo").arg(pipe.to_string_lossy()))
+        .await
+        .expect("mkfifo runs");
+    assert_eq!(made.status, 0, "the FIFO exists");
+    let ran = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        run(
+            &project,
+            &look(&grant(&["./refs/**"]), "", "", &[file("./refs/pipe.png")]),
+            Some(Seat::new(true, &[])),
+        ),
+    )
+    .await
+    .expect("the run settles without a writer on the FIFO");
+    let error = ran.error("look");
+    assert_eq!(error.code, "NIKA-BUILTIN-READ-002", "{}", error.message);
+    assert!(error.message.contains("regular file"), "{}", error.message);
+    assert_eq!(ran.reads(), ["allow"]);
+    assert_eq!(ran.sessions, 0, "no session opened");
+}
+
+/// A file of exactly 6 MiB, and files of exactly 8 MiB together, are sent.
+#[tokio::test]
+async fn a_file_of_exactly_6_mib_and_files_of_exactly_8_mib_together_are_sent() {
+    let project = Project::new("exact");
+    project.file("refs/six.png", &png_of(6 * MIB));
+    project.file("refs/two.png", &png_of(2 * MIB));
+    let ran = run(
+        &project,
+        &look(
+            &grant(&["./refs/**"]),
+            "",
+            "",
+            &[file("./refs/six.png"), file("./refs/two.png")],
+        ),
+        Some(Seat::new(true, &[])),
+    )
+    .await;
+    assert!(ran.outcome.ok, "{:?}", ran.outcome.records["look"]);
+    assert_eq!(images(&ran.prompts()[0]).len(), 2);
+    let sizes: Vec<Value> = (ran.sent().iter())
+        .map(|(.., r)| r["size_bytes"].clone())
+        .collect();
+    assert_eq!(sizes, [json!(6 * MIB), json!(2 * MIB)]);
+}
+
+/// A GIF and a WebP ride a seat as their own types, with the size their headers give.
+#[tokio::test]
+async fn a_gif_and_a_webp_are_sent_with_their_type_and_size() {
+    let project = Project::new("gif-webp");
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&300u16.to_le_bytes());
+    gif.extend_from_slice(&200u16.to_le_bytes());
+    gif.extend_from_slice(&[0xF7, 0, 0]);
+    let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0".to_vec();
+    webp.extend_from_slice(&(4000u32 - 1).to_le_bytes()[..3]);
+    webp.extend_from_slice(&(3000u32 - 1).to_le_bytes()[..3]);
+    project.file("refs/moving.gif", &gif);
+    project.file("refs/photo.webp", &webp);
+    let ran = run(
+        &project,
+        &look(
+            &grant(&["./refs/**"]),
+            "",
+            "",
+            &[file("./refs/moving.gif"), file("./refs/photo.webp")],
+        ),
+        Some(Seat::new(true, &[])),
+    )
+    .await;
+    assert!(ran.outcome.ok, "{:?}", ran.outcome.records["look"]);
+    assert_eq!(
+        images(&ran.prompts()[0]),
+        [
+            ("image/gif".to_owned(), b64(&gif)),
+            ("image/webp".to_owned(), b64(&webp))
+        ]
+    );
+    let frames: Vec<(Value, Value, Value)> = (ran.sent().iter())
+        .map(|(.., r)| {
+            (
+                r["mime_type"].clone(),
+                r["width"].clone(),
+                r["height"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            (json!("image/gif"), json!(300), json!(200)),
+            (json!("image/webp"), json!(4000), json!(3000))
+        ]
+    );
 }
 
 /// Under `for_each`, the limits apply to each item's task on its own: two items of 5 MiB each

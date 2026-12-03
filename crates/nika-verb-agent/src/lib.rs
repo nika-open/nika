@@ -1655,13 +1655,12 @@ fn refuse_native_images(input: &AgentInput) -> Result<(), VerbAgentError> {
 /// `vision:` rides a seat only (spec 02 §Reference images): the engine's own loop has no
 /// session to send the images to, so it refuses before any call. The runtime refuses this
 /// route first, with `NIKA-INFER-006`, before it reads any file; this guard keeps a caller of
-/// the verb from losing the images silently.
+/// the verb from losing the images silently, under the same spec code.
 fn refuse_native_vision(input: &AgentInput) -> Result<(), VerbAgentError> {
     if input.vision.is_empty() {
         return Ok(());
     }
-    Err(VerbAgentError::InvalidParam {
-        param: "vision",
+    Err(VerbAgentError::VisionRoute {
         detail: "`vision:` sends images with the first prompt of an agent application's \
                  session, and this task runs the engine's own loop, which has no session to \
                  send them to. Declare `run.access.protocol: acp` with a seat, or drop \

@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::harness::HarnessPromptImage;
 use nika_kernel_mock::{MockProvider, MockToolDefinitionProvider, MockToolExecutor};
 
@@ -34,9 +35,14 @@ async fn the_native_loop_refuses_vision_before_any_call() {
         .await
         .expect_err("the native loop refuses vision");
     assert!(
-        matches!(&err, VerbAgentError::InvalidParam { param: "vision", detail }
+        matches!(&err, VerbAgentError::VisionRoute { detail }
             if detail.contains("protocol: acp") && detail.contains("nothing was sent")),
         "{err:?}"
+    );
+    assert_eq!(
+        (err.spec_code(), err.is_transient()),
+        ("NIKA-INFER-006".to_owned(), false),
+        "the runtime's own code for this route, never transient"
     );
     assert!(provider.captured_requests().is_empty(), "no call was made");
 }

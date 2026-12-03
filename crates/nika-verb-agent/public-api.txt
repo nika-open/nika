@@ -190,6 +190,8 @@ pub nika_verb_agent::errors::VerbAgentError::TurnInterrupted::stop_reason: alloc
 pub nika_verb_agent::errors::VerbAgentError::UsageUnmetered
 pub nika_verb_agent::errors::VerbAgentError::UsageUnmetered::model: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::UsageUnmetered::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::errors::VerbAgentError::VisionRoute
+pub nika_verb_agent::errors::VerbAgentError::VisionRoute::detail: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::WhitelistViolation
 pub nika_verb_agent::errors::VerbAgentError::WhitelistViolation::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::WhitelistViolation::tool: alloc::string::String
@@ -877,6 +879,8 @@ pub nika_verb_agent::VerbAgentError::TurnInterrupted::stop_reason: alloc::string
 pub nika_verb_agent::VerbAgentError::UsageUnmetered
 pub nika_verb_agent::VerbAgentError::UsageUnmetered::model: alloc::string::String
 pub nika_verb_agent::VerbAgentError::UsageUnmetered::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::VerbAgentError::VisionRoute
+pub nika_verb_agent::VerbAgentError::VisionRoute::detail: alloc::string::String
 pub nika_verb_agent::VerbAgentError::WhitelistViolation
 pub nika_verb_agent::VerbAgentError::WhitelistViolation::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::WhitelistViolation::tool: alloc::string::String

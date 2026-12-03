@@ -22,7 +22,7 @@ use rustix::process::{
 use super::Terminated;
 
 /// The groups this process's spawns own.
-pub(super) static OWNED: Groups = Groups::new();
+pub(crate) static OWNED: Groups = Groups::new();
 
 /// How long a forced end waits between two looks at what it ends.
 const LOOK: Duration = Duration::from_millis(5);
@@ -32,7 +32,7 @@ const MOST: Duration = Duration::from_secs(60);
 
 /// A list of owned process groups, each named by its leader (a group's number is its leader's
 /// pid).
-pub(super) struct Groups(Mutex<Owned>);
+pub(crate) struct Groups(Mutex<Owned>);
 
 struct Owned {
     groups: Vec<Pid>,
@@ -56,7 +56,7 @@ impl Groups {
     ///
     /// # Errors
     /// A forced end began (nothing was spawned), or `spawn` failed.
-    pub(super) fn spawn<T>(
+    pub(crate) fn spawn<T>(
         &self,
         spawn: impl FnOnce() -> io::Result<(T, Pid)>,
     ) -> io::Result<(T, Pid)> {
@@ -73,7 +73,7 @@ impl Groups {
 
     /// Stop owning `group`, first sending it `signal` while it is still owned: a group a forced
     /// end took is never signalled again. `None` when the group was no longer owned.
-    pub(super) fn release(
+    pub(crate) fn release(
         &self,
         group: Pid,
         signal: Option<Signal>,
@@ -86,7 +86,7 @@ impl Groups {
     }
 
     /// Send `signal` to `group` while it is still owned. `None` when it no longer is.
-    pub(super) fn signal(&self, group: Pid, signal: Signal) -> Option<rustix::io::Result<()>> {
+    pub(crate) fn signal(&self, group: Pid, signal: Signal) -> Option<rustix::io::Result<()>> {
         let owned = self.lock();
         (owned.groups.contains(&group)).then(|| kill_process_group(group, signal))
     }

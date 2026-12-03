@@ -4,6 +4,10 @@
 //! Explicit stable-release updates. Only this verb consults the release endpoint.
 //! The running executable determines ownership; other copies on PATH are never destinations.
 
+// This host verb runs fixed-argv installer utilities outside any workflow.
+// ShellExecutor owns workflow shell text and permits, and cannot pass the staged file descriptor to tar.
+#![allow(clippy::disallowed_types)]
+
 use crate::{
     binary_identity::{Installer, Places, parse_version_output, version_order},
     output::VerbOutput,
@@ -92,12 +96,8 @@ fn owner(
     Owner::Other(kind.as_str().into())
 }
 
-fn io_err(e: io::Error) -> String {
-    e.to_string()
-}
-
 fn call(command: &mut Command) -> Result<(), String> {
-    let status = command.status().map_err(io_err)?;
+    let status = command.status().map_err(|e| e.to_string())?;
     if status.success() {
         Ok(())
     } else {
@@ -109,7 +109,7 @@ fn call(command: &mut Command) -> Result<(), String> {
 }
 
 fn stdout(command: &mut Command) -> Result<String, String> {
-    let result = command.output().map_err(io_err)?;
+    let result = command.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
         return Err(format!(
             "{}: {}",
@@ -207,31 +207,35 @@ fn install_archive(
 ) -> Result<(), String> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let mut hash = Sha256::new();
-    io::copy(&mut fs::File::open(archive).map_err(io_err)?, &mut hash).map_err(io_err)?;
+    io::copy(
+        &mut fs::File::open(archive).map_err(|e| e.to_string())?,
+        &mut hash,
+    )
+    .map_err(|e| e.to_string())?;
     if format!("{:x}", hash.finalize()) != expected {
         return Err("release archive checksum mismatch".into());
     }
     let dir = exe.parent().ok_or("installation has no parent directory")?;
-    let staged = tempfile::NamedTempFile::new_in(dir).map_err(io_err)?;
+    let staged = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     call(
         Command::new("tar")
             .arg("-xOzf")
             .arg(archive)
             .arg("nika")
-            .stdout(staged.reopen().map_err(io_err)?),
+            .stdout(staged.reopen().map_err(|e| e.to_string())?),
     )?;
     staged
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))
-        .map_err(io_err)?;
-    staged.as_file().sync_all().map_err(io_err)?;
+        .map_err(|e| e.to_string())?;
+    staged.as_file().sync_all().map_err(|e| e.to_string())?;
     let candidate = staged.into_temp_path();
     verify_version(&candidate, version)?;
     original
         .try_lock()
         .map_err(|e| format!("another update may be active: {e}"))?;
-    let before = original.metadata().map_err(io_err)?;
-    let now = fs::symlink_metadata(exe).map_err(io_err)?;
+    let before = original.metadata().map_err(|e| e.to_string())?;
+    let now = fs::symlink_metadata(exe).map_err(|e| e.to_string())?;
     if !now.is_file() || (now.dev(), now.ino()) != (before.dev(), before.ino()) {
         return Err("the destination changed during the update; run nika upgrade again".into());
     }
@@ -247,7 +251,7 @@ fn standalone(exe: &Path, version: &str, original: &fs::File) -> Result<(), Stri
         &stdout(&mut curl(&format!("{base}/SHA256SUMS"), "1048576"))?,
         &name,
     )?;
-    let archive = tempfile::NamedTempFile::new().map_err(io_err)?;
+    let archive = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     call(
         curl(&format!("{base}/{name}"), "536870912")
             .arg("--output")
@@ -263,7 +267,7 @@ fn apply(owner: &Owner, exe: &Path, version: &str, original: &fs::File) -> Resul
         Owner::Brew { brew, keg } => {
             let prefix =
                 PathBuf::from(stdout(Command::new(brew).args(["--prefix", FORMULA]))?.trim());
-            if prefix.canonicalize().map_err(io_err)? != *keg {
+            if prefix.canonicalize().map_err(|e| e.to_string())? != *keg {
                 return Err("the Homebrew formula does not own this binary".into());
             }
             call(Command::new(brew).args(["upgrade", FORMULA]))?;
@@ -284,8 +288,8 @@ fn apply(owner: &Owner, exe: &Path, version: &str, original: &fs::File) -> Resul
 fn upgrade(check: bool) -> Result<String, String> {
     let exe = std::env::current_exe()
         .and_then(fs::canonicalize)
-        .map_err(io_err)?;
-    let original = fs::File::open(&exe).map_err(io_err)?;
+        .map_err(|e| e.to_string())?;
+    let original = fs::File::open(&exe).map_err(|e| e.to_string())?;
     let home = crate::probe::home_dir().ok_or("cannot identify the home directory")?;
     // Only the channel and installation directories are read; this verb needs no credentials.
     #[allow(clippy::disallowed_methods)]
@@ -335,6 +339,7 @@ fn upgrade(check: bool) -> Result<String, String> {
 }
 
 /// Inspect or update the running installation.
+#[must_use]
 pub fn run(check: bool) -> VerbOutput {
     match upgrade(check) {
         Ok(s) => VerbOutput::ok(s),

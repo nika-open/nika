@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 
 use crate::error::SchemaError;
 use crate::parser::{ParseMode, parse};
+use crate::raw::{RawAction, VisionInput};
 use crate::source::FileId;
 
 fn parse_strict(yaml: &str) -> Result<crate::raw::RawWorkflow, SchemaError> {
@@ -42,13 +43,41 @@ fn refused(yaml: &str) -> String {
     err.to_string()
 }
 
+/// The parsed `vision:` of the workflow's only task, an `agent:`.
+fn agent_vision(yaml: &str) -> Vec<VisionInput> {
+    let wf = parse_strict(yaml).expect("the shape parses");
+    let RawAction::Agent(action) = &wf.tasks[0].value.action else {
+        panic!("an agent task");
+    };
+    action
+        .vision
+        .iter()
+        .map(|entry| entry.value.clone())
+        .collect()
+}
+
+fn path_of(entry: &VisionInput) -> &str {
+    match entry {
+        VisionInput::File { path } => &path.value,
+        other => panic!("a `source: file` entry, got {other:?}"),
+    }
+}
+
 #[test]
 fn one_to_eight_file_or_url_entries_parse() {
     for n in [1, 8] {
-        parse_strict(&agent(&files(n))).expect("1 to 8 entries parse");
+        let vision = agent_vision(&agent(&files(n)));
+        assert_eq!(vision.len(), n, "every entry is kept");
+        let paths: Vec<&str> = vision.iter().map(path_of).collect();
+        let written: Vec<String> = (0..n).map(|i| format!("./refs/{i}.png")).collect();
+        assert_eq!(paths, written, "each path as written, in list order");
     }
     let url = "\n        - source: url\n          url: \"https://example.com/a.png\"\n";
-    parse_strict(&agent(url)).expect("the schema admits `source: url`: the route refuses it");
+    let vision = agent_vision(&agent(url));
+    assert!(
+        matches!(vision.as_slice(), [VisionInput::Url { url }] if url.value == "https://example.com/a.png"),
+        "the schema admits `source: url`, the route refuses it: {vision:?}"
+    );
 }
 
 #[test]
@@ -88,5 +117,14 @@ fn infer_vision_keeps_its_own_shape() {
          \"Describe it.\"\n      vision:{}",
         files(9)
     );
-    parse_strict(&yaml).expect("an infer task keeps its own list");
+    let wf = parse_strict(&yaml).expect("an infer task keeps its own list");
+    let RawAction::Infer(action) = &wf.tasks[0].value.action else {
+        panic!("an infer task");
+    };
+    assert_eq!(
+        action.vision.len(),
+        9,
+        "past the agent's 8, every entry kept"
+    );
+    assert_eq!(path_of(&action.vision[8].value), "./refs/8.png");
 }

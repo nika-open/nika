@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8389
+  classified_files: 8391
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5130
+    authored: 5132
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -151,8 +151,8 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2574
-  aggregate_sha256: b217ed2aa11fa4c180bce36d4070340b6f3d5b2da0d79266646d360997290003
+  match_count: 2575
+  aggregate_sha256: a019170b3ecf8e3b467dd0f812f133ae10f78a7e23e2f4e533430a702df289da
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 2
-  aggregate_sha256: dc384122c651ccc77198024f410d597c9feb7682ab896db266af653ceee1a93a
+  match_count: 3
+  aggregate_sha256: e670170d08203cb715bee6dc2d91727ff891d7f0b47a1278e2c378d6fc73f77d
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

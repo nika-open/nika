@@ -16,6 +16,26 @@ section below at tag time (`bash scripts/release/changelog-assemble.sh --fold
 pull requests collided on 2026-08-24 with no source overlap between them, and
 `--check` refuses a hand-written bullet in this section.
 
+## [0.126.1](https://github.com/nika-open/nika/compare/v0.126.0..v0.126.1) - 2026-12-03
+
+Nika 0.126.1 is a security release. On a redirect to another origin, `nika:fetch` and
+`nika:notify` now drop every header that carries one of the run's secrets, whatever its name,
+beside the fixed credential headers they dropped before. They also refuse, with `NIKA-SEC-004`, a
+redirect that would resend a secret in its body or carry one in its URL. This holds whether an
+`invoke:` task or an `agent:` task's tool loop calls them. A redirect to the same origin is
+unchanged.
+
+### Fixed
+
+- **`nika:fetch` and `nika:notify` keep the run's secrets to the origin a
+  request names**, whether an `invoke:` task or an `agent:` task's tool loop
+  calls them. On a redirect to another origin, a header that carries a
+  secret is dropped, whatever its name. The redirect is refused when the body
+  it would resend carries a secret (a 307 or 308, and a 301 or 302 for every
+  method but `POST`), or when its URL carries one of eight bytes or more. A
+  secret is also recognised percent-encoded, as a form body or a query
+  carries it. The refusal names the host, never the secret, and is
+  `NIKA-SEC-004`. A redirect on the same origin is unchanged.
 ## [0.126.0](https://github.com/nika-open/nika/compare/v0.125.2..v0.126.0) - 2026-12-02
 
 Nika 0.126.0 is a corrective release: it carries the corrections found in real use since 0.125.2,

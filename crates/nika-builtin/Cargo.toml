@@ -75,7 +75,12 @@ nika-exec-runner = { path = "../nika-exec-runner", version = "0.126.0" }
 # our own sniffer accepts).
 png              = { workspace = true }
 proptest         = { workspace = true }
-tokio            = { workspace = true, features = ["sync"] }
+# test-only: the REAL transport (ReqwestHttp) — nika:notify's redirect to
+# another origin is judged where it is decided, over two loopback servers
+# (`net` + `io-util` serve them). dev-only · L1.5→L1 downward
+# (layering-clean).
+nika-http        = { path = "../nika-http", version = "0.126.0" }
+tokio            = { workspace = true, features = ["sync", "net", "io-util"] }
 
 [package.metadata.lore]
 daemon        = "forgeron"

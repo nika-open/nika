@@ -584,7 +584,7 @@ async fn the_task_timeout_rides_the_fetch_request() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            deadline,
+            (deadline, &RequestSecrets::default()),
         )
         .await
         .expect("ok");
@@ -609,7 +609,7 @@ async fn a_timed_out_fetch_names_the_task_timeout() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            deadline,
+            (deadline, &RequestSecrets::default()),
         )
         .await
         .expect_err("timed out");
@@ -1185,4 +1185,106 @@ async fn notify_refusal_names_the_receiver_answer_and_its_status() {
     .expect_err("502 fails");
     assert_eq!(failure.message, "webhook returned HTTP 502");
     assert!(failure.transient);
+}
+
+/// A `nika:fetch` call carries the run's secrets into its request, where the transport reads them
+/// on a redirect to another origin.
+#[tokio::test]
+async fn the_call_secrets_ride_the_fetch_request() {
+    use crate::test_rig::{call, dispatcher};
+    use nika_kernel::tool_executor::ToolExecuteDyn as _;
+    let http = MockHttp::new().enqueue_ok(200, b"ok".to_vec());
+    let rig = dispatcher(
+        MockFs::new(),
+        http.clone(),
+        nika_kernel_mock::MockClock::new(),
+    );
+    let fetch = call(
+        "nika:fetch",
+        serde_json::json!({ "url": "https://x.test", "mode": "raw" }),
+    )
+    .with_secrets(RequestSecrets::new(["the-run-secret-value"]));
+    rig.execute(fetch).await.expect("the fetch answers");
+    let sent = &http.sent_requests()[0];
+    assert!(sent.secrets.found_in(b"Bearer the-run-secret-value"));
+    assert!(!sent.secrets.found_in(b"an ordinary header value"));
+}
+
+/// The refusal of a redirect that would carry a secret is a security refusal that names the host
+/// and never the secret.
+#[test]
+fn a_refused_secret_redirect_is_a_security_refusal_naming_the_host() {
+    use nika_kernel::io::http::HttpError;
+    let error = HttpError::RedirectWouldCarrySecret {
+        host: "elsewhere.test".to_owned(),
+        carrier: "the request body",
+    };
+    let failure = super::net_security_failure(&error).expect("a security refusal");
+    assert_eq!(failure.code, crate::permits::SEC_DENIED);
+    assert_eq!(
+        failure.message,
+        "a redirect to another origin, `elsewhere.test`, would receive a secret in the request \
+         body · the hop was refused before any contact; a secret is sent only to the host the \
+         request names"
+    );
+}
+
+/// `nika:notify` over the real transport: a webhook that answers 307 toward another origin would
+/// receive the message body again, so with a secret in that body the hop is refused, as the
+/// fetch refusal reads (NIKA-SEC-004), and the other origin is never contacted.
+#[tokio::test]
+async fn a_notify_redirected_to_another_origin_with_a_secret_body_is_refused() {
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const SECRET: &str = "notify-s3cret-0123456789";
+    async fn serve(response: String) -> (std::net::SocketAddr, Arc<Mutex<usize>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let contacts = Arc::new(Mutex::new(0usize));
+        let seen = Arc::clone(&contacts);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                *seen.lock().unwrap() += 1;
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        (addr, contacts)
+    }
+    let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (target, contacts) = serve(ok.to_owned()).await;
+    let (start, _) = serve(format!(
+        "HTTP/1.1 307 Redirect\r\nLocation: http://{target}/hook\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    ))
+    .await;
+    let mut config = nika_http::HttpConfig::new();
+    config.ssrf = nika_http::SsrfMode::Disabled;
+    config.net = nika_http::NetBoundary::Declared(vec!["*".to_owned()]);
+    let http = nika_http::ReqwestHttp::with_config(config).expect("client builds");
+    let args = args(serde_json::json!({
+        "target": format!("http://{start}/hook"),
+        "message": format!("rotated key {SECRET}"),
+    }));
+    let failure = notify_with_secrets(&http, &args, &RequestSecrets::new([SECRET]))
+        .await
+        .expect_err("the hop is refused");
+    assert_eq!(failure.code, crate::permits::SEC_DENIED, "{failure:?}");
+    assert!(
+        failure.message.contains("`127.0.0.1`"),
+        "{}",
+        failure.message
+    );
+    assert!(
+        !failure.message.contains(SECRET),
+        "the refusal names the secret"
+    );
+    assert_eq!(
+        *contacts.lock().unwrap(),
+        0,
+        "the other origin was contacted"
+    );
 }

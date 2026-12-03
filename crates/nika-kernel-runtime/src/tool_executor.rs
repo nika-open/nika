@@ -12,6 +12,7 @@
 
 use std::num::NonZeroU32;
 
+use nika_kernel_core::io::http::RequestSecrets;
 use serde::{Deserialize, Serialize};
 
 /// The immutable execution-bound instant supplied to tool evaluators.
@@ -88,6 +89,9 @@ pub struct ToolCall {
     /// [`Self::with_deadline`]. A builtin whose transport has its own
     /// deadline (`nika:fetch`) honors it.
     deadline: Option<std::time::Duration>,
+    /// The run's resolved secrets ([`RequestSecrets`]); use [`Self::with_secrets`]. A builtin
+    /// whose transport follows redirects (`nika:fetch`, `nika:notify`) puts them on its requests.
+    secrets: RequestSecrets,
 }
 
 impl ToolCall {
@@ -100,6 +104,7 @@ impl ToolCall {
             input,
             run_start: None,
             deadline: None,
+            secrets: RequestSecrets::default(),
         }
     }
 
@@ -127,6 +132,19 @@ impl ToolCall {
     #[must_use]
     pub const fn deadline(&self) -> Option<std::time::Duration> {
         self.deadline
+    }
+
+    /// Attach the run's resolved secrets to this call.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: RequestSecrets) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// The run's resolved secrets, empty when the runtime supplied none.
+    #[must_use]
+    pub const fn secrets(&self) -> &RequestSecrets {
+        &self.secrets
     }
 }
 

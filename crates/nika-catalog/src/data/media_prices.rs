@@ -814,6 +814,66 @@ mod tests {
         );
     }
 
+    /// An `OpenAI` aspect ratio bills the exact size the adapter sends, never the open price at
+    /// its quality: `1:1` medium is the square row (0.053, not the open 0.041), and `2:3` high
+    /// is billed at most its own row (0.165, not the open 0.211). Every row is read the same day.
+    #[test]
+    fn an_openai_aspect_ratio_bills_the_size_it_maps_to() {
+        let m = model("image_generate", "openai", "gpt-image-2");
+        let square = ImageRequest::new()
+            .with_aspect_ratio(Some("1:1"))
+            .with_quality(Some("medium"));
+        approx(m.image_floor(&square).expect("listed").usd, 0.053);
+        let open = ImageRequest::new().with_quality(Some("medium"));
+        approx(m.image_floor(&open).expect("listed").usd, 0.041);
+        let portrait = ImageRequest::new()
+            .with_aspect_ratio(Some("2:3"))
+            .with_quality(Some("high"));
+        approx(m.image_ceiling(&portrait).expect("listed").usd, 0.165);
+        let landscape = ImageRequest::new()
+            .with_aspect_ratio(Some("3:2"))
+            .with_quality(Some("high"));
+        approx(m.image_ceiling(&landscape).expect("listed").usd, 0.165);
+        let open = ImageRequest::new().with_quality(Some("high"));
+        approx(m.image_ceiling(&open).expect("listed").usd, 0.211);
+        assert_eq!(m.as_of(), "2026-10-27");
+    }
+
+    /// Gemini's class of an exact size is read from its longer edge, on either side of it:
+    /// 513 to 1024 is 1K (0.067), never the 2K or 4K price.
+    #[test]
+    fn a_gemini_exact_size_up_to_1024_is_the_1k_class() {
+        let flash = model("image_generate", "gemini", "gemini-3.1-flash-image");
+        for (size, usd) in [
+            ("1024x768", 0.067),
+            ("768x1024", 0.067),
+            ("513x100", 0.067),
+            ("1025x100", 0.101),
+            ("100x2049", 0.151),
+        ] {
+            let request = ImageRequest::new().with_size(Some(size));
+            approx(flash.image_floor(&request).expect("listed").usd, usd);
+        }
+    }
+
+    /// A provider that reports an axis's split without its total is billed by that split.
+    #[test]
+    fn a_split_reported_without_its_total_is_billed_by_the_split() {
+        let gemini = model("image_generate", "gemini", "gemini-3.1-flash-image");
+        // 1120 image × $60 + 30 text × $3, no output total reported.
+        let output = ImageUsage::new().with_output(None, Some(1_120), Some(30));
+        approx(
+            gemini.image_usage_usd(&output).expect("billed"),
+            0.0672 + 0.000_09,
+        );
+        // 10 text in × $5, no input total, + 1000 image out × $30.
+        let openai = model("image_generate", "openai", "gpt-image-2");
+        let input = ImageUsage::new()
+            .with_input(None, Some(10), Some(0))
+            .with_output(Some(1_000), None, None);
+        approx(openai.image_usage_usd(&input).expect("billed"), 0.030_05);
+    }
+
     /// Gemini bills a resolution class: the explicit option, else the class
     /// of an exact size by its longer edge, else 1K; a class the model does
     /// not list floors at the lowest price it does.

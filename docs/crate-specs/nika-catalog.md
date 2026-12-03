@@ -324,22 +324,11 @@ All unit tests inline (`#[cfg(test)] mod tests`), run with `cargo test --workspa
 
 | Gate | Status | Note |
 |---|---|---|
-<!-- GATE5-EXEMPT: 2 -->
-<!-- ^ SSOT for scripts/ci/check-mutation-floor.sh BUDGET mode (reproducible).
-     MEASURED 2026-06-10 on the hand-written logic files (validate · lookup ·
-     suggest · types/capabilities · types/model · error). 14 real survivors
-     killed (CapPatchBuilder setters + suggest_in). The 2 remaining are
-     EQUIVALENT mutants: validate_catalog_integrity (→ vec![]) and
-     validate_provider_models (→ no-op) both validate the STATIC, valid catalog,
-     so a no-op yields the same (empty) result — unkillable without a
-     deliberately-broken catalog. Mutation is scoped to the logic; the static
-     data tables have no testable logic (ADR-003 Rule 2). -->
-
 | 1. SPEC | ✅ | this document |
 | 2. TDD | ✅ | RED→GREEN verified on Session 2a rename + rule table |
 | 3. IMPL | ✅ | minimal, compiles clean, no `# TEMP` markers |
 | 4. CLIPPY 0 | ✅ | `--workspace --all-targets -D warnings` |
-| 5. MUTATION ≥ 90% | ✅ | **measured 2026-06-10** on the hand-written logic (validate · lookup · suggest · capabilities matcher + builder · model) · 60/62 viable caught = **96.8%** · 2 equivalent-mutant exemptions (see `GATE5-EXEMPT` below) · the static/generated data tables (`data/models.rs` · `data/generated.rs` · `data/transforms.rs` · `data/builtins.rs`) carry no testable logic so are out of mutation scope (ADR-003 Rule 2) |
+| 5. MUTATION ≥ 90% | ✅ | **measured 2026-12-03** on the whole crate, the nightly's scope (`cargo mutants -p nika-catalog -- --lib`) · 620 mutants · 533 caught · 76 unviable · 11 missed · 0 timeouts · the 11 are listed with their reasons in the Gate 5 budget below. The 2026-06-10 measure covered only the hand-written logic files (60/62 viable caught) |
 | 6. PROPERTY | ✅ | proptest 10 000 cases for capabilities parity |
 | 7. BENCHMARKS | ⚠️ | **Exempt** — L0 static data, proptest + structural zero-alloc refactor is the regression guard. Criterion may be added in a future session when signal-to-noise matters. |
 | 8. DOCS | ✅ | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` clean |
@@ -347,6 +336,61 @@ All unit tests inline (`#[cfg(test)] mod tests`), run with `cargo test --workspa
 | 10. PARITY LEGACY | ✅ | proptest vs pre-Session-2a body at HEAD `1a29bd32f` |
 | 11. REVIEW SWARM | ✅ | 3-agent pre-commit + 5-agent post-commit on Session 2a |
 | 12. ATOMIC COMMIT | ✅ | Session 2a = 2 commits (feat + hardening), Nika 🦋 co-authored |
+
+### Gate 5 budget — eleven survivors (2026-12-03)
+
+<!-- GATE5-EXEMPT: 11 -->
+
+The budget was 2, measured on 2026-06-10 over the hand-written logic files
+with the data tables out of scope. The nightly runs the whole crate, where
+34 mutants survived. Tests now kill 23 of them, and the budget rises to the
+eleven left, deliberately. Three are equivalent. The other eight cannot be
+killed through the shipped catalog: a test needs a seam that takes the
+catalog or its rules as an argument.
+
+Equivalent (3): no input tells the mutant apart.
+
+1. `admission.rs` `InferenceTariff::reserve` `>` → `>=`. At a write rate
+   equal to the input rate, the written-context reservation and the
+   uncached one are the same amount, so either branch reserves it.
+2. `types/capabilities_view.rs` `ModelCapabilitiesView::reasoning_efforts`
+   → `Vec::leak(Vec::new())`. The replacement is the trait's default body,
+   an empty slice.
+3. `types/capabilities_view.rs` `ModelCapabilitiesView::reasoning_facts` →
+   `Default::default()`. The replacement is the default body,
+   `ReasoningFacts::default()`.
+
+Not killable with the shipped catalog; needs a seam (8):
+
+4. `validate.rs` `validate_catalog_integrity` → `vec![]`. It validates the
+   static catalog, which is valid, so the real function also returns an
+   empty list. A broken catalog would kill it, and none can reach the
+   function today.
+5. `validate.rs` `validate_provider_models` → `()`. Same reason.
+6. to 8. `output.rs` `model_output_limit` `>` → `==`, `<` and `>=` in the
+   capability-rule filter. No capability rule records `max_output_tokens`
+   (all 66 are `None`), so the filter's closure never runs.
+9. `output.rs` `model_output_limit` `>` → `>=` on the provider row's limit.
+   The generator refuses `max_output_tokens = 0`, so the zero case it would
+   change never exists.
+10. and 11. `data/models.rs` `model_capabilities` match guard
+    `d.eq_ignore_ascii_case(required)` → `true` and → `false`. All 66 rules
+    have `api_dialect: None`, so the dialect guard is never evaluated.
+
+The eight become testable without changing behaviour once the validators,
+`model_output_limit` and the dialect match take the catalog or the rules
+as an argument and are tested with synthetic ones. That would leave the
+three equivalents. Not done yet.
+
+`suggest.rs` `a_hit_list_is_ranked_in_bounded_time` ranks on its own
+thread under a 5 s deadline and ends the test process when the deadline
+passes, writing its line to the stderr handle itself, since libtest
+captures `eprintln!` and `exit` drops what it captured. It must sort first
+in its module: the nightly runs `cargo test` (`.cargo/mutants.toml` sets
+no test tool), which starts tests in name order, and under nextest a hung
+sibling holds the run until the slow timeout.
+
+A survivor beyond these eleven (a real MISSED, a new timeout) → RED.
 
 ---
 

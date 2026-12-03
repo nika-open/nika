@@ -1011,6 +1011,15 @@ mod tests {
             "&[crate::types::model::ReasoningLevel::Low, crate::types::model::ReasoningLevel::High, crate::types::model::ReasoningLevel::Max]"
         );
         assert_eq!(emit_reasoning_level_slice(&[]), "&[]");
+        // A strict subset emits exactly the levels it names, never the others.
+        assert_eq!(
+            emit_reasoning_level_slice(&["high".to_string()]),
+            "&[crate::types::model::ReasoningLevel::High]"
+        );
+        assert_eq!(
+            emit_reasoning_level_slice(&["max", "low"].map(str::to_string)),
+            "&[crate::types::model::ReasoningLevel::Low, crate::types::model::ReasoningLevel::Max]"
+        );
         let mut defaults = minimal_defaults();
         defaults.reasoning_efforts = None;
         let err = validate_caps_patch(&defaults, "[defaults]", true).unwrap_err();

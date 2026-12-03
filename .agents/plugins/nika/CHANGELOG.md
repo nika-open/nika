@@ -158,6 +158,15 @@ nothing and passes the pause on to the run resumed from it, and that
 `nika trace rm` refuses without `--force` to remove that failed run once
 the pause is answered through it.
 
+An image from the Antigravity seat now has a recipe that was run live. The
+seats-and-images page says what nine renders measured: the session sends no
+image bytes, the file is a JPEG in the session's brain folder, the image
+subagent never retries a capacity error and its quota is not in `agy usage`,
+a seat turn that did not run needs `retry.on_codes`, and permits take no `~`.
+Its workflow returns the path or the generator's error under a `schema:`,
+refuses a file older than the run and copies the bytes with `nika:read` and
+`nika:write`.
+
 ## 0.126.1 — 2026-12-03
 
 Lockstep on the engine wave.

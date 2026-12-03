@@ -25,7 +25,7 @@ use tokio::process::{Child, Command};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod groups;
+pub(crate) mod groups;
 
 pub(super) struct Process {
     pub(super) child: Child,

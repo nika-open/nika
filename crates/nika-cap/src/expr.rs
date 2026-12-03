@@ -35,6 +35,12 @@ impl JqClock {
         Self::at(Timestamp::from_unix_ns(unix_ns))
     }
 
+    /// The run-start instant this clock reads, for an evaluation carried to another process.
+    #[must_use]
+    pub const fn run_started_at(self) -> Timestamp {
+        self.run_started_at
+    }
+
     /// Seconds since the Unix epoch in jq's numeric clock representation.
     #[must_use]
     #[allow(clippy::cast_precision_loss)] // jq's `now` contract is an f64

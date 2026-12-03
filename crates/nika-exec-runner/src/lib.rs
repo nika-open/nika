@@ -71,11 +71,21 @@
 //! - **Output cap** (`MAX_OUTPUT_BYTES` · NIKA-054) — each captured stream is
 //!   bounded so an unbounded writer cannot OOM the host; the timeout bounds
 //!   time, this bounds memory. See §3.5 of the crate spec.
+//!
+//! # jq helpers
+//!
+//! `JqPool` (Linux/macOS) keeps the engine's own binary running as jq helper
+//! processes, one request at a time each, for the `nika_dataflow::jq`
+//! isolation seam: `MAX_LIVE_HELPERS` at most live at once. Each helper leads
+//! a group owned as above, from its spawn until it is released just before
+//! its reap.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod blocklist;
 mod egress;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod jq_pool;
 mod process;
 /// The `permits:` → `SandboxSpec` derivation (ADR-095 Layer 6 · descended
 /// from `nika-runtime::dispatch` at the 15k wall, ADR-110 · #889) — `pub`
@@ -89,6 +99,10 @@ mod scratch;
 pub use egress::{
     EgressDecision, EgressEvent, EgressObserver, EgressProxy, proxy_env, stderr_journal_for,
 };
+// The pool of jq helper processes a run's jq programs are evaluated in (the `nika` binary's
+// registration · L4→L1).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use jq_pool::{JqPool, MAX_LIVE_HELPERS, exit_when_parent_changes};
 pub use process::{
     Caps, Collected, Ended, Lane, SERVE_FAILED, SERVE_NO_CPU_LIMIT, Terminated, collect,
     serve_stdio, terminate_owned_groups,

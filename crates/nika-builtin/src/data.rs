@@ -11,8 +11,11 @@
 use jaq_core::load::{Arena, Error as JqLoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
-use nika_cap::{HashAlgorithm, HashEncoding, JqClock};
-use nika_dataflow::jq::{Segment, check_input, guarded, natives, render, render_error};
+use nika_cap::{HashAlgorithm, HashEncoding, JqClock, JqNoAnswer};
+use nika_dataflow::jq::{
+    Segment, answer_binding, answer_isolated, check_input, guarded, is_isolated, natives, render,
+    render_error,
+};
 use nika_kernel::runtime::tool_executor::ToolResult;
 use sha2::Digest;
 
@@ -43,9 +46,32 @@ const MAX_JQ_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// silent `null` of `.batch` read inside `map` (#1578). `.` stays the
 /// whole input; the check-side lint binds the same keys of a literal
 /// object input.
+///
+/// A process that registered an isolation evaluates the call in a helper
+/// process, with this same evaluator: the outcome is the same either way.
 pub(crate) fn jq_with_clock(args: &Args, clock: JqClock) -> BuiltinOutcome {
+    if let Some(isolated) = jq_isolated(args, clock) {
+        return isolated;
+    }
     let input = || Ok(args.get("input").cloned().unwrap_or_default());
     jq_over(args, input, clock)
+}
+
+/// `nika:jq` over `args`, evaluated by the isolation this process registered; `None` when it
+/// registered none.
+fn jq_isolated(args: &Args, clock: JqClock) -> Option<BuiltinOutcome> {
+    const C: &str = "NIKA-BUILTIN-JQ-001";
+    if !is_isolated() {
+        return None;
+    }
+    let request = request_bytes(args, clock.run_started_at().unix_ns);
+    let no_answer = |why: JqNoAnswer| BuiltinFailure::new(C, why.to_string());
+    Some(match answer_isolated(&request)? {
+        Ok(answer) => {
+            answer_outcome(&answer).unwrap_or_else(|| Err(no_answer(JqNoAnswer::Unreadable)))
+        }
+        Err(why) => Err(no_answer(why)),
+    })
 }
 
 /// `nika:jq` over `args`, its input read by `input` once the program is admitted: the call's
@@ -454,21 +480,26 @@ fn header_and_text(bytes: &[u8]) -> Option<(serde_json::Value, Option<&[u8]>)> {
 /// after them as JSON text.
 #[must_use]
 pub fn jq_request_bytes(args: &serde_json::Value, run_start_ns: i64) -> Vec<u8> {
-    let (args, input) = match args.as_object() {
-        Some(fields) => {
-            let rest = fields
-                .iter()
-                .filter(|(name, _)| name.as_str() != "input")
-                .map(|(name, value)| (name.clone(), value.clone()));
-            (
-                serde_json::Value::Object(rest.collect()),
-                fields.get("input"),
-            )
-        }
-        None => (args.clone(), None),
-    };
+    if let Some(fields) = args.as_object() {
+        return request_bytes(fields, run_start_ns);
+    }
     let header = serde_json::json!({"args": args, "run_start_ns": run_start_ns});
-    let input = serde_json::to_vec(input.unwrap_or(&serde_json::Value::Null)).unwrap_or_default();
+    with_text(&header, b"null")
+}
+
+/// [`jq_request_bytes`] over the call's own fields: every one but `input` in the header, the
+/// `input` written once, as JSON text, after it.
+fn request_bytes(fields: &Args, run_start_ns: i64) -> Vec<u8> {
+    let rest = fields
+        .iter()
+        .filter(|(name, _)| name.as_str() != "input")
+        .map(|(name, value)| (name.clone(), value.clone()));
+    let header = serde_json::json!({
+        "args": serde_json::Value::Object(rest.collect()),
+        "run_start_ns": run_start_ns,
+    });
+    let input = serde_json::to_vec(fields.get("input").unwrap_or(&serde_json::Value::Null))
+        .unwrap_or_default();
     with_text(&header, &input)
 }
 
@@ -481,11 +512,15 @@ fn input_from_text(text: &[u8]) -> Result<serde_json::Value, BuiltinFailure> {
         .map_err(|_| BuiltinFailure::new(C, "the isolated request is malformed"))
 }
 
-/// Answer one isolated request with the in-process evaluator, over the request's own clock.
-/// Bytes that are no request are answered with the builtin's own failure.
+/// Answer one isolated request with the in-process evaluator, over the request's own clock: a
+/// `nika:jq` call's, or an `extract:` binding's (`nika_dataflow::jq::answer_binding`). Bytes that
+/// are no request are answered with the builtin's own failure.
 #[must_use]
 pub fn jq_request(request: &[u8]) -> Vec<u8> {
     const C: &str = "NIKA-BUILTIN-JQ-001";
+    if let Some(answer) = answer_binding(request) {
+        return answer;
+    }
     let parsed = header_and_text(request).and_then(|(header, input)| {
         let args = header.get("args")?.as_object()?.clone();
         Some((args, input?, header.get("run_start_ns")?.as_i64()?))
@@ -514,11 +549,16 @@ pub fn jq_request(request: &[u8]) -> Vec<u8> {
 /// outcome in process; `None` when the bytes are no answer [`jq_request`] gives.
 #[must_use]
 pub fn jq_answer(call_id: &str, answer: &[u8]) -> Option<ToolResult> {
+    Some(crate::render(call_id, answer_outcome(answer)?))
+}
+
+/// The outcome an isolated `answer` carries; `None` when the bytes are no answer [`jq_request`]
+/// gives.
+fn answer_outcome(answer: &[u8]) -> Option<BuiltinOutcome> {
     const C: &str = "NIKA-BUILTIN-JQ-001";
     let (answer, value) = header_and_text(answer)?;
     if answer.get("value").and_then(serde_json::Value::as_bool) == Some(true) {
-        let value = serde_json::from_slice(value?).ok()?;
-        return Some(crate::render(call_id, Ok(value)));
+        return Some(Ok(serde_json::from_slice(value?).ok()?));
     }
     (answer.get("code")?.as_str()? == C).then_some(())?;
     let message = answer.get("message")?.as_str()?;
@@ -528,7 +568,28 @@ pub fn jq_answer(call_id: &str, answer: &[u8]) -> Option<ToolResult> {
         Some(details) => failure.with_details(details.clone()),
         None => failure,
     };
-    Some(crate::render(call_id, Err(failure)))
+    Some(Err(failure))
+}
+
+/// The first argument that starts the engine's binary as a pooled jq helper.
+pub const JQ_POOL_WORD: &str = "__nika-jq-pool";
+
+/// Serve a pooled helper's requests from `input` until it closes, each answered by [`jq_request`],
+/// after the ready line the pool waits for, which names the engine `identity` (its version and
+/// build). A request is any length its caller wrote: the caller is the engine's own process.
+/// The handles are the caller's.
+///
+/// # Errors
+///
+/// `input` closed inside a request or failed, or `output` refused an answer.
+pub fn jq_serve_pool(
+    identity: &str,
+    input: &mut dyn std::io::Read,
+    output: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    nika_dataflow::jq::serve_jq_requests(input, output, u64::MAX, identity, &mut |request| {
+        jq_request(request)
+    })
 }
 
 // ─── nika:json_diff · RFC 6902 ──────────────────────────────────────────
@@ -1158,3 +1219,6 @@ mod tests_columns;
 
 #[cfg(test)]
 mod tests_number;
+
+#[cfg(test)]
+mod tests_isolated;

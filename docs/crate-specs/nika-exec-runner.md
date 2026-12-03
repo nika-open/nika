@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | Status | **ADMITTED 2026-06-10** (`7ba7b51d8`) · was **L1 admission target** (Phase-B slice step 7 · announce floor `exec` · per D-2026-06-10-N6) |
-| Layer | L1 — effect crate · the only production site spawning PLAIN subprocesses (`tokio::process`) — one deliberate second site: `nika-mcp`’s stdio MCP client (a persistent pipe session the one-shot shell seam cannot express) |
+| Layer | L1 — effect crate · the only production site spawning PLAIN subprocesses (`tokio::process`, and the `std::process` jq helpers of §3.7) — one deliberate second site: `nika-mcp`’s stdio MCP client (a persistent pipe session the one-shot shell seam cannot express) |
 | Design | `TokioShell` impl of the L0.5 `nika_kernel::process` traits (`ShellRun` + `ShellCancel`) via the `*Dyn` (`Send`) companions · SECURITY-SENSITIVE (command blocklist + injection defense) |
 | LOC budget | well under the ≤1500/file + ≤15k/crate caps (enforced live by vectors 12+24) · live count · `scripts/crate-metrics.sh nika-exec-runner` |
-| LOC (live) | ~5731 LOC src (live · `scripts/crate-metrics.sh nika-exec-runner`) |
+| LOC (live) | ~7621 LOC src (live · `scripts/crate-metrics.sh nika-exec-runner`) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
 | License | `AGPL-3.0-or-later` |
@@ -55,6 +55,21 @@ impl ShellCancelDyn for TokioShell { cancel }
 // §3.6 · for a process about to exit without destructors
 pub fn terminate_owned_groups(grace: Duration, then: impl FnOnce(&Terminated));
 pub struct Terminated { /* ended · killed · unconfirmed · spared · Display */ }
+
+// §3.7 · Linux/macOS · the jq helper processes of `nika_dataflow::jq`'s isolation seam
+pub const MAX_LIVE_HELPERS: usize = 16;   // cancellable requests' helpers alive at once, at most
+pub struct JqPool { /* program · args · ready line · keep · live cap · idle time · the helpers */ }
+impl JqPool {
+    pub fn new(program, args, identity: &str) -> Self;  // identity: the engine's version and build
+    pub fn this_binary() -> io::Result<PathBuf>;  // `/proc/self/exe` when it reads, else current_exe
+    pub fn with_env(self, name, value) -> Self;   // tests: a helper's activation
+    pub fn with_keep(self, keep: usize) -> Self;  // helpers kept waiting (one at least)
+    pub fn with_idle(self, idle_for: Duration) -> Self;
+    pub fn install(self) -> Option<Arc<Self>>;    // nika_dataflow::jq::isolate
+    pub fn started(&self) -> usize; pub fn busy(&self) -> usize; pub fn idle(&self) -> usize;
+}
+impl nika_dataflow::jq::JqIsolation for JqPool { answer }
+pub fn exit_when_parent_changes() -> io::Result<()>;  // in a helper: exit once its parent changes
 ```
 
 Targets the `*Dyn` trait-variant companions (`Send` futures · base traits +
@@ -198,13 +213,91 @@ child, alone in its own group, kept running and writing after the CLI was gone.
   runs (the grace is measured on leaders), a descendant that left its group is
   outside it, and other platforms track no group (the report says so).
 
+### 3.7 The jq helper pool
+
+`JqPool` (Linux/macOS) answers the jq isolation seam of `nika_dataflow::jq`:
+the `nika` binary registers one at start, its helpers being the binary itself
+started as `nika __nika-jq-pool`, and every run-time jq evaluation of the
+process (an `extract:` binding, `nika:jq`, `nika:fetch` with `mode: jq`) is
+sent to a helper as one framed request.
+
+- A helper serves one request at a time. A request that finds no helper
+  waiting starts one, so a process that evaluates no jq starts none. Up to
+  `keep` helpers wait between requests (one per core, four at most; two where
+  the core count is unknown) and a helper given back beyond them is closed. A
+  helper that waits a minute is closed by a thread that runs only while one
+  waits.
+- The cap `MAX_LIVE_HELPERS` (16) bounds the helpers of cancellable
+  requests, waiting or busy; a helper's place is freed only once it is reaped.
+  A cancellable request (a `nika:jq` or `mode: jq` evaluation, which runs in a
+  `JqCancel` scope) that finds none waiting while that many live waits until
+  one is given back or reaped, and a cancellation of its `JqCancel` (its
+  task's timeout or cancellation) releases that wait with
+  `JqNoAnswer::CancelledWaiting`.
+- A request that nothing can cancel (`JqCancel::is_cancellable` is false
+  outside any scope: an `extract:` binding) never waits. Past the cap it
+  starts a helper of its own, counted among the live ones. Bindings are
+  evaluated synchronously, on a thread that may be the one every timer runs on
+  (`nika run`'s executor has one), so a wait there could hold the timers that
+  would free a helper. Those helpers are bounded by the threads that evaluate
+  bindings, one each at most. The price is paid on that thread: a binding
+  that starts a helper waits up to 10 s for its ready line, and one that gets
+  no answer looks at its helper for up to 2 s before it returns.
+- A new helper writes its ready line first: the protocol's words and version
+  (`nika_dataflow::jq::JQ_HELPER_PROTOCOL`), then the engine's version and
+  build (`nika_dataflow::jq::jq_helper_ready`). The pool waits for exactly the
+  line its own engine writes. A helper whose ready line names another engine,
+  that writes none within 10 s, or whose request is cancelled meanwhile is
+  closed and reaped, and its place freed: `JqNoAnswer::NotStarted`, or
+  `CancelledWaiting` for the cancelled one. On macOS, where helpers are
+  started from the binary's path, a `nika serve` whose file was upgraded in
+  place therefore starts no helper of the new version; its evaluations fail
+  `NotStarted` until it restarts.
+- In its helper mode the binary first calls `exit_when_parent_changes`: a
+  thread reads the parent's pid at start and looks at it every 200 ms, so a
+  helper exits within about 200 ms of its parent changing, whether it waits or
+  runs a request. A waiting helper also exits when its input closes. Where the
+  thread cannot start, and on a target other than Linux and macOS, the helper
+  mode exits 72 without serving.
+- The binary names its helpers with `JqPool::this_binary`: `/proc/self/exe`
+  on Linux when it reads, which runs the process's own binary even after an
+  upgrade replaced the file at its path (a `nika serve` that keeps running),
+  and otherwise the path `std::env::current_exe` reads; with neither, the
+  pool is not installed and evaluations stay in process. On Linux a helper
+  started from `/proc/self/exe` shows as `exe` in `ps` and `top`.
+- Every helper leads a group owned as in §3.6, from its spawn to its release
+  just before its reap; its stdin and stdout carry the frames, its stderr is
+  discarded and its environment is empty. A helper another reaper took is
+  released with nothing sent, since its number may name another process.
+- A request that gets no answer fails with a `nika_cap::JqNoAnswer`, whose
+  every variant reads "jq helper: no answer came back"; its helper is closed
+  and reaped, and the next request gets a new one. A waiting helper found
+  exited before it read a request is replaced once, since it never ran the
+  request.
+- The seams report a `JqNoAnswer` under their own codes, `NIKA-VAR-004` for
+  an `extract:` binding and `NIKA-BUILTIN-JQ-001` for `nika:jq`, not
+  transient, `NotStarted` included. The spec's registry has no code for a
+  process the engine needed and could not start (`NIKA-EXEC-002` is the
+  spawn failure of an `exec:` command, and a binding fails with
+  `NIKA-VAR-002` or `NIKA-VAR-004`), and the message names the helper, not
+  the program. The spec reserves a `NIKA-IMPL` namespace for engine internal
+  errors, but allocates no code in it, and its category, `internal_error`,
+  means an engine bug.
+- A request whose `JqCancel` is cancelled while a helper runs it (a task's
+  timeout, a run's or a job's cancellation dropping the future that waits)
+  closes that helper's group while it is still owned, and the helper is
+  reaped. A helper the cancellation reached is never reused.
+- The pool adds no heap, CPU or time bound of its own: a helper evaluates what
+  the in-process evaluator would. The isolated one-shot helper of a rehearsal
+  (`nika __nika-jq-eval`) keeps its own caps.
+
 ## 4. The 12 gates
 
 | Gate | Status | Evidence |
 |---|---|---|
 | 1 SPEC | ✅ | this file |
 | 2 TDD | ✅ | `tests/exec_contract.rs` (14 subprocess contract) + blocklist/lib unit (25) authored first · RED → GREEN |
-| 3 IMPL | ✅ | ~5731 LOC src (live · `scripts/crate-metrics.sh nika-exec-runner`) · zero unwrap/expect in src |
+| 3 IMPL | ✅ | ~7621 LOC src (live · `scripts/crate-metrics.sh nika-exec-runner`) · zero unwrap/expect in src |
 | 4 CLIPPY 0 | ✅ | `cargo clippy --workspace --all-targets -- -D warnings` GREEN |
 | 5 MUTATION ≥90% | ✅ | `cargo mutants -p nika-exec-runner` · 28 mutants · **23 caught / 25 viable = 92%** (3 unviable). 2 documented survivors, both non-security: (a) the `basename_normalized` OR-branch — an EQUIVALENT mutant (for the current patterns `basename(s).contains(p) ⇒ lower.contains(p)`, so it never uniquely matches · pure defense-in-depth redundancy that would only bite a future mid-path pattern); (b) the `-1` exit sentinel for signal-death (`status.code()==None`) — cosmetic, no control-flow/security impact. The killers added: dequoted-sole-matcher (`/d'e'v/tcp/`) + quote-bypass-via-dequoting + basename helper + shell-expansion regression set. |
 | 6 PROPERTY | ✅ | security unit-battery: each normalization layer (NFKC/zero-width/quote/basename) blocked · shell-expansion bypasses ($IFS/$VAR/$()/backtick/fullwidth-$) refused · safe commands + plain pipes allowed |
@@ -221,6 +314,7 @@ child, alone in its own group, kept running and writing after the CLI was gone.
 `nika-verb-exec` (step 11 · the `exec:` verb · composes exec-runner + policy),
 `nika-builtin` (step 16 · exec-backed builtins). The blocklist default-on
 posture is what lets `exec:` be safe-by-construction at the 1.0 launch.
+`nika-cli` (the `nika` binary) installs the `JqPool` of §3.7 at start.
 
 ## 6. Dependencies
 
@@ -229,7 +323,9 @@ posture is what lets `exec:` be safe-by-construction at the 1.0 launch.
 | `nika-kernel` (path) | trait + type + error contracts | L0.5 ← L1 ✓ |
 | `tokio` (`process` · `io-util` · `sync` · `time` · `macros` · `rt`) | subprocess + concurrent drain + registry Notify + timeout | L1+ ✓ |
 | `unicode-normalization` | NFKC confusable-bypass defense (MIT OR Apache-2.0) | ✓ |
+| `nika-dataflow` (path · Linux/macOS) | the jq isolation seam `JqPool` answers: `JqIsolation`, `JqCancel`, the frames and the ready line | L0 ← L1 ✓ |
 | dev: `proptest` | Gate 6 security properties | dev-only |
+| dev: `serde_json` | the jq pool's tests: bindings' inputs and values | dev-only |
 
 deny.toml `tokio` wrapper extended with nika-exec-runner. `unicode-normalization`
 added to `[workspace.dependencies]` (RUST_ENFORCEMENT §2 pin-once).

@@ -39,7 +39,9 @@ encoding_rs   = { workspace = true }   # nika:fetch — charset-aware decode for
 # media wave — nika:image_generate reuses jiff (created_at) + sha2 (asset
 # hashes) + the in-crate base64/hex helpers; ZERO new runtime deps.
 # plumbing
-serde_json    = { workspace = true }
+# float_roundtrip: a `nika:jq` value read back from a jq helper's answer, or a call's input read
+# by the helper, is the double that was written.
+serde_json    = { workspace = true, features = ["float_roundtrip"] }
 tokio         = { workspace = true }   # spawn_blocking — jq's sync CPU eval off the async executor
 # the check-time contract side of the tools_json join (category · args ·
 # required) — the SAME vocabulary the in-test drift guards pin to the

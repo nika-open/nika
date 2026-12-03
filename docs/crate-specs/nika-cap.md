@@ -282,6 +282,19 @@ and a task's `extract:` bindings; the compiler's verified transform, which
 runs a program over the example its seat wrote, reports jq's message as it is.
 The function reads text only, so the crate still keeps no jaq dependency.
 
+`JqNoAnswer` (`jq_helper.rs`, `#[non_exhaustive]`) is the error of a jq
+evaluation sent to a helper process that got no answer: no helper could start
+(`NotStarted`), the helper closed its output before a whole answer
+(`Closed`), it wrote bytes that are no answer (`Unreadable`), or the
+evaluation was cancelled while a helper ran it (`Cancelled`) or before one
+was free (`CancelledWaiting`). Every variant displays the same message, "jq
+helper: no answer came back"; the variants are for the code that handles
+them. The seams report it under their own codes, `NIKA-VAR-004` for an
+`extract:` binding and `NIKA-BUILTIN-JQ-001` for `nika:jq`. The pool that
+produces it is `nika_exec_runner::JqPool`
+([exec-runner](nika-exec-runner.md) §3.7); the crate keeps no process
+dependency.
+
 ---
 
 ### 3.5 Task-bound filesystem arguments (0.123 compiler slice A2)

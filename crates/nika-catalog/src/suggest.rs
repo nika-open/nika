@@ -280,6 +280,63 @@ pub fn pasteable_for(bare: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Ranking returns on every hit list: best score first, ties by name, one row per name and
+    /// namespace (the better one). Its dedup walk would hold the caller forever if its cursor
+    /// stopped advancing, and libtest cannot stop a hung test, so the walk runs on its own
+    /// thread under a deadline that ends the test process. The name sorts it before every test
+    /// that ranks, so a hung sibling cannot hold its slot first.
+    #[test]
+    #[allow(clippy::expect_used, clippy::panic)]
+    fn a_hit_list_is_ranked_in_bounded_time() {
+        use std::io::Write;
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::time::Duration;
+        let hit = |name, namespace, score| Suggestion {
+            name,
+            namespace,
+            score,
+        };
+        let mut hits = vec![
+            hit("b", Namespace::Provider, 0.9),
+            hit("a", Namespace::Provider, 0.9),
+            hit("b", Namespace::Provider, 0.8),
+            hit("b", Namespace::McpServer, 0.85),
+        ];
+        let (done, ranked) = channel();
+        std::thread::Builder::new()
+            .name("rank-hits".to_owned())
+            .spawn(move || {
+                rank_hits(&mut hits);
+                let _ = done.send(hits);
+            })
+            .expect("the ranking thread starts");
+        let hits = match ranked.recv_timeout(Duration::from_secs(5)) {
+            Ok(hits) => hits,
+            Err(RecvTimeoutError::Disconnected) => panic!("rank_hits panicked"),
+            Err(RecvTimeoutError::Timeout) => {
+                // libtest captures `eprintln!` and `exit` drops what it captured, so the line
+                // goes to the stderr handle itself, which no capture holds.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rank_hits did not return within 5 s: its walk stopped advancing"
+                );
+                std::process::exit(101);
+            }
+        };
+        let rows: Vec<_> = hits
+            .iter()
+            .map(|h| (h.name, h.namespace, h.score))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("a", Namespace::Provider, 0.9),
+                ("b", Namespace::Provider, 0.9),
+                ("b", Namespace::McpServer, 0.85),
+            ]
+        );
+    }
+
     #[test]
     fn filesystem_typo_resolves_to_filesystem() {
         let hits = suggest("filesytem");

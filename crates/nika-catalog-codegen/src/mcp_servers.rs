@@ -949,15 +949,24 @@ mod tests {
         assert!(err.contains("needs a status_note"), "{err}");
         let err = ok(Some("gone"), Some("why")).unwrap_err();
         assert!(err.contains("unknown status"), "{err}");
-        let mut s = fixture_one_server();
-        s.status = Some("restricted".to_string());
-        s.status_note = Some("supported clients only".to_string());
-        let src = generate_mcp_servers_rs(&[s]);
-        assert!(
-            src.contains("status: crate::types::McpStatus::Restricted,"),
-            "{src}"
-        );
-        assert!(src.contains("status_note: Some("), "{src}");
+        // Each status word emits its own variant; no word means current.
+        for (status, variant) in [
+            (Some("restricted"), "Restricted"),
+            (Some("deprecated"), "Deprecated"),
+            (None, "Current"),
+        ] {
+            let mut s = fixture_one_server();
+            s.status = status.map(str::to_string);
+            s.status_note = status.map(|_| "supported clients only".to_string());
+            let src = generate_mcp_servers_rs(&[s]);
+            let emitted = format!("status: crate::types::McpStatus::{variant},");
+            assert!(src.contains(&emitted), "{emitted} in {src}");
+            assert_eq!(
+                src.contains("status_note: Some("),
+                status.is_some(),
+                "{src}"
+            );
+        }
     }
 
     #[test]

@@ -526,6 +526,62 @@ mod route_tests {
         assert_eq!(written_row(None).reserve(100), row.price(1_000, 100, 0));
         assert_eq!(row.reserve(101), None);
     }
+    /// Free means zero on every text axis at once: one priced axis, whichever it is and with
+    /// or without another, keeps the row paid. The curated free row is free; a paid one is not.
+    #[test]
+    fn only_a_complete_zero_tariff_is_declared_free() {
+        let rated = |input, output, cached| InferenceTariff {
+            input,
+            output,
+            cached,
+            ..written_row(None)
+        };
+        assert!(rated(0, 0, 0).is_declared_free());
+        for (input, output, cached) in [
+            (1, 0, 0),
+            (0, 1, 0),
+            (0, 0, 1),
+            (1, 1, 0),
+            (1, 0, 1),
+            (0, 1, 1),
+            (1, 1, 1),
+        ] {
+            assert!(
+                !rated(input, output, cached).is_declared_free(),
+                "{input}/{output}/{cached}"
+            );
+        }
+        let endpoint = "https://openrouter.ai/api/v1/chat/completions";
+        let model = "nvidia/nemotron-3-super-120b-a12b:free";
+        let curated = InferenceTariff::new("openrouter", model, endpoint).expect("curated zero");
+        assert!(curated.is_declared_free());
+        let paid = InferenceTariff::deepseek("deepseek-flash").expect("paid row");
+        assert!(!paid.is_declared_free());
+    }
+    /// `deepseek()` reads the one `DeepSeek` row that names `model` exactly, at its own rates;
+    /// another provider's model and a name `DeepSeek` does not price here read nothing.
+    #[test]
+    fn deepseek_reads_the_row_of_its_exact_model() {
+        for (model, rates) in [
+            ("deepseek-v4-pro", [1_320, 3_960, 44]),
+            ("deepseek-flash", [300, 1_200, 6]),
+        ] {
+            let row = InferenceTariff::deepseek(model).expect(model);
+            assert_eq!((row.provider, row.model), ("deepseek", model));
+            assert_eq!(
+                [
+                    row.price_native(1, 0, 0),
+                    row.price_native(0, 1, 0),
+                    row.price_native(1, 0, 1)
+                ],
+                rates.map(Some),
+                "{model}"
+            );
+        }
+        for other in ["gpt-5.2", "deepseek-v4", "deepseek", ""] {
+            assert_eq!(InferenceTariff::deepseek(other), None, "{other}");
+        }
+    }
     #[test]
     fn a_declared_free_tariff_is_exact_and_still_bounds_output() {
         let endpoint = "https://openrouter.ai/api/v1/chat/completions";

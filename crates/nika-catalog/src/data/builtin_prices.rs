@@ -298,6 +298,18 @@ mod tests {
             builtin_media_default_model("tts_generate", "openai"),
             Some("gpt-4o-mini-tts")
         );
+        // xAI's default is named even though its price is per call whatever the model.
+        for (tool, provider, model) in [
+            ("image_generate", "gemini", "gemini-3.1-flash-image"),
+            ("image_generate", "xai", "grok-imagine-image"),
+            ("tts_generate", "elevenlabs", "eleven_multilingual_v2"),
+        ] {
+            assert_eq!(
+                builtin_media_default_model(tool, provider),
+                Some(model),
+                "{tool} {provider}"
+            );
+        }
         for (tool, provider) in [
             ("nika:tts_generate", "system"),
             ("nika:tts_generate", "local"),

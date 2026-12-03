@@ -48,3 +48,71 @@ pub use parser::parse;
 
 /// The grammar version this crate implements (spec 03-dag).
 pub const GRAMMAR_VERSION: &str = "cel-subset/0.1";
+
+/// `parse` returns on every input (spec §5.5 and the safety note above): a scan that stops
+/// advancing would hold its caller forever. libtest cannot stop a hung test, so this one parses
+/// a corpus on its own thread under a deadline and ends the test process when the deadline
+/// passes: a hang fails here instead of holding the harness until something outside kills it.
+/// The deadline is 1 s, about 800 times the slowest whole corpus measured in a debug build
+/// (1.2 ms with its thread): a lexer that stops advancing keeps pushing tokens, and a shorter
+/// deadline ends it with less memory taken.
+/// Each source reaches one cursor advance at an offset where a step that stops or goes back
+/// would repeat, and runs alone, so a panic on one never hides a hang on the next. Its name sorts
+/// it before every other test, since libtest starts tests in name order and hung siblings would
+/// hold the other slots.
+#[cfg(test)]
+#[test]
+#[allow(clippy::expect_used, clippy::panic)]
+fn all_lexical_forms_parse_in_bounded_time() {
+    use std::io::Write;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::Duration;
+    let corpus = [
+        ("vars.a == 'x'", Ok(())),
+        ("== 1", Err("expected an expression")),
+        ("a && b || c", Ok(())),
+        ("a || !b", Ok(())),
+        ("c != d", Ok(())),
+        ("!(a)", Ok(())),
+        ("a < b ? [1, 2.5] : c[0] >= d", Ok(())),
+        (r"x.startsWith('ab\ncd')", Ok(())),
+        ("'é'", Ok(())),
+        ("_x", Ok(())),
+        ("a @ b", Err("unexpected character `@`")),
+    ];
+    let sources: Vec<&'static str> = corpus.iter().map(|(source, _)| *source).collect();
+    let (done, finished) = channel();
+    std::thread::Builder::new()
+        .name("cel-totality".to_owned())
+        .spawn(move || {
+            let outcomes: Vec<Result<(), String>> = sources
+                .iter()
+                .map(|source| {
+                    std::panic::catch_unwind(|| parse(source))
+                        .map_err(|_| "panicked".to_owned())
+                        .and_then(|parsed| parsed.map(drop).map_err(|e| e.message().to_owned()))
+                })
+                .collect();
+            let _ = done.send(outcomes);
+        })
+        .expect("the corpus thread starts");
+    match finished.recv_timeout(Duration::from_secs(1)) {
+        Ok(outcomes) => {
+            let want: Vec<Result<(), String>> = corpus
+                .iter()
+                .map(|(_, want)| want.map_err(str::to_owned))
+                .collect();
+            assert_eq!(outcomes, want);
+        }
+        Err(RecvTimeoutError::Disconnected) => panic!("the corpus thread ended without a result"),
+        Err(RecvTimeoutError::Timeout) => {
+            // libtest captures `eprintln!` and `exit` drops what it captured, so the line goes
+            // to the stderr handle itself, which no capture holds.
+            let _ = writeln!(
+                std::io::stderr(),
+                "parse did not return within 1 s: a scan stopped advancing"
+            );
+            std::process::exit(101);
+        }
+    }
+}

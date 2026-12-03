@@ -432,4 +432,288 @@ mod tests {
             assert!(generate(bad.as_bytes()).is_err(), "{bad}");
         }
     }
+
+    /// One qualified USD row naming every field a law reads. Each probe below breaks ONE law
+    /// of `qualified` and keeps every other: a law dropped from the chain lets its probe through.
+    const ROW: &str = concat!(
+        "schema = \"nika/inference-admission@1.3\"\n",
+        "[[tariffs]]\n",
+        "provider = \"vendor\"\n",
+        "billing_provider = \"vendor\"\n",
+        "currency = \"USD\"\n",
+        "output_token_param = \"max_tokens\"\n",
+        "model = \"model-a\"\n",
+        "endpoints = [\"https://api.vendor.example/v1/chat\"]\n",
+        "source = \"https://vendor.example/pricing\"\n",
+        "limits_source = \"https://vendor.example/limits\"\n",
+        "route_source = \"https://vendor.example/route\"\n",
+        "as_of = \"2026-12-03\"\n",
+        "source_sha256 = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n",
+        "limits_sha256 = \"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\"\n",
+        "context_tokens = 1000\n",
+        "max_output_tokens = 100\n",
+        "input_nano_per_token = 20\n",
+        "output_nano_per_token = 30\n",
+        "cached_nano_per_token = 10\n",
+    );
+    const LAST: &str = "cached_nano_per_token = 10\n";
+
+    /// `ROW` with `from` (present exactly once) replaced by `to`.
+    fn probe(from: &str, to: &str) -> String {
+        assert_eq!(ROW.matches(from).count(), 1, "`{from}` names one place");
+        ROW.replace(from, to)
+    }
+
+    /// `ROW` with `extra` lines appended to its tariff.
+    fn with(extra: &str) -> String {
+        probe(LAST, &format!("{LAST}{extra}"))
+    }
+
+    fn refused(source: &str) -> bool {
+        matches!(
+            generate(source.as_bytes()),
+            Err(CodegenError::SchemaValidation { context, reason })
+                if context == "admission" && reason == "invalid or duplicate qualified tariff"
+        )
+    }
+
+    /// Only a USD row its own provider bills projects into the snapshot: a row another operator
+    /// bills, or one priced in another currency, leaves the snapshot as it was.
+    #[test]
+    fn only_a_self_billed_usd_row_projects_into_the_snapshot() {
+        type Row = (String, f64, f64, Option<f64>);
+        let providers = crate::providers::parse_llm_providers_bytes(
+            include_bytes!("../../nika-catalog/data/llm-providers.toml"),
+            std::path::Path::new("providers"),
+        )
+        .expect("providers");
+        let projected = |source: &str| -> Vec<Row> {
+            let mut pricing = crate::pricing::parse_pricing_bytes(
+                include_bytes!("../../nika-catalog/data/model-pricing.toml"),
+                std::path::Path::new("snapshot"),
+            )
+            .expect("snapshot");
+            project_pricing(source.as_bytes(), &mut pricing, &providers).expect("projection");
+            let rows = pricing
+                .rules
+                .iter()
+                .filter(|r| r.model_pattern == "model-a");
+            rows.map(|r| {
+                let rates = (r.input_per_million, r.output_per_million);
+                (
+                    r.provider.clone(),
+                    rates.0,
+                    rates.1,
+                    r.cache_read_per_million,
+                )
+            })
+            .collect()
+        };
+        let own: Vec<Row> = vec![("vendor".to_owned(), 0.02, 0.03, Some(0.01))];
+        assert_eq!(projected(ROW), own);
+        let none: Vec<Row> = Vec::new();
+        let billed_elsewhere = probe("billing_provider = \"vendor\"", "billing_provider = \"x\"");
+        assert_eq!(
+            projected(&billed_elsewhere),
+            none,
+            "another operator bills it"
+        );
+        assert_eq!(projected(&probe("\"USD\"", "\"EUR\"")), none, "EUR");
+    }
+
+    #[test]
+    fn the_probe_row_qualifies_and_emits_every_field() {
+        let out = generate(ROW.as_bytes()).expect("the probe row qualifies");
+        let row = concat!(
+            "InferenceTariff { provider: \"vendor\", billing_provider: \"vendor\", ",
+            "currency: \"USD\", output_token_param: \"max_tokens\", model: \"model-a\", ",
+            "endpoints: &[\"https://api.vendor.example/v1/chat\"], ",
+            "source: \"https://vendor.example/pricing\", ",
+            "limits_source: \"https://vendor.example/limits\", ",
+            "route_source: \"https://vendor.example/route\", as_of: \"2026-12-03\", ",
+            "source_sha256: \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", ",
+            "limits_sha256: \"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\", ",
+            "context_tokens: 1_000, max_output_tokens: 100, served_models: &[], ",
+            "input: 20, output: 30, cached: 10, cache_write: None, generation: None },",
+        );
+        assert_eq!(
+            out,
+            format!("static TARIFFS: &[InferenceTariff] = &[\n{row}\n];\n")
+        );
+    }
+
+    /// Every identity, route, source, date and hash law refuses alone.
+    #[test]
+    fn each_route_law_refuses_a_row_that_breaks_only_it() {
+        for (from, to) in [
+            ("\nprovider = \"vendor\"", "\nprovider = \"\""),
+            ("model = \"model-a\"", "model = \"\""),
+            ("billing_provider = \"vendor\"", "billing_provider = \"\""),
+            ("currency = \"USD\"", "currency = \"GBP\""),
+            ("\"max_tokens\"", "\"max_output_tokens\""),
+            ("[\"https://api.vendor.example/v1/chat\"]", "[]"),
+            ("https://api.vendor", "http://api.vendor"),
+            ("v1/chat\"", "v1/chat?x=1\""),
+            ("v1/chat\"", "v1/chat#x\""),
+            (
+                "https://vendor.example/pricing",
+                "http://vendor.example/pricing",
+            ),
+            (
+                "https://vendor.example/limits",
+                "http://vendor.example/limits",
+            ),
+            (
+                "https://vendor.example/route",
+                "http://vendor.example/route",
+            ),
+            ("\"2026-12-03\"", "\"2026-12-3\""),
+            ("\"2026-12-03\"", "\"2026-12-031\""),
+            // 48 hex digits, then 64 digits one of which is not hex, for each hash.
+            ("\"0123456789abcdef", "\""),
+            ("0123456789abcdef\"", "0123456789abcdeg\""),
+            ("\"fedcba9876543210", "\""),
+            ("fedcba9876543210\"", "fedcba987654321g\""),
+        ] {
+            assert!(refused(&probe(from, to)), "{from} -> {to}");
+        }
+        // A USD row needs both hashes; an EUR row may name neither.
+        let blank = |s: &str| format!("{s} = \"\"");
+        let hash = |s: &str| {
+            ROW.lines()
+                .find(|l| l.starts_with(s))
+                .unwrap_or("")
+                .to_owned()
+        };
+        for field in ["source_sha256", "limits_sha256"] {
+            assert!(refused(&probe(&hash(field), &blank(field))), "{field}");
+        }
+        let eur = probe("\"USD\"", "\"EUR\"");
+        let bare = eur
+            .replace(&hash("source_sha256"), &blank("source_sha256"))
+            .replace(&hash("limits_sha256"), &blank("limits_sha256"));
+        assert!(generate(bare.as_bytes()).is_ok(), "EUR without hashes");
+        assert!(refused(&bare.replace("\"EUR\"", "\"USD\"")), "USD without");
+    }
+
+    /// Every bound and rate law refuses alone, and each boundary it draws admits its edge.
+    #[test]
+    fn each_rate_law_refuses_alone_and_admits_its_boundary() {
+        const MAX: u64 = 9_007_199_254_740_991;
+        let over = MAX + 1;
+        for bad in [
+            probe("context_tokens = 1000", "context_tokens = 0"),
+            probe("max_output_tokens = 100", "max_output_tokens = 0"),
+            probe("input_nano_per_token = 20", "input_nano_per_token = 0"),
+            probe("output_nano_per_token = 30", "output_nano_per_token = 0"),
+            probe(LAST, "cached_nano_per_token = 0\n"),
+            probe(LAST, "cached_nano_per_token = 21\n"),
+            probe(
+                "input_nano_per_token = 20",
+                &format!("input_nano_per_token = {over}"),
+            ),
+            probe(
+                "output_nano_per_token = 30",
+                &format!("output_nano_per_token = {over}"),
+            ),
+            with("cache_write_nano_per_token = 0\n"),
+            with(&format!("cache_write_nano_per_token = {over}\n")),
+            with("generation_tokens = 99\n"),
+            with(&format!("generation_tokens = {over}\n")),
+            with("served_models = [\"\"]\n"),
+            with("served_models = [\"model-a\"]\n"),
+            with("served_models = [\"model a\"]\n"),
+            with("served_models = [\"model\\u0007a\"]\n"),
+        ] {
+            assert!(refused(&bad), "{bad}");
+        }
+        for (good, emitted) in [
+            (probe(LAST, "cached_nano_per_token = 20\n"), "cached: 20,"),
+            (
+                probe(
+                    "input_nano_per_token = 20",
+                    &format!("input_nano_per_token = {MAX}"),
+                ),
+                "input: 9_007_199_254_740_991,",
+            ),
+            (
+                probe(
+                    "output_nano_per_token = 30",
+                    &format!("output_nano_per_token = {MAX}"),
+                ),
+                "output: 9_007_199_254_740_991,",
+            ),
+            (
+                with(&format!("cache_write_nano_per_token = {MAX}\n")),
+                "cache_write: Some(9_007_199_254_740_991),",
+            ),
+            (with("generation_tokens = 100\n"), "generation: Some(100) }"),
+            (
+                with(&format!("generation_tokens = {MAX}\n")),
+                "generation: Some(9_007_199_254_740_991) }",
+            ),
+            (
+                with("served_models = [\"model-a-2026\"]\n"),
+                "served_models: &[\"model-a-2026\"],",
+            ),
+            (
+                probe("context_tokens = 1000", "context_tokens = 1"),
+                "context_tokens: 1,",
+            ),
+        ] {
+            let out = generate(good.as_bytes()).unwrap_or_else(|e| panic!("{good}: {e}"));
+            assert!(out.contains(emitted), "{emitted} in {out}");
+        }
+    }
+
+    /// A declared-free row is zero on every axis and names no write rate; a paid row is
+    /// positive on every axis and names no zero write rate.
+    #[test]
+    fn a_free_declaration_needs_every_axis_zero_and_no_write_rate() {
+        let free = probe(
+            "input_nano_per_token = 20\noutput_nano_per_token = 30\ncached_nano_per_token = 10\n",
+            "input_nano_per_token = 0\noutput_nano_per_token = 0\ncached_nano_per_token = 0\n",
+        );
+        let declared = format!("{free}declared_free = true\n");
+        let out = generate(declared.as_bytes()).expect("a complete-zero declaration");
+        assert!(out.contains("input: 0, output: 0, cached: 0, cache_write: None,"));
+        assert!(refused(&free), "zero rates without the declaration");
+        assert!(refused(&format!(
+            "{declared}cache_write_nano_per_token = 5\n"
+        )));
+        for axis in ["input", "output", "cached"] {
+            let paid = declared.replace(
+                &format!("{axis}_nano_per_token = 0"),
+                &format!("{axis}_nano_per_token = 1"),
+            );
+            assert!(refused(&paid), "{axis} priced under a free declaration");
+        }
+        let written = generate(with("cache_write_nano_per_token = 1\n").as_bytes()).expect("paid");
+        assert!(written.contains("cache_write: Some(1),"));
+    }
+
+    /// A row refused alone and a duplicate refused alone: each check stands on its own.
+    #[test]
+    fn a_route_names_one_row_of_its_provider() {
+        let tariff = ROW.split_once("[[tariffs]]").map_or("", |(_, row)| row);
+        let twin = format!("{ROW}[[tariffs]]{tariff}");
+        assert!(refused(&twin), "the same model twice");
+        let served = format!(
+            "{ROW}[[tariffs]]{}",
+            tariff.replace(
+                "model = \"model-a\"",
+                "model = \"model-b\"\nserved_models = [\"model-a\"]"
+            )
+        );
+        assert!(refused(&served), "a served model naming another row");
+        let elsewhere = format!("{ROW}[[tariffs]]{}", tariff.replace("vendor\"", "other\""));
+        let out = generate(elsewhere.as_bytes()).expect("one model under two providers");
+        assert_eq!(out.matches("model: \"model-a\"").count(), 2);
+        let schema = probe("@1.3", "@1.2");
+        assert!(matches!(
+            generate(schema.as_bytes()),
+            Err(CodegenError::SchemaValidation { context, reason })
+                if context == "admission" && reason == "unknown schema"
+        ));
+    }
 }

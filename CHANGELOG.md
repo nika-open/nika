@@ -18,6 +18,13 @@ pull requests collided on 2026-08-24 with no source overlap between them, and
 
 ## [0.126.1](https://github.com/nika-open/nika/compare/v0.126.0..v0.126.1) - 2026-12-03
 
+Nika 0.126.1 is a security release. On a redirect to another origin, `nika:fetch` and
+`nika:notify` now drop every header that carries one of the run's secrets, whatever its name,
+beside the fixed credential headers they dropped before. They also refuse, with `NIKA-SEC-004`, a
+redirect that would resend a secret in its body or carry one in its URL. This holds whether an
+`invoke:` task or an `agent:` task's tool loop calls them. A redirect to the same origin is
+unchanged.
+
 ### Fixed
 
 - **`nika:fetch` and `nika:notify` keep the run's secrets to the origin a

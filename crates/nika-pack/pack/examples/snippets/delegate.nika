@@ -9,23 +9,43 @@
 # `nika:read` may open are named in `permits.fs.read` — the loop is
 # bounded by the same file that asks for it.
 #
+# This whitelist holds all three legs of the lethal trifecta by itself:
+# `nika:fetch` brings in pages the workflow did not write, `nika:read`
+# opens private files, and `nika:fetch` can send both out. A page the
+# agent fetches can steer it, so a person says yes before the loop
+# starts: the `ask` gate blocks, and `audit` runs only on that yes.
+#
 # Demonstrates ·
 #   - `agent:` · the delegating verb · goal + tools, no hand-written loop
 #   - `max_tokens_total:` · the loop's hard budget — an agent without a
 #     ceiling is an open meter
 #   - `permits.tools` + `permits.fs.read` + `permits.net.http` · the
 #     agent's whole reach, declared before the first turn
+#   - `nika:prompt` + `when:` · a human gate in front of an agent that
+#     holds the three legs (NIKA-SEC-009) · unattended the run pauses
+#     (exit 4) · answer and resume with
+#     nika run <file> --resume <trace> --answer ask=true
 #
 # Run · nika run examples/snippets/delegate.nika
 nika: delegate
 model: ollama/qwen3.5:4b
 permits:
-  tools: ["nika:read", "nika:fetch"]
+  tools: ["nika:read", "nika:fetch", "nika:prompt"]
   net: { http: ["nika.sh"] }
   fs:
     read: ["./docs/*"]
 tasks:
+  ask:
+    invoke:
+      tool: "nika:prompt"
+      args:
+        mode: confirm
+        message: "Let the agent read ./docs and fetch nika.sh?"
+
   audit:
+    with:
+      go: "${{ tasks.ask.output }}"
+    when: ${{ with.go == true }}
     agent:
       prompt: "Find every dead link in ./docs"
       tools: [ "nika:read", "nika:fetch" ]

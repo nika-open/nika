@@ -382,6 +382,95 @@ fn an_unresolved_call_is_untrusted_everywhere() {
     assert_eq!(call.grants, Permits::new());
 }
 
+/// The order law's facts (spec 10 · `NIKA-SEC-015`): the first
+/// network task and the first `exec:` of the closure, each named where it
+/// sits, and the closure's own violation when its shell follows its fetch.
+#[test]
+fn the_order_facts_name_the_first_net_task_and_shell() {
+    let fetch = calls("./leaf.nika", &[("leaf.nika", FETCH)]);
+    let call = only(&fetch);
+    assert_eq!(
+        call.net.as_deref(),
+        Some("`./leaf.nika` · task `page` invokes `nika:fetch`")
+    );
+    assert_eq!(
+        (call.shell.as_deref(), call.shell_after_net.as_deref()),
+        (None, None)
+    );
+
+    let git = calls("./log.nika", &[("log.nika", GIT)]);
+    let call = only(&git);
+    assert_eq!(
+        call.net, None,
+        "a subprocess is not a network task of this law"
+    );
+    assert_eq!(
+        call.shell.as_deref(),
+        Some("`./log.nika` · task `log` is an `exec:`")
+    );
+    assert_eq!(call.shell_after_net, None);
+
+    let pure = calls("./pure.nika", &[("pure.nika", PURE)]);
+    let call = only(&pure);
+    assert_eq!(
+        (
+            call.net.as_deref(),
+            call.shell.as_deref(),
+            call.shell_after_net.as_deref()
+        ),
+        (None, None, None)
+    );
+
+    let both = "nika: both\npermits: { exec: [\"echo\"], tools: [\"nika:fetch\"], net: { http: [\"docs.example.com\"] } }\ntasks:\n  page:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://docs.example.com/page\" } }\n  act:\n    with: { body: \"${{ tasks.page.output }}\" }\n    exec: { command: [\"echo\", \"${{ with.body }}\"] }\n";
+    let middle = "nika: middle\npermits: { exec: [\"echo\"], tools: [\"nika:fetch\"], net: { http: [\"docs.example.com\"] } }\ntasks:\n  inner:\n    invoke: { workflow: \"./deep/both.nika\" }\n";
+    let found = calls(
+        "./middle.nika",
+        &[("middle.nika", middle), ("deep/both.nika", both)],
+    );
+    let call = only(&found);
+    assert_eq!(
+        call.net.as_deref(),
+        Some("`./middle.nika` → `./deep/both.nika` · task `page` invokes `nika:fetch`")
+    );
+    assert_eq!(
+        call.shell.as_deref(),
+        Some("`./middle.nika` → `./deep/both.nika` · task `act` is an `exec:`")
+    );
+    assert_eq!(
+        call.shell_after_net.as_deref(),
+        Some(
+            "`./middle.nika` → `./deep/both.nika` · task `act` runs a shell downstream of the network task `page`"
+        ),
+        "the grandchild's own violation, named where it sits"
+    );
+
+    let agent = "nika: browse\nmodel: mock/echo\npermits: { tools: [\"nika:fetch\"], net: { http: [\"docs.example.com\"] } }\ntasks:\n  look:\n    agent: { prompt: \"read the page\", tools: [\"nika:fetch\"] }\n";
+    let found = calls("./browse.nika", &[("browse.nika", agent)]);
+    assert_eq!(
+        only(&found).net.as_deref(),
+        Some("`./browse.nika` · task `look` is an `agent:` whose `tools:` admit a network tool")
+    );
+
+    let ghost = calls("./ghost.nika", &[]);
+    let call = only(&ghost);
+    for fact in [&call.net, &call.shell, &call.shell_after_net] {
+        assert!(
+            fact.as_deref()
+                .is_some_and(|w| w.ends_with("(fail-closed)")),
+            "an unresolvable child may do anything: {call:?}"
+        );
+    }
+    let unresolved = ComposedCall::unresolved("call".to_owned(), "./x.nika".to_owned(), "unread");
+    assert_eq!(
+        (
+            unresolved.net.as_deref(),
+            unresolved.shell.as_deref(),
+            unresolved.shell_after_net.as_deref()
+        ),
+        (Some("unread"), Some("unread"), Some("unread"))
+    );
+}
+
 #[test]
 fn a_reader_less_check_resolves_no_call() {
     let wf = nika_schema::parse(

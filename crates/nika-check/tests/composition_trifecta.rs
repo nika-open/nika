@@ -862,3 +862,52 @@ fn an_unresolvable_child_is_a_sink_for_what_it_is_passed() {
     assert!(report.composition.iter().any(|f| f.code == "NIKA-COMP-001"));
     refused_at(&report, "leak", "page");
 }
+
+/// An agent whose own whitelist holds the three legs is its own source and
+/// its own sink, so a call to a child that holds one is a sink for
+/// what the child brings in: refused on the call, the call its own source.
+#[test]
+fn a_child_agent_holding_the_three_legs_makes_the_call_a_sink() {
+    let child = r#"nika: audit
+model: mock/echo
+permits:
+  tools: ["nika:read", "nika:fetch"]
+  net: { http: ["example.com"] }
+  fs: { read: ["./notes/**"] }
+tasks:
+  audit:
+    agent: { prompt: "Summarize ./notes and check its links", tools: ["nika:read", "nika:fetch"] }
+"#;
+    let parent = r#"nika: parent
+permits:
+  tools: ["nika:read", "nika:fetch"]
+  net: { http: ["example.com"] }
+  fs: { read: ["./notes/**"] }
+tasks:
+  call:
+    invoke: { workflow: "./audit.nika" }
+"#;
+    let report = composed(parent, &[("audit.nika", child)]);
+    assert!(report.composition.is_empty(), "{:?}", report.composition);
+    let found: Vec<(&str, Option<&str>)> = report
+        .trifecta_findings
+        .iter()
+        .map(|f| (f.task.as_str(), f.source.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        [("call", Some("call"))],
+        "{:?}",
+        report.trifecta_findings
+    );
+    let detail = &report.trifecta_findings[0].detail;
+    assert!(
+        detail.starts_with("lethal trifecta complete · human gate required"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("`./audit.nika` · task `audit` is an `agent:`"),
+        "the call is named through the agent behind it: {detail}"
+    );
+    assert!(!report.is_clean());
+}

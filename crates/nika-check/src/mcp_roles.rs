@@ -232,6 +232,18 @@ pub(crate) fn of_grants<'a>(
     out
 }
 
+/// What the tools an `agent:` can call were declared to do: the union over
+/// the declared `mcp:` ids its whitelist admits (the runtime's matcher, so a
+/// later negation takes an id back).
+pub(crate) fn of_whitelist(roles: &McpRoleMap, list: &nika_cap::ToolWhitelist) -> McpToolRoles {
+    roles
+        .iter()
+        .filter(|(id, _)| list.admits(id))
+        .fold(McpToolRoles::default(), |out, (_, declared)| {
+            out.union(*declared)
+        })
+}
+
 /// The advisory beside the trifecta row: every concrete `mcp:` tool the
 /// workflow calls that was approved (its pin exists) with no declared role.
 /// The lane's verdict does not cover what such a tool reads or sends, so

@@ -10,10 +10,10 @@
 //! (`content_flow.rs`) deliberately — the same extractor
 //! (`nika_schema::expression::{scan_templates, expr_refs}`), the same
 //! effect-surface table ([`nika_check::action_effect_fields`]), the same
-//! born-source predicates ([`nika_cap::tool_grant_admits_ingress`] ·
-//! [`nika_cap::invoke_tool_is_ingress`]) — so the runtime label and the
-//! static witness CANNOT drift (check≡run by construction, ENGINE.md
-//! step 1). Differences from the check, all declared:
+//! born-source predicates ([`nika_cap::whitelist_admits_ingress`] over an
+//! agent's [`nika_cap::ToolWhitelist`] · [`nika_cap::invoke_tool_is_ingress`])
+//! — so the runtime label and the static witness CANNOT drift (check≡run by
+//! construction, ENGINE.md step 1). Differences from the check, all declared:
 //!
 //! - it reads the LIVE records (the run's own truth), not a projected
 //!   index — same least-fixpoint shape, since a task's refs only ever
@@ -300,10 +300,9 @@ fn born_untrusted(action: &RawAction) -> bool {
         RawAction::Invoke(inv) => inv
             .tool()
             .is_some_and(|t| nika_cap::invoke_tool_is_ingress(t.value.as_str(), false)),
-        RawAction::Agent(a) => a
-            .tools
-            .iter()
-            .any(|t| nika_cap::tool_grant_admits_ingress(t.value.as_str())),
+        RawAction::Agent(a) => nika_cap::whitelist_admits_ingress(&nika_cap::ToolWhitelist::new(
+            a.tools.iter().map(|t| t.value.as_str()),
+        )),
         _ => false,
     }
 }
@@ -532,6 +531,26 @@ mod tests {
             task_integrity(&negated, &records(Vec::new()), &NO_GROUPS),
             Integrity::trusted()
         );
+    }
+
+    /// The label reads the agent's list as the verb admits calls through it
+    /// (the one whitelist matcher): a `*` inside a name and `**` admit the
+    /// fetch, a later negation takes it back, a bare `*` admits no tool.
+    #[test]
+    fn an_agent_whitelist_is_read_as_the_verb_reads_it() {
+        let label = |tools: &str| {
+            let task = parse_task(&format!(
+                "{HEAD}  a:\n    agent: {{ prompt: \"go\", tools: [{tools}] }}\n"
+            ));
+            task_integrity(&task, &records(Vec::new()), &NO_GROUPS)
+        };
+        assert_eq!(label("\"nika:f*\""), Integrity::untrusted("a"));
+        assert_eq!(label("\"nika:**\""), Integrity::untrusted("a"));
+        assert_eq!(
+            label("\"nika:*\", \"!nika:fetch\", \"!nika:notify\""),
+            Integrity::trusted()
+        );
+        assert_eq!(label("\"*\""), Integrity::trusted());
     }
 
     #[test]

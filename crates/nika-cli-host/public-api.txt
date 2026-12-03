@@ -3255,6 +3255,8 @@ pub fn nika_cli_host::source::execution_project(file: &str) -> core::result::Res
 pub mod nika_cli_host::text
 pub fn nika_cli_host::text::count(n: usize, noun: &str) -> alloc::string::String
 pub fn nika_cli_host::text::usd(amount: f64) -> alloc::string::String
+pub mod nika_cli_host::upgrade
+pub fn nika_cli_host::upgrade::run(check: bool) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli_host::var_inputs
 pub use nika_cli_host::var_inputs::ValidatedInputs
 pub use nika_cli_host::var_inputs::parse_var_overrides

@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8391
+  classified_files: 8393
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5132
+    authored: 5134
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -187,13 +187,13 @@ patterns:
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
-  match_count: 359
-  aggregate_sha256: ccf0240658c769fdea978359f07ba4760d99471c1a58bd3c8d76b961598315f4
+  match_count: 361
+  aggregate_sha256: 01a72a526623bdb4c1048740aaeb6f71ceb456b280bfce56ed4b61122412e55f
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: 04c8ec5d9994f6c6b8b7bbbbbc4c256b68adbdb4ff0d6365e28a47bda0cc9d32
+  aggregate_sha256: e4b6ec4c70dc9dbeefd8d12bfc7ab5d18d49c4152fca83593407810aa4ff1b9b
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored

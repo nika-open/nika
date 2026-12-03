@@ -876,6 +876,76 @@
               "minLength": 1
             }
           }
+        },
+        "vision": {
+          "description": "Reference images the agent application receives with the first prompt · each entry `{ source: file, path }`, a read inside `permits.fs.read` judged before the file is opened, its path one file (no glob expansion) · 1 to 8 entries · a task that runs on a seat (`run.access.protocol: acp`) only · a `source: url` entry `{ source: url, url }` is admitted here and refused on every route (NIKA-INFER-006) (spec/02-verbs.md §Reference images).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "url"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "source": {
+                      "const": "file"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "path"
+                  ],
+                  "not": {
+                    "required": [
+                      "url"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "source": {
+                      "const": "url"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "url"
+                  ],
+                  "not": {
+                    "required": [
+                      "path"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
         }
       }
     },

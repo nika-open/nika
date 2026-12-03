@@ -121,6 +121,10 @@ pub enum EventKind {
     /// past its bound (`harness_tool_calls_not_recorded`). The adapter's report, never a
     /// judgment: the decisions ride `PermitChecked`.
     AgentToolCallObserved,
+    /// One reference image an `agent:` task's `vision:` sent its seat with the session's
+    /// first prompt (`vision_image`: index, path, digest, size, type, dimensions, block),
+    /// never its bytes; never a permission decision (spec 17 §Agent vision records).
+    AgentVisionSent,
     // ── additive cohort 2026-07-05 · ADR-099 durable-lite resume —
     //    the skip is VISIBLE, never silent. MINOR-bump additive per
     //    the header law. ──
@@ -260,6 +264,7 @@ impl EventKind {
             Self::AgentBudgetCheckpoint => "agent_budget_checkpoint",
             Self::AgentImageObserved => "agent_image_observed",
             Self::AgentToolCallObserved => "agent_tool_call_observed",
+            Self::AgentVisionSent => "agent_vision_sent",
             Self::TaskCacheHit => "task_cache_hit",
             Self::WorkflowPaused => "workflow_paused",
             Self::RunSealed => "run_sealed",
@@ -356,7 +361,8 @@ impl EventKind {
             | Self::AgentComposeChecked
             | Self::AgentBudgetCheckpoint
             | Self::AgentImageObserved
-            | Self::AgentToolCallObserved => EventClass::Agent,
+            | Self::AgentToolCallObserved
+            | Self::AgentVisionSent => EventClass::Agent,
         }
     }
 }
@@ -431,6 +437,7 @@ mod tests {
         EventKind::AgentBudgetCheckpoint,
         EventKind::AgentImageObserved,
         EventKind::AgentToolCallObserved,
+        EventKind::AgentVisionSent,
         EventKind::TaskCacheHit,
         EventKind::WorkflowPaused,
         EventKind::RunSealed,
@@ -476,6 +483,7 @@ mod tests {
                 | EventKind::AgentBudgetCheckpoint
                 | EventKind::AgentImageObserved
                 | EventKind::AgentToolCallObserved
+                | EventKind::AgentVisionSent
                 | EventKind::TaskCacheHit
                 | EventKind::WorkflowPaused
                 | EventKind::RunSealed
@@ -488,7 +496,7 @@ mod tests {
                 | EventKind::QuarantineRecorded => {}
             }
         }
-        assert_eq!(ALL.len(), 36, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 37, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -595,6 +603,7 @@ mod tests {
             EventKind::AgentBudgetCheckpoint,
             EventKind::AgentImageObserved,
             EventKind::AgentToolCallObserved,
+            EventKind::AgentVisionSent,
         ] {
             assert!(!k.is_terminal(), "{k:?} must not be terminal");
             assert!(!k.is_failure(), "{k:?} must not be a lifecycle failure");

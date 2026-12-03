@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use nika_kernel::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 use nika_providers::{ExecutionAccessPlan, STAND_IN_MODEL};
 use nika_runtime::{RunOutcome, TaskErrorRecord, TaskStatus, TerminalCause, ValueBound};
 use nika_schema::raw::{RawAction, RawWorkflow};
@@ -191,6 +193,10 @@ impl<F: FsReadDyn + Send + Sync> FsReadDyn for ReadOnly<F> {
 
     async fn read_pinned(&self, path: &Path) -> Result<Bytes, FsError> {
         self.0.read_pinned(path).await
+    }
+
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        self.0.read_contained(path, limit).await
     }
 }
 

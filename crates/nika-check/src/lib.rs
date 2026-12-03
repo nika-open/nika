@@ -829,7 +829,7 @@ pub(crate) fn check_calls(
         gate_findings: reach::scan_gates(wf, &topo_waves, &edges),
         // F-P3 · the run: declaration's body-level law (entropy: none ×
         // a structural entropy source used)
-        run_decl_findings: run_decl::scan_run_decl(wf),
+        run_decl_findings: run_decl::scan(wf),
         // #1371 · the effect-safe retry law (NIKA-SEC-016 · one predicate ≡ run)
         retry_safety_findings: retry_safety::scan(wf),
         // F-P15 · the write-write law (NEP-0014 law 1 · NIKA-SEC-012):

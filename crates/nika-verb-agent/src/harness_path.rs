@@ -227,6 +227,15 @@ impl Session<'_> {
                     unasked,
                 })) => {
                     observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
+                    // The session opened on a seat whose `initialize` advertised image prompts
+                    // (the client refuses any other before `session/new`), and its first
+                    // prompt is next: each `vision:` image it carries is said sent here,
+                    // before any beat of the turn (spec 17 §Agent vision records).
+                    for image in &input.vision {
+                        observer.on_event(&AgentEvent::VisionSent {
+                            vision_image: image.record.clone(),
+                        });
+                    }
                 }
                 Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
                     observer.on_event(&refused_call_witness(method, self.closing));
@@ -394,6 +403,12 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     }
     if let Some(stop) = &input.seat_stop {
         request = request.with_stop(stop.clone());
+    }
+    // `vision:` (spec 02 §Reference images): the bytes read, after the prompt's text, in list
+    // order. The client sends them with the first prompt only, never with a repair prompt,
+    // and refuses a seat whose `initialize` does not advertise image prompts.
+    if !input.vision.is_empty() {
+        request = request.with_images(input.vision.iter().map(|v| v.image.clone()).collect());
     }
     request
 }

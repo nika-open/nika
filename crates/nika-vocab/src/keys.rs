@@ -111,6 +111,7 @@ pub const AGENT_KEYS: &[&str] = &[
     "temperature",
     "schema",
     "images",
+    "vision",
 ];
 
 /// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images · `{ save }`).

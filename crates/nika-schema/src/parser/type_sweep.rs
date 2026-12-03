@@ -160,6 +160,13 @@ const TABLE: &[Row] = &[
         "123",
         "{ save: \"./out/a.png\" }",
     ),
+    row(
+        "agent",
+        "vision",
+        FieldType::SeqMap,
+        "123",
+        "[{ source: file, path: \"./ref.png\" }]",
+    ),
 ];
 
 /// Build a one-task workflow around `<verb>: { <companions> <field>: <value> }`

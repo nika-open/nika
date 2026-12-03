@@ -80,6 +80,45 @@ pub struct AgentInput {
     /// `nika:fetch` or `nika:notify` the model asks for keeps them to the origin its request
     /// names. Empty by default.
     pub secrets: nika_kernel::http::RequestSecrets,
+    /// `vision:` (spec 02 §Reference images): the images the runtime read for this task,
+    /// in list order, each judged within its limits and typed from its bytes. A seat sends
+    /// them with the session's first prompt; the native loop refuses them. Empty by default.
+    pub vision: Vec<AgentVisionImage>,
+}
+
+/// One reference image an agent on a seat receives (spec 02 §Reference images): the image
+/// content block its session's first prompt carries, and the `vision_image` record
+/// (`nika/agent-vision-image@1`, compact JSON, never the bytes) its `agent_vision_sent` frame
+/// writes once the seat has advertised image prompts.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentVisionImage {
+    /// The bytes read, unchanged (standard base64), under the type read from them.
+    pub image: nika_kernel::ai::harness::HarnessPromptImage,
+    /// The `vision_image` record of the image's `agent_vision_sent` frame.
+    pub record: String,
+}
+
+impl AgentVisionImage {
+    /// An image and the record of the frame that says it was sent.
+    #[must_use]
+    pub fn new(image: nika_kernel::ai::harness::HarnessPromptImage, record: String) -> Self {
+        Self { image, record }
+    }
+}
+
+impl std::fmt::Debug for AgentVisionImage {
+    /// The bytes are counted, never printed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentVisionImage")
+            .field("mime_type", &self.image.mime_type)
+            .field(
+                "data",
+                &format_args!("<{} base64 chars>", self.image.data.len()),
+            )
+            .field("record", &self.record)
+            .finish()
+    }
 }
 
 /// The task's `images:` request, its `save:` path already rendered (spec 02 §Harness images).
@@ -123,6 +162,7 @@ impl AgentInput {
             cost_remaining_usd: None,
             images: None,
             secrets: nika_kernel::http::RequestSecrets::default(),
+            vision: Vec::new(),
         }
     }
 

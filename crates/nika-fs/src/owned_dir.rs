@@ -619,7 +619,7 @@ fn link_named(parent: &File, name: &OsStr, walked: &Path, error: io::Error) -> i
     )
 }
 
-fn open_dir(parent: &File, name: &OsStr) -> io::Result<File> {
+pub(crate) fn open_dir(parent: &File, name: &OsStr) -> io::Result<File> {
     let fd = openat(
         parent,
         name,
@@ -661,7 +661,7 @@ pub fn contained_reader(
     }
 }
 
-fn open_regular_file(parent: &File, name: &OsStr) -> io::Result<File> {
+pub(crate) fn open_regular_file(parent: &File, name: &OsStr) -> io::Result<File> {
     let fd = openat(
         parent,
         name,

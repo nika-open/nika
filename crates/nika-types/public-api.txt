@@ -2741,6 +2741,86 @@ pub unsafe fn nika_types::id::WorkflowId::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::id::WorkflowId
 pub fn nika_types::id::WorkflowId::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::id::WorkflowId where T: for<'de> serde_core::de::Deserialize<'de>
+pub mod nika_types::media
+#[non_exhaustive] pub enum nika_types::media::ImageType
+pub nika_types::media::ImageType::Gif
+pub nika_types::media::ImageType::Jpeg
+pub nika_types::media::ImageType::Png
+pub nika_types::media::ImageType::Webp
+impl nika_types::media::ImageType
+pub const fn nika_types::media::ImageType::mime(self) -> &'static str
+pub fn nika_types::media::ImageType::sniff(bytes: &[u8]) -> core::option::Option<Self>
+impl core::clone::Clone for nika_types::media::ImageType
+pub fn nika_types::media::ImageType::clone(&self) -> nika_types::media::ImageType
+impl core::cmp::Eq for nika_types::media::ImageType
+impl core::cmp::PartialEq for nika_types::media::ImageType
+pub fn nika_types::media::ImageType::eq(&self, other: &nika_types::media::ImageType) -> bool
+impl core::fmt::Debug for nika_types::media::ImageType
+pub fn nika_types::media::ImageType::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::media::ImageType
+pub fn nika_types::media::ImageType::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::media::ImageType
+impl core::marker::StructuralPartialEq for nika_types::media::ImageType
+impl<T, U> core::convert::Into<U> for nika_types::media::ImageType where U: core::convert::From<T>
+pub fn nika_types::media::ImageType::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::media::ImageType where U: core::convert::Into<T>
+pub type nika_types::media::ImageType::Error = core::convert::Infallible
+pub fn nika_types::media::ImageType::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::media::ImageType where U: core::convert::TryFrom<T>
+pub type nika_types::media::ImageType::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::media::ImageType::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::media::ImageType where T: core::clone::Clone
+pub type nika_types::media::ImageType::Owned = T
+pub fn nika_types::media::ImageType::clone_into(&self, target: &mut T)
+pub fn nika_types::media::ImageType::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::media::ImageType where T: 'static + ?core::marker::Sized
+pub fn nika_types::media::ImageType::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::media::ImageType where T: ?core::marker::Sized
+pub fn nika_types::media::ImageType::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::media::ImageType where T: ?core::marker::Sized
+pub fn nika_types::media::ImageType::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::media::ImageType where T: core::clone::Clone
+pub unsafe fn nika_types::media::ImageType::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::media::ImageType
+pub fn nika_types::media::ImageType::from(t: T) -> T
+#[non_exhaustive] pub struct nika_types::media::ImageInfo
+pub nika_types::media::ImageInfo::dimensions: core::option::Option<(u32, u32)>
+pub nika_types::media::ImageInfo::image_type: nika_types::media::ImageType
+impl core::clone::Clone for nika_types::media::ImageInfo
+pub fn nika_types::media::ImageInfo::clone(&self) -> nika_types::media::ImageInfo
+impl core::cmp::Eq for nika_types::media::ImageInfo
+impl core::cmp::PartialEq for nika_types::media::ImageInfo
+pub fn nika_types::media::ImageInfo::eq(&self, other: &nika_types::media::ImageInfo) -> bool
+impl core::fmt::Debug for nika_types::media::ImageInfo
+pub fn nika_types::media::ImageInfo::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_types::media::ImageInfo
+impl core::marker::StructuralPartialEq for nika_types::media::ImageInfo
+impl<T, U> core::convert::Into<U> for nika_types::media::ImageInfo where U: core::convert::From<T>
+pub fn nika_types::media::ImageInfo::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::media::ImageInfo where U: core::convert::Into<T>
+pub type nika_types::media::ImageInfo::Error = core::convert::Infallible
+pub fn nika_types::media::ImageInfo::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::media::ImageInfo where U: core::convert::TryFrom<T>
+pub type nika_types::media::ImageInfo::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::media::ImageInfo::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::media::ImageInfo where T: core::clone::Clone
+pub type nika_types::media::ImageInfo::Owned = T
+pub fn nika_types::media::ImageInfo::clone_into(&self, target: &mut T)
+pub fn nika_types::media::ImageInfo::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::media::ImageInfo where T: 'static + ?core::marker::Sized
+pub fn nika_types::media::ImageInfo::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::media::ImageInfo where T: ?core::marker::Sized
+pub fn nika_types::media::ImageInfo::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::media::ImageInfo where T: ?core::marker::Sized
+pub fn nika_types::media::ImageInfo::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::media::ImageInfo where T: core::clone::Clone
+pub unsafe fn nika_types::media::ImageInfo::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::media::ImageInfo
+pub fn nika_types::media::ImageInfo::from(t: T) -> T
+pub const nika_types::media::IMAGE_MAX_BYTES: u64
+pub const nika_types::media::VISION_MAX_ENTRIES: usize
+pub const nika_types::media::VISION_MAX_TOTAL_BYTES: u64
+pub fn nika_types::media::sniff(bytes: &[u8]) -> core::option::Option<nika_types::media::ImageInfo>
 pub mod nika_types::memory
 #[non_exhaustive] pub enum nika_types::memory::MemoryDirective
 pub nika_types::memory::MemoryDirective::Auto

@@ -108,6 +108,13 @@ pub enum NudgeReason {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum AgentEvent {
+    /// One `vision:` image a seat's session was sent with its first prompt (spec 02
+    /// §Reference images), published once the seat advertised image prompts and before any
+    /// beat of the turn: the `vision_image` record, never the bytes.
+    VisionSent {
+        /// The `nika/agent-vision-image@1` record, compact JSON.
+        vision_image: String,
+    },
     /// Possibly effectful image activity; blocks automatic replay even without a result.
     HarnessImageActivity {
         /// Peer-local operation id.

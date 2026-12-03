@@ -10,7 +10,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use parking_lot::RwLock;
 
-use nika_kernel::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 
 /// In-memory filesystem for tests.
 ///
@@ -97,6 +99,20 @@ impl FsReadDyn for MockFs {
 
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
         Ok(path.to_path_buf())
+    }
+
+    /// Memory holds no links, so the path names its file or nothing. The size is judged
+    /// before any byte is copied: a file past `limit` answers `Over` with its size.
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        let guard = self.files.read();
+        let data = guard.get(path).ok_or_else(|| FsError::NotFound {
+            path: path.display().to_string(),
+        })?;
+        let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        if len > limit {
+            return Ok(BoundedRead::Over { len });
+        }
+        Ok(BoundedRead::Whole(Bytes::copy_from_slice(data)))
     }
 }
 
@@ -278,6 +294,27 @@ impl FsListDyn for MockFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The contained read serves memory itself, never the trait's refusing default: the
+    /// whole file up to its limit, `Over` by its size past it, and a missing path not found.
+    #[tokio::test]
+    async fn the_contained_read_serves_memory_under_its_limit() {
+        let fs = MockFs::new().with_file("refs/a.png", "0123456789");
+        let path = Path::new("refs/a.png");
+        assert_eq!(
+            fs.read_contained(path, 10).await.unwrap(),
+            BoundedRead::Whole(Bytes::from_static(b"0123456789"))
+        );
+        assert_eq!(
+            fs.read_contained(path, 9).await.unwrap(),
+            BoundedRead::Over { len: 10 }
+        );
+        let missing = fs.read_contained(Path::new("refs/b.png"), 10).await;
+        assert!(
+            matches!(missing, Err(FsError::NotFound { .. })),
+            "{missing:?}"
+        );
+    }
 
     #[tokio::test]
     async fn read_write_roundtrip() {

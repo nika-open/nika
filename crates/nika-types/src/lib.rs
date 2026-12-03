@@ -52,6 +52,7 @@ pub mod compression;
 pub mod embedding;
 pub mod exec;
 pub mod extract;
+pub mod media;
 pub mod memory;
 pub mod net;
 pub mod origins;

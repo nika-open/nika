@@ -86,8 +86,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 use globset::GlobMatcher;
-use nika_kernel::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 
+mod contained;
 mod owned_dir;
 pub use owned_dir::{
     ContainedRead, OwnedDir, ReservedLog, contained_reader, open_owned, read_owned,
@@ -122,6 +125,10 @@ mod rooted_tests;
 
 #[cfg(test)]
 mod pin_tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod contained_tests;
 
 #[cfg(test)]
 mod replace_tests;
@@ -209,6 +216,30 @@ impl FsReadDyn for TokioFs {
                 reason: format!("pinned read worker failed: {error}"),
             })?
     }
+
+    /// The contained read from the working directory (`contained` module docs): a relative path
+    /// below it, and any other path from the filesystem root, with no link followed at any
+    /// component.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only); the blocking walk and read run to completion in
+    /// the background when the future is dropped.
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        contained_off_worker(PathBuf::from("."), path, limit).await
+    }
+}
+
+/// [`contained::read_contained_at`] on a blocking worker, never on the async one.
+async fn contained_off_worker(
+    anchor: PathBuf,
+    path: &Path,
+    limit: u64,
+) -> Result<BoundedRead, FsError> {
+    let owned = path.to_path_buf();
+    tokio::task::spawn_blocking(move || contained::read_contained_at(&anchor, &owned, limit))
+        .await
+        .map_err(|error| FsError::Io {
+            reason: format!("contained read worker failed: {error}"),
+        })?
 }
 
 /// The host pin's open and read as one blocking unit: `O_NOFOLLOW` on the

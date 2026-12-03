@@ -40,6 +40,18 @@ impl RawAction {
             Self::Agent(_) => "agent",
         }
     }
+
+    /// The `vision:` entries of an `infer:` or an `agent:` task, in order (spec `02-verbs.md`
+    /// §Vision inputs · §Reference images): each file one the engine reads and sends. Empty
+    /// for the other verbs, and when the field is absent.
+    #[must_use]
+    pub fn vision(&self) -> &[Spanned<VisionInput>] {
+        match self {
+            Self::Infer(a) => &a.vision,
+            Self::Agent(a) => &a.vision,
+            Self::Exec(_) | Self::Invoke(_) => &[],
+        }
+    }
 }
 
 /// Extended-thinking config — `infer.thinking:` (spec `02-verbs.md` §infer
@@ -355,6 +367,10 @@ pub struct RawAgentAction {
     /// made a value of the task (spec `02-verbs.md` §Harness images). `None`: the task's
     /// `.output` keeps its plain shape and received images stay trace evidence only.
     pub images: Option<Spanned<RawAgentImages>>,
+    /// `vision:` — the reference images an agent application receives with the first prompt
+    /// of its session, in the closed `infer.vision` shape of 1 to 8 entries (spec
+    /// `02-verbs.md` §Reference images). Empty when the field is absent.
+    pub vision: Vec<Spanned<VisionInput>>,
 }
 
 /// `agent.images:` — `{ save?: <path> }` (spec `02-verbs.md` §Harness images): `.output`
@@ -400,6 +416,7 @@ impl RawAgentAction {
             system_file: None,
             schema_file: None,
             images: None,
+            vision: Vec::new(),
         }
     }
 }

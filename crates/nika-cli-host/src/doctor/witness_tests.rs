@@ -83,7 +83,7 @@ fn an_unstated_witness_names_no_mechanism() {
     );
 }
 
-/// The map the doctor reads its witnesses from, over the shipped table: the six seats whose
+/// The map the doctor reads its witnesses from, over the shipped table: the seven seats whose
 /// sign-in is a file and the two whose sign-in is a login command, and no seat it cannot tell.
 /// A row added to the table, or a new auth surface, changes this list on purpose.
 #[test]
@@ -101,6 +101,7 @@ fn the_witness_map_covers_every_shipped_row() {
     assert_eq!(
         of(SignInWitness::HomeFile),
         [
+            "antigravity",
             "copilot",
             "gemini-cli",
             "grok-build",

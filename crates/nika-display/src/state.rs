@@ -20,6 +20,7 @@ use nika_types::resource::Value;
 mod born_origin;
 mod harness_media;
 mod harness_tool_calls;
+mod live_clock;
 mod seat_failure;
 mod seat_notices;
 mod skip_cascade;
@@ -290,6 +291,9 @@ pub struct RunView {
     /// The static wave plan (task ids per wave · from the check report) —
     /// side information the run verb injects; the fold never derives it.
     plan_waves: Option<Vec<Vec<String>>>,
+    /// The live clock (#2010): the run verb's timer reading and the tasks
+    /// it never draws running — display only, never folded from an event.
+    live: live_clock::LiveClock,
     rows: Vec<TaskRow>,
     item_pages: BTreeMap<String, crate::item_pages::Pages>,
     index: BTreeMap<String, usize>,
@@ -934,6 +938,7 @@ fn recovered_items(row: &TaskRow) -> usize {
 
 #[cfg(test)]
 mod tests {
+    mod live_clock_tests;
     mod media_tests;
     mod pause_spend_tests;
     mod tool_call_tests;

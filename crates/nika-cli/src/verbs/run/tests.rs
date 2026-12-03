@@ -700,3 +700,26 @@ fn clean_gate_renders_the_report_that_refused_without_rechecking_files() {
     );
     assert!(matches!(result, Err(code) if code == exit::FILE));
 }
+
+/// The live clock (#2010) adds `Instant` time to the first stamp. Under
+/// `run.entropy: none | seeded` the stamper writes 10 ms per event whatever
+/// the time, so the clock would run the readout to real seconds and the
+/// terminal frame would drop it back to the stamps' span: the run verb keeps
+/// it off there, and on for ambient stamps, declared or not.
+#[test]
+fn deterministic_stamps_keep_the_live_clock_off() {
+    let stamps_own_time = |run: &str| {
+        let yaml = format!("nika: t\n{run}tasks:\n  a:\n    exec: {{ command: [\"true\"] }}\n");
+        let wf = nika_schema::parse(
+            &yaml,
+            nika_schema::source::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        super::stamps_own_time(&wf)
+    };
+    assert!(!stamps_own_time(""), "no run: declaration stamps ambient");
+    assert!(!stamps_own_time("run: { entropy: ambient }\n"));
+    assert!(stamps_own_time("run: { entropy: none }\n"));
+    assert!(stamps_own_time("run: { entropy: { seeded: 42 } }\n"));
+}

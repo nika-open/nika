@@ -8,6 +8,7 @@ use std::io::Write;
 
 use nika_event::Event;
 use nika_runtime::EventSink;
+use nika_types::cancel::CancelCtx;
 use nika_types::id::ExecutionId;
 
 use nika_dap::journal::TraceFileSink;
@@ -61,6 +62,25 @@ pub struct FoldSink<W: Write> {
     /// The spinner phase — advanced by the timer rider, read by every
     /// repaint (events repaint at the CURRENT phase, never reset it).
     tick: usize,
+    /// The first frame's stamp and the instant it arrived: the anchor the
+    /// timer rider reads the live clock from (#2010), `Instant` time added
+    /// to that stamp, in the stream's unix ms.
+    opened: Option<(i64, std::time::Instant)>,
+    /// The live clock reading the last reduced-motion repaint showed (unix
+    /// ms): without motion the timer repaints once a second, not ten times.
+    clock_painted_ms: Option<i64>,
+    /// Whether the timer drives the live clock (default on): off when the
+    /// run's stamps keep a time base of their own (`entropy: none` or
+    /// `seeded` in `run:`, 10 ms per event), which `Instant` time added to
+    /// the first stamp would contradict.
+    live_clock: bool,
+    /// The run's cancellation, as the signal listener flips it. Once the
+    /// operator asked, the timer stops repainting (the listener's notice
+    /// below the frame stays on screen) and every repaint until the
+    /// terminal frame ends on the [`CANCELLING`] line.
+    cancel: Option<CancelCtx>,
+    /// What the terminal lets a timer repaint do (`TERM` · window height).
+    screen: Screen,
     /// The LIVING MAP's topology — the checked projection the run verb
     /// injects before driving. Every Live repaint redraws the wire art
     /// with each node painted by its CURRENT state (the same geometry
@@ -68,6 +88,30 @@ pub struct FoldSink<W: Write> {
     /// refuses fall back to the frame's own wave-column line.
     map: Option<(crate::verbs::graph::GraphDoc, Vec<Vec<usize>>)>,
     error: Option<std::io::Error>,
+}
+
+/// The line a Live frame ends on once the operator asked to cancel and
+/// until the terminal frame: the signal listener's own notice sits below
+/// the frame, where the next event repaint can clear it.
+const CANCELLING: &str = "cancelling · Ctrl-C again to abort";
+
+/// The terminal facts a TIMER repaint obeys, as the run verb read them
+/// (#2010). Redrawing in place needs cursor motion, which `TERM=dumb` does
+/// not have, and a frame the window holds whole: a taller one pushes its
+/// overflow into the scrollback on every redraw. Event repaints keep their
+/// contract, one per frame whatever the screen.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Screen {
+    /// `TERM=dumb`.
+    pub(super) dumb: bool,
+    /// The window's height in rows, asked at each timer beat (a window can
+    /// change mid-run): `None` when unknown, which refuses nothing.
+    pub(super) rows: fn() -> Option<u16>,
+}
+
+/// No window reading: the screen facts of a fold nobody described.
+const fn unknown_rows() -> Option<u16> {
+    None
 }
 
 /// The shared handle the spinner rider and the event stream both hold —
@@ -127,12 +171,16 @@ impl<W: Write> EventSink for FoldHandle<W> {
     }
 }
 
-/// The spinner rider — ticks the shared fold ~10×/s while the run sits
+/// The timer rider — ticks the shared fold ~10×/s while the run sits
 /// at an await point (exactly the provider/subprocess wait a frozen
-/// frame misreads as a hang). The caller aborts it the moment the run
-/// settles; the executor's drop reaps it regardless.
+/// frame misreads as a hang): the live clock moves and the spinner
+/// turns. It stops for good once the operator asks to cancel, so the
+/// listener's notice stays on screen (the fold refuses timer repaints
+/// from then on too). The caller aborts it the moment the run settles;
+/// the executor's drop reaps it regardless.
 pub(super) fn spawn_spinner<W: Write + Send + 'static>(
     fold: SharedFold<W>,
+    cancel: CancelCtx,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
@@ -140,6 +188,9 @@ pub(super) fn spawn_spinner<W: Write + Send + 'static>(
         tick.tick().await; // the immediate first tick is not a frame
         loop {
             tick.tick().await;
+            if cancel.is_cancelled() {
+                return;
+            }
             match fold.lock() {
                 Ok(mut fold) => fold.spin(),
                 Err(_) => return, // poisoned — best-effort silence
@@ -176,30 +227,120 @@ impl<W: Write> FoldSink<W> {
             resume_carry: String::new(),
             last_lines: 0,
             tick: 0,
+            opened: None,
+            clock_painted_ms: None,
+            live_clock: true,
+            cancel: None,
+            screen: Screen {
+                dumb: false,
+                rows: unknown_rows,
+            },
             map: None,
             error: None,
         }
     }
 
-    /// One spinner beat — advance the phase and repaint, but ONLY while
-    /// something is actually running on the animated Live surface (a
-    /// settled screen must not churn; sober registers never tick).
+    /// One timer beat: read the live clock off the first frame's anchor
+    /// and hand it to [`Self::spin_at`]. Before the first frame there is
+    /// nothing to time.
     pub(super) fn spin(&mut self) {
+        let Some((first_ms, at)) = self.opened else {
+            return;
+        };
+        let ran = i64::try_from(at.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.spin_at(first_ms.saturating_add(ran));
+    }
+
+    /// One timer beat at `now_ms` (the stream's unix ms). A task's frames
+    /// reach the fold only at its settle, so the view is mute while it
+    /// runs (#2010): the beat sets the live clock, which moves the elapsed
+    /// readout and draws the task the runtime dispatched first, then
+    /// repaints the Live surface while the run is open. An animated theme
+    /// repaints on every beat (the spinner turns); under reduced motion
+    /// (`NIKA_REDUCED_MOTION`) once a second, so the readout still moves.
+    /// A settled screen never churns: past its terminal frame the view
+    /// ignores the clock. No beat repaints once the operator asked to
+    /// cancel, nor on a screen that cannot redraw in place
+    /// ([`Self::timer_redraws_in_place`]); with the clock off (stamps of
+    /// their own time base) a beat only turns a running row's spinner.
+    pub(super) fn spin_at(&mut self, now_ms: i64) {
         if self.mode != RenderMode::Live
-            || !self.theme.animate
             || self.error.is_some()
-            || !self
-                .view
-                .rows()
-                .iter()
-                .any(|r| r.state == crate::TaskState::Running)
+            || self.cancel.as_ref().is_some_and(CancelCtx::is_cancelled)
         {
             return;
         }
-        self.tick = self.tick.wrapping_add(1);
+        // The clock is set even when the screen refuses the redraw: the
+        // next event repaint then shows the reading the beat took.
+        let open = self.live_clock && self.view.set_live_now(now_ms);
+        let running = self
+            .view
+            .rows()
+            .iter()
+            .any(|r| r.state == crate::TaskState::Running);
+        if !open && !running {
+            return;
+        }
+        if !self.timer_redraws_in_place() {
+            return;
+        }
+        if self.theme.animate {
+            self.tick = self.tick.wrapping_add(1);
+        } else if !open
+            || self
+                .clock_painted_ms
+                .is_some_and(|at| now_ms.saturating_sub(at) < 1_000)
+        {
+            return;
+        }
+        self.clock_painted_ms = Some(now_ms);
         if let Err(e) = self.repaint() {
             self.error = Some(e);
         }
+    }
+
+    /// Whether a timer repaint can redraw the last frame in place: never
+    /// under `TERM=dumb`, and only while that frame fits the window (the
+    /// cursor cannot climb above the top row). An unknown height refuses
+    /// nothing. Lines wider than the window wrap into more rows than the
+    /// frame counts: that limit is the event repaint's too.
+    fn timer_redraws_in_place(&self) -> bool {
+        let fits = |rows: u16| usize::from(rows) > self.last_lines;
+        !self.screen.dumb && (self.screen.rows)().is_none_or(fits)
+    }
+
+    /// Whether the timer drives the live clock (#2010 · default on). The
+    /// run verb turns it off when the run's stamps keep a time base of
+    /// their own (`run.entropy: none | seeded`).
+    pub(super) fn set_live_clock(&mut self, on: bool) {
+        self.live_clock = on;
+    }
+
+    /// The run's cancellation: from the operator's ask on, the timer stops
+    /// repainting and every repaint until the terminal frame ends on the
+    /// [`CANCELLING`] line.
+    pub(super) fn set_cancel(&mut self, cancel: CancelCtx) {
+        self.cancel = Some(cancel);
+    }
+
+    /// The terminal facts timer repaints obey ([`Screen`]).
+    pub(super) fn set_screen(&mut self, screen: Screen) {
+        self.screen = screen;
+    }
+
+    /// The tasks that invoke `nika:prompt`: the live clock never draws one
+    /// running ([`RunView::set_prompt_tasks`]).
+    pub(super) fn set_prompt_tasks(&mut self, tasks: std::collections::BTreeSet<String>) {
+        self.view.set_prompt_tasks(tasks);
+    }
+
+    /// The operator asked to cancel and the run has not reached its
+    /// terminal frame (completed · failed · cancelled · paused).
+    fn cancelling(&self) -> bool {
+        self.cancel.as_ref().is_some_and(CancelCtx::is_cancelled)
+            && self.view.verdict.is_none()
+            && !self.view.cancelled
+            && self.view.paused_task.is_none()
     }
 
     /// Enable the shape tails on completed rows (the interactive-TTY
@@ -330,6 +471,7 @@ impl<W: Write> FoldSink<W> {
     /// `None` when no topology was injected or the wire law refuses the
     /// shape (the frame's own wave-column line covers that run).
     fn living_map(&self) -> Option<String> {
+        use crate::display::state::TaskState;
         let (doc, waves) = self.map.as_ref()?;
         let states: std::collections::BTreeMap<&str, &crate::display::state::TaskRow> = self
             .view
@@ -339,20 +481,29 @@ impl<W: Write> FoldSink<W> {
             .collect();
         let theme = self.theme;
         let tick = self.tick;
+        // The task the live clock draws running (#2010): its frames have
+        // not arrived, so its row is still pending, and the map draws it
+        // as the rows below do.
+        let live = self.view.in_flight().map(|(id, _)| id);
         // Zero-alloc live probe: the rows ARE the state — a 10 Hz repaint
         // asks, it never copies.
         let rows = self.view.rows();
         let running = |id: &str| {
-            rows.iter()
-                .any(|r| r.id == id && matches!(r.state, crate::display::state::TaskState::Running))
+            let row = rows.iter().find(|r| r.id == id);
+            live == Some(id) || row.is_some_and(|r| r.state == TaskState::Running)
         };
         let graph = crate::wires::wire_graph(doc, waves);
         crate::wires::render_with(
             &graph,
             theme,
             &move |id, verb| {
-                use crate::display::state::TaskState;
                 let row = states.get(id).copied();
+                if live == Some(id) {
+                    return (
+                        theme.verb_spin(Some(verb), tick),
+                        theme.paint(crate::display::theme::Role::Strong, id),
+                    );
+                }
                 match row.map(|r| &r.state) {
                     Some(TaskState::Running) => (
                         theme.verb_spin(Some(verb), tick),
@@ -411,7 +562,11 @@ impl<W: Write> FoldSink<W> {
             led.extend(lines);
             lines = led;
         }
-        let lines = self.with_try_door(lines);
+        let mut lines = self.with_try_door(lines);
+        if self.cancelling() {
+            let role = crate::display::theme::Role::Warn;
+            lines.push(format!("  {}", self.theme.paint(role, CANCELLING)));
+        }
         for line in &lines {
             writeln!(self.writer, "{line}")?;
         }
@@ -463,6 +618,9 @@ impl<W: Write> EventSink for FoldSink<W> {
         if self.error.is_some() {
             return;
         }
+        if self.opened.is_none() {
+            self.opened = Some((event.timestamp.unix_ms(), std::time::Instant::now()));
+        }
         self.view.apply(&event);
         // `Live` repaints in place (TTY cursor control) · `Plain`
         // narrates at settle (#321 · zero escapes) · `Quiet` folds
@@ -477,6 +635,10 @@ impl<W: Write> EventSink for FoldSink<W> {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod live_clock_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
@@ -831,6 +993,62 @@ mod tests {
         }
         let settled = fold.writer.len();
         fold.spin();
+        assert_eq!(fold.writer.len(), settled, "no churn after settle");
+    }
+
+    /// The live clock (#2010): mid-flight the stream is mute, so the
+    /// frame sat at `elapsed 0.0s` with the running task drawn pending
+    /// until it settled. Under reduced motion a timer beat repaints once a
+    /// second with the readout and the task dispatched first moving; a
+    /// settled screen never churns.
+    #[test]
+    fn the_timer_moves_the_clock_while_the_stream_is_mute() {
+        use nika_event::EventKind;
+        use nika_types::resource::{KeyValue, Value};
+        let at = |kind, ms, task: Option<&str>| {
+            let event = demo::bare_event(kind, ms);
+            match task {
+                Some(t) => event.with_field(KeyValue::new("task", Value::String(t.to_owned()))),
+                None => event,
+            }
+        };
+        let theme = Theme::new(false, false, false); // reduced motion
+        let mut fold = FoldSink::new(Vec::new(), theme, RenderMode::Live);
+        fold.set_plan(vec![vec!["slow".to_owned(), "quick".to_owned()]]);
+        fold.emit(at(EventKind::WorkflowStarted, 1_000, None));
+        fold.emit(at(EventKind::TaskScheduled, 1_001, Some("slow")));
+        fold.emit(at(EventKind::TaskScheduled, 1_001, Some("quick")));
+
+        let mute = fold.writer.len();
+        fold.spin_at(13_000);
+        let painted = String::from_utf8_lossy(&fold.writer[mute..]).into_owned();
+        assert!(painted.contains("elapsed 12.0s"), "{painted:?}");
+        assert!(
+            painted
+                .lines()
+                .any(|line| line.contains("slow") && line.contains("12.0s")),
+            "the task dispatched first runs with its own timer: {painted:?}"
+        );
+
+        let once = fold.writer.len();
+        fold.spin_at(13_500);
+        assert_eq!(
+            fold.writer.len(),
+            once,
+            "under reduced motion the timer repaints once a second"
+        );
+        fold.spin_at(14_000);
+        let next = String::from_utf8_lossy(&fold.writer[once..]).into_owned();
+        assert!(
+            next.contains("elapsed 13.0s"),
+            "the next second repaints its reading: {next:?}"
+        );
+
+        fold.emit(at(EventKind::TaskCompleted, 23_000, Some("slow")));
+        fold.emit(at(EventKind::TaskCompleted, 23_001, Some("quick")));
+        fold.emit(at(EventKind::WorkflowCompleted, 23_002, None));
+        let settled = fold.writer.len();
+        fold.spin_at(30_000);
         assert_eq!(fold.writer.len(), settled, "no churn after settle");
     }
 

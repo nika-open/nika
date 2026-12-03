@@ -366,11 +366,13 @@ fn presentation() -> nika_tui::model::Presentation {
     }
 }
 
-/// `TERM` as the renderer's probe reads it. The `disallowed_methods` ban on
-/// `std::env::var` routes SECRET lookups through the vault; a display
-/// capability variable is not a secret (the same allow `main.rs` carries).
+/// `TERM` as the renderer's probe reads it, and as the live `nika run` view
+/// reads it before a timer redraw (`TERM=dumb` draws no cursor motion). The
+/// `disallowed_methods` ban on `std::env::var` routes SECRET lookups through
+/// the vault; a display capability variable is not a secret (the same allow
+/// `main.rs` carries).
 #[allow(clippy::disallowed_methods)]
-fn term_name() -> Option<String> {
+pub(crate) fn term_name() -> Option<String> {
     std::env::var("TERM").ok()
 }
 

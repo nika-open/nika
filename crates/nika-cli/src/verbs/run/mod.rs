@@ -326,6 +326,7 @@ fn execute_and_ask(
         model_override,
         &carry,
         scoped,
+        cancel,
     );
     let mut verdict = thread::block_on_run(&rt, future, cancel);
     let mut legs = 0usize;
@@ -469,6 +470,7 @@ fn answered_leg(
         model_override,
         &carry,
         scoped,
+        cancel,
     );
     session
         .complete(thread::block_on_run(rt, future, cancel))
@@ -918,6 +920,7 @@ async fn execute(
     model_override: Option<&str>,
     carry: &str,
     scoped: bool,
+    cancel: &nika_types::cancel::CancelCtx,
 ) -> RunVerdict {
     // F-P3 · the run: declaration picks the event-identity seam:
     // `entropy: none | seeded(N)` mints deterministic stamps (replayable
@@ -963,6 +966,7 @@ async fn execute(
             model_override,
             carry,
             scoped,
+            cancel,
         )
         .await
     }
@@ -1180,12 +1184,14 @@ async fn execute_fold_lane(
     model_override: Option<&str>,
     carry: &str,
     scoped: bool,
+    cancel: &nika_types::cancel::CancelCtx,
 ) -> RunVerdict {
     let plan = plan_waves(wf, report);
     let map = (mode == RenderMode::Live && theme.accents)
         .then(|| (super::graph::project(wf, report), report.waves.clone()));
     let trace_recorded = !trace.is_disabled();
-    let (fold, spinner) = shared_fold(theme, mode, outputs, plan.clone(), map);
+    let prompts = heartbeat::prompt_tasks(wf);
+    let (fold, spinner) = shared_fold(theme, mode, outputs, plan.clone(), map, cancel);
     if let Ok(mut f) = fold.lock() {
         f.set_trace_recorded(trace_recorded);
         f.set_source_path(file);
@@ -1193,12 +1199,13 @@ async fn execute_fold_lane(
         if let Some(hint) = epilogue::explore_hint_line(theme, file) {
             f.set_explore_hint(hint);
         }
+        live_view_facts(&mut f, wf, prompts.clone());
     }
     // Plain's heartbeat keeps a piped local-model run from reading as a hang.
     let pulse = (mode == RenderMode::Plain).then(|| {
         let default_model =
             model_override.unwrap_or_else(|| wf.model.as_ref().map_or("", |m| m.value.as_str()));
-        heartbeat::shared(plan, heartbeat::task_labels(wf, default_model))
+        heartbeat::shared(plan, heartbeat::task_labels(wf, default_model), prompts)
     });
     let ticker = pulse.clone().map(heartbeat::spawn_ticker);
     let beat = heartbeat::HeartbeatSink::new(pulse);
@@ -1341,14 +1348,18 @@ fn fold_lane_verdict(
 /// the rider is a spawned task and the stdout guard is thread-bound;
 /// per-write locking is fine because every REDRAW rides one DEC-2026
 /// synchronized frame anyway. The shape tails ride the INTERACTIVE
-/// surface only; the braille beat spawns for Live + motion only (the
-/// fold re-checks both on every tick).
+/// surface only; the timer rider spawns for Live, with or without
+/// motion: the live clock moves either way (#2010), the braille phase
+/// only with motion (the fold re-checks both on every tick). Both the
+/// rider and the fold hold the run's `cancel`: the operator's ask stops
+/// the timer repaints, so the listener's notice stays on screen.
 fn shared_fold(
     theme: Theme,
     mode: RenderMode,
     outputs: bool,
     plan: Vec<Vec<String>>,
     map: Option<(crate::verbs::graph::GraphDoc, Vec<Vec<usize>>)>,
+    cancel: &nika_types::cancel::CancelCtx,
 ) -> (
     sink::SharedFold<std::io::Stdout>,
     Option<tokio::task::JoinHandle<()>>,
@@ -1361,11 +1372,39 @@ fn shared_fold(
     if mode == RenderMode::Live && outputs {
         fold.show_outputs(true);
     }
+    fold.set_cancel(cancel.clone());
     let fold = std::sync::Arc::new(std::sync::Mutex::new(fold));
-    let spinner = theme
-        .animate
-        .then(|| sink::spawn_spinner(std::sync::Arc::clone(&fold)));
+    let spinner = (mode == RenderMode::Live)
+        .then(|| sink::spawn_spinner(std::sync::Arc::clone(&fold), cancel.clone()));
     (fold, spinner)
+}
+
+/// What the live view's clock needs from the workflow and the terminal
+/// (#2010), all display-only: the prompts it never draws running, whether
+/// the run's stamps keep a time base of their own ([`stamps_own_time`]:
+/// the clock then stays off), and the screen facts timer repaints obey
+/// (`TERM=dumb` · the window's height, read per beat).
+fn live_view_facts(
+    fold: &mut FoldSink<std::io::Stdout>,
+    wf: &RawWorkflow,
+    prompts: std::collections::BTreeSet<String>,
+) {
+    fold.set_prompt_tasks(prompts);
+    fold.set_live_clock(!stamps_own_time(wf));
+    fold.set_screen(sink::Screen {
+        dumb: crate::verbs::session::term_name().as_deref() == Some("dumb"),
+        rows: nika_tui::terminal::window_rows,
+    });
+}
+
+/// Whether the run's stamps keep a time base of their own: `entropy: none`
+/// or `seeded` in `run:` stamps 10 ms per event whatever the time (the
+/// reading [`nika_runtime::RunSeams::stamper`] picks its stamper by), so
+/// `Instant` time added to the first stamp would contradict them (#2010).
+fn stamps_own_time(wf: &RawWorkflow) -> bool {
+    wf.run
+        .as_ref()
+        .is_some_and(|run| run.value.entropy_or_default().is_deterministic())
 }
 
 /// Run the workflow through a sink + map the outcome to an exit code.

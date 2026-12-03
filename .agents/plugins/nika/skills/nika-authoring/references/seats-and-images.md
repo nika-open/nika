@@ -108,6 +108,32 @@ outputs:
 Both expose `images[n].path`, so the steps after them do not change when the
 source does. Choosing a seat is still the effect-widening change above.
 
+### Which seat draws fastest
+
+Measured on 3 December 2026 on `nika 0.126.1 (de53dacf1)`:
+
+| Seat | Who draws | Model for the agent turn | One image (task time) | What comes back |
+|---|---|---|---|---|
+| `codex` | Codex's image tool (`gpt-image-2`) | `openai/gpt-6-luna`, effort `low` | 23 s to 34 s, four of four delivered | PNG bytes on the session, so `images.save` works |
+| `antigravity` | the `image-generator` subagent, which calls `generate_image` | `gemini/gemini-4-hydrogen`, effort `low` | 42 s to 209 s over nine renders on `gemini-4-neon` | a JPEG path only (next section) |
+| `claude-code` | nobody: Claude Code has no raster image tool | | | |
+
+The agent turn around the render is overhead. Give it the fastest model the
+seat offers, effort `low`, and a prompt that asks for exactly one tool call
+and a one-sentence reply.
+
+- **Model names.** `nika check` does not list a seat's models. The seat names
+  them in its `session/new` answer, and the trace's `access_selection` records
+  the one it confirmed. On Antigravity, a one-word turn took 4.5 s to 5.4 s on
+  `gemini-4-hydrogen` and 11 s to 25 s on `gemini-4-neon`. A draw refused on
+  quota took 14 s to 17 s on hydrogen and 38 s on neon.
+- **Codex size.** Codex picks the size: 1536×1024 by default, and 1254×1254
+  when the prompt asks for a square.
+- **Two at once.** Two Codex images under `for_each` with `max_parallel: 2`
+  took 65 s, against 23 s to 34 s for one alone. Both sessions ran at once,
+  and the second image still did not come sooner. Running two in parallel
+  saved no time in that run.
+
 ## What runs under `--model mock/echo`, and what needs the seat
 
 Measured on 0.125.0 with `nika check` only (no run, no seat session; check

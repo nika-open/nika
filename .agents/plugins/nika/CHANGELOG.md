@@ -165,7 +165,10 @@ subagent never retries a capacity error and its quota is not in `agy usage`,
 a seat turn that did not run needs `retry.on_codes`, and permits take no `~`.
 Its workflow returns the path or the generator's error under a `schema:`,
 refuses a file older than the run and copies the bytes with `nika:read` and
-`nika:write`.
+`nika:write`. A table now says which seat draws fastest. Codex sends the
+image bytes, so `images.save` keeps them, and four of four images took 23 s
+to 34 s with `openai/gpt-6-luna` at effort `low`. Antigravity's agent turn is
+fastest on `gemini-4-hydrogen`. Claude Code draws no raster image.
 
 ## 0.126.1 — 2026-12-03
 

@@ -40,7 +40,9 @@
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
-use nika_kernel::io::fs::{FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::io::fs::{
+    BoundedRead, FileMetadata, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn,
+};
 
 use crate::BuiltinFailure;
 use crate::permits::{FsAccess, FsBoundary, SEC_DENIED};
@@ -231,6 +233,20 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
 
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
         self.inner.canonicalize(path).await
+    }
+
+    /// The contained read: the same at-open re-judgment as every judged read, then the
+    /// backend's own contained walk, which refuses a link at any component rather than
+    /// resolving it, so there is no resolve-and-re-judge loop. An undeclared boundary judges
+    /// nothing and the walk still refuses every link.
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        if self.boundary.is_declared() {
+            self.boundary
+                .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Read)
+                .await
+                .map_err(|denied| PinError::Denied(denied).into_fs())?;
+        }
+        self.inner.read_contained(path, limit).await
     }
 }
 
@@ -635,5 +651,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&bytes[..], b"through-the-ancestor");
+    }
+
+    /// The contained read is judged as every judged read is, then walked without following
+    /// any link: the same inside ancestor link the pinned read follows is refused, and a path
+    /// outside the boundary is denied before anything is opened.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_contained_read_refuses_an_inside_ancestor_link_and_judges_first() {
+        use nika_kernel::io::fs::BoundedRead;
+        let scratch = Disposable::new(&[("allowed/real/a.txt", "through-the-ancestor")]);
+        std::os::unix::fs::symlink(
+            scratch.join("allowed/real"),
+            scratch.join("allowed/linkdir"),
+        )
+        .unwrap();
+        let boundary =
+            FsBoundary::declared(vec![format!("{}/allowed/**", scratch.0.display())], vec![]);
+        let judged = JudgedFs::new(&TokioFs, &boundary);
+        let read = judged
+            .read_contained(&scratch.join("allowed/real/a.txt"), 64)
+            .await;
+        assert!(
+            matches!(&read, Ok(BoundedRead::Whole(bytes)) if &bytes[..] == b"through-the-ancestor"),
+            "{read:?}"
+        );
+        let read = judged
+            .read_contained(&scratch.join("allowed/linkdir/a.txt"), 64)
+            .await;
+        assert!(
+            matches!(&read, Err(FsError::SymlinkRefused { path }) if path.ends_with("allowed/linkdir")),
+            "{read:?}"
+        );
+        let read = judged
+            .read_contained(&scratch.join("outside.txt"), 64)
+            .await;
+        let text = format!("{read:?}");
+        assert!(read.is_err() && text.contains(SEC_DENIED), "{text}");
     }
 }

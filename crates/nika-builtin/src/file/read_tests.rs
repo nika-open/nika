@@ -134,3 +134,127 @@ async fn read_valid_modes_and_file_failures_keep_their_contract() {
         );
     }
 }
+
+/// A backend whose contained read answers one scripted result and counts its calls; its
+/// plain reads are never expected.
+struct Contained(
+    std::sync::Mutex<Option<Result<BoundedRead, FsError>>>,
+    AtomicUsize,
+);
+
+impl Contained {
+    fn answering(result: Result<BoundedRead, FsError>) -> Self {
+        Self(std::sync::Mutex::new(Some(result)), AtomicUsize::new(0))
+    }
+}
+
+impl FsReadDyn for Contained {
+    async fn read(&self, path: &Path) -> Result<Bytes, FsError> {
+        panic!("a contained read never reads plainly: {}", path.display())
+    }
+
+    async fn read_to_string(&self, path: &Path) -> Result<String, FsError> {
+        panic!("a contained read never reads text: {}", path.display())
+    }
+
+    async fn exists(&self, _: &Path) -> bool {
+        false
+    }
+
+    async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        Ok(path.to_owned())
+    }
+
+    async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        assert_eq!((path, limit), (Path::new("refs/a.png"), 6));
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0
+            .lock()
+            .expect("script")
+            .take()
+            .expect("one contained read")
+    }
+}
+
+fn contained_args() -> Args {
+    args(json!({"path": "refs/a.png", "binary": true, CONTAINED_READ_ARG: 6}))
+}
+
+#[tokio::test]
+async fn a_contained_read_answers_whole_bytes_or_over_without_them() {
+    let fs = Contained::answering(Ok(BoundedRead::Whole(Bytes::from_static(&[0, 255, 128]))));
+    assert_eq!(
+        read(&fs, &contained_args()).await.expect("whole"),
+        json!({"bytes_base64": "AP+A", "len": 3})
+    );
+    let fs = Contained::answering(Ok(BoundedRead::Over { len: 7_340_032 }));
+    assert_eq!(
+        read(&fs, &contained_args()).await.expect("over"),
+        json!({"over": true, "len": 7_340_032})
+    );
+    assert_eq!(fs.1.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_contained_read_names_a_link_and_an_unheld_root_file_001() {
+    let refusals = [
+        (
+            FsError::SymlinkRefused {
+                path: "refs".to_owned(),
+            },
+            "NIKA-FILE-001",
+            "`refs`",
+        ),
+        (
+            FsError::RootUnavailable {
+                root: "/gone".to_owned(),
+                reason: "missing".to_owned(),
+            },
+            "NIKA-FILE-001",
+            "`/gone`",
+        ),
+        (
+            FsError::NotFound {
+                path: "refs/a.png".to_owned(),
+            },
+            "NIKA-BUILTIN-READ-001",
+            "refs/a.png",
+        ),
+        (
+            FsError::InvalidData {
+                path: "refs/a.png".to_owned(),
+                reason: "not a regular file".to_owned(),
+            },
+            "NIKA-BUILTIN-READ-002",
+            "regular",
+        ),
+    ];
+    for (refusal, code, named) in refusals {
+        let fs = Contained::answering(Err(refusal));
+        let error = read(&fs, &contained_args()).await.expect_err("refused");
+        assert_eq!(error.code, code, "{error:?}");
+        assert!(error.message.contains(named), "{error:?}");
+        assert_eq!(fs.1.load(Ordering::Relaxed), 1);
+    }
+}
+
+/// The internal argument narrows a binary read only: on a text read, or with a value that is
+/// no byte count, it is an argument error and the read seam is never called.
+#[tokio::test]
+async fn a_contained_read_needs_binary_and_a_byte_count() {
+    let fs = Contained::answering(Ok(BoundedRead::Over { len: 1 }));
+    for value in [
+        json!({"path": "refs/a.png", CONTAINED_READ_ARG: 6}),
+        json!({"path": "refs/a.png", "binary": false, CONTAINED_READ_ARG: 6}),
+        json!({"path": "refs/a.png", "binary": true, CONTAINED_READ_ARG: -1}),
+        json!({"path": "refs/a.png", "binary": true, CONTAINED_READ_ARG: "6"}),
+    ] {
+        let error = read(&fs, &args(value.clone())).await.expect_err("refused");
+        assert_eq!(error.code, "NIKA-INVOKE-002", "{value}: {error:?}");
+        assert!(
+            error.message.contains(CONTAINED_READ_ARG),
+            "{value}: {error:?}"
+        );
+    }
+    assert_eq!(fs.1.load(Ordering::Relaxed), 0);
+}

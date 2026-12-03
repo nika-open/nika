@@ -64,6 +64,7 @@ pub const nika_builtin::defs::TOOLS_EXPORT_VERSION: u32
 pub fn nika_builtin::defs::tool_defs() -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
 pub fn nika_builtin::defs::tools_json() -> serde_json::value::Value
 pub mod nika_builtin::file
+pub const nika_builtin::file::CONTAINED_READ_ARG: &str
 pub mod nika_builtin::image
 #[non_exhaustive] pub struct nika_builtin::image::ImageKeys
 pub nika_builtin::image::ImageKeys::gemini: core::option::Option<nika_kernel_core::infra::secret::Secret>

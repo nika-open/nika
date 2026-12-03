@@ -94,6 +94,14 @@ pub fn jq::eval_binding
 pub fn jq::guarded                       // one evaluation on a stack segment of its own
 #[non_exhaustive] pub struct jq::{Guarded, Segment}   // Segment::ctx()
 
+// the isolation seam (§6, "Where a run-time evaluation happens")
+pub trait jq::JqIsolation: Send + Sync { fn answer(&self, request: &[u8], cancel: &JqCancel) -> Result<Vec<u8>, JqNoAnswer>; }
+pub fn jq::{isolate, is_isolated, answer_isolated}
+pub fn jq::{eval_run_binding, answer_binding}          // a binding as request bytes, and its answer
+pub struct jq::{JqCancel, JqCancelOnDrop}              // new · cancel · is_cancelled · is_cancellable · watch · release · scope · current · on_drop
+pub const jq::{JQ_HELPER_READY, JQ_HELPER_PROTOCOL}; pub fn jq::jq_helper_ready(identity: &str) -> Vec<u8>;
+pub fn jq::{read_jq_frame, write_jq_frame, serve_jq_requests}
+
 #[non_exhaustive] pub enum TaskStatus · TerminalCause
 #[non_exhaustive] pub struct TaskRecord · TaskErrorRecord
 pub const fn legal
@@ -180,6 +188,62 @@ calling the upstream process-exiting unwrap helper. A runtime error keeps jq's
 message within `nika_cap::jq_error_within_bound` (nika-cap spec §3.4), as
 `nika:jq` does: jq quotes the value it failed on whole. Public-behavior tests
 enumerate this effect surface and drive the real rendered-size ceiling.
+
+### Where a run-time evaluation happens: the isolation seam
+
+A process may register one `jq::JqIsolation` (`jq::isolate`). The run-time
+evaluation sites then send each evaluation to it as bytes
+(`jq::answer_isolated`): an `extract:` binding (`jq::eval_run_binding`, called by the runtime's settle pass), the
+`nika:jq` builtin and the `mode: jq` extraction of `nika:fetch` (both in
+`nika-builtin`). The other side answers with the same evaluator
+(`jq::answer_binding`, `nika_builtin::data::jq_request`), so values, errors
+and their words are those of the in-process evaluation. A process that
+registers nothing evaluates in process, as before. The `nika` binary
+registers a pool of helper processes at start (`nika_exec_runner::JqPool`,
+[exec-runner](nika-exec-runner.md) §3.7); a library use of the SDK and the
+test binaries register nothing unless a test does so in a child of its own.
+The transform verifier of `nika-compile-cognition` evaluates in its own
+process, without the seam. The trial runs of `nika compile` (the rehearsal
+room of `nika-service-execution`) are runs: their `extract:` bindings are
+run-time evaluations, and use the pool when one is registered.
+
+**Why a process-wide registration, and not a kernel trait.** Where jq runs is
+decided once per process, by the binary (L4) at start, and does not vary
+between the runs of that process. The sites that consult it are synchronous
+evaluators in three crates at three layers (this L0 crate, `nika-builtin`
+L1.5, and the runtime's binding settle pass, which calls
+`eval_run_binding`). A kernel capability trait would be threaded through each
+of those call paths and carried by every run, to express a choice no run
+makes, and two runs of one process could then be handed different
+evaluators. The registration is a `OnceLock`: the first registration holds
+for the life of the process, a second one is refused (`isolate` returns
+`false`), and every run of the process evaluates the same way. A test that
+registers an isolation therefore does so in a child process of its own.
+
+**This L0 crate does no I/O for the seam.** It defines the trait, the
+request and answer encodings (`eval_run_binding`, `answer_binding`), the
+frames (a payload's length in 8 bytes, big-endian, then the payload), the
+ready line a helper writes first (`jq_helper_ready`: the protocol's words and
+version, `JQ_HELPER_PROTOCOL`, then the engine's version and build, so a pool
+can refuse a helper of another engine) and the cancellation an evaluation listens to
+(`JqCancel`). It opens no file, pipe or process, spawns no thread and reads
+no clock: `read_jq_frame`, `write_jq_frame` and `serve_jq_requests` read and
+write only the handles their caller passes (in the helper mode, the binary's
+own stdin and stdout). The isolation that starts, feeds and reaps processes
+is `JqPool`, in the L1 effect crate `nika-exec-runner`.
+
+**Cancellation.** An evaluation listens to the `JqCancel` current on its
+thread. A caller that may abandon it (a `nika:jq` or `mode: jq` evaluation,
+whose future a task's timeout or a run's cancellation drops) runs it in
+`JqCancel::scope` and holds `JqCancel::on_drop`. One evaluation listens to a
+`JqCancel` at a time: a second `JqCancel::watch` before the `release`
+replaces the stop the first one kept, so each `nika:jq` and `mode: jq` call
+makes a cancellation of its own. Outside any scope the
+current cancellation is one nothing can cancel
+(`JqCancel::is_cancellable` is false): an `extract:` binding is evaluated
+there, after its task's attempt, and an isolation must never make it wait
+for a helper, since its thread may be the one the timers that would free a
+helper run on.
 
 ### The stack one jq evaluation runs on
 

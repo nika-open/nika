@@ -24,7 +24,9 @@ jaq-std     = { workspace = true }   # jq stdlib filters (map · select · add �
 stacker     = { workspace = true }   # jq/guard.rs: one jq evaluation's own stack segment, on the SAME thread (no spawn · memory only, no I/O · keeps unsafe forbid)
 miette      = { workspace = true }
 serde       = { workspace = true }   # TerminalCause wire form (snake_case · spec 13) — FCI-003-pinned against as_str()
-serde_json  = { workspace = true }
+# float_roundtrip: a value read back from a jq helper's answer, or a request's input read by the
+# helper, is the double that was written (the in-process evaluator reads its own output the same).
+serde_json  = { workspace = true, features = ["float_roundtrip"] }
 thiserror   = { workspace = true }
 
 [features]

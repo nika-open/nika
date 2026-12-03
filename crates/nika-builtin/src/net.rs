@@ -217,7 +217,11 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         },
         jq_clock,
     };
-    let body = tokio::task::spawn_blocking(move || plan.run(C))
+    // Dropping this future cancels a `mode: jq` extraction: the helper process evaluating it
+    // (a registered `nika_dataflow::jq` isolation) is closed.
+    let cancel = nika_dataflow::jq::JqCancel::new();
+    let _cancelled_on_drop = cancel.on_drop();
+    let body = tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(C)))
         .await
         .map_err(|e| BuiltinFailure::new(C, format!("extraction task failed: {e}")))
         .and_then(|result| result)

@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: c4e305811a08ce21c3c2daaf5ca4c6ff3bb16eb9c971b391ce547628783a67bc
+  aggregate_sha256: ee68f9f2e28a4e12de2919f31df4c0617633cf7c382c0df4ab62333580345f8e
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"

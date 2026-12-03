@@ -3,9 +3,12 @@
 
 //! The live clock (#2010): a task's frames reach the fold only when it settles, so the stream
 //! is mute while it runs and the live frame used to read `elapsed 0.0s` with every task
-//! pending. The run verb's timer sets the reader's wall clock on the view: the readout and the
-//! task certainly running move with it, and a view that reached its terminal frame reads as
-//! if no clock had ever been set.
+//! pending. The run verb's timer sets its clock on the view (`Instant` time since the first
+//! frame arrived, added to that frame's stamp): the readout and the task the runtime
+//! dispatched first move with it, a prompt is never drawn running, and a view that reached its
+//! terminal frame reads as if no clock had ever been set.
+
+use std::collections::BTreeSet;
 
 use super::*;
 use crate::render::frame;
@@ -171,4 +174,51 @@ fn a_failed_or_paused_run_ignores_the_clock() {
     ));
     assert!(!paused.set_live_now(9_000));
     assert_eq!(paused.in_flight(), None);
+}
+
+/// `confirm` (a `nika:prompt`) and `research` dispatch together. With nothing to bind, the
+/// prompt parks the run at the end of its wave without a frame while `research` runs: the clock
+/// draws `research` running, never the prompt, and a prompt left alone in its wave is parked,
+/// not running.
+#[test]
+fn a_prompt_at_the_head_of_its_wave_is_never_drawn_running() {
+    let mut view = RunView::new();
+    view.set_plan(vec![vec!["confirm".to_owned(), "research".to_owned()]]);
+    view.set_prompt_tasks(BTreeSet::from(["confirm".to_owned()]));
+    view.apply(&ev_at(
+        EventKind::WorkflowStarted,
+        1_000,
+        &[("workflow", s("probe"))],
+    ));
+    for task in ["confirm", "research"] {
+        view.apply(&ev_at(
+            EventKind::TaskScheduled,
+            1_001,
+            &[("task", s(task))],
+        ));
+    }
+    assert!(view.set_live_now(31_000));
+    assert_eq!(view.in_flight(), Some(("research", 30_000)));
+
+    let lines = frame(&view, &PLAIN, 0);
+    let pending = PLAIN.glyph(TaskState::Pending, 0);
+    let running = PLAIN.glyph(TaskState::Running, 0);
+    let research = row_line(&lines, "research");
+    assert!(
+        research.contains(&running) && research.contains("30.0s"),
+        "{research:?}"
+    );
+    let confirm = row_line(&lines, "confirm");
+    assert!(
+        confirm.contains(&pending) && !confirm.contains("30.0s"),
+        "{confirm:?}"
+    );
+
+    settle(&mut view, "research", 1_002, 31_000);
+    assert!(view.set_live_now(32_000));
+    assert_eq!(
+        view.in_flight(),
+        None,
+        "a prompt alone in its wave is parked, not running"
+    );
 }

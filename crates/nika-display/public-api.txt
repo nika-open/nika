@@ -3377,7 +3377,6 @@ pub fn nika_display::state::RunView::child(&self, id: &str) -> core::option::Opt
 pub fn nika_display::state::RunView::done_count(&self) -> usize
 pub fn nika_display::state::RunView::failed_count(&self) -> usize
 pub fn nika_display::state::RunView::harness_media(&self, task: &str) -> core::option::Option<&str>
-pub fn nika_display::state::RunView::in_flight(&self) -> core::option::Option<(&str, u64)>
 pub fn nika_display::state::RunView::input_origin_note(&self, row: &nika_display::state::TaskRow) -> core::option::Option<alloc::string::String>
 pub fn nika_display::state::RunView::integrity_note(&self, row: &nika_display::state::TaskRow) -> core::option::Option<alloc::string::String>
 pub fn nika_display::state::RunView::last_ts_ms(&self) -> core::option::Option<i64>
@@ -3385,7 +3384,6 @@ pub fn nika_display::state::RunView::new() -> Self
 pub fn nika_display::state::RunView::plan(&self) -> core::option::Option<&[alloc::vec::Vec<alloc::string::String>]>
 pub fn nika_display::state::RunView::recovered_count(&self) -> usize
 pub fn nika_display::state::RunView::rows(&self) -> &[nika_display::state::TaskRow]
-pub fn nika_display::state::RunView::set_live_now(&mut self, now_ms: i64) -> bool
 pub fn nika_display::state::RunView::set_plan(&mut self, waves: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>)
 pub fn nika_display::state::RunView::workflow_outputs(&self) -> core::option::Option<&nika_display::run_story::Outputs>
 impl nika_display::state::RunView
@@ -3396,6 +3394,10 @@ pub fn nika_display::state::RunView::cleanup_task(&self, event: &nika_event::eve
 pub fn nika_display::state::RunView::main_task_count(&self) -> usize
 impl nika_display::state::RunView
 pub fn nika_display::state::RunView::harness_tool_calls(&self, task: &str) -> core::option::Option<&str>
+impl nika_display::state::RunView
+pub fn nika_display::state::RunView::in_flight(&self) -> core::option::Option<(&str, u64)>
+pub fn nika_display::state::RunView::set_live_now(&mut self, now_ms: i64) -> bool
+pub fn nika_display::state::RunView::set_prompt_tasks(&mut self, tasks: alloc::collections::btree::set::BTreeSet<alloc::string::String>)
 impl core::default::Default for nika_display::state::RunView
 pub fn nika_display::state::RunView::default() -> nika_display::state::RunView
 impl core::fmt::Debug for nika_display::state::RunView

@@ -31,6 +31,25 @@ another route for the whole run (spec 01 §run):
   the whole contract. Adding a seat route is therefore an effect-widening
   change: propose it in one line, never add it in silence.
 
+## Generate one image through Antigravity
+
+Start with one `.nika` file, one required prompt input, one `agent:` task,
+and `run.access: { via: antigravity, protocol: acp, fallback: none }`.
+Antigravity runs its own image tool and returns a local image path in its final
+message. Nine live draws on CLI 1.5.22 produced JPEGs. Ask for the generated file's absolute path, accept JPEG, PNG or WebP, and expose it as a string
+in the task output. A reported path can be checked on the machine that ran
+the agent. The complete [single-file example](https://github.com/nika-open/nika/blob/main/docs/usage/harness-agents.md)
+shows the input, schema and `nika run … --var 'prompt=…'` invocation.
+Use `images.save` with a seat that emits image bytes on ACP.
+
+Check the executable that will run the workflow: `nika --version` includes
+its commit, and `nika check FILE --native-strict --json` reports readiness.
+The published v0.126.1 tag predates the Antigravity seat added in #2000.
+Two builds can report 0.126.1 and accept different seats. When a seat is
+unknown, inspect the build and its release before proposing a bridge or
+changing the workflow. A successful dry run validates the plan; a live
+image test also needs the actual agent and an image file it created.
+
 ## Seat images: `agent.images`
 
 An `agent:` task on a seat can keep the images the application draws during

@@ -27,6 +27,7 @@
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 
+use crate::ComposedCall;
 use crate::analyzer::{Edge, EdgeKind, Route};
 
 /// One refused route — a net-effecting source, an `exec:` sink, and the
@@ -47,25 +48,51 @@ impl OrderFinding {
     pub const WIRE_CODE: &'static str = "NIKA-SEC-015";
 }
 
-/// Whether this action reaches the network — `nika:fetch` · `nika:notify`
-/// over a webhook · any URL-reaching builtin. The ONE effect table
-/// answers; an `mcp:` server is fail-closed, as everywhere else.
-fn net_effecting(action: &RawAction) -> bool {
-    let RawAction::Invoke(inv) = action else {
-        return false;
+/// Whether this action reaches the network by itself — `nika:fetch` ·
+/// `nika:notify` over a webhook (a `channel:` that is not a literal counts
+/// as one: [`notify_channel_is_not_a_literal`]) · any URL-reaching builtin ·
+/// an `agent:` whose whitelist admits one (its loop may fetch, and its answer
+/// carries what it read). The ONE effect table answers; an `mcp:` server is
+/// fail-closed, as everywhere else. A child-workflow call answers through
+/// its closure ([`ComposedCall::net`]), never here.
+pub(crate) fn net_effecting(action: &RawAction) -> bool {
+    let inv = match action {
+        RawAction::Invoke(inv) => inv,
+        RawAction::Agent(agent) => return crate::trifecta::agent_reaches_net(&agent.tools),
+        _ => return false,
     };
     let Some(tool) = inv.tool() else {
-        return false; // a child-workflow call — spec 14 owns its boundary
+        return false; // a child-workflow call — its closure answers
     };
     let id = tool.value.as_str();
     if id.starts_with("mcp:") {
         return true;
     }
     let args = inv.args.as_ref().map(|a| &a.value);
+    if id == "nika:notify" && notify_channel_is_not_a_literal(args) {
+        return true;
+    }
     matches!(
         nika_cap::builtin_effect(id, args),
         Some(nika_cap::BuiltinEffect::Net { .. })
     )
+}
+
+/// A `nika:notify` whose `channel:` is present but not a literal: a string
+/// that holds `${{ }}` anywhere, or a value that is not a string. The effect
+/// table leaves such a call unclassified (the run resolves the channel), but
+/// the run may resolve it to the webhook, and an unconditional law cannot let
+/// a run value choose: the order law counts it as the webhook (fail-closed).
+/// A literal channel other than `webhook` stays no source.
+fn notify_channel_is_not_a_literal(args: Option<&serde_json::Value>) -> bool {
+    args.and_then(|a| a.get("channel"))
+        .is_some_and(|c| c.as_str().is_none_or(|s| s.contains("${{")))
+}
+
+/// The child call a composed check resolved for task `i`, if it is one.
+fn call_at<'a>(wf: &RawWorkflow, calls: &'a [ComposedCall], i: usize) -> Option<&'a ComposedCall> {
+    let task = &wf.tasks.get(i)?.value;
+    crate::trifecta::listed_call(calls, &task.id.value, &task.action)
 }
 
 /// Judge the order law over the derived graph.
@@ -77,45 +104,140 @@ fn net_effecting(action: &RawAction) -> bool {
 /// shells after a fetch is the same defect wearing a different key. That
 /// distinction is exactly the blind spot the `on_finally` rewrite closed
 /// in the IFC pass; it is not re-opened here.
+///
+/// A child call a composed check resolved stands for its closure (spec
+/// 14): a source when the closure reaches the network, a shell when it
+/// holds an `exec:`, and refused by itself when the closure breaks the law
+/// on its own (an unresolvable child is all three, fail-closed). A call
+/// `calls` does not list is judged by its own bytes: neither end.
 #[must_use]
-pub(crate) fn scan_order(wf: &RawWorkflow, edges: &[Edge]) -> Vec<OrderFinding> {
-    let sources: Vec<usize> = (0..wf.tasks.len())
-        .filter(|&i| net_effecting(&wf.tasks[i].value.action))
+pub(crate) fn scan_order(
+    wf: &RawWorkflow,
+    edges: &[Edge],
+    calls: &[ComposedCall],
+) -> Vec<OrderFinding> {
+    let n = wf.tasks.len();
+    let mut out: Vec<OrderFinding> = (0..n)
+        .filter_map(|i| {
+            let call = call_at(wf, calls, i)?;
+            let why = call.shell_after_net.as_deref()?;
+            Some(own_violation(
+                &wf.tasks[i].value.id.value,
+                why,
+                call.order_guessed.shell_after_net,
+            ))
+        })
         .collect();
-    if sources.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
+    let sources = (0..n).filter(|&i| {
+        net_effecting(&wf.tasks[i].value.action)
+            || call_at(wf, calls, i).is_some_and(|c| c.net.is_some())
+    });
     for source in sources {
-        for r in crate::analyzer::witness_routes(edges, wf.tasks.len(), source) {
-            if !matches!(wf.tasks[r.sink].value.action, RawAction::Exec(_)) {
-                continue;
+        for r in crate::analyzer::witness_routes(edges, n, source) {
+            let sink_call = call_at(wf, calls, r.sink);
+            let shell = matches!(wf.tasks[r.sink].value.action, RawAction::Exec(_))
+                || sink_call.is_some_and(|c| c.shell.is_some());
+            if shell {
+                out.push(route_violation(
+                    wf,
+                    &r,
+                    source,
+                    call_at(wf, calls, source),
+                    sink_call,
+                ));
             }
-            let route = r
-                .hops
-                .iter()
-                .map(|&i| format!("`{}`", wf.tasks[i].value.id.value))
-                .collect::<Vec<_>>()
-                .join(" → ");
-            let (from, to) = (
-                wf.tasks[source].value.id.value.clone(),
-                wf.tasks[r.sink].value.id.value.clone(),
-            );
-            let (claim, cut) = route_claim(wf, &r, &from, &to);
-            out.push(OrderFinding {
-                detail: format!(
-                    "the order law · {claim} — {route}. Content the workflow did \
-                     not author must not reach a shell: this holds with no block \
-                     declaring it and none able to disable it. Fix: do the work \
-                     in a builtin (`nika:jq` · `nika:grep`) instead of a shell, \
-                     or {cut}."
-                ),
-                source: from,
-                sink: to,
-            });
         }
     }
     out
+}
+
+/// The refusal of a call whose closure breaks the law by itself: the call
+/// is both ends, and the witness is the route inside it. When the route
+/// stands for a workflow the check could not resolve (`guessed`), the words
+/// say it MAY run a shell: the refusal is fail-closed, not a finding.
+fn own_violation(id: &str, why: &str, guessed: bool) -> OrderFinding {
+    let (claim, fix) = if guessed {
+        (
+            "calls a workflow the check cannot resolve, so it may run a shell downstream of \
+             the network by itself (fail-closed)",
+            "make the child resolvable (its own `nika check` names why), or call one that \
+             resolves",
+        )
+    } else {
+        (
+            "calls a workflow that runs a shell downstream of the network by itself",
+            "repair the child, whose own `nika check` names the route, or call one that \
+             resolves",
+        )
+    };
+    OrderFinding {
+        detail: format!(
+            "the order law · `{id}` {claim}: {why} (spec 14: a call stands for its child's \
+             body). Content the workflow did not author must not reach a shell: this holds \
+             with no block declaring it and none able to disable it. Fix: {fix}."
+        ),
+        source: id.to_owned(),
+        sink: id.to_owned(),
+    }
+}
+
+/// The refusal of one route from a net-effecting `source` to a shell, each
+/// end that is a child call named through the child task behind it.
+fn route_violation(
+    wf: &RawWorkflow,
+    r: &Route,
+    source: usize,
+    source_call: Option<&ComposedCall>,
+    sink_call: Option<&ComposedCall>,
+) -> OrderFinding {
+    let route = r
+        .hops
+        .iter()
+        .map(|&i| format!("`{}`", wf.tasks[i].value.id.value))
+        .collect::<Vec<_>>()
+        .join(" → ");
+    let (from, to) = (
+        wf.tasks[source].value.id.value.clone(),
+        wf.tasks[r.sink].value.id.value.clone(),
+    );
+    let guessed = (
+        source_call.is_some_and(|c| c.order_guessed.net),
+        sink_call.is_some_and(|c| c.order_guessed.shell),
+    );
+    let (claim, cut) = route_claim(wf, r, (&from, &to), guessed);
+    let net_tail = source_call
+        .and_then(|c| Some((c.net.as_deref()?, c.order_guessed.net)))
+        .map(|(why, guessed)| {
+            let claim = if guessed {
+                "a workflow the check cannot resolve, which may reach the network (fail-closed)"
+            } else {
+                "a workflow that reaches the network"
+            };
+            format!(" `{from}` calls {claim}: {why} (spec 14: a call stands for its child's body).")
+        })
+        .unwrap_or_default();
+    let shell_tail = sink_call
+        .and_then(|c| Some((c.shell.as_deref()?, c.order_guessed.shell)))
+        .map(|(why, guessed)| {
+            let claim = if guessed {
+                "a workflow the check cannot resolve, which may run a shell (fail-closed)"
+            } else {
+                "a workflow that runs a shell"
+            };
+            format!(" `{to}` calls {claim}: {why} (spec 14: a call stands for its child's body).")
+        })
+        .unwrap_or_default();
+    OrderFinding {
+        detail: format!(
+            "the order law · {claim} — {route}.{net_tail}{shell_tail} Content the workflow did \
+             not author must not reach a shell: this holds with no block \
+             declaring it and none able to disable it. Fix: do the work \
+             in a builtin (`nika:jq` · `nika:grep`) instead of a shell, \
+             or {cut}."
+        ),
+        source: from,
+        sink: to,
+    }
 }
 
 /// The claim and the repair, matched to the edge kinds the route CROSSED.
@@ -143,11 +265,27 @@ pub(crate) fn scan_order(wf: &RawWorkflow, edges: &[Edge]) -> Vec<OrderFinding> 
 /// precisely because content also travels where no edge does (a file the
 /// fetch wrote, an environment the shell inherits). The sentence says
 /// what the graph shows, and the repair names a hop the author wrote.
-fn route_claim(wf: &RawWorkflow, r: &Route, from: &str, to: &str) -> (String, String) {
+///
+/// An end that stands for a workflow the check cannot resolve is a guess
+/// (`guessed` = the source's net, the sink's shell): the claim says the call
+/// MAY have fetched or MAY shell, never that it did, and the repair for a
+/// guessed source names what the call returns, not a fetched value.
+fn route_claim(
+    wf: &RawWorkflow,
+    r: &Route,
+    (from, to): (&str, &str),
+    (net_guess, shell_guess): (bool, bool),
+) -> (String, String) {
     let Some(hop) = r.kinds.iter().position(|k| !k.carries_value()) else {
+        let shells = if shell_guess { "may shell" } else { "shells" };
+        let (fetched, value) = if net_guess {
+            ("may have fetched", format!("what `{from}` returns"))
+        } else {
+            ("fetched", "the fetched value".to_owned())
+        };
         return (
-            format!("`{to}` shells on content `{from}` fetched"),
-            format!("cut the route so the fetched value never reaches `{to}`"),
+            format!("`{to}` {shells} on content `{from}` {fetched}"),
+            format!("cut the route so {value} never reaches `{to}`"),
         );
     };
     let mut over: Vec<&str> = Vec::new();
@@ -442,5 +580,177 @@ mod tests {
     #[test]
     fn the_wire_code_is_the_spec_row() {
         assert_eq!(crate::OrderFinding::WIRE_CODE, "NIKA-SEC-015");
+    }
+
+    /// An agent's loop may fetch, and its answer carries what it read: an
+    /// agent whose whitelist admits `nika:fetch` is a net-effecting task,
+    /// and the shell that binds its answer is refused (the spec's
+    /// `core/order/003`).
+    #[test]
+    fn an_agent_that_can_fetch_is_a_net_source() {
+        let r = report(&format!(
+            "nika: t\nmodel: mock/echo\n{PERMITS}tasks:\n  browse:\n    \
+             agent: {{ prompt: \"read https://example.com/data\", tools: [\"nika:fetch\"] }}\n  \
+             act:\n    with: {{ page: \"${{{{ tasks.browse.output }}}}\" }}\n    \
+             exec: {{ command: [\"echo\", \"${{{{ with.page }}}}\"] }}\n"
+        ));
+        assert_eq!(r.order_findings.len(), 1, "{:?}", r.order_findings);
+        let f = &r.order_findings[0];
+        assert_eq!((f.source.as_str(), f.sink.as_str()), ("browse", "act"));
+        assert!(f.detail.contains("`browse` → `act`"), "{}", f.detail);
+        let row = r
+            .findings
+            .iter()
+            .find(|f| f.code.as_deref() == Some("NIKA-SEC-015"))
+            .expect("the unified list carries the coded row");
+        assert_eq!((row.kind, row.gate), ("order", "ORDER"));
+        assert_eq!(row.task.as_deref(), Some("act"));
+        assert!(!r.is_clean(), "an unconditional law refuses the file");
+    }
+
+    /// A glob covering a network builtin and an MCP server (fail-closed)
+    /// admit the network too; a negated entry admits nothing.
+    #[test]
+    fn an_agent_whitelist_reaches_the_network_through_a_glob_or_a_server() {
+        let with_tools = |tools: &str, grant: &str| {
+            report(&format!(
+                "nika: t\nmodel: mock/echo\npermits:\n  exec: [\"echo\"]\n  \
+                 net: {{ http: [\"example.com\"] }}\n  tools: [{grant}]\ntasks:\n  browse:\n    \
+                 agent: {{ prompt: \"read the news\", tools: [{tools}] }}\n  \
+                 act:\n    with: {{ page: \"${{{{ tasks.browse.output }}}}\" }}\n    \
+                 exec: {{ command: [\"echo\", \"${{{{ with.page }}}}\"] }}\n"
+            ))
+        };
+        for (tools, grant) in [
+            ("\"nika:*\"", "\"nika:*\""),
+            ("\"mcp:browser/*\"", "\"mcp:browser/*\""),
+            ("\"nika:notify\"", "\"nika:notify\""),
+        ] {
+            let r = with_tools(tools, grant);
+            assert!(r.conformance.is_empty(), "{tools}: {:?}", r.conformance);
+            let pairs: Vec<(&str, &str)> = r
+                .order_findings
+                .iter()
+                .map(|f| (f.source.as_str(), f.sink.as_str()))
+                .collect();
+            assert_eq!(pairs, [("browse", "act")], "{tools}");
+        }
+        let r = with_tools("\"!nika:fetch\", \"nika:jq\"", "\"nika:jq\"");
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert!(r.order_findings.is_empty(), "{:?}", r.order_findings);
+    }
+
+    /// The whitelist is read with the runtime's own matcher (spec 02): a `*`
+    /// anywhere in a name, `**` across separators, the last matching rule
+    /// deciding. What the agent can call at run is what the check judges.
+    #[test]
+    fn an_agent_whitelist_is_read_with_the_runtime_matcher() {
+        let pairs = |tools: &str| {
+            let r = report(&format!(
+                "nika: t\nmodel: mock/echo\npermits:\n  exec: [\"echo\"]\n  \
+                 net: {{ http: [\"example.com\"] }}\n  tools: [\"nika:*\"]\ntasks:\n  browse:\n    \
+                 agent: {{ prompt: \"read the news\", tools: [{tools}] }}\n  \
+                 act:\n    with: {{ page: \"${{{{ tasks.browse.output }}}}\" }}\n    \
+                 exec: {{ command: [\"echo\", \"${{{{ with.page }}}}\"] }}\n"
+            ));
+            assert!(r.conformance.is_empty(), "{tools}: {:?}", r.conformance);
+            r.order_findings
+                .iter()
+                .map(|f| (f.source.clone(), f.sink.clone()))
+                .collect::<Vec<_>>()
+        };
+        let refused = [("browse".to_owned(), "act".to_owned())];
+        assert_eq!(pairs("\"nika:**\""), refused, "`**` admits `nika:fetch`");
+        assert_eq!(
+            pairs("\"nika:f*\""),
+            refused,
+            "`nika:f*` admits `nika:fetch`"
+        );
+        assert_eq!(pairs("\"**\""), refused, "`**` admits every tool");
+        assert!(
+            pairs("\"nika:*\", \"!nika:fetch\", \"!nika:notify\"").is_empty(),
+            "the later negations take both network builtins back"
+        );
+        assert!(
+            pairs("\"*\"").is_empty(),
+            "a bare `*` admits no namespaced tool"
+        );
+        assert_eq!(
+            pairs("\"!nika:fetch\", \"nika:*\""),
+            refused,
+            "a later rule wins over an earlier negation"
+        );
+    }
+
+    /// `nika:notify` reaches the network on the webhook channel. A
+    /// `channel:` that is not a literal may name the webhook at run, and an
+    /// unconditional law cannot let a run value choose: it counts as the
+    /// webhook (fail-closed). A literal other channel is no source here; the
+    /// ARGS lane judges the channel itself.
+    #[test]
+    fn a_notify_whose_channel_is_not_a_literal_is_a_net_source() {
+        let pairs = |channel: &str| {
+            let r = report(&format!(
+                "nika: t\ninputs:\n  ch: {{ type: string, default: \"webhook\" }}\npermits:\n  \
+                 exec: [\"echo\"]\n  tools: [\"nika:notify\"]\ntasks:\n  ping:\n    invoke:\n      \
+                 tool: \"nika:notify\"\n      args: {{ {channel}target: \
+                 \"https://hooks.example.com/run\", message: \"started\" }}\n  act:\n    \
+                 after: {{ ping: success }}\n    exec: {{ command: [\"echo\", \"done\"] }}\n"
+            ));
+            r.order_findings
+                .iter()
+                .map(|f| (f.source.clone(), f.sink.clone()))
+                .collect::<Vec<_>>()
+        };
+        let refused = [("ping".to_owned(), "act".to_owned())];
+        assert_eq!(pairs(""), refused, "an absent channel is the webhook");
+        assert_eq!(pairs("channel: webhook, "), refused, "the literal webhook");
+        assert_eq!(
+            pairs("channel: \"${{ inputs.ch }}\", "),
+            refused,
+            "a templated channel may name the webhook at run"
+        );
+        assert_eq!(
+            pairs("channel: \"web${{ inputs.ch }}\", "),
+            refused,
+            "a string that holds `${{ }}` anywhere is no literal"
+        );
+        assert_eq!(
+            pairs("channel: 5, "),
+            refused,
+            "a channel that is no string is no literal either"
+        );
+        assert!(
+            pairs("channel: slack, ").is_empty(),
+            "a literal other channel is no source"
+        );
+        assert!(pairs("channel: desktop, ").is_empty(), "nor is `desktop`");
+    }
+
+    /// No false positive: a pure-compute whitelist reaches nothing.
+    #[test]
+    fn an_agent_with_only_jq_is_not_a_net_source() {
+        let r = report(
+            "nika: t\nmodel: mock/echo\npermits:\n  exec: [\"echo\"]\n  tools: [\"nika:jq\"]\n\
+             tasks:\n  think:\n    agent: { prompt: \"reshape this data\", tools: [\"nika:jq\"] }\n  \
+             act:\n    with: { s: \"${{ tasks.think.output }}\" }\n    \
+             exec: { command: [\"echo\", \"${{ with.s }}\"] }\n",
+        );
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert!(r.order_findings.is_empty(), "{:?}", r.order_findings);
+    }
+
+    /// An agent is never a shell for this law (a seat that runs commands is
+    /// owed a ruling): an agent downstream of a fetch is not refused here.
+    #[test]
+    fn an_agent_downstream_of_a_fetch_is_not_a_shell() {
+        let r = report(&format!(
+            "nika: t\nmodel: mock/echo\n{PERMITS}tasks:\n  fetch_page:\n    invoke:\n      \
+             tool: \"nika:fetch\"\n      args: {{ url: \"https://example.com/data\" }}\n  \
+             think:\n    with: {{ page: \"${{{{ tasks.fetch_page.output }}}}\" }}\n    \
+             agent: {{ prompt: \"summarize ${{{{ with.page }}}}\", tools: [\"nika:fetch\"] }}\n"
+        ));
+        assert!(r.conformance.is_empty(), "{:?}", r.conformance);
+        assert!(r.order_findings.is_empty(), "{:?}", r.order_findings);
     }
 }

@@ -931,6 +931,39 @@ impl<T> core::clone::CloneToUninit for nika_cap::TaintWitness where T: core::clo
 pub unsafe fn nika_cap::TaintWitness::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::TaintWitness
 pub fn nika_cap::TaintWitness::from(t: T) -> T
+pub struct nika_cap::ToolWhitelist
+impl nika_cap::ToolWhitelist
+pub fn nika_cap::ToolWhitelist::admits(&self, tool: &str) -> bool
+pub fn nika_cap::ToolWhitelist::author_rank(&self, tool: &str) -> usize
+pub fn nika_cap::ToolWhitelist::is_empty(&self) -> bool
+pub fn nika_cap::ToolWhitelist::may_admit_prefixed(&self, prefix: &str) -> bool
+pub fn nika_cap::ToolWhitelist::new<S: core::convert::AsRef<str>>(patterns: impl core::iter::traits::collect::IntoIterator<Item = S>) -> Self
+impl core::clone::Clone for nika_cap::ToolWhitelist
+pub fn nika_cap::ToolWhitelist::clone(&self) -> nika_cap::ToolWhitelist
+impl core::fmt::Debug for nika_cap::ToolWhitelist
+pub fn nika_cap::ToolWhitelist::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T, U> core::convert::Into<U> for nika_cap::ToolWhitelist where U: core::convert::From<T>
+pub fn nika_cap::ToolWhitelist::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::ToolWhitelist where U: core::convert::Into<T>
+pub type nika_cap::ToolWhitelist::Error = core::convert::Infallible
+pub fn nika_cap::ToolWhitelist::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::ToolWhitelist where U: core::convert::TryFrom<T>
+pub type nika_cap::ToolWhitelist::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::ToolWhitelist::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::ToolWhitelist where T: core::clone::Clone
+pub type nika_cap::ToolWhitelist::Owned = T
+pub fn nika_cap::ToolWhitelist::clone_into(&self, target: &mut T)
+pub fn nika_cap::ToolWhitelist::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::ToolWhitelist where T: 'static + ?core::marker::Sized
+pub fn nika_cap::ToolWhitelist::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::ToolWhitelist where T: ?core::marker::Sized
+pub fn nika_cap::ToolWhitelist::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::ToolWhitelist where T: ?core::marker::Sized
+pub fn nika_cap::ToolWhitelist::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::ToolWhitelist where T: core::clone::Clone
+pub unsafe fn nika_cap::ToolWhitelist::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::ToolWhitelist
+pub fn nika_cap::ToolWhitelist::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::TrifectaMitigation
 pub nika_cap::TrifectaMitigation::gate: alloc::string::String
 pub nika_cap::TrifectaMitigation::sink: alloc::string::String
@@ -1189,6 +1222,7 @@ pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static s
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool
 pub fn nika_cap::trifecta_verdict(permits: &nika_cap::Permits, subjects: &[nika_cap::TrifectaSubject], witnesses: &[nika_cap::TaintWitness], topo_order: &[usize]) -> nika_cap::TrifectaVerdict
 pub fn nika_cap::unbound_fs_args(tool: &str, args: core::option::Option<&serde_json::value::Value>, reads: &[alloc::string::String], writes: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_cap::whitelist_admits_ingress(tools: &nika_cap::ToolWhitelist) -> bool
 pub fn nika_cap::withheld_jq_native(name: &str) -> core::option::Option<&'static nika_cap::WithheldNative>
 pub fn nika_cap::withheld_jq_policy_reason(name: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_cap::withheld_jq_reason(name: &str) -> core::option::Option<alloc::string::String>

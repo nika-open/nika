@@ -146,6 +146,58 @@ reach a shell. Fixed at `[net]`, the one parameterization it was ever
 declared with. The diagnostic names the **path**, which is the witness
 (`fetch_page → act`). Its code is in [05](./05-errors.md).
 
+`nika:notify` is net-effecting on the webhook channel: with no `channel:`
+(the default), with the literal `channel: webhook`, and with a `channel:`
+that is not a literal (a string that holds `${{ }}` anywhere, or a value
+that is not a string). The run picks such a channel and may pick the
+webhook, so the law counts it as the webhook (fail-closed). A literal
+other channel is no source for this law. Conformance:
+`core/order/005-templated-notify-channel-before-exec-violation` (refused).
+
+**Agents, MCP tools and child calls take part as the tasks they stand
+for.** An invoked `mcp:` tool is a net-effecting task: its effects are its
+server's, so it is read fail-closed, as everywhere else. An `agent:` whose
+whitelist admits `nika:fetch` or `nika:notify`, or may admit an `mcp:`
+tool, is a net-effecting task: its loop may reach the network, and its
+answer carries what it read. The whitelist is read with the matcher of
+[02 §Tool whitelist](./02-verbs.md#tool-whitelist--glob-semantics), the
+one the agent's calls are admitted through at run: a `*` anywhere in a
+name, `**` across separators, the last matching rule deciding, so
+`["nika:*", "!nika:fetch", "!nika:notify"]` reaches no network. A child
+`workflow:` call stands for its closure, whose contract is derived from
+its body ([14](./14-composition.md)): the call is a net-effecting task
+when its derived effect boundary holds network (a net-effecting task
+anywhere in the closure), and it is a shell when the closure holds an
+`exec:`. A call whose closure breaks the law by itself is refused at the
+call, which is then both ends of the route. A check that reads no child
+file judges the call by its own bytes and sees neither.
+
+A child the check **cannot resolve** may do anything, so it counts as both
+ends (fail-closed). That is exactly one of:
+
+1. its target is not a static path to a program file: a `${{ }}`
+   template, a `registry:` reference, an absolute path or one holding `\`,
+   or a name that is not a `*.nika` program ([01 §File
+   naming](./01-envelope.md#file-naming-normative));
+2. the file cannot be read, or does not load as YAML;
+3. its own check refuses it at the Core layers, the schema and the
+   cross-reference rules: a duplicate key, a key or value the schema does
+   not admit, a reference to no task, or a dependency cycle (a task
+   `after:` itself included, `NIKA-DAG-001`);
+4. it closes a cycle in the call graph ([14](./14-composition.md) law 7);
+5. it would be the 65th distinct child file the walk reads (an acyclicity
+   the check cannot verify is refused, law 7).
+
+Conformance: `core/order/003-agent-fetch-before-exec-violation`,
+`core/order/004-mcp-tool-before-exec-violation`,
+`deep/composition/018-net-before-child-exec-refused`,
+`deep/composition/019-mcp-child-before-exec-refused` and
+`deep/composition/020-child-whose-graph-does-not-analyse-refused`
+(refused).
+
+Whether an `agent:` that a harness seat serves, which can run commands,
+is a shell for this law is **owed** a ruling and is not guessed here.
+
 > **The trifecta does NOT subsume it, and this was measured.** The
 > trifecta needs leg ① — a non-empty `permits.fs.read`. A file that
 > fetches and then shells, with no private read declared, reads **GREEN**
@@ -295,6 +347,18 @@ egress task. What a `nika:jq` program computes from the answer is not
 judged; the check reads the program as text and never runs it. Conformance:
 `envelope/trifecta-choice-gate-untested` (refused) and
 `envelope/trifecta-choice-gate-tested` (clean).
+
+An `agent:` whose own whitelist admits ingress, a private read and egress
+is its own source and its own sink ([05](./05-errors.md) `NIKA-SEC-009`),
+so no task upstream needs to feed it: the gate that clears it stands
+upstream of the agent, and the agent tests its answer (`with: { go:
+"${{ tasks.ask.output }}" }` + `when: ${{ with.go == true }}`). Conformance:
+`core/authority/057-agent-holding-the-three-legs-refused` (refused),
+`core/authority/058-agent-holding-the-three-legs-gated-passes` (clean) and
+`core/authority/059-agent-holding-the-three-legs-choice-gate-untested-refused`
+(refused: a `choice` gate the agent only waits on is credited nowhere).
+Its whitelist is read with the [02](./02-verbs.md#tool-whitelist--glob-semantics)
+matcher, as the order law reads it.
 
 ## Secret flow refusals carry their codes (normative)
 

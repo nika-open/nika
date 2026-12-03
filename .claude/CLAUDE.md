@@ -26,7 +26,7 @@ claim that the current candidate passed tests.
 | field            | value                                          |
 |------------------|------------------------------------------------|
 | HEAD             | `01a4e6c5d` (`01a4e6c5d02e326adb01113bd3db57f4c13cd4fb`)             |
-| workspace        | v0.126.0                                  |
+| workspace        | v0.126.1                                  |
 | crates (workspace)| 90                                              |
 | crates (admitted)| 75                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |

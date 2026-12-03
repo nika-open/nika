@@ -1445,6 +1445,9 @@ mod pricing_tests;
 mod runtime_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[cfg(feature = "access-harness")]
+mod witness_tests;
 
 /// P3 B6 · every shipped agentic CLI runtime, always listed (label
 /// `runtime` — never `agent`, which is the MCP-wire column).
@@ -1461,25 +1464,85 @@ pub(crate) fn harness_findings() -> Vec<Finding> {
             }];
         }
     };
+    let witnesses = sign_in_witnesses(&rows);
     nika_harness::probe_adapters_sync(rows)
         .iter()
-        .map(harness_finding)
+        .map(|row| {
+            let witness = (witnesses.get(&row.id).copied()).unwrap_or(SignInWitness::Unstated);
+            harness_finding(row, witness)
+        })
         .collect()
 }
 
+/// The sign-in witness of every row, by its id, from the row's own auth surface.
 #[cfg(feature = "access-harness")]
-fn harness_finding(row: &nika_harness::AdapterProbeRow) -> Finding {
+fn sign_in_witnesses(
+    rows: &[nika_harness::AdapterRow],
+) -> std::collections::BTreeMap<String, SignInWitness> {
+    (rows.iter())
+        .map(|row| (row.adapter.id.clone(), SignInWitness::of(&row.auth)))
+        .collect()
+}
+
+/// What tells the doctor a seat is signed in: the seat's own login command, read from its exit
+/// code, or a sign-in file found under `$HOME`, whose content is never read.
+#[cfg(feature = "access-harness")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignInWitness {
+    /// The seat's own login command ran and answered.
+    LoginCommand,
+    /// A sign-in file was found, or no usable one was; its content is never read.
+    HomeFile,
+    /// An auth surface this doctor does not know: its words claim no mechanism.
+    Unstated,
+}
+
+#[cfg(feature = "access-harness")]
+impl SignInWitness {
+    /// The witness a registry row's auth surface gives. `AuthProbe` is `#[non_exhaustive]` and
+    /// lives in another crate, so this match cannot be exhaustive: a surface added later reads
+    /// as `Unstated`, never as a login command, and the shipped-row test names every row's
+    /// witness, so a row on a new surface turns it red.
+    fn of(auth: &nika_harness::AuthProbe) -> Self {
+        match auth {
+            nika_harness::AuthProbe::HomeFile(_) => Self::HomeFile,
+            nika_harness::AuthProbe::Command { .. } => Self::LoginCommand,
+            _ => Self::Unstated,
+        }
+    }
+
+    /// The words of a signed-in seat.
+    const fn signed_in(self) -> &'static str {
+        match self {
+            Self::LoginCommand => "its login command reports signed in",
+            Self::Unstated => "signed in",
+            Self::HomeFile => "its sign-in file is present (never read)",
+        }
+    }
+
+    /// The words of a seat that is not signed in.
+    const fn signed_out(self) -> &'static str {
+        match self {
+            Self::LoginCommand | Self::Unstated => "not signed in",
+            Self::HomeFile => "not signed in (no usable sign-in file found)",
+        }
+    }
+}
+
+#[cfg(feature = "access-harness")]
+fn harness_finding(row: &nika_harness::AdapterProbeRow, witness: SignInWitness) -> Finding {
     if row.hosts_off && row.version.is_none() {
         return hosts_off_finding(&row.id);
     }
     let unknown = row.login.and_then(nika_harness::LoginCheck::unknown_words);
-    harness_finding_from_parts(
+    harness_finding_witnessed(
         &row.id,
         row.version,
         row.authenticated,
         &row.package,
         row.product_present,
         unknown.as_deref(),
+        witness,
     )
 }
 
@@ -1502,6 +1565,8 @@ fn hosts_off_finding(id: &str) -> Finding {
     }
 }
 
+/// [`harness_finding_witnessed`] for a seat whose sign-in is its login command's answer.
+#[cfg(test)]
 #[cfg(feature = "access-harness")]
 fn harness_finding_from_parts(
     id: &str,
@@ -1510,6 +1575,28 @@ fn harness_finding_from_parts(
     package: &str,
     product_present: bool,
     unknown: Option<&str>,
+) -> Finding {
+    harness_finding_witnessed(
+        id,
+        version,
+        authenticated,
+        package,
+        product_present,
+        unknown,
+        SignInWitness::LoginCommand,
+    )
+}
+
+/// The runtime row of one seat, its sign-in told by the `witness` that read it.
+#[cfg(feature = "access-harness")]
+fn harness_finding_witnessed(
+    id: &str,
+    version: Option<(u32, u32)>,
+    authenticated: Option<bool>,
+    package: &str,
+    product_present: bool,
+    unknown: Option<&str>,
+    witness: SignInWitness,
 ) -> Finding {
     let display = nika_types::access::HarnessRuntime::lookup(id).map_or(id, |rt| rt.display);
     if id == "codex" && product_present && version.is_none() {
@@ -1529,7 +1616,8 @@ fn harness_finding_from_parts(
             level: Level::Ok,
             label: "runtime".to_owned(),
             detail: format!(
-                "{id} — {display} · detected (v{major}.{minor}) · its login command reports signed in · `--access {id}`"
+                "{id} — {display} · detected (v{major}.{minor}) · {} · `--access {id}`",
+                witness.signed_in()
             ),
             fix: None,
         },
@@ -1545,7 +1633,7 @@ fn harness_finding_from_parts(
             detail: format!(
                 "{id} — {display} · detected (v{major}.{minor}) · {} · `--access {id}`",
                 unknown.map_or_else(
-                    || "not signed in".to_owned(),
+                    || witness.signed_out().to_owned(),
                     |why| format!("sign-in unknown: {why}")
                 )
             ),

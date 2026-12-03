@@ -81,6 +81,11 @@ pub fn verdict_layers(
     verdict_layers_for(plan, valid, capacity, None)
 }
 
+/// What a seat's access line says of its sign-in: the plan does not keep which witness read it
+/// (the seat's login command or a sign-in file under `$HOME`), so the words hold for both.
+const SEAT_SIGNED_IN: &str = "seat signed in (by its login command or its sign-in file) · \
+    the model is proven only by the run";
+
 /// [`verdict_layers`] with the model-less task the seat must serve
 /// (W3-F13): `modelless` names the first `infer:`/`agent:` task whose
 /// effective model is empty, including alongside explicit model lanes.
@@ -111,9 +116,7 @@ pub fn verdict_layers_for(
     }
     for (model, lane) in plan.admitted() {
         let note = match lane.plan.chosen {
-            nika_types::access::AccessClass::Harness => {
-                "seat signed in (its login command answered) · the model is proven only by the run"
-            }
+            nika_types::access::AccessClass::Harness => SEAT_SIGNED_IN,
             nika_types::access::AccessClass::Api => {
                 "key present · not validated (check never dials)"
             }
@@ -154,8 +157,7 @@ pub fn verdict_layers_for(
         // W3-F13 · a model-less infer rides a seat or nothing.
         if let Some(seat) = &plan.seat {
             lines.push(format!(
-                "`{task}` → {seat} (harness · seat) · pinned · seat signed in (its login command \
-                 answered) · the model is proven only by the run"
+                "`{task}` → {seat} (harness · seat) · pinned · {SEAT_SIGNED_IN}"
             ));
             true
         } else {
@@ -536,9 +538,56 @@ mod tests {
         assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
         assert!(
             layers.access_lines[0].contains("`answer` → codex")
-                && layers.access_lines[0].contains("seat signed in"),
+                && layers.access_lines[0]
+                    .contains("seat signed in (by its login command or its sign-in file)"),
             "{:?}",
             layers.access_lines
+        );
+    }
+
+    /// An admitted lane on a seat states its sign-in in words true for both witnesses: the plan
+    /// does not keep whether a login command or a sign-in file read it.
+    #[test]
+    fn an_admitted_seat_lane_states_its_sign_in_for_both_witnesses() {
+        use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+        let seat = ProviderProbe::new(
+            "claude-code",
+            false,
+            true,
+            "",
+            false,
+            ProviderReadiness::new(
+                true,
+                true,
+                None,
+                None,
+                false,
+                ExecutionLocus::Loopback,
+                nika_types::access::AccessClass::Harness,
+            ),
+            "",
+        )
+        .with_serves(vec!["anthropic".to_owned()]);
+        let plan = nika_providers::resolve_execution_plan(
+            &[nika_providers::ModelNeed::new(
+                "anthropic/a-model",
+                false,
+                true,
+            )],
+            &[seat],
+            None,
+        );
+        assert!(plan.is_admitted(), "{plan:?}");
+        let layers = verdict_layers_for(&plan, true, &[], None);
+        let line = (layers.access_lines.iter())
+            .find(|line| line.starts_with("anthropic/a-model → claude-code (harness · "))
+            .expect("the seat's lane line");
+        assert!(
+            line.contains(
+                ") · seat signed in (by its login command or its sign-in file) · the model is \
+                 proven only by the run"
+            ),
+            "{line}"
         );
     }
 

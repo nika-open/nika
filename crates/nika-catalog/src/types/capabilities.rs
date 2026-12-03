@@ -588,6 +588,15 @@ impl CapRule {
 mod tests {
     use super::*;
 
+    /// A debug build refuses to materialize over a `[defaults]` that leaves an unwrapped field
+    /// unset, naming the first such field: the build-time validation would have slipped.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "[defaults].token_limit_param missing")]
+    fn materialize_over_incomplete_defaults_names_the_missing_field() {
+        let _ = CapPatch::default().materialize(&CapPatch::default());
+    }
+
     #[test]
     fn builder_sets_every_field() {
         // Chain every setter with a distinct, non-default value and assert each

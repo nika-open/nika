@@ -605,4 +605,28 @@ mod tests {
             "stripe should be Destructive (payments)"
         );
     }
+
+    /// `model_facts` reads the one row of the provider's exact wire model, the provider named
+    /// by id or alias: never a sibling row of the same provider, never another provider's.
+    #[test]
+    fn model_facts_reads_the_exact_wire_row_of_its_provider() {
+        for (provider, model, as_of) in [
+            ("deepseek", "deepseek-v4-pro", "2026-10-12"),
+            ("claude", "claude-opus-5-5", "2026-10-12"),
+            ("openai", "gpt-6-sol", "2026-10-16"),
+        ] {
+            let facts = model_facts(provider, model).expect(model);
+            let canonical = find_provider(provider).expect(provider).id;
+            assert_eq!((facts.provider, facts.model), (canonical, model));
+            assert_eq!(facts.limits_as_of, Some(as_of), "{provider}/{model}");
+        }
+        for (provider, model) in [
+            ("openai", "deepseek-flash"),
+            ("deepseek", "gpt-5.2"),
+            ("deepseek", "deepseek-v4"),
+            ("acme", "deepseek-flash"),
+        ] {
+            assert_eq!(model_facts(provider, model), None, "{provider}/{model}");
+        }
+    }
 }

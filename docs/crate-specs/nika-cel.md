@@ -168,29 +168,50 @@ takes NO nika-error registry range (it is not an engine-internal enum).
 5. **Property** (proptest) · parse is total (never panics · Ok or
    VAR-005) · compute is total (never panics · Ok or a typed VAR error) ·
    parse stability on the canonical forms.
-6. **Mutation** · `cargo mutants -p nika-cel` · **0 missed** (re-measured
-   2026-06-14 post Gate-11 fixes · 272 mutants · 111 caught · 149 unviable
-   · 12 timeouts · was 258/15 before the UTF-8 + recursion-guard fixes).
+6. **Mutation** · `cargo mutants -p nika-cel -- --lib` · re-measured
+   2026-12-03 with cargo-mutants 27 · 292 mutants · 257 caught · 28
+   unviable · **7 missed · 0 timeouts** (the seven equivalents below).
 
-### Gate 5 budget — the non-termination timeouts (2026-06-14)
+### Gate 5 budget — seven equivalent mutants (2026-12-03)
 
-<!-- GATE5-EXEMPT: 15 -->
+<!-- GATE5-EXEMPT: 7 -->
 
-The run reports **0 MISSED** (zero silent survivors). The budgeted
-survivors (12 observed 2026-06-14 · budget 15 keeps headroom for the
-timing-variable count) are ONE class: scan-cursor mutations that break
-the lexer's
-forward progress, so its bounded `while i < bytes.len()` loop becomes
-unbounded → **non-termination**. They ARE detected — the program hangs,
-an observable behaviour change — but cargo-mutants classifies a hang as
-TIMEOUT, which the 90% FLOOR ratio counts as a survivor. They are NOT
-equivalent mutants and NOT test gaps: the property battery
-(`parse_never_panics_*`) would loop forever on each. The 15 are all in
-`lexer.rs` (`lex` · `one` · `lex_pair` · `lex_eq` · `lex_bang` ·
-`lex_angle` · `lex_ident_or_keyword`) — every cursor `+=` / loop-condition
-turned into a non-advancing form. Budget = the structural count of cursor
-sites; a 16th survivor (a real MISSED, or a new cursor site) → RED, which
-correctly forces a re-review.
+The budget was 15 timeouts (2026-06-14): scan-cursor mutations that stop
+the lexer or the parser from advancing, so `parse` never returns. By
+2026-12-03 that class had grown to 24 (`+=` turned into `*=` as well as
+`-=`, plus match-guard and loop-condition forms), past the budget, and
+the nightly went red. The class is now CAUGHT rather than budgeted:
+`all_lexical_forms_parse_in_bounded_time` (`lib.rs`) parses a corpus that
+reaches every cursor advance, each source at an offset where a step that
+stops or goes back repeats, on its own thread under a 1 s deadline, and
+ends the test process when the deadline passes. libtest cannot stop a
+hung test, so a failing assertion alone would still leave the harness
+waiting; ending the process turns the hang into a failure, and its line
+goes to the stderr handle itself, since libtest captures `eprintln!` and
+`exit` drops what it captured. It must sort first in its module: the
+nightly runs `cargo test` (`.cargo/mutants.toml` sets no test tool), which
+starts tests in name order, and under nextest a hung sibling holds the run
+until the slow timeout. The slowest
+whole corpus measured in a debug build took 1.2 ms with its thread (one
+parse at most 1 ms, most under 30 µs), so 1 s leaves a margin of about
+800 while a lexer that stops advancing pushes tokens for at most a
+second.
+
+The seven survivors are equivalent: no input tells them apart.
+
+1. `lexer.rs` `lex_number` `(*i).max(start + 1)` `+` → `*`. The "expected
+   a number" branch is reached only when the lexer consumed a leading `-`
+   and nothing after it, so the cursor is exactly `start + 1`:
+   `max(start + 1)` and `max(start)` both return it. (`+` → `-` is
+   caught.)
+2. to 7. `parser.rs` depth guards in `ternary`, `or` and `and`, `>` → `==`
+   and `>` → `>=` each. Every one of these rungs descends into `unary`
+   before consuming a token, and `unary` raises the same "expression nests
+   too deeply" at depth + 1 over the same token span. A guard that fires
+   one level early, or not at all, yields the identical error. The `unary`
+   guard is the one that decides, and its mutants are caught.
+
+A survivor beyond these seven (a real MISSED, a new timeout) → RED.
 
 ## 6 · Non-goals (reserved · later minors · additive)
 

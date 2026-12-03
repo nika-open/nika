@@ -562,6 +562,70 @@ mod tests {
         );
     }
 
+    /// Each lifecycle law refuses alone: a malformed retirement date, a malformed reading date,
+    /// a source that is not HTTPS.
+    #[test]
+    fn each_lifecycle_law_refuses_a_row_that_breaks_only_it() {
+        let check = |retires: &str, as_of: &str, source: &str| {
+            let mut p = fixture_provider();
+            let mut m = row("large", "demo-large", 200_000, 8192);
+            m.lifecycle = Some(LifecycleEntry {
+                retires_not_before: retires.to_string(),
+                successor: "demo-next".to_string(),
+                source: source.to_string(),
+                as_of: as_of.to_string(),
+            });
+            p.models = vec![m, row("next", "demo-next", 1_000_000, 128_000)];
+            validate_providers(&[p], Path::new("/x")).map_err(|e| e.to_string())
+        };
+        let https = "https://docs.example/deprecations";
+        assert!(check("2026-10-15", "2026-10-12", https).is_ok());
+        for (retires, as_of, source, what) in [
+            ("15 Oct 2026", "2026-10-12", https, "retirement date"),
+            ("2026-10-15", "2026-10", https, "reading date"),
+            (
+                "2026-10-15",
+                "2026-10-12",
+                "http://docs.example/x",
+                "source",
+            ),
+        ] {
+            let err = check(retires, as_of, source).expect_err(what);
+            let law = "lifecycle dates must be YYYY-MM-DD and its source https://";
+            assert!(err.contains(law), "{what}: {err}");
+        }
+    }
+
+    /// A silent row of a wire never hides a disagreement between its sourced rows, wherever
+    /// the silent row sits; sourced rows that agree pass around it.
+    #[test]
+    fn a_silent_row_never_hides_conflicting_facts_on_its_wire() {
+        let check = |models: Vec<ProviderModelEntry>| {
+            let mut p = fixture_provider();
+            p.models = models;
+            validate_providers(&[p], Path::new("/x")).map_err(|e| e.to_string())
+        };
+        let silent = |id: &str| row(id, "demo-large", 200_000, 8192);
+        let read = |id: &str, as_of: &str| {
+            let mut m = sourced(silent(id));
+            m.as_of = Some(as_of.to_string());
+            m
+        };
+        let (day, other) = ("2026-10-12", "2026-10-13");
+        for models in [
+            vec![read("large", day), silent("alias"), read("third", other)],
+            vec![silent("large"), read("alias", day), read("third", other)],
+        ] {
+            let err = check(models).expect_err("conflicting facts on one wire");
+            assert!(
+                err.contains("carries different facts on another row"),
+                "{err}"
+            );
+        }
+        let agreeing = vec![read("large", day), silent("alias"), read("third", day)];
+        assert_eq!(check(agreeing), Ok(()));
+    }
+
     /// The facts table names each sourced wire once, in catalogue order; a
     /// catalogue without facts emits an empty table.
     #[test]

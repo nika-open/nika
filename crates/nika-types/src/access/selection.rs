@@ -802,4 +802,22 @@ mod tests {
             "a session that reports no profile leaves it requested, never confirmed"
         );
     }
+
+    /// A call keeps the profile record it is given beside the dimensions it
+    /// already carried, with or without the receipt's serde form; a call that
+    /// named no profile keeps none.
+    #[test]
+    fn a_call_keeps_the_profile_record_it_is_given() {
+        let record = SelectedValue::new()
+            .requested(Some("draw".into()))
+            .transmitted(Some("--agent".into()), Some("draw".into()));
+        let launched =
+            SelectionEvidence::new(Some(AccessProtocol::Acp)).with_profile(Some(record.clone()));
+        assert_eq!(launched.profile, Some(record));
+        assert_eq!(launched.protocol, Some(AccessProtocol::Acp));
+        assert_eq!(
+            SelectionEvidence::new(Some(AccessProtocol::Acp)).with_profile(None),
+            SelectionEvidence::new(Some(AccessProtocol::Acp))
+        );
+    }
 }

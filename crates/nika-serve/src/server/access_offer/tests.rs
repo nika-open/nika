@@ -7,14 +7,13 @@
 
 use nika_kernel::ai::harness::HarnessError;
 use nika_service_execution::offer::{
-    EffortOffer, ModelOffer, OfferProfile, OfferTarget, ServiceTierOffer, SessionOffer,
+    EffortOffer, MAX_OFFERED_VALUE_BYTES, ModelOffer, OfferProfile, OfferTarget, ServiceTierOffer,
+    SessionOffer,
 };
 use nika_types::access::ServiceTier;
 use serde_json::json;
 
-use super::{
-    FRESH, Kept, Listed, MAX_TOKEN_BYTES, Model, RETRY, Route, public_reason, token, tokens,
-};
+use super::{FRESH, Kept, Listed, Model, RETRY, Route, public_reason, token, tokens};
 
 fn at(text: &str) -> jiff::Timestamp {
     text.parse().expect("a timestamp")
@@ -35,10 +34,10 @@ fn only_a_short_graphic_ascii_value_is_a_token() {
     assert_eq!(token("line\nbreak"), None);
     assert_eq!(token("modèle"), None, "ASCII only");
     assert_eq!(
-        token(&"m".repeat(MAX_TOKEN_BYTES)).map(|t| t.len()),
-        Some(MAX_TOKEN_BYTES)
+        token(&"m".repeat(MAX_OFFERED_VALUE_BYTES)).map(|t| t.len()),
+        Some(MAX_OFFERED_VALUE_BYTES)
     );
-    assert_eq!(token(&"m".repeat(MAX_TOKEN_BYTES + 1)), None);
+    assert_eq!(token(&"m".repeat(MAX_OFFERED_VALUE_BYTES + 1)), None);
 }
 
 #[test]

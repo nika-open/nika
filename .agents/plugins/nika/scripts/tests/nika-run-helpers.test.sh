@@ -39,7 +39,7 @@ for candidate in \
   "$(command -v nika 2>/dev/null || true)"; do
   [ -n "$candidate" ] && [ -x "$candidate" ] || continue
   SEEN=1
-  if "$candidate" --version 2>/dev/null | grep -q '^nika [0-9]'; then
+  if "$candidate" --version 2>/dev/null | grep '^nika [0-9]' >/dev/null; then
     JUDGE="$candidate"
     break
   fi
@@ -61,13 +61,13 @@ unset NIKA_BIN CARGO_TARGET_DIR
 export PATH="$ROOT/bin:$PATH"
 FAILS=0
 check() { # check <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else
+  if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else
     echo "FAIL $1 — missing: $3"
     FAILS=$((FAILS + 1))
   fi
 }
 refuse() { # refuse <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then
+  if grep -qF -- "$3" <<<"$2"; then
     echo "FAIL $1 — unexpected: $3"
     FAILS=$((FAILS + 1))
   else echo "ok   $1"; fi

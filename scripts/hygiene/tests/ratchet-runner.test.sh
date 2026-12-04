@@ -123,7 +123,7 @@ expect_tests() {
   [ "$rc" -eq 0 ] || ok=n
   # `--` matters: a needle like `--workspace --lib` is otherwise read as
   # grep's own options.
-  if [ "$ok" = "$wantok" ] && printf '%s' "$out" | grep -qF -- "$needle"; then
+  if [ "$ok" = "$wantok" ] && grep -qF -- "$needle" <<<"$out"; then
     printf '  ok   [check-tests] %s (rc=%d)\n' "$label" "$rc"
   else
     fails=$((fails + 1))

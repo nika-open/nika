@@ -41,9 +41,9 @@ lookup() {
   npm_codes="$(grep -Eo 'E[0-9]{3}' "$err" || true)"
   http_codes="$(grep -Eo 'HTTP([ /][^ ]+)?[[:space:]]+[0-9]{3}|\(HTTP [0-9]{3}\)' \
     "$err" || true)"
-  if printf '%s\n' "$npm_codes" | grep -Fqx E404 \
-    && ! printf '%s\n' "$npm_codes" | grep -Fvx E404 | grep -q . \
-    && ! printf '%s\n' "$http_codes" | grep -Ev '(^|[[:space:]])404\)?$' | grep -q . \
+  if grep -Fqx E404 <<<"$npm_codes" \
+    && ! grep -q . < <(grep -Fvx E404 <<<"$npm_codes") \
+    && ! grep -q . < <(grep -Ev '(^|[[:space:]])404\)?$' <<<"$http_codes") \
     && ! grep -Eqi 'unauthori[sz]ed|forbidden|authentication required|access denied' \
       "$err"; then
     return 44

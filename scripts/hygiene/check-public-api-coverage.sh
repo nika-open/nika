@@ -62,7 +62,7 @@ RED_MSGS=()
 # --- regression: every floor crate must still have its public-api.txt ---------
 while IFS= read -r c; do
   [ -z "$c" ] && continue
-  if ! printf '%s\n' "$lib_crates" | tr ' ' '\n' | grep -qx "$c"; then
+  if ! grep -qx "$c" < <(tr ' ' '\n' <<<"$lib_crates"); then
     RED_MSGS+=("baseline crate '$c' is no longer an admitted lib crate — update $FLOOR.")
     red=1
     continue

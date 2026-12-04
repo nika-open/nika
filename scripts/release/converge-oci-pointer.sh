@@ -37,7 +37,7 @@ is_explicit_absence() {
   local statuses
   statuses="$(grep -Eo 'HTTP[/ ][^ ]*[[:space:]]+[0-9]{3}|HTTP [0-9]{3}|[0-9]{3} (Not Found|Unauthorized|Forbidden|Internal Server Error)' \
     "$error_file" || true)"
-  if printf '%s\n' "$statuses" | grep -Ev '(^|[[:space:]])404([[:space:]]|$)' | grep -q . \
+  if grep -q . < <(grep -Ev '(^|[[:space:]])404([[:space:]]|$)' <<<"$statuses") \
     || grep -Eqi 'unauthori[sz]ed|forbidden|authentication required|access denied' \
       "$error_file"; then
     return 1

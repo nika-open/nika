@@ -43,7 +43,7 @@ project() {
 }
 
 out="$(project 2>&1)" || fail "a fresh manifest reads UNPROVEN: $out"
-printf '%s\n' "$out" | grep -q 'estate manifest describes the tree' \
+grep -q 'estate manifest describes the tree' <<<"$out" \
   || fail 'the green line does not say the manifest describes the tree'
 
 # Move one tracked file after the manifest was written: the v0.117.1 shape.
@@ -52,13 +52,13 @@ git -C "$COPY" add Cargo.toml
 if out="$(project 2>&1)"; then
   fail 'a stale manifest passed --check'
 fi
-printf '%s\n' "$out" | grep -q 'estate.yaml does not describe the tree' \
+grep -q 'estate.yaml does not describe the tree' <<<"$out" \
   || fail "the stale row is not named: $out"
-printf '%s\n' "$out" | grep -q 'LAST commit before the tag' \
+grep -q 'LAST commit before the tag' <<<"$out" \
   || fail 'the stale row does not say where the regeneration belongs'
 
 json="$(bash "$ROOT/scripts/ci/next-tag-project.sh" --repo "$COPY" --json)"
-printf '%s\n' "$json" | grep -q '"estate_stale":1' \
+grep -q '"estate_stale":1' <<<"$json" \
   || fail "the JSON face does not carry estate_stale: $json"
 
 (cd "$COPY" && python3 scripts/estate.py --write >/dev/null)

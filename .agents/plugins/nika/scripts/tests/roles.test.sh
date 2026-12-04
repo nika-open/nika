@@ -46,7 +46,7 @@ for role in nika-reviewer nika-scout; do
 done
 
 for role in nika-author nika-migrator; do
-  if front "$role" | grep -qx '  - nika-authoring'; then echo "ok   $role starts with the authoring skill"; else
+  if grep -qx '  - nika-authoring' < <(front "$role"); then echo "ok   $role starts with the authoring skill"; else
     bad "$role does not preload nika-authoring"
   fi
 done

@@ -361,3 +361,69 @@ fn an_unset_or_empty_term_counts_as_dumb() {
     assert!(!dumb_term(Some("xterm-256color")));
     assert!(!dumb_term(Some("tmux-256color")));
 }
+
+/// #2041 · the rows a frame takes: one per line, `ceil(width / columns)` for a line the window
+/// wraps, one for a line exactly as wide as the window; an unknown window counts lines.
+#[test]
+fn a_frame_takes_one_row_per_line_and_more_for_a_wrapped_one() {
+    let lines: Vec<String> = [80, 81, 0, 160, 161]
+        .iter()
+        .map(|cells| "x".repeat(*cells))
+        .collect();
+    assert_eq!(rows_taken(&lines, Some((80, 24))), 1 + 2 + 1 + 2 + 3);
+    assert_eq!(rows_taken(&lines, None), 5);
+    // Colour escapes take no cell, a wide glyph takes two.
+    let painted = vec![format!("\x1b[2m{}\x1b[0m", "任".repeat(41))];
+    assert_eq!(rows_taken(&painted, Some((80, 24))), 2);
+}
+
+/// The window [`a_redraw_climbs_the_rows_a_wrapped_frame_took`] reads (its own, so no other
+/// test's window moves under it).
+static CLIMB_COLUMNS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// #2041 · in a window exactly as wide as the 9.5 s frame, the tick at 10 s is refused and the
+/// next event paints the wider frame anyway, wrapping its widest line into a second row. The
+/// redraw after it climbs that row too, and clears the whole frame.
+#[test]
+fn a_redraw_climbs_the_rows_a_wrapped_frame_took() {
+    let unknown = Screen {
+        dumb: false,
+        size: unknown_size,
+    };
+    let before = wide_fold_at(unknown, 10_500).last_width;
+    let columns = u16::try_from(before).expect("a frame narrower than u16");
+    CLIMB_COLUMNS.store(columns, std::sync::atomic::Ordering::Relaxed);
+    let exact = Screen {
+        dumb: false,
+        size: || {
+            Some((
+                CLIMB_COLUMNS.load(std::sync::atomic::Ordering::Relaxed),
+                200,
+            ))
+        },
+    };
+    let mut fold = wide_fold_at(exact, 10_500);
+    let lines = fold.last_lines;
+    assert_eq!(
+        fold.last_rows, lines,
+        "the 9.5 s frame fits: one row per line"
+    );
+
+    // An event repaint paints the frame it brings: at 10.6 s it is one cell wider.
+    assert!(fold.view.set_live_now(11_600), "the run is still open");
+    fold.repaint().expect("a Vec writer takes the frame");
+    assert_eq!(fold.last_width, before + 1);
+    assert_eq!(
+        fold.last_rows,
+        lines + 1,
+        "its widest line wrapped into a second row"
+    );
+
+    let from = fold.writer.len();
+    fold.repaint().expect("a Vec writer takes the frame");
+    let redraw = painted_since(&fold, from);
+    assert!(
+        redraw.starts_with(&format!("\x1b[?2026h\x1b[{}A\x1b[0J", lines + 1)),
+        "the redraw climbs every row the wrapped frame took: {redraw:?}"
+    );
+}

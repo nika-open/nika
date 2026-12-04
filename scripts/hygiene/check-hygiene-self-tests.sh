@@ -132,7 +132,7 @@ proven_vectors=""
 off_board=0
 for g in $covered; do
   base="$(basename "$g")"
-  if printf '%s\n' "$registered" | grep -qxF "$base"; then
+  if grep -qxF "$base" <<<"$registered"; then
     proven_vectors="$proven_vectors $base"
   else
     off_board=$((off_board + 1))
@@ -145,7 +145,7 @@ proven="$(printf '%s\n' "$proven_vectors" | grep -c . || true)"
 
 uncovered=""
 for v in $registered; do
-  printf '%s\n' "$proven_vectors" | grep -qxF "$v" || uncovered="$uncovered $v"
+  grep -qxF "$v" <<<"$proven_vectors" || uncovered="$uncovered $v"
 done
 
 suffix=""

@@ -85,7 +85,7 @@ FULL_MSG="$(printf '%s\n' "${LINES[@]}")"
 # Skip automated commit patterns (merge commits, fixup!, squash!, dependabot, release-plz)
 HEADER="${LINES[0]:-}"
 if [[ "$HEADER" =~ ^(Merge\ |fixup\!|squash\!|Initial\ commit|Revert\ \"Revert) ]] \
-  || printf '%s\n' "$FULL_MSG" | grep -q '\[skip ci\]'; then
+  || grep -q '\[skip ci\]' <<<"$FULL_MSG"; then
   exit 0
 fi
 
@@ -106,7 +106,7 @@ DESCRIPTION="${HEADER#*: }"
 # ---------------------------------------------------------------------------
 if [[ -n "$COMMIT_SCOPE" ]]; then
   SCOPE_INNER="${COMMIT_SCOPE:1:${#COMMIT_SCOPE}-2}" # strip parens
-  if ! printf '%s' "$SCOPE_INNER" | grep -qE "^(${VALID_SCOPES})$"; then
+  if ! grep -qE "^(${VALID_SCOPES})$" <<<"$SCOPE_INNER"; then
     warn "Scope '${SCOPE_INNER}' is neither a workspace crate nor a known surface. If it is intentional, add it to UNDERIVABLE_SCOPES in scripts/hooks/validate-conventional-commit.sh (crate scopes need no edit — they are derived from crates/)."
   fi
 fi
@@ -186,8 +186,8 @@ done
 # the display name.
 #
 # Only enforce on non-automated commits (already returned early for merge/fixup above)
-if ! printf '%s\n' "${LINES[@]}" | grep -qE "$COAUTHOR_PATTERN" \
-  && ! printf '%s\n' "${LINES[@]}" | grep -qE "$COAUTHOR_FALLBACK"; then
+if ! printf '%s\n' "${LINES[@]}" | grep -E "$COAUTHOR_PATTERN" >/dev/null \
+  && ! printf '%s\n' "${LINES[@]}" | grep -E "$COAUTHOR_FALLBACK" >/dev/null; then
   die "Missing footer: Co-Authored-By: Nika 🦋 <nika@supernovae.studio>
   Add it to your commit template or use: git commit --trailer 'Co-Authored-By: Nika 🦋 <nika@supernovae.studio>'"
 fi

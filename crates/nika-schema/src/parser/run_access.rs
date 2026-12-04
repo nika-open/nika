@@ -99,36 +99,47 @@ pub(super) fn parse_access(
         })?),
         None => None,
     };
-    let profile = match literal(cx, mapping, "profile", "run.access.profile")? {
-        Some((name, node)) if !super::is_kebab_id(&name) => {
-            return Err(invalid(
-                cx,
-                node,
-                format!(
-                    "`run.access.profile` names one profile the agent application itself \
-                     defines, in lowercase kebab-case that starts with a letter (`draw`, \
-                     `image-brief`) — got `{name}`"
-                ),
-            ));
-        }
-        Some((_, node)) if protocol == Some(AccessProtocol::Api) => {
-            return Err(invalid(
-                cx,
-                node,
-                "`run.access.profile` runs only on an agent application reached over `acp` — \
-                 `protocol: api` reaches an inference API, which runs no named profile; \
-                 remove `protocol:` (a profile selects `acp`) or remove the profile"
-                    .to_owned(),
-            ));
-        }
-        Some((name, _)) => Some(name),
-        None => None,
-    };
+    let profile = parse_profile(cx, mapping, protocol)?;
     Ok(Some(
         RunAccess::new(via, protocol, fallback)
             .with_service_tier(service_tier)
             .with_profile(profile),
     ))
+}
+
+/// `run.access.profile` — a kebab-case literal, never beside `protocol: api` (spec 01 §run).
+fn parse_profile(
+    cx: &Cx<'_>,
+    mapping: &MarkedMappingNode,
+    protocol: Option<AccessProtocol>,
+) -> Result<Option<String>, SchemaError> {
+    Ok(
+        match literal(cx, mapping, "profile", "run.access.profile")? {
+            Some((name, node)) if !super::is_kebab_id(&name) => {
+                return Err(invalid(
+                    cx,
+                    node,
+                    format!(
+                        "`run.access.profile` names one profile the agent application itself \
+                     defines, in lowercase kebab-case that starts with a letter (`draw`, \
+                     `image-brief`) — got `{name}`"
+                    ),
+                ));
+            }
+            Some((_, node)) if protocol == Some(AccessProtocol::Api) => {
+                return Err(invalid(
+                    cx,
+                    node,
+                    "`run.access.profile` runs only on an agent application reached over `acp` — \
+                 `protocol: api` reaches an inference API, which runs no named profile; \
+                 remove `protocol:` (a profile selects `acp`) or remove the profile"
+                        .to_owned(),
+                ));
+            }
+            Some((name, _)) => Some(name),
+            None => None,
+        },
+    )
 }
 
 /// `run.reasoning:` — `None` when absent; `effort:` is required inside.

@@ -479,6 +479,202 @@ query_db:
 
 The MCP server `postgres` must be configured in the engine's MCP server registry.
 
+### MCP approval and pins (normative)
+
+A server the registry names is called only once its operator has
+approved it. Approval reads the server's tool list and writes its
+**pins**, committed with the project:
+
+- per server, its identity: the command and arguments of a server the
+  engine starts, or the URL of a remote server in its normal form
+  ([§Remote MCP servers](#remote-mcp-servers-normative));
+- per tool, its definition as the server lists it, in exactly these
+  fields: `name`, `title`, `description`, `inputSchema`,
+  `outputSchema` and `annotations`. A tool's `_meta` and `icons` are
+  not pinned: `_meta` may vary from one listing to the next and would
+  read as drift, and icons are for display only.
+
+Nothing is pinned on first contact. A call to a tool of a server that
+was never approved, or to a tool outside its pins, is refused before
+the server is started or reached (`NIKA-MCP-006`). Every connect
+compares the server's identity and its live tool list with the pins:
+a changed identity, a changed definition, or a tool added or removed
+is drift, and the server is refused until its operator approves it
+again (`NIKA-MCP-003`).
+
+A server's tool list is read whole, page by page as the server
+offers it (`nextCursor`), before anything is pinned or compared. A
+list the engine cannot read whole is refused (`NIKA-MCP-002`), for a
+server the engine starts as for a remote one, and nothing is pinned
+from it and no call is made on that connect: a cursor the server
+repeats, more pages, more bytes or more tools than the engine reads,
+an entry that is not an object with a string `name`, or a name
+listed twice, on one page or across pages. The bounds are the
+engine's.
+
+A tool's name is shown to the operator and kept in the pins, so a
+name holding a control character (Unicode category Cc), a format
+character (category Cf) or a `White_Space` character, or longer than
+the engine's bound, is refused the same way (`NIKA-MCP-002`), for
+every server, and nothing is pinned. The engine's bound is at least
+128 characters, so a name MCP allows is never refused for its length.
+A server already approved that lists such a name fails to connect
+until it renames the tool.
+
+When approving a tool, the operator may declare its **role**: that it
+reads private data, that it sends data out of the machine, both, or
+neither. A declared role sets the tool's legs for the lethal trifecta
+(`NIKA-SEC-009`, [05](./05-errors.md)): a role that reads private data
+arms the private-data leg, and a role that sends data out arms the
+external-egress leg. A declared role the engine cannot read counts as
+both legs, failing closed. With no role declared, a tool arms neither
+leg of its own, except on a remote server. On a remote server a
+declared role decides only the private-data leg, since a remote call
+is always external egress and untrusted ingress
+([10 §connections](./10-authority.md#connections-carry-private-data-normative)).
+Every `mcp:` tool stays untrusted ingress, whatever its role.
+
+*(Residual, 2026-12-04 · `nika 0.126.1` — the reference engine pins a
+stdio tool's `name`, `description` and `inputSchema` only, so a change
+in any other pinned field is not drift there.)*
+
+### Remote MCP servers (normative)
+
+The engine's MCP server registry may name a server by a URL instead of a
+command the engine starts. The engine reaches such a **remote server**
+over the network. The rules below bind every `mcp:` call to one: an
+`invoke:` of one of its tools, and each call an `agent:` loop makes to
+one through its whitelist. The tool reference grammar, `permits.tools`
+and [§the cost of an MCP call](#the-cost-of-an-mcp-call-normative) do
+not change.
+
+- **The transport.** A remote server is reached over the MCP Streamable
+  HTTP transport only, at protocol revision `2025-11-25` only. A server
+  that answers `initialize` with any other revision is refused with
+  `NIKA-MCP-001`, which names the revision asked and the revision
+  answered. The deprecated HTTP+SSE transport is never spoken and never
+  probed for: a server that offers only it fails `initialize` with
+  `NIKA-MCP-001`.
+- **The URL.** The URL is `https`. Plain `http` is admitted only on an
+  exact loopback host (`localhost`, a `127.x.y.z` literal or `::1`),
+  reached under the exact-loopback declassification a `nika:fetch`
+  follows
+  ([01 §permits](./01-envelope.md#permits--optional--the-declared-capability-boundary)).
+  The host is a domain name or an exact loopback host, never any other
+  IP literal and never a name under `.localhost` (it resolves to
+  loopback without being the exact loopback host). The URL never
+  carries userinfo, a query or a fragment: a
+  credential reaches a server only through a connection.
+- **A connection, or none.** A registry entry may name a project
+  [connection](./01-envelope.md#the-projects-connections--connections-normative)
+  that authenticates the server. With none, the server is reached with
+  no credential. With one, the project file of the workflow that makes
+  the call declares that connection, the connection declares an `mcp`
+  presentation, its `headers:` set none of the headers the MCP
+  transport owns (`Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept`,
+  `Content-Type`, names compared case-insensitively with `_` read as
+  `-`), and the URL's origin (scheme, host and port, the host read by
+  the WHATWG host parser) equals the origin of the connection's base
+  URL. The URL's path need not keep the base path.
+- **A refused entry.** An entry is refused before any request, with
+  `NIKA-MCP-007`, when its URL breaks the rules above, when it names a
+  connection the project does not declare or one that declares no
+  `mcp` presentation, when that connection's `headers:` set a header
+  the MCP transport owns, when its URL's origin is not its
+  connection's, or when it binds a catalog entry for its price
+  ([§the cost of an MCP call](#the-cost-of-an-mcp-call-normative)) whose
+  remote URLs do not include its URL: a paid server never reads as a
+  free one.
+- **Authority.** A call to a remote server needs the tool grant in
+  `permits.tools`, as every `mcp:` call does, and a `net` effect on the
+  server's host. That effect is judged against `permits.net.http` by
+  `nika check` and again at every request, by the law a `nika:fetch` to
+  that host follows: a host outside the boundary is `NIKA-SEC-004`, the
+  bare `*` admits a server with no connection, and the SSRF floor
+  applies beneath, as for a fetch. A server bound to a connection
+  needs an entry equal to the connection's base host, and the bare `*`
+  does not count (`NIKA-AUTH-012`,
+  [10 §connections](./10-authority.md#connections-carry-private-data-normative)).
+  `nika check --infer-permits` prints the effect ([10](./10-authority.md)).
+- **The credential.** A server authenticates only through the connection
+  its registry entry names. The connection's `mcp` presentation and its
+  literal `headers:` ride every request the engine sends to the server,
+  and only to the connection's origin. A workflow value never
+  authenticates a server. A credential that does not resolve fails the
+  call before any request, with `NIKA-VAR-001`, and the engine masks
+  the credential wherever it would appear, as for a connection fetch
+  ([stdlib §`nika:fetch`](../stdlib/builtins-v0.1.md#nikafetch)). The
+  engine performs no authorization flow: a `401` or `403` answer, at
+  `initialize` or on a call, is `NIKA-MCP-001` and is never transient.
+  The error names the authorization the server asked for and the engine
+  does not perform, and the engine follows no URL that answer names.
+- **The echo scan.** What a server bound to a connection sends is
+  scanned for the credential with the echo scan of a connection fetch.
+  - When the operator approves the server, and on every connect, the
+    scan covers every string the engine pins or hands to a model: every
+    string of each tool's pinned fields (`name`, `title`,
+    `description`, `inputSchema`, `outputSchema` and `annotations`),
+    object keys included, and the `instructions` and `serverInfo` of
+    the `initialize` result. A hit is refused with `NIKA-SEC-019`
+    whatever `on_echo` says, nothing is pinned from it, and no call is
+    made on that session: the pins are committed with the project, and
+    a model would read the credential.
+  - On a call, the scan covers the tool result, its structured content
+    with its keys, and the text of a tool error or of a protocol error.
+    A hit follows `on_echo`: it is masked, or it fails the call under
+    `on_echo: fail` (`NIKA-SEC-019`), as for a connection fetch.
+- **No redirect.** The engine follows no redirect: a `3xx` answer is
+  `NIKA-MCP-001` at `initialize` and `NIKA-MCP-002` on a call.
+- **What a server asks.** The engine declares no client capability. It
+  answers a `ping` a server sends, and answers every other server
+  request with the JSON-RPC error `-32601` (method not found): sampling,
+  elicitation and roots are never served. A call admits at most 8
+  server requests; past that it fails with `NIKA-MCP-002`. A
+  notification a server sends (progress, logging) is ignored: it never
+  reaches a workflow, a model or a pin. The engine opens no GET stream
+  and never resumes a broken stream.
+- **A request that has left is never sent again.** Once a call's
+  request has left, the engine never retries the call on its own: the
+  call may have had its effect. A transport failure after the request
+  was sent (the stream closed before the response, a response past its
+  bound, malformed SSE, too many server requests, a `404` to a call
+  that carried the session id, a redirect on the call) is
+  `NIKA-MCP-002` and is not transient, and the record of a
+  stopped call says the request was sent and its result is unknown.
+  Only a failure before any byte of the request was sent may be
+  transient, under the [retry policy](./05-errors.md#retry-policy).
+  This rule binds a remote server; the failure class of a server the
+  engine starts stays the engine's to assess.
+- **Sessions.** Every new session with a remote server is a connect:
+  the first `initialize`, and a new `initialize` after the session
+  expires, after a `404` to a request that carried the session id, or
+  after a reconnect. A call whose request got a `404` that way fails
+  with `NIKA-MCP-002`, not transient, and is not sent again: the next
+  call opens a new session, which is a connect. On every connect the
+  engine verifies the pins and scans the definitions, as above, before
+  any call on that session. An `Mcp-Session-Id` is sent only to the
+  URL that issued it, never to another registry entry on the same
+  origin, and is never kept from one run to the next. When a session
+  expires is the engine's choice.
+- **One request at a time per server.** A server's session has one
+  request in flight at a time, in a deterministic order. Calls to
+  different servers may run in parallel.
+- **Pins.** A remote server is approved and pinned under
+  [§MCP approval and pins](#mcp-approval-and-pins-normative). Its
+  identity is its URL only, compared in its normal form, the WHATWG
+  URL serialization: a host's letter case, a default port written out,
+  or an empty path written as `/` is not drift, and any other change of
+  URL needs a new approval. The connection an entry names is the
+  operator's local grant, not identity, as a stdio server's network
+  setting is not. Every connect verifies the live tool list against the
+  pins: a credential that changes the tools a server serves is drift
+  (`NIKA-MCP-003`), and a call to a tool outside the pins is refused
+  (`NIKA-MCP-006`).
+
+*(Residual, 2026-12-04 · `nika 0.126.1` — the reference engine refuses
+every registry entry that names a URL, when approving it and when
+calling it, so it reaches no remote server. The law is the target.)*
+
 ### The cost of an MCP call (normative)
 
 This section reads `mcp:` calls only: the call an `invoke:` task makes,

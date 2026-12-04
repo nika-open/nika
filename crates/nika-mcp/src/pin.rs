@@ -68,7 +68,11 @@ pub use drift::{ServerDrift, ToolDrift};
 pub use error::PinError;
 pub use nika_check::mcp_roles::McpToolRoles;
 pub(crate) use store::{PinStore, ServerIdentity, Verify};
-pub use store::{PinVerdict, RoleDeclarations, pinned_tool};
+pub use store::{PinVerdict, pinned_tool};
+
+/// The roles an operator declares at approval, by tool name. Defined here, at the module's
+/// public path, so the API names it `nika_mcp::pin::RoleDeclarations`.
+pub type RoleDeclarations = std::collections::BTreeMap<String, McpToolRoles>;
 
 /// The lockfile location, relative to the project root (the workspace CWD —
 /// the same root `.nika/traces/` anchors at).

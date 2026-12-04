@@ -3004,6 +3004,7 @@ pub mod nika_kernel_ai::text
 pub fn nika_kernel_ai::text::blank(text: &str) -> bool
 pub const fn nika_kernel_ai::text::invisible(c: char) -> bool
 pub fn nika_kernel_ai::text::one_line(text: &str) -> alloc::string::String
+pub fn nika_kernel_ai::text::shown(text: &str) -> alloc::string::String
 pub mod nika_kernel_ai::tool_defs
 #[non_exhaustive] pub enum nika_kernel_ai::tool_defs::ToolDefsError
 pub nika_kernel_ai::tool_defs::ToolDefsError::Unavailable

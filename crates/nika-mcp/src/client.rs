@@ -29,8 +29,16 @@
 //! }
 //! ```
 //!
-//! A `url` server is an HONEST refusal today ([`PinError::Unsupported`] —
-//! the remote transport is not wired; claiming "nothing to pin" would lie).
+//! A `url` server is a remote one (ADR-158 · spec 02 §Remote MCP servers),
+//! reached over Streamable HTTP ([`crate::remote`]). Its entry is judged
+//! before any request ([`PinError::Refused`] · NIKA-MCP-007): an `https` URL
+//! on a domain name (plain `http` only on an exact loopback host), with no
+//! userinfo, query or fragment, and an optional `connection` that names a
+//! project connection. `nika mcp approve` reads and pins a remote server
+//! with no connection ([`crate::remote::RemoteMcpClient`]); its pin identity is the URL in
+//! normal form. A connection-bound server is refused honestly until its
+//! credential is sent, and the RUN still refuses every remote server
+//! ([`PinError::Unsupported`] — its transport is not wired into the run).
 //!
 //! The `network` field is the per-server network arm for the spawned child
 //! (see [`crate::sandbox`]): ABSENT is deny (a local MCP server needs no
@@ -47,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nika_kernel::ai::text::shown;
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{EgressAllowlist, NetPolicy};
 use nika_runtime::sandbox_select::SandboxPolicy;
@@ -73,12 +82,17 @@ pub struct McpServerConfig {
     pub command: Option<String>,
     /// The command's arguments.
     pub args: Vec<String>,
-    /// The remote URL (refused honestly until the transport lands).
+    /// The remote URL as written in the registry (a remote server · judged
+    /// before any request by [`crate::remote`]).
     pub url: Option<String>,
     /// The network arm for the spawned child (the registry's additive
     /// `network` field) — [`NetPolicy::Deny`] unless the operator opted in
     /// (fail-closed: a local MCP server needs no network).
     pub network: NetPolicy,
+    /// The project connection that authenticates a remote server (the
+    /// registry's additive `connection` field · `url` entries only). It is
+    /// the operator's local grant, never identity.
+    pub connection: Option<String>,
 }
 
 impl McpServerConfig {
@@ -91,10 +105,11 @@ impl McpServerConfig {
             args,
             url: None,
             network: NetPolicy::Deny,
+            connection: None,
         }
     }
 
-    /// A remote server entry (pinned honestly as unsupported today).
+    /// A remote server entry with no connection (an anonymous server).
     #[must_use]
     pub fn remote(name: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
@@ -103,6 +118,7 @@ impl McpServerConfig {
             args: Vec::new(),
             url: Some(url.into()),
             network: NetPolicy::Deny,
+            connection: None,
         }
     }
 
@@ -114,16 +130,34 @@ impl McpServerConfig {
         self
     }
 
-    /// The lockfile identity (what a re-point changes). The `network` arm is
-    /// NOT identity: it is the operator's local grant, not a property of the
-    /// server — changing it re-points nothing and needs no re-pin.
+    /// Bind a remote entry to the project connection `name` (the registry
+    /// `connection` field's in-memory form).
+    #[must_use]
+    pub fn with_connection(mut self, name: impl Into<String>) -> Self {
+        self.connection = Some(name.into());
+        self
+    }
+
+    /// The lockfile identity (what a re-point changes). The `network` arm
+    /// and the `connection` are NOT identity: they are the operator's local
+    /// grants, not properties of the server — changing one re-points nothing
+    /// and needs no re-pin. A remote server's identity is its URL in normal
+    /// form ([`normal_url`]), so a spelling of the same URL is not drift.
     pub(crate) fn identity(&self) -> ServerIdentity {
         ServerIdentity {
             command: self.command.clone(),
             args: self.args.clone(),
-            url: self.url.clone(),
+            url: self.url.as_deref().map(normal_url),
         }
     }
+}
+
+/// A URL in its normal form: the WHATWG serialization the connections use,
+/// so host letter case, an explicit default port or an empty path (`/`) is
+/// one URL. A URL that does not parse stays as written: the entry is refused
+/// before any pin is written from it ([`crate::remote`]).
+fn normal_url(raw: &str) -> String {
+    url::Url::parse(raw).map_or_else(|_| raw.to_owned(), String::from)
 }
 
 /// The raw registry file shape (`servers` is a map name → entry).
@@ -146,6 +180,10 @@ struct ServerEntry {
     /// module doc): ABSENT is deny (fail-closed).
     #[serde(default)]
     network: Option<NetEntry>,
+    /// The additive project connection of a remote server (ADR-158 · the
+    /// format-1 extension): ABSENT is a server reached with no credential.
+    #[serde(default)]
+    connection: Option<String>,
 }
 
 /// The `network` field's wire shape: a bare arm string (`"deny"` ·
@@ -257,6 +295,7 @@ pub fn load_server_configs(project_dir: &Path) -> Result<Vec<McpServerConfig>, P
             args: entry.args,
             url: entry.url,
             network,
+            connection: entry.connection,
         });
     }
     Ok(out)
@@ -275,7 +314,8 @@ fn validate_entry(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), Pi
         && (name.as_bytes()[0].is_ascii_lowercase() || name.as_bytes()[0].is_ascii_digit());
     if !valid_name {
         return Err(corrupt(format!(
-            "server name `{name}` is not a valid mcp: id ([a-z0-9][a-z0-9-]*)"
+            "server name `{}` is not a valid mcp: id ([a-z0-9][a-z0-9-]*)",
+            shown(name)
         )));
     }
     match (&entry.command, &entry.url) {
@@ -290,6 +330,9 @@ fn validate_entry(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), Pi
         ))),
         (None, Some(_)) if entry.network.is_some() => Err(corrupt(format!(
             "server `{name}` sets `network` without `command` (the sandbox arms a spawned stdio server — a url entry has no child to confine)"
+        ))),
+        (Some(_), None) if entry.connection.is_some() => Err(corrupt(format!(
+            "server `{name}` sets `connection` on a `command` entry (a connection authenticates a remote `url` server — a spawned stdio server takes no credential from the transport)"
         ))),
         _ => Ok(()),
     }
@@ -424,9 +467,11 @@ impl From<PinError> for ApproveError {
     }
 }
 
-/// `` `a`, `b` `` for a receipt line.
+/// `` `a`, `b` `` for a receipt line, each name through the one fold for
+/// received names (a server's names, an operator's typo: never a raw
+/// control).
 fn backticked(names: &[String]) -> String {
-    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{}`", shown(n))).collect();
     quoted.join(", ")
 }
 
@@ -487,8 +532,9 @@ pub fn connect_verified<C: ToolsListDyn + ?Sized>(
 ///
 /// [`PinError::Transport`] / [`PinError::Malformed`] when the server cannot
 /// be vetted · [`PinError::Sandbox`] when the OS sandbox refuses the spawn
-/// (no process is started) · [`PinError::Unsupported`] for a remote-only
-/// entry · [`PinError::Corrupt`] / [`PinError::Io`] on the lockfile.
+/// (no process is started) · [`PinError::Refused`] for a remote entry whose
+/// URL is refused · [`PinError::Unsupported`] for a remote entry bound to a
+/// connection · [`PinError::Corrupt`] / [`PinError::Io`] on the lockfile.
 pub fn approve_server<C: ToolsListDyn + ?Sized>(
     config: &McpServerConfig,
     client: &C,
@@ -529,7 +575,7 @@ pub fn approve_server_declaring<C: ToolsListDyn + ?Sized>(
     declared: &RoleDeclarations,
     now_epoch: u64,
 ) -> Result<ApproveReport, ApproveError> {
-    refuse_remote(config)?;
+    admit_for_approval(config)?;
     let tools = client.tools_list()?;
     let unknown: Vec<String> = declared
         .keys()
@@ -566,17 +612,33 @@ pub fn approve_server_declaring<C: ToolsListDyn + ?Sized>(
     })
 }
 
-/// The honest remote story: configured, but no transport to pin through.
+/// The honest remote story on the connect path: a remote server can be
+/// approved, but the run's remote transport is not wired yet. The URL is not
+/// quoted: an entry not yet judged may carry userinfo or a query.
 fn refuse_remote(config: &McpServerConfig) -> Result<(), PinError> {
-    if let Some(url) = &config.url {
+    if config.url.is_some() {
         return Err(PinError::Unsupported {
             server: config.name.clone(),
-            why: format!(
-                "remote MCP transport ({url}) is not wired yet — only stdio (command/args) servers can be pinned today"
-            ),
+            why: "it is a remote server: `nika mcp approve` reads and pins it, but the run's \
+                  remote MCP transport is not wired yet — only stdio (command/args) servers \
+                  are called today"
+                .to_owned(),
         });
     }
     Ok(())
+}
+
+/// What approval asks of a remote entry before any request: its URL obeys
+/// the URL rules ([`PinError::Refused`] · NIKA-MCP-007), and it names no
+/// connection, whose credential this build does not send yet. A stdio entry
+/// passes. The connection's own rules are judged by the client that reads
+/// the project file ([`crate::remote::RemoteMcpClient::for_project`]).
+fn admit_for_approval(config: &McpServerConfig) -> Result<(), PinError> {
+    let Some(raw) = &config.url else {
+        return Ok(());
+    };
+    crate::remote::vet_url(&config.name, raw)?;
+    crate::remote::refuse_bound(config)
 }
 
 /// The production `tools/list` seam over one configured server: opens a
@@ -822,6 +884,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Approval reads a remote server with no connection through the client
+    /// it is given and pins its tools under the URL in normal form, while
+    /// the connect path (the run's) still refuses it.
+    #[test]
+    fn a_remote_server_is_approved_under_its_normal_url_and_still_not_run() {
+        let dir = tmp("remote-approve");
+        let cfg = McpServerConfig::remote("hosted", "HTTPS://MCP.Example.COM:443");
+        let report = approve_server(&cfg, &Mock::serving(tools()), &dir, 1).expect("approved");
+        assert_eq!(report.pins.len(), 2);
+        let text = std::fs::read_to_string(dir.join(PINS_PATH)).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            file["servers"]["hosted"]["identity"],
+            json!({"url": "https://mcp.example.com/"}),
+            "the identity is the URL alone, in normal form: {text}"
+        );
+        // Another spelling of the same URL is the same identity: no drift.
+        let respelled = McpServerConfig::remote("hosted", "https://mcp.example.com/");
+        assert_eq!(respelled.identity(), cfg.identity());
+        let err = connect_verified(&cfg, &Mock::serving(tools()), &dir, 2)
+            .expect_err("the run's transport is not wired");
+        assert_eq!(err.code(), Some("NIKA-MCP-001"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refused URL is NIKA-MCP-007 before the client is asked anything,
+    /// and the refusal never quotes the URL (a userinfo password, a query
+    /// key); a connection-bound server waits for its credential (MCP-001).
+    /// Nothing is pinned either way.
+    #[test]
+    fn approval_refuses_a_bad_remote_entry_before_any_request() {
+        struct Unreached;
+        impl ToolsListDyn for Unreached {
+            fn tools_list(&self) -> Result<Vec<McpToolDef>, PinError> {
+                panic!("a refused entry never reaches its server")
+            }
+        }
+        let dir = tmp("remote-refused");
+        for url in [
+            "https://user:hunter2@mcp.example.com/mcp",
+            "https://mcp.example.com/mcp?key=hunter2",
+            "http://mcp.example.com/mcp",
+            "https://10.0.0.7/mcp",
+        ] {
+            let cfg = McpServerConfig::remote("hosted", url);
+            let err = approve_server(&cfg, &Unreached, &dir, 1).expect_err(url);
+            assert_eq!(err.code(), Some("NIKA-MCP-007"), "{url}: {err}");
+            assert!(!err.to_string().contains("hunter2"), "{url}: {err}");
+        }
+        let bound =
+            McpServerConfig::remote("hosted", "https://mcp.example.com/mcp").with_connection("api");
+        let err = approve_server(&bound, &Unreached, &dir, 1).expect_err("bound");
+        assert_eq!(err.code(), Some("NIKA-MCP-001"), "{err}");
+        assert!(err.to_string().contains("`api`"), "{err}");
+        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_server_with_zero_tools_enrolls_as_nothing_to_pin() {
         let dir = tmp("zero-tools");
@@ -879,6 +999,23 @@ mod tests {
         assert_eq!(cfgs[1].name, "postgres");
         assert_eq!(cfgs[1].command.as_deref(), Some("npx"));
         assert_eq!(cfgs[0].url.as_deref(), Some("https://mcp.example.com/mcp"));
+        assert_eq!(
+            cfgs[0].connection, None,
+            "no connection: an anonymous server"
+        );
+
+        // The additive `connection` field of a url entry parses as written.
+        std::fs::write(
+            &path,
+            r#"{"mcp_servers_format": 1, "servers": {
+                "hosted": {"url": "https://mcp.example.com/mcp", "connection": "api"}
+            }}"#,
+        )
+        .unwrap();
+        let cfgs = load_server_configs(&dir).expect("a bound remote entry parses");
+        let bound =
+            McpServerConfig::remote("hosted", "https://mcp.example.com/mcp").with_connection("api");
+        assert_eq!(cfgs, vec![bound]);
 
         for (tag, body) in [
             (
@@ -894,6 +1031,10 @@ mod tests {
                 r#"{"mcp_servers_format": 1, "servers": {"a": {}}}"#,
             ),
             ("bad-format", r#"{"mcp_servers_format": 7, "servers": {}}"#),
+            (
+                "connection-on-a-command-entry",
+                r#"{"mcp_servers_format": 1, "servers": {"a": {"command": "x", "connection": "api"}}}"#,
+            ),
         ] {
             std::fs::write(&path, body).unwrap();
             let err = load_server_configs(&dir).expect_err(tag);
@@ -1061,10 +1202,17 @@ mod tests {
                 &format!(r#"{key}: {{"command": "never-run"}}"#),
             );
             match load_server_configs(&dir) {
-                Err(PinError::Corrupt { why, .. }) => assert!(
-                    why.contains("[a-z0-9][a-z0-9-]*"),
-                    "{name:?} teaches the grammar: {why}"
-                ),
+                Err(PinError::Corrupt { why, .. }) => {
+                    assert!(
+                        why.contains("[a-z0-9][a-z0-9-]*"),
+                        "{name:?} teaches the grammar: {why}"
+                    );
+                    // The refused name is the committed file's word: never a raw control.
+                    assert!(
+                        !why.chars().any(char::is_control),
+                        "{name:?} is quoted raw: {why:?}"
+                    );
+                }
                 other => panic!("{name:?} must be refused as Corrupt: {other:?}"),
             }
             let _ = std::fs::remove_dir_all(&dir);

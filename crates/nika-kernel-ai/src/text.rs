@@ -59,6 +59,25 @@ pub const fn invisible(c: char) -> bool {
     )
 }
 
+/// `text` as a terminal or a log may show it, one character for one: every control character
+/// (C0, DEL and C1: an escape sequence, a line feed, a carriage return, a CSI) and every
+/// [`invisible`] character (a direction override, a zero-width character, a tag) becomes U+FFFD,
+/// so received words can neither steer the terminal, forge a row nor reorder what the reader
+/// sees. Where [`one_line`] folds a message, this keeps a name recognizable: a tool name, an
+/// adapter's token.
+#[must_use]
+pub fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || invisible(c) {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Whether `text` would show nothing on one line: it is empty or holds only control,
 /// whitespace and [`invisible`] characters. It reads `text` without copying it.
 #[must_use]
@@ -81,6 +100,25 @@ mod tests {
         );
         assert_eq!(one_line("plain words"), "plain words");
         assert_eq!(one_line(""), "");
+    }
+
+    /// Every control (an OSC 52 clipboard write, a line feed that forges a row, DEL, a C1 CSI)
+    /// and every invisible character becomes U+FFFD, one for one; other text is kept as is.
+    #[test]
+    fn shown_text_keeps_its_characters_and_masks_every_steering_one() {
+        assert_eq!(
+            shown("x\u{1b}]52;c;Y3VybA==\u{7}"),
+            "x\u{FFFD}]52;c;Y3VybA==\u{FFFD}"
+        );
+        assert_eq!(
+            shown("ok\n  forged  blake3:00"),
+            "ok\u{FFFD}  forged  blake3:00"
+        );
+        assert_eq!(
+            shown("a\u{7f}b\u{9b}2Jc\u{202E}d\u{200B}e"),
+            "a\u{FFFD}b\u{FFFD}2Jc\u{FFFD}d\u{FFFD}e"
+        );
+        assert_eq!(shown("search_docs · é"), "search_docs · é");
     }
 
     /// Blank is what would show nothing: control, whitespace and invisible characters only.

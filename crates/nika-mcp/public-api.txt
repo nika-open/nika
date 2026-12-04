@@ -137,12 +137,14 @@ pub type nika_mcp::client::ApproveReport::Output = T
 #[non_exhaustive] pub struct nika_mcp::client::McpServerConfig
 pub nika_mcp::client::McpServerConfig::args: alloc::vec::Vec<alloc::string::String>
 pub nika_mcp::client::McpServerConfig::command: core::option::Option<alloc::string::String>
+pub nika_mcp::client::McpServerConfig::connection: core::option::Option<alloc::string::String>
 pub nika_mcp::client::McpServerConfig::name: alloc::string::String
 pub nika_mcp::client::McpServerConfig::network: nika_kernel_core::io::process::NetPolicy
 pub nika_mcp::client::McpServerConfig::url: core::option::Option<alloc::string::String>
 impl nika_mcp::client::McpServerConfig
 pub fn nika_mcp::client::McpServerConfig::remote(name: impl core::convert::Into<alloc::string::String>, url: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_mcp::client::McpServerConfig::stdio(name: impl core::convert::Into<alloc::string::String>, command: impl core::convert::Into<alloc::string::String>, args: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_mcp::client::McpServerConfig::with_connection(self, name: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_mcp::client::McpServerConfig::with_network(self, network: nika_kernel_core::io::process::NetPolicy) -> Self
 impl nika_mcp::client::McpServerConfig
 pub fn nika_mcp::client::McpServerConfig::sandbox_spec(&self, project_dir: &std::path::Path) -> nika_kernel_core::io::process::SandboxSpec
@@ -237,6 +239,9 @@ pub fn nika_mcp::client::ToolsListDyn::tools_list(&self) -> core::result::Result
 impl nika_mcp::client::ToolsListDyn for nika_mcp::client::StdioMcpClient
 pub fn nika_mcp::client::StdioMcpClient::confinement(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_mcp::client::StdioMcpClient::tools_list(&self) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
+impl nika_mcp::client::ToolsListDyn for nika_mcp::remote::RemoteMcpClient
+pub fn nika_mcp::remote::RemoteMcpClient::confinement(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_mcp::remote::RemoteMcpClient::tools_list(&self) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
 pub fn nika_mcp::client::approve_server<C: nika_mcp::client::ToolsListDyn + ?core::marker::Sized>(config: &nika_mcp::client::McpServerConfig, client: &C, project_dir: &std::path::Path, now_epoch: u64) -> core::result::Result<nika_mcp::client::ApproveReport, nika_mcp::pin::PinError>
 pub fn nika_mcp::client::approve_server_declaring<C: nika_mcp::client::ToolsListDyn + ?core::marker::Sized>(config: &nika_mcp::client::McpServerConfig, client: &C, project_dir: &std::path::Path, declared: &nika_mcp::pin::RoleDeclarations, now_epoch: u64) -> core::result::Result<nika_mcp::client::ApproveReport, nika_mcp::client::ApproveError>
 pub fn nika_mcp::client::connect_verified<C: nika_mcp::client::ToolsListDyn + ?core::marker::Sized>(config: &nika_mcp::client::McpServerConfig, client: &C, project_dir: &std::path::Path, now_epoch: u64) -> core::result::Result<nika_mcp::client::ConnectOutcome, nika_mcp::pin::PinError>
@@ -354,6 +359,9 @@ pub fn nika_mcp::dispatch::run_plane(project_dir: impl core::convert::Into<std::
 pub mod nika_mcp::pin
 pub use nika_mcp::pin::McpToolRoles
 #[non_exhaustive] pub enum nika_mcp::pin::PinError
+#[non_exhaustive] pub nika_mcp::pin::PinError::CallFailed
+pub nika_mcp::pin::PinError::CallFailed::server: alloc::string::String
+pub nika_mcp::pin::PinError::CallFailed::why: alloc::string::String
 pub nika_mcp::pin::PinError::Corrupt
 pub nika_mcp::pin::PinError::Corrupt::path: std::path::PathBuf
 pub nika_mcp::pin::PinError::Corrupt::why: alloc::string::String
@@ -364,6 +372,16 @@ pub nika_mcp::pin::PinError::Io::why: alloc::string::String
 pub nika_mcp::pin::PinError::Malformed
 pub nika_mcp::pin::PinError::Malformed::server: alloc::string::String
 pub nika_mcp::pin::PinError::Malformed::why: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::NetRefused
+pub nika_mcp::pin::PinError::NetRefused::code: &'static str
+pub nika_mcp::pin::PinError::NetRefused::server: alloc::string::String
+pub nika_mcp::pin::PinError::NetRefused::why: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::Refused
+pub nika_mcp::pin::PinError::Refused::server: alloc::string::String
+pub nika_mcp::pin::PinError::Refused::why: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::RemoteTransport
+pub nika_mcp::pin::PinError::RemoteTransport::server: alloc::string::String
+pub nika_mcp::pin::PinError::RemoteTransport::why: alloc::string::String
 pub nika_mcp::pin::PinError::Sandbox
 pub nika_mcp::pin::PinError::Sandbox::server: alloc::string::String
 pub nika_mcp::pin::PinError::Sandbox::why: alloc::string::String
@@ -380,11 +398,16 @@ pub nika_mcp::pin::PinError::Unapproved
 pub nika_mcp::pin::PinError::Unapproved::pinned: alloc::vec::Vec<alloc::string::String>
 pub nika_mcp::pin::PinError::Unapproved::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unapproved::tool: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::Unauthorized
+pub nika_mcp::pin::PinError::Unauthorized::scheme: core::option::Option<alloc::string::String>
+pub nika_mcp::pin::PinError::Unauthorized::server: alloc::string::String
+pub nika_mcp::pin::PinError::Unauthorized::status: u16
 pub nika_mcp::pin::PinError::Unsupported
 pub nika_mcp::pin::PinError::Unsupported::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unsupported::why: alloc::string::String
 impl nika_mcp::pin::PinError
 pub fn nika_mcp::pin::PinError::code(&self) -> core::option::Option<&'static str>
+pub fn nika_mcp::pin::PinError::is_transient(&self) -> bool
 impl core::clone::Clone for nika_mcp::pin::PinError
 pub fn nika_mcp::pin::PinError::clone(&self) -> nika_mcp::pin::PinError
 impl core::cmp::Eq for nika_mcp::pin::PinError
@@ -605,6 +628,7 @@ pub type nika_mcp::pin::ServerDrift::Output = T
 #[non_exhaustive] pub struct nika_mcp::pin::ToolDrift
 pub nika_mcp::pin::ToolDrift::description_changed: bool
 pub nika_mcp::pin::ToolDrift::name: alloc::string::String
+pub nika_mcp::pin::ToolDrift::others_changed: alloc::vec::Vec<&'static str>
 pub nika_mcp::pin::ToolDrift::schema_changed: bool
 impl core::clone::Clone for nika_mcp::pin::ToolDrift
 pub fn nika_mcp::pin::ToolDrift::clone(&self) -> nika_mcp::pin::ToolDrift
@@ -656,6 +680,41 @@ pub const nika_mcp::pin::PINS_FORMAT: u32
 pub const nika_mcp::pin::PINS_PATH: &str
 pub fn nika_mcp::pin::pinned_tool(project_dir: &std::path::Path, server: &str, tool: &str) -> nika_mcp::pin::PinVerdict
 pub type nika_mcp::pin::RoleDeclarations = alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_check::mcp_roles::McpToolRoles>
+pub mod nika_mcp::remote
+pub struct nika_mcp::remote::RemoteMcpClient
+impl nika_mcp::remote::RemoteMcpClient
+pub fn nika_mcp::remote::RemoteMcpClient::endpoint(&self) -> &str
+pub fn nika_mcp::remote::RemoteMcpClient::for_project(config: &nika_mcp::client::McpServerConfig, project_dir: &std::path::Path) -> core::result::Result<Self, nika_mcp::pin::PinError>
+pub fn nika_mcp::remote::RemoteMcpClient::is_loopback(&self) -> bool
+impl nika_mcp::client::ToolsListDyn for nika_mcp::remote::RemoteMcpClient
+pub fn nika_mcp::remote::RemoteMcpClient::confinement(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_mcp::remote::RemoteMcpClient::tools_list(&self) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
+impl<D> owo_colors::OwoColorize for nika_mcp::remote::RemoteMcpClient
+impl<T, U> core::convert::Into<U> for nika_mcp::remote::RemoteMcpClient where U: core::convert::From<T>
+pub fn nika_mcp::remote::RemoteMcpClient::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_mcp::remote::RemoteMcpClient where U: core::convert::Into<T>
+pub type nika_mcp::remote::RemoteMcpClient::Error = core::convert::Infallible
+pub fn nika_mcp::remote::RemoteMcpClient::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_mcp::remote::RemoteMcpClient where U: core::convert::TryFrom<T>
+pub type nika_mcp::remote::RemoteMcpClient::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_mcp::remote::RemoteMcpClient::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_mcp::remote::RemoteMcpClient where T: 'static + ?core::marker::Sized
+pub fn nika_mcp::remote::RemoteMcpClient::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_mcp::remote::RemoteMcpClient where T: ?core::marker::Sized
+pub fn nika_mcp::remote::RemoteMcpClient::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_mcp::remote::RemoteMcpClient where T: ?core::marker::Sized
+pub fn nika_mcp::remote::RemoteMcpClient::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_mcp::remote::RemoteMcpClient
+pub fn nika_mcp::remote::RemoteMcpClient::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_mcp::remote::RemoteMcpClient where T: 'static
+pub fn nika_mcp::remote::RemoteMcpClient::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_mcp::remote::RemoteMcpClient where T: ?core::marker::Sized
+pub fn nika_mcp::remote::RemoteMcpClient::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_mcp::remote::RemoteMcpClient::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_mcp::remote::RemoteMcpClient
+impl<T> tracing::instrument::WithSubscriber for nika_mcp::remote::RemoteMcpClient
+impl<T> typenum::type_operators::Same for nika_mcp::remote::RemoteMcpClient
+pub type nika_mcp::remote::RemoteMcpClient::Output = T
 pub mod nika_mcp::sandbox
 pub fn nika_mcp::sandbox::platform_sandbox() -> alloc::sync::Arc<dyn nika_kernel_core::io::command_sandbox::CommandSandbox>
 pub mod nika_mcp::session

@@ -28,7 +28,7 @@ never a parallel list):
 | Effect category | Carried by | Granted by |
 |---|---|---|
 | `fs` (read · write) | `nika:read` · `nika:grep` · `nika:write` · `nika:edit` · `nika:remove_file` (write · no read) · file-writing media builtins · the files whose content reaches a model provider or an agent application (an `infer:` or `agent:` `vision:` file · a `skills:` entry · a `{ file: }` project file · read) · an `agent:` `images.save` (write) | `permits.fs.read` / `permits.fs.write` (path globs) |
-| `net` | `nika:fetch` · `nika:notify` (webhook) · any URL-reaching builtin | `permits.net.http` (host allowlist · SSRF floor beneath) |
+| `net` | `nika:fetch` · `nika:notify` (webhook) · any URL-reaching builtin · an `mcp:` call to a remote MCP server ([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative)) | `permits.net.http` (host allowlist · SSRF floor beneath) |
 | `exec` | the `exec:` verb | `permits.exec` (`false` · `true` · program allowlist) |
 | `tools` | the `invoke:` verb surface | `permits.tools` (id globs) |
 | `env` | the names a child process inherits — composed, never inherited (see [01 §permits](./01-envelope.md#permits--optional--the-declared-capability-boundary)) | `permits.env` (exact names · **never inferred**: a subprocess's environment reads are opaque) |
@@ -70,7 +70,14 @@ Two derived facts the engine computes and no author writes:
   only their `save:` is an effect, an `fs` write. The read's confinement is
   its boundary: a session id of one plain path component, no symbolic link
   followed, no subfolder entered, no file whose link count is not 1, and
-  only the files new to the turn.
+  only the files new to the turn. An `mcp:` call to a remote MCP server
+  ([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative))
+  requires a `net` effect on the host of the URL the engine's MCP server
+  registry names for it, as a `nika:fetch` to that host does: an
+  `invoke:` of one of its tools requires it, and so does an `agent:`
+  whose whitelist may admit one, read with the
+  [02](./02-verbs.md#tool-whitelist--glob-semantics) matcher.
+  `nika check --infer-permits` prints it.
 - **The workflow's needed boundary** — the union of its tasks' required
   effects, as a `permits:` block (`nika check --infer-permits` prints
   it; the round-trip law holds: the inferred block re-checks clean).
@@ -409,7 +416,9 @@ A `nika:fetch` that names a project
 [connection](./01-envelope.md#the-projects-connections--connections-normative) sends a credential
 the workflow never holds. Three rules bind it, all judged by `nika check` and again by the run.
 
-**The binding is declared in the workflow.** A connection fetch requires a declared
+**The binding is declared in the workflow.** A connection fetch or a call to a remote MCP
+server bound to a connection
+([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative)) requires a declared
 `permits.net.http` with an entry **equal** to the connection's base host, both read by the WHATWG
 host parser the transport connects with (lowercase, IDNA to punycode, no trailing dot), or check
 refuses with `NIKA-AUTH-012`. The bare `*` entry does not count, since it would let any base host
@@ -426,6 +435,16 @@ So a task able to send out that the response reaches needs a human gate (`NIKA-S
 second fetch on the same connection included: one API can move private data into a public
 place. The project's operator disarms the private leg, and only that leg, with
 `reads_private: false` on a connection whose API serves public data.
+
+**A remote MCP server's call holds the same legs.** A call to a remote MCP server
+([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative)) is untrusted ingress and
+external egress, whatever role the operator declared for the tool when approving it: its result
+comes from the network, and its arguments leave the machine. On a server bound to a connection,
+a tool whose approval declares no role also counts on the private-data leg, as a connection
+fetch does, unless the connection says `reads_private: false`. This default fails safe: a role
+the operator declares for the tool
+([02 §MCP approval and pins](./02-verbs.md#mcp-approval-and-pins-normative)) decides that leg
+instead, so declaring it is how the operator narrows the leg.
 
 **The workflow never reaches the store.** The credential is the operator's: no workflow of the
 project reaches it through its own authority, whether it binds the connection or not, and a
@@ -502,9 +521,12 @@ the store's text is never held in a receipt.
   before the spawn, not a deny of one path inside the sandbox.
 - A run that would start a stdio MCP server while the project declares a `file` credential is
   refused at run start, before any server starts (`NIKA-AUTH-012`), for the reason check gives
-  above. The engine reaches only stdio MCP servers today, so every `mcp:` tool counts. A remote
-  (http) server, once the engine reaches one, runs in no local jail with the project bound, and
-  this rule will not apply to it.
+  above. A remote MCP server
+  ([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative)) runs in no local jail
+  with the project bound, so neither this rule nor the check rule above counts it. Check and run
+  tell the two kinds apart from the engine's MCP server registry: an `agent:` tool entry or glob
+  that may admit a tool of a stdio server still counts, and a registry that cannot be read
+  counts every `mcp:` tool (fail-closed).
 - A harness seat reads files on its own and the engine confines nothing there: a run that binds
   a connection whose credential is a `file` and seats an `agent:` on a harness is refused
   (`NIKA-AUTH-012`), even when the seat and that credential are unrelated. An `env` credential

@@ -44,6 +44,15 @@ nika-runtime = { path = "../nika-runtime", version = "0.126.1" }            # th
 nika-sandbox-seatbelt = { path = "../nika-sandbox-seatbelt", version = "0.126.1" }  # the macOS jail (sandbox-exec)
 nika-sandbox-landlock = { path = "../nika-sandbox-landlock", version = "0.126.1" }  # the Linux jail (bwrap)
 nika-exec-runner = { path = "../nika-exec-runner", version = "0.126.1" }    # the loopback egress proxy + its env contract — a server's network allowlist rides the exec arm's enforcement half (L4→L1)
+# A remote MCP server (ADR-158): reached through the ONE production HTTP client (the SSRF floor ·
+# the declared boundary on every hop · no ambient proxy · no redirect followed), never a second
+# one. L4→L1 / L4→L0, strictly downward.
+nika-http   = { path = "../nika-http", version = "0.126.1" }                # ReqwestHttp + HttpConfig — every remote request
+nika-types  = { path = "../nika-types", version = "0.126.1" }               # net::is_exact_loopback_literal — the loopback vocabulary the SSRF floor itself reads
+url         = { workspace = true }   # the WHATWG parse a remote `url` is judged, normalized and pinned in (the connections' own parser)
+bytes       = { workspace = true }   # the body of one remote JSON-RPC POST (the kernel HttpRequest payload)
+futures-core = { workspace = true }  # Stream::poll_next over a remote answer's body (the kernel HttpStreamResponse)
+tokio       = { workspace = true }   # one current-thread executor per remote session, parked in its own I/O thread around the nika-http seam (the nika-models idiom · deny.toml)
 
 serde_json  = { workspace = true }   # JSON-RPC 2.0 messages (the only wire format · no SDK)
 serde       = { workspace = true }   # the lockfile/registry envelopes (pin.rs · client.rs)

@@ -740,6 +740,14 @@ for_each:
   carries `items` (one row per item in input order · `index` · `item` ·
   `status` ∈ `ok` · `recovered` · `failed` · `cancelled` · `never_started` · `code` and
   `message` when an error was recorded) · see [17 §the kind vocabulary](./17-trace.md#the-kind-vocabulary-normative--closed-per-minor).
+- **Each row keeps its own evidence** (additive) · a row MAY also carry
+  what its iteration recorded: its own `duration_ms` and, for an iteration
+  on a harness seat, the `model_reported` · `model_reported_source` its
+  session reported. Each field is written only when the iteration has it:
+  an absent field is unrecorded, never zero time, zero spend or a seat that
+  reported no model, and a `never_started` row carries none of them. The
+  fan-out's terminal is unchanged and folds no item's model into its own ·
+  see [17 §Per-item evidence](./17-trace.md#per-item-evidence-additive).
 - **Started is not settled** · `never_started` means the iteration's execution
   never began. An iteration whose execution began but was abandoned without a
   recorded terminal outcome is `cancelled`, including when fail-fast or the

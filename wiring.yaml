@@ -424,6 +424,15 @@ capabilities:
     reachable_by: "nika try standup-digest --model mock/echo"
     proven_by: rust
     issue: 1307
+  # judged by crates/nika-harness/src/spawn/named_profile_tests.rs and
+  # crates/nika-providers/src/plan/declared/tests.rs
+  - id: access.run-access-profile
+    kind: access-seat
+    declared_at: crates/nika-harness/src/spawn.rs:995
+    shipped_when: "--features access-harness"
+    reachable_by: "nika run F with run.access: { via: antigravity, profile: draw }"
+    proven_by: rust
+    issue: 2016
 
   # templates and verbs · the declared surface (2026-09-10 · G3 read 40 of them as
   # undeclared) · a row without proven_by stays a finding by design

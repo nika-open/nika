@@ -7,7 +7,10 @@
 //! native-loop turn carries the exact level, and a word the request cannot
 //! carry refuses before any model call. A declared service tier reaches the
 //! session request as the file's word and its receipt keeps every fact
-//! apart; the native loop, which binds no speed control, refuses it.
+//! apart; the native loop, which binds no speed control, refuses it. A
+//! named profile reaches the session request verbatim and its receipt says
+//! requested, never confirmed; the native loop runs no application and
+//! refuses it.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -48,6 +51,8 @@ impl DynAgentBackend for ConfiguredSeat {
             .requested_service_tier
             .as_deref()
             .map(|word| if word == "fast" { "on" } else { "off" });
+        // What the Antigravity spawner records for a profile it launched with `--agent`.
+        let profile = request.requested_profile.clone();
         self.requests.lock().expect("requests").push(request);
         Box::pin(async move {
             if let Some(reason) = self.refusal.clone() {
@@ -70,6 +75,10 @@ impl DynAgentBackend for ConfiguredSeat {
                 selection.configured_service_tier = Some(native.into());
                 selection.configured_service_tier_source =
                     Some(ModelProvenance::ConfirmedSelection);
+            }
+            if let Some(name) = profile {
+                selection.profile_option = Some("--agent".into());
+                selection.transmitted_profile = Some(name);
             }
             selection.changed_mid_turn.clone_from(&self.moved);
             outcome.selection = selection;
@@ -356,5 +365,71 @@ async fn a_word_the_request_cannot_carry_refuses_before_any_model_call() {
         ),
         "{err:?}"
     );
+    assert!(provider.captured_requests().is_empty(), "zero model calls");
+}
+
+/// A named profile reaches the session request verbatim, and the receipt keeps the name
+/// requested, the seat's launch option and the name sent: the session reports none, so the
+/// profile is never recorded as configured. A file that names none records no profile.
+#[tokio::test]
+async fn a_named_profile_reaches_the_session_request_and_the_receipt_as_requested() {
+    let (verb, seat) = seated(None);
+    let requirement = codex("low")
+        .with_via(Some("antigravity".into()))
+        .with_profile(Some("draw".into()));
+    let out = verb
+        .run(AgentInput::new("draw a fox").with_requirement(Some(&requirement)))
+        .await
+        .expect("configured session answers");
+    assert_eq!(
+        seat.requests.lock().expect("requests")[0]
+            .requested_profile
+            .as_deref(),
+        Some("draw")
+    );
+    let receipt = out.selection.expect("receipt").to_json();
+    assert_eq!(
+        receipt["profile"],
+        json!({"requested": "draw", "option": "--agent", "transmitted": "draw",
+            "configured": null, "configured_source": null})
+    );
+    assert_eq!(receipt["protocol"], "acp");
+    let (verb, seat) = seated(None);
+    let out = verb
+        .run(AgentInput::new("summarise").with_requirement(Some(&codex("low"))))
+        .await
+        .expect("configured session answers");
+    assert_eq!(
+        seat.requests.lock().expect("requests")[0].requested_profile,
+        None
+    );
+    let receipt = out.selection.expect("receipt").to_json();
+    assert!(
+        receipt.get("profile").is_none(),
+        "no profile named, none recorded"
+    );
+}
+
+/// The native loop runs no agent application: a named profile refuses before the first model
+/// call and is never dropped.
+#[tokio::test]
+async fn a_named_profile_refuses_on_the_native_loop_before_any_model_call() {
+    let provider = Arc::new(MockProvider::new("mock").enqueue_text("never"));
+    let requirement = AccessRequirement::new().with_profile(Some("draw".into()));
+    let err = native(Arc::clone(&provider))
+        .run(AgentInput::new("plan").with_requirement(Some(&requirement)))
+        .await
+        .expect_err("no application runs on this route");
+    match &err {
+        VerbAgentError::InvalidParam { param, detail } => {
+            assert_eq!(*param, "profile");
+            assert!(
+                detail.contains("run.access.profile: draw")
+                    && detail.contains("no model call was made"),
+                "{detail}"
+            );
+        }
+        _ => panic!("expected the profile refusal"),
+    }
     assert!(provider.captured_requests().is_empty(), "zero model calls");
 }

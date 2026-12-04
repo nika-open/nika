@@ -55,6 +55,9 @@ pub(crate) struct StartJudge {
     /// Where the row's application keeps a session's images, under the home its process runs
     /// with, when the row names such a folder (`crate::session_folder`).
     session_folder: Option<crate::session_folder::SessionFolder>,
+    /// The named profile the spawner launched the process with: the seat's launch option and
+    /// the name sent (spec 01 §run). The session records both; it reads no profile back.
+    named_profile: Option<(&'static str, String)>,
 }
 
 impl StartJudge {
@@ -67,6 +70,7 @@ impl StartJudge {
             adapter: adapter.into(),
             judge: Some(Box::new(judge)),
             session_folder: None,
+            named_profile: None,
         }
     }
 
@@ -78,6 +82,7 @@ impl StartJudge {
             adapter: adapter.into(),
             judge: None,
             session_folder: None,
+            named_profile: None,
         }
     }
 
@@ -95,6 +100,18 @@ impl StartJudge {
     /// The session folder the spawner named, handed to the session once.
     pub(crate) fn take_session_folder(&mut self) -> Option<crate::session_folder::SessionFolder> {
         self.session_folder.take()
+    }
+
+    /// The process was launched with the named profile `named`: its launch option and name.
+    #[must_use]
+    pub(crate) fn with_named_profile(mut self, named: Option<(&'static str, String)>) -> Self {
+        self.named_profile = named;
+        self
+    }
+
+    /// The named profile the spawner launched with, handed to the session once.
+    pub(crate) fn take_named_profile(&mut self) -> Option<(&'static str, String)> {
+        self.named_profile.take()
     }
 
     /// The id of the row the spawner launched.

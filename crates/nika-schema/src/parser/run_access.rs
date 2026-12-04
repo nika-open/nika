@@ -2,14 +2,15 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! `run.access:` and `run.reasoning:` — the authored access selection
-//! (route · protocol · fallback · service tier · native effort), SHAPE only.
+//! (route · protocol · fallback · service tier · named profile · native
+//! effort), SHAPE only.
 //!
 //! Every key set is closed in both parse modes (a typo'd `protocl:` would
 //! let the run reach its model another way), every value is a literal
 //! string resolved before task 1 (no `${{ }}`), and an empty block selects
 //! nothing, so it is refused rather than read as a declaration. Whether a
-//! route, model, tier or effort is AVAILABLE is never judged here: the
-//! access resolver refuses before task 1, and a live session refuses an
+//! route, model, tier, profile or effort is AVAILABLE is never judged here:
+//! the access resolver refuses before task 1, and a live session refuses an
 //! unoffered model, effort or tier before its first prompt.
 
 use marked_yaml::Node;
@@ -37,8 +38,9 @@ pub(super) fn parse_access(
         return Err(invalid(
             cx,
             node,
-            "`run.access` selects nothing — declare `via:`, `protocol:`, `fallback:` or \
-             `service_tier:`, or remove the block (absent keeps today's access resolution)"
+            "`run.access` selects nothing — declare `via:`, `protocol:`, `fallback:`, \
+             `service_tier:` or `profile:`, or remove the block (absent keeps today's access \
+             resolution)"
                 .to_owned(),
         ));
     }
@@ -97,9 +99,47 @@ pub(super) fn parse_access(
         })?),
         None => None,
     };
+    let profile = parse_profile(cx, mapping, protocol)?;
     Ok(Some(
-        RunAccess::new(via, protocol, fallback).with_service_tier(service_tier),
+        RunAccess::new(via, protocol, fallback)
+            .with_service_tier(service_tier)
+            .with_profile(profile),
     ))
+}
+
+/// `run.access.profile` — a kebab-case literal, never beside `protocol: api` (spec 01 §run).
+fn parse_profile(
+    cx: &Cx<'_>,
+    mapping: &MarkedMappingNode,
+    protocol: Option<AccessProtocol>,
+) -> Result<Option<String>, SchemaError> {
+    Ok(
+        match literal(cx, mapping, "profile", "run.access.profile")? {
+            Some((name, node)) if !super::is_kebab_id(&name) => {
+                return Err(invalid(
+                    cx,
+                    node,
+                    format!(
+                        "`run.access.profile` names one profile the agent application itself \
+                     defines, in lowercase kebab-case that starts with a letter (`draw`, \
+                     `image-brief`) — got `{name}`"
+                    ),
+                ));
+            }
+            Some((_, node)) if protocol == Some(AccessProtocol::Api) => {
+                return Err(invalid(
+                    cx,
+                    node,
+                    "`run.access.profile` runs only on an agent application reached over `acp` — \
+                 `protocol: api` reaches an inference API, which runs no named profile; \
+                 remove `protocol:` (a profile selects `acp`) or remove the profile"
+                        .to_owned(),
+                ));
+            }
+            Some((name, _)) => Some(name),
+            None => None,
+        },
+    )
 }
 
 /// `run.reasoning:` — `None` when absent; `effort:` is required inside.

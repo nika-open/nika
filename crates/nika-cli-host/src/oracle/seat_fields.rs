@@ -65,7 +65,11 @@ pub(super) fn judge(
     let declared = access
         .and_then(|access| access.via.as_deref())
         .filter(|via| HarnessRuntime::lookup(via).is_some());
-    let acp = access.and_then(|access| access.protocol) == Some(AccessProtocol::Acp);
+    // A profile declared with no protocol selects `acp` (spec 01 §run).
+    let acp = access.is_some_and(|access| {
+        access.protocol == Some(AccessProtocol::Acp)
+            || (access.protocol.is_none() && access.profile.is_some())
+    });
     let mut out = SeatFields::default();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();

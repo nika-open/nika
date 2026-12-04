@@ -432,9 +432,9 @@ mod tests {
             (-1, (1969, 12, 31)),    // day before epoch (negative days, z > 0)
             (59, (1970, 3, 1)),      // just past Feb in a non-leap year
             (11_016, (2000, 2, 29)), // leap day 2000
-            (19_723, (2024, 1, 1)),  // year boundary
+            (19_723, (2024, 1, 1)),  // year boundary (January: mp >= 10 path)
             (20_089, (2025, 1, 1)),  // next year boundary
-            (20_560, (2026, 4, 17)), // a mid-year date (mp >= 10 path)
+            (20_560, (2026, 4, 17)), // a mid-year date (April: mp < 10 path)
             (-719_468, (0, 3, 1)),   // 0000-03-01: z = 0, the era boundary
             (-719_469, (0, 2, 29)),  // z = -1, the negative era: year 0 is leap
             (-719_835, (-1, 2, 28)), // a year earlier, a common year

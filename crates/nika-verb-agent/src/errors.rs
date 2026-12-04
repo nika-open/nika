@@ -345,6 +345,7 @@ pub enum VerbAgentError {
     /// session id that names no folder (judged before any prompt). Nothing is written.
     #[error("the task declares `images: {{ save: }}` and {reason}")]
     #[diagnostic(code(nika::verb::agent_image_delivery))]
+    #[non_exhaustive]
     ImageDelivery {
         /// Why the delivery cannot be saved, in words that end the message.
         reason: String,
@@ -363,6 +364,7 @@ pub enum VerbAgentError {
         .found.unwrap_or("of no image type")
     )]
     #[diagnostic(code(nika::verb::agent_image_type))]
+    #[non_exhaustive]
     ImageType {
         /// The path the image would be written at (with `-n` for image n ≥ 2).
         path: String,
@@ -370,6 +372,9 @@ pub enum VerbAgentError {
         named: &'static str,
         /// The media type read from the image's bytes, `None` for no image type.
         found: Option<&'static str>,
+        /// What the turn gave, as [`Self::NoImage`] keeps it: the turn ran before the save
+        /// refused its image.
+        partial_output: String,
         /// Empty-honest: a harness reports no meterable spend.
         spend: Box<SpendOnFailure>,
     },
@@ -545,11 +550,11 @@ impl VerbAgentError {
                 "partial_output": partial_output,
                 "stop_reason": stop_reason,
             })),
-            Self::NoImage { partial_output, .. } | Self::ImageDelivery { partial_output, .. } => {
-                Some(serde_json::json!({
-                    "partial_output": partial_output,
-                }))
-            }
+            Self::NoImage { partial_output, .. }
+            | Self::ImageDelivery { partial_output, .. }
+            | Self::ImageType { partial_output, .. } => Some(serde_json::json!({
+                "partial_output": partial_output,
+            })),
             Self::Harness { source, .. } => Some(access_details(source)),
             _ => None,
         }
@@ -887,6 +892,7 @@ mod tests {
             path: "./out/boat.png".to_owned(),
             named: "image/png",
             found: Some("image/jpeg"),
+            partial_output: "a red boat".to_owned(),
             spend: Box::default(),
         };
         assert_eq!(
@@ -899,7 +905,10 @@ mod tests {
             "the image to be saved at `./out/boat.png` is image/jpeg, where the path's extension \
              names image/png; nothing was written (its bytes are never converted)"
         );
-        assert_eq!(VerbAgentError::details_of(&mistyped), None);
+        assert_eq!(
+            VerbAgentError::details_of(&mistyped),
+            Some(serde_json::json!({"partial_output": "a red boat"}))
+        );
         let absent = VerbAgentError::NoImage {
             reported: 0,
             folder: Some("its session folder was absent after the turns".to_owned()),

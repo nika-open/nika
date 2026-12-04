@@ -50,7 +50,7 @@ of internal reasoning effort. An absent read-back stays unobserved.
 
 ## Harness image observations
 
-`HarnessImage` carries a peer-local tool-call id, optional received decoded bytes,
+`HarnessImage` carries a key, optional received decoded bytes,
 MIME, received size and SHA-256, and an optional **reported** saved path. The bytes
 are transient `Bytes`; after the verb persists them, `stored_blob` contains the
 local CAS metadata and the observer carries no raw data. `observation()` emits a
@@ -59,6 +59,32 @@ is received-content evidence, not a receipt for the peer's filesystem, an image-
 generation model identity, invoice or permission. `HarnessEvent::ImageActivityObserved`
 precedes `ImageObserved`; `HarnessOutcome.images` retains the received facts.
 Paths must not be opened, copied or fetched merely because the peer named them.
+
+The key is the peer's tool-call id for an image a call carried. An image the
+client read from a seat's session folder has a local key instead, which starts
+with NUL and is never written out; the client ignores a peer tool-call id that
+holds a control character, so no call can claim that key. Such an image has
+`HarnessImage.folder` (`HarnessFolderImage`): the route, the entry's name under
+its bound, its modification time, and `request_tool_call_id`, which stays `None`
+until the request linking lands. Its observation has `source:
+seat_session_folder`, `tool_call_id: null` and no reported path.
+
+`HarnessRequest.declared_images` (`DeclaredImages::{Value, Save}`) says what a
+task that declares `images:` does with the images its session delivers. A route
+with a session folder reads it only for such a task, and under `Save` refuses a
+session id that is not one plain path component before any prompt.
+`HarnessRequest.announce_session` asks for `HarnessEvent::SessionOpened {
+session }`, sent once when the application answers the session's opening with
+its id, before anything else of the session; a one-shot completion never sends
+it.
+
+`HarnessEvent::ImageFolderRead { read }` carries a `HarnessFolderRead`: its
+`FolderReadState` (`read`, `turn_not_run`, `session_id_refused`, `absent`,
+`linked`, `not_a_directory`, `unreadable`, `too_many_entries`), the listed, new,
+stale, image and not-examined counts, and at most 16 `FolderSkip`s with their
+`FolderSkipReason`, `skipped_more` counting the others. It is sent once per
+session of such a task, before any image of the folder. Neither event is a
+permission decision.
 
 `HarnessImage::storage()` (and the observation's `storage` key) names what
 happened to received bytes: `none` (path-only), `stored` (`stored_blob`),

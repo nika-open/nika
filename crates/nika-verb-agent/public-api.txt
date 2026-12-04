@@ -138,13 +138,14 @@ pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::spend: alloc::boxed
 pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn
 pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
-pub nika_verb_agent::errors::VerbAgentError::ImageDelivery
+#[non_exhaustive] pub nika_verb_agent::errors::VerbAgentError::ImageDelivery
 pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::reason: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
-pub nika_verb_agent::errors::VerbAgentError::ImageType
+#[non_exhaustive] pub nika_verb_agent::errors::VerbAgentError::ImageType
 pub nika_verb_agent::errors::VerbAgentError::ImageType::found: core::option::Option<&'static str>
 pub nika_verb_agent::errors::VerbAgentError::ImageType::named: &'static str
+pub nika_verb_agent::errors::VerbAgentError::ImageType::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageType::path: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageType::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite
@@ -845,13 +846,14 @@ pub nika_verb_agent::VerbAgentError::HarnessStopped::spend: alloc::boxed::Box<ni
 pub nika_verb_agent::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
 pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn
 pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
-pub nika_verb_agent::VerbAgentError::ImageDelivery
+#[non_exhaustive] pub nika_verb_agent::VerbAgentError::ImageDelivery
 pub nika_verb_agent::VerbAgentError::ImageDelivery::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageDelivery::reason: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageDelivery::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
-pub nika_verb_agent::VerbAgentError::ImageType
+#[non_exhaustive] pub nika_verb_agent::VerbAgentError::ImageType
 pub nika_verb_agent::VerbAgentError::ImageType::found: core::option::Option<&'static str>
 pub nika_verb_agent::VerbAgentError::ImageType::named: &'static str
+pub nika_verb_agent::VerbAgentError::ImageType::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageType::path: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageType::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::ImageWrite

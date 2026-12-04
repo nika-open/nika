@@ -330,6 +330,10 @@ fn a_linked_path_a_file_and_a_crowded_folder_refuse_the_read() {
     let (record, images) = read(&folder, &before, DeclaredImages::Save);
     assert_eq!(record.state, FolderReadState::TooManyEntries);
     assert!(images.is_empty());
+    std::fs::remove_file(dir.join("e0")).expect("one entry fewer");
+    let (record, _) = read(&folder, &before, DeclaredImages::Save);
+    assert_eq!(record.state, FolderReadState::Read, "512 entries are read");
+    assert_eq!(record.listed, HarnessFolderRead::MAX_ENTRIES);
 }
 
 /// The id the application gives names one plain path component, or no folder at all.

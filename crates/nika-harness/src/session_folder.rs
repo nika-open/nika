@@ -367,9 +367,12 @@ fn read_image(dir: &OwnedDir, name: &str) -> Result<Vec<u8>, FolderSkipReason> {
     Ok(bytes)
 }
 
-/// The folder's names through its handle, refused past 512 entries.
+/// The folder's names through its handle, refused past 512 entries: it reads one name past the
+/// bound and stops, so a folder of any size costs 513 names.
 fn listing(dir: &OwnedDir) -> Result<BTreeSet<String>, FolderReadState> {
-    let names = dir.names().map_err(|_| FolderReadState::Unreadable)?;
+    let names = dir
+        .names_up_to(HarnessFolderRead::MAX_ENTRIES + 1)
+        .map_err(|_| FolderReadState::Unreadable)?;
     if names.len() > HarnessFolderRead::MAX_ENTRIES {
         return Err(FolderReadState::TooManyEntries);
     }

@@ -215,12 +215,16 @@ const ROWS: &[(&str, &str)] = &[
          the harness's own permission rules, hooks and MCP servers still apply. A seat with \
          no measured mode is judged on its asks alone. An image the harness generates reaches the \
          workflow through the task's `images:`: `.output.images` lists the bytes THIS \
-         session sent (sha256, size, dimensions) and `images: { save: <path> }` writes them \
-         inside permits.fs.write; a path the harness reports, such as its shared \
-         generated-images folder, is never opened, and a save with no image received fails \
-         NIKA-AGENT-007. A `schema:` is validated by Nika on the turn's last message: a miss \
-         gets one repair prompt in the same session when the seat keeps it open, and a \
-         second miss fails NIKA-INFER-002",
+         session sent (sha256, size, dimensions), and on Antigravity the images Nika reads \
+         from that session's own folder once its turns ran (new whole PNG, JPEG or WebP files \
+         of at most 6 MiB, through real directories only); `images: { save: <path> }` writes \
+         them inside permits.fs.write, and fails NIKA-AGENT-007 on a fifth image and \
+         NIKA-INFER-006 on bytes of another type than the path's extension names, before \
+         any write (Antigravity draws JPEG: save to a .jpg path). A path the harness \
+         reports, such as Codex's shared generated-images folder, is never opened, and a \
+         save with no image received fails NIKA-AGENT-007. A `schema:` is validated by Nika \
+         on the turn's last message: a miss gets one repair prompt in the same session when \
+         the seat keeps it open, and a second miss fails NIKA-INFER-002",
     ),
     (
         "run-clock",

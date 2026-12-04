@@ -23,13 +23,19 @@ pub(crate) struct MediaState {
     images: BTreeMap<String, HarnessImage>,
     encoded: usize,
 }
+/// The update's tool-call id when it can name an image: 1 to 256 bytes and no control character.
+/// A folder image's local key starts with NUL (`crate::session_folder`), so a seat can never name
+/// its own call after one and bind its bytes to the file the folder read keeps under that key.
+fn call_id(update: &Value) -> Option<&str> {
+    update["toolCallId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+}
 impl MediaState {
     pub(crate) fn starting(&self, update: &Value) -> Option<String> {
-        let id = update["toolCallId"].as_str()?;
+        let id = call_id(update)?;
         (update["sessionUpdate"] == "tool_call"
             && update["title"] == "Image generation"
-            && !id.is_empty()
-            && id.len() <= 256
             && !self.tracked.contains(id))
         .then(|| id.to_owned())
     }
@@ -60,10 +66,7 @@ impl MediaState {
         if !matches!(kind, "tool_call" | "tool_call_update") {
             return Ok(None);
         }
-        let Some(id) = update["toolCallId"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 256)
-        else {
+        let Some(id) = call_id(update) else {
             return Ok(None);
         };
         // Codex publishes this exact tool title at start (and in self-contained replay updates).
@@ -262,6 +265,21 @@ mod tests {
                 })
                 .is_transient()
         );
+    }
+    #[test]
+    fn an_id_holding_a_control_character_never_names_an_image() {
+        // The first is a folder image's own local key (`crate::session_folder`).
+        for id in ["\u{0}session-folder-image-0", "im\u{1b}-1", "im-1\n"] {
+            let mut forged = complete();
+            forged["toolCallId"] = json!(id);
+            let mut state = MediaState::default();
+            assert_eq!(state.starting(&forged), None, "{id:?}");
+            assert!(state.observe(&forged).unwrap().is_none(), "{id:?}");
+            assert!(state.tracked.is_empty(), "{id:?}");
+            assert!(state.images.is_empty(), "{id:?}");
+            assert_eq!(state.encoded, 0, "{id:?}");
+            assert!(state.check_stop("end_turn").is_ok(), "{id:?}");
+        }
     }
     #[test]
     fn bounded_path_only_reports_stay_unverified_and_have_no_fabricated_bytes() {

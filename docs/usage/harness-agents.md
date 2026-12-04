@@ -1122,8 +1122,10 @@ turn's text quoted on one line.
 Measured on 1.5.22, Antigravity sends no image bytes on the session when it
 draws. It writes the image in a folder that holds the files of that session
 alone, `~/.gemini/antigravity-cli/brain/<session id>/` under the home its
-process runs with, and names the file in its answer. Nika accepts a PNG,
-JPEG or WebP file there. Nine live draws on 1.5.22 produced JPEGs, prompts
+process runs with, and names the file in its answer, by its absolute path
+under that home. The task's text output keeps the answer as written, so a
+trace, receipt or export you share can show the home folder's name. Nika
+accepts a PNG, JPEG or WebP file there. Nine live draws on 1.5.22 produced JPEGs, prompts
 that asked for a PNG included, so declare a `.jpg` path:
 
 ```yaml
@@ -1282,14 +1284,17 @@ never by the `task_retrying` frames before it:
   the folder (`folder_entry`, each run secret in it masked) and its time
   (`file_mtime_ms`);
 - on the Antigravity seat, for a task that declares `images:`, one
-  `agent_image_folder_read` per attempt, before its images:
+  `agent_image_folder_read` per attempt whose session opened, before its
+  images:
   `harness_image_folder` says whether the folder was read (`state: read`)
   or why not (`turn_not_run`, `session_id_refused`, `absent`, `linked`,
   `not_a_directory`, `unreadable`, `too_many_entries`), how many entries it
   listed, how many were new, stale, images or not examined, and the first
   16 skipped entries in name order with their reason (`skipped_more` counts
   the others). It never holds a path, the session's id or the home, and
-  each run secret in an entry's name is masked;
+  each run secret in an entry's name is masked. The seat's own answer can
+  still name the folder's absolute path, home included, in the task's
+  output;
 - its terminal frame, or the `workflow_paused` frame when the run paused on
   it, with `seat_notice_count` and `seat_notices` when the seat sent notices
   ([Notices a seat sends](#notices-a-seat-sends)).

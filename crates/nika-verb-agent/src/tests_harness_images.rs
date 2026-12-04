@@ -649,6 +649,11 @@ async fn a_folder_jpeg_under_a_png_path_is_refused_before_any_write() {
             found: Some("image/jpeg"), .. } if path == "./out/boat.png"),
         "{err:?}"
     );
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"partial_output": "Here is the boat."})),
+        "the turn ran: its text is kept"
+    );
     assert!(tools.captured_calls().is_empty(), "nothing is written");
 }
 

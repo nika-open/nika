@@ -127,7 +127,11 @@ fn refuse_a_fifth_image(
 /// Each image's type, read from its bytes, against the type the save path's extension names
 /// (spec 02 §Harness images · `NIKA-INFER-006`): an image of another type, or of none, refuses
 /// the delivery before any write. A path whose extension names no type judges none.
-fn refuse_another_type(save: &str, received: &[ReceivedImage]) -> Result<(), VerbAgentError> {
+fn refuse_another_type(
+    save: &str,
+    received: &[ReceivedImage],
+    partial_output: impl FnOnce() -> String,
+) -> Result<(), VerbAgentError> {
     let Some(named) = nika_types::access::saved_image_mime(save) else {
         return Ok(());
     };
@@ -140,6 +144,7 @@ fn refuse_another_type(save: &str, received: &[ReceivedImage]) -> Result<(), Ver
         path: nika_types::access::harness_image_path(save, index),
         named,
         found: image.mime_type,
+        partial_output: partial_output(),
         spend: Box::default(),
     })
 }
@@ -234,7 +239,7 @@ where
                     spend: Box::default(),
                 });
             }
-            refuse_another_type(save, &received)?;
+            refuse_another_type(save, &received, || whole_text(&output, &message))?;
         }
         let paths: Vec<String> = (request.save.iter())
             .flat_map(|save| {

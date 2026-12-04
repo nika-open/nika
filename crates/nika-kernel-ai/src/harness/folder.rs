@@ -241,7 +241,9 @@ pub struct HarnessFolderImage {
     pub entry: String,
     /// The file's modification time, in whole milliseconds since the Unix epoch.
     pub mtime_ms: u64,
-    /// The id of the attempt's image request when it made exactly one, else `None`.
+    /// The id of the attempt's image request when it made exactly one. `None` until the request
+    /// linking lands: no route reports its image requests yet, so nothing sets it, and the
+    /// observation writes `null`.
     pub request_tool_call_id: Option<String>,
 }
 

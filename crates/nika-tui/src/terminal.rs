@@ -90,14 +90,19 @@ pub fn window_size() -> Option<(u16, u16)> {
 
 /// The columns a painted line takes on screen: its text without escape sequences (CSI such
 /// as the colour of a role, OSC such as a hyperlink, and any other two-byte escape), measured
-/// in terminal cells, a wide glyph counting two. Pure: it reads only the text.
+/// in terminal cells as one string, so a wide glyph counts two and so does a sequence a
+/// terminal draws as one emoji (`⚠️`, a presentation selector after a text-default symbol, or
+/// a ZWJ sequence). Pure: it reads only the text.
 #[must_use]
 pub fn painted_width(line: &str) -> usize {
-    let mut width = 0;
+    let mut text = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch != '\x1b' {
-            width += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            // A control character paints no cell of its own (a string width would count one).
+            if !ch.is_control() {
+                text.push(ch);
+            }
             continue;
         }
         match chars.next() {
@@ -124,7 +129,7 @@ pub fn painted_width(line: &str) -> usize {
             _ => {}
         }
     }
-    width
+    unicode_width::UnicodeWidthStr::width(text.as_str())
 }
 
 /// The inline viewport height the shell asks for at entry: the live area
@@ -424,6 +429,27 @@ mod tests {
         // A wide glyph takes two cells; a control character none.
         assert_eq!(painted_width("任务 ok"), 7);
         assert_eq!(painted_width("a\tb"), 2);
+        // A sequence a terminal draws as one emoji is two cells, measured as one string.
+        assert_eq!(
+            painted_width("\u{26a0}"),
+            1,
+            "the text-default warning sign"
+        );
+        assert_eq!(
+            painted_width("\u{26a0}\u{fe0f}"),
+            2,
+            "its emoji presentation"
+        );
+        assert_eq!(
+            painted_width("\u{1f469}\u{200d}\u{1f4bb}"),
+            2,
+            "a ZWJ sequence is one glyph"
+        );
+        assert_eq!(
+            painted_width("\x1b[33m\u{26a0}\u{fe0f}\x1b[0m 任务 \x1b[2m9.9s\x1b[0m"),
+            2 + 1 + 4 + 1 + 4,
+            "colour escapes around wide glyphs paint nothing"
+        );
     }
 
     #[test]

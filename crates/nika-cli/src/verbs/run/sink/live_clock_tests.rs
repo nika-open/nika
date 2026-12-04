@@ -246,6 +246,63 @@ fn a_window_narrower_than_eighty_columns_or_than_the_widest_line_is_refused() {
     );
 }
 
+/// The window's columns for [`a_tick_that_would_wrap_the_frame_is_not_painted_in_place`]: a
+/// screen's size is a plain function, so the test sets the width it reads here.
+static COLUMNS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// One running task whose row is wide enough that the row, with its timer, is the frame's
+/// widest line, at `at_ms` on a screen of `screen`.
+fn wide_fold_at(screen: Screen, at_ms: i64) -> FoldSink<Vec<u8>> {
+    let task = format!("render-{}", "x".repeat(72));
+    let mut fold = FoldSink::new(Vec::new(), Theme::new(false, false, true), RenderMode::Live);
+    fold.set_screen(screen);
+    fold.set_plan(vec![vec![task.clone()]]);
+    fold.emit(at(EventKind::WorkflowStarted, 1_000, None));
+    fold.emit(at(EventKind::TaskScheduled, 1_001, Some(&task)));
+    fold.spin_at(at_ms);
+    fold
+}
+
+/// A timer column that gains a digit (`9.5s` → `10.6s`) widens the frame by one cell. In a
+/// window exactly as wide as the frame before the tick, that tick would wrap a line the
+/// cursor never climbs back over: the beat judges the frame it would paint, and does not
+/// paint it in place. One column more and the same beat is painted.
+#[test]
+fn a_tick_that_would_wrap_the_frame_is_not_painted_in_place() {
+    let unknown = Screen {
+        dumb: false,
+        size: unknown_size,
+    };
+    let before = wide_fold_at(unknown, 10_500).last_width;
+    let after = wide_fold_at(unknown, 11_600).last_width;
+    assert!(
+        before >= 80,
+        "the scenario needs a frame of 80 columns or more"
+    );
+    assert_eq!(after, before + 1, "the timer column gains one cell");
+
+    let exact = Screen {
+        dumb: false,
+        size: || Some((COLUMNS.load(std::sync::atomic::Ordering::Relaxed), 200)),
+    };
+    for (columns, painted) in [(before, false), (after, true)] {
+        let columns = u16::try_from(columns).expect("a frame narrower than u16");
+        COLUMNS.store(columns, std::sync::atomic::Ordering::Relaxed);
+        let mut fold = wide_fold_at(exact, 10_500);
+        assert_eq!(
+            fold.last_width, before,
+            "painted at 9.5 s in {columns} columns"
+        );
+        let quiet = fold.writer.len();
+        fold.spin_at(11_600);
+        assert_eq!(
+            fold.writer.len() > quiet,
+            painted,
+            "{columns} columns: the 10 s tick is painted in place only when it fits"
+        );
+    }
+}
+
 /// The widest line is measured in cells, without the theme's escapes: a coloured frame is
 /// exactly as wide as its plain twin.
 #[test]
@@ -259,6 +316,25 @@ fn the_frame_width_counts_cells_not_escapes() {
     );
     assert!(plain.last_width > 0, "the frame was measured");
     assert_eq!(coloured.last_width, plain.last_width);
+}
+
+/// The measured width is pinned against a count made without `painted_width`: the plain
+/// frame's last paint, after its clear sequence, counted in characters, every glyph of the
+/// plain frame taking one cell.
+#[test]
+fn the_widest_line_matches_an_independent_count() {
+    let plain = mute_fold(Theme::new(false, false, false));
+    let painted = painted_since(&plain, 0);
+    let last = (painted.rsplit("\x1b[0J").next())
+        .expect("a frame")
+        .replace("\x1b[?2026l", "");
+    assert!(!last.contains('\x1b'), "the plain frame carries no escape");
+    let counted = (last.lines())
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    assert!(counted > 0, "the frame has text");
+    assert_eq!(plain.last_width, counted);
 }
 
 /// `TERM` set to `dumb`, empty or unset names no terminal a timer repaint can trust.

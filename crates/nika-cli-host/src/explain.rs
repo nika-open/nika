@@ -98,6 +98,11 @@ fn run_with_seat_tail(
         format!("NIKA-{wire}")
     };
     let Some(code) = lookup(&normalized) else {
+        // The MCP pin refusals: a run that refuses with one prints `fix: nika explain <code>`,
+        // so the answer carries the remedy, which the canon's row (a failure text) does not.
+        if let Some(text) = mcp_pin_help(&normalized) {
+            return VerbOutput::ok(text);
+        }
         // Not a numeric registry code — the spec conformance codes
         // (NIKA-DAG-002 …) live in the embedded canon's error_codes
         // table. Same binary, same single source of truth.
@@ -115,11 +120,6 @@ fn run_with_seat_tail(
         // row — the shared teaching lives in `nika-error::codes` so the
         // MCP explain tool answers with the SAME text (one voice).
         if let Some(text) = nika_error::codes::namespace_help(&normalized, &docs) {
-            return VerbOutput::ok(text);
-        }
-        // The MCP pin refusals the engine mints before the canon lists them (NIK-254): a run
-        // that refuses with one prints `fix: nika explain <code>`.
-        if let Some(text) = mcp_pin_help(&normalized) {
             return VerbOutput::ok(text);
         }
         // The last rung before the 404: a code nothing served is often ONE
@@ -361,13 +361,11 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
     Some(closer)
 }
 
-/// The MCP pin family `nika-mcp` mints (`PinError` · `pin.rs`) and the canon table does not
-/// carry yet (NIK-254): what failed, then the remedy the refusal itself prints. 003 to 005 wear
-/// the category the spec registry reserves for them; 006 has no registry row yet and wears the
-/// security category of the pin refusals beside it. 007 (a refused remote server entry,
-/// ADR-158) is a canon row from the spec revision that adds remote servers on: it is answered
-/// here until the engine's `SPEC_PIN` reaches that revision. The rung goes once the canon
-/// carries these rows: its tripwire tests fail then.
+/// The MCP pin family `nika-mcp` mints (`PinError` · `pin.rs`): what failed, then the remedy
+/// the refusal itself points to. The canon carries some of these codes (003, 006 and 007 from
+/// the spec revision that adds remote servers, ADR-158) with a failure text and no remedy, so
+/// this rung answers before the canon's and wears the same category; a test keeps the two
+/// categories equal.
 fn mcp_pin_help(code: &str) -> Option<String> {
     let (category, meaning, fix) = match code {
         "NIKA-MCP-007" => (
@@ -1654,26 +1652,20 @@ mod tests {
                 assert!(!out.text.contains("unknown code"), "{wire}:\n{}", out.text);
             }
         }
-        // The tripwire: once the canon carries these rows, its rung answers them and
-        // `mcp_pin_help` is deleted.
-        let rows = nika_pack::error_codes();
-        for code in [
-            "NIKA-MCP-003",
-            "NIKA-MCP-004",
-            "NIKA-MCP-005",
-            "NIKA-MCP-006",
-        ] {
-            assert!(
-                rows.iter().all(|row| row.code != code),
-                "{code} is a canon row now: delete `mcp_pin_help`"
-            );
+        // Where the canon carries one of these codes, the remedy rung wears its category.
+        for row in nika_pack::error_codes()
+            .into_iter()
+            .filter(|row| row.code.starts_with("NIKA-MCP-"))
+        {
+            if let Some(text) = super::mcp_pin_help(row.code) {
+                assert!(
+                    text.starts_with(&format!("{} · {} ·", row.code, row.category)),
+                    "{}: the canon says {}, the remedy rung says {text}",
+                    row.code,
+                    row.category
+                );
+            }
         }
-        // NIKA-MCP-007 reaches the canon first, with the spec revision that adds remote MCP
-        // servers: its arm goes then, the others stay until their rows land.
-        assert!(
-            rows.iter().all(|row| row.code != "NIKA-MCP-007"),
-            "NIKA-MCP-007 is a canon row now: delete its arm in `mcp_pin_help`"
-        );
     }
 
     /// #1608 · the checklist names the causes the refusal itself names on the pointed line:

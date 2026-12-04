@@ -251,28 +251,28 @@ unreadable registry or lockfile unread (unreadable).
   server's identity is its URL in normal form, and its tools pin their full definition (name,
   title, description, input and output schemas, annotations); a stdio server's pins and
   lockfile entries are unchanged.
-- **Run** · each run lends the plane its declared `permits.net.http` when it starts
-  (`McpPlane::with_run_hooks` · `McpRunScope`; a later run's scope replaces it, and the end of
-  the run withdraws it), and each remote session builds its own nika-http client from it (a
-  client's pooled connections are driven by the executor that opened them, so a shared client
-  would leave one session waiting on another's idle connection): the SSRF floor, that boundary
-  on every request (a host outside it is `NIKA-SEC-004` before any request, a loopback host not
-  declared exactly is `NIKA-SEC-005`), one attempt per request, no redirect followed, at most
-  16 MiB per answer, an idle guard as long as a call's deadline. A plane lent no run refuses a
-  remote server before any request (`PinError::RunUnsupported`, as for a connection-bound
-  server). One session per server per run, opened on the first call; every connect verifies the
-  served tools against the pins first, within 60 s for the handshake and the whole listing, and
-  a stopped call abandons a connect under way; a connect that fails keeps its class (an
-  unreachable server may be retried, another revision never). Calls to one server wait their
-  turn on its session, a `for_each` fan-out included. A session the server ended fails that call
-  (`NIKA-MCP-002`, never transient) and the next call opens a new one. The run ends each session
-  it opened, at its end and after a stop, a failure or a refusal, all together, each with one
-  `DELETE` bounded at 2 s, on a worker thread started only when the run opened a session; a
-  session a call still holds is waited for at most 3 s, then left to that call; a plane dropped
-  with sessions left hands them to a blocking thread of the executor. `connect_verified`, which
-  pins on first contact, refuses a remote server: only `nika mcp approve` pins one. Under a
-  cost cap a remote call reads unpriced: a literal call refuses the run before any task
-  (`NIKA-1709`), any other call is refused before its request (`NIKA-1704`).
+- **Run** · a plane serves one run at a time. Each run lends it its declared `permits.net.http` when
+  it starts (`McpPlane::with_run_hooks` · `McpRunScope`; a later run's scope replaces it, and the
+  end of the run withdraws it), and each remote session builds its own nika-http client from it (a
+  client's pooled connections are driven by the executor that opened them, so a shared client would
+  leave one session waiting on another's idle connection): the SSRF floor, that boundary on every
+  request (a host outside it is `NIKA-SEC-004` before any request, a loopback host not declared
+  exactly is `NIKA-SEC-005`), one attempt per request, no redirect followed, at most 16 MiB per
+  answer, an idle guard as long as a call's deadline. A plane lent no run refuses a remote server
+  before any request (`PinError::RunUnsupported`, as for a connection-bound server). One session per
+  server per run, opened on the first call; every connect verifies the served tools against the pins
+  first, within 60 s for the handshake and the whole listing, and a stopped call abandons a connect
+  under way (its session ends on a thread of its own); a remote connect that fails keeps its class
+  (an unreachable server may be retried, another revision never), while a stdio connect that fails
+  is never retried. Calls to one server wait their turn on its session, a `for_each` fan-out
+  included. A session the server ended fails that call (`NIKA-MCP-002`, never transient) and the
+  next call opens a new one. The run ends each session it opened, at its end and after a stop, a
+  failure or a refusal, all together, each with one `DELETE` bounded at 2 s, on a worker thread
+  started only when the run opened a session; a session a call still holds is waited for at most 3
+  s, then left to that call; a plane dropped with sessions left hands them to a blocking thread of
+  the executor. `connect_verified`, which pins on first contact, refuses a remote server: only `nika
+  mcp approve` pins one. Under a cost cap a remote call reads unpriced: a literal call refuses the
+  run before any task (`NIKA-1709`), any other call is refused before its request (`NIKA-1704`).
 - **Check** · `nika-check` reads each entry's `url`. A call that reaches a remote server (an
   `invoke:` of one of its tools, an `agent:` whose whitelist may admit one) is a
   `permits.net.http` effect on its host, judged as a literal fetch to that host is

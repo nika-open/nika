@@ -178,12 +178,28 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         };
         let left = by.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(self.transport(format!(
-                "the connect (the handshake and the whole listing) takes at most {}s",
-                self.bounds.connect.as_secs()
-            )));
+            return Err(self.over_connect());
         }
         Ok(left.min(self.bounds.reply))
+    }
+
+    /// The connect ran out of its bound.
+    fn over_connect(&self) -> PinError {
+        self.transport(format!(
+            "the connect (the handshake and the whole listing) takes at most {}s",
+            self.bounds.connect.as_secs()
+        ))
+    }
+
+    /// `err`, a handshake or listing request's failure, as the connect's: a
+    /// request cut short because the connect's bound ran out says so, not
+    /// that its own reply was late.
+    fn connect_failure(&self, err: PinError) -> PinError {
+        let spent = self.connect_by.is_some_and(|by| Instant::now() >= by);
+        match err {
+            PinError::RemoteTransport { .. } if spent => self.over_connect(),
+            other => other,
+        }
     }
 
     /// Start ending the session: its inbox closes, so the I/O thread ends the
@@ -266,9 +282,12 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         let id = self.take_id();
         let bound = self.reply_bound()?;
         let stop = stop.cloned();
-        self.on_io(bound, move |runtime, wire| {
+        let answered = self.on_io(bound, move |runtime, wire| {
             runtime.block_on(wire.initialize(id, bound, stop.as_ref()))
-        })?
+        });
+        answered
+            .and_then(|answer| answer)
+            .map_err(|err| self.connect_failure(err))
     }
 
     /// Every `tools/list` page, vetted as one listing in the remote shape
@@ -281,9 +300,12 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
             let params = list_params(cursor);
             let bound = self.reply_bound()?;
             let stop = stop.cloned();
-            self.on_io(bound, move |runtime, wire| {
+            let answered = self.on_io(bound, move |runtime, wire| {
                 runtime.block_on(wire.list_page(id, &params, bound, stop.as_ref()))
-            })?
+            });
+            answered
+                .and_then(|page| page)
+                .map_err(|err| self.connect_failure(err))
         })?;
         McpToolDef::from_remote_list_value(&server, &tools)
     }

@@ -199,6 +199,16 @@ fn deletes(server: &TestServer) -> usize {
         .count()
 }
 
+/// Run `work` on a thread of its own.
+fn on_a_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    std::thread::Builder::new()
+        .name("nika-mcp-test-call".to_owned())
+        .spawn(work)
+        .expect("a thread")
+}
+
 /// Wait until `done`, at most ten seconds.
 fn wait_for(done: impl Fn() -> bool) {
     let started = Instant::now();
@@ -404,7 +414,7 @@ fn a_call_stopped_in_flight_is_cancelled_and_the_run_ends_its_session_once() {
     let plane = Arc::new(bound_plane(&dir));
     let stop = CancelCtx::new();
     let (running, stopping) = (Arc::clone(&plane), stop.clone());
-    let call = std::thread::spawn(move || running.call_until(&search("tc-1"), &stopping));
+    let call = on_a_thread(move || running.call_until(&search("tc-1"), &stopping));
     wait_for(|| server.rpc("tools/call").len() == 1);
     stop.cancel();
     let out = call.join().expect("the call thread").expect("a result");
@@ -524,35 +534,46 @@ fn ending_a_run_waits_once_for_all_its_sessions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A run stopped while a server answers its listing slowly (each page just
-/// inside its own bound, a new cursor every time): the call stops at once,
-/// unsent, and the end of the run does not wait for the listing.
+/// A run stopped while a server answers the session's first listing page
+/// slowly (3 s; the listing's own total bound is tested in `remote/tests.rs`):
+/// the call stops at once, unsent, while the half-open session ends on a
+/// thread of its own, its `DELETE` held by the server; the end of the run
+/// waits for neither.
 #[test]
 fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
     let listings = AtomicUsize::new(0);
-    let server = scripted(move |seen| match seen.rpc_method() {
+    let hold = Arc::new(AtomicBool::new(false));
+    let holds = Arc::clone(&hold);
+    let forward = answering(move |seen| match seen.rpc_method() {
         Some("tools/list") if listings.fetch_add(1, Ordering::SeqCst) == 0 => listing(seen),
         Some("tools/list") => {
             std::thread::sleep(Duration::from_secs(3));
             json_reply(
                 200,
-                &rpc_result(seen, json!({ "tools": [], "nextCursor": "more" })),
+                &rpc_result(seen, json!({ "tools": [], "nextCursor": "next" })),
             )
         }
         _ => json_reply(200, &text_result(seen, "ok")),
     });
+    let server = TestServer::start(move |seen| {
+        if seen.method == "DELETE" && holds.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        forward(seen)
+    });
     let dir = approved_project("slow-listing", &server);
+    hold.store(true, Ordering::SeqCst);
     let plane = Arc::new(bound_plane(&dir));
     let stop = CancelCtx::new();
     let (running, stopping) = (Arc::clone(&plane), stop.clone());
-    let call = std::thread::spawn(move || running.call_until(&search("tc-1"), &stopping));
+    let call = on_a_thread(move || running.call_until(&search("tc-1"), &stopping));
     wait_for(|| server.rpc("tools/list").len() >= 2);
     let stopped_at = Instant::now();
     stop.cancel();
     let out = call.join().expect("the call thread").expect("a result");
     assert!(
-        stopped_at.elapsed() < Duration::from_secs(3),
-        "{:?}",
+        stopped_at.elapsed() < Duration::from_millis(1500),
+        "the session's close never holds the call: {:?}",
         stopped_at.elapsed()
     );
     assert_eq!(code(&out), Some("NIKA-CANCEL-001"), "{}", out.content);
@@ -615,5 +636,54 @@ fn a_failed_connect_keeps_its_class() {
         incompatible.content
     );
     assert!(!transient(&incompatible), "{}", incompatible.content);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The end of a run waits a bounded time (3 s) for a call still holding its
+/// server's session (a stopped call whose cancel the server never answers),
+/// then leaves that session to the call: the end returns within that wait,
+/// and the session ends once, when its call is done.
+#[test]
+fn ending_a_run_leaves_a_busy_session_to_its_call() {
+    let forward = answering(|seen| match seen.rpc_method() {
+        Some("tools/list") => listing(seen),
+        _ => Reply::Stream {
+            parts: vec![
+                Part::Pause(Duration::from_secs(20)),
+                Part::Event(text_result(seen, "late")),
+            ],
+        },
+    });
+    let server = TestServer::start(move |seen| {
+        if seen.rpc_method() == Some("notifications/cancelled") {
+            std::thread::sleep(Duration::from_secs(20));
+        }
+        forward(seen)
+    });
+    let dir = approved_project("busy", &server);
+    let before = deletes(&server);
+    let plane = Arc::new(bound_plane(&dir));
+    let stop = CancelCtx::new();
+    let (running, stopping) = (Arc::clone(&plane), stop.clone());
+    let call = on_a_thread(move || running.call_until(&search("tc-1"), &stopping));
+    wait_for(|| server.rpc("tools/call").len() == 1);
+    stop.cancel();
+    wait_for(|| server.rpc("notifications/cancelled").len() == 1);
+    let ending = Instant::now();
+    plane.end_run();
+    let took = ending.elapsed();
+    assert!(
+        took > Duration::from_millis(2500) && took < Duration::from_millis(4500),
+        "the end waits about 3 s: {took:?}"
+    );
+    assert_eq!(
+        deletes(&server),
+        before,
+        "a session is never ended under its call"
+    );
+    let out = call.join().expect("the call thread").expect("a result");
+    assert_eq!(code(&out), Some("NIKA-CANCEL-001"), "{}", out.content);
+    wait_for(|| deletes(&server) > before);
+    assert_eq!(deletes(&server) - before, 1, "ended once, after its call");
     let _ = std::fs::remove_dir_all(&dir);
 }

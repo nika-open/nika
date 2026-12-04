@@ -159,8 +159,10 @@ impl McpPlane {
         self
     }
 
-    /// Lend the plane its run's scope, before the run's first call. Each run
-    /// lends its own: a later scope replaces an earlier one.
+    /// Lend the plane its run's scope, before the run's first call. A plane
+    /// serves one run at a time: a later scope replaces an earlier one, and
+    /// the end of a run withdraws it ([`Self::end_run`]). Give each runtime
+    /// that runs concurrently a plane of its own.
     pub fn bind_run(&self, scope: McpRunScope) {
         (self.bind)(scope);
     }

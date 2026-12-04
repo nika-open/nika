@@ -148,8 +148,8 @@ impl McpToolPlane {
 
     /// Take what a run lends the plane for its remote servers: its declared
     /// `permits.net.http` (`scope`), which every remote request is judged
-    /// against. Each run lends its own: a later scope replaces an earlier
-    /// one, and the end of a run withdraws it ([`Self::end_run`]).
+    /// against. One run at a time: a later scope replaces an earlier one, and
+    /// the end of a run withdraws it ([`Self::end_run`]).
     pub(crate) fn bind_run(&self, scope: McpRunScope) {
         *self.run.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Arc::new(McpRunContext::of(scope)));
@@ -336,13 +336,17 @@ impl McpToolPlane {
                     unconfined = session.unconfined_note();
                     *guard = Some(session);
                 }
-                // A connect the run stopped sent no call; any other failure
-                // keeps its class: an unreachable server may be retried, a
-                // drift or a refusal never is (ADR-158 §8).
+                // A connect the run stopped sent no call. A remote connect
+                // keeps its class (ADR-158 §8): an unreachable server may be
+                // retried, a drift or a refusal never is. A stdio connect is
+                // never retried: its server failed to start or to answer.
                 Err(_) if stop.is_cancelled() => {
                     return Ok(ToolResult::stopped(call, StopOutcome::NotSent));
                 }
-                Err(err) => return Ok(refusal(&id, &err, err.is_transient())),
+                Err(err) => {
+                    let transient = config.url.is_some() && err.is_transient();
+                    return Ok(refusal(&id, &err, transient));
+                }
             }
         }
         let Some(session) = guard.as_mut() else {
@@ -418,7 +422,17 @@ impl McpToolPlane {
         stop: &CancelCtx,
     ) -> Result<Box<dyn McpSessionDyn>, PinError> {
         let mut session = self.connect(config, stop)?;
-        let served = session.tools_list_until(stop)?;
+        let served = match session.tools_list_until(stop) {
+            Ok(served) => served,
+            Err(err) => {
+                // A connect the run stopped returns at once: its session ends
+                // on a thread of its own, never on the call's.
+                if stop.is_cancelled() {
+                    end_elsewhere(session);
+                }
+                return Err(err);
+            }
+        };
         match pins.verify(&config.name, &config.identity(), &served) {
             Verify::Clean => Ok(session),
             // Unreachable by construction (the pin gate above ran), kept
@@ -458,6 +472,11 @@ impl Drop for McpToolPlane {
 /// definitions describe, each call reads its cost from the registry entry it
 /// resolves to, the run lends it its `permits.net.http` before any call, and
 /// the run ends the sessions it opened.
+///
+/// One run at a time: the plane holds one run's boundary and sessions, so a
+/// second run's start replaces the first's boundary and its end closes the
+/// first's sessions. Install a plane of its own in each runtime that runs
+/// concurrently.
 #[must_use]
 pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
     let plane = Arc::new(McpToolPlane::lazy(project_dir));
@@ -474,6 +493,15 @@ pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
         Arc::new(move |scope: McpRunScope| bind.bind_run(scope)),
         Arc::new(move || end.closing()),
     )
+}
+
+/// End `session` on a thread of its own, so its bounded close never holds
+/// the caller; a thread that cannot start leaves it to end here.
+fn end_elsewhere(mut session: Box<dyn McpSessionDyn>) {
+    session.begin_close();
+    let _ending = std::thread::Builder::new()
+        .name("nika-mcp-close".to_owned())
+        .spawn(move || drop(session));
 }
 
 /// End `sessions` together: each starts closing first, then each is dropped,
@@ -1231,6 +1259,26 @@ mod tests {
             out.error_meta.as_ref().and_then(|m| m.spec_code.as_deref()),
             Some("NIKA-MCP-005")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stdio server that fails to start or to answer its handshake is a
+    /// transport failure (NIKA-MCP-001) that a `retry:` never repeats: the
+    /// retry rule of a remote connect (ADR-158 §8) is not a stdio one.
+    #[test]
+    fn a_stdio_server_that_fails_to_connect_is_never_retried() {
+        let dir = project("stdio-connect");
+        let script = Script::serving(tools());
+        approve(&dir, &script);
+        let refusing = script.refusing_connect(PinError::Transport {
+            server: "owned".to_owned(),
+            why: "the server exited before the handshake".to_owned(),
+        });
+        let plane = McpToolPlane::with_connector(&dir, Box::new(refusing));
+        let out = plane.call(&call("mcp:owned/ping", json!({}))).unwrap();
+        let meta = out.error_meta.as_ref().expect("coded");
+        assert_eq!(meta.spec_code.as_deref(), Some("NIKA-MCP-001"));
+        assert!(!meta.transient, "a stdio connect is never retried");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

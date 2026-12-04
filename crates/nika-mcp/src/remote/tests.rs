@@ -16,6 +16,7 @@ use nika_kernel::tool_executor::{StopOutcome, ToolCall};
 use nika_kernel::{CancelCtx, HttpError, HttpRequest, HttpResponse, HttpStreamResponse};
 use serde_json::{Value, json};
 
+use super::session::Bounds;
 use super::test_server::{
     Part, Reply, Seen, TestServer, accepted, handshake, initialize_result, json_reply, rpc_result,
     status,
@@ -561,6 +562,51 @@ fn a_fixed_refusal_at_the_handshake_is_never_transient() {
     assert!(
         err.is_transient(),
         "a server error at the handshake may pass"
+    );
+}
+
+/// A connect has one bound for the handshake and its whole listing: a server
+/// that answers every page well inside a reply's own bound, a fresh cursor
+/// each time, is cut when the connect's bound runs out (NIKA-MCP-001, named
+/// as that bound), never after 64 pages.
+#[test]
+fn a_connect_ends_within_its_one_bound_however_its_listing_pages() {
+    let pages = AtomicUsize::new(0);
+    let server = serving(None, move |seen| {
+        let page = pages.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(700));
+        json_reply(
+            200,
+            &rpc_result(
+                seen,
+                json!({ "tools": [], "nextCursor": format!("page-{page}") }),
+            ),
+        )
+    });
+    let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL is admitted");
+    let bounds = Bounds {
+        reply: WAIT,
+        connect: Duration::from_secs(2),
+        call: WAIT,
+    };
+    let mut session = RemoteSession::open_until("scripted", &url, None, http(), bounds, None)
+        .expect("the handshake");
+    let started = std::time::Instant::now();
+    let err = session
+        .tools_list()
+        .expect_err("the connect's bound runs out");
+    let took = started.elapsed();
+    assert!(matches!(err, PinError::RemoteTransport { .. }), "{err}");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.to_string().contains("takes at most 2s"), "{err}");
+    assert!(
+        took > Duration::from_millis(1500) && took < Duration::from_secs(4),
+        "cut near the bound: {took:?}"
+    );
+    assert!(
+        server.rpc("tools/list").len() <= 4,
+        "{} pages",
+        server.rpc("tools/list").len()
     );
 }
 

@@ -187,6 +187,16 @@ mod tests {
         assert!(repeated.ends_with('…'), "{repeated}");
     }
 
+    /// A release of exactly the shown length is repeated whole, with no cut
+    /// mark; one character more is cut and marked.
+    #[test]
+    fn a_release_of_exactly_the_shown_length_is_repeated_without_a_cut_mark() {
+        let exact = "9".repeat(SHOWN_CHARS);
+        assert_eq!(shown(&exact), exact);
+        let over = "9".repeat(SHOWN_CHARS + 1);
+        assert_eq!(shown(&over), alloc::format!("{exact}…"));
+    }
+
     /// What a sentence prints for a reported release: nothing for none or a blank text, the
     /// filtered and bounded text otherwise.
     #[test]

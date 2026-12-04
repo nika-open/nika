@@ -999,6 +999,13 @@ mod tests {
         assert_eq!(AccessClass::Local.to_string(), "local");
     }
 
+    /// A transport is shown by its name, `ACP` in capitals as people write it.
+    #[test]
+    fn harness_transport_display_names_the_transport() {
+        assert_eq!(HarnessTransport::Native.to_string(), "native");
+        assert_eq!(HarnessTransport::Acp.to_string(), "ACP");
+    }
+
     #[test]
     fn billing_class_wire_strings_are_snake_case_and_distinct() {
         assert_eq!(BillingClass::Local.as_str(), "local");
@@ -1213,6 +1220,15 @@ mod readiness_tests {
         );
         assert!(!SeatReadiness::SignedIn.is_proven());
         assert!(SeatReadiness::Proven.is_proven());
+    }
+
+    /// A rung is displayed as its wire form, the word a card or a trace
+    /// prints.
+    #[test]
+    fn seat_readiness_displays_its_wire_form() {
+        assert_eq!(SeatReadiness::Installed.to_string(), "installed");
+        assert_eq!(SeatReadiness::SignedIn.to_string(), "signed_in");
+        assert_eq!(SeatReadiness::Proven.to_string(), "proven");
     }
 
     /// The typed refusal names the next READY path from the plan the

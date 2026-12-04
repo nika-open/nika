@@ -219,6 +219,13 @@ enum Command {
     /// Diagnose-only — prints the exact fix command, never mutates anything.
     #[command(display_order = 42)]
     Doctor(DoctorArgs),
+    /// Update the running installation to the latest published stable release.
+    #[command(display_order = 43)]
+    Upgrade {
+        /// Show the running executable, its owner and the published version without installing.
+        #[arg(long)]
+        check: bool,
+    },
     /// Found a repo (`.vscode` schema wiring · `AGENTS.md` · Cursor rule + MCP ·
     /// `.agents/skills` authoring skill · optional workflow set). Bare on
     /// a terminal the founding wizard runs; flags are the scriptable
@@ -1016,6 +1023,7 @@ fn dispatch_verb(
         Command::Serve(a) => emit(&verbs::serve::run(&a)),
         Command::Sign(args) => emit(&verbs::sign::run(&args)),
         Command::Doctor(args) => doctor_verb(&args, plain_theme),
+        Command::Upgrade { check } => emit(&nika_cli_host::upgrade::run(check)),
         Command::Init(args) => emit(&init_verb(&args, plain_theme)),
         Command::Wire {
             target,

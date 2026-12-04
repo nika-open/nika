@@ -33,6 +33,15 @@
 #   exempt mutants for human review; the mutants.toml exclude_re is the
 #   identity-based upgrade path.
 #
+#   Memory cap (CI only): the mutation workflow runs every test binary under
+#   an address-space cap (scripts/ci/mutants-test-runner.sh). A mutant that
+#   allocates without end therefore aborts its test there and counts as
+#   CAUGHT, where an uncapped run reads it as a TIMEOUT (a survivor) or loses
+#   the machine. A budget measured uncapped can hold such mutants, so on CI
+#   it has that much slack, and the slack could hide a new real survivor.
+#   The uploaded outcome lists name every caught mutant; a log line "memory
+#   allocation of … failed" marks the ones the cap stopped.
+#
 # Runs with `-- --lib` (the diamond convention: lib-tests only, matches every
 # crate-spec's documented `cargo mutants -p X -- --lib` invocation + the
 # CLAUDE.md "always --lib" no-Keychain rule).

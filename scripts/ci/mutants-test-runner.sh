@@ -21,6 +21,14 @@
 # glibc from reserving an arena per thread, which would count against the
 # address-space cap without holding any memory.
 #
+# Two more limits keep a runaway mutant from taking the runner down:
+# - the test runs at a lower scheduling priority (`nice`), so a mutant that
+#   spins every test thread until its timeout cannot starve the runner's own
+#   agent of CPU ("lost communication with the server");
+# - no core file is written (`ulimit -c 0`): a test aborted at the cap
+#   would otherwise hand a core the size of its memory to the system's
+#   crash handler.
+#
 # Usage: mutants-test-runner.sh <test binary> [args...]
 # Env:   MUTANT_TEST_MEMORY_KB  the address-space cap in KiB (default 8 GiB).
 set -uo pipefail
@@ -37,4 +45,5 @@ fi
 
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 ulimit -v "$cap_kb" || exit 3
-exec "$@"
+ulimit -c 0 || exit 3
+exec nice -n 10 "$@"

@@ -24,7 +24,7 @@ export HOME="$ROOT/home"
 mkdir -p "$HOME"
 FAILS=0
 check() { # check <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else
+  if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else
     echo "FAIL $1 — missing: $3"
     FAILS=$((FAILS + 1))
   fi
@@ -93,7 +93,7 @@ check "a priced model is spend" "$out" "acme/large (draft)"
 check "an unpriced model is never called free" "$out" "unpriced, never free  home/tiny (label)"
 check "a model a task pins is called even on a mock run" "$out" "called even on mock   home/tiny (label)"
 check "and the card says what that means for a rehearsal" "$out" "never rehearse it on the mock model"
-if printf '%s' "$out" | grep -F "called even on mock" | grep -qF "acme/large"; then
+if grep -qF "acme/large" < <(grep -F "called even on mock" <<<"$out"); then
   echo "FAIL the workflow's own model, which the mock replaces, is listed as called on mock"
   FAILS=$((FAILS + 1))
 else echo "ok   the workflow's own model, which the mock replaces, is not listed"; fi

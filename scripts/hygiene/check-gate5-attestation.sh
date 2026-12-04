@@ -83,7 +83,7 @@ while IFS= read -r crate; do
   fi
 
   # Deferral marker anywhere in the row → flag. (A measured row is `✅`.)
-  if printf '%s' "$row" | grep -qiE '⏳|deferred|pending|TODO'; then
+  if grep -qiE '⏳|deferred|pending|TODO' <<<"$row"; then
     deferred="$deferred $crate"
   else
     attested_n=$((attested_n + 1))

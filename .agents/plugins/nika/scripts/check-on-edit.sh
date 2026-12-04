@@ -234,7 +234,7 @@ try:
 except Exception:
     rows = []
 print("blocked" if any(row.get("blockers") for row in rows) else "")' 2>/dev/null || true)"
-  elif printf '%s' "$beats" | grep -q '\[UNREADY\]'; then
+  elif grep -q '\[UNREADY\]' <<<"$beats"; then
     blocked="blocked"
   fi
   rc=0

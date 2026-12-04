@@ -50,7 +50,7 @@ MANIFEST="scripts/ci/adr-081-guard-manifest.tsv"
 # Extract crate basenames from the members array line(s).
 members="$(workspace_members)"
 
-is_member() { printf '%s\n' "$members" | grep -qx "$1"; }
+is_member() { grep -qx "$1" <<<"$members"; }
 
 # --- parse the ADR matrix → "guard_id<TAB>crate<TAB>mode" --------------------
 # Matrix rows look like: | 6 · Capture LED indicator | `nika-screen` | MANDATORY-at-admission | M2.1 |
@@ -119,7 +119,7 @@ EOF
 while IFS=$'\t' read -r gid crate _impl _test; do
   [ -z "${gid:-}" ] && continue
   case "$gid" in \#*) continue ;; esac
-  if ! printf '%s\n' "$matrix" | grep -qE "^${gid}	${crate}	"; then
+  if ! grep -qE "^${gid}	${crate}	" <<<"$matrix"; then
     RED_MSGS+=("Manifest row (guard $gid, $crate) has NO matching ADR-081 matrix row — orphan binding.")
     red=1
   fi

@@ -63,7 +63,7 @@ auth_shaped=$(printf '%s\n' "$sent" | grep -E 'api[-_]?key|^authorization$|auth[
 
 missing=""
 for h in $auth_shaped; do
-  if ! printf '%s\n' "$listed" | grep -qx "$h"; then
+  if ! grep -qx "$h" <<<"$listed"; then
     missing="${missing}${h}"$'\n'
   fi
 done

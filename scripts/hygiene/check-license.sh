@@ -21,7 +21,7 @@ cd "$SCRIPT_DIR/../.." || exit 2
   echo "RED: LICENSE missing"
   exit 2
 }
-head -1 LICENSE | grep -qi 'AFFERO' || {
+grep -qi 'AFFERO' < <(head -1 LICENSE) || {
   echo "RED: LICENSE is not AGPL (first line: $(head -1 LICENSE))"
   exit 2
 }

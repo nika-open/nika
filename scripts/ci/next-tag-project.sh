@@ -161,7 +161,7 @@ if [ -d "$ENGINE/changelog.d" ]; then
   fi
 fi
 
-has_line() { printf '%s\n' "$2" | grep -qxF "$1"; }
+has_line() { grep -qxF "$1" <<<"$2"; }
 
 UNPROVEN=0
 UNPROVEN_ROWS=""
@@ -182,7 +182,7 @@ done <<<"$CAP_IDS"
 # CHANGELOG claims that name a feature absent from the release build line.
 # Cheap heuristic: the ACCESS class — "harness" / "access-harness" in Unreleased
 # while the feature is not on the build line.
-if printf '%s\n' "$UNRELEASED" | grep -qiE 'access-harness|harness access|access class'; then
+if grep -qiE 'access-harness|harness access|access class' <<<"$UNRELEASED"; then
   if ! has_line "access-harness" "$RELEASE_FEATURES"; then
     UNPROVEN=$((UNPROVEN + 1))
     UNPROVEN_ROWS="${UNPROVEN_ROWS}CHANGELOG [Unreleased] names the harness · release.yml does not build --features access-harness"$'\n'

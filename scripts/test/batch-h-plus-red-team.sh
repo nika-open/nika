@@ -199,7 +199,7 @@ test_p0_5_squash_drops_trailer() {
   # Run hook separately — capture combined output for grep
   output="$(cd "$repo" && bash "$ENGINE_DIR/scripts/hooks/coauthor-squash-detect.sh" 2>&1)" || true
   rm_tmp_repo "$repo"
-  echo "$output" | grep -q 'WARNING.*dropped'
+  grep -q 'WARNING.*dropped' <<<"$output"
 }
 test_p0_6_layer_registry_is_six_tier() {
   local regfile="$ENGINE_DIR/docs/architecture/crate-layer-registry.md"

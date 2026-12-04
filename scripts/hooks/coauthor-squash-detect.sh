@@ -31,7 +31,7 @@ if ! git rev-parse ORIG_HEAD >/dev/null 2>&1; then
 fi
 
 # Check if HEAD co-author is present
-if printf '%s' "$HEAD_MSG" | grep -q "$COAUTHOR_PATTERN"; then
+if grep -q "$COAUTHOR_PATTERN" <<<"$HEAD_MSG"; then
   exit 0 # co-author preserved
 fi
 

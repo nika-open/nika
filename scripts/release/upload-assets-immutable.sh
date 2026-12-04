@@ -32,7 +32,7 @@ for asset in "$@"; do
     exit 66
   }
   name="$(basename "$asset")"
-  if printf '%s\n' "$seen_names" | grep -Fqx -- "$name"; then
+  if grep -Fqx -- "$name" <<<"$seen_names"; then
     echo "release asset upload: REFUSED duplicate local asset name ${name}" >&2
     exit 73
   fi

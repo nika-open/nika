@@ -103,7 +103,7 @@ while IFS= read -r script; do
       case "$p" in
         *'*'* | *'{'* | *'<'* | *X.md) continue ;;
       esac
-      printf '%s\n' "$outputs" | grep -qxF "$p" && continue
+      grep -qxF "$p" <<<"$outputs" && continue
       checked=$((checked + 1))
       if [ ! -e "$p" ]; then
         echo "MISSING: $script:$lineno names \`$p\` which does not exist" >&2

@@ -24,7 +24,7 @@ mkdir -p "$BIN" "$ARTIFACTS" "$REMOTE"
 
 make_assets() {
   local version="$1"
-  rm -f "$ARTIFACTS"/* "$REMOTE"/*
+  rm -f "${ARTIFACTS:?}"/* "${REMOTE:?}"/*
   for platform in linux-x64 linux-arm64 macos-x64 macos-arm64; do
     printf 'native bytes for %s\n' "$platform" \
       >"$ARTIFACTS/nika-${platform}-${version}.tar.gz"

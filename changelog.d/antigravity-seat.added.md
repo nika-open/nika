@@ -15,7 +15,7 @@
   are selected on the session and confirmed by it. No mode is measured: Nika
   selects none, judges only what Antigravity asks, and refuses a session
   whose current mode approves on its own (`accept-edits`, `auto`). It is an
-  `agent:` seat only, and `images:` receives nothing on it today.
+  `agent:` seat only.
   Antigravity does not report a turn it could not run: without a licence,
   on an exhausted quota (429) and on an overloaded model (503) it ended the
   turn as finished, with no error, after one message that is its own

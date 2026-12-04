@@ -15,6 +15,9 @@ publish                = false  # Internal L1 effect crate.
 nika-kernel = { path = "../nika-kernel", version = "0.126.1" }
 nika-types  = { path = "../nika-types", version = "0.126.1" }
 nika-error  = { path = "../nika-error", version = "0.126.1" }
+# The seat's session folder is read through a held directory handle, never a path (spec 02
+# §Harness images): the one L1→L1 edge of this crate.
+nika-fs     = { path = "../nika-fs", version = "0.126.1" }
 serde       = { workspace = true }
 thiserror   = { workspace = true }
 miette      = { workspace = true }
@@ -23,6 +26,7 @@ base64      = { workspace = true }
 sha2        = { workspace = true }
 tokio       = { workspace = true, features = ["io-util", "sync", "rt", "macros", "process", "time"] }
 rustix      = { workspace = true }  # kill the probe's whole process group: an npm wrapper's grandchild dies with it
+nix         = { workspace = true, features = ["fs"] }  # look at a session folder's entry without following a link (fstatat · AT_SYMLINK_NOFOLLOW), as nika-fs does
 futures-core = { workspace = true }
 tempfile     = { workspace = true }
 

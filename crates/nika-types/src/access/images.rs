@@ -3,16 +3,17 @@
 
 //! Where the images a seat delivers land under `images: { save: <path> }` (spec 02 §Harness
 //! images): the first at the path, image *n* (*n* ≥ 2) at the path with `-n` before the
-//! extension of its last component. One table for the writer (the agent verb), the static
-//! judgments of `nika check` (the boundary fit, the inferred boundary, the same-path law) and
-//! the client's media bound, so every judge sees every path the writer can take.
+//! extension of its last component. One table for the writer (the agent verb, which also
+//! refuses a delivery of a fifth image to a save) and the static judgments of `nika check` (the
+//! boundary fit, the inferred boundary, the same-path law), so every judge sees every path the
+//! writer can take.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-/// The most images one harness turn delivers with their bytes (the ACP client's media bound):
-/// a `save:` path can name at most this many files.
+/// The most images a `save:` writes (the path, then `-2` to `-4`): a delivery that holds more
+/// fails the task `NIKA-AGENT-007` before any write (spec 02 §Harness images).
 pub const MAX_HARNESS_IMAGES: usize = 4;
 
 /// Where image `index` (0-based) lands under `save`: the path itself for the first, then the

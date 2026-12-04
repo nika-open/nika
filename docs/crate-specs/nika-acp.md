@@ -651,6 +651,32 @@ the processes it starts for itself, has no row: the row is the adapter's own
 report. On codex-acp, the session-mode witness also says what became of the
 session's title (set, refused, unanswered, or not offered by the release).
 
+## 7sexies · What a seat says it asked its image tool (2026-12-03)
+
+Among the calls it follows, the client reads the ones the recognizer of the
+session's route takes for a call that made an image
+(`client/image_requests.rs`, spec 17 §Harness image requests). The recognizers
+are closed and bound to the row the spawner launched (`StartJudge::adapter`),
+never to what the adapter says of itself: on `codex`, the call titled
+`Image generation` and its `rawOutput.revisedPrompt` (read from codex-acp's
+source, not yet measured); on `antigravity`, the call whose `rawInput` names
+`TypeName: "image-generator"` and its `Prompt` (measured on 1.5.22). The last
+raw value the call reports decides it: a later report that no longer names the
+image subagent drops the request, one that carries no text empties it. Each
+request is sent once, as `HarnessEvent::ImageRequestObserved` (a kernel
+`HarnessImageRequest`), right after its call's `ToolCallObserved`, with the
+call's last status. When the text is read it is judged, whole and as the seat
+sent it, against every prompt the client sent on the session (the task's and
+a `schema:` repair's); an empty text is in none. Then the kernel bounds it to
+32 KiB, its `…` included, and the session records at most 256 KiB of request
+text: past it, a request keeps its size and records `…` alone, cut. Every
+other call keeps its row alone; a session on another route, a one-shot
+completion profile and a conversation keep no prompt and read no request. An image read
+from Antigravity's session folder names the request
+(`HarnessFolderImage::request_tool_call_id`) when the session sent exactly one;
+every request is sent by then, since each turn's end sends the calls still
+open.
+
 ## 8 · Non-goals (P3)
 
 - No `infer:` on a harness (P4 · capability attestation first).

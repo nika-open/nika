@@ -644,6 +644,12 @@ pub use release::{AdapterRelease, shown_release};
 mod images;
 pub use images::{MAX_HARNESS_IMAGES, harness_image_path, harness_image_paths};
 
+// What a seat's image bytes say of themselves beyond their type and size (spec 02 §Harness
+// images): whether they are whole, and the type a `save:` path names, read the same way by the
+// client and by the verb.
+mod image_bytes;
+pub use image_bytes::{image_is_complete, saved_image_mime};
+
 /// How far a HARNESS seat's readiness is PROVEN — a rung, never a
 /// word, beside [`Trust`] (which grades identity). A seat on PATH is
 /// `installed`; a seat whose own login/identity command answered 0 at

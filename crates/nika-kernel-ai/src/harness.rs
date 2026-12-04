@@ -39,6 +39,16 @@ pub use stop::{HarnessServing, HarnessStop};
 mod tool_call;
 pub use tool_call::{HarnessToolCall, ToolCallKind, ToolCallStatus};
 
+mod folder;
+pub use folder::{
+    FolderReadState, FolderSkip, FolderSkipReason, HarnessFolderImage, HarnessFolderRead,
+};
+
+mod image_request;
+pub use image_request::{HarnessImageRequest, ImageRequestRecognizer};
+mod session;
+pub use session::HarnessSession;
+
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +89,18 @@ pub struct HarnessRequest {
     /// files). The client sends them only to an agent whose `initialize` advertises image
     /// prompts (`promptCapabilities.image`), and refuses before the session otherwise.
     pub images: Vec<HarnessPromptImage>,
+    /// What the task does with the images its session delivers, when it declares `images:`
+    /// (spec 02 §Harness images): a route whose application writes a session's images in a
+    /// folder of its own reads that folder for such a task only, and under
+    /// [`DeclaredImages::Save`] refuses a session id that is not one plain path component before
+    /// any prompt. `None` reads no folder.
+    pub declared_images: Option<DeclaredImages>,
+    /// Whether the caller records the session its attempt opens (spec 17 §Harness sessions:
+    /// an `agent:` task's attempt): an agent session then sends
+    /// [`HarnessEvent::SessionOpened`] once the application answers its opening with the
+    /// session's id, before anything else of the session. A one-shot completion profile never
+    /// sends it.
+    pub announce_session: bool,
     /// Room for ONE follow-up prompt on the same session once the turn ends (an `agent:`
     /// task's schema repair, spec 02 §agent). A backend that can keep its session open then
     /// ends the turn with [`HarnessEvent::TurnEnded`] before [`HarnessEvent::Completed`]; one
@@ -112,6 +134,8 @@ impl HarnessRequest {
             requested_service_tier: None,
             confinement: None,
             images: Vec::new(),
+            declared_images: None,
+            announce_session: false,
             follow_up: false,
             max_turns: None,
             stop: None,
@@ -153,6 +177,21 @@ impl HarnessRequest {
         self
     }
 
+    /// Ask for the session the attempt opens to be announced (see [`Self::announce_session`]).
+    #[must_use]
+    pub fn with_announced_session(mut self) -> Self {
+        self.announce_session = true;
+        self
+    }
+
+    /// Say what the task does with the images its session delivers (see
+    /// [`Self::declared_images`]).
+    #[must_use]
+    pub fn with_declared_images(mut self, declared: DeclaredImages) -> Self {
+        self.declared_images = Some(declared);
+        self
+    }
+
     /// Require the session to hold `confinement` (NIK-266).
     #[must_use]
     pub fn with_confinement(mut self, confinement: HarnessConfinement) -> Self {
@@ -186,6 +225,19 @@ impl HarnessRequest {
         self.requested_mode = Some(mode.into());
         self
     }
+}
+
+/// What an `agent:` task that declares `images:` does with the images its session delivers
+/// (spec 02 §Harness images).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeclaredImages {
+    /// `images:` without `save:`: the images are a value only. A session folder's read stops
+    /// once it kept four images.
+    Value,
+    /// `images: { save: }`: the engine writes them. A session folder's read stops at the image
+    /// that makes the delivery hold five, which the save then refuses.
+    Save,
 }
 
 /// One image sent with a prompt: its media type and its bytes, base64-encoded as the ACP
@@ -346,6 +398,14 @@ pub enum HarnessEvent {
         /// The peer-reported payload and path.
         image: Box<HarnessImage>,
     },
+    /// What the read of the seat's session folder found (spec 17 §Harness image folder
+    /// reads): sent once per session of a task that declares `images:` on a route with a
+    /// session folder, before any image of the folder, or, for a session id refused, when the
+    /// session opens. Never a permission decision.
+    ImageFolderRead {
+        /// The read's counts and state.
+        read: Box<HarnessFolderRead>,
+    },
     /// The harness asked to do something — the QUESTION verbatim plus
     /// the reply lane. The engine answers (permits bridge · B5); an
     /// unanswered drop reads as [`PermissionDecision::Deny`] fail-closed.
@@ -389,6 +449,15 @@ pub enum HarnessEvent {
         locations: Vec<String>,
         /// What the ask reaches beyond its kind.
         escalation: HarnessEscalation,
+    },
+    /// The application answered the opening of the session with its id (spec 17 §Harness
+    /// sessions): sent once, right then and before anything else of the session, for a request
+    /// that asked it ([`HarnessRequest::announce_session`]) on an agent session; a one-shot
+    /// completion profile never sends it. Neither a permission decision nor proof of what the
+    /// session did.
+    SessionOpened {
+        /// The session, its id under the receive bound.
+        session: HarnessSession,
     },
     /// The confinement the session settled before its prompt (NIK-266): the mode it runs
     /// under and what the harness still does without asking. An auditor reads WHICH authority
@@ -467,6 +536,17 @@ pub enum HarnessEvent {
     ToolCallObserved {
         /// The call, folded from its creation and its updates.
         call: Box<HarnessToolCall>,
+    },
+    /// A reported call that made an image, as the recognizer of the session's route reads it
+    /// (spec 17 §Harness image requests), sent right after that call's
+    /// [`Self::ToolCallObserved`]: the text the seat reported for it, and whether it appears as
+    /// is in a prompt the client sent on the session. The seat's own report, never the prompt
+    /// its image model received. Its texts are received text, unmasked: a consumer masks the
+    /// run's secrets in them before it records them, and never puts the text in a task's value.
+    /// Only the turn path of an agent session on a route with a recognizer sends it.
+    ImageRequestObserved {
+        /// The request, its text bounded by the kernel.
+        request: Box<HarnessImageRequest>,
     },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy
@@ -771,10 +851,14 @@ pub struct HarnessImage {
     pub sha256: Option<String>,
     /// The peer's savedPath claim. No file was opened or verified by the client.
     pub reported_saved_path: Option<String>,
-    /// The project-relative path where the ENGINE wrote the received bytes, for a task that
-    /// declares `images: { save: }`. Its digest is [`Self::sha256`]: the bytes are the
-    /// received ones. Never the peer's claim.
+    /// The path where the ENGINE wrote the received bytes, for a task that declares
+    /// `images: { save: }`: the `save:` path as declared after rendering, with its `-n`. Its
+    /// digest is [`Self::sha256`]: the bytes are the received ones. Never the peer's claim.
     pub saved_path: Option<String>,
+    /// Where an image the client read from the seat's session folder came from; `None` for an
+    /// image a call carried on the session. Its observation then names the folder as its
+    /// source, no call id, no reported path, and a file the client read.
+    pub folder: Option<HarnessFolderImage>,
 }
 impl HarnessImage {
     /// Start an observation with no bytes, MIME or file claim.
@@ -790,6 +874,7 @@ impl HarnessImage {
             sha256: None,
             reported_saved_path: None,
             saved_path: None,
+            folder: None,
         }
     }
 
@@ -820,6 +905,25 @@ impl HarnessImage {
             "storage": self.storage(), "storage_failure": self.storage_failure,
             "received_sha256": self.sha256, "reported_saved_path": self.reported_saved_path,
             "file_verified": false, "permission_evidence": "separate permit_checked frames"});
+        // Additive (spec 17): an image read from a session folder says so, and names the folder's
+        // entry, never the folder's path; no call carried it and no answer's path was read.
+        if let (Some(folder), Some(fields)) = (&self.folder, observation.as_object_mut()) {
+            for (key, value) in [
+                ("source", serde_json::json!("seat_session_folder")),
+                ("tool_call_id", serde_json::Value::Null),
+                ("reported_saved_path", serde_json::Value::Null),
+                ("file_verified", serde_json::json!(true)),
+                ("seat", serde_json::json!(folder.seat)),
+                ("folder_entry", serde_json::json!(folder.entry)),
+                ("file_mtime_ms", serde_json::json!(folder.mtime_ms)),
+                (
+                    "request_tool_call_id",
+                    serde_json::json!(folder.request_tool_call_id),
+                ),
+            ] {
+                fields.insert(key.to_owned(), value);
+            }
+        }
         // Additive (spec 17): only an image the engine wrote names where.
         if let (Some(path), Some(fields)) = (&self.saved_path, observation.as_object_mut()) {
             fields.insert("saved_path".to_owned(), serde_json::json!(path));
@@ -975,6 +1079,54 @@ mod tests {
     use super::*;
 
     fn _assert_send<T: Send>() {}
+
+    /// Spec 17 §Harness image observations · an image read from a session folder: its source,
+    /// no call id, no reported path, a file the client read, and its four keys of its own,
+    /// beside the received digest and size; the saved path once written. A session image keeps
+    /// the call's id and no folder key.
+    #[test]
+    fn a_folder_image_observation_names_its_folder_entry_and_no_call() {
+        let mut image = HarnessImage::new("internal-key");
+        image.mime_type = Some("image/jpeg".to_owned());
+        image.received_bytes = Some(141);
+        image.sha256 = Some("5fd3".to_owned());
+        image.reported_saved_path = Some("/never/written".to_owned());
+        image.folder = Some(HarnessFolderImage::new(
+            "antigravity",
+            "boat.jpg",
+            1_784_808_566_588,
+        ));
+        image.saved_path = Some("./out/boat.jpg".to_owned());
+        assert_eq!(
+            image.observation(),
+            serde_json::json!({"schema": "nika/harness-image-observation@1",
+                "source": "seat_session_folder", "tool_call_id": null,
+                "mime_type": "image/jpeg", "received_bytes": 141, "blob": null,
+                "storage": "unconfirmed", "storage_failure": null, "received_sha256": "5fd3",
+                "reported_saved_path": null, "file_verified": true,
+                "permission_evidence": "separate permit_checked frames", "seat": "antigravity",
+                "folder_entry": "boat.jpg", "file_mtime_ms": 1_784_808_566_588_u64,
+                "request_tool_call_id": null, "saved_path": "./out/boat.jpg"})
+        );
+        let session = HarnessImage::new("ig-1").observation();
+        assert_eq!(session["source"], "harness_reported");
+        assert_eq!(session["tool_call_id"], "ig-1");
+        assert!(session.get("folder_entry").is_none() && session.get("seat").is_none());
+    }
+
+    /// A request reads no session folder unless the task declares `images:`, and announces no
+    /// session unless asked.
+    #[test]
+    fn a_request_declares_its_images_only_when_asked() {
+        let request = HarnessRequest::new("p", "/tmp");
+        assert_eq!(request.declared_images, None);
+        assert!(!request.announce_session);
+        let request = request
+            .with_declared_images(DeclaredImages::Save)
+            .with_announced_session();
+        assert_eq!(request.declared_images, Some(DeclaredImages::Save));
+        assert!(request.announce_session);
+    }
 
     #[test]
     fn the_seam_is_send_and_the_bound_form_compiles() {

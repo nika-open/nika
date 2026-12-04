@@ -48,7 +48,8 @@ pub struct Writer {
     /// The host it runs on: a lease is judged on its own host only.
     pub host: String,
     /// The running kernel's boot identity, where the platform proves one
-    /// (Linux): every container on that kernel shares its lock table.
+    /// (Linux, where every container on that kernel shares its lock table;
+    /// macOS, where it outlives the renames the network makes to the host).
     boot: Option<String>,
 }
 

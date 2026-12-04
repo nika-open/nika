@@ -280,19 +280,39 @@ fn trace_render(
     // fruit rides in its PURE form (paths + the model's last word, no
     // sizes: stat would read today's disk against a past run's claim).
     print_lines(&crate::display::flow::waterfall(&view, &theme));
-    let mut notes: Vec<String> = crate::display::fruit::written_files(&view)
-        .iter()
-        .map(|f| format!("{} {}", f.verb, f.path))
-        .collect();
-    if let Some((_task, text)) = crate::display::fruit::last_said(&view)
-        && let Some(quote) = crate::display::shape::summarize(text, 46)
-    {
-        notes.push(format!("said {quote}"));
-    }
+    let notes = trace_card_notes(&view);
     print_lines(&crate::display::flow::verdict_card(&view, &theme, &notes));
     print_lines(&gates::lines(&events));
     // The locked exit contract: 0 = run ok · 1 = workflow failed.
     u8::from(view.verdict != Some(true))
+}
+
+/// The files a card names before it counts the rest, as the `nika run` card does.
+const CARD_FILES: usize = 3;
+
+/// The trace card's notes: the files the run wrote or saved in the form the `nika run` card
+/// uses (three, then `… +N more files`, where N counts the files not named and the saved
+/// images past the view's bound, #2049), then the model's last word. Paths only, no sizes:
+/// a stat would read today's disk against a past run's claim.
+fn trace_card_notes(view: &RunView) -> Vec<String> {
+    let (files, uncounted) = crate::display::fruit::written(view);
+    let mut notes: Vec<String> = files
+        .iter()
+        .take(CARD_FILES)
+        .map(|f| format!("{} {}", f.verb, f.path))
+        .collect();
+    let more = u64::try_from(files.len().saturating_sub(CARD_FILES))
+        .unwrap_or(u64::MAX)
+        .saturating_add(uncounted);
+    if more > 0 {
+        notes.push(format!("… +{more} more files"));
+    }
+    if let Some((_task, text)) = crate::display::fruit::last_said(view)
+        && let Some(quote) = crate::display::shape::summarize(text, 46)
+    {
+        notes.push(format!("said {quote}"));
+    }
+    notes
 }
 
 /// Replay with compressed timing: spinner ticks between events, frames
@@ -388,4 +408,80 @@ fn env_flag(name: &str) -> bool {
 #[allow(clippy::disallowed_methods)]
 fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok()
+}
+
+#[cfg(test)]
+mod card_tests {
+    use crate::RunView;
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+
+    fn ev(kind: EventKind, ms: u64, fields: &[(&str, &str)]) -> nika_event::Event {
+        let mut e = crate::demo::bare_event(kind, ms);
+        for (k, v) in fields {
+            e = e.with_field(KeyValue::new(*k, Value::String((*v).to_owned())));
+        }
+        e
+    }
+
+    /// #2049 · five written files: the trace card names three and counts two, like the run
+    /// card.
+    #[test]
+    fn the_trace_card_names_three_files_and_counts_the_rest() {
+        let mut view = RunView::new();
+        for (ms, task, path) in [
+            (0, "w0", "\"out/a.md\""),
+            (2, "w1", "\"out/b.md\""),
+            (4, "w2", "\"out/c.md\""),
+            (6, "w3", "\"out/d.md\""),
+            (8, "w4", "\"out/e.md\""),
+        ] {
+            view.apply(&ev(
+                EventKind::TaskStarted,
+                ms,
+                &[("task", task), ("note", "invoke · nika:write")],
+            ));
+            view.apply(&ev(
+                EventKind::TaskCompleted,
+                ms + 1,
+                &[("task", task), ("output", path)],
+            ));
+        }
+        assert_eq!(
+            super::trace_card_notes(&view),
+            [
+                "wrote out/a.md",
+                "wrote out/b.md",
+                "wrote out/c.md",
+                "… +2 more files"
+            ]
+        );
+    }
+
+    /// #2049 · 1,030 images saved by one agent task: three named, and the count takes in the
+    /// six saves past the view's bound of 1,024.
+    #[test]
+    fn the_trace_card_counts_saved_images_past_the_bound() {
+        let mut view = RunView::new();
+        view.apply(&ev(EventKind::TaskStarted, 0, &[("task", "draw")]));
+        for n in 0..1_030_u64 {
+            let image =
+                serde_json::json!({"storage": "stored", "saved_path": format!("./out/i-{n}.jpg")});
+            view.apply(&ev(
+                EventKind::AgentImageObserved,
+                1 + n,
+                &[("task", "draw"), ("harness_image", &image.to_string())],
+            ));
+        }
+        view.apply(&ev(EventKind::TaskCompleted, 2_000, &[("task", "draw")]));
+        assert_eq!(
+            super::trace_card_notes(&view),
+            [
+                "wrote ./out/i-0.jpg",
+                "wrote ./out/i-1.jpg",
+                "wrote ./out/i-2.jpg",
+                "… +1027 more files"
+            ]
+        );
+    }
 }

@@ -372,6 +372,42 @@ mod tests {
         );
     }
 
+    /// #2036 · 1,030 images saved by one agent task. The run card names three and its
+    /// `+N` takes in the six saves past the view's bound of 1,024.
+    #[test]
+    fn the_run_card_counts_saved_images_past_the_bound() {
+        use nika_types::resource::{KeyValue, Value as RValue};
+        let field = |k: &str, v: &str| KeyValue::new(k, RValue::String(v.to_owned()));
+        let mut view = crate::RunView::new();
+        view.apply(
+            &nika_cli_display_demo_bare(nika_event::EventKind::TaskStarted, 0)
+                .with_field(field("task", "draw")),
+        );
+        for n in 0..1_030_u64 {
+            let image = json!({"storage": "stored", "saved_path": format!("./out/i-{n}.jpg")});
+            view.apply(
+                &nika_cli_display_demo_bare(nika_event::EventKind::AgentImageObserved, 1 + n)
+                    .with_field(field("task", "draw"))
+                    .with_field(field("harness_image", &image.to_string())),
+            );
+        }
+        view.apply(
+            &nika_cli_display_demo_bare(nika_event::EventKind::TaskCompleted, 2_000)
+                .with_field(field("task", "draw")),
+        );
+        let notes = super::fruit_notes(&view, false, None);
+        assert_eq!(
+            notes,
+            [
+                "wrote ./out/i-0.jpg",
+                "wrote ./out/i-1.jpg",
+                "wrote ./out/i-2.jpg",
+                "… +1027 more files"
+            ],
+            "no file is on disk here, so no size cell"
+        );
+    }
+
     fn said_view(answer_json: &str) -> crate::RunView {
         use nika_types::resource::{KeyValue, Value as RValue};
         let mut view = crate::RunView::new();

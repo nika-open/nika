@@ -267,7 +267,7 @@ if [ -z "$LEDGER_JOB" ] && [ -n "$BODY_AMBIGUOUS" ]; then
   refuse "the body names more than one proven_by job (${BODY_AMBIGUOUS%% }) · say which, or put it in wiring.yaml"
 fi
 
-if printf '%s\n' "$JOBS" | grep -qxF "$JOB"; then
+if grep -qxF "$JOB" <<<"$JOBS"; then
   hold "$JOB"
 fi
 refuse "proven_by job \`$JOB\` is in no workflow · the judge does not exist"

@@ -37,7 +37,7 @@ status=$?
 # members (lines like "crates/nika-foo -- bar is unused" / a crate header).
 if [ "$status" -ne 0 ]; then
   offenders="$(printf '%s\n' "$out" | grep -oE 'nika-[a-z0-9-]+' | sort -u \
-    | while read -r c; do printf '%s\n' "$members" | grep -qx "$c" && echo "$c"; done)"
+    | while read -r c; do grep -qx "$c" <<<"$members" && echo "$c"; done)"
   if [ -n "$offenders" ]; then
     echo "unused dependencies in admitted crate(s):"
     printf '%s\n' "$out" | grep -iE 'unused|is unused|--' | head -20

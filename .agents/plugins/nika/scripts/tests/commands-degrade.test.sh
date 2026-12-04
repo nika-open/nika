@@ -25,7 +25,7 @@ for command in "$KIT"/commands/*.md; do
   body="$(awk 'fences >= 2 { print } /^---$/ { fences++ }' "$command")"
   case "$body" in *CLAUDE_PLUGIN_ROOT*) ;; *) continue ;; esac
   backed="$backed $name"
-  if tr '\n' ' ' <"$command" | tr -s ' ' | grep -qi "without the kit's scripts"; then echo "ok   /$name says what to do without the kit's scripts"; else
+  if grep -qi "without the kit's scripts" < <(tr '\n' ' ' <"$command" | tr -s ' '); then echo "ok   /$name says what to do without the kit's scripts"; else
     bad "/$name calls a kit script and never says what to do without it"
   fi
 done

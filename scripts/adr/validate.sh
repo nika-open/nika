@@ -162,7 +162,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
 
   # Check date format (YYYY-MM-DD)
   if [ -n "$date" ]; then
-    if ! printf '%s' "$date" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+    if ! grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' <<<"$date"; then
       error "$fname: invalid date format '${date}' (expected YYYY-MM-DD)"
     fi
   fi
@@ -188,7 +188,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
     [ "$crate" = "all" ] && continue
     [ "$crate" = "nika" ] && continue
     # all-<layer> sentinel: match against VALID_LAYERS
-    if printf '%s' "$crate" | grep -qE '^all-'; then
+    if grep -qE '^all-' <<<"$crate"; then
       layer_part="${crate#all-}"
       sentinel_valid=0
       for l in $VALID_LAYERS; do
@@ -201,7 +201,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
         continue
       fi
     fi
-    if ! printf '%s' "$crate" | grep -qE '^nika-[a-z0-9-]+$'; then
+    if ! grep -qE '^nika-[a-z0-9-]+$' <<<"$crate"; then
       error "$fname: invalid crate name '${crate}' (must match nika-<name>, or 'all'/'all-<L>'/'nika' sentinel)"
     fi
   done <<<"$(fm_array "affects_crates" "$fm")"
@@ -241,7 +241,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
       ref_fm_file="$TMPDIR_VAL/$ref_bn.fm"
       if [ -f "$ref_fm_file" ]; then
         other_sb="$(fm_array "superseded_by" "$(cat "$ref_fm_file")")"
-        if ! printf '%s\n' "$other_sb" | grep -qx "$adr_id"; then
+        if ! grep -qx "$adr_id" <<<"$other_sb"; then
           warn "$adr_id supersedes $ref, but $ref.superseded_by does not contain $adr_id"
         fi
       fi
@@ -256,7 +256,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
       ref_fm_file="$TMPDIR_VAL/$ref_bn.fm"
       if [ -f "$ref_fm_file" ]; then
         other_ss="$(fm_array "supersedes" "$(cat "$ref_fm_file")")"
-        if ! printf '%s\n' "$other_ss" | grep -qx "$adr_id"; then
+        if ! grep -qx "$adr_id" <<<"$other_ss"; then
           warn "$adr_id superseded_by $ref, but $ref.supersedes does not contain $adr_id"
         fi
       fi
@@ -272,7 +272,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
       ref_fm_file="$TMPDIR_VAL/$ref_bn.fm"
       if [ -f "$ref_fm_file" ]; then
         other_req="$(fm_array "requires" "$(cat "$ref_fm_file")")"
-        if ! printf '%s\n' "$other_req" | grep -qx "$adr_id"; then
+        if ! grep -qx "$adr_id" <<<"$other_req"; then
           warn "$adr_id enables $ref, but $ref.requires does not contain $adr_id"
         fi
       fi
@@ -288,7 +288,7 @@ for filepath in "$ADR_DIR"/adr-[0-9][0-9][0-9]-*.md; do
       ref_fm_file="$TMPDIR_VAL/$ref_bn.fm"
       if [ -f "$ref_fm_file" ]; then
         other_rel="$(fm_array "related" "$(cat "$ref_fm_file")")"
-        if ! printf '%s\n' "$other_rel" | grep -qx "$adr_id"; then
+        if ! grep -qx "$adr_id" <<<"$other_rel"; then
           warn "$adr_id related $ref, but $ref.related does not contain $adr_id"
         fi
       fi

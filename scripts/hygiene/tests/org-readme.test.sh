@@ -74,8 +74,8 @@ expect() {
   rc=$?
   local ok=1
   [ "$rc" = "$wantrc" ] || ok=0
-  [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF -- "$needle" && ok=0
-  [ -n "$forbidden" ] && printf '%s' "$out" | grep -qF -- "$forbidden" && ok=0
+  [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$out" && ok=0
+  [ -n "$forbidden" ] && grep -qF -- "$forbidden" <<<"$out" && ok=0
   if [ "$ok" = 1 ]; then
     printf '  ok   %s (rc=%d)\n' "$label" "$rc"
   else

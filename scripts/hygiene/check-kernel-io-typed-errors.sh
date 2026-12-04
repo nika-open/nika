@@ -42,7 +42,7 @@ BASELINE="scripts/ci/kernel-io-typed-error-baseline.txt"
 laggards=""
 [ -f "$BASELINE" ] && laggards="$(grep -vE '^[[:space:]]*#' "$BASELINE" | grep -E '^[a-z]' | sort -u)"
 
-is_laggard() { printf '%s\n' "$laggards" | grep -qx "$1"; }
+is_laggard() { grep -qx "$1" <<<"$laggards"; }
 
 red=""    # modules returning io::Result that are NOT documented laggards
 yellow="" # documented laggards still returning io::Result (tracked)

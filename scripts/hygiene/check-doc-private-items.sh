@@ -97,14 +97,14 @@ tool_failed() {
 # Verbs of incapacity: the tool naming its own failure, never a finding.
 incapacity='could not document|couldn.t generate documentation|No space left on device|Blocking waiting for file lock'
 if [ "$rc" -ne 0 ]; then
-  if ! echo "$output" | grep -qE '^(error|warning):'; then
+  if ! grep -qE '^(error|warning):' <<<"$output"; then
     tool_failed "no rustdoc diagnostic"
   fi
-  if ! echo "$output" | grep -E '^(error|warning):' | grep -qvE "$incapacity"; then
+  if ! grep -qvE "$incapacity" < <(grep -E '^(error|warning):' <<<"$output"); then
     tool_failed "the tool abandoned mid-run"
   fi
 fi
-if echo "$output" | grep -qE '^(error|warning):'; then
+if grep -qE '^(error|warning):' <<<"$output"; then
   printf "RED: private-doc drift (cargo doc --document-private-items emitted warnings/errors):\n"
   echo "$output" | grep -E '^(error|warning):' | head -20 | sed 's/^/    /'
   echo ""

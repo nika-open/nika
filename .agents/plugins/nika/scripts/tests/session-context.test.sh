@@ -39,14 +39,14 @@ play() {
 }
 
 need() { # need <case> <needle>
-  if printf '%s' "$OUT" | grep -qF "$2"; then
+  if grep -qF "$2" <<<"$OUT"; then
     pass "[$1] has: $2"
   else
     fail "[$1] missing: $2"
   fi
 }
 deny() { # deny <case> <anti-needle>
-  if printf '%s' "$OUT" | grep -qF "$2"; then
+  if printf '%s' "$OUT" | grep -F "$2" >/dev/null; then
     fail "[$1] forbidden: $2"
   else
     pass "[$1] clean of: $2"

@@ -94,7 +94,7 @@ Design notes:
 | 2 TDD | RED-first: port both copies' unit tests; add the escape/quote battery |
 | 3 IMPL | ~150 LOC, the proven scanner (verbatim logic) + span wrapper |
 | 4 CLIPPY | 0 workspace |
-| 5 MUTATION | 46/51 caught (90.2% ≥ floor) · BUDGET belt-and-braces <!-- GATE5-EXEMPT: 5 --> — the 5 survivors are all in two certified-unkillable classes (see §8); every OTHER class is killed by the unit battery (loop-advance pins · display · quote-machine polarity/direction · lone-brace close · escape skips) |
+| 5 MUTATION | 217/250 caught (86.8% · 281 mutants, 31 unviable · 2026-12-04, cargo-mutants 27.0.0, `cargo mutants -p nika-tmpl -- --lib`) · BUDGET <!-- GATE5-EXEMPT: 33 --> — the 33 survivors are 2 equivalent mutants and 31 non-terminating ones (`TIMEOUT`), each listed in §8; every OTHER class is killed by the unit battery (loop-advance pins · display · quote-machine polarity/direction · lone-brace close · escape skips · the parser's cursor clamp). Admission (2026-07-08) read 46/51, before the expression grammar descended here |
 | 6 PROPERTY | **the differential harness IS the property test** — `scan_islands` results must be quote/escape-correct on the hostile alphabet (`} { ' " \ $ a ␠`), exhaustive to len 6 |
 | 7 BENCH | N/A — pure lexer, no hot allocation (justified) |
 | 8 DOCS | 0 warnings |
@@ -142,33 +142,68 @@ taxonomy class) gives third-party reimplementers rung-3 parity.
   spec decision defining `\\${{` (run-parity is the standard + what the LSP tests).
   Tracked; out of this crate's scope (spec §3 consumers = schema + runtime).
 
-## 8 · Gate-5 exemption budget (survivors ≤ 5 · the two unkillable classes)
+## 8 · Gate-5 exemption budget (survivors ≤ 33 · two classes no lib-test can fail)
 
-Admission run (2026-07-08): **46/51 caught · 90.2% ≥ the 90% floor**, with
-the 5 survivors all in exactly two classes no lib-test can kill — the
-budget documents them and NOTHING else (a survivor outside these classes
-is a real test gap: add the killer test, do not grow the budget):
+Current run (2026-12-04 · cargo-mutants 27.0.0 ·
+`cargo mutants -p nika-tmpl -- --lib`, the nightly's invocation):
+**217/250 viable caught (86.8%)** · 281 mutants, 31 unviable. The
+admission run (2026-07-08) read 46/51 on the scanner alone; the
+expression grammar that descended here on 2026-07-10 took the crate to
+281 mutants, and the 2026-12-04 nightly read 212/250 with 38 survivors
+against a budget of 5. Five of those 38 were a real gap, the parser's
+cursor clamp (`Parser::peek` `len - 1` → `len + 1` / `len / 1` ·
+`Parser::advance` `pos < len - 1` → `<=` / `len + 1` / `len / 1`), now
+pinned by `advance_never_moves_the_cursor_past_the_final_eof` and
+`peek_past_the_end_reads_the_final_eof_token`. The other 33 fall in two
+classes no lib-test can fail — the budget documents them and NOTHING
+else (a survivor outside this list is a real test gap: add the killer
+test, do not grow the budget). The gate counts survivors, not
+identities, so this list is what a reviewer checks a changed survivor
+set against. Local runs used `--timeout 5` (the unmutated suite takes
+under a second); the before-count matched the nightly's 212/250, which
+runs with the automatic timeout.
 
-1. **Equivalent mutant** (1) —
-   `lib.rs:111 replace < with <= in scan_islands`
-   (`while i < bytes.len()` → `<=`): the one extra iteration probes
-   `bytes[len..]` (an empty slice — no opener match, no index past the
-   guard) and exits. Behaviorally identical on every input.
-2. **Hang-only arithmetic no-ops** (4) —
-   `lib.rs:115 += → *=` (scan advance) ·
-   `lib.rs:158 += → -=` and `+= → *=` (in-quote advance) ·
-   `lib.rs:167 += → *=` (close-finder advance):
-   the loop stops advancing (`i *= 1` no-ops at any `i`; `-=` walks
-   backward into a cycle) and the ONLY observable effect is
-   non-termination. cargo-mutants reports these as `timeout` — which
-   this repo's floor script counts as survivors by design (stricter
-   than upstream). A unit test cannot assert termination; the timeout
-   IS the detection.
+1. **Equivalent mutants** (2) — no input tells them apart:
+   - `lib.rs:136:13 replace < with <= in scan_islands`
+     (`while i < bytes.len()`): every advance keeps `i ≤ len`, so the
+     one extra iteration probes `bytes[len..]` (an empty slice — no
+     opener match, no index past the guard) and exits.
+   - `lib.rs:223:24 replace match guard islands.len() == 1 with true in
+     single_island`: the textual check above it refuses any body
+     holding `${{` or `}}`, so an `Ok` scan of what remains always finds
+     exactly one island (the opener at byte 0 cannot be escaped, and at
+     most one `}` follows its close).
+2. **Non-terminating mutants** (31) — cargo-mutants reports them as
+   `timeout`, which this repo's floor script counts as survivors by
+   design (stricter than upstream). Each makes at least one existing
+   lib-test loop forever: an advance that no longer moves (`+= → *=`
+   multiplies by 1), one that steps back into a cycle (`+= → -=`), or a
+   token of length 0. libtest waits for every test, so no failing
+   assertion can end the run first. A unit test cannot assert
+   termination; the timeout IS the detection.
+   - scanner, `lib.rs` (8): `140:15 += → -=` and `+= → *=` (scan
+     advance) · `145:15 += → -=` (escape skip) · `149:28 + → -`
+     (`body_start = i - 3`: the close search starts before the opener
+     and loops back to it) · `177:23 += → -=` (in-quote escape skip) ·
+     `183:19 += → -=` and `+= → *=` (in-quote advance) ·
+     `192:23 += → *=` (close-finder advance).
+   - lexer, `expression/lexer.rs` (23): the five token advances of
+     `tokenize` (`95:19` whitespace · `111:19` operator · `119:19`
+     string · `127:19` number · `135:19` identifier), each `+= → -=` and
+     `+= → *=` (10) · `push_simple` replaced with `()`, and its
+     `154:8 += → -=` and `+= → *=` (3) · `lex_string` replaced with
+     `Ok((String::new(), 0))` and with `Ok(("xyzzy".into(), 0))` (2) ·
+     `lex_string` `200:19 += → -=` (escape skip) · `203:37 + → -` (an
+     empty string literal gets length 0) · `209:19 += → *=` (character
+     advance) · `lex_number` `230:11` and `243:15 += → *=` (digit
+     loops) · `lex_ident` `268:52 || → &&` and `268:57 == → !=` (an
+     identifier of length 0) · `270:11 += → *=`.
 
 Every DIVERGENT (behavior-changing) mutant on the same machinery IS
-killed by the battery, proven by `cargo mutants --iterate` on the
-admission tree: the loop-advance pins (`exact_spans_pin_the_scan_advances`
-incl. the `xy\${{${{z}}` escape-adjacency case), the quote-machine
-direction + polarity pins (`"x\q}}rest"` backward-slide ·
-`'}}}a'` close-polarity), the two-byte escape skip, the lone-brace
-close, and the Display rendering.
+killed by the battery. On the scanner, proven by `cargo mutants
+--iterate` on the admission tree: the loop-advance pins
+(`exact_spans_pin_the_scan_advances` incl. the `xy\${{${{z}}`
+escape-adjacency case), the quote-machine direction + polarity pins
+(`"x\q}}rest"` backward-slide · `'}}}a'` close-polarity), the two-byte
+escape skip, the lone-brace close, and the Display rendering. On the
+expression layer, by the 2026-12-04 run above.

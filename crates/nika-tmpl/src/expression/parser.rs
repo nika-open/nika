@@ -730,6 +730,78 @@ mod tests {
         assert_eq!(offset, 9, "offset must point at the second `==`");
     }
 
+    // ── Cursor clamp (`peek` · `advance` stay on the token stream) ───
+
+    /// `a` then the closing `Eof`, as `tokenize("a")` lays them out.
+    fn one_ident_stream() -> Vec<Token> {
+        vec![
+            Token {
+                kind: TokenKind::Ident("a".into()),
+                offset: 0,
+            },
+            Token {
+                kind: TokenKind::Eof,
+                offset: 1,
+            },
+        ]
+    }
+
+    #[test]
+    fn advance_never_moves_the_cursor_past_the_final_eof() {
+        // `advance` moves only while the cursor is BEFORE the last token, so
+        // at `Eof` it keeps returning `Eof` from the same index. A bound of
+        // `<=` (or `len + 1`, `len / 1`) would walk the cursor off the stream
+        // and leave every later read to the clamp in `peek`.
+        let mut parser = Parser {
+            tokens: one_ident_stream(),
+            pos: 0,
+            depth: 0,
+        };
+        assert_eq!(
+            parser.advance(),
+            Token {
+                kind: TokenKind::Ident("a".into()),
+                offset: 0,
+            }
+        );
+        assert_eq!(parser.pos, 1);
+        for _ in 0..3 {
+            assert_eq!(
+                parser.advance(),
+                Token {
+                    kind: TokenKind::Eof,
+                    offset: 1,
+                }
+            );
+            assert_eq!(parser.pos, 1, "the cursor stays on the Eof token");
+        }
+    }
+
+    #[test]
+    fn peek_past_the_end_reads_the_final_eof_token() {
+        // `parse_expression` never puts the cursor past `Eof` (the test
+        // above); `peek` still clamps to the LAST token rather than
+        // indexing out of bounds. This pins the clamp itself: index
+        // `len - 1`, not `len + 1` or `len / 1` (both panic here).
+        for pos in [2, 3, 100] {
+            let parser = Parser {
+                tokens: one_ident_stream(),
+                pos,
+                depth: 0,
+            };
+            assert_eq!(
+                parser.peek(),
+                &Token {
+                    kind: TokenKind::Eof,
+                    offset: 1,
+                },
+                "pos {pos}"
+            );
+            assert_eq!(parser.peek_kind(), &TokenKind::Eof);
+            assert_eq!(parser.peek_offset(), 1);
+        }
+    }
+
     // ── Depth-guard boundary (enter · `depth > MAX_DEPTH`) ───────────
 
     #[test]

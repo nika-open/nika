@@ -125,8 +125,21 @@ const fn unknown_size() -> Option<(u16, u16)> {
     None
 }
 
-/// The narrowest window a timer repaint redraws in: below it the rows' notes and timers wrap.
+/// The narrowest window a timer repaint redraws in. The frame's widest line is not the only
+/// limit: a running row ends in its note and its timer, and in a pane narrower than the
+/// classic 80-column terminal those wrap as soon as a task note is a few words long, so the
+/// count of rows the cursor climbs would be wrong. 80 is the width the live view is drawn for;
+/// below it only events repaint, and each one paints a complete frame.
 const TIMER_MIN_COLUMNS: u16 = 80;
+
+/// The cells the widest of `lines` takes on screen ([`nika_tui::terminal::painted_width`]).
+fn widest(lines: &[String]) -> usize {
+    lines
+        .iter()
+        .map(|line| nika_tui::terminal::painted_width(line))
+        .max()
+        .unwrap_or(0)
+}
 
 /// Whether a window of `size` holds a frame of `lines` lines whose widest takes `width`
 /// cells, row for row: more rows than lines (the cursor climbs `lines` rows from the one
@@ -286,7 +299,8 @@ impl<W: Write> FoldSink<W> {
     /// A settled screen never churns: past its terminal frame the view
     /// ignores the clock. No beat repaints once the operator asked to
     /// cancel, nor on a screen that cannot redraw in place
-    /// ([`Self::timer_redraws_in_place`]); with the clock off (stamps of
+    /// ([`Self::timer_redraws_in_place`]), nor when the frame the beat would
+    /// paint does not fit the window ([`holds_frame`]); with the clock off (stamps of
     /// their own time base) a beat only turns a running row's spinner.
     pub(super) fn spin_at(&mut self, now_ms: i64) {
         if self.mode != RenderMode::Live
@@ -318,8 +332,14 @@ impl<W: Write> FoldSink<W> {
         {
             return;
         }
+        // The frame this beat would paint is judged too: a timer column that gains a digit
+        // (`9.9s` → `10.0s`) widens it, and a frame that would wrap is never painted in place.
+        let lines = self.frame_lines();
+        if !holds_frame((self.screen.size)(), lines.len(), widest(&lines)) {
+            return;
+        }
         self.clock_painted_ms = Some(now_ms);
-        if let Err(e) = self.repaint() {
+        if let Err(e) = self.paint(&lines) {
             self.error = Some(e);
         }
     }
@@ -566,12 +586,13 @@ impl<W: Write> FoldSink<W> {
         // error mid-frame leaves the pair unclosed once, harmlessly: the
         // sink goes silent (buffered error) and DEC-2026 terminals
         // time the frame out on their own.
-        let redraw = self.last_lines > 0;
-        if redraw {
-            write!(self.writer, "\x1b[?2026h")?;
-            write!(self.writer, "\x1b[{}A", self.last_lines)?;
-            write!(self.writer, "\x1b[0J")?;
-        }
+        let lines = self.frame_lines();
+        self.paint(&lines)
+    }
+
+    /// The live frame as the next repaint draws it: the storyboard (with outputs when asked),
+    /// led by the living map, the try door, and the cancelling line once asked.
+    fn frame_lines(&self) -> Vec<String> {
         let mut lines = if self.outputs {
             frame_with_outputs(&self.view, &self.theme, self.tick)
         } else {
@@ -590,18 +611,26 @@ impl<W: Write> FoldSink<W> {
             let role = crate::display::theme::Role::Warn;
             lines.push(format!("  {}", self.theme.paint(role, CANCELLING)));
         }
-        for line in &lines {
+        lines
+    }
+
+    /// Paint `lines` over the previous frame (see [`Self::repaint`]), and remember the rows and
+    /// the widest line it took.
+    fn paint(&mut self, lines: &[String]) -> std::io::Result<()> {
+        let redraw = self.last_lines > 0;
+        if redraw {
+            write!(self.writer, "\x1b[?2026h")?;
+            write!(self.writer, "\x1b[{}A", self.last_lines)?;
+            write!(self.writer, "\x1b[0J")?;
+        }
+        for line in lines {
             writeln!(self.writer, "{line}")?;
         }
         if redraw {
             write!(self.writer, "\x1b[?2026l")?;
         }
         self.last_lines = lines.len();
-        self.last_width = lines
-            .iter()
-            .map(|line| nika_tui::terminal::painted_width(line))
-            .max()
-            .unwrap_or(0);
+        self.last_width = widest(lines);
         self.writer.flush()
     }
 

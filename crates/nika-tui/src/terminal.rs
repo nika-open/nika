@@ -88,16 +88,24 @@ pub fn window_size() -> Option<(u16, u16)> {
         .filter(|(columns, rows)| *columns > 0 && *rows > 0)
 }
 
-/// The columns a painted line takes on screen: its text without escape sequences (CSI such
-/// as the colour of a role, OSC such as a hyperlink, and any other two-byte escape), measured
-/// in terminal cells, a wide glyph counting two. Pure: it reads only the text.
+/// The most columns a painted line can take on screen: its text without escape sequences (CSI
+/// such as the colour of a role, OSC such as a hyperlink, and any other two-byte escape), in
+/// terminal cells. Terminals disagree on emoji sequences, so the width is the larger of two
+/// readings: the text as one string, where a sequence drawn as one emoji counts two (`⚠️`, a
+/// presentation selector after a text-default symbol), and the sum of its characters, which a
+/// terminal or multiplexer that draws a sequence's parts separately takes (`👩‍💻` and `👍🏽`
+/// four, `⌚︎` two). A guard that measures too wide only skips a repaint; one that measures
+/// too narrow lets a line wrap. Pure: it reads only the text.
 #[must_use]
 pub fn painted_width(line: &str) -> usize {
-    let mut width = 0;
+    let mut text = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch != '\x1b' {
-            width += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            // A control character paints no cell of its own (a string width would count one).
+            if !ch.is_control() {
+                text.push(ch);
+            }
             continue;
         }
         match chars.next() {
@@ -124,7 +132,12 @@ pub fn painted_width(line: &str) -> usize {
             _ => {}
         }
     }
-    width
+    let joined = unicode_width::UnicodeWidthStr::width(text.as_str());
+    let parts: usize = text
+        .chars()
+        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+        .sum();
+    joined.max(parts)
 }
 
 /// The inline viewport height the shell asks for at entry: the live area
@@ -424,6 +437,38 @@ mod tests {
         // A wide glyph takes two cells; a control character none.
         assert_eq!(painted_width("任务 ok"), 7);
         assert_eq!(painted_width("a\tb"), 2);
+        // The wider of the two readings: a sequence drawn as one emoji is two cells, and a
+        // sequence whose parts a terminal may draw apart counts its parts.
+        assert_eq!(
+            painted_width("\u{26a0}"),
+            1,
+            "the text-default warning sign"
+        );
+        assert_eq!(
+            painted_width("\u{26a0}\u{fe0f}"),
+            2,
+            "its emoji presentation: two cells as one glyph"
+        );
+        assert_eq!(
+            painted_width("\u{1f469}\u{200d}\u{1f4bb}"),
+            4,
+            "a ZWJ sequence drawn as its two parts"
+        );
+        assert_eq!(
+            painted_width("\u{1f44d}\u{1f3fd}"),
+            4,
+            "a skin-tone sequence drawn as its two parts"
+        );
+        assert_eq!(
+            painted_width("\u{231a}\u{fe0e}"),
+            2,
+            "a text selector after an emoji-default character keeps its emoji width"
+        );
+        assert_eq!(
+            painted_width("\x1b[33m\u{26a0}\u{fe0f}\x1b[0m 任务 \x1b[2m9.9s\x1b[0m"),
+            2 + 1 + 4 + 1 + 4,
+            "colour escapes around wide glyphs paint nothing"
+        );
     }
 
     #[test]

@@ -46,7 +46,7 @@ capabilities:
   # judged by crates/nika-cli/src/verbs/run/sink/live_clock_tests.rs
   - id: display.run-live-clock
     kind: operator-teaching
-    declared_at: crates/nika-cli/src/verbs/run/sink.rs:291
+    declared_at: crates/nika-cli/src/verbs/run/sink.rs:305
     shipped_when: "default"
     reachable_by: "nika run <file> in a terminal, with a task that runs for seconds"
     proven_by: rust

@@ -329,6 +329,8 @@ pub fn nika_mcp::dispatch::McpToolPlane::tool_defs(&self) -> alloc::vec::Vec<nik
 pub fn nika_mcp::dispatch::McpToolPlane::with_connector(project_dir: impl core::convert::Into<std::path::PathBuf>, connector: alloc::boxed::Box<dyn nika_mcp::session::McpConnectDyn>) -> Self
 impl core::fmt::Debug for nika_mcp::dispatch::McpToolPlane
 pub fn nika_mcp::dispatch::McpToolPlane::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for nika_mcp::dispatch::McpToolPlane
+pub fn nika_mcp::dispatch::McpToolPlane::drop(&mut self)
 impl<D> owo_colors::OwoColorize for nika_mcp::dispatch::McpToolPlane
 impl<T, U> core::convert::Into<U> for nika_mcp::dispatch::McpToolPlane where U: core::convert::From<T>
 pub fn nika_mcp::dispatch::McpToolPlane::into(self) -> U
@@ -379,6 +381,9 @@ pub nika_mcp::pin::PinError::NetRefused::why: alloc::string::String
 #[non_exhaustive] pub nika_mcp::pin::PinError::Refused
 pub nika_mcp::pin::PinError::Refused::server: alloc::string::String
 pub nika_mcp::pin::PinError::Refused::why: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::RemoteIncompatible
+pub nika_mcp::pin::PinError::RemoteIncompatible::server: alloc::string::String
+pub nika_mcp::pin::PinError::RemoteIncompatible::why: alloc::string::String
 #[non_exhaustive] pub nika_mcp::pin::PinError::RemoteTransport
 pub nika_mcp::pin::PinError::RemoteTransport::server: alloc::string::String
 pub nika_mcp::pin::PinError::RemoteTransport::why: alloc::string::String

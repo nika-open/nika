@@ -19,7 +19,7 @@
 //! ([`scan_mcp_against_registry`], the composed lane). Glob grants in an
 //! agent whitelist are grants, not calls — skipped.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use nika_catalog::{all_builtins, find_builtin};
 
@@ -593,13 +593,12 @@ pub(super) fn scan_mcp_against_registry(
     if calls.is_empty() {
         return Vec::new();
     }
-    let configured = match read(MCP_SERVERS_PATH) {
-        Ok(text) => parse_configured_servers(&text),
-        Err(_) => BTreeSet::new(),
-    };
+    let configured = configured_servers(read);
     calls
         .into_iter()
-        .filter(|(_, tool)| mcp_server_of(tool).is_none_or(|server| !configured.contains(server)))
+        .filter(|(_, tool)| {
+            mcp_server_of(tool).is_none_or(|server| !configured.contains_key(server))
+        })
         .map(|(task, tool)| UnknownTool {
             task,
             tool,
@@ -624,10 +623,7 @@ pub(super) fn scan_mcp_against_pins(
     if calls.is_empty() {
         return Vec::new();
     }
-    let configured = match read(MCP_SERVERS_PATH) {
-        Ok(text) => parse_configured_servers(&text),
-        Err(_) => BTreeSet::new(),
-    };
+    let configured = configured_servers(read);
     let pins: serde_json::Value = read(MCP_PINS_PATH)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -635,7 +631,7 @@ pub(super) fn scan_mcp_against_pins(
     calls
         .into_iter()
         .filter_map(|(task, tool)| {
-            let server = mcp_server_of(&tool).filter(|server| configured.contains(*server))?;
+            let server = mcp_server_of(&tool).filter(|server| configured.contains_key(*server))?;
             let name = tool.strip_prefix("mcp:")?.split_once('/')?.1;
             let advice = match pins["servers"][server]["tools"].as_object() {
                 None => format!(
@@ -692,25 +688,48 @@ fn push_mcp_call(site: &str, tool: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
-fn mcp_server_of(tool: &str) -> Option<&str> {
+/// The server of a concrete `mcp:<server>/<tool>`, both segments non-empty.
+pub(crate) fn mcp_server_of(tool: &str) -> Option<&str> {
     let rest = tool.strip_prefix("mcp:")?;
     let (server, name) = rest.split_once('/')?;
     (!server.is_empty() && !name.is_empty()).then_some(server)
 }
 
-fn parse_configured_servers(text: &str) -> BTreeSet<String> {
+/// The servers `.nika/mcp_servers.json` names, read through the injected
+/// reader ([`parse_configured_servers`]). An unreadable registry names none.
+pub(crate) fn configured_servers(
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> BTreeMap<String, Option<String>> {
+    read(MCP_SERVERS_PATH)
+        .map(|text| parse_configured_servers(&text))
+        .unwrap_or_default()
+}
+
+/// The servers a registry names, each with the `url` of a remote entry as
+/// written (`None` for a stdio one, or a `url` that is not a string). A
+/// registry that is not JSON, or at another format, names none
+/// (fail-closed).
+fn parse_configured_servers(text: &str) -> BTreeMap<String, Option<String>> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     if v.get("mcp_servers_format")
         .and_then(serde_json::Value::as_u64)
         != Some(1)
     {
-        return BTreeSet::new();
+        return BTreeMap::new();
     }
     v.get("servers")
         .and_then(serde_json::Value::as_object)
-        .map(|m| m.keys().cloned().collect())
+        .map(|servers| {
+            servers
+                .iter()
+                .map(|(name, entry)| {
+                    let url = entry.get("url").and_then(serde_json::Value::as_str);
+                    (name.clone(), url.map(str::to_owned))
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 

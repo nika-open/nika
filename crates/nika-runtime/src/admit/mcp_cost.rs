@@ -21,10 +21,10 @@ use nika_verb_invoke::{McpReading, McpUnread};
 use crate::errors::RuntimeError;
 
 /// Why a call reads unpriced, and what an operator does about it under a cap.
-/// Only a server the engine read and could not price is advised to run local:
-/// a run with no plane, a plane with no readings, a server the registry does
-/// not name and a registry or lockfile that could not be read each name their
-/// own remedy.
+/// Only a stdio server the engine read and could not price is advised to run
+/// local; a remote server is advised a price row: a run with no plane, a plane
+/// with no readings, a server the registry does not name and a registry or
+/// lockfile that could not be read each name their own remedy.
 fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
     match reading {
         McpReading::Unread(McpUnread::NoPlane) => (
@@ -44,6 +44,10 @@ fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
         McpReading::Unread(McpUnread::Unreadable) => (
             "the MCP registry or its lockfile could not be read",
             "Repair `.nika/mcp_servers.json` and `.nika/mcp_pins.json`, or run with no cap",
+        ),
+        McpReading::UnpricedRemote => (
+            "its server is a remote one, and the engine holds no price for the tool",
+            "Add a price row for the server, or run without a cost cap",
         ),
         _ => (
             "the engine neither runs its server local, jailed with no network at all, nor \
@@ -227,10 +231,10 @@ mod tests {
                 "{unread:?}: {words}"
             );
         }
-        let remote = mcp_dispatch_refusal("mcp:s/t", Some(&McpReading::Unpriced), Some(1.0))
+        let stdio = mcp_dispatch_refusal("mcp:s/t", Some(&McpReading::Unpriced), Some(1.0))
             .expect("refused");
-        assert!(remote.contains("run the server local"), "{remote}");
-        assert!(remote.contains("seatbelt keeps loopback"), "{remote}");
+        assert!(stdio.contains("run the server local"), "{stdio}");
+        assert!(stdio.contains("seatbelt keeps loopback"), "{stdio}");
         let wf = workflow(TWO_SERVERS);
         let unread = |tool: &str| {
             tool.starts_with("mcp:")
@@ -251,5 +255,46 @@ mod tests {
             "{message}"
         );
         assert!(!message.contains("run the server local"), "{message}");
+    }
+
+    /// A remote server that reads unpriced is advised a price row, never a
+    /// local run, before its request and at the run door alike; a stdio
+    /// server keeps its own advice.
+    #[test]
+    fn a_remote_server_is_advised_a_price_row_never_a_local_run() {
+        const ROW: &str = "Add a price row for the server, or run without a cost cap";
+        let at_dispatch =
+            mcp_dispatch_refusal("mcp:hosted/t", Some(&McpReading::UnpricedRemote), Some(1.0))
+                .expect("an unpriced remote call is refused under a cap");
+        assert!(at_dispatch.contains(ROW), "{at_dispatch}");
+        assert!(at_dispatch.contains("remote"), "{at_dispatch}");
+        assert!(
+            !at_dispatch.contains("run the server local"),
+            "{at_dispatch}"
+        );
+        let wf = workflow(TWO_SERVERS);
+        let remote = |tool: &str| {
+            tool.starts_with("mcp:").then(|| {
+                if tool.starts_with("mcp:remote/") {
+                    McpReading::UnpricedRemote
+                } else {
+                    McpReading::Unpriced
+                }
+            })
+        };
+        let refusal =
+            unpriced_mcp_cap_refusal(&wf, Some(1.0), &BTreeSet::new(), &remote).expect("refused");
+        let RuntimeError::BudgetFloor { message } = &refusal else {
+            panic!("the budget refusal (NIKA-1709), not {refusal:?}");
+        };
+        let far = (message.lines())
+            .find(|line| line.contains("task `far`"))
+            .expect("the remote task's line");
+        assert!(far.contains(ROW), "{far}");
+        assert!(!far.contains("run the server local"), "{far}");
+        let near = (message.lines())
+            .find(|line| line.contains("task `near`"))
+            .expect("the stdio task's line");
+        assert!(near.contains("run the server local"), "{near}");
     }
 }

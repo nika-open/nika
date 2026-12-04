@@ -151,7 +151,7 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
-pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpUnread};
+pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpRunScope, McpUnread};
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
@@ -342,6 +342,10 @@ pub struct Runtime<S, T, H, P, D, C> {
     inspect: Option<Arc<nika_builtin::LiveInspect>>,
     /// An MCP plane is installed: the run can start MCP servers (the waiver attests it).
     mcp_plane: bool,
+    /// What the run lends its MCP plane for the servers it reaches over the network: the
+    /// declared `permits.net.http` the composition judged the fetch client by. Empty (no
+    /// host) until a composition records it.
+    mcp_scope: McpRunScope,
     /// The run's SOURCE identity — sha256 hex over the exact bytes the
     /// operator ran (computed by the composer that read the file; the
     /// runtime never re-reads). Stamped on `workflow_started` so every
@@ -473,6 +477,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             access_plan: None,
             inspect: None,
             mcp_plane: false,
+            mcp_scope: McpRunScope::default(),
         }
     }
 
@@ -485,11 +490,23 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
 
     /// Install the MCP plane on the invoke seam (#1575): an `mcp:<server>/<tool>` task now
     /// resolves against the project registry + the approved pins, not the builtin dispatcher.
-    /// Installed once (a second plane is ignored): either way the verb holds a plane.
+    /// Installed once (a second plane is ignored): either way the verb holds a plane. The plane
+    /// is first lent this run's scope (ADR-158 §6): a remote server is reached under the
+    /// `permits.net.http` the composition judged the fetch client by. The run ends the sessions
+    /// the plane opened ([`Self::run`]).
     #[must_use]
     pub fn with_mcp_plane(mut self, plane: McpPlane) -> Self {
+        plane.bind_run(self.mcp_scope.clone());
         let _installed = self.invoke.install_mcp_plane(plane);
         self.mcp_plane = true;
+        self
+    }
+
+    /// Record what the run lends its MCP plane (the composition does, from the boundary it
+    /// gave the fetch client).
+    #[must_use]
+    pub(crate) fn with_mcp_scope(mut self, scope: McpRunScope) -> Self {
+        self.mcp_scope = scope;
         self
     }
 
@@ -1068,6 +1085,10 @@ where
         sink: &mut dyn EventSink,
     ) -> Result<RunOutcome, RuntimeError> {
         let outcome = self.run_admitted(wf, report, stamper, sink).await;
+        // The run owns the sessions its MCP plane opened: each ends here, after a stop, a
+        // failure or a refusal too, on a worker thread (a remote session ends with one
+        // bounded request). A run whose future is dropped leaves them to the plane's drop.
+        self.invoke.end_mcp_run().await;
         // The waves joined dropped image writes before any run terminal; this
         // covers refusals and errors too. No room outlives its operation.
         if let Some(room) = &self.image_room {

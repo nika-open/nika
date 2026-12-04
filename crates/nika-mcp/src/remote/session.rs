@@ -135,29 +135,54 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         self.next_id
     }
 
-    /// Run `work` on the I/O thread and wait for its answer, at most `bound`
-    /// plus [`IO_SLACK`].
-    fn on_io<T: Send + 'static>(
+    /// Hand `work` to the I/O thread. `Err` when the thread never took it (the
+    /// session is closed, or its thread is no longer running): nothing of
+    /// `work` ran.
+    fn hand<T: Send + 'static>(
         &self,
-        bound: Duration,
         work: impl FnOnce(&Runtime, &mut Wire<H>) -> T + Send + 'static,
-    ) -> Result<T, PinError> {
+    ) -> Result<mpsc::Receiver<T>, PinError> {
+        let stopped = || self.transport("the session's I/O thread is no longer running".to_owned());
         let Some(jobs) = &self.jobs else {
-            return Err(self.transport("the session is closed".to_owned()));
+            return Err(stopped());
         };
         let (sender, receiver) = mpsc::channel();
         let job: Job<H> = Box::new(move |runtime: &Runtime, wire: &mut Wire<H>| {
             let _ = sender.send(work(runtime, wire));
         });
-        jobs.send(job)
-            .map_err(|_| self.transport("the session's I/O thread has stopped".to_owned()))?;
+        jobs.send(job).map_err(|_| stopped())?;
+        Ok(receiver)
+    }
+
+    /// Wait for the answer of a job the I/O thread took, at most `bound` plus
+    /// [`IO_SLACK`]. A thread that stopped while it ran the job takes nothing
+    /// more: the inbox is closed, so a later job is refused before it is
+    /// handed over.
+    fn answer<T>(&mut self, receiver: &mpsc::Receiver<T>, bound: Duration) -> Result<T, PinError> {
         let waited = bound.saturating_add(IO_SLACK);
-        receiver.recv_timeout(waited).map_err(|_| {
-            self.transport(format!(
+        match receiver.recv_timeout(waited) {
+            Ok(value) => Ok(value),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                drop(self.jobs.take());
+                Err(self
+                    .transport("the session's I/O thread stopped before it answered".to_owned()))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.transport(format!(
                 "the session's I/O thread did not answer within {}s",
                 waited.as_secs()
-            ))
-        })
+            ))),
+        }
+    }
+
+    /// Run `work` on the I/O thread and wait for its answer, at most `bound`
+    /// plus [`IO_SLACK`].
+    fn on_io<T: Send + 'static>(
+        &mut self,
+        bound: Duration,
+        work: impl FnOnce(&Runtime, &mut Wire<H>) -> T + Send + 'static,
+    ) -> Result<T, PinError> {
+        let receiver = self.hand(work)?;
+        self.answer(&receiver, bound)
     }
 
     /// `initialize` → `notifications/initialized`, on the I/O thread.
@@ -185,13 +210,11 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     }
 
     /// One `tools/call`, watching `stop` when there is one. A call stopped
-    /// before it began is never sent. Once handed to the I/O thread, a call
-    /// whose answer never came back is a call that may have been sent: it
-    /// fails as [`PinError::CallFailed`], never transient.
-    ///
-    /// Later step (ADR-158 §6): a call that failed before it reached the
-    /// I/O thread is also reported as sent. Nothing retries it, so this is
-    /// safe, but the run should record it as not sent.
+    /// before it began is never sent. A call the I/O thread never took was
+    /// not sent either: it fails as [`PinError::RemoteTransport`], which a
+    /// `retry:` may send. Once handed to the I/O thread, a call whose answer
+    /// never came back is a call that may have been sent: it fails as
+    /// [`PinError::CallFailed`], never transient.
     fn call_tool(
         &mut self,
         tool: &str,
@@ -209,10 +232,14 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         let timeout = self.call_timeout;
         let stop = stop.cloned();
         let name = tool.to_owned();
-        let answered = self.on_io(timeout, move |runtime, wire| {
+        let handed = self.hand(move |runtime, wire| {
             runtime.block_on(wire.call(id, &name, &params, timeout, stop.as_ref()))
         });
-        match answered {
+        let receiver = match handed {
+            Ok(receiver) => receiver,
+            Err(err) => return Err(not_sent(tool, err)),
+        };
+        match self.answer(&receiver, timeout) {
             Ok(outcome) => outcome,
             Err(PinError::RemoteTransport { server, why }) => {
                 Err(PinError::CallFailed { server, why })
@@ -273,4 +300,16 @@ fn serve<H: HttpPostDyn + 'static>(
     drop(inbox);
     runtime.block_on(wire.close());
     drop(runtime);
+}
+
+/// A call to `tool` the I/O thread never took, recorded as not sent: no
+/// request left, so a `retry:` may send it ([`PinError::RemoteTransport`]).
+fn not_sent(tool: &str, err: PinError) -> PinError {
+    match err {
+        PinError::RemoteTransport { server, why } => PinError::RemoteTransport {
+            server,
+            why: format!("the call to `{tool}` was not sent: {why}"),
+        },
+        other => other,
+    }
 }

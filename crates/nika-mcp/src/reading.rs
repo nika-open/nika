@@ -16,7 +16,9 @@
 //! 2. **priced** / 3. **declared free** — the price data holds a non-zero, or
 //!    a zero, sourced and dated price per call for the tool, keyed by the
 //!    catalog entry the server is bound to, never by its registry name.
-//! 4. **unpriced** — any other call.
+//! 4. **unpriced** — any other call. A remote server's reads unpriced too
+//!    ([`McpReading::UnpricedRemote`]), so that a refusal under a cap names
+//!    its remedy, a price row, never a local run.
 //!
 //! The registry has no field yet that binds a server to its catalog entry,
 //! and the shipped price table is empty, so in production a call reads local
@@ -82,5 +84,8 @@ pub(crate) fn reading(
     if config.stdio_without_network() && connector.jails_offline() {
         return McpReading::Local;
     }
-    McpReading::of_price(prices.price(&config.name, tool))
+    match McpReading::of_price(prices.price(&config.name, tool)) {
+        McpReading::Unpriced if config.url.is_some() => McpReading::UnpricedRemote,
+        read => read,
+    }
 }

@@ -3356,6 +3356,7 @@ pub fn nika_check::connection_lane(wf: &nika_schema::raw::workflow::RawWorkflow,
 pub fn nika_check::floor_refusal(floor: f64, budget: f64) -> core::option::Option<alloc::string::String>
 pub fn nika_check::hint_help(token: &str) -> core::option::Option<&'static str>
 pub fn nika_check::infer_permits(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_check::InferredPermits
+pub fn nika_check::infer_permits_with(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_check::InferredPermits
 pub fn nika_check::lower_connections(wf: &nika_schema::raw::workflow::RawWorkflow, map: &nika_vocab::project::connection_map::ConnectionMap) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
 pub fn nika_check::mcp_server_sites(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_check::paid_blockers(hints: &[nika_check::Hint]) -> alloc::vec::Vec<&nika_check::Hint>

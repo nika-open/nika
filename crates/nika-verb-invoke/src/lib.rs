@@ -64,7 +64,7 @@ use nika_kernel::http::RequestSecrets;
 use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn, ToolRunStart};
 
 pub use errors::VerbInvokeError;
-pub use mcp::{McpPlane, StoppedCallSlot};
+pub use mcp::{McpPlane, McpRunScope, StoppedCallSlot};
 pub use mcp_reading::{McpPrice, McpReading, McpUnread};
 
 // The closed namespace set moved to `nika_vocab::tool_ref::ToolNamespace`
@@ -237,6 +237,24 @@ impl<T> InvokeVerb<T> {
     /// (and keeps the first) when a stop is already installed.
     pub fn install_run_stop(&self, stop: CancelCtx) -> bool {
         self.run_stop.set(stop).is_ok()
+    }
+
+    /// End the sessions the installed MCP plane opened for this run, on a
+    /// worker thread (a remote session ends with one bounded request, which
+    /// never runs on the caller's executor). Without a plane, nothing.
+    pub async fn end_mcp_run(&self) {
+        let Some(plane) = self.mcp.get().cloned() else {
+            return;
+        };
+        // The worker's slot carries a tool result: the close hands back an empty one.
+        let _ended = mcp::offload(move || {
+            plane.end_run();
+            Ok(nika_kernel::tool_executor::ToolResult::success(
+                String::new(),
+                String::new(),
+            ))
+        })
+        .await;
     }
 
     /// The approved `mcp:` tool definitions the installed plane offers (an

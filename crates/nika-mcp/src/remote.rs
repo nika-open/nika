@@ -28,14 +28,18 @@
 //!   `ping` is answered, every other request it sends gets `-32601`, at most
 //!   eight per request; no GET stream, no resumption.
 //!
-//! What reaches a remote server today: `nika mcp approve` for a server with
-//! no connection ([`RemoteMcpClient`]). A connection-bound server is refused
-//! until its credential is sent, and the run still refuses every remote
-//! server (its plane is not wired to this connector yet).
+//! What reaches a remote server today, for a server with no connection:
+//! `nika mcp approve` ([`RemoteMcpClient`], a client bounded to the entry's
+//! own host), and a run (`McpRunContext`, the run's one client, bounded by
+//! its declared `permits.net.http`). A connection-bound server is refused
+//! until its credential is sent.
 
 mod session;
 mod wire;
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod run_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod test_server;
@@ -48,6 +52,7 @@ use std::time::Duration;
 
 use nika_check::ConnectionMap;
 use nika_http::{HttpConfig, NetBoundary, ReqwestHttp, SsrfMode};
+use nika_runtime::McpRunScope;
 
 use crate::client::{McpServerConfig, ToolsListDyn};
 use crate::pin::{McpToolDef, PinError};
@@ -71,6 +76,10 @@ const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The bound of the `DELETE` that ends a server's session (ADR-158 §8).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The most bytes one remote answer may carry: one 8 MiB message, and as
+/// much again of other messages before it on a stream.
+const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Judge a remote entry's `url` before any request (NIKA-MCP-007): the URL
 /// rules of spec 02 §Remote MCP servers. The refusal names the rule, and the
@@ -251,7 +260,7 @@ pub(crate) fn refuse_bound(config: &McpServerConfig) -> Result<(), PinError> {
 /// The HTTP configuration of every remote request (ADR-158 §2-§3 · §8): the
 /// SSRF floor enforced, `net` judged on every request, no redirect followed,
 /// one physical request per message, the idle-read guard under a call's
-/// deadline, the default 64 MiB body cap.
+/// deadline, at most [`MAX_RESPONSE_BYTES`] per answer.
 pub(crate) fn http_config(net: NetBoundary) -> HttpConfig {
     let mut config = HttpConfig::new();
     config.ssrf = SsrfMode::Enforce;
@@ -260,16 +269,15 @@ pub(crate) fn http_config(net: NetBoundary) -> HttpConfig {
     config.retry_protocol_nacks = false;
     config.timeout = DEFAULT_CALL_TIMEOUT;
     config.idle_read_timeout = Some(IDLE_READ_TIMEOUT);
+    config.max_response_bytes = MAX_RESPONSE_BYTES;
     config
 }
 
 /// The approve path's default client for a session with the entry's own
 /// server: its host is the whole declared boundary (an exact loopback host is
 /// declassified from the SSRF floor by being named, as `permits.net.http`
-/// does it). A session takes any client through the kernel seam
-/// ([`RemoteSession::open`]).
-// Later step (ADR-158 §3, §6): the run's sessions take the client its composition
-// builds, bounded by the workflow's `permits.net.http`, through `RemoteSession::open`.
+/// does it). A run's sessions take the run's client instead
+/// ([`McpRunContext`]).
 fn client_for(server: &str, url: &url::Url) -> Result<ReqwestHttp, PinError> {
     let host = host_of(url).unwrap_or_default();
     ReqwestHttp::with_config(http_config(NetBoundary::Declared(vec![host]))).map_err(|err| {
@@ -281,10 +289,14 @@ fn client_for(server: &str, url: &url::Url) -> Result<ReqwestHttp, PinError> {
 }
 
 /// The remote connector: a vetted entry becomes a live [`RemoteSession`]
-/// (initialize · initialized), over a client bounded to the entry's host.
+/// (initialize · initialized), over a client bounded to the entry's host
+/// (approve), or over a run's one client.
 pub(crate) struct RemoteConnector {
     timeout: Duration,
     call_timeout: Duration,
+    /// The run's client, built once from its declared `permits.net.http`
+    /// (or why it could not be built); `None` for approve's, built per entry.
+    run_http: Option<Result<ReqwestHttp, String>>,
 }
 
 impl RemoteConnector {
@@ -294,6 +306,29 @@ impl RemoteConnector {
         Self {
             timeout: DEFAULT_TIMEOUT,
             call_timeout: DEFAULT_CALL_TIMEOUT,
+            run_http: None,
+        }
+    }
+
+    /// A run's connector: every session sends through one client, judged on
+    /// every request against the run's declared `permits.net.http` (`net`),
+    /// as a fetch to that host is (ADR-158 §6).
+    fn for_run(net: NetBoundary) -> Self {
+        Self {
+            run_http: Some(ReqwestHttp::with_config(http_config(net)).map_err(|e| e.to_string())),
+            ..Self::new()
+        }
+    }
+
+    /// The client a session with `config`'s server sends through.
+    fn client(&self, config: &McpServerConfig, url: &url::Url) -> Result<ReqwestHttp, PinError> {
+        match &self.run_http {
+            None => client_for(&config.name, url),
+            Some(Ok(http)) => Ok(http.clone()),
+            Some(Err(why)) => Err(PinError::Unsupported {
+                server: config.name.clone(),
+                why: format!("the run's HTTP client could not be built: {why}"),
+            }),
         }
     }
 }
@@ -309,7 +344,7 @@ impl McpConnectDyn for RemoteConnector {
         };
         let url = vet_url(&config.name, raw)?;
         refuse_bound(config)?;
-        let http = client_for(&config.name, &url)?;
+        let http = self.client(config, &url)?;
         let session = RemoteSession::open(
             &config.name,
             &url,
@@ -319,6 +354,39 @@ impl McpConnectDyn for RemoteConnector {
             self.call_timeout,
         )?;
         Ok(Box::new(session))
+    }
+}
+
+/// What a run lends the MCP plane for its remote servers (ADR-158 §3, §6),
+/// built once from the [`McpRunScope`] the runtime hands the plane: one
+/// connector whose sessions all send through one client, with the SSRF
+/// floor enforced, the run's declared `permits.net.http` judged on every
+/// request, one attempt per request, no redirect followed, at most
+/// [`MAX_RESPONSE_BYTES`] per answer and a 60 s idle guard.
+pub(crate) struct McpRunContext {
+    connector: RemoteConnector,
+}
+
+impl McpRunContext {
+    /// The context of a run whose declared `permits.net.http` is `scope`'s.
+    pub(crate) fn of(scope: McpRunScope) -> Self {
+        Self {
+            connector: RemoteConnector::for_run(NetBoundary::Declared(scope.net_http)),
+        }
+    }
+
+    /// A session with the remote entry `config`, judged first as every remote
+    /// entry is (a connection-bound entry stays refused).
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`RemoteSession::open`], and [`PinError::Refused`] or
+    /// [`PinError::Unsupported`] for an entry judged before any request.
+    pub(crate) fn connect(
+        &self,
+        config: &McpServerConfig,
+    ) -> Result<Box<dyn McpSessionDyn>, PinError> {
+        self.connector.connect(config)
     }
 }
 

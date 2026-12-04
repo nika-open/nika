@@ -26,25 +26,26 @@ follow_ups: ["the sessionless MCP revision (2026-07-28) for the stdio and HTTP c
 
 ## Context
 
-The engine reaches MCP servers over stdio only. A registry entry may already carry a `url`, and the
-engine refuses it on purpose:
+Before this record, the engine reached MCP servers over stdio only. A registry entry could already
+carry a `url`, and the engine refused it on purpose:
 
-- `crates/nika-mcp/src/client.rs:570` (`refuse_remote`) refuses it at approve and connect, and
-  `crates/nika-mcp/src/session.rs:735-741` refuses it at spawn: "remote MCP transport is not wired
-  yet".
-- The registry already parses `url` (`client.rs:61,69`), and the pin identity already holds it
-  (`crates/nika-mcp/src/pin.rs:470`).
+- `refuse_remote` in `crates/nika-mcp/src/client.rs` refused it at approve and connect, and the
+  stdio spawn (`spawn` in `crates/nika-mcp/src/session/stdio.rs`) refused it too: the remote MCP
+  transport was not wired.
+- The registry already parses `url` (`McpServerConfig` in `crates/nika-mcp/src/client.rs`), and
+  the pin identity already holds it (`ServerIdentity` in `crates/nika-mcp/src/pin/store.rs`).
 
 Five facts of the engine shape the answer.
 
 - **The MCP client is sync, hand-rolled and SDK-free.** The crate describes itself as "sovereign,
   hand-rolled, zero SDK" (`crates/nika-mcp/Cargo.toml`). tokio is a dev dependency only there
   (`deny.toml:121`), and reqwest has one production wrapper, nika-http (`deny.toml:140-143`). The
-  stdio session runs std threads and bounds every wait (`session.rs:508-583`).
+  stdio session runs std threads and bounds every wait (`StdioSession::await_reply` in
+  `crates/nika-mcp/src/session/stdio.rs`).
 - **The run plane has one law.** A call reaches only an approved tool, the live `tools/list` must
-  match the pins, and one session per server is kept for the run (`crates/nika-mcp/src/dispatch.rs:1-33`).
-  Both the pin flow and the plane are generic over two seams, `McpSessionDyn` and `McpConnectDyn`
-  (`session.rs:168,217`).
+  match the pins, and one session per server is kept for the run (the module doc of
+  `crates/nika-mcp/src/dispatch.rs`). Both the pin flow and the plane are generic over two seams,
+  `McpSessionDyn` and `McpConnectDyn` (`crates/nika-mcp/src/session.rs`).
 - **nika-http already enforces what a remote server needs.** It vets every hop (the SSRF floor,
   `permits.net.http`, no ambient proxy) and attaches a connection's credential per hop, to its
   origin only, from a typed field that no header map holds (`crates/nika-http/src/lib.rs:362-450,682-760`).
@@ -60,7 +61,8 @@ Two facts of the protocol matter.
 - **The protocol has two eras.** The current revision, 2026-07-28, has no `initialize` handshake,
   no `Mcp-Session-Id`, no GET stream and no resumption: each POST carries its protocol version in
   `_meta`. Revisions 2025-03-26 to 2025-11-25 keep the handshake and optional sessions. The engine
-  speaks 2025-11-25 today, as a client (`session.rs:51`) and as a server
+  speaks 2025-11-25 today, as a client (`CLIENT_PROTOCOL_VERSION` in
+  `crates/nika-mcp/src/session.rs`) and as a server
   (`crates/nika-mcp/src/protocol.rs:28-36`).
 - **Static keys are allowed.** The specification's OAuth 2.1 authorization is optional, and HTTP
   transports SHOULD use it. It also says "clients and servers MAY negotiate their own custom
@@ -103,7 +105,8 @@ connection authenticates the server, it is private data by default.**
   - The URL's path does not have to keep the connection's base path. The base path is not a
     credential boundary (ADR-157 §2), and an MCP endpoint often sits beside a REST base path.
 - **`command`, `args` and `network`** are refused on a `url` entry. `network` is already refused
-  there (`client.rs:292`): a remote server has no child to confine.
+  there (`validate_entry` in `crates/nika-mcp/src/client.rs`): a remote server has no child to
+  confine.
 - **The transport owns some headers.** A connection bound to a server may not set `Accept`,
   `Content-Type`, `MCP-Protocol-Version` or `Mcp-Session-Id` in its `headers:`
   (`NIKA-MCP-007`). ADR-157's kept headers apply as well.
@@ -151,7 +154,7 @@ connection authenticates the server, it is private data by default.**
     capability (`capabilities: {}`), so a server has no reason to ask for sampling, elicitation
     or roots.
   - A `tools/call` result whose `resultType` is not `complete` stays a failed call
-    (`session.rs:121-138`).
+    (`CallOutcome::from_result` in `crates/nika-mcp/src/session/outcome.rs`).
 - **SSE.**
   - The client parses SSE itself, per the SSE format: it joins `data:` lines, ignores comments
     and ignores `event`, `id` and `retry`.
@@ -166,7 +169,8 @@ connection authenticates the server, it is private data by default.**
   - The connection's per-hop rule (`NIKA-SEC-017`) stays as a second wall, should redirects ever
     be followed: a hop off the connection's origin never carries the credential.
 - **One physical POST per message.** The transport never sends a POST again, not even on a
-  protocol NACK, as the provider client does (`crates/nika-runtime/src/compose.rs:668-677`).
+  protocol NACK, as the provider client does (`provider_http` in
+  `crates/nika-runtime/src/compose.rs`).
 
 ### 3. Where the code lives and how it runs
 
@@ -244,7 +248,8 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
 
 - **`permits.tools`** is unchanged: `mcp:<server>/<tool>`, globs included.
 - **`permits.net.http`** must cover a remote server's host, as a fetch to that host would need.
-  - With no `permits:` block there is no network (`compose.rs:557`), so a remote call is refused
+  - With no `permits:` block there is no network (`net_boundary_of_permits` in
+    `crates/nika-runtime/src/compose.rs`), so a remote call is refused
     as a fetch is.
   - With a connection, ADR-157 §3 applies: an entry equal to the host, where the bare `*` does
     not count (`NIKA-AUTH-012`).
@@ -271,7 +276,8 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
 
 - `nika mcp approve <server>` reads `tools/list` over HTTP and writes the same pins, in the same
   lockfile format.
-- The identity is the URL (`pin.rs:470`). The connection's name is not identity, just as `network`
+- The identity is the URL (`ServerIdentity` in `crates/nika-mcp/src/pin/store.rs`). The
+  connection's name is not identity, just as `network`
   is not: it is the operator's local grant.
 - Every connect verifies the live `tools/list`, so a credential that changes the served tools is
   drift (`NIKA-MCP-003`). A tool outside the pins is `NIKA-MCP-006`.
@@ -281,12 +287,14 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
 ### 8. Timeouts and limits
 
 - **Deadlines.**
-  - `initialize` and each `tools/list` page get 15 s per reply (`session.rs:56`).
-  - `tools/call` gets 120 s (`session.rs:60`), or the task's `timeout:` when that is shorter.
+  - `initialize` and each `tools/list` page get 15 s per reply (`DEFAULT_TIMEOUT` in
+    `crates/nika-mcp/src/session.rs`).
+  - `tools/call` gets 120 s (`DEFAULT_CALL_TIMEOUT`, the same file), or the task's `timeout:` when
+    that is shorter.
   - The `DELETE` gets 2 s.
   - nika-http's idle-read guard stays under the call's deadline.
-- **Sizes.** 8 MiB per message, 64 MiB per response (the nika-http body cap), 64 pages per
-  `tools/list`.
+- **Sizes.** 8 MiB per message, 16 MiB per response (one 8 MiB message and as much again of other
+  messages before it), for `nika mcp approve` and a run alike, 64 pages per `tools/list`.
 - **Stopping a call.**
   - Stopped before it is written, a call is never sent (`CancelCtx::begin`).
   - Stopped in flight, the client closes the response stream and POSTs
@@ -300,7 +308,8 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
   - A failure after the request is sent (a dropped stream, a 5xx, a timeout) is
     `NIKA-MCP-002`, not transient, so a `retry:` does not replay the call, and the stopped-call
     record says "sent, result unknown", as `stopped_calls` already does. Today a stdio pipe that
-    dies mid-call is transient (`dispatch.rs:239`); bringing the stdio client to the same rule is
+    dies mid-call is transient (`McpToolPlane::call_until` in `crates/nika-mcp/src/dispatch.rs`);
+    bringing the stdio client to the same rule is
     a follow-up.
 - **Concurrency.** One request in flight per server session, in a deterministic order, through
   the plane's slot, as on stdio. Calls to different servers run in parallel. Parallel requests on
@@ -430,14 +439,25 @@ New or amended, as the spec change (S1) records them:
 
 ## Evidence / Affected code
 
-- `crates/nika-mcp/src/client.rs:61,69,221,266-298,454,525,570` · the registry, its entry rules,
-  the pin flow and the remote refusal.
-- `crates/nika-mcp/src/session.rs:51,56,60,121-138,168,217,433-446,508-583,585-632,735-741` ·
-  the revision, the timeouts, the result mapping, the two seams, the handshake, the bounded wait,
-  the cancel and the spawn refusal.
-- `crates/nika-mcp/src/dispatch.rs:1-33,164-243,256-279,282-290,308-333` · the plane's law, the
-  call, the verified connect, the composition hook and the result mapping.
-- `crates/nika-mcp/src/pin.rs:79,241-347,470-477` · the unpinned fields, the codes, the identity.
+- `crates/nika-mcp/src/client.rs` (`SERVERS_PATH`, `McpServerConfig`, `load_server_configs`,
+  `validate_entry`, `connect_verified`, `approve_server_declaring`, `admit_remote`) · the
+  registry, its entry rules, the pin flow and the admission of a remote entry.
+- `crates/nika-mcp/src/session.rs` (`CLIENT_PROTOCOL_VERSION`, `DEFAULT_TIMEOUT`,
+  `DEFAULT_CALL_TIMEOUT`, `McpSessionDyn`, `McpConnectDyn`),
+  `crates/nika-mcp/src/session/outcome.rs` (`CallOutcome::from_result`) and
+  `crates/nika-mcp/src/session/stdio.rs`
+  (`StdioSession::handshake`, `StdioSession::await_reply`, `StdioSession::request`, `spawn`) · the
+  revision, the timeouts, the result mapping, the two seams, the handshake, the bounded wait, the
+  cancel and the spawn refusal.
+- `crates/nika-mcp/src/dispatch.rs` (the module doc, `McpToolPlane::call_until`,
+  `McpToolPlane::open_verified`, `run_plane`, `map_outcome`) · the plane's law, the call, the
+  verified connect, the composition hook and the result mapping.
+- `crates/nika-mcp/src/pin/def.rs` (`McpToolDef`, `ListedRest`), `crates/nika-mcp/src/pin/error.rs`
+  (`PinError`, `PinError::code`) and `crates/nika-mcp/src/pin/store.rs` (`ServerIdentity`) · what
+  a pin covers, the codes, the identity.
+- `crates/nika-mcp/src/remote.rs` (`vet_url`, `http_config`, `McpRunContext`), with
+  `crates/nika-mcp/src/remote/session.rs` and `crates/nika-mcp/src/remote/wire.rs` · the remote
+  entry's rules, the client a session sends through, the session and its exchange.
 - `crates/nika-mcp/src/lib.rs:97` · the 8 MiB message ceiling.
 - `crates/nika-mcp/src/protocol.rs:28-36` · the server side's revisions.
 - `crates/nika-http/src/lib.rs:126,159,247,300,362-450,556,682-760` · the boundary, the config, the
@@ -447,15 +467,18 @@ New or amended, as the spec change (S1) records them:
 - `crates/nika-builtin/src/net_echo.rs:1-49` · the echo scan.
 - `crates/nika-runtime/src/connections.rs:79-113,119-158,362-383` · credential resolution, the
   fetch-only binding, the stdio rule beside a `file` credential.
-- `crates/nika-runtime/src/compose.rs:557,668-698` · the net boundary, the provider client and the
-  fetch client.
+- `crates/nika-runtime/src/compose.rs` (`net_boundary_of_permits`, `mcp_scope_of`,
+  `provider_http`, `fetch_http`) · the net boundary, what a run lends its MCP plane, the provider
+  client and the fetch client.
 - `crates/nika-runtime/src/dispatch.rs:425-434,1386-1395` · the unresolved-credential failure
   and the media hold.
-- `crates/nika-verb-invoke/src/mcp.rs:201-215` and `crates/nika-verb-invoke/src/lib.rs:276-307` ·
-  the reported cost and the MCP route.
-- `crates/nika-check/src/connections.rs:224-263,774-800`, `crates/nika-check/src/tools.rs:581-600,701`
-  and `crates/nika-check/src/mcp_roles.rs:1-27` · the binding line, the server sites, the registry
-  reader and the roles.
+- `crates/nika-verb-invoke/src/mcp.rs` (`StoppedCallSlot::reported_cost_usd`, `McpRunScope`,
+  `McpPlane::with_run_hooks`) and `crates/nika-verb-invoke/src/lib.rs` (`InvokeVerb::run`,
+  `InvokeVerb::end_mcp_run`) · the reported cost, the run's hooks and the MCP route.
+- `crates/nika-check/src/connections.rs:224-263,774-800`, `crates/nika-check/src/tools.rs`
+  (`scan_mcp_against_registry`, `parse_configured_servers`), `crates/nika-check/src/remote_mcp.rs`
+  and `crates/nika-check/src/mcp_roles.rs` (the module doc, `read_declared`) · the binding line,
+  the server sites, the registry reader, a remote server's host and the roles.
 - `crates/nika-cap/src/trifecta.rs:97-102,192` · the declared legs.
 - `crates/nika-cli/src/verbs/run/mod.rs:621` · where the run installs the plane.
 - `deny.toml:80-122,140-143` · the tokio and reqwest wrappers.
@@ -525,5 +548,11 @@ New or amended, as the spec change (S1) records them:
 - **Status.** Proposed on 4 December 2026. The language part (the registry field's rules, the
   approval and pin law, the codes and the trifecta legs) is a normative nika-spec change, merged
   before the engine change; the engine's tests own its check-side cases.
+- **Implemented for a server with no connection.** §2, §3, §6, §7 and §8 hold for a remote
+  server with no `connection`: `nika mcp approve` reads and pins it, and a run calls it under the
+  workflow's `permits.net.http`, judged at check (`NIKA-SEC-004`, `--infer-permits`, the
+  trifecta's egress leg) and on every request of the run's one client, within the sizes of §8. A
+  connection-bound server (§4, §5, and the connection rules of §6) is still refused
+  (`NIKA-MCP-001`) until its credential is sent.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a
   hosted or managed service.

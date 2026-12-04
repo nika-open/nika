@@ -285,6 +285,68 @@ fn a_json_answer_and_a_tool_error_are_outcomes() {
     );
 }
 
+/// A body that never ends is never read to its end: a notification's `202`
+/// is taken on its status (the body is dropped unread), and a call answered
+/// `202` is refused on its status (NIKA-MCP-002). The handshake and both
+/// calls complete well inside the time the server would go on writing.
+#[test]
+fn an_endless_body_is_never_read_to_its_end() {
+    let server = TestServer::start(|seen| match seen.rpc_method() {
+        Some("notifications/initialized") => Reply::Endless { status: 202 },
+        Some("tools/call") if seen.body["params"]["name"] == "flood" => {
+            Reply::Endless { status: 202 }
+        }
+        _ => handshake(seen, None).unwrap_or_else(|| json_reply(200, &text_result(seen, "ok"))),
+    });
+    let started = std::time::Instant::now();
+    let mut session = open(&server);
+    let fine = session.tools_call("fine", &json!({})).expect("it answers");
+    assert_eq!(fine, CallOutcome::new("ok", None, false));
+    let flooded = session
+        .tools_call("flood", &json!({}))
+        .expect_err("a 202 is no answer to a call");
+    assert_eq!(flooded.code(), Some("NIKA-MCP-002"));
+    assert!(flooded.to_string().contains("HTTP 202"), "{flooded}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "bounded: {:?}",
+        started.elapsed()
+    );
+}
+
+/// A call's JSON-RPC error reaches the model, the events and the trace
+/// bounded and shown: no raw control or invisible character (a direction
+/// override here), and at most 1024 of its characters.
+#[test]
+fn a_calls_json_rpc_error_is_bounded_and_shown() {
+    let server = serving(None, |seen| {
+        json_reply(
+            200,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": seen.body["id"].clone(),
+                "error": {
+                    "code": -32000,
+                    "message": format!("\u{1b}[2Jgone\u{202e}{}", "x".repeat(10_000))
+                }
+            }),
+        )
+    });
+    let mut session = open(&server);
+    let out = session
+        .tools_call("noisy", &json!({}))
+        .expect("an RPC error");
+    assert!(out.is_error);
+    assert!(out.content.contains("gone"), "{}", out.content);
+    assert!(
+        !(out.content.chars()).any(|c| c.is_control() || nika_kernel::ai::text::invisible(c)),
+        "{:?}",
+        out.content
+    );
+    assert!(out.content.ends_with('…'), "cut where the bound is");
+    assert!(out.content.chars().count() < 1200, "{}", out.content.len());
+}
+
 /// A server's `ping` on the stream is answered with an empty result; any
 /// other request it sends (sampling here) gets `-32601`; both answers are
 /// POSTs carrying the revision, and the call then completes.
@@ -416,6 +478,184 @@ fn a_failure_after_send_is_mcp_002_and_not_transient() {
         assert!(text.contains(why), "{tool}: {text}");
         assert!(text.contains("what became of it is unknown"), "{text}");
     }
+}
+
+/// Every answer the handshake never accepts is the same answer next time:
+/// another revision, a `400`, `404` or `405` at `initialize`, a redirect, a
+/// refused session id. Each is NIKA-MCP-001 and never transient, so a
+/// `retry:` does not send it again; a server error at the handshake stays
+/// transient.
+#[test]
+fn a_fixed_refusal_at_the_handshake_is_never_transient() {
+    let fixed = [
+        (
+            "another revision",
+            TestServer::start(|seen| match seen.rpc_method() {
+                Some("initialize") => {
+                    json_reply(200, &rpc_result(seen, initialize_result("2025-06-18")))
+                }
+                _ => accepted(),
+            }),
+        ),
+        (
+            "a 400 naming the revisions",
+            TestServer::start(|seen| {
+                json_reply(
+                    400,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": seen.body["id"].clone(),
+                        "error": { "code": -32602, "message": "Unsupported protocol version",
+                                   "data": { "supported": ["2026-07-28"] } }
+                    }),
+                )
+            }),
+        ),
+        (
+            "the legacy transport",
+            TestServer::start(|_| status(404, &[])),
+        ),
+        ("a 405", TestServer::start(|_| status(405, &[]))),
+        (
+            "a redirect",
+            TestServer::start(|_| status(307, &[("Location", "/elsewhere")])),
+        ),
+        (
+            "a refused session id",
+            serving(Some("has space"), |_| accepted()),
+        ),
+    ];
+    for (case, server) in &fixed {
+        let err = open_with(server, WAIT).err().expect(case);
+        assert!(
+            matches!(err, PinError::RemoteIncompatible { .. }),
+            "{case}: {err}"
+        );
+        assert_eq!(err.code(), Some("NIKA-MCP-001"), "{case}");
+        assert!(!err.is_transient(), "{case}: the same answer comes back");
+        assert!(
+            err.to_string().contains("nothing was retried"),
+            "{case}: {err}"
+        );
+    }
+    let busy = TestServer::start(|_| status(503, &[]));
+    let err = open_with(&busy, WAIT).err().expect("a 503");
+    assert!(matches!(err, PinError::RemoteTransport { .. }), "{err}");
+    assert!(
+        err.is_transient(),
+        "a server error at the handshake may pass"
+    );
+}
+
+/// A server nothing answers for (a refused connection) failed before any
+/// byte left: NIKA-MCP-001, transient.
+#[test]
+fn an_unreachable_server_is_transient() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = closed.local_addr().expect("its address");
+    drop(closed);
+    let url = vet_url("scripted", &format!("http://{addr}/mcp")).expect("a loopback URL");
+    let err = RemoteSession::open("scripted", &url, None, http(), WAIT, WAIT)
+        .err()
+        .expect("nothing listens there");
+    assert!(matches!(err, PinError::RemoteTransport { .. }), "{err}");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.is_transient(), "{err}");
+}
+
+/// A body of one chunk.
+struct OneChunk(Option<bytes::Bytes>);
+
+impl futures_core::Stream for OneChunk {
+    type Item = Result<bytes::Bytes, HttpError>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::task::Poll::Ready(self.0.take().map(Ok))
+    }
+}
+
+/// A client that answers the handshake itself, and whose I/O thread stops
+/// (a panic on it) while it sends the first `tools/call`: it counts the
+/// calls it was handed.
+struct Dying(Arc<AtomicUsize>);
+
+impl HttpPostDyn for Dying {
+    fn supports_single_attempt(&self) -> bool {
+        true
+    }
+
+    async fn post(&self, _request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        Err(HttpError::Other {
+            reason: "a session streams every request".to_owned(),
+        })
+    }
+
+    async fn send_streaming(&self, request: HttpRequest) -> Result<HttpStreamResponse, HttpError> {
+        let body: Value = (request.body.as_deref())
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or(Value::Null);
+        let (status, text) = match body["method"].as_str() {
+            Some("initialize") => {
+                let mut reply = json!({ "jsonrpc": "2.0", "id": body["id"].clone() });
+                reply["result"] = initialize_result("2025-11-25");
+                (200, reply.to_string())
+            }
+            Some("tools/call") => {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                panic!("the I/O thread stops while it sends the call");
+            }
+            _ => (202, String::new()),
+        };
+        let headers = [("content-type".to_owned(), "application/json".to_owned())].into();
+        Ok(HttpStreamResponse::new(
+            status,
+            headers,
+            "",
+            None,
+            Box::pin(OneChunk(Some(bytes::Bytes::from(text)))),
+        ))
+    }
+}
+
+/// A call the I/O thread took and never answered may have been sent: its
+/// result is unknown (NIKA-MCP-002, never transient). A call the thread
+/// never took was not sent: it is recorded so (NIKA-MCP-001, transient), and
+/// the client was never handed it.
+#[test]
+fn a_call_the_io_thread_never_took_is_recorded_as_not_sent() {
+    let handed = Arc::new(AtomicUsize::new(0));
+    let url = vet_url("scripted", "http://127.0.0.1:9/mcp").expect("a loopback URL");
+    let mut session = RemoteSession::open(
+        "scripted",
+        &url,
+        None,
+        Dying(Arc::clone(&handed)),
+        WAIT,
+        WAIT,
+    )
+    .expect("the handshake");
+    let first = session
+        .tools_call("send", &json!({}))
+        .expect_err("the thread stopped");
+    assert!(matches!(first, PinError::CallFailed { .. }), "{first}");
+    assert!(!first.is_transient());
+    let second = session
+        .tools_call("send", &json!({}))
+        .expect_err("no thread takes it");
+    assert!(
+        matches!(second, PinError::RemoteTransport { .. }),
+        "{second}"
+    );
+    assert!(second.is_transient(), "a call never sent may be sent again");
+    assert!(second.to_string().contains("was not sent"), "{second}");
+    assert_eq!(
+        handed.load(Ordering::SeqCst),
+        1,
+        "only the first was handed"
+    );
 }
 
 /// A `404` to a call that carried the session id: the server ended the
@@ -866,8 +1106,9 @@ fn every_connection_rule_is_mcp_007_before_any_request() {
 /// `nika mcp approve` over HTTP: the client reads the listing from the
 /// loopback server, the pins land under the URL in normal form (the
 /// identity holds nothing else) with each tool's full definition, and the
-/// receipt names the endpoint. The run still refuses the server: neither the
-/// connect path nor the plane sends it anything.
+/// receipt names the endpoint. The connect path then verifies the served
+/// tools against those pins, and a plane that no run lent its boundary sends
+/// the server nothing.
 #[test]
 fn approve_writes_a_pin_whose_identity_is_the_url() {
     let server = serving(Some("sess-approve"), |seen| {
@@ -931,9 +1172,12 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
         "the approve session is ended"
     );
 
+    let verified = connect_verified(&config, &client, &dir, 2).expect("the run's connect");
+    assert!(matches!(
+        verified,
+        crate::client::ConnectOutcome::Verified { .. }
+    ));
     let before = server.seen().len();
-    let err = connect_verified(&config, &client, &dir, 1).expect_err("the run's connect");
-    assert_eq!(err.code(), Some("NIKA-MCP-001"));
     std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
     std::fs::write(
         dir.join(SERVERS_PATH),
@@ -945,11 +1189,11 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
         .call(&ToolCall::new("tc-1", "mcp:hosted/search", json!({})))
         .expect("a refusal is a tool result");
     assert!(out.is_error);
-    assert!(out.content.contains("not wired yet"), "{}", out.content);
+    assert!(out.content.contains("lent no run"), "{}", out.content);
     assert_eq!(
         server.seen().len(),
         before,
-        "the run sent the server nothing"
+        "a plane no run lent its boundary sends the server nothing"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

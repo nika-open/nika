@@ -25,8 +25,13 @@ and every refusal names its remedy.
 ```
 
 - `mcp_servers_format` is `1`. Server names are `[a-z][a-z0-9-]*`.
-- Exactly one transport per entry: `command` (+ `args`) for stdio. A `url`
-  entry is refused honestly — the remote transport is not wired.
+- Exactly one transport per entry: `command` (+ `args`) for stdio, or `url`
+  for a remote server reached over MCP Streamable HTTP (ADR-158): an `https`
+  URL on a domain name, or plain `http` on an exact loopback host, with no
+  userinfo, query or fragment. A remote server needs its host in the
+  workflow's `permits.net.http`, as a fetch to that host does: `nika check`
+  says so (`NIKA-SEC-004`), and `nika check --infer-permits` writes the
+  grant.
 - `network` is the child's egress arm: **absent = deny** (fail-closed),
   `"allow"` is the explicit escape hatch, `{ "allowlist": [...] }` admits
   exactly those hosts through a loopback egress proxy the spawn starts. The
@@ -65,7 +70,7 @@ contact. On a loopback host it asks for confirmation on a terminal; in a
 script, pass `--yes`, or it refuses. Its pins cover each tool's full
 definition (`name`, `title`, `description`, `inputSchema`, `outputSchema`,
 `annotations`) under the server's URL. A server bound to a connection is
-refused for now, and a run still refuses every remote server.
+refused for now; a server with no connection is called by a run (§3).
 
 Re-run `approve` after a deliberate server upgrade — a changed or added
 tool is otherwise a drift refusal at run.
@@ -124,12 +129,30 @@ them beside the pin, as `"roles": ["private-read", "egress"]` (`[]` for
 | no OS sandbox backend on this host, `NIKA_SANDBOX` is `auto` (the default) or `require` | `NIKA-1710` · no process started · `NIKA_SANDBOX=off` is the waiver | approve and run |
 | `NIKA_SANDBOX` holds anything but `auto`, `require` or `off` | `NIKA-1711` · no process started | approve and run |
 | the OS sandbox cannot confine the spawn | `NIKA-MCP-005` · no process started | approve and run |
+| a remote server's host is outside `permits.net.http` | `NIKA-SEC-004` (`NIKA-AUTH-006` with no `permits:` block · `NIKA-SEC-005` for a loopback host not declared exactly) · names the grant | check, and run before any request |
+| a remote server answers another protocol revision, a redirect, or `400`/`404`/`405` at `initialize` | `NIKA-MCP-001` · never transient | run, before any call |
+| a remote server is unreachable | `NIKA-MCP-001` · transient | run, before any call |
+| a remote call fails after its request was sent (a dropped stream, a `5xx`, a timeout, the server ended the session) | `NIKA-MCP-002` · never transient, never sent again; the next call opens a new session | run |
+| a remote server asks for an authorization (`401`/`403`) | `NIKA-MCP-001` · never transient, no URL it names is followed | approve and run |
 
-One session per server is kept for the run: spawn + handshake + verify are
-paid once, then every call is one request on the open pipe. The registry
-and the lockfile are read once, on the first `mcp:` task; a run that names
-no MCP tool touches neither. The `nika test` rehearsal keeps every `mcp:`
-tool refused (effects disabled) — it never spawns a server.
+One session per server is kept for the run: spawn (or the HTTP handshake)
++ verify are paid once, then every call is one request on the open session.
+Calls to one server wait their turn on its session, a `for_each` fan-out
+included; calls to different servers run in parallel. The registry and the
+lockfile are read once, on the first `mcp:` task; a run that names no MCP
+tool touches neither. The `nika test` rehearsal keeps every `mcp:` tool
+refused (effects disabled) — it never spawns a server.
+
+A remote server is reached through one HTTP client per run: the SSRF floor,
+the workflow's `permits.net.http` on every request, one attempt per request,
+no redirect followed, at most 16 MiB per answer. The run ends each remote
+session it opened with one `DELETE` (bounded at 2 s) when it ends, after a
+stop or a failure too; the session id never reaches an event, the trace or
+an error. A call's JSON-RPC error reaches the model and the trace cut at
+1024 characters, its control and invisible characters shown as U+FFFD.
+Under `--max-cost-usd` a remote call reads unpriced (no price is held for
+it), so the run is refused before it starts (`NIKA-1709`); the refusal
+advises a price row for the server, or a run without a cost cap.
 
 A tool's `structuredContent` becomes the task's typed output
 (`${{ tasks.X.output }}` navigates it); the text blocks are the model-facing

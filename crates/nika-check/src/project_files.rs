@@ -432,6 +432,10 @@ pub(crate) fn check_with(
         .extend(tools::scan_mcp_against_registry(wf, read));
     // Beside it, advice that never blocks: a registered server whose pins the run would refuse.
     report.hints.extend(tools::scan_mcp_against_pins(wf, read));
+    // A remote MCP server's host is a `net.http` effect of every call that reaches it (ADR-158
+    // §6), judged as a literal fetch to that host is.
+    let remote = crate::remote_mcp::calls(wf, read);
+    (report.capability_escapes).extend(crate::remote_mcp::escapes(wf, &remote));
     // And the tools approved with no declared role: the trifecta row does not cover them.
     report
         .hints

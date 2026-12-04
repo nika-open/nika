@@ -74,7 +74,13 @@ pub(super) enum Reply {
     },
     /// `200` with `text/event-stream`, written part by part, then closed.
     Stream { parts: Vec<Part> },
+    /// This status with a chunked body that never ends: chunks are written
+    /// until the client closes the connection, or for [`ENDLESS_FOR`].
+    Endless { status: u16 },
 }
+
+/// How long an endless body is written when the client never closes.
+const ENDLESS_FOR: Duration = Duration::from_secs(30);
 
 /// What a test answers each request with.
 type Script = dyn Fn(&Seen) -> Reply + Send + Sync;
@@ -239,6 +245,22 @@ fn write_reply(
                     Part::Pause(pause) => std::thread::sleep(pause),
                 }
                 stream.flush()?;
+            }
+        }
+        Reply::Endless { status } => {
+            stream.write_all(
+                format!(
+                    "HTTP/1.1 {status} Scripted\r\nContent-Type: application/json\r\n\
+                     Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )?;
+            let chunk = format!("1000\r\n{}\r\n", " ".repeat(0x1000));
+            let started = Instant::now();
+            while started.elapsed() < ENDLESS_FOR {
+                stream.write_all(chunk.as_bytes())?;
+                stream.flush()?;
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
     }

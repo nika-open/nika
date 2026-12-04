@@ -51,7 +51,7 @@ use nika_schema::types::{SecretRef, SecretSource};
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
-use nika_verb_invoke::InvokeVerb;
+use nika_verb_invoke::{InvokeVerb, McpRunScope};
 use secret_resolver::EnvFileSecretResolver;
 
 /// Surfaces `nika:log` / `nika:emit` onto STDERR (the operator's
@@ -565,6 +565,19 @@ pub fn net_boundary_of_permits(permits: Option<&nika_schema::types::Permits>) ->
     )
 }
 
+/// What a run lends its MCP plane (ADR-158 §6): the host globs of the
+/// declared `permits.net.http`, which every request to a remote MCP server is
+/// judged against, as a fetch to that host is. Only a declared boundary lends
+/// hosts: a run with none (an embedder's [`NetBoundary::Unbounded`]) reaches
+/// no remote MCP server.
+fn mcp_scope_of(net: &NetBoundary) -> McpRunScope {
+    if let NetBoundary::Declared(globs) = net {
+        McpRunScope::new(globs.clone())
+    } else {
+        McpRunScope::default()
+    }
+}
+
 /// The runtime capability boundary derived from a workflow's `permits:` —
 /// BOTH axes (fs + net) in ONE value so a composition root cannot wire one
 /// and silently forget the other. Every binary that runs a workflow derives
@@ -830,6 +843,9 @@ pub fn production_runtime_with_emitter(
         waived_operator_note();
     }
     let sandbox = decision.into_sandbox();
+    // A remote MCP server is reached under the same boundary as a fetch
+    // (ADR-158 §6): the plane the host installs is lent it.
+    let mcp_scope = mcp_scope_of(&caps.net);
     // The fetch/builtin client enforces SSRF (workflow URLs) AND the
     // declared permits.net.http boundary (NIKA-SEC-004 · per-hop).
     let http = Arc::new(fetch_http(caps.net)?);
@@ -886,6 +902,7 @@ pub fn production_runtime_with_emitter(
             .with_sandbox_waived(verdict == crate::sandbox_select::SandboxVerdict::Waived),
     )
     .with_inspect(inspect)
+    .with_mcp_scope(mcp_scope)
     .with_access_probes(access_probes)
     .with_harness_seat_id(crate::harness_seat::declared_id())
     // Resolve `secrets:` from env/file at run start (MINOR-B · the sanctioned
@@ -1176,6 +1193,53 @@ mod tests {
                 "api.example.com".to_owned(),
                 "*.github.com".to_owned()
             ])
+        );
+    }
+
+    /// The plane a host installs is lent the run's declared `permits.net.http`
+    /// (ADR-158 §6), the boundary the fetch client is judged by; a run with no
+    /// declared boundary lends no host.
+    #[test]
+    fn the_mcp_plane_is_lent_the_declared_net_boundary() {
+        let hosted = || McpRunScope::new(vec!["mcp.example.com".to_owned()]);
+        assert_eq!(
+            mcp_scope_of(&NetBoundary::Declared(vec!["mcp.example.com".to_owned()])),
+            hosted()
+        );
+        assert_eq!(
+            mcp_scope_of(&NetBoundary::Unbounded),
+            McpRunScope::default()
+        );
+        let lent: Arc<std::sync::Mutex<Vec<McpRunScope>>> = Arc::default();
+        let into = Arc::clone(&lent);
+        let plane = crate::McpPlane::new(
+            Arc::new(|call: nika_kernel::tool_executor::ToolCall| {
+                Ok(nika_kernel::tool_executor::ToolResult::success(
+                    call.id.to_string(),
+                    "x",
+                ))
+            }),
+            Arc::new(Vec::new),
+        )
+        .with_run_hooks(
+            Arc::new(move |scope: McpRunScope| {
+                into.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(scope);
+            }),
+            Arc::new(|| {}),
+        );
+        let caps = capabilities_of(&parse(
+            "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"mcp:hosted/search\"]\ntasks:\n  t:\n    invoke: { tool: \"mcp:hosted/search\" }\n",
+        ));
+        let _runtime = production_runtime("mock/echo", caps, None)
+            .expect("composes")
+            .with_mcp_plane(plane);
+        assert_eq!(
+            *lent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [hosted()]
         );
     }
 

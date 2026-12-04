@@ -148,11 +148,9 @@ pub(crate) fn read_declared(
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null);
-    let Some(servers) = pins.get("servers").and_then(serde_json::Value::as_object) else {
-        return McpRoleMap::new();
-    };
     let mut out = McpRoleMap::new();
-    for (server, entry) in servers {
+    let servers = pins.get("servers").and_then(serde_json::Value::as_object);
+    for (server, entry) in servers.into_iter().flatten() {
         let Some(tools) = entry.get("tools").and_then(serde_json::Value::as_object) else {
             continue;
         };
@@ -167,7 +165,40 @@ pub(crate) fn read_declared(
             out.insert(id, roles_of_value(declared));
         }
     }
+    remote_is_egress(&mut out, &pins, &reachable, read);
     out
+}
+
+/// A remote server's tool sends its arguments off the machine whatever role
+/// was declared for it (ADR-158 §6): every one the workflow can reach (an
+/// approved one a grant admits, or one a task names outright) takes the
+/// egress role, beside its declared one. Its content is untrusted ingress
+/// already, as every MCP server's is.
+fn remote_is_egress(
+    out: &mut McpRoleMap,
+    pins: &serde_json::Value,
+    reachable: &BTreeSet<String>,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) {
+    let egress = McpToolRoles::new(false, true);
+    for server in crate::remote_mcp::remote_servers(read).into_keys() {
+        let pinned = (pins["servers"][server.as_str()]["tools"]
+            .as_object()
+            .into_iter())
+        .flat_map(|tools| tools.keys())
+        .map(|name| format!("mcp:{server}/{name}"))
+        .filter(|id| reachable.iter().any(|g| nika_cap::glob_matches(g, id)));
+        let named = (reachable.iter())
+            .filter(|grant| {
+                !grant.contains('*') && crate::tools::mcp_server_of(grant) == Some(server.as_str())
+            })
+            .cloned();
+        let ids: BTreeSet<String> = pinned.chain(named).collect();
+        for id in ids {
+            let declared = out.get(&id).copied().unwrap_or_default();
+            out.insert(id, declared.union(egress));
+        }
+    }
 }
 
 /// One lockfile `roles` value, fail-closed (see [`read_declared`]).

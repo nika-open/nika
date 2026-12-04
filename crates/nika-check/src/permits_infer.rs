@@ -754,6 +754,20 @@ fn build_fs(reads: BTreeSet<String>, writes: BTreeSet<String>) -> Option<FsPermi
     ))
 }
 
+/// `block` with `hosts` granted in its `permits.net.http` too (the hosts of
+/// the remote MCP servers the workflow calls, which the body's own effects
+/// do not name).
+pub(super) fn grant_hosts(block: &mut InferredPermits, hosts: BTreeSet<String>) {
+    if hosts.is_empty() {
+        return;
+    }
+    let mut all: BTreeSet<String> = (block.permits.net.iter())
+        .flat_map(|net| net.http.iter().cloned())
+        .collect();
+    all.extend(hosts);
+    block.permits.net = build_net(all);
+}
+
 fn build_net(hosts: BTreeSet<String>) -> Option<NetPermits> {
     (!hosts.is_empty()).then(|| NetPermits::new(hosts.into_iter().collect()))
 }

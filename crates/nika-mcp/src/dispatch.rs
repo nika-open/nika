@@ -18,13 +18,22 @@
 //!    (`NIKA-MCP-002`); a dead pipe drops the session so the next call
 //!    reconnects and re-verifies.
 //!
-//! One session per server is kept for the plane's lifetime (a run): the
-//! spawn + handshake + verify cost is paid once, and every call after the
-//! first is one request on the open pipe. The registry and the lockfile
-//! are read once, lazily, on the first `mcp:` call — a run that names no
-//! MCP tool touches neither file.
+//! One session per server is kept for the run: the spawn (or the HTTP
+//! handshake) + verify cost is paid once, and every call after the first is
+//! one request on the open session. Calls to one server wait their turn on
+//! its session, a `for_each` fan-out included; calls to different servers
+//! run in parallel. The registry and the lockfile are read once, lazily, on
+//! the first `mcp:` call — a run that names no MCP tool touches neither file.
 //!
-//! The plane is SYNC by dependency law (no tokio here); the `invoke` verb
+//! A remote server (a `url` entry with no connection, ADR-158) is reached
+//! only once the run lent the plane its declared `permits.net.http`
+//! (`McpToolPlane::bind_run`): every request is judged against it, as a
+//! fetch to that host is. The run ends every session it opened
+//! (`McpToolPlane::end_run`: a remote one with one bounded `DELETE`), on a
+//! worker thread; a plane dropped with sessions left hands them to a
+//! blocking thread, never to an async worker.
+//!
+//! The plane is SYNC (it runs no async code on the caller's executor); the `invoke` verb
 //! offloads a call to a worker thread and awaits it. A call the run stops
 //! waiting for (the operator's Stop, a task `timeout:`, an aborted attempt)
 //! is stopped through its token: never sent when it was not yet written,
@@ -39,11 +48,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
 use nika_kernel::tool_executor::{StopOutcome, ToolCall, ToolErrorMeta, ToolExecError, ToolResult};
-use nika_runtime::{McpReading, McpUnread};
+use nika_runtime::{McpReading, McpRunScope, McpUnread};
 
 use crate::client::{McpServerConfig, load_server_configs};
 use crate::pin::{PinError, PinStore, Verify};
 use crate::reading::McpPrices;
+use crate::remote::McpRunContext;
 use crate::session::{CallOutcome, McpConnectDyn, McpSessionDyn, StdioConnector};
 
 /// The wire code an MCP tool-side failure carries (spec 05 · `NIKA-MCP-002`
@@ -69,6 +79,9 @@ pub struct McpToolPlane {
     connector: Box<dyn McpConnectDyn>,
     /// The price data each call's reading reads ([`crate::reading`]).
     prices: McpPrices,
+    /// What the run lent the plane for its remote servers; unset, a remote
+    /// server is refused before any request.
+    run: OnceLock<McpRunContext>,
     world: OnceLock<Result<World, PinError>>,
     sessions: Mutex<BTreeMap<String, Slot>>,
 }
@@ -114,9 +127,35 @@ impl McpToolPlane {
             project_dir: project_dir.into(),
             connector,
             prices,
+            run: OnceLock::new(),
             world: OnceLock::new(),
             sessions: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// Take what the run lends the plane for its remote servers: its
+    /// declared `permits.net.http` (`scope`), which every remote request is
+    /// judged against. Taken once: a later scope is ignored.
+    pub(crate) fn bind_run(&self, scope: McpRunScope) {
+        let _first = self.run.set(McpRunContext::of(scope));
+    }
+
+    /// End every session the plane opened (a remote one with one bounded
+    /// `DELETE`, a stdio one by ending its process), waiting for a call still
+    /// running on one. It blocks for a bounded time: the run calls it on a
+    /// worker thread. A later call opens a new session.
+    pub(crate) fn end_run(&self) {
+        drop(self.take_sessions());
+    }
+
+    /// Every open session, out of its slot.
+    fn take_sessions(&self) -> Vec<Box<dyn McpSessionDyn>> {
+        let slots =
+            std::mem::take(&mut *self.sessions.lock().unwrap_or_else(PoisonError::into_inner));
+        slots
+            .into_values()
+            .filter_map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take())
+            .collect()
     }
 
     /// The registry + lockfile, loaded on first use.
@@ -291,14 +330,32 @@ impl McpToolPlane {
         )
     }
 
-    /// Spawn + handshake + `tools/list` + verify against the pins — the
-    /// fail-closed connect: a drifted server never receives a call.
+    /// A session with `config`'s server: a stdio one through the plane's
+    /// connector, a remote one through what the run lent the plane.
+    fn connect(&self, config: &McpServerConfig) -> Result<Box<dyn McpSessionDyn>, PinError> {
+        if config.url.is_none() {
+            return self.connector.connect(config);
+        }
+        match self.run.get() {
+            Some(run) => run.connect(config),
+            None => Err(PinError::Unsupported {
+                server: config.name.clone(),
+                why: "it is a remote server, reached only within a run, under the run's \
+                      `permits.net.http`, and this plane was lent no run"
+                    .to_owned(),
+            }),
+        }
+    }
+
+    /// Spawn (or the HTTP handshake) + `tools/list` + verify against the
+    /// pins — the fail-closed connect: a drifted server never receives a
+    /// call.
     fn open_verified(
         &self,
         config: &McpServerConfig,
         pins: &PinStore,
     ) -> Result<Box<dyn McpSessionDyn>, PinError> {
-        let mut session = self.connector.connect(config)?;
+        let mut session = self.connect(config)?;
         let served = session.tools_list()?;
         match pins.verify(&config.name, &config.identity(), &served) {
             Verify::Clean => Ok(session),
@@ -314,29 +371,78 @@ impl McpToolPlane {
     }
 }
 
+impl Drop for McpToolPlane {
+    /// A plane dropped with sessions still open (a run whose future was
+    /// dropped before it ended them) hands them to a blocking thread of the
+    /// current executor: a remote session's close is a bounded request and a
+    /// thread join, which never run on an async worker. With no executor,
+    /// they end here, on the dropping thread.
+    fn drop(&mut self) {
+        let sessions = self.take_sessions();
+        if sessions.is_empty() {
+            return;
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(executor) => drop(executor.spawn_blocking(move || drop(sessions))),
+            Err(_) => drop(sessions),
+        }
+    }
+}
+
 /// The plane as the invoke seam takes it (`Runtime::with_mcp_plane`): the
-/// production [`McpToolPlane`] anchored at `project_dir`, its three halves
-/// closed over one shared instance so the sessions a call opens are the
-/// ones the definitions describe, and each call reads its cost from the
-/// registry entry it resolves to.
+/// production [`McpToolPlane`] anchored at `project_dir`, its halves closed
+/// over one shared instance so the sessions a call opens are the ones the
+/// definitions describe, each call reads its cost from the registry entry it
+/// resolves to, the run lends it its `permits.net.http` before any call, and
+/// the run ends the sessions it opened.
 #[must_use]
 pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
     let plane = Arc::new(McpToolPlane::lazy(project_dir));
     let defs = Arc::clone(&plane);
     let readings = Arc::clone(&plane);
+    let bind = Arc::clone(&plane);
+    let end = Arc::clone(&plane);
     nika_runtime::McpPlane::stoppable(
         Arc::new(move |call: ToolCall, stop: &CancelCtx| plane.call_until(&call, stop)),
         Arc::new(move || defs.tool_defs()),
     )
     .with_readings(Arc::new(move |tool: &str| readings.reading(tool)))
+    .with_run_hooks(
+        Arc::new(move |scope: McpRunScope| bind.bind_run(scope)),
+        Arc::new(move || end.end_run()),
+    )
 }
 
-/// Read the registry + the lockfile under `project_dir`.
+/// Read the registry + the lockfile under `project_dir`. A refusal names the
+/// file relative to the project (`.nika/mcp_pins.json`): the trace that
+/// records it never holds where the project lives.
 fn load_world(project_dir: &Path) -> Result<World, PinError> {
-    Ok(World {
-        servers: load_server_configs(project_dir)?,
-        pins: PinStore::load(project_dir)?,
-    })
+    let world = load_server_configs(project_dir).and_then(|servers| {
+        Ok(World {
+            servers,
+            pins: PinStore::load(project_dir)?,
+        })
+    });
+    world.map_err(|err| relative_to(project_dir, err))
+}
+
+/// `err` with the file it names written relative to `project_dir`.
+fn relative_to(project_dir: &Path, err: PinError) -> PinError {
+    let relative = |path: PathBuf| {
+        path.strip_prefix(project_dir)
+            .map_or_else(|_| path.clone(), Path::to_path_buf)
+    };
+    match err {
+        PinError::Corrupt { path, why } => PinError::Corrupt {
+            path: relative(path),
+            why,
+        },
+        PinError::Io { path, why } => PinError::Io {
+            path: relative(path),
+            why,
+        },
+        other => other,
+    }
 }
 
 /// `mcp:<server>/<tool>` → `(server, tool)`, both non-empty.
@@ -583,7 +689,13 @@ mod tests {
                 "{server}"
             );
             let absent = plane.reading(&format!("mcp:{server}/absent"));
-            assert_eq!(absent, McpReading::Unpriced, "{server}");
+            let unpriced = if server == "remote" {
+                McpReading::UnpricedRemote
+            } else {
+                McpReading::Unpriced
+            };
+            assert_eq!(absent, unpriced, "{server}");
+            assert!(absent.refused_under_a_cap(), "{server}");
         }
         assert_eq!(
             plane.reading("mcp:vendor-search/query"),
@@ -623,9 +735,14 @@ mod tests {
         let plane =
             McpToolPlane::with_connector(&dir, Box::new(Script::serving(tools()).jailing()));
         assert_eq!(plane.reading("mcp:jailed/query"), McpReading::Local);
-        for name in ["mcp:netted/query", "mcp:listed/status", "mcp:remote/query"] {
+        for name in ["mcp:netted/query", "mcp:listed/status"] {
             assert_eq!(plane.reading(name), McpReading::Unpriced, "{name}");
         }
+        // A remote server reads unpriced too, apart only so that a refusal
+        // names its own remedy.
+        let remote = plane.reading("mcp:remote/query");
+        assert_eq!(remote, McpReading::UnpricedRemote);
+        assert_eq!(remote.as_str(), "unpriced");
         let run = run_plane(&dir);
         // Under bubblewrap the reading also depends on the `NIKA_SANDBOX`
         // policy; the rule itself is judged per backend in `sandbox.rs`.
@@ -1165,6 +1282,14 @@ read -r _rest
         assert_eq!(
             out.error_meta.as_ref().and_then(|m| m.spec_code.as_deref()),
             Some("NIKA-MCP-004")
+        );
+        // The refusal a trace records names the lockfile in the project,
+        // never where the project lives.
+        assert!(out.content.contains(PINS_PATH), "{}", out.content);
+        assert!(
+            !out.content.contains(&*dir.to_string_lossy()),
+            "{}",
+            out.content
         );
         assert!(plane.tool_defs().is_empty());
         let _ = std::fs::remove_dir_all(&dir);

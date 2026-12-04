@@ -676,8 +676,8 @@ pub fn discover_reachable(start: &Path) -> Result<Discovery, ProjectError> {
 pub const PROJECT_FILE_BOUND: u64 = 1 << 20;
 
 /// `O_NONBLOCK`, which `std` does not name, for exactly the targets whose value is written here:
-/// Linux and Android on x86, x86_64, arm, aarch64 and riscv64 (`0o4000`), and macOS, iOS,
-/// FreeBSD, OpenBSD and NetBSD (`0x0004`). Nika ships Linux x86_64 and aarch64 and macOS. Any
+/// Linux and Android on `x86`, `x86_64`, `arm`, `aarch64` and `riscv64` (`0o4000`), and macOS, iOS,
+/// FreeBSD, OpenBSD and NetBSD (`0x0004`). Nika ships Linux `x86_64` and `aarch64` and macOS. Any
 /// other unix target (Linux on MIPS, SPARC, Alpha or PA-RISC, where the value differs; illumos;
 /// AIX) opens without the flag: the file's type is still judged before and after the open, but a
 /// FIFO swapped in between those two judgments would block the open there.

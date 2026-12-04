@@ -466,7 +466,9 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Captured at nika-spec c5dcd97, whose vendored pack changes one line the System message
+/// Captured at nika-spec 5c30616d, whose vendored pack adds project connections: the `nika:fetch`
+/// contract the System message quotes gains its `connection:` and `path:` arguments. Before it,
+/// at nika-spec c5dcd97, whose vendored pack changes one line the System message
 /// quotes: the `etl-state` skeleton's fetch recovery says « the fetch failed », no longer
 /// « offline rehearsal » (#1605). Before it, after the card's fan-out law reviewed on
 /// 2026-10-16: no `fail_fast: true` copied into every fan-out, a task reading a fan-out's output waits for it with `after:` (an empty
@@ -491,9 +493,9 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 /// calls. The assertions below independently compare the observer with the legacy framing over
 /// each exact request before checking these values.
 const REVIEWED_PROMPTS: [&str; 3] = [
-    "86a4d66851e1ff21f5e1e87518551f55a525291cc2f15d05d2f55613b54b1fce",
-    "6982fa8a9b9c988d90f2ba6050fbdc9bc73309feb1721b468eb7f35b2814f6e9",
-    "9ff57c4cbd5572a0eade260aa05102f380a78cb26f178502786e63073a8eabe7",
+    "c92e98435a5bec8ae2c0c7cf03def74c54571bd522dc48bf35586a26dbda3f56",
+    "8b7905bde6980b9e648062687ac4c8103c224c13c18bb5a0bebb13bee60e868e",
+    "d301fea1e4f72afc61d9d893d2056733573127b66b70e9fa97451b03aeb61b01",
 ];
 /// Legacy response identities, unchanged by the new prompt conventions.
 const PRE_CHANGE_FRAMED: [&str; 3] = [

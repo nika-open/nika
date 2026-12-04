@@ -959,17 +959,20 @@ mod tests {
                 nika_schema::Span::default(),
             ),
         )];
+        // No resolved value is ever printed, even by a failing assertion.
         let refused =
             super::resolve_secrets_withholding(&OpensTheStore(identity), &secrets, &stores);
+        let said = refused
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
         assert!(
-            format!("{refused:?}").contains("opened the credential file"),
-            "{refused:?}"
+            said.contains("opened the credential file"),
+            "a file secret whose open lands on the credential file is refused"
         );
         let other = super::resolve_secrets_withholding(&OpensTheStore((1, 1)), &secrets, &stores);
-        assert_eq!(
-            other.expect("read").get("k"),
-            Some(&serde_json::json!("value"))
-        );
+        let read = other.is_ok_and(|values| values.get("k") == Some(&serde_json::json!("value")));
+        assert!(read, "a file secret whose open lands elsewhere is read");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

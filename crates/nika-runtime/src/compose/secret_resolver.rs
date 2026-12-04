@@ -97,10 +97,20 @@ mod tests {
         let reference = SecretRef::new(SecretSource::File, path.display().to_string());
         let refused =
             EnvFileSecretResolver.resolve_withholding("k", &reference, &|id| id == identity);
-        let said = format!("{refused:?}");
-        assert!(refused.is_err() && !said.contains("operator-key"), "{said}");
+        // No resolved value is ever printed, even by a failing assertion.
+        let said = refused
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(
+            !said.is_empty() && !said.contains("operator-key"),
+            "a withheld file store is refused without its value"
+        );
         let read = EnvFileSecretResolver.resolve_withholding("k", &reference, &|_| false);
-        assert_eq!(read.ok().as_deref(), Some("operator-key"));
+        assert!(
+            read.ok().as_deref() == Some("operator-key"),
+            "any other file store is read"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -61,7 +61,7 @@ mod tests {
             252 + 3,
             "the longest head of whole characters, then …"
         );
-        assert!(cut.ends_with('…'), "{cut}");
+        assert!(cut.ends_with('…'), "the cut id ends with the marker");
         assert!(long.starts_with(cut.trim_end_matches('…')));
     }
 }

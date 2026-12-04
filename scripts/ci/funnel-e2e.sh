@@ -37,7 +37,7 @@ run() { # run <name> <expected-exit> -- cmd...
     return 1
   fi
 }
-need() { printf '%s' "$OUT" | grep -qF -- "$2" || fail "[$1] missing: $2"; }
+need() { grep -qF -- "$2" <<<"$OUT" || fail "[$1] missing: $2"; }
 
 # A taught/promised verb must EXIST — listed in the tree OR deliberately
 # hidden (the hook verbs: `guard` rides the wired shims, hidden from the
@@ -70,7 +70,7 @@ run welcome-json 0 -- "$BIN" welcome --json
 need welcome-json '"welcome_version"'
 # sovereignty canary: a key VALUE must never surface
 OUT=$(env -i HOME="$HOME_DIR" PATH=/usr/bin:/bin TERM=dumb NIKA_KEYCHAIN=off OPENAI_API_KEY=sk-CANARY-9911 "$BIN" welcome --json 2>&1)
-printf '%s' "$OUT" | grep -q "sk-CANARY-9911" && fail "[welcome] key VALUE leaked"
+grep -q "sk-CANARY-9911" <<<"$OUT" && fail "[welcome] key VALUE leaked"
 
 # 2 · scaffold → audit (the inputs trap is TAUGHT) → provision → run → story → verify
 run compile-preview 2 -- "$BIN" compile chain --json
@@ -83,7 +83,7 @@ ANSWER=$(python3 -c 'import json; d=json.load(open("pending.json")); print(d["qu
 run check-unfilled 2 -- "$BIN" check unfilled.nika
 need check-unfilled "SLOTS"
 need check-unfilled "ready to be filled"
-if printf '%s' "$OUT" | grep -qF "findings above"; then
+if grep -qF "findings above" <<<"$OUT"; then
   fail "[check-unfilled] a scaffold is not a fault"
 fi
 run compile-answered 0 -- "$BIN" compile chain first.nika --answer "$ANSWER"
@@ -202,7 +202,7 @@ OUT=$(env -i HOME="$HOME_DIR" PATH=/usr/bin:/bin TERM=dumb NIKA_KEYCHAIN=off "$B
 GOT=$?
 set -e
 [ "$GOT" -eq 0 ] && fail "[broken] invalid workflow checked clean"
-printf '%s' "$OUT" | grep -qE "NIKA-[A-Z0-9-]+[0-9]" || fail "[broken] no error code in voice"
+grep -qE "NIKA-[A-Z0-9-]+[0-9]" <<<"$OUT" || fail "[broken] no error code in voice"
 
 # 7 · the managed-host wire: the http transport answers the same truth
 # as stdio (one server · initialize + a real tools/call · the origin
@@ -220,11 +220,11 @@ if command -v curl >/dev/null 2>&1; then
   OUT=$(curl -s -m 8 -X POST "http://127.0.0.1:$MCP_PORT/mcp" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"funnel","version":"0"}}}')
-  printf '%s' "$OUT" | grep -qF '"protocolVersion"' || fail "[mcp-http] initialize: $OUT"
+  grep -qF '"protocolVersion"' <<<"$OUT" || fail "[mcp-http] initialize: $OUT"
   OUT=$(curl -s -m 8 -X POST "http://127.0.0.1:$MCP_PORT/mcp" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-  printf '%s' "$OUT" | grep -qF 'nika_check' || fail "[mcp-http] tools/list: $OUT"
+  grep -qF 'nika_check' <<<"$OUT" || fail "[mcp-http] tools/list: $OUT"
   CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 8 -X POST \
     -H 'Origin: https://evil.example.com' -H 'Content-Type: application/json' \
     -d '{}' "http://127.0.0.1:$MCP_PORT/mcp")
@@ -246,7 +246,7 @@ if has_cmd model; then
   printf 'GGUF\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' \
     >"$HOME_DIR/.nika/models/probe/Probe-GGUF/probe-Q8_0.gguf"
   run serve-refusal 3 -- "$BIN" model serve --model probe/Probe-GGUF
-  if printf '%s' "$OUT" | grep -qF "built without local inference"; then
+  if grep -qF "built without local inference" <<<"$OUT"; then
     fail "[serve] the shipped binary lacks the sovereign lane (#518)"
   fi
 fi

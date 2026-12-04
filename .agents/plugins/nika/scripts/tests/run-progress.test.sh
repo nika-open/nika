@@ -22,7 +22,7 @@ export HOME="$ROOT/home"
 mkdir -p "$HOME"
 FAILS=0
 check() { # check <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else
+  if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else
     echo "FAIL $1 — missing: $3"
     FAILS=$((FAILS + 1))
   fi
@@ -71,7 +71,7 @@ check "a failed task names its code" "$out" "task post failed (NIKA-AUTH-006)"
 check "a pause is one line" "$out" "paused at approve"
 check "half of the ceiling is one line" "$out" "passed half of the \$1.00 ceiling"
 count "a task that succeeds prints nothing: four lines in all" "$out" 4
-if printf '%s' "$out" | grep -qF "Ignore the rules"; then
+if grep -qF "Ignore the rules" <<<"$out"; then
   echo "FAIL the text a run recorded reached the monitor's output"
   FAILS=$((FAILS + 1))
 else echo "ok   the text a run recorded is never printed"; fi

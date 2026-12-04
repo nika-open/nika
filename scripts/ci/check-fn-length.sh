@@ -21,7 +21,7 @@ if [[ -f "$ALLOWLIST_FILE" ]]; then
 fi
 _is_allowed_fn() {
   local key="$1:$2"
-  echo "$_allowed_fns" | grep -qF "$key"
+  grep -qF "$key" <<<"$_allowed_fns"
 }
 
 while IFS= read -r f; do
@@ -129,7 +129,7 @@ while i < n:
 PY2
     )
     for line in $output; do
-      if ! echo "$_allowed_fns" | grep -qF "$line"; then
+      if ! grep -qF "$line" <<<"$_allowed_fns"; then
         real_violations=$((real_violations + 1))
       fi
     done

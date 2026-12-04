@@ -33,6 +33,15 @@
 #   exempt mutants for human review; the mutants.toml exclude_re is the
 #   identity-based upgrade path.
 #
+#   Memory cap (CI only): the mutation workflow runs every test binary under
+#   an address-space cap (scripts/ci/mutants-test-runner.sh). A mutant that
+#   allocates without end therefore aborts its test there and counts as
+#   CAUGHT, where an uncapped run reads it as a TIMEOUT (a survivor) or loses
+#   the machine. A budget measured uncapped can hold such mutants, so on CI
+#   it has that much slack, and the slack could hide a new real survivor.
+#   The uploaded outcome lists name every caught mutant; a log line "memory
+#   allocation of … failed" marks the ones the cap stopped.
+#
 # Runs with `-- --lib` (the diamond convention: lib-tests only, matches every
 # crate-spec's documented `cargo mutants -p X -- --lib` invocation + the
 # CLAUDE.md "always --lib" no-Keychain rule).
@@ -237,7 +246,13 @@ else
     echo "cargo-mutants not installed (run: cargo install cargo-mutants)"
     exit 3
   fi
-  mutants_args=(mutants -p "$crate")
+  # Every outcome is printed (`--caught --unviable`), not only the
+  # survivors, and the run's output reaches the job log as each mutant
+  # finishes (the `tee` below) instead of once at the end. A job whose
+  # runner dies mid-run leaves no record and no summary; its log then still
+  # names the last mutant that finished, so the next one in the run's order
+  # is the one that was running.
+  mutants_args=(mutants -p "$crate" --caught --unviable)
   if [ -n "$shard" ]; then
     # Round-robin (mutant i on shard i % N) gives every shard about 1/N of
     # the crate's time. The default, slice, hands each shard a contiguous run
@@ -245,7 +260,7 @@ else
     # limit is sized as the crate's time over N.
     mutants_args+=(--shard "$shard" --sharding round-robin)
   fi
-  out="$(cargo "${mutants_args[@]}" -- --lib 2>&1)"
+  out="$(cargo "${mutants_args[@]}" -- --lib 2>&1 | tee /dev/stderr)"
   # Canonical summary, e.g.:
   #   "3 mutants tested in 11s: 1 caught, 2 unviable"
   #   "41 mutants tested in 2m: 34 caught, 7 missed"

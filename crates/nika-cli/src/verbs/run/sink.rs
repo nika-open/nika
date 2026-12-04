@@ -57,8 +57,11 @@ pub struct FoldSink<W: Write> {
     /// The run's re-invocation flags (`--var` · `--model` …), for the
     /// taught line a paused `nika try` room speaks (#1633).
     resume_carry: String,
-    /// Lines painted by the previous frame (to clear before the redraw).
+    /// Lines painted by the previous frame.
     last_lines: usize,
+    /// The rows those lines took on screen ([`rows_taken`]): the redraw climbs this many, so a
+    /// line the window wrapped is cleared with the rest of the frame (#2041).
+    last_rows: usize,
     /// The widest of those lines, in terminal cells: a line wider than the window wraps into
     /// rows the frame does not count.
     last_width: usize,
@@ -139,6 +142,34 @@ fn widest(lines: &[String]) -> usize {
         .map(|line| nika_tui::terminal::painted_width(line))
         .max()
         .unwrap_or(0)
+}
+
+/// The terminal rows `lines` take in a window of `size` (#2041): one per line, and for a line
+/// wider than the window the rows it wraps into, `ceil(width / columns)`. A line exactly as
+/// wide as the window keeps one row (deferred wrap, as [`holds_frame`] assumes). An unknown
+/// size counts one row per line.
+///
+/// The width is [`widest`]'s measure, the wider reading of an emoji sequence, so a terminal
+/// that draws a sequence as one glyph can take a row less than counted. The redraw then climbs
+/// one row too many and clears a line above the frame: on every redraw while the miscount
+/// lasts, one more line above the frame, up to the window's top. Counting too few would leave
+/// a frame line behind on every redraw. A window resized between two paints reflows the frame
+/// on its own terms, which no count made at paint time can follow.
+fn rows_taken(lines: &[String], size: Option<(u16, u16)>) -> usize {
+    let Some(columns) = size
+        .map(|(columns, _)| usize::from(columns))
+        .filter(|c| *c > 0)
+    else {
+        return lines.len();
+    };
+    lines
+        .iter()
+        .map(|line| {
+            nika_tui::terminal::painted_width(line)
+                .div_ceil(columns)
+                .max(1)
+        })
+        .sum()
 }
 
 /// Whether a window of `size` holds a frame of `lines` lines whose widest takes `width`
@@ -263,6 +294,7 @@ impl<W: Write> FoldSink<W> {
             explore: None,
             resume_carry: String::new(),
             last_lines: 0,
+            last_rows: 0,
             last_width: 0,
             tick: 0,
             opened: None,
@@ -614,13 +646,13 @@ impl<W: Write> FoldSink<W> {
         lines
     }
 
-    /// Paint `lines` over the previous frame (see [`Self::repaint`]), and remember the rows and
-    /// the widest line it took.
+    /// Paint `lines` over the previous frame (see [`Self::repaint`]), and remember the lines,
+    /// the rows and the widest line it took.
     fn paint(&mut self, lines: &[String]) -> std::io::Result<()> {
         let redraw = self.last_lines > 0;
         if redraw {
             write!(self.writer, "\x1b[?2026h")?;
-            write!(self.writer, "\x1b[{}A", self.last_lines)?;
+            write!(self.writer, "\x1b[{}A", self.last_rows)?;
             write!(self.writer, "\x1b[0J")?;
         }
         for line in lines {
@@ -630,6 +662,7 @@ impl<W: Write> FoldSink<W> {
             write!(self.writer, "\x1b[?2026l")?;
         }
         self.last_lines = lines.len();
+        self.last_rows = rows_taken(lines, (self.screen.size)());
         self.last_width = widest(lines);
         self.writer.flush()
     }

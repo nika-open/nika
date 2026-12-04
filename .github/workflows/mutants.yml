@@ -47,6 +47,12 @@ jobs:
       # the cached target is what lets the cache below save the dependency
       # builds (without it, `target` held nothing the run had built).
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Every test binary runs under an 8 GiB address-space cap (this runner
+      # has 16 GB), and never the compiler: a mutant that allocates without
+      # end fails its own test (caught) instead of taking the runner down
+      # with no record. scripts/ci/mutants-test-runner.sh says why.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/ci/mutants-test-runner.sh
+      MUTANT_TEST_MEMORY_KB: '8388608'
     strategy:
       fail-fast: false
       matrix:
@@ -151,6 +157,24 @@ jobs:
           path: mutants-shards/
           if-no-files-found: error
           retention-days: 7
+          # A re-run of a failed job uploads again under the same name.
+          overwrite: true
+
+      # Which mutants survived, timed out or were caught, with each one's
+      # time: a budget that fails by one names its extra survivor here.
+      - name: Upload the run's outcome lists
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-out-${{ matrix.crate }}${{ matrix.shards && format('-shard-{0}', matrix.shard) || '' }}
+          path: |
+            mutants.out/*.txt
+            mutants.out/outcomes.json
+          # A run that never started leaves no lists; say so rather than pass
+          # in silence, since a moved output folder would look the same.
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
 
       # Only the dependency builds are worth keeping: the workspace crates'
       # own units (the baseline and every mutant build), their incremental

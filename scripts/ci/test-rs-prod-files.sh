@@ -124,7 +124,7 @@ expect shown src/both/mod.rs 'a module declared BOTH ways stays production'
 # `tests.rs` is excluded by BASENAME in rs_prod_files, not by declaration; it
 # is pinned here so a future refactor cannot drop one half while fixing the
 # other.
-if rs_prod_files | grep -qxF src/tests.rs; then
+if grep -qxF src/tests.rs < <(rs_prod_files); then
   fails=$((fails + 1))
   cases=$((cases + 1))
   printf '  FAIL the tests.rs basename half regressed — it reached rs_prod_files\n' >&2

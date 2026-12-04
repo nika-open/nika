@@ -157,6 +157,8 @@ jobs:
           path: mutants-shards/
           if-no-files-found: error
           retention-days: 7
+          # A re-run of a failed job uploads again under the same name.
+          overwrite: true
 
       # Which mutants survived, timed out or were caught, with each one's
       # time: a budget that fails by one names its extra survivor here.
@@ -168,8 +170,11 @@ jobs:
           path: |
             mutants.out/*.txt
             mutants.out/outcomes.json
-          if-no-files-found: ignore
+          # A run that never started leaves no lists; say so rather than pass
+          # in silence, since a moved output folder would look the same.
+          if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
       # Only the dependency builds are worth keeping: the workspace crates'
       # own units (the baseline and every mutant build), their incremental

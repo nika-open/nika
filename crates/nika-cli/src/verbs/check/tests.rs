@@ -4,6 +4,7 @@
 use super::*;
 use nika_cli_host::models_rung::pricing_section;
 
+mod agent_profile;
 mod project_context;
 
 /// `run_many`: every file audits even after an earlier failure (the

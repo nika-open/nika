@@ -2110,6 +2110,7 @@ impl<T> typenum::type_operators::Same for nika_cli_host::oracle::Verdict
 pub type nika_cli_host::oracle::Verdict::Output = T
 pub const nika_cli_host::oracle::NATIVE_STRICT_FIX: &str
 pub const nika_cli_host::oracle::OPERATIONAL_GRADE_FIX: &str
+pub fn nika_cli_host::oracle::agent_profile_hint(wf: &nika_schema::raw::workflow::RawWorkflow, project: &std::path::Path, access_pin: core::option::Option<&str>) -> core::option::Option<nika_check::Hint>
 pub fn nika_cli_host::oracle::audit_json(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, skills: &nika_schema::skill::ResolvedSkills, verdict: &nika_cli_host::oracle::Verdict, lanes: nika_cli_host::oracle::Lanes) -> core::result::Result<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, alloc::string::String>
 pub fn nika_cli_host::oracle::audit_source(source: &str, logical_path: &str, read: core::option::Option<nika_cli_host::oracle::Reader<'_>>, skills_base: core::option::Option<&std::path::Path>, opts: nika_cli_host::oracle::AuditOptions<'_>) -> core::result::Result<nika_cli_host::oracle::Audit, nika_schema::error::SchemaError>
 pub fn nika_cli_host::oracle::child_references(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<alloc::string::String>

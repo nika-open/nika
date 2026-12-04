@@ -1834,11 +1834,12 @@ pub fn nika_tui::terminal::clear_inline<B: ratatui_core::backend::Backend>(scree
 pub fn nika_tui::terminal::enter(presentation: nika_tui::model::Presentation, term: core::option::Option<&str>) -> core::io::error::Result<(nika_tui::terminal::Owner, nika_tui::terminal::Screen)>
 pub fn nika_tui::terminal::install_panic_hook()
 pub fn nika_tui::terminal::on_alternate_screen() -> bool
+pub fn nika_tui::terminal::painted_width(line: &str) -> usize
 pub fn nika_tui::terminal::probe(term: core::option::Option<&str>) -> core::result::Result<(), nika_tui::terminal::NotATerminal>
 pub fn nika_tui::terminal::restore_everything() -> core::io::error::Result<()>
 pub fn nika_tui::terminal::set_alternate_screen(on: bool) -> core::io::error::Result<()>
 pub fn nika_tui::terminal::set_title(title: &str) -> core::io::error::Result<()>
-pub fn nika_tui::terminal::window_rows() -> core::option::Option<u16>
+pub fn nika_tui::terminal::window_size() -> core::option::Option<(u16, u16)>
 pub type nika_tui::terminal::Screen = ratatui_core::terminal::Terminal<ratatui_crossterm::CrosstermBackend<std::io::stdio::Stdout>>
 pub mod nika_tui::visual
 pub mod nika_tui::visual::icon

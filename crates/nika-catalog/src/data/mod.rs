@@ -24,6 +24,9 @@ pub mod media_prices;
 
 pub mod generated;
 
+#[cfg(feature = "mcp")]
+pub mod mcp_prices;
+
 #[cfg(any(feature = "pricing", feature = "capabilities"))]
 pub mod models;
 #[cfg(all(test, feature = "pricing"))]

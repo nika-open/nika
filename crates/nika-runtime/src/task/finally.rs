@@ -15,6 +15,7 @@ use nika_kernel::process::ShellRunDyn;
 use nika_kernel::tool_executor::{ToolExecuteDyn, ToolRunStart};
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::types::AfterPredicate;
+use nika_verb_invoke::McpReading;
 
 use crate::Runtime;
 use crate::bags::ValueBags;
@@ -108,17 +109,20 @@ pub(crate) fn unwind_tasks_of<'a>(
 }
 
 /// B11 · A4: the cleanup actions that can spend. A model call, an agent loop,
-/// a child workflow, and the two builtins compose hands the provider client
-/// and keys (image and speech generation) can spend; `exec` and every other
-/// builtin are housekeeping. A verb this runtime does not know fails closed.
-fn can_spend(action: &RawAction) -> bool {
+/// a child workflow, the two builtins compose hands the provider client and
+/// keys (image and speech generation), and an `mcp:` call that does not read
+/// local (`mcp_reading`: the plane's reading of a tool, `None` for any other
+/// tool · spec 02 §The cost of an MCP call: a priced one spends, an unpriced
+/// one cannot be bounded) can spend; `exec`, a local `mcp:` call and every
+/// other builtin are housekeeping. A verb this runtime does not know fails
+/// closed.
+fn can_spend(action: &RawAction, mcp_reading: &dyn Fn(&str) -> Option<McpReading>) -> bool {
     match action {
         RawAction::Exec(_) => false,
         RawAction::Invoke(invoke) => invoke.tool().is_none_or(|tool| {
-            matches!(
-                tool.value.as_str(),
-                "nika:image_generate" | "nika:tts_generate"
-            )
+            let tool = tool.value.as_str();
+            matches!(tool, "nika:image_generate" | "nika:tts_generate")
+                || mcp_reading(tool).is_some_and(|reading| !reading.is_local())
         }),
         _ => true,
     }
@@ -241,7 +245,7 @@ where
             }
         };
         let scope = &scope.with_task_context(Some(&with_ns), None, None, scope.permits());
-        if !Self::cleanup_may_run(cleanup, scope, witness, index, ledger) {
+        if !self.cleanup_may_run(cleanup, scope, witness, index, ledger) {
             return Vec::new();
         }
         let limit = cleanup
@@ -323,6 +327,7 @@ where
     /// Whether a cleanup may start: its own `when:` gate is open and, once
     /// the run's budget is crossed, it cannot spend (B11 · A4).
     fn cleanup_may_run(
+        &self,
         cleanup: &RawTask,
         scope: &Scope<'_>,
         witness: &crate::witness::PermitWitness,
@@ -348,7 +353,8 @@ where
         // Best-effort is never money authority: the main lane starts no
         // task once the budget is crossed, and a cleanup that can spend
         // does not start either. Housekeeping still runs.
-        if ledger.tripped() && can_spend(&cleanup.action) {
+        let mcp_reading = |tool: &str| self.invoke.mcp_reading(tool);
+        if ledger.tripped() && can_spend(&cleanup.action, &mcp_reading) {
             let refused = nika_dataflow::TaskErrorRecord::new(
                 "NIKA-1704",
                 "refused before dispatch: the run's --max-cost-usd budget is already crossed, \
@@ -411,21 +417,37 @@ where
 mod tests {
     use super::*;
 
-    /// A4's classification: model calls, agents, child workflows and the two
-    /// provider-backed media builtins can spend; `exec` and the other
-    /// builtins (writes, fetches, pure compute) are housekeeping.
+    /// A4's classification: model calls, agents, child workflows, the two
+    /// provider-backed media builtins and an `mcp:` call that does not read
+    /// local can spend; `exec`, a local `mcp:` call and the other builtins
+    /// (writes, fetches, pure compute) are housekeeping.
     #[test]
     fn the_spending_cleanups_are_the_model_child_and_media_calls() {
         let wf = nika_schema::parse(
-            "nika: kinds\npermits: {}\ntasks:\n  infer_task:\n    infer: { prompt: p, model: mock/echo, max_tokens: 8 }\n  agent_task:\n    agent: { prompt: p, model: mock/echo, max_turns: 2 }\n  child_task:\n    invoke: { workflow: ./child.nika }\n  image_task:\n    invoke: { tool: \"nika:image_generate\", args: { prompt: p, output_dir: out } }\n  speech_task:\n    invoke: { tool: \"nika:tts_generate\", args: { text: p, output_dir: out } }\n  exec_task:\n    exec: { command: [\"true\"] }\n  write_task:\n    invoke: { tool: \"nika:write\", args: { path: out.txt, content: p } }\n  fetch_task:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://example.com\" } }\n  jq_task:\n    invoke: { tool: \"nika:jq\", args: { input: {}, expression: \".\" } }\n",
+            "nika: kinds\npermits: {}\ntasks:\n  infer_task:\n    infer: { prompt: p, model: mock/echo, max_tokens: 8 }\n  agent_task:\n    agent: { prompt: p, model: mock/echo, max_turns: 2 }\n  child_task:\n    invoke: { workflow: ./child.nika }\n  image_task:\n    invoke: { tool: \"nika:image_generate\", args: { prompt: p, output_dir: out } }\n  speech_task:\n    invoke: { tool: \"nika:tts_generate\", args: { text: p, output_dir: out } }\n  exec_task:\n    exec: { command: [\"true\"] }\n  write_task:\n    invoke: { tool: \"nika:write\", args: { path: out.txt, content: p } }\n  fetch_task:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://example.com\" } }\n  jq_task:\n    invoke: { tool: \"nika:jq\", args: { input: {}, expression: \".\" } }\n  local_task:\n    invoke: { tool: \"mcp:jailed/t\" }\n  priced_task:\n    invoke: { tool: \"mcp:priced/t\" }\n  remote_task:\n    invoke: { tool: \"mcp:remote/t\" }\n",
             nika_schema::FileId::new(0),
             nika_schema::ParseMode::Strict,
         )
         .expect("fixture parses");
+        // The plane: `jailed` runs local, `priced` holds a price, any other
+        // server reads unpriced.
+        let plane = |tool: &str| {
+            let price = nika_verb_invoke::McpPrice::new(0.01, "https://example.test", "2026-12-04");
+            tool.starts_with("mcp:").then_some(match tool {
+                "mcp:jailed/t" => McpReading::Local,
+                "mcp:priced/t" => McpReading::Priced(price),
+                _ => McpReading::Unpriced,
+            })
+        };
         let spends: Vec<(&str, bool)> = wf
             .tasks
             .iter()
-            .map(|t| (t.value.id.value.as_str(), can_spend(&t.value.action)))
+            .map(|t| {
+                (
+                    t.value.id.value.as_str(),
+                    can_spend(&t.value.action, &plane),
+                )
+            })
             .collect();
         assert_eq!(
             spends,
@@ -439,6 +461,9 @@ mod tests {
                 ("write_task", false),
                 ("fetch_task", false),
                 ("jq_task", false),
+                ("local_task", false),
+                ("priced_task", true),
+                ("remote_task", true),
             ]
         );
     }

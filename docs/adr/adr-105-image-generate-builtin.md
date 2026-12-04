@@ -147,3 +147,15 @@ deferred Media class (23 → 24 canonical builtins).
   composes generics everywhere — both planes are `nika-http` clients
   with different configs. Accepted trade-off; a distinct provider-plane
   TYPE would need a boxing adapter (additive, if ever needed).
+
+## Amendment · media-only tool spend, 2026-12-03
+
+The v1.2 polish above has the runtime meter any `invoke` tool's top-level
+`cost_usd`. Since 2026-12-03 a tool's own figure is spend only for the
+media builtins the engine bills (`nika:image_generate`,
+`nika:tts_generate`), read by `nika_verb_invoke::reported_spend` on the
+invoke path, in the agent loop and in the call receipts. Any other tool's
+figure, an `mcp:` server's word about itself or what a data builtin such
+as `nika:jq` passed on from its input, stays data in the task output. The
+image builtin's own billing, its `cost_basis` and the spend a failed call
+had already billed are unchanged.

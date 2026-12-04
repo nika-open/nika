@@ -1507,6 +1507,7 @@ pub fn nika_types::compression::CompressionPolicy::from(t: T) -> T
 pub mod nika_types::cost
 #[non_exhaustive] pub enum nika_types::cost::UnpricedReason
 pub nika_types::cost::UnpricedReason::LocalModel
+pub nika_types::cost::UnpricedReason::LocalTool
 pub nika_types::cost::UnpricedReason::MissingCatalogPrice
 pub nika_types::cost::UnpricedReason::MockProvider
 pub nika_types::cost::UnpricedReason::ProviderDidNotReportUsage
@@ -1514,6 +1515,8 @@ pub nika_types::cost::UnpricedReason::SubscriptionQuota
 pub nika_types::cost::UnpricedReason::UsageRejected
 impl nika_types::cost::UnpricedReason
 pub const fn nika_types::cost::UnpricedReason::as_str(self) -> &'static str
+pub fn nika_types::cost::UnpricedReason::named(reasons: impl core::iter::traits::collect::IntoIterator<Item = Self>) -> core::option::Option<Self>
+pub const fn nika_types::cost::UnpricedReason::usd_metered(self) -> bool
 impl core::clone::Clone for nika_types::cost::UnpricedReason
 pub fn nika_types::cost::UnpricedReason::clone(&self) -> nika_types::cost::UnpricedReason
 impl core::cmp::Eq for nika_types::cost::UnpricedReason

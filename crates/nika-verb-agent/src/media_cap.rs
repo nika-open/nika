@@ -15,10 +15,19 @@
 //! The snapshot is per task: concurrent tasks of the run (fan-out items,
 //! wave siblings) each judge their own loop against it, as text siblings in
 //! flight do.
+//!
+//! An `mcp:` call meets the cap by its reading (spec 02 §The cost of an MCP
+//! call): one that reads unpriced fails the loop before any call of its turn
+//! is sent ([`MediaAllowance::unpriced_mcp_call`] · `NIKA-AGENT-008`), never
+//! fed back; a priced one is charged its price when it returns. Each call of
+//! a turn is read once, and its dispatch counts that reading
+//! ([`MediaAllowance::reading_of`]).
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use nika_types::cost::InferenceCall;
+use nika_verb_invoke::McpReading;
 
 /// What the run's cost cap leaves this loop's paid media calls.
 pub(crate) struct MediaAllowance {
@@ -26,6 +35,8 @@ pub(crate) struct MediaAllowance {
     /// the run has no cap, and nothing is judged.
     cap: Option<f64>,
     charged: Mutex<Charged>,
+    /// The readings of the current turn's `mcp:` calls, by tool name.
+    readings: Mutex<BTreeMap<String, McpReading>>,
 }
 
 #[derive(Default)]
@@ -51,6 +62,7 @@ impl MediaAllowance {
         Self {
             cap,
             charged: Mutex::new(Charged::default()),
+            readings: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -95,9 +107,42 @@ impl MediaAllowance {
         }
     }
 
-    /// A tool call returned: `cost` its reported spend (charged whatever the
-    /// tool), and an admitted paid media call (`held`) releases its floor,
-    /// which stays charged when it billed without a figure (`unread`).
+    /// Read each of one turn's tool calls (`names`) once (`reading`: `None`
+    /// for a tool that is not an `mcp:` one), keeping the readings for their
+    /// dispatches, and name the first the cap refuses before any of them is
+    /// sent: an `mcp:` call that reads unpriced. `None` with no cap, or when
+    /// every call of the turn reads local, priced or declared free.
+    pub(crate) fn unpriced_mcp_call<'n>(
+        &self,
+        names: impl IntoIterator<Item = &'n str>,
+        reading: impl Fn(&str) -> Option<McpReading>,
+    ) -> Option<&'n str> {
+        let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+        readings.clear();
+        let mut refused = None;
+        for name in names {
+            let Some(read) = reading(name) else { continue };
+            if self.cap.is_some() && refused.is_none() && read.refused_under_a_cap() {
+                refused = Some(name);
+            }
+            readings.insert(name.to_owned(), read);
+        }
+        refused
+    }
+
+    /// The reading this turn took of `mcp:` call `name` before any of its
+    /// calls was sent (`None` for any other tool): the loop dispatches only
+    /// the calls of the turn [`Self::unpriced_mcp_call`] read.
+    pub(crate) fn reading_of(&self, name: &str) -> Option<McpReading> {
+        let readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+        readings.get(name).cloned()
+    }
+
+    /// A tool call returned: `cost` its spend as the loop reads it (a billed
+    /// media builtin's own figure or a failed call's billed part, never
+    /// another tool's own figure), and an admitted paid media call (`held`)
+    /// releases its floor, which stays charged when it billed without a
+    /// figure (`unread`).
     pub(crate) fn settle(&self, held: Option<Held>, cost: Option<f64>, unread: bool) {
         let mut charged = self.charged();
         charged.tools += cost.unwrap_or(0.0);
@@ -160,6 +205,49 @@ mod tests {
             .expect_err("no floor, unread");
         assert!(refused.contains("billed without a figure"), "{refused}");
         assert!(allowance.admit(IMAGE, &low()).expect("fits").is_some());
+    }
+
+    /// Under a cap, the first `mcp:` call of a turn that reads unpriced is the
+    /// refused one, whatever its place; local, priced and declared free calls,
+    /// builtins and a loop with no cap are never refused.
+    #[test]
+    fn an_unpriced_mcp_call_is_refused_under_a_cap_only() {
+        let price =
+            |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
+        let plane = |name: &str| {
+            let server = name.strip_prefix("mcp:")?.split('/').next()?;
+            Some(match server {
+                "jailed" => McpReading::Local,
+                "priced" => McpReading::Priced(price(0.01)),
+                "free" => McpReading::DeclaredFree(price(0.0)),
+                _ => McpReading::Unpriced,
+            })
+        };
+        let turn = [
+            "nika:read",
+            "mcp:jailed/t",
+            "mcp:priced/t",
+            "mcp:free/t",
+            "mcp:remote/t",
+            "mcp:other/t",
+        ];
+        let capped = MediaAllowance::new(Some(1.0));
+        assert_eq!(capped.unpriced_mcp_call(turn, plane), Some("mcp:remote/t"));
+        assert_eq!(
+            capped.unpriced_mcp_call(turn[..4].iter().copied(), plane),
+            None
+        );
+        let uncapped = MediaAllowance::new(None);
+        assert_eq!(uncapped.unpriced_mcp_call(turn, plane), None);
+        // Each call of the turn is read once, cap or not, for its dispatch.
+        assert_eq!(uncapped.reading_of("mcp:jailed/t"), Some(McpReading::Local));
+        assert_eq!(
+            uncapped.reading_of("mcp:remote/t"),
+            Some(McpReading::Unpriced)
+        );
+        assert_eq!(uncapped.reading_of("nika:read"), None);
+        uncapped.unpriced_mcp_call(["mcp:free/t"], plane);
+        assert_eq!(uncapped.reading_of("mcp:jailed/t"), None, "a new turn");
     }
 
     #[test]

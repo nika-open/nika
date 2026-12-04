@@ -1505,6 +1505,47 @@ impl<T> core::convert::From<T> for nika_catalog::ImageUsage
 pub fn nika_catalog::ImageUsage::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::ImageUsage where T: 'static
 pub fn nika_catalog::ImageUsage::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::lookup::McpToolPrice
+pub nika_catalog::lookup::McpToolPrice::as_of: &'static str
+pub nika_catalog::lookup::McpToolPrice::server: &'static str
+pub nika_catalog::lookup::McpToolPrice::source: &'static str
+pub nika_catalog::lookup::McpToolPrice::tool: &'static str
+pub nika_catalog::lookup::McpToolPrice::usd_per_call: f64
+impl nika_catalog::McpToolPrice
+pub const fn nika_catalog::McpToolPrice::new(server: &'static str, tool: &'static str, usd_per_call: f64, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::clone(&self) -> nika_catalog::McpToolPrice
+impl core::cmp::PartialEq for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::eq(&self, other: &nika_catalog::McpToolPrice) -> bool
+impl core::fmt::Debug for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::McpToolPrice
+impl core::marker::StructuralPartialEq for nika_catalog::McpToolPrice
+impl<D> owo_colors::OwoColorize for nika_catalog::McpToolPrice
+impl<T, U> core::convert::Into<U> for nika_catalog::McpToolPrice where U: core::convert::From<T>
+pub fn nika_catalog::McpToolPrice::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::McpToolPrice where U: core::convert::Into<T>
+pub type nika_catalog::McpToolPrice::Error = core::convert::Infallible
+pub fn nika_catalog::McpToolPrice::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::McpToolPrice where U: core::convert::TryFrom<T>
+pub type nika_catalog::McpToolPrice::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::McpToolPrice::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::McpToolPrice where T: core::clone::Clone
+pub type nika_catalog::McpToolPrice::Owned = T
+pub fn nika_catalog::McpToolPrice::clone_into(&self, target: &mut T)
+pub fn nika_catalog::McpToolPrice::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::McpToolPrice where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::McpToolPrice where T: ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::McpToolPrice where T: ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::McpToolPrice where T: core::clone::Clone
+pub unsafe fn nika_catalog::McpToolPrice::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::McpToolPrice where T: 'static
+pub fn nika_catalog::McpToolPrice::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::lookup::MediaModel
 pub nika_catalog::lookup::MediaModel::model: &'static str
 pub nika_catalog::lookup::MediaModel::provider: &'static str
@@ -1593,6 +1634,7 @@ impl<T> core::convert::From<T> for nika_catalog::MediaRate
 pub fn nika_catalog::MediaRate::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::MediaRate where T: 'static
 pub fn nika_catalog::MediaRate::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_catalog::lookup::MCP_TOOL_PRICES: &[nika_catalog::McpToolPrice]
 pub const nika_catalog::lookup::MEDIA_PRICING_AS_OF: &str
 pub const nika_catalog::lookup::MEDIA_PRICING_SCHEMA: &str
 pub fn nika_catalog::lookup::builtin_media_default_model(tool: &str, provider: &str) -> core::option::Option<&'static str>
@@ -1605,6 +1647,7 @@ pub fn nika_catalog::lookup::estimate_cost_usage_for(model: &str, input_tokens: 
 pub fn nika_catalog::lookup::find_builtin(name: &str) -> core::option::Option<&'static nika_catalog::builtin::Builtin>
 pub fn nika_catalog::lookup::find_embedding(id: &str) -> core::option::Option<&'static nika_catalog::embedding::Embedding>
 pub fn nika_catalog::lookup::find_mcp_server(name: &str) -> core::option::Option<&'static nika_catalog::mcp_server::McpServer>
+pub fn nika_catalog::lookup::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str) -> core::option::Option<&'t nika_catalog::McpToolPrice>
 pub fn nika_catalog::lookup::find_media_model(tool: &str, provider: &str, model: &str) -> core::option::Option<nika_catalog::MediaModel>
 pub fn nika_catalog::lookup::find_pricing(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
 pub fn nika_catalog::lookup::find_pricing_for(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
@@ -10239,6 +10282,47 @@ impl<T> core::convert::From<T> for nika_catalog::mcp_server::McpServer
 pub fn nika_catalog::mcp_server::McpServer::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::mcp_server::McpServer where T: 'static
 pub fn nika_catalog::mcp_server::McpServer::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::McpToolPrice
+pub nika_catalog::McpToolPrice::as_of: &'static str
+pub nika_catalog::McpToolPrice::server: &'static str
+pub nika_catalog::McpToolPrice::source: &'static str
+pub nika_catalog::McpToolPrice::tool: &'static str
+pub nika_catalog::McpToolPrice::usd_per_call: f64
+impl nika_catalog::McpToolPrice
+pub const fn nika_catalog::McpToolPrice::new(server: &'static str, tool: &'static str, usd_per_call: f64, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::clone(&self) -> nika_catalog::McpToolPrice
+impl core::cmp::PartialEq for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::eq(&self, other: &nika_catalog::McpToolPrice) -> bool
+impl core::fmt::Debug for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::McpToolPrice
+impl core::marker::StructuralPartialEq for nika_catalog::McpToolPrice
+impl<D> owo_colors::OwoColorize for nika_catalog::McpToolPrice
+impl<T, U> core::convert::Into<U> for nika_catalog::McpToolPrice where U: core::convert::From<T>
+pub fn nika_catalog::McpToolPrice::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::McpToolPrice where U: core::convert::Into<T>
+pub type nika_catalog::McpToolPrice::Error = core::convert::Infallible
+pub fn nika_catalog::McpToolPrice::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::McpToolPrice where U: core::convert::TryFrom<T>
+pub type nika_catalog::McpToolPrice::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::McpToolPrice::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::McpToolPrice where T: core::clone::Clone
+pub type nika_catalog::McpToolPrice::Owned = T
+pub fn nika_catalog::McpToolPrice::clone_into(&self, target: &mut T)
+pub fn nika_catalog::McpToolPrice::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::McpToolPrice where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::McpToolPrice where T: ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::McpToolPrice where T: ?core::marker::Sized
+pub fn nika_catalog::McpToolPrice::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::McpToolPrice where T: core::clone::Clone
+pub unsafe fn nika_catalog::McpToolPrice::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::McpToolPrice
+pub fn nika_catalog::McpToolPrice::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::McpToolPrice where T: 'static
+pub fn nika_catalog::McpToolPrice::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::MediaModel
 pub nika_catalog::MediaModel::model: &'static str
 pub nika_catalog::MediaModel::provider: &'static str
@@ -11117,6 +11201,7 @@ impl<T> core::convert::From<T> for nika_catalog::transform::TransformDef
 pub fn nika_catalog::transform::TransformDef::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::transform::TransformDef where T: 'static
 pub fn nika_catalog::transform::TransformDef::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_catalog::MCP_TOOL_PRICES: &[nika_catalog::McpToolPrice]
 pub const nika_catalog::MEDIA_PRICING_AS_OF: &str
 pub const nika_catalog::MEDIA_PRICING_SCHEMA: &str
 pub const nika_catalog::PRICING_SCHEMA: &str
@@ -11136,6 +11221,7 @@ pub fn nika_catalog::estimate_cost_usage_for(model: &str, input_tokens: u64, out
 pub fn nika_catalog::find_builtin(name: &str) -> core::option::Option<&'static nika_catalog::builtin::Builtin>
 pub fn nika_catalog::find_embedding(id: &str) -> core::option::Option<&'static nika_catalog::embedding::Embedding>
 pub fn nika_catalog::find_mcp_server(name: &str) -> core::option::Option<&'static nika_catalog::mcp_server::McpServer>
+pub fn nika_catalog::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str) -> core::option::Option<&'t nika_catalog::McpToolPrice>
 pub fn nika_catalog::find_media_model(tool: &str, provider: &str, model: &str) -> core::option::Option<nika_catalog::MediaModel>
 pub fn nika_catalog::find_pricing(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
 pub fn nika_catalog::find_pricing_for(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>

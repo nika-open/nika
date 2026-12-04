@@ -703,13 +703,17 @@ async fn an_unpriced_mcp_call_with_no_cap_runs_and_counts_unpriced() {
 }
 
 /// A priced `mcp:` call is admitted under a cap and costs its price, never
-/// what it claims; a declared free one costs a proven zero.
+/// what it claims; a declared free one costs a proven zero, which leaves the
+/// loop's tool total absent (never a zero) and counts nothing unpriced.
 #[tokio::test]
 async fn a_priced_mcp_call_costs_its_price_and_a_free_one_a_proven_zero() {
     let price = |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
     for (reading, cost) in [
-        (nika_verb_invoke::McpReading::Priced(price(0.004)), 0.004),
-        (nika_verb_invoke::McpReading::DeclaredFree(price(0.0)), 0.0),
+        (
+            nika_verb_invoke::McpReading::Priced(price(0.004)),
+            Some(0.004),
+        ),
+        (nika_verb_invoke::McpReading::DeclaredFree(price(0.0)), None),
     ] {
         let provider = Arc::new(
             MockProvider::new("mock")
@@ -728,7 +732,7 @@ async fn a_priced_mcp_call_costs_its_price_and_a_free_one_a_proven_zero() {
             1,
             "{reading}"
         );
-        assert_eq!(out.tools_cost_usd, Some(cost), "{reading}");
+        assert_eq!(out.tools_cost_usd, cost, "{reading}");
         assert!(out.tools_unpriced.is_empty(), "{reading}");
     }
 }

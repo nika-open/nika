@@ -772,7 +772,8 @@ mod billed_then_failed {
     /// cap, the loop's one priced turn calls `mcp:s/paid`, a server the engine
     /// runs local (spec 02 §The cost of an MCP call), which claims $5; the
     /// loop reaches its answer, the cap holds, the run's total is the turn's
-    /// cost alone, with no `mcp:` source, and the local call counts unpriced.
+    /// cost alone, with no `mcp:` source, and the local call counts unpriced
+    /// beside the answer turn, which reports no price.
     #[tokio::test]
     async fn an_agents_mcp_tool_figure_never_spends_the_run() {
         let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -801,7 +802,8 @@ mod billed_then_failed {
             "the priced turn alone"
         );
         assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(outcome.unpriced_calls, 1, "the local call, never free");
+        // The answer turn reports no price, and the local call is never free.
+        assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (1, 2));
         let by_source =
             super::terminal_field(&sink, EventKind::WorkflowCompleted, "cost_by_source")
                 .expect("the by-source breakdown rides");

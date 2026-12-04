@@ -11,6 +11,7 @@
 //! failures inside a body carry NIKA-1702/1703 — both fail the TASK
 //! (cascade) · never the run.
 
+use crate::connections;
 use nika_error::traits::NikaErrorCode;
 use nika_kernel::ai::provider::{ProviderInferDyn, ProviderMeta};
 use nika_kernel::ai::tool_defs::ToolDefinitionProviderDyn;
@@ -414,6 +415,32 @@ impl Dispatched {
         self
     }
 
+    /// A connection whose credential did not resolve (ADR-157): the task fails before its
+    /// request with the code a `${{ secrets.<name> }}` that did not resolve fails with.
+    /// A connection path a templated value would move (`.` or `..`): refused before any request
+    /// with the code a path that leaves the base takes (NIKA-SEC-017).
+    fn path_moved(note: &str, detail: String) -> Self {
+        Self {
+            note: note.to_owned(),
+            result: Err(FailedDispatch::unspent(TaskErrorRecord::new(
+                "NIKA-SEC-017".to_owned(),
+                detail,
+                false,
+            ))),
+        }
+    }
+
+    fn unresolved_credential(note: &str, detail: String) -> Self {
+        Self {
+            note: note.to_owned(),
+            result: Err(FailedDispatch::unspent(TaskErrorRecord::new(
+                "NIKA-VAR-001".to_owned(),
+                detail,
+                false,
+            ))),
+        }
+    }
+
     pub(crate) fn template_err(note: &str, err: &RuntimeError) -> Self {
         Self {
             note: note.to_owned(),
@@ -746,7 +773,7 @@ where
         };
         // A failure's texts can name a secret an `egress:` rule let a field
         // render (an argv): its record never carries the value.
-        dispatched.masked(scope.secrets())
+        dispatched.masked(&scope.guarded())
     }
 
     /// B9 phase C · a seat only the run decides, refused before any provider
@@ -835,6 +862,10 @@ where
                 Err(err) => return Dispatched::template_err(&note, &RuntimeError::from(err)),
             },
         };
+        let args = match connections::encoded_path(&tool, raw_args, args, scope) {
+            Ok(args) => args,
+            Err(detail) => return Dispatched::path_moved(&note, detail),
+        };
         // NEP-0006 law 3 · the data-as-code sink's run twin: the RESOLVED
         // fetch URL is classified against the one closed list, honoring
         // the task's declared inert: door — the dynamic case the static
@@ -863,18 +894,15 @@ where
         {
             return denial;
         }
-        // The cost cap before the request ([`Self::cost_hold`] · NIKA-1704,
-        // nothing sent). Taken last: nothing returns between the hold and
-        // the call. The call is read once: the commit counts this reading.
+        // The connection, then the cost hold taken last, the call read once ([`bound_and_held`]).
         let reading = self.invoke.mcp_reading(&tool);
-        let hold = match Self::cost_hold(&tool, &args, reading.as_ref(), ctx) {
-            Ok(hold) => hold,
-            Err(why) => {
-                return Dispatched::comp_refusal(&note, "NIKA-1704", why)
-                    .with_retry_forbidden(true);
-            }
-        };
-        let input = invoke_input(tool, args, ctx, scope);
+        let cost = || Self::cost_hold(&tool, &args, reading.as_ref(), ctx);
+        let (connection, hold) =
+            match bound_and_held(&self.connections, &note, (&tool, &args), (ctx, scope), cost) {
+                Ok(bound) => bound,
+                Err(refused) => return *refused,
+            };
+        let input = invoke_input(tool, args, (ctx, scope), connection);
         // F-P6 · the gated firing lane (PREVIEW → tamper seam → COMMIT
         // gate → run · `dispatch/commit.rs` owns the binding).
         let dispatched = self
@@ -1262,7 +1290,7 @@ where
         // remaining USD before its request, as the invoke dispatch guard does.
         input.cost_remaining_usd = ctx.child_budget;
         // The run's secrets ride every builtin call of the loop, as they ride an `invoke:` call.
-        input.secrets = crate::secret::call_secrets(scope.secrets());
+        input.secrets = crate::secret::call_secrets(&scope.guarded());
     }
 
     /// Parse the composer-resolved skill texts one agent action names
@@ -1370,6 +1398,38 @@ pub(crate) fn system_with_skills(system: Option<String>, docs: &[nika_schema::Sk
     out
 }
 
+/// The call's project connection (ADR-157: a credential that did not resolve fails the task
+/// before its request, `NIKA-VAR-001`), then its cost hold, which `hold` takes (the runtime's
+/// cost cap: an unpriced MCP call under a cap is refused, and every paid media call is judged on
+/// its rendered arguments and holds its own floor until it returns · NIKA-1704). Taken last:
+/// nothing returns between the hold and the call.
+fn bound_and_held<'a>(
+    connections: &connections::ConnectionMap,
+    note: &str,
+    (tool, args): (&str, &serde_json::Value),
+    (ctx, scope): (&DispatchCtx<'a>, &Scope<'_>),
+    hold: impl FnOnce() -> Result<Option<crate::ledger::MediaHold<'a>>, String>,
+) -> Result<
+    (
+        Option<nika_kernel::http::CallConnection>,
+        Option<crate::ledger::MediaHold<'a>>,
+    ),
+    Box<Dispatched>,
+> {
+    // Off the attempt loop there is no task: nothing is bound.
+    let task = ctx.attempt.map(|(_, _, task)| task.id.value.as_str());
+    let connection = connections::call_connection(
+        connections,
+        (task, tool, args),
+        (scope.credentials(), scope.credential_tasks()),
+    )
+    .map_err(|why| Box::new(Dispatched::unresolved_credential(note, why)))?;
+    let hold = hold().map_err(|why| {
+        Box::new(Dispatched::comp_refusal(note, "NIKA-1704", why).with_retry_forbidden(true))
+    })?;
+    Ok((connection, hold))
+}
+
 /// The invoke verb's input for one call: its rendered args and the run's stop slot, the task
 /// `timeout:` (a fetch honors it, stdlib §fetch), and the run's secrets (a fetch drops a header
 /// that carries one on a redirect to another origin, and refuses a hop that would resend one in
@@ -1377,14 +1437,15 @@ pub(crate) fn system_with_skills(system: Option<String>, docs: &[nika_schema::Sk
 fn invoke_input(
     tool: String,
     args: serde_json::Value,
-    ctx: &DispatchCtx<'_>,
-    scope: &Scope<'_>,
+    (ctx, scope): (&DispatchCtx<'_>, &Scope<'_>),
+    connection: Option<nika_kernel::http::CallConnection>,
 ) -> InvokeInput {
     let mut input = InvokeInput::new(tool);
     input.args = args;
     input.stopped.clone_from(&ctx.stopped);
     input.timeout = ctx.deadline;
-    input.secrets = crate::secret::call_secrets(scope.secrets());
+    input.secrets = crate::secret::call_secrets(&scope.guarded());
+    input.connection = connection;
     input
 }
 

@@ -188,11 +188,36 @@ impl FsReadDyn for AnchoredFs {
         }
     }
 
+    /// [`TokioFs`]'s pin with the opened file's identity, on the anchored path.
+    async fn read_pinned_identified(
+        &self,
+        path: &Path,
+    ) -> Result<(Bytes, Option<(u64, u64)>), FsError> {
+        match self.host(path) {
+            None => TokioFs.read_pinned_identified(path).await,
+            Some(host) => TokioFs
+                .read_pinned_identified(&host)
+                .await
+                .map_err(|e| self.spelled_error(e, &host, path)),
+        }
+    }
+
     /// The contained read walked from the root, never from the process working directory: a
     /// path inside the root below it, any other from the filesystem root, with no link followed
     /// at any component; a root that cannot be held refuses `RootUnavailable`. An error names
     /// the caller's own spelling below the root.
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        let read = crate::contained_off_worker(self.root.clone(), path, limit).await;
+        read.map(|(read, _)| read)
+    }
+
+    /// [`Self::read_contained`], with the identity of the file the walk opened, read from its
+    /// handle.
+    async fn read_contained_identified(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> Result<(BoundedRead, Option<(u64, u64)>), FsError> {
         crate::contained_off_worker(self.root.clone(), path, limit).await
     }
 }

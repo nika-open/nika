@@ -71,6 +71,25 @@ pub trait WorkflowSecretResolver: Send + Sync {
     /// [`SecretResolveError`] when the reference cannot be resolved (store
     /// miss · source not supported by this resolver). The run fails cleanly.
     fn resolve(&self, name: &str, reference: &SecretRef) -> Result<String, SecretResolveError>;
+
+    /// [`Self::resolve`], judging a `file` store again AFTER its open (ADR-157): a resolver
+    /// that reads files asks `withheld` about the identity (device, inode) of the file it
+    /// OPENED, read from the open handle, and refuses one `withheld` names, so a name swapped
+    /// for a project connection's credential file between the run's judgment and the open is
+    /// never read. The default resolves without asking (a resolver that opens no file).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`], and a refusal when the opened file is withheld.
+    fn resolve_withholding(
+        &self,
+        name: &str,
+        reference: &SecretRef,
+        withheld: &dyn Fn((u64, u64)) -> bool,
+    ) -> Result<String, SecretResolveError> {
+        let _ = withheld;
+        self.resolve(name, reference)
+    }
 }
 
 /// A workflow secret reference that did not resolve (MINOR-B).

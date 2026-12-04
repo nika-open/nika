@@ -210,6 +210,129 @@
       "required": [
         "floor"
       ]
+    },
+    "connections": {
+      "type": "object",
+      "description": "The APIs the project calls with a credential its operator holds. A workflow names a connection and a path; the engine adds the credential to the request itself, to the connection's origin only, so the credential is never a value of the workflow.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_url",
+          "credential"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "http"
+            ]
+          },
+          {
+            "required": [
+              "mcp"
+            ]
+          }
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "pattern": "^https://",
+            "description": "A literal https URL with a host, without user, password, query or fragment. Its path is the prefix every request keeps."
+          },
+          "credential": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source"
+            ],
+            "description": "Where the credential is read from, never the credential itself.",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "env",
+                  "file"
+                ],
+                "description": "`env` reads the variable named by `key`; `file` reads the file at `path`, resolved from the directory that holds this nika.yaml."
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The environment variable (with `source: env`)."
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The file (with `source: file`)."
+              }
+            }
+          },
+          "http": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "header"
+            ],
+            "description": "How an HTTP request (`nika:fetch`) presents the credential.",
+            "properties": {
+              "header": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The header name (`X-Api-Token`, `Authorization`)."
+              },
+              "scheme": {
+                "type": "string",
+                "pattern": "^\\S+$",
+                "description": "One word prefixed to the value: `Bearer` sends `Bearer <credential>`."
+              }
+            }
+          },
+          "mcp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "header"
+            ],
+            "description": "How a remote MCP server request presents the credential.",
+            "properties": {
+              "header": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The header name (`X-Api-Token`, `Authorization`)."
+              },
+              "scheme": {
+                "type": "string",
+                "pattern": "^\\S+$",
+                "description": "One word prefixed to the value: `Bearer` sends `Bearer <credential>`."
+              }
+            }
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Literal headers sent beside the credential. Never a template, never the presentation header, never Host, Forwarded, X-Forwarded-* or a hop-by-hop header."
+          },
+          "reads_private": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether what the key unlocks is private data (the lethal trifecta's private-data leg). `false` only for an API that serves public data."
+          },
+          "on_echo": {
+            "type": "string",
+            "enum": [
+              "mask",
+              "fail"
+            ],
+            "default": "mask",
+            "description": "What a response that carries the credential back does: mask each occurrence and go on, or fail the task."
+          }
+        }
+      }
     }
   },
   "anyOf": [

@@ -330,6 +330,8 @@ fn run_with(
         inputs: &values,
         consts: &values,
         secrets: &values,
+        credentials: &values,
+        credential_tasks: &BTreeMap::new(),
         run: None,
         bound: None,
     };

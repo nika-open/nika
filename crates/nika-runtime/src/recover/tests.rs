@@ -345,6 +345,8 @@ fn undeclared_awaited_root_fails_fast_at_the_park_site() {
             inputs: &vars,
             consts: &BTreeMap::new(),
             secrets: &secrets,
+            credentials: &BTreeMap::new(),
+            credential_tasks: &BTreeMap::new(),
             run: None,
             bound: None,
         },

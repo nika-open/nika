@@ -520,7 +520,13 @@ impl Job {
         let states = (self.targets.iter()).filter_map(|target| screen::room_path(target, "").ok());
         let mut absent = screened.write_only.clone();
         absent.extend(states.filter(|at| screened.inputs.iter().any(|(_, input)| input == at)));
-        let result = world::copy_in(&originals, room, (&screened.inputs, &absent)).await;
+        // ADR-157 · the stores of every project file up from the observed project.
+        let withheld = world::Withheld {
+            project: &self.project,
+            stores: nika_runtime::connections::WithheldStores::around(&[self.project.as_path()]),
+        };
+        let result =
+            world::copy_in((&originals, &withheld), room, (&screened.inputs, &absent)).await;
         // Every read of the originals is joined before anything else happens.
         let _ = world::next_phase(originals.ledger()).await;
         drop(originals);
@@ -557,7 +563,9 @@ impl Job {
         let digest = admitted.snapshot().digest().to_owned();
         let session = service.begin(admitted);
         let driver = ServiceExecutionDriver::new(session.context(), scratch.room())
-            .ok_or_else(|| refused("the admission door lost the candidate's root".to_owned()))?;
+            .ok_or_else(|| refused("the admission door lost the candidate's root".to_owned()))?
+            // A room's folder sees no project file: the observed project's stores stay withheld.
+            .withholding_around(&[self.project.as_path()]);
         if driver.root_source() != self.candidate {
             return Err(refused(
                 "the admission door admitted other bytes than the candidate's".to_owned(),

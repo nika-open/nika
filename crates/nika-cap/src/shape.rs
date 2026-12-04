@@ -716,6 +716,11 @@ fn check_fetch_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
 
     // `url:` is fetch's one REQUIRED argument — a fetch with nothing to
     // fetch should die at check time, not at runtime (review lens 1 P1).
+    // A `connection:` names the URL through the project (ADR-157): the connection lane of the
+    // check owns its arguments.
+    if object.is_some_and(|map| map.contains_key("connection")) {
+        return;
+    }
     if !object.is_some_and(|map| map.contains_key("url")) {
         out.push(
             "requires a `url:` argument — a fetch with nothing to fetch \

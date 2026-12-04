@@ -16,6 +16,7 @@ nika-extract = { path = "../nika-extract", version = "0.126.1" }  # nika:fetch �
 nika-fx      = { path = "../nika-fx", version = "0.126.1" }  # nika:image_fx — deterministic artistic effects (L1 pure-algo · zero-dep)
 nika-types   = { path = "../nika-types", version = "0.126.1" }    # fetch traverse bound — ONE definition with the static checker
 nika-chart   = { path = "../nika-chart", version = "0.126.1" }    # nika:chart — deterministic artifacts (zero-dep · byte-identical SVG · sha256 → trace chain)
+nika-vocab    = { path = "../nika-vocab", version = "0.126.1" } # resolve_under + is_kept_header: a connection fetch is judged at run by the rule the check applies (ADR-157)
 url           = { workspace = true }   # traverse — same-origin math + normalization (the WHATWG parse the transport uses)
 # data wave
 jaq-core      = { workspace = true }   # nika:jq — THE data language

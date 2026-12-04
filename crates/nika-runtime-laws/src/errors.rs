@@ -41,6 +41,17 @@ pub enum RuntimeError {
         detail: String,
     },
 
+    /// NIKA-AUTH-012 · the workflow reaches a project connection's credential store through its
+    /// own authority (ADR-157 · spec 10): a `secrets:` entry that is a connection's env variable
+    /// or credential file (by file identity, whatever the spelling), or a seat that would read a
+    /// file credential. A launch refusal: before the prologue, zero events, zero spend.
+    #[error("NIKA-AUTH-012 · {detail}")]
+    #[diagnostic(code(nika::runtime::credential_store_reached))]
+    CredentialStoreReached {
+        /// What reaches which store, never a value.
+        detail: String,
+    },
+
     /// NIKA-1701 · a wave referenced a task index outside the workflow
     /// (the checker/runtime schedule contract was breached).
     #[error("NIKA-1701 · wave index {index} out of bounds (workflow has {task_count} tasks)")]
@@ -252,6 +263,9 @@ impl RuntimeError {
             // 09 §errors · registered in the canon table) — the 1706 is
             // its engine-internal identity only.
             Self::ContractViolation { .. } => "NIKA-TYPE-101".to_owned(),
+            // The authority plane's code: the run's own judgment of what check judged by
+            // spelling (the engine-internal identity is the report-mismatch family's).
+            Self::CredentialStoreReached { .. } => "NIKA-AUTH-012".to_owned(),
             // DirtyReport · ReportMismatch · WaveOutOfBounds ·
             // MissingRequiredInputs are launch refusals / invariant
             // breaches that abort the run before the task pipeline
@@ -301,7 +315,7 @@ impl NikaErrorCode for RuntimeError {
     fn nika_code(&self) -> codes::NikaCode {
         match self {
             Self::DirtyReport => codes::NIKA_1700,
-            Self::ReportMismatch { .. } => codes::NIKA_1707,
+            Self::ReportMismatch { .. } | Self::CredentialStoreReached { .. } => codes::NIKA_1707,
             Self::WaveOutOfBounds { .. } => codes::NIKA_1701,
             Self::MissingRequiredInputs { .. } => codes::NIKA_1708,
             Self::BudgetFloor { .. } => codes::NIKA_1709,

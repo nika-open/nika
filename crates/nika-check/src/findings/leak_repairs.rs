@@ -144,7 +144,7 @@ fn every_leak_reason_repairs_without_widening_the_secret() {
         LeakReason::ImageSavePath,
         LeakReason::ToolPath,
     ] {
-        let text = leak_fix(&leak(reason.clone()));
+        let text = leak_fix(&leak(reason.clone()), &crate::ConnectionLane::default());
         assert!(
             text == judged(&reason),
             "{reason:?}: the repair is the judged one"
@@ -171,7 +171,7 @@ fn a_host_grant_comes_after_the_narrow_ways_and_names_no_instruction() {
         host: "crm.example.com".to_owned(),
     });
     both.undecided = Some(crate::destination::Undecided::of("other", true));
-    let text = leak_fix(&both);
+    let text = leak_fix(&both, &crate::ConnectionLane::default());
     assert!(
         text == "fix: `push` would send `secrets.other` to crm.example.com, which no `egress:` \
                  rule of that secret allows: send it to a destination the file already allows \
@@ -205,7 +205,7 @@ fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
         host: "crm.example.com".to_owned(),
     });
     carried.carrier = Some("login".to_owned());
-    let text = leak_fix(&carried);
+    let text = leak_fix(&carried, &crate::ConnectionLane::default());
     assert!(
         text == carried_fix("push", "token", "login"),
         "a carried secret is told to keep its rule"
@@ -238,7 +238,7 @@ fn a_route_keeps_its_repair_when_a_record_carried_the_secret() {
         let mut carried = leak(reason.clone());
         carried.carrier = Some("login".to_owned());
         assert!(
-            leak_fix(&carried) == judged(&reason),
+            leak_fix(&carried, &crate::ConnectionLane::default()) == judged(&reason),
             "{reason:?}: the route keeps its repair"
         );
     }
@@ -252,7 +252,7 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
     let mut pinned = leak(LeakReason::HostOnSelfDestination);
     pinned.hosts.net = Some(vec!["CRM.example.com".to_owned()]);
     assert!(
-        leak_fix(&pinned)
+        leak_fix(&pinned, &crate::ConnectionLane::default())
             == "fix: the destination is `secrets.token` itself, so no `host:` literal can match it \
                 — on that rule, write `host_from_self: true` in place of `host:` and keep the host \
                 in `permits.net.http`, which bounds the URL at run: a host added there later is \
@@ -276,7 +276,7 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
     ] {
         let mut wider = leak(LeakReason::HostOnSelfDestination);
         wider.hosts.net = net.map(|n| n.into_iter().map(str::to_owned).collect());
-        let text = leak_fix(&wider);
+        let text = leak_fix(&wider, &crate::ConnectionLane::default());
         assert!(
             text.contains(&format!("reach {reach}, which no rule"))
                 && text.ends_with("is a decision for the person who owns `secrets.token`"),
@@ -293,7 +293,7 @@ fn the_self_shape_is_taught_only_when_the_network_grant_is_the_pin() {
     // applied together, the self shape would open it.
     let mut beside = pinned.clone();
     beside.hosts.granted = vec!["api.example.com".to_owned()];
-    let text = leak_fix(&beside);
+    let text = leak_fix(&beside, &crate::ConnectionLane::default());
     assert!(
         text.contains(
             "reach api.example.com once the grants this check prints are added to \

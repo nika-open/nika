@@ -1136,13 +1136,19 @@ fn invalid_execution_identity(ctx: &FireCtx) -> FireVerdict {
 
 fn admit_workflow(ctx: &FireCtx, beat: &Beat) -> std::io::Result<PinnedExecution> {
     let project = ctx.state.held_project()?;
+    // The project's connections (ADR-157): the one discovery and conversion `nika check` and
+    // `nika run` compose, from the armed workflow's own directory.
+    let workflow = ctx.state.root().join(&beat.workflow);
+    let connections = nika_check::ConnectionMap::from_discovery(
+        nika_vocab::project::discover_for_folder(workflow.parent().unwrap_or(ctx.state.root())),
+    );
     let admitted = ctx
         .service
-        .admit_with_model_override_over(
-            &project,
-            Path::new(&beat.workflow),
+        .admit_connected(
+            (&project, Path::new(&beat.workflow)),
             None,
             &ctx.provider_probes,
+            &connections,
         )
         .map_err(|error| {
             std::io::Error::new(

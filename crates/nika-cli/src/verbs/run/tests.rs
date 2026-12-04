@@ -464,6 +464,89 @@ fn capture_mock_outputs_refuses_write_effects() {
     );
 }
 
+/// ADR-157 · `nika test` withholds the project's credential stores as a run does: a read through
+/// a hard link to the credential file fails, and its bytes never reach the golden outputs.
+#[cfg(unix)]
+#[test]
+fn capture_mock_outputs_withholds_a_credential_file() {
+    let dir = sentinel_dir("withheld");
+    let dir = std::fs::canonicalize(&dir).expect("canonical");
+    std::fs::create_dir_all(dir.join("keys")).expect("keys");
+    std::fs::write(dir.join("keys/api"), "OPERATOR-TEST-KEY-0123").expect("key");
+    let _ = std::fs::remove_file(dir.join("copy"));
+    std::fs::hard_link(dir.join("keys/api"), dir.join("copy")).expect("hard link");
+    std::fs::write(
+        dir.join("nika.yaml"),
+        "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n",
+    )
+    .expect("project");
+    let d = dir.display();
+    let yaml = format!(
+        "nika: leak\nmodel: mock/echo\npermits: {{ tools: [\"nika:read\"], fs: {{ read: [\"{d}/copy\"] }} }}\ntasks:\n  r:\n    invoke: {{ tool: \"nika:read\", args: {{ path: \"{d}/copy\" }} }}\noutputs:\n  said: ${{{{ tasks.r.output }}}}\n"
+    );
+    let wf = nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    let stores = nika_runtime::connections::WithheldStores::around(&[dir.as_path()]);
+    let (code, outputs) = super::capture_mock_outputs_with_answers(
+        &wf,
+        &report,
+        BTreeMap::new(),
+        BTreeMap::new(),
+        super::inputs::ValidatedInputs {
+            values: BTreeMap::new(),
+            origins: BTreeMap::new(),
+        },
+        nika_runtime::RunFacts::default(),
+        plain_theme(),
+        &stores,
+    )
+    .expect("composition succeeds");
+    assert_eq!(code, exit::WORKFLOW, "the read is refused: {outputs:?}");
+    assert!(!format!("{outputs:?}").contains("OPERATOR-TEST-KEY"));
+}
+
+/// ADR-157 · while a connection reads its credential from the environment, `nika test` withholds
+/// the process environment as a run does (Linux serves it at `/proc/self/environ`).
+#[cfg(target_os = "linux")]
+#[test]
+fn capture_mock_outputs_withholds_the_process_environment() {
+    let dir = sentinel_dir("environ");
+    std::fs::write(
+        dir.join("nika.yaml"),
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: NIKA_TEST_UNSET_T }\n    http: { header: \"X-T\" }\n",
+    )
+    .expect("project");
+    let yaml = "nika: environ\nmodel: mock/echo\npermits: { tools: [\"nika:read\"], fs: { read: [\"/proc/**\"] } }\ntasks:\n  r:\n    invoke: { tool: \"nika:read\", args: { path: \"/proc/self/environ\", binary: true } }\n";
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    let stores = nika_runtime::connections::WithheldStores::around(&[dir.as_path()]);
+    let (code, _) = super::capture_mock_outputs_with_answers(
+        &wf,
+        &report,
+        BTreeMap::new(),
+        BTreeMap::new(),
+        super::inputs::ValidatedInputs {
+            values: BTreeMap::new(),
+            origins: BTreeMap::new(),
+        },
+        nika_runtime::RunFacts::default(),
+        plain_theme(),
+        &stores,
+    )
+    .expect("composition succeeds");
+    assert_eq!(code, exit::WORKFLOW, "the environment read is refused");
+}
+
 /// P0-16 · an `exec` task under `capture_mock_outputs` spawns no child:
 /// the sentinel the command would create never appears.
 #[test]

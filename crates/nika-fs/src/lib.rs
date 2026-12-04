@@ -209,6 +209,18 @@ impl FsReadDyn for TokioFs {
     /// CANCEL SAFETY: cancel-safe (read-only); the blocking open and read run
     /// to completion in the background when the future is dropped.
     async fn read_pinned(&self, path: &Path) -> Result<Bytes, FsError> {
+        self.read_pinned_identified(path)
+            .await
+            .map(|(bytes, _)| bytes)
+    }
+
+    /// The host pin's read, with the device and inode `fstat` gives for the handle it opened.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only); as [`Self::read_pinned`].
+    async fn read_pinned_identified(
+        &self,
+        path: &Path,
+    ) -> Result<(Bytes, Option<(u64, u64)>), FsError> {
         let owned = path.to_path_buf();
         tokio::task::spawn_blocking(move || read_final_nofollow(&owned))
             .await
@@ -224,28 +236,65 @@ impl FsReadDyn for TokioFs {
     /// CANCEL SAFETY: cancel-safe (read-only); the blocking walk and read run to completion in
     /// the background when the future is dropped.
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        let read = contained_off_worker(PathBuf::from("."), path, limit).await;
+        read.map(|(read, _)| read)
+    }
+
+    /// [`Self::read_contained`], with the identity of the file the walk opened, read from its
+    /// handle.
+    ///
+    /// CANCEL SAFETY: as [`Self::read_contained`].
+    async fn read_contained_identified(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> Result<(BoundedRead, Option<(u64, u64)>), FsError> {
         contained_off_worker(PathBuf::from("."), path, limit).await
     }
 }
 
-/// [`contained::read_contained_at`] on a blocking worker, never on the async one.
+/// [`contained::read_contained_identified_at`] on a blocking worker, never on the async one.
 async fn contained_off_worker(
     anchor: PathBuf,
     path: &Path,
     limit: u64,
-) -> Result<BoundedRead, FsError> {
+) -> Result<contained::Identified, FsError> {
     let owned = path.to_path_buf();
-    tokio::task::spawn_blocking(move || contained::read_contained_at(&anchor, &owned, limit))
+    let read = move || contained::read_contained_identified_at(&anchor, &owned, limit);
+    tokio::task::spawn_blocking(read)
         .await
         .map_err(|error| FsError::Io {
             reason: format!("contained read worker failed: {error}"),
         })?
 }
 
+/// The identity of the open handle `file`: its device and inode from `fstat`, the device reported
+/// as [`nika_kernel::fs::PROCFS_DEVICE`] when `fstatfs` says the handle lives on procfs (Linux).
+/// `None` for inode 0, which names nothing.
+///
+/// # Errors
+/// The `fstat` of the handle.
+pub fn handle_identity(file: &std::fs::File) -> std::io::Result<Option<(u64, u64)>> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = file.metadata()?;
+    if meta.ino() == 0 {
+        return Ok(None);
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use nix::sys::statfs::{PROC_SUPER_MAGIC, fstatfs};
+        if fstatfs(file).is_ok_and(|fs| fs.filesystem_type() == PROC_SUPER_MAGIC) {
+            return Ok(Some((nika_kernel::fs::PROCFS_DEVICE, meta.ino())));
+        }
+    }
+    Ok(Some((meta.dev(), meta.ino())))
+}
+
 /// The host pin's open and read as one blocking unit: `O_NOFOLLOW` on the
 /// final component only (its `ELOOP` is the typed `SymlinkRefused`), without
-/// `O_NONBLOCK`, the same open the judged read has always made.
-fn read_final_nofollow(path: &Path) -> Result<Bytes, FsError> {
+/// `O_NONBLOCK`, the same open the judged read has always made. The opened file's device and
+/// inode come from `fstat` on that same handle (`None` for inode 0, which names nothing).
+fn read_final_nofollow(path: &Path) -> Result<(Bytes, Option<(u64, u64)>), FsError> {
     use nix::fcntl::OFlag;
 
     let opened = nix::fcntl::open(
@@ -262,10 +311,12 @@ fn read_final_nofollow(path: &Path) -> Result<Bytes, FsError> {
         }
         Err(errno) => return Err(FsError::from_io(&std::io::Error::from(errno), path)),
     };
+    let mut file = std::fs::File::from(fd);
+    let identity = handle_identity(&file).map_err(|error| FsError::from_io(&error, path))?;
     let mut contents = Vec::new();
-    std::io::Read::read_to_end(&mut std::fs::File::from(fd), &mut contents)
+    std::io::Read::read_to_end(&mut file, &mut contents)
         .map_err(|error| FsError::from_io(&error, path))?;
-    Ok(Bytes::from(contents))
+    Ok((Bytes::from(contents), identity))
 }
 
 impl FsWriteDyn for TokioFs {

@@ -387,13 +387,145 @@ refusal classes were report-only until W4:
 
 | Code | Class | Witness (in the diagnostic) |
 |---|---|---|
-| `NIKA-SEC-006` | a `secrets.<name>` value reaches an **unsanctioned sink** (an `exec:` argument · an `invoke:` payload · an `infer:`/`agent:` prompt · an `infer:` `vision:` entry) · or a **route field**, which no `egress:` rule clears (a task's `model:` · an `exec:` `cwd:` · an `agent:` `images.save:` · a media builtin's `args.model` · a builtin's file-path argument · [01 §egress](./01-envelope.md#egress--optional--sanctioned-destinations-declassification)) | the **taint path**, source-first (`secrets.api_key → with.tok → tasks.call.output → exec`) + the exact `egress: [{ to: "<sink>" }]` clause that would sanction a send, or the route field it reached |
+| `NIKA-SEC-006` | a `secrets.<name>` value reaches an **unsanctioned sink** (an `exec:` argument · an `invoke:` payload · an `infer:`/`agent:` prompt · an `infer:` `vision:` entry) · or a **route field**, which no `egress:` rule clears (a task's `model:` · an `exec:` `cwd:` · an `agent:` `images.save:` · a media builtin's `args.model` · a builtin's file-path argument · [01 §egress](./01-envelope.md#egress--optional--sanctioned-destinations-declassification)) | the **taint path**, source-first (`secrets.api_key → with.tok → tasks.call.output → exec`) + the exact `egress: [{ to: "<sink>" }]` clause that would sanction a send, or the route field it reached · when the secret rode a `nika:fetch` header and a project [connection](./01-envelope.md#the-projects-connections--connections-normative)'s origin matches the fetch's literal host, the fix names `connection:` with `path:` first (and the `permits.net.http` entry equal to its host when the workflow lacks one), the `egress:` clause second; when none matches, it names declaring a connection for that host first |
 | `NIKA-SEC-007` | a tainted value reaches the **workflow boundary** (`outputs:` — where a result leaves the run) | the taint path into the `outputs:` entry |
 
 Both are `security_error`, check-time, blocking. The taint path is not
 decoration: it is the **minimal witness** that lets an author decide
 sanction-or-fix without re-deriving the flow by eye. The secret's
 *value* never appears in any diagnostic.
+
+## Connections carry private data (normative)
+
+A `nika:fetch` that names a project
+[connection](./01-envelope.md#the-projects-connections--connections-normative) sends a credential
+the workflow never holds. Three rules bind it, all judged by `nika check` and again by the run.
+
+**The binding is declared in the workflow.** A connection fetch requires a declared
+`permits.net.http` with an entry **equal** to the connection's base host, both read by the WHATWG
+host parser the transport connects with (lowercase, IDNA to punycode, no trailing dot), or check
+refuses with `NIKA-AUTH-012`. The bare `*` entry does not count, since it would let any base host
+through, and a subdomain glob is already refused by `NIKA-AUTH-010`; with no `permits:` block at
+all, `NIKA-AUTH-006` refuses first. The workflow itself names where the key goes. Check reports each binding
+the workflow uses, with the credential's store and the project file that declares it, for
+example `secret api (env API_TOKEN, ./nika.yaml) → https://api.example.com (X-Api-Token)`.
+
+**What the key unlocks is private.** A connection fetch arms the lethal trifecta's
+private-data leg, beside `permits.fs.read`: the data an account, a mailbox or a tracker returns
+is private even though the key never enters the flow. It is also untrusted ingress, like every
+`nika:fetch`, and a connection forces a non-empty `permits.net.http`, which is external egress.
+So a task able to send out that the response reaches needs a human gate (`NIKA-SEC-009`), a
+second fetch on the same connection included: one API can move private data into a public
+place. The project's operator disarms the private leg, and only that leg, with
+`reads_private: false` on a connection whose API serves public data.
+
+**The workflow never reaches the store.** The credential is the operator's: no workflow of the
+project reaches it through its own authority, whether it binds the connection or not, and a
+child workflow is judged against its root project's connections. Check refuses with
+`NIKA-AUTH-012`:
+
+- a `secrets:` entry whose `source` and `key` name the store of any of the project's
+  connections;
+- a `permits.env` name equal to a connection's `env` key, in the root workflow and in its
+  children: the passthrough would hand the credential to a child process;
+- a `permits.fs.read` or `permits.fs.write` grant that covers a connection's `file` credential
+  (a write would swap the operator's credential for the author's);
+- a task that starts a stdio MCP server (an `invoke:` of `mcp:<server>/<tool>`, or an `agent:`
+  tool entry under `mcp:`, a glob included) while the project declares a `file` credential,
+  bound by the workflow or not: a stdio MCP server runs in a jail that binds the whole project
+  folder, read and write, and a `file` credential always sits in that folder. The finding sits
+  at the task, and its fix names `source: env`;
+- while a connection reads its credential from the environment, an `exec:` whose jail prefix
+  is `/proc`, an ancestor of `/proc` or a folder under it: the jail would bind the process
+  environments.
+
+Check judges a relative path from the project file's directory and a `~/` or `$HOME/` grant
+with the operator's home directory. It judges the credential file by its canonical path and by
+that path's macOS alias without the `/private` prefix (`/private/tmp/…` is also `/tmp/…`). It
+compares paths without regard to case, so on a case-sensitive filesystem it may refuse a grant
+that names another file: the rule fails closed. A file read at compose time (a prompt, system
+or schema `{ file: }`, a skill) is judged by **file identity**
+(the canonical path and, where the system has one, the device and inode): a hard link or
+another letter case that reaches a credential file is refused (`NIKA-AUTH-012`), and a
+committed symbolic link is already refused by the path law (`NIKA-FILE-001`).
+
+The run judges again by file identity, on every surface that runs or rehearses a workflow. It
+withholds the **union** of the connection stores of every `nika.yaml` found walking up to the
+filesystem root from each root the run uses: the workflow file's folder, and the folder its
+builtins and `exec:` jail resolve paths against (the working directory, or the root a server
+holds). Each root is walked at its absolute place and at its resolved (canonical) place. A
+nested project file does not hide its parent's stores. Binding still follows the governing
+project file only; withholding takes the union, so it fails closed. A project file met on the
+way that exists but is not a regular file, holds more than 1 MiB, cannot be read or does not
+parse refuses the run with `NIKA-AUTH-012`, naming the file. Two cases declare nothing instead:
+an absent file, and a file this process may not read (an `exec:` sandbox over a nested run),
+since the workflow's builtins cannot reach it either. With no `nika.yaml` on any of those
+paths, nothing is withheld. A surface that rehearses a workflow in a
+copy of its inputs never copies in a credential store, judged by path and by file identity, so
+the store's text is never held in a receipt.
+
+- A declared `file` secret that is a connection's credential file, whatever its spelling or
+  working directory, refuses the run before any secret resolves. A declared `file` secret
+  whose open still lands on a credential file refuses the run as well (`NIKA-AUTH-012`).
+- Every read or write of a builtin that reaches that file fails with `NIKA-AUTH-012`, whatever
+  `permits.fs` grants; a `vision:` file is read through `nika:read`, so the rule covers it.
+  Once a builtin has opened a file, under a declared `permits.fs` boundary or under none, and
+  once the secret resolver has opened a declared `file` secret, the identity read from the open
+  handle is compared again, so a parent directory swapped between the judgment and the open
+  reaches no credential file. A volume that reports inode 0 is compared by canonical path
+  only.
+- While a connection reads its credential from the environment, a process environment is
+  refused the same way, as a `file` secret and as a read, at every path Linux serves it: any
+  canonical path under `/proc/` whose last component is `environ` (`/proc/<pid>/environ`,
+  `/proc/<pid>/task/<tid>/environ`, `/proc/thread-self/environ`). The open is judged too: any
+  file a builtin read opens on procfs is refused, judged on the open handle's device against
+  that of `/proc`, whatever name led there, and a declared `file` secret whose open lands on
+  procfs refuses the run the same way. So a parent directory swapped between the judgment and
+  the open reaches no process environment either.
+- The run drops every withheld `env` key from an `exec:` command's passthrough. A stdio MCP
+  server gets the runner's floor only, and a harness seat gets a fixed floor and its own
+  passthrough list, with credential-shaped names refused; neither receives a `permits.env`
+  name.
+- An `exec:` whose OS jail would bind a credential file is refused before any spawn
+  (`NIKA-AUTH-012`). The jail binds each fs grant's literal prefix; the run expands `~/`,
+  resolves the prefix to its canonical path and compares it with the credential file in any
+  letter case. While a connection reads the environment, an `exec:` whose jail prefix is
+  `/proc`, an ancestor of it or a folder under it is refused the same way. This is a refusal
+  before the spawn, not a deny of one path inside the sandbox.
+- A run that would start a stdio MCP server while the project declares a `file` credential is
+  refused at run start, before any server starts (`NIKA-AUTH-012`), for the reason check gives
+  above. The engine reaches only stdio MCP servers today, so every `mcp:` tool counts. A remote
+  (http) server, once the engine reaches one, runs in no local jail with the project bound, and
+  this rule will not apply to it.
+- A harness seat reads files on its own and the engine confines nothing there: a run that binds
+  a connection whose credential is a `file` and seats an `agent:` on a harness is refused
+  (`NIKA-AUTH-012`), even when the seat and that credential are unrelated. An `env` credential
+  is not affected, since a seat starts with a cleared environment.
+
+**What the store rule costs, and what it does not close.**
+
+- A project with a `file` credential makes every broad grant that covers the credential's folder
+  fail check with `NIKA-AUTH-012`, since a grant cannot exclude a path. The remedies are a
+  narrower grant that leaves the credential's folder out, or a credential with `source: env`.
+- One token cannot be both a connection's credential and an `env` passthrough or a declared
+  secret: an operator who needs both uses two variables.
+- A project with a `file` credential runs no stdio MCP server, bound connection or not. The
+  remedy is a credential with `source: env`.
+- While a connection reads the environment, every read of an `environ` path under `/proc/` is
+  refused, whatever process it names, and no `exec:` jail may bind `/proc`, an ancestor of it
+  (`/` included) or a folder under it.
+- A nested project's workflow also withholds the stores of every project file above it, so a
+  parent's credential stays out of reach even where the nested file binds nothing.
+- A harness seat runs as the user, unconfined: it can read any file the user can, the
+  credential file of a connection the run does not bind included, and the engine's environment
+  through `/proc/<ppid>/environ` or `ps eww`. The seat rule narrows that exposure; it does not
+  close it.
+
+**The capture is not secret-tainted.** The credential has no flow edge, so a connection fetch
+raises neither `NIKA-SEC-006` nor `NIKA-SEC-007` for it; the private-data leg carries what a
+taint would have protected. A `secrets.<name>` an author writes into the same fetch's
+`headers:` keeps every rule of
+[01 §egress](./01-envelope.md#egress--optional--sanctioned-destinations-declassification).
 
 ## The permit-parameterization taint (normative)
 

@@ -308,6 +308,7 @@ pub type nika_execution::CapturedUnit::Output = T
 #[non_exhaustive] pub struct nika_execution::ExecutionContext<'a>
 impl<'a> nika_execution::ExecutionContext<'a>
 pub const fn nika_execution::ExecutionContext<'a>::check(self) -> &'a nika_check::CheckReport
+pub const fn nika_execution::ExecutionContext<'a>::connections(self) -> &'a nika_vocab::project::connection_map::ConnectionMap
 pub const fn nika_execution::ExecutionContext<'a>::execution_id(self) -> nika_types::id::ExecutionId
 pub const fn nika_execution::ExecutionContext<'a>::skills(self) -> &'a nika_schema::skill::ResolvedSkills
 pub const fn nika_execution::ExecutionContext<'a>::snapshot(self) -> &'a nika_execution::ExecutionSnapshot
@@ -352,7 +353,9 @@ pub type nika_execution::ExecutionContext<'a>::Output = T
 #[non_exhaustive] pub struct nika_execution::ExecutionService
 impl nika_execution::ExecutionService
 pub fn nika_execution::ExecutionService::admit(&self, project: &nika_fs::owned_dir::OwnedDir, root: &std::path::Path) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
+pub fn nika_execution::ExecutionService::admit_connected(&self, (project, root): (&nika_fs::owned_dir::OwnedDir, &std::path::Path), model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe], connections: &nika_vocab::project::connection_map::ConnectionMap) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::admit_root_bytes(&self, project: &nika_fs::owned_dir::OwnedDir, root: &std::path::Path, root_bytes: &[u8]) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
+pub fn nika_execution::ExecutionService::admit_root_bytes_connected(&self, (project, root, root_bytes): (&nika_fs::owned_dir::OwnedDir, &std::path::Path, &[u8]), model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe], connections: &nika_vocab::project::connection_map::ConnectionMap) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::admit_root_bytes_with_model_override(&self, project: &nika_fs::owned_dir::OwnedDir, root: &std::path::Path, root_bytes: &[u8], model_override: core::option::Option<&str>) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::admit_root_bytes_with_model_override_over(&self, project: &nika_fs::owned_dir::OwnedDir, root: &std::path::Path, root_bytes: &[u8], model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::admit_with_imports<I, P>(&self, project: &nika_fs::owned_dir::OwnedDir, root: &std::path::Path, imports: I) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError> where I: core::iter::traits::collect::IntoIterator<Item = P>, P: core::convert::AsRef<std::path::Path>
@@ -361,6 +364,7 @@ pub fn nika_execution::ExecutionService::admit_with_model_override_over(&self, p
 pub fn nika_execution::ExecutionService::begin(&self, admitted: nika_execution::AdmittedExecution) -> nika_execution::ExecutionSession
 pub fn nika_execution::ExecutionService::execute<T>(&self, admitted: nika_execution::AdmittedExecution, runner: for<'a> fn(nika_execution::ExecutionContext<'a>) -> T) -> nika_execution::ExecutionVerdict<T>
 pub const fn nika_execution::ExecutionService::new(limits: nika_execution::SnapshotLimits) -> Self
+pub fn nika_execution::ExecutionService::readmit_connected(&self, snapshot: nika_execution::ExecutionSnapshot, model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe], connections: &nika_vocab::project::connection_map::ConnectionMap) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::readmit_snapshot(&self, snapshot: nika_execution::ExecutionSnapshot) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::readmit_snapshot_with_model_override(&self, snapshot: nika_execution::ExecutionSnapshot, model_override: core::option::Option<&str>) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::readmit_snapshot_with_model_override_over(&self, snapshot: nika_execution::ExecutionSnapshot, model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>

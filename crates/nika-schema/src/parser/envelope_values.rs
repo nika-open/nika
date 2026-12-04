@@ -255,6 +255,13 @@ pub(super) fn parse_store_refs(
     let mut out = Vec::with_capacity(mapping.len());
     for (key, value) in mapping.iter() {
         let name = Spanned::new(key.as_str().to_owned(), cx.span_or_zero(key.span()));
+        // ADR-157: the run names a connection's credential under this prefix; no workflow does.
+        if name.value.starts_with(secret::CONNECTION_CREDENTIAL_PREFIX) {
+            return Err(SchemaError::BadSecretRef {
+                reason: secret::reserved_connection_name_teaching(&name.value),
+                span: cx.span(key.span()),
+            });
+        }
         let Some(entry) = value.as_mapping() else {
             return Err(SchemaError::BadSecretRef {
                 reason: secret::inline_literal_teaching(&name.value),

@@ -30,6 +30,8 @@ impl core::marker::StructuralPartialEq for nika_builtin::decide::DecideError
 impl<D> owo_colors::OwoColorize for nika_builtin::decide::DecideError
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::decide::DecideError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::decide::DecideError::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::decide::DecideError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::decide::DecideError::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::decide::DecideError where U: core::convert::From<T>
 pub fn nika_builtin::decide::DecideError::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_builtin::decide::DecideError where U: core::convert::Into<T>
@@ -150,7 +152,9 @@ pub struct nika_builtin::permits::FsBoundary
 impl nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::declared(read: alloc::vec::Vec<alloc::string::String>, write: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_builtin::permits::FsBoundary::is_declared(&self) -> bool
+pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
+pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::clone(&self) -> nika_builtin::permits::FsBoundary
 impl core::default::Default for nika_builtin::permits::FsBoundary
@@ -186,6 +190,55 @@ impl<T> nika_error::traits::AsAny for nika_builtin::permits::FsBoundary where T:
 pub fn nika_builtin::permits::FsBoundary::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::permits::FsBoundary
 pub type nika_builtin::permits::FsBoundary::Output = T
+pub struct nika_builtin::permits::WithheldFile
+impl nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::identity(&self) -> core::option::Option<(u64, u64)>
+pub fn nika_builtin::permits::WithheldFile::is_reached_by(&self, path: &std::path::Path) -> bool
+pub fn nika_builtin::permits::WithheldFile::of(path: &std::path::Path) -> Self
+pub fn nika_builtin::permits::WithheldFile::path(&self) -> &std::path::Path
+impl core::clone::Clone for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::clone(&self) -> nika_builtin::permits::WithheldFile
+impl core::cmp::Eq for nika_builtin::permits::WithheldFile
+impl core::cmp::PartialEq for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::eq(&self, other: &nika_builtin::permits::WithheldFile) -> bool
+impl core::fmt::Debug for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_builtin::permits::WithheldFile
+impl<D> owo_colors::OwoColorize for nika_builtin::permits::WithheldFile
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::permits::WithheldFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::permits::WithheldFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::permits::WithheldFile where U: core::convert::From<T>
+pub fn nika_builtin::permits::WithheldFile::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::permits::WithheldFile where U: core::convert::Into<T>
+pub type nika_builtin::permits::WithheldFile::Error = core::convert::Infallible
+pub fn nika_builtin::permits::WithheldFile::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::permits::WithheldFile where U: core::convert::TryFrom<T>
+pub type nika_builtin::permits::WithheldFile::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::permits::WithheldFile::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub type nika_builtin::permits::WithheldFile::Owned = T
+pub fn nika_builtin::permits::WithheldFile::clone_into(&self, target: &mut T)
+pub fn nika_builtin::permits::WithheldFile::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::permits::WithheldFile where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::permits::WithheldFile where T: ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::permits::WithheldFile where T: ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub unsafe fn nika_builtin::permits::WithheldFile::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub fn nika_builtin::permits::WithheldFile::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::permits::WithheldFile where T: 'static
+pub fn nika_builtin::permits::WithheldFile::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::permits::WithheldFile
+pub type nika_builtin::permits::WithheldFile::Output = T
+pub fn nika_builtin::permits::is_proc_device(dev: u64) -> bool
+pub fn nika_builtin::permits::is_process_environment(path: &std::path::Path) -> bool
 pub mod nika_builtin::tts
 #[non_exhaustive] pub enum nika_builtin::tts::SystemSynth
 pub nika_builtin::tts::SystemSynth::EspeakNg
@@ -209,6 +262,8 @@ pub fn nika_builtin::SystemSynth::fmt(&self, f: &mut core::fmt::Formatter<'_>) -
 impl core::marker::StructuralPartialEq for nika_builtin::SystemSynth
 impl<D> owo_colors::OwoColorize for nika_builtin::SystemSynth
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::SystemSynth where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::SystemSynth::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::SystemSynth where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::SystemSynth::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::SystemSynth where U: core::convert::From<T>
 pub fn nika_builtin::SystemSynth::into(self) -> U
@@ -325,6 +380,8 @@ impl core::marker::StructuralPartialEq for nika_builtin::write_origins::WriteOri
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigin
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::write_origins::WriteOrigin where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::write_origins::WriteOrigin::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::write_origins::WriteOrigin where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::write_origins::WriteOrigin::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::write_origins::WriteOrigin where U: core::convert::From<T>
 pub fn nika_builtin::write_origins::WriteOrigin::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_builtin::write_origins::WriteOrigin where U: core::convert::Into<T>
@@ -369,6 +426,8 @@ impl core::marker::Copy for nika_builtin::write_origins::CreatedFile
 impl core::marker::StructuralPartialEq for nika_builtin::write_origins::CreatedFile
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::CreatedFile
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::write_origins::CreatedFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::write_origins::CreatedFile::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::write_origins::CreatedFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::write_origins::CreatedFile::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::write_origins::CreatedFile where U: core::convert::From<T>
 pub fn nika_builtin::write_origins::CreatedFile::into(self) -> U
@@ -453,6 +512,8 @@ impl core::marker::StructuralPartialEq for nika_builtin::SystemSynth
 impl<D> owo_colors::OwoColorize for nika_builtin::SystemSynth
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::SystemSynth where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::SystemSynth::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::SystemSynth where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::SystemSynth::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::SystemSynth where U: core::convert::From<T>
 pub fn nika_builtin::SystemSynth::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_builtin::SystemSynth where U: core::convert::Into<T>
@@ -496,6 +557,8 @@ pub fn nika_builtin::write_origins::WriteOrigin::fmt(&self, f: &mut core::fmt::F
 impl core::marker::StructuralPartialEq for nika_builtin::write_origins::WriteOrigin
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigin
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::write_origins::WriteOrigin where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::write_origins::WriteOrigin::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::write_origins::WriteOrigin where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::write_origins::WriteOrigin::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::write_origins::WriteOrigin where U: core::convert::From<T>
 pub fn nika_builtin::write_origins::WriteOrigin::into(self) -> U
@@ -592,6 +655,8 @@ impl core::marker::StructuralPartialEq for nika_builtin::BuiltinFailure
 impl<D> owo_colors::OwoColorize for nika_builtin::BuiltinFailure
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::BuiltinFailure where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::BuiltinFailure::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::BuiltinFailure where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::BuiltinFailure::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::BuiltinFailure where U: core::convert::From<T>
 pub fn nika_builtin::BuiltinFailure::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_builtin::BuiltinFailure where U: core::convert::Into<T>
@@ -637,6 +702,8 @@ impl core::marker::StructuralPartialEq for nika_builtin::write_origins::CreatedF
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::CreatedFile
 impl<Q, K> equivalent::Equivalent<K> for nika_builtin::write_origins::CreatedFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
 pub fn nika_builtin::write_origins::CreatedFile::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::write_origins::CreatedFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::write_origins::CreatedFile::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_builtin::write_origins::CreatedFile where U: core::convert::From<T>
 pub fn nika_builtin::write_origins::CreatedFile::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_builtin::write_origins::CreatedFile where U: core::convert::Into<T>
@@ -671,7 +738,9 @@ pub struct nika_builtin::FsBoundary
 impl nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::declared(read: alloc::vec::Vec<alloc::string::String>, write: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_builtin::permits::FsBoundary::is_declared(&self) -> bool
+pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
+pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::clone(&self) -> nika_builtin::permits::FsBoundary
 impl core::default::Default for nika_builtin::permits::FsBoundary
@@ -972,6 +1041,53 @@ impl<T> nika_error::traits::AsAny for nika_builtin::tts::TtsKeys where T: 'stati
 pub fn nika_builtin::tts::TtsKeys::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::tts::TtsKeys
 pub type nika_builtin::tts::TtsKeys::Output = T
+pub struct nika_builtin::WithheldFile
+impl nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::identity(&self) -> core::option::Option<(u64, u64)>
+pub fn nika_builtin::permits::WithheldFile::is_reached_by(&self, path: &std::path::Path) -> bool
+pub fn nika_builtin::permits::WithheldFile::of(path: &std::path::Path) -> Self
+pub fn nika_builtin::permits::WithheldFile::path(&self) -> &std::path::Path
+impl core::clone::Clone for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::clone(&self) -> nika_builtin::permits::WithheldFile
+impl core::cmp::Eq for nika_builtin::permits::WithheldFile
+impl core::cmp::PartialEq for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::eq(&self, other: &nika_builtin::permits::WithheldFile) -> bool
+impl core::fmt::Debug for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_builtin::permits::WithheldFile
+impl<D> owo_colors::OwoColorize for nika_builtin::permits::WithheldFile
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::permits::WithheldFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::permits::WithheldFile where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::permits::WithheldFile where U: core::convert::From<T>
+pub fn nika_builtin::permits::WithheldFile::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::permits::WithheldFile where U: core::convert::Into<T>
+pub type nika_builtin::permits::WithheldFile::Error = core::convert::Infallible
+pub fn nika_builtin::permits::WithheldFile::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::permits::WithheldFile where U: core::convert::TryFrom<T>
+pub type nika_builtin::permits::WithheldFile::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::permits::WithheldFile::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub type nika_builtin::permits::WithheldFile::Owned = T
+pub fn nika_builtin::permits::WithheldFile::clone_into(&self, target: &mut T)
+pub fn nika_builtin::permits::WithheldFile::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::permits::WithheldFile where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::permits::WithheldFile where T: ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::permits::WithheldFile where T: ?core::marker::Sized
+pub fn nika_builtin::permits::WithheldFile::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub unsafe fn nika_builtin::permits::WithheldFile::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::permits::WithheldFile
+pub fn nika_builtin::permits::WithheldFile::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::permits::WithheldFile where T: core::clone::Clone
+pub fn nika_builtin::permits::WithheldFile::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::permits::WithheldFile where T: 'static
+pub fn nika_builtin::permits::WithheldFile::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::permits::WithheldFile
+pub type nika_builtin::permits::WithheldFile::Output = T
 pub struct nika_builtin::WriteOrigins
 impl nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::adopt(&self, path: &str, file: core::option::Option<nika_builtin::write_origins::CreatedFile>)
@@ -1034,6 +1150,8 @@ pub fn nika_builtin::live::LiveInspect::cost(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::dag_info(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::records(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::threads(&self) -> serde_json::value::Value
+pub fn nika_builtin::is_proc_device(dev: u64) -> bool
+pub fn nika_builtin::is_process_environment(path: &std::path::Path) -> bool
 pub fn nika_builtin::tool_defs() -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
 pub fn nika_builtin::tools_json() -> serde_json::value::Value
 pub type nika_builtin::BuiltinOutcome = core::result::Result<nika_builtin::BuiltinValue, nika_builtin::BuiltinFailure>

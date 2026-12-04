@@ -28,7 +28,7 @@ use crate::types::Permits;
 pub const PROJECT_FILE_CAP: usize = 65_536;
 
 /// Why the injected reader handed over no bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProjectFileRead {
     /// A component between the project root and the file is a symbolic link (`NIKA-FILE-001`).
@@ -37,6 +37,27 @@ pub enum ProjectFileRead {
     Missing,
     /// The path names something other than a regular file (`NIKA-FILE-002`).
     NotRegular,
+    /// The file is a project connection's credential store, by file identity (`NIKA-AUTH-012`):
+    /// its content never composes into a workflow (ADR-157).
+    Withheld,
+    /// A project file above the workflow exists but cannot be read or does not parse, so the
+    /// project's credential stores are unknown and no file composes (`NIKA-AUTH-012`, ADR-157).
+    /// Built with [`ProjectFileRead::stores_unknown`].
+    #[non_exhaustive]
+    StoresUnknown {
+        /// The project file that cannot be read or does not parse.
+        project_file: String,
+    },
+}
+
+impl ProjectFileRead {
+    /// [`ProjectFileRead::StoresUnknown`] for the project file at `project_file`.
+    #[must_use]
+    pub fn stores_unknown(project_file: impl Into<String>) -> Self {
+        Self::StoresUnknown {
+            project_file: project_file.into(),
+        }
+    }
 }
 
 /// One project file that could not compose: `NIKA-FILE-001..003` (path · read · bytes),
@@ -331,6 +352,21 @@ impl Composer<'_, '_> {
             Err(ProjectFileRead::Linked) => {
                 let detail = "a symbolic link sits between the project root and the file";
                 self.refuse(task, field, raw, "NIKA-FILE-001", detail.to_owned());
+                return None;
+            }
+            Err(ProjectFileRead::StoresUnknown { project_file, .. }) => {
+                let detail = format!(
+                    "the project file `{project_file}` above this workflow cannot be read or does \
+                     not parse, so the project's credential stores are unknown and no file \
+                     composes until it is fixed"
+                );
+                self.refuse(task, field, raw, "NIKA-AUTH-012", detail);
+                return None;
+            }
+            Err(ProjectFileRead::Withheld) => {
+                let detail = "the file is the credential store of a project connection, which no \
+                              workflow reads; the connection sends the credential itself";
+                self.refuse(task, field, raw, "NIKA-AUTH-012", detail.to_owned());
                 return None;
             }
             Err(_) => {

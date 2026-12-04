@@ -1177,6 +1177,7 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::fs::FileMetadata
 pub fn nika_kernel_core::io::fs::FileMetadata::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::fs::FileMetadata where T: 'static
 pub fn nika_kernel_core::io::fs::FileMetadata::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_kernel_core::io::fs::PROCFS_DEVICE: u64
 pub trait nika_kernel_core::io::fs::Fs: nika_kernel_core::io::fs::FsRead + nika_kernel_core::io::fs::FsWrite + nika_kernel_core::io::fs::FsMeta + nika_kernel_core::io::fs::FsList
 impl<T: nika_kernel_core::io::fs::FsRead + nika_kernel_core::io::fs::FsWrite + nika_kernel_core::io::fs::FsMeta + nika_kernel_core::io::fs::FsList> nika_kernel_core::io::fs::Fs for T
 pub trait nika_kernel_core::io::fs::FsList: core::marker::Send + core::marker::Sync
@@ -1199,21 +1200,27 @@ pub async fn nika_kernel_core::io::fs::FsRead::canonicalize(&self, path: &std::p
 pub async fn nika_kernel_core::io::fs::FsRead::exists(&self, path: &std::path::Path) -> bool
 pub async fn nika_kernel_core::io::fs::FsRead::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
 pub fn nika_kernel_core::io::fs::FsRead::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send
+pub fn nika_kernel_core::io::fs::FsRead::read_contained_identified(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<(nika_kernel_core::io::fs::BoundedRead, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsRead::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
+pub fn nika_kernel_core::io::fs::FsRead::read_pinned_identified(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(bytes::bytes::Bytes, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_kernel_core::io::fs::FsRead::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 impl<TraitVariantBlanketType: nika_kernel_core::io::fs::FsReadDyn> nika_kernel_core::io::fs::FsRead for TraitVariantBlanketType
 pub async fn TraitVariantBlanketType::canonicalize(&self, path: &std::path::Path) -> core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>
 pub async fn TraitVariantBlanketType::exists(&self, path: &std::path::Path) -> bool
 pub async fn TraitVariantBlanketType::read(&self, path: &std::path::Path) -> core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>
 pub fn TraitVariantBlanketType::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send
+pub fn TraitVariantBlanketType::read_contained_identified(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<(nika_kernel_core::io::fs::BoundedRead, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn TraitVariantBlanketType::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
+pub fn TraitVariantBlanketType::read_pinned_identified(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(bytes::bytes::Bytes, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn TraitVariantBlanketType::read_to_string(&self, path: &std::path::Path) -> core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>
 pub trait nika_kernel_core::io::fs::FsReadDyn: core::marker::Send + core::marker::Sync + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::canonicalize(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<std::path::PathBuf, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::exists(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = bool> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::read(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::read_contained(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::fs::BoundedRead, nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
+pub fn nika_kernel_core::io::fs::FsReadDyn::read_contained_identified(&self, path: &std::path::Path, limit: u64) -> impl core::future::future::Future<Output = core::result::Result<(nika_kernel_core::io::fs::BoundedRead, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::read_pinned(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<bytes::bytes::Bytes, nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
+pub fn nika_kernel_core::io::fs::FsReadDyn::read_pinned_identified(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(bytes::bytes::Bytes, core::option::Option<(u64, u64)>), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsReadDyn::read_to_string(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<alloc::string::String, nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub trait nika_kernel_core::io::fs::FsWrite: core::marker::Send + core::marker::Sync
 pub async fn nika_kernel_core::io::fs::FsWrite::create_dir_all(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
@@ -1237,6 +1244,10 @@ pub mod nika_kernel_core::io::http
 #[non_exhaustive] pub enum nika_kernel_core::io::http::HttpError
 pub nika_kernel_core::io::http::HttpError::Connection
 pub nika_kernel_core::io::http::HttpError::Connection::reason: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader
+pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader::header: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin
+pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Other
@@ -1330,8 +1341,46 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::HttpMethod
 pub fn nika_kernel_core::io::http::HttpMethod::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::HttpMethod where T: 'static
 pub fn nika_kernel_core::io::http::HttpMethod::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_kernel_core::io::http::CallConnection
+impl nika_kernel_core::io::http::CallConnection
+pub fn nika_kernel_core::io::http::CallConnection::base_url(&self) -> &str
+pub const fn nika_kernel_core::io::http::CallConnection::credential(&self) -> &nika_kernel_core::io::http::RequestCredential
+pub const fn nika_kernel_core::io::http::CallConnection::echo_fails(&self) -> bool
+pub const fn nika_kernel_core::io::http::CallConnection::headers(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub fn nika_kernel_core::io::http::CallConnection::new(base_url: impl core::convert::Into<alloc::string::String>, (credential, raw): (nika_kernel_core::io::http::RequestCredential, nika_kernel_core::infra::secret::Secret), headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, echo_fails: bool) -> Self
+pub const fn nika_kernel_core::io::http::CallConnection::raw(&self) -> &nika_kernel_core::infra::secret::Secret
+impl core::clone::Clone for nika_kernel_core::io::http::CallConnection
+pub fn nika_kernel_core::io::http::CallConnection::clone(&self) -> nika_kernel_core::io::http::CallConnection
+impl core::fmt::Debug for nika_kernel_core::io::http::CallConnection
+pub fn nika_kernel_core::io::http::CallConnection::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_core::io::http::CallConnection
+impl<T, U> core::convert::Into<U> for nika_kernel_core::io::http::CallConnection where U: core::convert::From<T>
+pub fn nika_kernel_core::io::http::CallConnection::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_core::io::http::CallConnection where U: core::convert::Into<T>
+pub type nika_kernel_core::io::http::CallConnection::Error = core::convert::Infallible
+pub fn nika_kernel_core::io::http::CallConnection::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_core::io::http::CallConnection where U: core::convert::TryFrom<T>
+pub type nika_kernel_core::io::http::CallConnection::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_core::io::http::CallConnection::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_core::io::http::CallConnection where T: core::clone::Clone
+pub type nika_kernel_core::io::http::CallConnection::Owned = T
+pub fn nika_kernel_core::io::http::CallConnection::clone_into(&self, target: &mut T)
+pub fn nika_kernel_core::io::http::CallConnection::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_core::io::http::CallConnection where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_core::io::http::CallConnection::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_core::io::http::CallConnection where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::CallConnection::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_core::io::http::CallConnection where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::CallConnection::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_core::io::http::CallConnection where T: core::clone::Clone
+pub unsafe fn nika_kernel_core::io::http::CallConnection::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_core::io::http::CallConnection
+pub fn nika_kernel_core::io::http::CallConnection::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::CallConnection where T: 'static
+pub fn nika_kernel_core::io::http::CallConnection::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_core::io::http::HttpRequest
 pub nika_kernel_core::io::http::HttpRequest::body: core::option::Option<bytes::bytes::Bytes>
+pub nika_kernel_core::io::http::HttpRequest::credential: core::option::Option<nika_kernel_core::io::http::RequestCredential>
 pub nika_kernel_core::io::http::HttpRequest::follow_redirects: bool
 pub nika_kernel_core::io::http::HttpRequest::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub nika_kernel_core::io::http::HttpRequest::method: nika_kernel_core::io::http::HttpMethod
@@ -1435,9 +1484,45 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::HttpStreamRespons
 pub fn nika_kernel_core::io::http::HttpStreamResponse::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::HttpStreamResponse where T: 'static
 pub fn nika_kernel_core::io::http::HttpStreamResponse::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_kernel_core::io::http::RequestCredential
+impl nika_kernel_core::io::http::RequestCredential
+pub fn nika_kernel_core::io::http::RequestCredential::header(&self) -> &str
+pub fn nika_kernel_core::io::http::RequestCredential::new(origin: impl core::convert::Into<alloc::string::String>, header: impl core::convert::Into<alloc::string::String>, value: nika_kernel_core::infra::secret::Secret) -> Self
+pub fn nika_kernel_core::io::http::RequestCredential::origin(&self) -> &str
+pub const fn nika_kernel_core::io::http::RequestCredential::value(&self) -> &nika_kernel_core::infra::secret::Secret
+impl core::clone::Clone for nika_kernel_core::io::http::RequestCredential
+pub fn nika_kernel_core::io::http::RequestCredential::clone(&self) -> nika_kernel_core::io::http::RequestCredential
+impl core::fmt::Debug for nika_kernel_core::io::http::RequestCredential
+pub fn nika_kernel_core::io::http::RequestCredential::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_core::io::http::RequestCredential
+impl<T, U> core::convert::Into<U> for nika_kernel_core::io::http::RequestCredential where U: core::convert::From<T>
+pub fn nika_kernel_core::io::http::RequestCredential::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_core::io::http::RequestCredential where U: core::convert::Into<T>
+pub type nika_kernel_core::io::http::RequestCredential::Error = core::convert::Infallible
+pub fn nika_kernel_core::io::http::RequestCredential::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_core::io::http::RequestCredential where U: core::convert::TryFrom<T>
+pub type nika_kernel_core::io::http::RequestCredential::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_core::io::http::RequestCredential::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_core::io::http::RequestCredential where T: core::clone::Clone
+pub type nika_kernel_core::io::http::RequestCredential::Owned = T
+pub fn nika_kernel_core::io::http::RequestCredential::clone_into(&self, target: &mut T)
+pub fn nika_kernel_core::io::http::RequestCredential::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_core::io::http::RequestCredential where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestCredential::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_core::io::http::RequestCredential where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestCredential::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_core::io::http::RequestCredential where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RequestCredential::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_core::io::http::RequestCredential where T: core::clone::Clone
+pub unsafe fn nika_kernel_core::io::http::RequestCredential::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_core::io::http::RequestCredential
+pub fn nika_kernel_core::io::http::RequestCredential::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::RequestCredential where T: 'static
+pub fn nika_kernel_core::io::http::RequestCredential::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_kernel_core::io::http::RequestSecrets(_)
 impl nika_kernel_core::io::http::RequestSecrets
 pub fn nika_kernel_core::io::http::RequestSecrets::found_in(&self, bytes: &[u8]) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::found_in_host(&self, host: &str) -> bool
 pub fn nika_kernel_core::io::http::RequestSecrets::found_in_url(&self, bytes: &[u8]) -> bool
 pub fn nika_kernel_core::io::http::RequestSecrets::is_empty(&self) -> bool
 pub fn nika_kernel_core::io::http::RequestSecrets::new<I, S>(values: I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::boxed::Box<str>>
@@ -1495,6 +1580,7 @@ pub fn nika_kernel_core::io::http::HttpPostDyn::post(&self, request: nika_kernel
 pub fn nika_kernel_core::io::http::HttpPostDyn::send_streaming(&self, request: nika_kernel_core::io::http::HttpRequest) -> impl core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::http::HttpStreamResponse, nika_kernel_core::io::http::HttpError>> + core::marker::Send
 pub fn nika_kernel_core::io::http::HttpPostDyn::supports_single_attempt(&self) -> bool
 pub fn nika_kernel_core::io::http::is_credential_header(name: &str) -> bool
+pub fn nika_kernel_core::io::http::named_host(host: &str) -> alloc::borrow::Cow<'_, str>
 pub mod nika_kernel_core::io::input
 #[non_exhaustive] pub enum nika_kernel_core::io::input::InputError
 pub nika_kernel_core::io::input::InputError::BackendUnavailable

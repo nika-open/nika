@@ -1247,7 +1247,42 @@ fn energy_unbounded_headline(
     );
 }
 
+/// The CONNECTIONS panel (ADR-157): each binding as the human reads it before the run (which key
+/// goes to which origin, in which header, from which project file), then each refusal with its
+/// own code. Silent for a workflow that names no connection.
+pub fn connections(out: &mut String, report: &CheckReport, t: Theme) {
+    let lane = &report.connections;
+    for binding in &lane.connection_bindings {
+        let _ = writeln!(
+            out,
+            " {} {}  task `{}` · {}",
+            mark(t, true),
+            t.paint(Role::Strong, "CONNECTIONS"),
+            binding.task,
+            binding.line(),
+        );
+    }
+    for finding in &lane.connection_findings {
+        let _ = writeln!(
+            out,
+            " {} {}  [{}] {} · {} · fix: {}",
+            mark(t, false),
+            t.paint(Role::Strong, "CONNECTIONS"),
+            finding.code,
+            finding.place(),
+            finding.detail,
+            finding.fix,
+        );
+    }
+}
+
+/// The PERMITS panel, then the CONNECTIONS panel that reads the same boundary (ADR-157).
 pub fn permits(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
+    permits_panel(out, report, wf, t);
+    connections(out, report, t);
+}
+
+fn permits_panel(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
     // F-O8 « absent = zero authority »: with no boundary declared AND
     // nothing escaping (pure compute), the panel states the zero —
     // informational, and `permits: {}` is taught as the legal explicit

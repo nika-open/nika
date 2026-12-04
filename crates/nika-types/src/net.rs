@@ -363,6 +363,50 @@ pub const MAX_FETCH_RESPONSE_STATUSES: usize = 16;
 /// (the same rule as the traverse bound above).
 pub const MULTIPART_PART_KEYS: [&str; 5] = ["name", "value", "path", "filename", "content_type"];
 
+/// The headers the transport keeps for itself on a request that carries a project connection's
+/// credential (ADR-157): they would send the request elsewhere, misstate where it comes from
+/// (the client-address headers proxies trust), rewrite its target or method behind the API's
+/// back, or change how it travels. A connection's `headers:`, an author's `headers:` and the transport all
+/// judge by [`is_kept_connection_header`]; the `X-Forwarded-` prefix counts as one entry.
+pub const KEPT_CONNECTION_HEADERS: &[&str] = &[
+    "host",
+    "forwarded",
+    "x-forwarded",
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "cf-connecting-ip",
+    "fastly-client-ip",
+    "x-cluster-client-ip",
+    "via",
+    "x-original-url",
+    "x-rewrite-url",
+    "x-http-method-override",
+    "x-http-method",
+    "x-method-override",
+    "x-original-host",
+    "x-host",
+    // An author's value turns the client's own decompression off: the echo scan would read
+    // compressed bytes (zstd included, which the client never asks for).
+    "accept-encoding",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// Whether the transport keeps `name` for itself on a connection request: one of
+/// [`KEPT_CONNECTION_HEADERS`] or any `X-Forwarded-*`, compared without regard to case and with
+/// `_` read as `-` (a proxy may translate one into the other).
+#[must_use]
+pub fn is_kept_connection_header(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase().replace('_', "-");
+    KEPT_CONNECTION_HEADERS.contains(&name.as_str()) || name.starts_with("x-forwarded-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

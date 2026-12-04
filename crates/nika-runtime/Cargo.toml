@@ -18,6 +18,7 @@ nika-event       = { path = "../nika-event", version = "0.126.1" }        # Even
 nika-schema      = { path = "../nika-schema", version = "0.126.1" }       # RawWorkflow · RawAction (the run input)
 nika-secret      = { path = "../nika-secret", version = "0.126.1" }       # the secret resolution half (descended at the 15k wall)
 nika-dataflow    = { path = "../nika-dataflow", version = "0.126.1" }     # TaskRecord + the ${{ }}/CEL/jq evaluation half (descended at the 15k wall)
+nika-vocab       = { path = "../nika-vocab", version = "0.126.1" }        # connections: the one discovery of a workflow's nika.yaml (ADR-157)
 nika-check       = { path = "../nika-check", version = "0.126.1" }        # CheckReport · the audit-before-run gate (the admit/trust planes)
 nika-proof       = { path = "../nika-proof", version = "0.126.1" }        # the proof layer's hash primitives + the one receipt (spec 15 · the crate-size split)
 nika-tmpl        = { path = "../nika-tmpl", version = "0.126.1" }         # the ONE ${{ }} island lexer · shared with the checker (check⇄run parity)

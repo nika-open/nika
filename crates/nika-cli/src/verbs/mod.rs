@@ -96,11 +96,14 @@ pub(crate) fn check_workflow(wf: &RawWorkflow, path: &str) -> CheckReport {
 /// the file the operator named, and its report over the composed bytes: what check, explain,
 /// graph and inspect judge and show. A run does not carry project files yet.
 pub(crate) fn check_project_workflow(wf: &RawWorkflow, path: &str) -> (RawWorkflow, CheckReport) {
-    let (wf, mut report) = nika_check::check_project(
+    // The project's connections (ADR-157), from the one discovery the run's driver also calls.
+    let connections = nika_runtime::connections::discover_for_workflow(path);
+    let (wf, mut report) = nika_check::check_project_connected(
         wf,
         path,
         &mut |p| std::fs::read_to_string(p).map_err(|e| e.to_string()),
         &mut nika_cli_host::oracle::project_file_reader(workflow_base(path)),
+        &connections,
     );
     stamp_judged_semantic(&wf, &mut report);
     (wf, report)
@@ -174,11 +177,17 @@ pub(crate) fn resolve_workflow_skills(
     wf: &RawWorkflow,
     base: &std::path::Path,
 ) -> nika_schema::ResolvedSkills {
-    nika_schema::resolve_skills(wf, &mut |p| {
-        // An ABSOLUTE skill path joins to itself — it keeps naming the
-        // file it names, and the lexical grant still has to admit it.
-        std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string())
-    })
+    // A credential store is withheld from the skills, by file identity (ADR-157).
+    let withheld = nika_cli_host::oracle::withheld_stores(base);
+    nika_schema::resolve_skills_withholding(
+        wf,
+        &mut |p| {
+            // An ABSOLUTE skill path joins to itself — it keeps naming the
+            // file it names, and the lexical grant still has to admit it.
+            std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string())
+        },
+        &mut |p| nika_cli_host::oracle::withheld_read(&withheld, &base.join(p)),
+    )
 }
 
 /// The workflow with the CLI `--model` swapped into the envelope default

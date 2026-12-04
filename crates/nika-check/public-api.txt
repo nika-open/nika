@@ -1,6 +1,10 @@
 pub mod nika_check
 pub use nika_check::AnalyzedWorkflow
 pub use nika_check::CapacityFinding
+pub use nika_check::ConnectionBinding
+pub use nika_check::ConnectionFinding
+pub use nika_check::ConnectionMap
+pub use nika_check::ConnectionOffer
 pub use nika_check::ERROR_DOCS_BASE
 pub use nika_check::MIN_REASONING_MAX_TOKENS
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
@@ -192,6 +196,7 @@ pub mod nika_check::trifecta
 pub fn nika_check::trifecta::scan_trifecta(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>]) -> nika_cap::trifecta::TrifectaVerdict
 pub fn nika_check::trifecta::scan_trifecta_composed(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>], calls: &[nika_check::ComposedCall]) -> nika_cap::trifecta::TrifectaVerdict
 pub fn nika_check::trifecta::scan_trifecta_declared(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>], calls: &[nika_check::ComposedCall], roles: &nika_check::mcp_roles::McpRoleMap) -> nika_cap::trifecta::TrifectaVerdict
+pub fn nika_check::trifecta::scan_trifecta_with_readers(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>], calls: &[nika_check::ComposedCall], roles: &nika_check::mcp_roles::McpRoleMap, readers: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> nika_cap::trifecta::TrifectaVerdict
 #[non_exhaustive] pub enum nika_check::DataClassification
 pub nika_check::DataClassification::Internal
 pub nika_check::DataClassification::Regulated
@@ -896,6 +901,7 @@ pub nika_check::CheckReport::certificate: nika_check::RunCertificate
 pub nika_check::CheckReport::composed_calls: alloc::vec::Vec<nika_check::ComposedCall>
 pub nika_check::CheckReport::composition: alloc::vec::Vec<nika_check::CompositionFinding>
 pub nika_check::CheckReport::conformance: alloc::vec::Vec<nika_check::ConformanceViolation>
+pub nika_check::CheckReport::connections: nika_check::ConnectionLane
 pub nika_check::CheckReport::consent_findings: alloc::vec::Vec<nika_check::ConsentFinding>
 pub nika_check::CheckReport::cost: nika_check::CostCeiling
 pub nika_check::CheckReport::data_journey: nika_check::DataJourney
@@ -1163,6 +1169,54 @@ impl<T> dyn_clone::DynClone for nika_check::ConformanceViolation where T: core::
 pub fn nika_check::ConformanceViolation::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::ConformanceViolation where T: 'static
 pub fn nika_check::ConformanceViolation::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check::ConnectionLane
+pub nika_check::ConnectionLane::connection_bindings: alloc::vec::Vec<nika_vocab::project::connection_rules::ConnectionBinding>
+pub nika_check::ConnectionLane::connection_findings: alloc::vec::Vec<nika_vocab::project::connection_rules::ConnectionFinding>
+pub nika_check::ConnectionLane::connection_offers: alloc::vec::Vec<nika_vocab::project::connection_rules::ConnectionOffer>
+pub nika_check::ConnectionLane::connection_readers: alloc::collections::btree::set::BTreeSet<alloc::string::String>
+impl core::clone::Clone for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::clone(&self) -> nika_check::ConnectionLane
+impl core::cmp::Eq for nika_check::ConnectionLane
+impl core::cmp::PartialEq for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::eq(&self, other: &nika_check::ConnectionLane) -> bool
+impl core::default::Default for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::default() -> nika_check::ConnectionLane
+impl core::fmt::Debug for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check::ConnectionLane
+impl serde_core::ser::Serialize for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check::ConnectionLane
+impl<Q, K> equivalent::Equivalent<K> for nika_check::ConnectionLane where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check::ConnectionLane::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check::ConnectionLane where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check::ConnectionLane::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check::ConnectionLane where U: core::convert::From<T>
+pub fn nika_check::ConnectionLane::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check::ConnectionLane where U: core::convert::Into<T>
+pub type nika_check::ConnectionLane::Error = core::convert::Infallible
+pub fn nika_check::ConnectionLane::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check::ConnectionLane where U: core::convert::TryFrom<T>
+pub type nika_check::ConnectionLane::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check::ConnectionLane::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check::ConnectionLane where T: core::clone::Clone
+pub type nika_check::ConnectionLane::Owned = T
+pub fn nika_check::ConnectionLane::clone_into(&self, target: &mut T)
+pub fn nika_check::ConnectionLane::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check::ConnectionLane where T: 'static + ?core::marker::Sized
+pub fn nika_check::ConnectionLane::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check::ConnectionLane where T: ?core::marker::Sized
+pub fn nika_check::ConnectionLane::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check::ConnectionLane where T: ?core::marker::Sized
+pub fn nika_check::ConnectionLane::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check::ConnectionLane where T: core::clone::Clone
+pub unsafe fn nika_check::ConnectionLane::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check::ConnectionLane
+pub fn nika_check::ConnectionLane::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check::ConnectionLane where T: core::clone::Clone
+pub fn nika_check::ConnectionLane::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check::ConnectionLane where T: 'static
+pub fn nika_check::ConnectionLane::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::ConsentFinding
 pub nika_check::ConsentFinding::detail: alloc::string::String
 pub nika_check::ConsentFinding::prompt: alloc::string::String
@@ -3294,11 +3348,16 @@ pub const nika_check::STATUS_VOCAB: [&str; 4]
 pub fn nika_check::action_effect_fields(action: &nika_schema::raw::action::RawAction) -> alloc::vec::Vec<&str>
 pub fn nika_check::check(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_check::CheckReport
 pub fn nika_check::check_composed(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_check::CheckReport
+pub fn nika_check::check_composed_connected(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>, connections: &nika_vocab::project::connection_map::ConnectionMap) -> nika_check::CheckReport
 pub fn nika_check::check_project(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>, read_file: &mut (dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::vec::Vec<u8>, nika_schema::project_file::ProjectFileRead> + '_)) -> (nika_schema::raw::workflow::RawWorkflow, nika_check::CheckReport)
+pub fn nika_check::check_project_connected(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>, read_file: &mut (dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::vec::Vec<u8>, nika_schema::project_file::ProjectFileRead> + '_), connections: &nika_vocab::project::connection_map::ConnectionMap) -> (nika_schema::raw::workflow::RawWorkflow, nika_check::CheckReport)
 pub fn nika_check::compiled(hints: &[nika_check::Hint]) -> bool
+pub fn nika_check::connection_lane(wf: &nika_schema::raw::workflow::RawWorkflow, map: &nika_vocab::project::connection_map::ConnectionMap) -> nika_check::ConnectionLane
 pub fn nika_check::floor_refusal(floor: f64, budget: f64) -> core::option::Option<alloc::string::String>
 pub fn nika_check::hint_help(token: &str) -> core::option::Option<&'static str>
 pub fn nika_check::infer_permits(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_check::InferredPermits
+pub fn nika_check::lower_connections(wf: &nika_schema::raw::workflow::RawWorkflow, map: &nika_vocab::project::connection_map::ConnectionMap) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
+pub fn nika_check::mcp_server_sites(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_check::paid_blockers(hints: &[nika_check::Hint]) -> alloc::vec::Vec<&nika_check::Hint>
 pub fn nika_check::paid_ready(hints: &[nika_check::Hint]) -> bool
 pub fn nika_check::risk_grade(report: &nika_check::CheckReport) -> nika_check::RiskGrade

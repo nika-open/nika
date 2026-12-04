@@ -79,7 +79,7 @@ pub use file_plumbing::{
     file_plumbing_resolved_escape, file_plumbing_resolved_escape_shell, path_leaves_workspace,
     shell_expands,
 };
-pub use fit::{expand_home_grant, glob_admits, lexically_normalize};
+pub use fit::{binds_proc, expand_home_grant, glob_admits, jail_prefix, lexically_normalize};
 // The bound every jq seam checks before the program reaches jaq's recursive lexer and parser,
 // and the refusal of the seam that stops an evaluation whose recursion spends its stack.
 pub use jq_bound::{

@@ -24,13 +24,119 @@ use nika_kernel::io::http::{
 use crate::permits::FsBoundary;
 use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str};
 
-/// Map the two NET SECURITY-BOUNDARY errors to their spec-plane codes, shared
-/// by `fetch` + `notify` (one definition · no drift between the surfaces):
-/// a declared `permits.net.http` escape → `NIKA-SEC-004`, and the always-on
-/// SSRF floor (loopback/private/link-local/metadata) → `NIKA-SEC-005`. Both
-/// are `security_error` · non-transient · never fed back to an `agent:` model
-/// (a boundary is not negotiation material). `None` for transport-plane
-/// errors — the caller maps those per its own retry contract.
+/// A connection argument the run cannot use (stdlib §`nika:fetch` · the arguments · ADR-157).
+const FETCH_CONNECTION: &str = "NIKA-BUILTIN-FETCH-002";
+
+/// The URL a connection fetch calls (ADR-157 · stdlib §fetch · Connections): its rendered
+/// `path` resolved under the connection's base URL by the four steps the check applies
+/// ([`nika_vocab::project::resolve_under`]), the headers the transport keeps refused again (a
+/// template may have rendered one), and a call the run bound no connection for refused, never
+/// guessed. `None` for a fetch that names no connection.
+fn connection_url(
+    args: &Args,
+    connection: Option<&nika_kernel::http::CallConnection>,
+) -> Result<Option<String>, BuiltinFailure> {
+    if !args.contains_key("connection") {
+        return Ok(None);
+    }
+    let Some(connection) = connection else {
+        return Err(BuiltinFailure::new(
+            FETCH_CONNECTION,
+            "`connection:` names a connection this run did not bind · the run binds the \
+             connections its project file declares",
+        ));
+    };
+    if args.contains_key("url") || args.contains_key("traverse") {
+        return Err(BuiltinFailure::new(
+            FETCH_CONNECTION,
+            "`connection:` takes a path, never a url, and does not crawl",
+        ));
+    }
+    let path = req_str(args, "path", FETCH_CONNECTION)?;
+    let base = url::Url::parse(connection.base_url()).map_err(|_| {
+        BuiltinFailure::new(FETCH_CONNECTION, "the connection's base URL does not parse")
+    })?;
+    let resolved = nika_vocab::project::resolve_under(&base, path).map_err(|why| {
+        BuiltinFailure::new(
+            crate::permits::SEC_LEAVES,
+            format!(
+                "`path: {path}` — {why} · a credential is sent only to its connection's origin"
+            ),
+        )
+    })?;
+    kept_headers(args, connection)?;
+    Ok(Some(resolved.to_string()))
+}
+
+/// SEC-018 at run: an author header the transport keeps ([`nika_vocab::project::is_kept_header`]),
+/// the connection's presentation header, or a header the connection's operator already sets
+/// (names compared in any case, `_` read as `-`): an author never overrides any of them.
+fn kept_headers(
+    args: &Args,
+    connection: &nika_kernel::http::CallConnection,
+) -> Result<(), BuiltinFailure> {
+    let same = |a: &str, b: &str| {
+        a.replace('_', "-")
+            .eq_ignore_ascii_case(&b.replace('_', "-"))
+    };
+    let presented = connection.credential().header();
+    let Some(headers) = args.get("headers").and_then(serde_json::Value::as_object) else {
+        return Ok(());
+    };
+    for name in headers.keys() {
+        let why = if nika_vocab::project::is_kept_header(name) || same(name, presented) {
+            "is set by the transport on a connection request"
+        } else if connection
+            .headers()
+            .keys()
+            .any(|operator| same(name, operator))
+        {
+            "is set by the connection's operator · an author header never overrides it"
+        } else {
+            continue;
+        };
+        return Err(BuiltinFailure::new(
+            crate::permits::SEC_KEPT_HEADER,
+            format!("`headers.{name}` {why}"),
+        ));
+    }
+    Ok(())
+}
+
+/// A host a security refusal names: « another origin, `host` », or « another origin » alone
+/// when the transport withheld it (it held one of the run's secrets).
+fn other_origin(host: &str) -> String {
+    if host.is_empty() {
+        "another origin".to_owned()
+    } else {
+        format!("another origin, `{host}`")
+    }
+}
+
+/// The connection on the request: the credential the transport attaches per hop to its origin,
+/// and the connection's literal headers, which the operator scoped and no author header
+/// overrides: an author header of the same name, in any case and with `_` read as `-`, was
+/// refused above (`NIKA-SEC-018`), and is dropped here too should one remain.
+fn bind_connection(request: &mut HttpRequest, connection: &nika_kernel::http::CallConnection) {
+    request.credential = Some(connection.credential().clone());
+    let same = |a: &str, b: &str| {
+        a.replace('_', "-")
+            .eq_ignore_ascii_case(&b.replace('_', "-"))
+    };
+    for (name, value) in connection.headers() {
+        request.headers.retain(|author, _| !same(author, name));
+        request.headers.insert(name.clone(), value.clone());
+    }
+}
+
+/// Map the net security-boundary errors to their spec-plane codes, shared by `fetch` + `notify`
+/// (one definition · no drift between the surfaces): a declared `permits.net.http` escape and a
+/// redirect that would resend a secret → `NIKA-SEC-004`, the always-on SSRF floor
+/// (loopback/private/link-local/metadata) → `NIKA-SEC-005`, a connection's request off its origin
+/// → `NIKA-SEC-017`, and a header the transport keeps on a connection request → `NIKA-SEC-018`.
+/// All are `security_error` · non-transient · never fed back to an `agent:` model (a boundary is
+/// not negotiation material). `None` for transport-plane errors — the caller maps those per its
+/// own retry contract.
 pub(crate) fn net_security_failure(e: &HttpError) -> Option<BuiltinFailure> {
     match e {
         HttpError::HostNotAllowed { host } => Some(BuiltinFailure::new(
@@ -41,12 +147,31 @@ pub(crate) fn net_security_failure(e: &HttpError) -> Option<BuiltinFailure> {
             crate::permits::SEC_SSRF,
             format!("SSRF blocked · `{url}` resolves to a loopback/private/metadata target"),
         )),
+        HttpError::ConnectionLeftOrigin { host } => Some(BuiltinFailure::new(
+            crate::permits::SEC_LEAVES,
+            format!(
+                "the connection's request would reach {} · refused before any contact; a \
+                 credential is sent only to its connection's origin",
+                other_origin(host)
+            ),
+        )),
+        HttpError::ConnectionKeptHeader { header } => Some(BuiltinFailure::new(
+            crate::permits::SEC_KEPT_HEADER,
+            format!(
+                "`{header}` is set by the transport on a connection request · refused before it was sent"
+            ),
+        )),
         HttpError::RedirectWouldCarrySecret { host, carrier } => Some(BuiltinFailure::new(
             crate::permits::SEC_DENIED,
             format!(
-                "a redirect to another origin, `{host}`, would receive a secret in {carrier} · \
-                 the hop was refused before any contact; a secret is sent only to the host the \
-                 request names"
+                "a redirect to {} would receive a secret in {carrier} · the hop was refused \
+                 before any contact; a secret is sent only to the host the request names",
+                // The 0.126.1 wording when the host is named: « another origin, `host`, ».
+                if host.is_empty() {
+                    other_origin(host)
+                } else {
+                    format!("{},", other_origin(host))
+                }
             ),
         )),
         _ => None,
@@ -110,6 +235,25 @@ fn effect_safe_retry(method: &str, request: &HttpRequest) -> bool {
     nika_types::net::retry_is_effect_safe(method, request.headers.keys().map(String::as_str))
 }
 
+/// [`fetch_with_echo`] without the echo warning: the tests' entry.
+#[cfg(test)]
+pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+    http: &H,
+    fs: &F,
+    boundary: &FsBoundary,
+    args: &Args,
+    jq_clock: JqClock,
+    call: (
+        Option<std::time::Duration>,
+        &RequestSecrets,
+        Option<&nika_kernel::http::CallConnection>,
+    ),
+) -> BuiltinOutcome {
+    fetch_with_echo(http, fs, boundary, args, jq_clock, call)
+        .await
+        .0
+}
+
 /// `nika:fetch` — HTTP request + content extraction (stdlib §fetch).
 /// Without `response.accept`, non-2xx is failure. An explicit exact set
 /// returns accepted responses as status/body observations and fails every
@@ -134,16 +278,84 @@ fn effect_safe_retry(method: &str, request: &HttpRequest) -> bool {
 /// mode is otherwise linear in the (capped) body. A panic inside the
 /// closure unwinds (workspace `panic = "unwind"`) to a `JoinError`
 /// handled at the call site — it is never a process-wide abort.
-pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+///
+/// The echo scan's warning rides beside the outcome (ADR-157): a connection fetch's response and
+/// extracted value are scanned for its credential before release ([`crate::net_echo`]); the
+/// warning names the connection, the count and the forms.
+pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
     args: &Args,
     jq_clock: JqClock,
-    (deadline, secrets): (Option<std::time::Duration>, &RequestSecrets),
+    call: (
+        Option<std::time::Duration>,
+        &RequestSecrets,
+        Option<&nika_kernel::http::CallConnection>,
+    ),
+) -> (BuiltinOutcome, Option<String>) {
+    let (deadline, secrets, connection) = call;
+    // A connection fetch calls the URL its path resolves to; the echo scan then reads the raw
+    // response first (a status kept as data stays masked), and the extracted value last.
+    let bound = match connection_url(args, connection) {
+        Ok(bound) => bound,
+        Err(refused) => return (Err(refused), None),
+    };
+    let url = match bound
+        .as_deref()
+        .map_or_else(|| req_str(args, "url", "NIKA-BUILTIN-FETCH-001"), Ok)
+    {
+        Ok(url) => url,
+        Err(refused) => return (Err(refused), None),
+    };
+    let connection = connection.filter(|_| bound.is_some());
+    let echo = crate::net_echo::Echo::for_call(args, connection);
+    let call = FetchCall {
+        url,
+        deadline,
+        secrets,
+        connection,
+        echo: echo.as_ref(),
+    };
+    match fetch_value(http, fs, boundary, args, jq_clock, call).await {
+        Ok(value) => match &echo {
+            Some(echo) => echo.release(value),
+            None => (Ok(value), None),
+        },
+        // A failure's text can carry the response too: it is scanned before the workflow reads it.
+        Err(failure) => match &echo {
+            Some(echo) => echo.release_failure(failure),
+            None => (Err(failure), None),
+        },
+    }
+}
+
+/// One fetch as [`fetch_with_echo`] prepared it: its URL (the connection's resolved one, or
+/// `url:`), the task's deadline, the run's secrets, the connection it is bound to, and its scan.
+struct FetchCall<'a> {
+    url: &'a str,
+    deadline: Option<std::time::Duration>,
+    secrets: &'a RequestSecrets,
+    connection: Option<&'a nika_kernel::http::CallConnection>,
+    echo: Option<&'a crate::net_echo::Echo>,
+}
+
+async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+    http: &H,
+    fs: &F,
+    boundary: &FsBoundary,
+    args: &Args,
+    jq_clock: JqClock,
+    call: FetchCall<'_>,
 ) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-FETCH-001";
-    let url = req_str(args, "url", C)?;
+    let FetchCall {
+        url,
+        deadline,
+        secrets,
+        connection,
+        echo,
+    } = call;
     // The bounded-crawl family owns its arg surface and output shape.
     if args.contains_key("traverse") {
         return crate::net_traverse::traverse(http, url, args).await;
@@ -163,6 +375,9 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         request.timeout = Some(deadline);
     }
     request.secrets = secrets.clone();
+    if let Some(connection) = connection {
+        bind_connection(&mut request, connection);
+    }
     let retry_safe = effect_safe_retry(&method, &request);
     // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
     // else to .post() — but a test double serves both identically and the
@@ -174,23 +389,15 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         _ => http.post(request).await,
     }
     .map_err(|e| request_failure(C, &e, url, (retry_safe, deadline)))?;
+    let response = crate::net_echo::Echo::mask_maybe(echo, response);
 
     if !response_policy.admits(response.status) {
-        // `details.status_code` carries the status (stdlib §fetch ·
-        // normative) — branching on 403 vs 429 must never mean parsing
-        // the human message.
-        return Err(response_policy.annotate(
-            BuiltinFailure::new(
-                C,
-                format!(
-                    "HTTP {} from {}",
-                    response.status,
-                    crate::wire::redact_url(url)
-                ),
-            )
-            .with_transient(retry_safe && is_transient_status(response.status))
-            .with_details(serde_json::json!({ "status_code": response.status })),
+        return Err(status_refusal(
+            C,
+            &response_policy,
             response.status,
+            url,
+            retry_safe,
         ));
     }
 
@@ -227,6 +434,27 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         .and_then(|result| result)
         .map_err(|failure| response_policy.annotate(failure, response.status))?;
     Ok(response_policy.finish(&response, body))
+}
+
+/// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
+/// carries the status (stdlib §fetch · normative): branching on 403 vs 429 must never mean parsing
+/// the human message.
+fn status_refusal(
+    code: &'static str,
+    policy: &response::Policy,
+    status: u16,
+    url: &str,
+    retry_safe: bool,
+) -> BuiltinFailure {
+    policy.annotate(
+        BuiltinFailure::new(
+            code,
+            format!("HTTP {status} from {}", crate::wire::redact_url(url)),
+        )
+        .with_transient(retry_safe && is_transient_status(status))
+        .with_details(serde_json::json!({ "status_code": status })),
+        status,
+    )
 }
 
 /// Validate extraction pairings before any request, including resolved dynamic modes.
@@ -373,7 +601,7 @@ pub(crate) async fn fetch<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>
         boundary,
         args,
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default()),
+        (None, &RequestSecrets::default(), None),
     )
     .await
 }

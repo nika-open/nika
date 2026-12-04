@@ -630,6 +630,71 @@ impl<T> tracing::instrument::WithSubscriber for nika_runtime::config::RuntimeCon
 impl<T> typenum::type_operators::Same for nika_runtime::config::RuntimeConfig
 pub type nika_runtime::config::RuntimeConfig::Output = T
 pub fn nika_runtime::config::project_root_fingerprint(root: &std::path::Path) -> core::option::Option<alloc::string::String>
+pub mod nika_runtime::connections
+pub use nika_runtime::connections::ConnectionMap
+pub struct nika_runtime::connections::WithheldStores
+impl nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::around(roots: &[&std::path::Path]) -> Self
+pub fn nika_runtime::connections::WithheldStores::environ(&self) -> bool
+pub fn nika_runtime::connections::WithheldStores::extend(&mut self, other: Self)
+pub fn nika_runtime::connections::WithheldStores::files(&self) -> alloc::vec::Vec<nika_builtin::permits::WithheldFile>
+pub fn nika_runtime::connections::WithheldStores::for_run(map: &nika_vocab::project::connection_map::ConnectionMap, roots: &[&std::path::Path]) -> Self
+pub fn nika_runtime::connections::WithheldStores::holds(&self, path: &std::path::Path) -> bool
+pub fn nika_runtime::connections::WithheldStores::holds_identity(&self, identity: (u64, u64)) -> bool
+pub fn nika_runtime::connections::WithheldStores::of(map: &nika_vocab::project::connection_map::ConnectionMap) -> Self
+pub fn nika_runtime::connections::WithheldStores::projects(&self) -> alloc::vec::Vec<nika_builtin::permits::WithheldFile>
+pub fn nika_runtime::connections::WithheldStores::unread(&self) -> core::option::Option<(&std::path::Path, &str)>
+pub fn nika_runtime::connections::WithheldStores::withholds_env(&self, name: &str) -> bool
+impl core::clone::Clone for nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::clone(&self) -> nika_runtime::connections::WithheldStores
+impl core::cmp::Eq for nika_runtime::connections::WithheldStores
+impl core::cmp::PartialEq for nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::eq(&self, other: &nika_runtime::connections::WithheldStores) -> bool
+impl core::default::Default for nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::default() -> nika_runtime::connections::WithheldStores
+impl core::fmt::Debug for nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::connections::WithheldStores
+impl<D> owo_colors::OwoColorize for nika_runtime::connections::WithheldStores
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::connections::WithheldStores where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::connections::WithheldStores where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::connections::WithheldStores where U: core::convert::From<T>
+pub fn nika_runtime::connections::WithheldStores::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::connections::WithheldStores where U: core::convert::Into<T>
+pub type nika_runtime::connections::WithheldStores::Error = core::convert::Infallible
+pub fn nika_runtime::connections::WithheldStores::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::connections::WithheldStores where U: core::convert::TryFrom<T>
+pub type nika_runtime::connections::WithheldStores::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::connections::WithheldStores::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::connections::WithheldStores where T: core::clone::Clone
+pub type nika_runtime::connections::WithheldStores::Owned = T
+pub fn nika_runtime::connections::WithheldStores::clone_into(&self, target: &mut T)
+pub fn nika_runtime::connections::WithheldStores::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::connections::WithheldStores where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::connections::WithheldStores where T: ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::connections::WithheldStores where T: ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::connections::WithheldStores where T: core::clone::Clone
+pub unsafe fn nika_runtime::connections::WithheldStores::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::connections::WithheldStores
+pub fn nika_runtime::connections::WithheldStores::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::connections::WithheldStores where T: core::clone::Clone
+pub fn nika_runtime::connections::WithheldStores::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::connections::WithheldStores where T: 'static
+pub fn nika_runtime::connections::WithheldStores::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::connections::WithheldStores where T: ?core::marker::Sized
+pub fn nika_runtime::connections::WithheldStores::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::connections::WithheldStores::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::connections::WithheldStores
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::connections::WithheldStores
+impl<T> typenum::type_operators::Same for nika_runtime::connections::WithheldStores
+pub type nika_runtime::connections::WithheldStores::Output = T
+pub fn nika_runtime::connections::discover_for(folder: &std::path::Path) -> nika_vocab::project::connection_map::ConnectionMap
+pub fn nika_runtime::connections::discover_for_workflow(path: &str) -> nika_vocab::project::connection_map::ConnectionMap
 pub mod nika_runtime::cost_choice
 pub use nika_runtime::cost_choice::CapEvidence
 pub use nika_runtime::cost_choice::CostHostEvidence
@@ -1252,6 +1317,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_access_probes(self, probes:
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_boot_access_fields(self, fields: alloc::vec::Vec<(&'static str, nika_types::resource::Value)>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_cancel(self, cancel: nika_types::cancel::CancelCtx) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_child_closures(self, closures: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_connections(self, connections: nika_vocab::project::connection_map::ConnectionMap) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_harness_seat_id(self, id: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_input_origins(self, origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_inspect(self, cell: alloc::sync::Arc<nika_builtin::live::LiveInspect>) -> Self
@@ -1272,6 +1338,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256(self, hex: al
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256_lf(self, hex: alloc::string::String) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_value_bound(self, bound: alloc::sync::Arc<nika_dataflow::bound::ValueBound>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_var_overrides(self, overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_withheld(self, stores: nika_runtime::connections::WithheldStores) -> Self
 impl<S, T, H, P, D, C> nika_runtime::Runtime<S, T, H, P, D, C>
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_child_runner(self, runner: alloc::sync::Arc<dyn nika_runtime::child::ChildRunner>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_run_depth(self, depth: u32) -> Self
@@ -1457,12 +1524,14 @@ pub fn nika_runtime::budget_floor_refusal_remaining(wf: &nika_schema::raw::workf
 pub fn nika_runtime::budget_floor_refusal_seated(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, seated_on_harness: bool) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::capabilities_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_runtime::compose::RuntimeCapabilities
 pub fn nika_runtime::first_modelless_task(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<&str>
+pub fn nika_runtime::harness_agents(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_runtime::modelless_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::plan_refusal(plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::production_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::ProdRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_runtime::project_root_fingerprint(root: &std::path::Path) -> core::option::Option<alloc::string::String>
 pub fn nika_runtime::remaining_cost<'c>(cost: &'c nika_check::cost::CostCeiling, settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> alloc::borrow::Cow<'c, nika_check::cost::CostCeiling>
 pub fn nika_runtime::required_inputs_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
+pub fn nika_runtime::seated_file_credential(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<alloc::string::String>
 pub fn nika_runtime::seated_on_harness(wf: &nika_schema::raw::workflow::RawWorkflow, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), plan: &nika_providers::plan::ExecutionAccessPlan) -> bool
 pub fn nika_runtime::simulated_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::SimRuntime, nika_kernel_core::io::http::HttpError>
 pub fn nika_runtime::unbounded_breakdown(cost: &nika_check::cost::CostCeiling) -> alloc::string::String

@@ -53,6 +53,10 @@ pub struct ArmRegistry {
     /// · judged by the project reader.
     #[serde(default, rename = "registry")]
     _registry: Option<serde::de::IgnoredAny>,
+    /// Another rung of the SAME file — `connections:` (ADR-157, the APIs the project calls with a
+    /// credential its operator holds). Admitted opaque · judged by the project reader.
+    #[serde(default, rename = "connections")]
+    _connections: Option<serde::de::IgnoredAny>,
 }
 
 impl ArmRegistry {

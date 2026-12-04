@@ -267,9 +267,37 @@ fn closer_line(code: &str) -> &'static str {
              templated program name and a non-zero exit status are the RUN's \
              verdict — an exit status can never be a check-time finding."
         }
+        // ADR-157: a literal connection path is check's; a templated one and a redirect
+        // off the connection's origin are judged before their request.
+        "NIKA-SEC-017" => {
+            "`nika check` refuses a literal `path:` that leaves the connection's base; a \
+             templated path is judged at RUN before its request, and a redirect off the \
+             connection's origin is refused at RUN before the hop is contacted."
+        }
+        // ADR-157: check judges the binding and the store by spelling; the run judges the store
+        // again by file identity, and refuses a harness seat beside a file credential.
+        "NIKA-AUTH-012" => AUTH_STORE_CLOSER,
+        // ADR-157: what a server sends back exists only at run.
+        "NIKA-SEC-019" => {
+            "This is the RUN's verdict: `nika check` cannot know what a server sends back. \
+             Under the default `on_echo: mask` the echo is masked as `***` and the run line \
+             warns; `on_echo: fail` refuses the response instead."
+        }
         _ => "`nika check` catches this before a run ever starts.",
     }
 }
+
+/// ADR-157 · what check refuses for a credential store, what the run refuses again, and what a
+/// harness seat still reaches.
+const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credential store the workflow names; the \
+         RUN judges the store again by file identity (a declared `file` secret, a builtin \
+         read or write, whatever the spelling, and the file each one actually opened), and \
+         refuses an `exec:` whose jail binds a credential file, a stdio MCP server or a \
+         harness seat beside a `file` credential, before the prologue or the call. The engine \
+         reaches only stdio MCP servers today, so every `mcp:` tool counts. A seat still runs as the \
+         user, unconfined: it can read any file the user can and the engine's environment \
+         (`/proc/<ppid>/environ`, `ps eww`). The seat rule narrows that exposure; it does \
+         not close it.";
 
 /// The closer of a class check cannot raise, or raises only in part (NIK-402): the run's
 /// verdict, never « `nika check` catches this ».
@@ -1005,6 +1033,68 @@ mod tests {
             assert!(
                 rows.iter().any(|row| row.code == *code),
                 "{code} left the canon"
+            );
+        }
+    }
+
+    /// ADR-157: the connection codes say where each is judged. An echo exists only at run; a
+    /// templated path and a redirect leave the base only at run; FETCH-002 has its lesson, the
+    /// not-wired surfaces named; the static classes keep the strong closer.
+    #[test]
+    fn the_connection_codes_say_where_they_are_judged() {
+        let echo = run("NIKA-SEC-019");
+        assert_eq!(echo.code, exit::OK);
+        assert!(
+            !echo.text.contains("catches this before a run ever starts"),
+            "{}",
+            echo.text
+        );
+        assert!(echo.text.contains("RUN's verdict") && echo.text.contains("on_echo: fail"));
+        let leaves = run("NIKA-SEC-017");
+        assert!(
+            !leaves
+                .text
+                .contains("catches this before a run ever starts"),
+            "{}",
+            leaves.text
+        );
+        assert!(
+            leaves.text.contains("templated path is judged at RUN"),
+            "{}",
+            leaves.text
+        );
+        let fetch = run("NIKA-BUILTIN-FETCH-002");
+        assert_eq!(fetch.code, exit::OK);
+        assert!(!fetch.text.contains("holds no lesson"), "{}", fetch.text);
+        assert!(
+            fetch.text.contains("`connection` with `url`") && fetch.text.contains("`agent:` task"),
+            "{}",
+            fetch.text
+        );
+        // AUTH-012 is judged at check by spelling and again at run by file identity, and a
+        // harness seat beside a file credential is refused at admission: never "check only".
+        let store = run("NIKA-AUTH-012");
+        assert!(
+            !store.text.contains("catches this before a run ever starts"),
+            "{}",
+            store.text
+        );
+        assert!(store.text.contains("file identity"), "{}", store.text);
+        for said in [
+            "stdio MCP server",
+            "exec:",
+            "does \n             not close it",
+        ] {
+            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = store.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(text.contains(&said), "{said}: {}", store.text);
+        }
+        for code in ["NIKA-PARSE-029", "NIKA-SEC-018"] {
+            let card = run(code);
+            assert_eq!(card.code, exit::OK, "{code}");
+            assert!(
+                card.text.contains("catches this before a run ever starts"),
+                "{code}"
             );
         }
     }

@@ -108,6 +108,38 @@ impl Permits {
             })
         })
     }
+
+    /// Whether the OS jail derived from this boundary would let a SUBPROCESS write `path`: the
+    /// literal prefix of each `permits.fs.write` grant, bound as a subtree, as
+    /// [`Self::jail_admits_read`] reads the read grants.
+    #[must_use]
+    pub fn jail_admits_write(&self, path: &str) -> bool {
+        self.fs
+            .as_ref()
+            .is_some_and(|fs| fs.write.iter().any(|g| bound_subtree_admits(g, path)))
+    }
+}
+
+/// The subtree the OS jail binds for one fs grant: everything before the first `*`, trimmed back
+/// to a directory boundary, or the whole grant when it has no `*`. `None` when nothing literal
+/// is left (the launchers skip such a grant).
+#[must_use]
+pub fn jail_prefix(glob: &str) -> Option<&str> {
+    let cut = glob.find('*').unwrap_or(glob.len());
+    let head = &glob[..cut];
+    let prefix = match head.rfind('/') {
+        Some(slash) if cut < glob.len() => &head[..slash],
+        _ => head,
+    };
+    (!prefix.is_empty()).then_some(prefix)
+}
+
+/// Whether a jail that binds the absolute folder `prefix` reaches a process environment that
+/// Linux serves under `/proc`: `/proc` itself, an ancestor of it (`/`), or a folder under it.
+#[must_use]
+pub fn binds_proc(prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    prefix.is_empty() || prefix == "/proc" || prefix.starts_with("/proc/")
 }
 
 /// Expand a `~/` or `$HOME/` fs grant against the operator `home`.
@@ -189,15 +221,9 @@ pub(crate) fn path_glob_matches(glob: &str, path: &str) -> bool {
 /// regression introduced here). The rule is four lines and pinned by this
 /// module's tests against the launchers' own examples.
 fn bound_subtree_admits(glob: &str, path: &str) -> bool {
-    let cut = glob.find('*').unwrap_or(glob.len());
-    let head = &glob[..cut];
-    let prefix = match head.rfind('/') {
-        Some(slash) if cut < glob.len() => &head[..slash],
-        _ => head,
-    };
-    if prefix.is_empty() {
+    let Some(prefix) = jail_prefix(glob) else {
         return false; // no literal prefix — the launchers skip the grant
-    }
+    };
     let path = lexically_normalize(path);
     let prefix = lexically_normalize(prefix);
     if prefix.is_empty() {

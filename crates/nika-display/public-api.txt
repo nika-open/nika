@@ -3395,6 +3395,10 @@ pub fn nika_display::state::RunView::cleanup_task(&self, event: &nika_event::eve
 pub fn nika_display::state::RunView::main_task_count(&self) -> usize
 impl nika_display::state::RunView
 pub fn nika_display::state::RunView::harness_tool_calls(&self, task: &str) -> core::option::Option<&str>
+impl nika_display::state::RunView
+pub fn nika_display::state::RunView::in_flight(&self) -> core::option::Option<(&str, u64)>
+pub fn nika_display::state::RunView::set_live_now(&mut self, now_ms: i64) -> bool
+pub fn nika_display::state::RunView::set_prompt_tasks(&mut self, tasks: alloc::collections::btree::set::BTreeSet<alloc::string::String>)
 impl core::default::Default for nika_display::state::RunView
 pub fn nika_display::state::RunView::default() -> nika_display::state::RunView
 impl core::fmt::Debug for nika_display::state::RunView

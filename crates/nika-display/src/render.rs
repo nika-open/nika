@@ -47,7 +47,9 @@ pub fn frame_with_outputs(view: &RunView, theme: &Theme, tick: usize) -> Vec<Str
 /// `⇉` between waves. Repainted every tick, so the running node's
 /// spinner turns INSIDE the map. Interactive surface only (accents ·
 /// a plan · more than one task); wide runs drop the ids and keep the
-/// chips so the map never wraps.
+/// chips so the map never wraps. A live `nika run` never shows this line:
+/// its sink draws the wire map (`external_map`), and that map is the one
+/// that draws the task the live clock names (#2010).
 fn map_line(view: &RunView, theme: Theme, tick: usize) -> Option<String> {
     if !theme.accents || view.external_map || view.rows().len() < 2 {
         return None;
@@ -152,12 +154,21 @@ fn frame_impl(view: &RunView, theme: &Theme, tick: usize, outputs: bool) -> Vec<
     // live elapsed, and `∥` marks wave-siblings that actually overlapped.
     // Never-ran rows speak their REASON (`cache hit (resume)` · `when:
     // false` · `blocked · <task> failed`) through the display-note map.
+    // The task the live clock draws running (#2010), read ONCE per frame:
+    // its row's glyph and its timer both ask the same answer.
+    let live = view.in_flight();
+    let live_id = live.map(|(id, _)| id);
+    let live_ran = |row: &TaskRow| live.filter(|(id, _)| *id == row.id).map(|(_, ran)| ran);
     if let Some(map) = map_line(view, *theme, tick) {
         lines.push(map);
     }
     let width = view.rows().iter().map(|r| r.id.len()).max().unwrap_or(8);
     let marks = lane_marks(view);
-    let times: Vec<Option<String>> = view.rows().iter().map(|r| row_wall(r, view)).collect();
+    let times: Vec<Option<String>> = view
+        .rows()
+        .iter()
+        .map(|r| row_wall(r, view, live_ran(r)))
+        .collect();
     let notes: Vec<String> = view.rows().iter().map(|r| display_note(r, view)).collect();
     let note_w = notes
         .iter()
@@ -180,7 +191,7 @@ fn frame_impl(view: &RunView, theme: &Theme, tick: usize, outputs: bool) -> Vec<
         };
         lines.push(task_line(
             row,
-            (view, &notes[i]),
+            (view, &notes[i], live_id == Some(row.id.as_str())),
             theme,
             tick,
             (width, note_w, time_w),
@@ -395,7 +406,7 @@ fn meter_line(view: &RunView, theme: &Theme) -> String {
         n => format!("{n} recovered · "),
     };
     #[allow(clippy::cast_precision_loss)] // display-only seconds
-    let secs = view.elapsed_ms as f64 / 1000.0;
+    let secs = view.shown_elapsed_ms() as f64 / 1000.0;
     let meter = format!(
         "── {}/{} done · {failed}{blocked}{repaired}{cost} · elapsed {secs:.1}s ",
         view.done_count(),
@@ -440,7 +451,8 @@ pub fn stream_settled_line(
     let (i, row) = view.rows().iter().enumerate().find(|(_, r)| r.id == task)?;
     let id_w = view.rows().iter().map(|r| r.id.len()).max().unwrap_or(8);
     let note = display_note(row, view);
-    let time = row_wall(row, view);
+    // A settled row is never the task the live clock draws running.
+    let time = row_wall(row, view, None);
     let time_w = time.as_ref().map_or(0, |t| t.chars().count());
     let mark = lane_marks(view).get(i).copied().unwrap_or(false);
     let tail = if outputs {
@@ -450,7 +462,7 @@ pub fn stream_settled_line(
     };
     Some(task_line(
         row,
-        (view, &note),
+        (view, &note, false),
         theme,
         0,
         (id_w, note.chars().count(), time_w),
@@ -527,7 +539,13 @@ fn plain_totals_line(view: &RunView, theme: &Theme) -> String {
 /// runtime-measured `duration_ms` · else the stamp span), a running or
 /// retrying row's LIVE elapsed against the latest stamp the fold has
 /// seen. Rows that never ran show nothing — never an invented number.
-fn row_wall(row: &TaskRow, view: &RunView) -> Option<String> {
+/// `live` is how long the live clock has drawn this row running (#2010):
+/// its own timer, from its wave's dispatch, while the stream is still
+/// mute about it.
+fn row_wall(row: &TaskRow, view: &RunView, live: Option<u64>) -> Option<String> {
+    if let Some(ran) = live {
+        return Some(fmt_wall_ms(ran));
+    }
     match row.state {
         TaskState::Ok | TaskState::Failed => row.wall_ms().map(fmt_wall_ms),
         // A paused gate reads like a running row frozen at the pause
@@ -639,17 +657,19 @@ fn display_note(row: &TaskRow, view: &RunView) -> String {
 /// the skip it is ([`RunView::skipped_upstream`]), never as a block.
 // `&Theme` to match the `task_line` borrow that threads it here.
 #[allow(clippy::trivially_copy_pass_by_ref)]
-fn row_glyph(row: &TaskRow, view: &RunView, theme: &Theme, tick: usize) -> String {
+fn row_glyph(row: &TaskRow, (view, live): (&RunView, bool), theme: &Theme, tick: usize) -> String {
     if row.cached || view.skipped_upstream(&row.id).is_some() {
         return theme.glyph(TaskState::Skipped, tick);
     }
     // A RUNNING row animates in its verb's OWN motion (the website's
     // tile vocabulary: sampling · scanline · roundtrip · orbit), verb
     // from the started note — the same derivation as the chip column.
-    if row.state == TaskState::Running && theme.animate && !theme.ascii {
+    // `live`: the task the live clock draws running (#2010) wears the
+    // running glyph.
+    if (row.state == TaskState::Running || live) && theme.animate && !theme.ascii {
         return theme.verb_spin(row_verb(row), tick);
     }
-    theme.glyph(row.state, tick)
+    theme.glyph(if live { TaskState::Running } else { row.state }, tick)
 }
 
 /// The verb word out of a row's started note (`infer · <model>` …).
@@ -671,7 +691,7 @@ fn row_verb(row: &TaskRow) -> Option<&str> {
 #[allow(clippy::trivially_copy_pass_by_ref, clippy::too_many_arguments)]
 fn task_line(
     row: &TaskRow,
-    (view, display_note): (&RunView, &str),
+    (view, display_note, clocked): (&RunView, &str, bool),
     theme: &Theme,
     tick: usize,
     (id_w, note_w, time_w): (usize, usize, usize),
@@ -708,10 +728,10 @@ fn task_line(
             format!(
                 "{}{}",
                 if theme.ascii { ">" } else { "↳" },
-                row_glyph(row, view, theme, tick)
+                row_glyph(row, (view, clocked), theme, tick)
             )
         } else {
-            row_glyph(row, view, theme, tick)
+            row_glyph(row, (view, clocked), theme, tick)
         },
         row.id,
         theme.paint(Role::Dim, &note),

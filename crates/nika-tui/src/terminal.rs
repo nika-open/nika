@@ -75,6 +75,19 @@ fn printable(text: &str) -> String {
     text.chars().filter(|ch| !ch.is_control()).collect()
 }
 
+/// The terminal window's height in rows: a reading, nothing switched on. `None` when it cannot
+/// be read (no terminal behind the process, a platform crossterm does not ask) or reads zero (a
+/// pseudo-terminal nobody sized). The live `nika run` view asks it before each timer redraw: a
+/// frame taller than the window cannot be redrawn in place, and every redraw would push its
+/// overflow into the scrollback.
+#[must_use]
+pub fn window_rows() -> Option<u16> {
+    crossterm::terminal::window_size()
+        .ok()
+        .map(|size| size.rows)
+        .filter(|rows| *rows > 0)
+}
+
 /// The inline viewport height the shell asks for at entry: the live area
 /// (pending block · composer · status) grows and shrinks inside it.
 pub const INLINE_HEIGHT: u16 = 12;

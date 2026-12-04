@@ -25,7 +25,9 @@ use nika_kernel::ai::harness::HarnessError;
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_types::access::{AccessProtocol, AccessRequirement};
 
-pub use nika_harness::offer::cut_on_char_boundary;
+pub use nika_harness::offer::{
+    MAX_OFFERED_VALUE_BYTES, cut_on_char_boundary, public_reason, token, tokens,
+};
 pub use nika_harness::{EffortOffer, ModelOffer, OfferProfile, ServiceTierOffer, SessionOffer};
 
 /// One session a workflow opens on its declared route: the shape, the model

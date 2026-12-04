@@ -34,6 +34,11 @@ pub(crate) use crate::probe::{
 use nika_providers::probe::{ExecutionLocus, KeyAuth};
 
 mod local_models;
+/// How `--seats` refuses, in every build: in words, or as one JSON object.
+mod seat_refusal;
+/// `nika doctor --seats` (#2018): what each signed-in seat offers, read without a prompt.
+#[cfg(feature = "access-harness")]
+pub mod seats;
 
 #[cfg(test)]
 use doctor_view::LABEL_COL;
@@ -1357,6 +1362,20 @@ pub fn redact_userinfo(url: &str) -> String {
 #[must_use]
 pub fn run(ping: bool, json: bool, verbose: bool, theme: Theme) -> VerbOutput {
     run_with(ping, json, verbose, theme, Vec::new())
+}
+
+/// `nika doctor --seats` in a build without agent seats (no `access-harness`
+/// feature): exit 3 with a sentence that says so, or with `json` the
+/// `nika/seat-offers@1` refusal object, never the offline doctor in its place.
+#[must_use]
+pub fn seats_unavailable(json: bool) -> VerbOutput {
+    let refusal = seat_refusal::Refusal {
+        code: nika_error::codes::NIKA_1803.to_string(),
+        reason: "this build of nika has no agent seats (it was built without the \
+                 `access-harness` feature): `--seats` has no seat to read"
+            .to_owned(),
+    };
+    seat_refusal::refuse(&refusal, json)
 }
 
 /// [`run`] with findings the CALLER observed — the resident's line rides

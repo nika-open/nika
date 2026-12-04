@@ -33,8 +33,12 @@ use crate::authoring::acp::Completion;
 pub const MAX_OFFERED_VALUES: usize = 64;
 
 /// How long one kept value may be, in bytes. A longer one is counted as
-/// omitted: a model or effort id is a short token, never a text.
+/// omitted: a model or effort id is a short token, never a text. It is also
+/// the longest [`token`] a reader carries.
 pub const MAX_OFFERED_VALUE_BYTES: usize = 160;
+
+/// The longest reason a reader shows ([`public_reason`]), in bytes.
+pub const MAX_REASON_BYTES: usize = 240;
 
 /// The session shape an offer is read on: the two shapes a workflow's tasks
 /// run in on a harness route.
@@ -228,6 +232,62 @@ pub fn bounded(listed: Vec<String>) -> (Vec<String>, usize) {
     (kept, omitted)
 }
 
+/// A value an adapter listed (a model id, an effort, an option id, an
+/// adapter name or release), carried only as a short graphic-ASCII token:
+/// not empty, at most [`MAX_OFFERED_VALUE_BYTES`] bytes, no space, no
+/// control and no character outside ASCII. Anything else is `None`, never
+/// a text the adapter wrote. `nika serve` and `nika doctor --seats` both
+/// carry an offer through this one judgment.
+#[must_use]
+pub fn token(value: &str) -> Option<String> {
+    (!value.is_empty()
+        && value.len() <= MAX_OFFERED_VALUE_BYTES
+        && value.bytes().all(|byte| byte.is_ascii_graphic()))
+    .then(|| value.to_owned())
+}
+
+/// The [`token`]s of `values`, in order, and how many were not carried on
+/// top of the `already` the reading left out.
+#[must_use]
+pub fn tokens(values: &[String], already: usize) -> (Vec<String>, usize) {
+    let kept: Vec<String> = values.iter().filter_map(|value| token(value)).collect();
+    let omitted = already + (values.len() - kept.len());
+    (kept, omitted)
+}
+
+/// A reason as a reader may see it: the engine's sentence without any path
+/// in it, at most [`MAX_REASON_BYTES`] bytes. A harness names commands and
+/// directories between quotes, so a word that is a path once its opening
+/// quote or bracket is set aside is dropped, as is a bare one. The words
+/// are joined by single spaces, so no line break or tab survives; any other
+/// character is kept, so a surface that prints the reason to a terminal or
+/// into a document cleans its controls itself. The cut never splits a
+/// character.
+#[must_use]
+pub fn public_reason(raw: &str) -> String {
+    let mut out = String::new();
+    for word in raw.split_whitespace() {
+        let bare = word.trim_start_matches(['`', '"', '\'', '(', '[', '<']);
+        if bare.starts_with('/')
+            || bare.starts_with("~/")
+            || bare.starts_with("./")
+            || bare.starts_with("../")
+            || bare.contains(":\\")
+        {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.len() >= MAX_REASON_BYTES {
+            cut_on_char_boundary(&mut out, MAX_REASON_BYTES);
+            break;
+        }
+    }
+    out
+}
+
 /// Cut `text` to at most `max` bytes on a character boundary: a character the bound would
 /// split is dropped whole, never halved. Shorter text is left as it is.
 pub fn cut_on_char_boundary(text: &mut String, max: usize) {
@@ -324,6 +384,51 @@ mod tests {
         ]);
         assert_eq!(kept, vec!["gpt-5.5".to_owned(), exact]);
         assert_eq!(omitted, 2);
+    }
+
+    #[test]
+    fn a_token_is_short_graphic_ascii_and_nothing_else() {
+        assert_eq!(
+            token("gpt-6-astra[high]").as_deref(),
+            Some("gpt-6-astra[high]")
+        );
+        assert_eq!(token(""), None);
+        assert_eq!(token("two words"), None);
+        assert_eq!(token("modèle"), None);
+        for control in ['\u{1b}', '\u{7f}', '\u{9b}', '\u{202e}', '\u{200b}'] {
+            assert_eq!(token(&format!("gpt{control}x")), None, "{control:?}");
+        }
+        let exact = "m".repeat(MAX_OFFERED_VALUE_BYTES);
+        assert_eq!(token(&exact), Some(exact.clone()));
+        assert_eq!(token(&format!("{exact}m")), None);
+        assert_eq!(
+            tokens(&["low".to_owned(), "a b".to_owned(), "high".to_owned()], 2),
+            (vec!["low".to_owned(), "high".to_owned()], 3)
+        );
+    }
+
+    #[test]
+    fn a_public_reason_drops_paths_and_line_breaks_and_stops_at_its_bound() {
+        assert_eq!(
+            public_reason("cannot spawn `/opt/x/codex-acp`:\n  no such (~/file) here"),
+            "cannot spawn no such here"
+        );
+        assert_eq!(public_reason("at C:\\Users\\x now"), "at now");
+        let long = public_reason(&"word ".repeat(200));
+        assert!(long.len() <= MAX_REASON_BYTES, "{}", long.len());
+    }
+
+    #[test]
+    fn a_public_reason_never_cuts_inside_a_character() {
+        // 239 ASCII bytes, then a three-byte character across the bound: the
+        // cut drops it whole.
+        let raw = format!("{}€ tail", "a".repeat(MAX_REASON_BYTES - 1));
+        let reason = public_reason(&raw);
+        assert_eq!(reason, "a".repeat(MAX_REASON_BYTES - 1));
+        let wide = "€".repeat(4 * MAX_REASON_BYTES);
+        let reason = public_reason(&wide);
+        assert!(reason.len() <= MAX_REASON_BYTES, "{}", reason.len());
+        assert!(reason.chars().all(|c| c == '€'));
     }
 
     #[test]

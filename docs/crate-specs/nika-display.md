@@ -71,7 +71,7 @@ the `nika-dap` and `nika-cap` descents at the same wall.
 
 ```text
 pub mod state    { RunView · TaskRow · TaskState · str_field }
-pub mod render   { frame · stream_header · stream_settled_line · stream_summary }
+pub mod render   { frame · stream_header · stream_settled_line · stream_summary · is_format_char }
 pub mod theme    { Theme · Role }
 pub mod format   { the ONE cost/duration/size formatter vocabulary }
 pub mod flow     { Interval · interval_of · lane_marks · heat_bucket }
@@ -157,6 +157,8 @@ nothing, and a notice whose words are blank, hold a control, whitespace or forma
 character other than the space, or exceed 256 and 1,000 characters is not printed;
 the count still names it. The kernel's `text::invisible` contains every format
 character `render::is_format_char` refuses, so a line the run recorded prints.
+`render::is_format_char` is public so `nika doctor --seats` replaces the same characters
+in adapter text: one table, not a copy.
 
 ## Seat tool-call rows
 

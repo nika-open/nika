@@ -773,4 +773,32 @@ mod tests {
         let empty: vec::Vec<String> = vec![];
         assert!(!loopback_declassified(&empty, "localhost"));
     }
+
+    /// The transport keeps its routing, client-address and framing headers on
+    /// a connection request in any case, with `_` read as `-` and padding
+    /// trimmed; the `X-Forwarded-` family counts by its prefix. Every other
+    /// header stays the author's, a near miss of that prefix included.
+    #[test]
+    fn a_connection_request_keeps_the_transport_headers_in_any_spelling() {
+        for kept in [
+            "host",
+            "Host",
+            " Transfer-Encoding ",
+            "x-forwarded",
+            "X-Forwarded-For",
+            "x_forwarded_host",
+            "X-HTTP-Method-Override",
+        ] {
+            assert!(is_kept_connection_header(kept), "{kept:?} is kept");
+        }
+        for free in [
+            "authorization",
+            "Content-Type",
+            "accept",
+            "x-api-key",
+            "x-forwardedfor",
+        ] {
+            assert!(!is_kept_connection_header(free), "{free:?} is the author's");
+        }
+    }
 }

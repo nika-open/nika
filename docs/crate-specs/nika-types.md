@@ -213,23 +213,96 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 | Total LOC (src) | 2,862 |
 | Files | 16 |
 | Tests | ~200 (inline) |
-| Mutation score | **measured 2026-06-10** · 213/219 viable caught · 6 equivalent-mutant exemptions (see below) |
+| Mutation score | **measured 2026-12-04** · 1262/1294 viable caught (1401 mutants, 107 unviable) · 32 survivors, each an equivalent or a non-terminating mutant listed in the Gate-5 exemption budget below |
 | Clippy warnings | 0 |
 | Doc warnings | 0 |
 | Unwraps in src | 0 (test-only) |
 | Forward-compat ratchet | `#[non_exhaustive]` on most enums; partial on structs (P0 fix in B.8) |
 
-<!-- GATE5-EXEMPT: 6 -->
-<!-- ^ SSOT for scripts/ci/check-mutation-floor.sh BUDGET mode (reproducible).
-     MEASURED 2026-06-10 · `cargo mutants -p nika-types -- --lib` → 24 real
-     survivors killed (timestamp/cost/id/memory/trust targeted tests). The 6
-     remaining are EQUIVALENT mutants, not test gaps:
-       - timestamp.rs `> → >=` in the 4 saturating clamps (from_unix_ms,
-         WallDuration::from_micros/millis/secs): identical at the boundary —
-         when `v == max`, both `>` and `>=` yield `max`.
-       - timestamp.rs civil_from_days `z<0` negative-branch (2 mutants on
-         `z - 146_096`): unreachable for the Timestamp type's ±292-year range
-         (z = days + 719_468 stays positive for all realistic instants). -->
+<!-- GATE5-EXEMPT: 32 -->
+<!-- ^ SSOT for scripts/ci/check-mutation-floor.sh BUDGET mode: the number of
+     survivors listed in the budget below, and nothing else. -->
+
+### Gate-5 exemption budget (survivors ≤ 32 · two classes no lib-test can fail)
+
+Current measurement (2026-12-04 · cargo-mutants 27.0.0): **1262/1294 viable
+caught** · 1401 mutants, 107 unviable · 32 survivors. The survivors are
+measured on the 13 files this change touched (`cargo mutants -p nika-types
+--timeout 10 -f <file> … -- --lib`: 987 mutants, 902 caught, 30 survivors,
+55 unviable), plus the nightly's results for the untouched files (2
+survivors). A cross-check run on the 22 untouched files read the same: 414
+mutants, 360 caught, the same 2 survivors, 52 unviable. One mutant was left out of the local run, `exec.rs:420:19 += →
+-=` (`find -L ../x` then pushes start paths without bound, a memory hazard on
+a workstation); it keeps the nightly's verdict, caught. The viable count is
+the nightly's 1206 plus the 88 viable mutants of code added after it ran
+(`access/image_bytes.rs` and `net.rs` `is_kept_connection_header`). The next
+full nightly confirms the crate-wide figure.
+
+The admission run (2026-06-10) read 213/219 with 6 survivors. The 2026-12-04 nightly read
+1149/1206 with 57 survivors against that budget of 6: the exec floor, the
+access cards, the media sniffer, the regex dialect and the cost evidence had
+grown without a test that tells 31 of those mutants apart. Those 31 are now
+killed, by value-level tests named for the behaviour they pin (the `find`
+option skips and expression start, `rm`'s `--recursive` abbreviations, `.`
+and empty path segments, the PNG first chunk, the JPEG first scan and empty
+segment, the edit distance behind the type-name hint, the cache-read bound of
+a known estimate, the `Display` of `HarnessTransport` and `SeatReadiness`,
+and others). Two of them were budgeted as equivalent until then: the
+`civil_from_days` `z - 146_096` pair is unreachable through `Timestamp`'s
+range, but the private function is pinned directly, and its table now holds
+0000-02-29 (`z = -1`), where both mutants answer 0000-03-00.
+
+The survivors below fall in two classes no lib-test can fail. The budget
+documents them and NOTHING else: a survivor outside this list is a real test
+gap, so add the killer test, do not grow the budget. The gate counts
+survivors, not identities, so this list is what a reviewer checks a changed
+survivor set against.
+
+1. **Equivalent mutants** (11): no input tells them apart.
+   - `timestamp.rs` `> → >=` in the four saturating clamps: `69:33`
+     (`Timestamp::from_unix_ms`) · `176:32` (`WallDuration::from_micros`) ·
+     `187:32` (`from_millis`) · `198:30` (`from_secs`). At `v == max`, both
+     branches yield `max`.
+   - `types/parse.rs` `regex_dialect_violation`, the skips past a class
+     opener: `161:19 += → *=` (past `[`) · `163:23 += → -=` and `+= → *=`
+     (past `^`). Inside a class, `[` and `^` are ordinary members, so reading
+     the opening `[` or the negating `^` once more as a member changes no
+     verdict.
+   - `net.rs:252:9 || → &&` in `v6_is_blocked` (`is_loopback() &&
+     is_unspecified()`): `::1` and `::` still reach the `to_ipv4()` re-check,
+     which reads them as `0.0.0.1` and `0.0.0.0`, both in `0.0.0.0/8`.
+   - `net.rs:279:9 || → &&` in `v4_is_blocked` (`is_unspecified() &&
+     is_broadcast()`): `0.0.0.0` is still refused by `o[0] == 0` and
+     `255.255.255.255` by `o[0] >= 240`.
+   - `types/mod.rs:239:36 < → <=` in `canon_num`: at `|m| = 2^53` exactly,
+     `m as i64` and `{m}` print the same digits (an `f64` displays with no
+     exponent and no `.0`).
+   - `types/fit.rs:86:23 || → &&` in `is_integerish`: every JSON integer
+     also passes the finite, zero-fraction `as_f64` branch below it.
+2. **Non-terminating mutants** (21): cargo-mutants reports
+   them as `timeout`, which this repo's floor script counts as survivors by
+   design. Each makes at least one existing lib-test loop forever: an
+   advance that no longer moves (`+= → *=` multiplies by 1, or keeps index 0
+   at 0), one that steps back into a cycle (`+= → -=`, `+ → -`), or a
+   scanner that hands back the position it was given. libtest waits for
+   every test, so no failing assertion can end the run first. A unit test
+   cannot assert termination; the timeout IS the detection.
+   - exec floor, `exec.rs` (6): `interpreter_target` `219:15` (the value
+     flag's operand) and `241:11` (the argument advance) · `find_delete_target`
+     `410:79` (a leading option), `414:19` (`-f` and its path), `416:45`
+     (`-O<level>`) and `420:19` (a start path), each `+= → *=`.
+   - regex dialect, `types/parse.rs` (9): `regex_dialect_violation` `133:15`
+     (a class member), `142:19` (an escape), `147:23` (`(?:`) and `191:11`
+     (the main advance), each `+= → *=` · `scan_brace_quantifier` replaced
+     with `Ok(0)` and with `Ok(1)` (the caller re-reads from the start or
+     from the same `{`) · `228:24 + → -` (`i - off` jumps back before the
+     brace) · `brace_quantifier_end` `249:11` and `257:15 += → *=` (the digit
+     loops).
+   - image completeness, `access/image_bytes.rs` (6): `jpeg_complete`
+     `98:16 += → *=` (fill bytes before a marker) · `scan_end` `139:16 += →
+     -=` and `+= → *=` (a scan data byte), `143:38 += → -=` (a stuffed zero
+     or a restart marker) and `144:24 += → -=` and `+= → *=` (a fill byte
+     inside scan data).
 
 
 ---
@@ -243,6 +316,7 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 | 2026-04-16 | Phase B.0 | `publish = false` lock added (commit `a4ed8c309`) |
 | 2026-04-16 | Phase B.0 unblock | Spec written retroactively to satisfy Gate 1 + hygiene vector 6 |
 | 2026-09-28 | B7 | Additive `UnpricedReason::UsageRejected` (`usage_rejected`, E17-F4): complete usage refused under a USD tariff was reported as `missing_catalog_price` |
+| 2026-12-04 | Gate 5 | The 2026-12-04 nightly read 57 survivors against a budget of 6: 31 killed by value-level lib-tests; the other 26, with the 6 non-terminating mutants of the newer `access/image_bytes.rs`, make the 32 survivors (equivalent or non-terminating) listed by name in the §8 exemption budget |
 | Phase D (planned) | Foundation v0.81 | Rename → `nika-core`, extract schema-ast types, P0 ratchets |
 
 🦋

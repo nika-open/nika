@@ -90,6 +90,11 @@ impl ToolCalls {
         sent
     }
 
+    /// The open call whose id is `id` (as bounded), when the session still follows it.
+    pub(super) fn open_call(&self, id: &str) -> Option<&HarnessToolCall> {
+        self.open.iter().find(|call| call.tool_call_id() == id)
+    }
+
     /// Every open call, in the order they were created, at the turn's end.
     pub(super) fn drain(&mut self) -> Vec<HarnessToolCall> {
         let open = std::mem::take(&mut self.open);
@@ -186,13 +191,21 @@ where
     R: AsyncRead + Unpin + Send,
     W: AsyncWrite + Unpin + Send,
 {
-    /// Send each call, in order (best effort, as every beat: a stream no one reads drops it).
+    /// Send each call, in order, each image request a call made right after it
+    /// (`image_requests.rs`); best effort, as every beat: a stream no one reads drops it.
     pub(super) async fn send_tool_calls(&mut self, calls: Vec<HarnessToolCall>) {
         for call in calls {
+            let request = self.image_requests.take(&call);
             let beat = HarnessEvent::ToolCallObserved {
                 call: Box::new(call),
             };
             let _ = self.event_tx.send(Ok(beat)).await;
+            if let Some(request) = request {
+                let beat = HarnessEvent::ImageRequestObserved {
+                    request: Box::new(request),
+                };
+                let _ = self.event_tx.send(Ok(beat)).await;
+            }
         }
     }
 

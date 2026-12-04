@@ -48,6 +48,42 @@ wave and before `run` returns. It takes received bytes only, never a
 peer-reported path. It dispatches nothing and composes nothing: seating stays in
 `nika-runtime`. The edges are L3 → L1 (`nika-fs`, `nika-blob`).
 
+### Session-folder entries in the sink
+
+An `agent_image_folder_read` frame's `harness_image_folder` and an
+`agent_image_observed` frame's `harness_image` can hold names a seat's session
+folder gave: each skipped entry's `entry`, and the `folder_entry` of an image
+read from the folder (`secret/folder_entries.rs`). On a run with secrets, each
+such name is masked by the id rule first (as the `tool_call_id` field: every
+hit of every run secret, whatever its length, as written and JSON-escaped),
+then the whole record is scrubbed as its field is. A folder record the sink
+cannot read as a JSON object is withheld whole as `***`; an image observation
+it cannot read is scrubbed as before. An image observation's `tool_call_id` and
+`request_tool_call_id` are masked by the same id rule, so an image still joins
+its call's row and the image request it names.
+
+### Seat image requests in the sink
+
+An `agent_image_request_observed` frame's `harness_image_request`
+(`secret/image_requests.rs`) is skipped by the generic scrub and rewritten by a
+pass that runs on every run, secrets or not. The record must be the kernel's
+(`HarnessImageRequest::record`): exactly its ten keys, each of its shape, the
+role its recognizer's, a text within 32,768 bytes and an id within 256, a text
+the bound cut ending with `…`, and the whole record within 262,144 bytes;
+anything else is withheld whole as `***`. Its text is never folded, cut or
+digested: every hit of every run secret, whatever its length, as written,
+JSON-escaped and across line feeds (`hits::find`), and, when the kernel's bound
+cut the text, the longest tail before its `…` that is the head of a secret from
+4 bytes (line feeds between its bytes included), are merged and masked once.
+Nothing cuts the masked text after. The id is masked as the `tool_call_id`
+field is, so the request joins its row.
+
+An `agent_session_opened` frame's `harness_session` holds the id a seat's
+application answered the opening of a session with (spec 17 §Harness sessions).
+On a run with secrets, its `session_id` is masked by the same id rule, then the
+record is scrubbed as its field is; a record the sink cannot read as a JSON
+object is withheld whole as `***`.
+
 ### Seat tool-call rows in the sink
 
 `RedactingSink` treats an `agent_tool_call_observed` frame's

@@ -52,6 +52,9 @@ type Judgment = dyn Fn(&Value) -> Result<(), HarnessError> + Send;
 pub(crate) struct StartJudge {
     adapter: String,
     judge: Option<Box<Judgment>>,
+    /// Where the row's application keeps a session's images, under the home its process runs
+    /// with, when the row names such a folder (`crate::session_folder`).
+    session_folder: Option<crate::session_folder::SessionFolder>,
 }
 
 impl StartJudge {
@@ -63,6 +66,7 @@ impl StartJudge {
         Self {
             adapter: adapter.into(),
             judge: Some(Box::new(judge)),
+            session_folder: None,
         }
     }
 
@@ -73,7 +77,24 @@ impl StartJudge {
         Self {
             adapter: adapter.into(),
             judge: None,
+            session_folder: None,
         }
+    }
+
+    /// The session's application keeps the images a session makes in `folder`: a task that
+    /// declares `images:` reads it after its turns.
+    #[must_use]
+    pub(crate) fn with_session_folder(
+        mut self,
+        folder: Option<crate::session_folder::SessionFolder>,
+    ) -> Self {
+        self.session_folder = folder;
+        self
+    }
+
+    /// The session folder the spawner named, handed to the session once.
+    pub(crate) fn take_session_folder(&mut self) -> Option<crate::session_folder::SessionFolder> {
+        self.session_folder.take()
     }
 
     /// The id of the row the spawner launched.

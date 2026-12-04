@@ -16,8 +16,9 @@ use std::task::{Context, Poll};
 use base64::Engine as _;
 use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::harness::{
-    AdapterReport, DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessImage,
-    HarnessOutcome, HarnessRequest, HarnessStopReason, TokenUsage,
+    AdapterReport, DeclaredImages, DynAgentBackend, FolderReadState, HarnessError, HarnessEvent,
+    HarnessEventStream, HarnessFolderImage, HarnessFolderRead, HarnessImage, HarnessOutcome,
+    HarnessRequest, HarnessStopReason, TokenUsage,
 };
 use nika_kernel::blob::{BlobError, BlobMetadata, BlobStoreDyn};
 use nika_kernel::{ToolErrorMeta, ToolResult};
@@ -96,6 +97,46 @@ impl AgentObserver for Seen {
     fn on_event(&self, event: &AgentEvent) {
         let mut log = self.0.lock().unwrap();
         AgentEvent::record_into(&mut log, event);
+    }
+}
+
+/// A whole baseline JPEG, 5×7, whose scan holds `seed`.
+fn jpeg(seed: u8) -> bytes::Bytes {
+    let mut bytes = [0xFF_u8, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46].to_vec();
+    bytes.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x07, 0x00, 0x05]);
+    bytes.extend_from_slice(&[0x01, 0x01, 0x11, 0x00]);
+    bytes.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+    bytes.extend_from_slice(&[0x12, seed, 0xFF, 0x00, 0x34, 0xFF, 0xD9]);
+    bytes.into()
+}
+
+/// What the read of the seat's session folder found: `images` images, or nothing for `state`.
+fn folder_read(state: FolderReadState, images: usize) -> HarnessEvent {
+    let mut read = HarnessFolderRead::unread("antigravity", state);
+    if state == FolderReadState::Read {
+        (read.listed, read.new_entries, read.images) = (images, images, images);
+    }
+    HarnessEvent::ImageFolderRead {
+        read: Box::new(read),
+    }
+}
+
+/// Image `index` the client read from the seat's session folder, as it reports one: its bytes,
+/// their type and digest, its entry, and a key that is no call's id.
+fn from_folder(index: usize, bytes: &bytes::Bytes) -> HarnessEvent {
+    let mut image = HarnessImage::new(format!("\u{0}session-folder-image-{index}"));
+    image.data = Some(bytes.clone());
+    image.received_bytes = Some(bytes.len() as u64);
+    image.mime_type = nika_types::media::sniff(bytes).map(|info| info.image_type.mime().to_owned());
+    image.sha256 = Some(sha(bytes));
+    let entry = format!("boat-{index}.jpg");
+    image.folder = Some(HarnessFolderImage::new(
+        "antigravity",
+        &entry,
+        1_764_700_000_000,
+    ));
+    HarnessEvent::ImageObserved {
+        image: Box::new(image),
     }
 }
 
@@ -391,8 +432,9 @@ async fn a_second_image_outside_the_grant_refuses_before_the_first_is_written() 
 }
 
 /// Spec 02 §Harness images · a save names at most four files (the path, then `-2` to `-4`, the
-/// paths every check judged): a turn that delivers a fifth image fails before any write, even
-/// from a lent backend no ACP client bounded. The writer keeps its own cap.
+/// paths every check judged): a turn that delivers a fifth image fails `NIKA-AGENT-007` before
+/// any write, the code of this law on every seat (the ACP client counts no images). The writer
+/// keeps its own cap.
 #[tokio::test]
 async fn a_fifth_received_image_refuses_the_save_before_any_write() {
     let mut tape: Vec<HarnessEvent> = (1..=5)
@@ -404,9 +446,11 @@ async fn a_fifth_received_image_refuses_the_save_before_any_write() {
         .run(saving("./out/banner.png"))
         .await
         .expect_err("a save names at most four files");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
     assert!(
-        matches!(&err, VerbAgentError::Harness { source: HarnessError::Refused { reason }, .. }
-            if reason.contains("four images") && reason.contains("nothing was written")),
+        matches!(&err, VerbAgentError::ImageDelivery { reason, partial_output, .. }
+            if reason.contains("delivered 5 images") && reason.contains("nothing was written")
+                && partial_output.contains("five banners")),
         "{err:?}"
     );
     assert!(
@@ -414,6 +458,35 @@ async fn a_fifth_received_image_refuses_the_save_before_any_write() {
         "no image is written, the first four included: {:?}",
         tools.captured_calls()
     );
+}
+
+/// Spec 02 §Harness images · without `save:` no law counts the images: five images the session
+/// delivered are all the task's, in the order they came, and nothing is written. Only a save
+/// refuses a fifth (above), so the count is judged in one place, the same on every seat.
+#[tokio::test]
+async fn without_save_a_fifth_received_image_is_the_tasks_too() {
+    let images: Vec<bytes::Bytes> = (1..=5)
+        .map(|n| png(format!("image {n}").as_bytes()))
+        .collect();
+    let mut tape: Vec<HarnessEvent> = (images.iter().enumerate())
+        .map(|(n, bytes)| received(&format!("ig-{n}"), bytes))
+        .collect();
+    tape.push(completed("five banners"));
+    let (verb, _, tools) = seated(tape, MockToolExecutor::new());
+    let mut input = AgentInput::new("draw five banners");
+    input.images = Some(AgentImages::new(None));
+    let out = verb.run(input).await.expect("no save, no count");
+    let AgentValue::Structured(value) = &out.output else {
+        panic!("{:?}", out.output);
+    };
+    let digests: Vec<&serde_json::Value> = (value["images"].as_array().expect("a list").iter())
+        .map(|image| &image["sha256"])
+        .collect();
+    let expected: Vec<serde_json::Value> = (images.iter())
+        .map(|bytes| serde_json::Value::String(sha(bytes)))
+        .collect();
+    assert_eq!(digests, expected.iter().collect::<Vec<_>>());
+    assert!(tools.captured_calls().is_empty(), "nothing is written");
 }
 
 /// `images:` is a seat's field: the engine's own loop refuses it before any model call.
@@ -484,4 +557,192 @@ async fn a_seat_schema_is_validated_on_the_final_message() {
     let err = verb.run(input).await.expect_err("never valid");
     assert_eq!(err.spec_code(), "NIKA-INFER-002");
     assert!(err.to_string().contains("without a repair turn"), "{err}");
+}
+
+/// Spec 02 §Harness images · a JPEG the seat's session folder gave is an image of the task like
+/// any other: written with its bytes as read at a `.jpg` path, its type and size read from the
+/// bytes, stored under its own type, and journaled after the read's record, with no call's
+/// image activity (it came with no call). The request said the task declares a save.
+#[tokio::test]
+async fn a_folder_jpeg_is_saved_with_the_type_its_bytes_hold() {
+    let bytes = jpeg(1);
+    let (verb, backend, tools) = seated(
+        vec![
+            folder_read(FolderReadState::Read, 1),
+            from_folder(1, &bytes),
+            completed("Here is the boat."),
+        ],
+        MockToolExecutor::new().enqueue_ok(ToolResult::success("w1", "./out/boat.jpg")),
+    );
+    let seen = Seen::default();
+    let out = verb
+        .run_observed(saving("./out/boat.jpg"), &seen)
+        .await
+        .expect("delivered");
+    assert_eq!(
+        backend.asked.lock().unwrap()[0].declared_images,
+        Some(DeclaredImages::Save)
+    );
+    let AgentValue::Structured(value) = &out.output else {
+        panic!("{:?}", out.output);
+    };
+    assert_eq!(
+        value["images"],
+        serde_json::json!([{"index": 0, "path": "./out/boat.jpg", "sha256": sha(&bytes),
+            "size_bytes": bytes.len(), "mime_type": "image/jpeg", "width": 5, "height": 7}])
+    );
+    let calls = tools.captured_calls();
+    let [call] = calls.as_slice() else {
+        panic!("one write: {calls:?}");
+    };
+    let written = base64::engine::general_purpose::STANDARD
+        .decode(
+            call.input["content"]["bytes_base64"]
+                .as_str()
+                .expect("bytes"),
+        )
+        .expect("base64");
+    assert_eq!(
+        written,
+        bytes.as_ref(),
+        "the bytes as read, never converted"
+    );
+    let log = seen.0.lock().unwrap();
+    let folder_at = (log.iter())
+        .position(|event| matches!(event, AgentEvent::HarnessImageFolderRead { .. }))
+        .expect("the read's record");
+    let image_at = (log.iter())
+        .position(|event| event.harness_image().is_some())
+        .expect("the image");
+    assert!(folder_at < image_at, "the record before the image");
+    assert!(
+        !log.iter()
+            .any(|event| matches!(event, AgentEvent::HarnessImageActivity { .. })),
+        "a folder image came with no call"
+    );
+    let observation = log[image_at].harness_image().expect("image").observation();
+    assert_eq!(observation["source"], "seat_session_folder");
+    assert_eq!(observation["folder_entry"], "boat-1.jpg");
+    assert_eq!(observation["blob"]["mime_type"], "image/jpeg");
+    assert_eq!(observation["saved_path"], "./out/boat.jpg");
+}
+
+/// Spec 02 §Harness images · a JPEG under a `.png` save is refused `NIKA-INFER-006` before any
+/// write: the bytes are never converted and nothing is written.
+#[tokio::test]
+async fn a_folder_jpeg_under_a_png_path_is_refused_before_any_write() {
+    let (verb, _, tools) = seated(
+        vec![
+            folder_read(FolderReadState::Read, 1),
+            from_folder(1, &jpeg(1)),
+            completed("Here is the boat."),
+        ],
+        MockToolExecutor::new(),
+    );
+    let err = verb
+        .run(saving("./out/boat.png"))
+        .await
+        .expect_err("a JPEG is no PNG");
+    assert_eq!(err.spec_code(), "NIKA-INFER-006");
+    assert!(
+        matches!(&err, VerbAgentError::ImageType { path, named: "image/png",
+            found: Some("image/jpeg"), .. } if path == "./out/boat.png"),
+        "{err:?}"
+    );
+    assert_eq!(
+        VerbAgentError::details_of(&err),
+        Some(serde_json::json!({"partial_output": "Here is the boat."})),
+        "the turn ran: its text is kept"
+    );
+    assert!(tools.captured_calls().is_empty(), "nothing is written");
+}
+
+/// Spec 02 §Harness images · five images from the folder under `save:` fail `NIKA-AGENT-007`
+/// before any write, the type law never reached.
+#[tokio::test]
+async fn five_folder_images_refuse_the_save_before_the_type_is_judged() {
+    let mut tape = vec![folder_read(FolderReadState::Read, 5)];
+    tape.extend((1..=5).map(|n| from_folder(n, &jpeg(u8::try_from(n).unwrap()))));
+    tape.push(completed("five boats"));
+    let (verb, _, tools) = seated(tape, MockToolExecutor::new());
+    let err = verb
+        .run(saving("./out/boat.png"))
+        .await
+        .expect_err("a save names at most four files");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    assert!(
+        matches!(&err, VerbAgentError::ImageDelivery { .. }),
+        "{err:?}"
+    );
+    assert!(tools.captured_calls().is_empty());
+}
+
+/// Spec 02 §Harness images · under `save:`, a session id that names no folder fails
+/// `NIKA-AGENT-007` on the read's record, which is journaled; without `save:` the record is
+/// journaled and the task completes with no image.
+#[tokio::test]
+async fn a_refused_session_id_fails_a_save_and_only_journals_without_one() {
+    let (verb, _, tools) = seated(
+        vec![folder_read(FolderReadState::SessionIdRefused, 0)],
+        MockToolExecutor::new(),
+    );
+    let seen = Seen::default();
+    let err = verb
+        .run_observed(saving("./out/boat.jpg"), &seen)
+        .await
+        .expect_err("no folder to read");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    assert!(
+        matches!(&err, VerbAgentError::ImageDelivery { reason, .. }
+            if reason.contains("not one plain path component")
+                && reason.contains("no prompt was sent")),
+        "{err:?}"
+    );
+    assert!(tools.captured_calls().is_empty());
+    let refused = |event: &AgentEvent| {
+        matches!(event, AgentEvent::HarnessImageFolderRead { read }
+            if read.state == FolderReadState::SessionIdRefused)
+    };
+    assert!(seen.0.lock().unwrap().iter().any(refused), "journaled");
+
+    let (verb, backend, _) = seated(
+        vec![
+            folder_read(FolderReadState::SessionIdRefused, 0),
+            completed("Here is the boat."),
+        ],
+        MockToolExecutor::new(),
+    );
+    let mut input = AgentInput::new("draw");
+    input.images = Some(AgentImages::new(None));
+    let out = verb.run(input).await.expect("a value without images");
+    assert_eq!(
+        backend.asked.lock().unwrap()[0].declared_images,
+        Some(DeclaredImages::Value)
+    );
+    let AgentValue::Structured(value) = &out.output else {
+        panic!("{:?}", out.output);
+    };
+    assert_eq!(value["images"], serde_json::json!([]));
+}
+
+/// Spec 02 §Harness images · a save with no image says why the folder gave none.
+#[tokio::test]
+async fn a_save_with_no_folder_image_names_the_folder_state() {
+    let (verb, _, _) = seated(
+        vec![
+            folder_read(FolderReadState::Absent, 0),
+            completed("I could not draw it."),
+        ],
+        MockToolExecutor::new(),
+    );
+    let err = verb
+        .run(saving("./out/boat.jpg"))
+        .await
+        .expect_err("no image");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    assert!(
+        err.to_string()
+            .ends_with("by design); its session folder was absent after the turns"),
+        "{err}"
+    );
 }

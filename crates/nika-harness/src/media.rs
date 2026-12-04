@@ -11,8 +11,9 @@ use sha2::{Digest as _, Sha256};
 // The adapter duplicates base64 in content and rawOutput; its 18 MiB wire bound
 // leaves room for both copies of this 8 MiB total. Receipts carry metadata only.
 const MAX_BASE64_TOTAL: usize = 8 * 1024 * 1024;
-// The bound every `images.save` judge reads too (`-n` siblings · spec 02 §Harness images).
-const MAX_IMAGES: usize = nika_types::access::MAX_HARNESS_IMAGES;
+// How many image operations one turn may carry. How many images a save admits is not the
+// client's to judge: the verb refuses a delivery of a fifth image to a save (`NIKA-AGENT-007`,
+// spec 02 §Harness images), and without `save:` every received image is the task's.
 const MAX_TRACKED: usize = 16;
 const MAX_PATH: usize = 4096;
 
@@ -22,13 +23,19 @@ pub(crate) struct MediaState {
     images: BTreeMap<String, HarnessImage>,
     encoded: usize,
 }
+/// The update's tool-call id when it can name an image: 1 to 256 bytes and no control character.
+/// A folder image's local key starts with NUL (`crate::session_folder`), so a seat can never name
+/// its own call after one and bind its bytes to the file the folder read keeps under that key.
+fn call_id(update: &Value) -> Option<&str> {
+    update["toolCallId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+}
 impl MediaState {
     pub(crate) fn starting(&self, update: &Value) -> Option<String> {
-        let id = update["toolCallId"].as_str()?;
+        let id = call_id(update)?;
         (update["sessionUpdate"] == "tool_call"
             && update["title"] == "Image generation"
-            && !id.is_empty()
-            && id.len() <= 256
             && !self.tracked.contains(id))
         .then(|| id.to_owned())
     }
@@ -59,10 +66,7 @@ impl MediaState {
         if !matches!(kind, "tool_call" | "tool_call_update") {
             return Ok(None);
         }
-        let Some(id) = update["toolCallId"]
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 256)
-        else {
+        let Some(id) = call_id(update) else {
             return Ok(None);
         };
         // Codex publishes this exact tool title at start (and in self-contained replay updates).
@@ -87,6 +91,16 @@ impl MediaState {
                 "image completion is unconfirmed by the harness result",
             ));
         }
+        let bytes = raw["result"].as_str().map_or(0, str::len);
+        // The receive bound is the bytes the turn's images carry together; the tracked-operation
+        // bound caps how many images and path-only reports a turn may carry. A new image is judged
+        // against it before its bytes are decoded, so one that would cross it is never held twice;
+        // a replay of a known id is compared below and counts nothing new.
+        if !self.images.contains_key(id) && bytes > MAX_BASE64_TOTAL.saturating_sub(self.encoded) {
+            return Err(refusal(
+                "image receipt exceeds 8 MiB of base64; nothing was truncated",
+            ));
+        }
         let image = image_of(id, raw, update.get("content"))?;
         if let Some(previous) = self.images.get(id) {
             return if previous == &image {
@@ -94,18 +108,6 @@ impl MediaState {
             } else {
                 Err(refusal("conflicting image result for the same tool call"))
             };
-        }
-        let bytes = raw["result"].as_str().map_or(0, str::len);
-        // The image bound counts the images whose bytes arrived: a path-only report is a
-        // claim, never listed nor saved (spec 02 §Harness images), so it takes no image slot
-        // (the tracked-operation bound still caps how many reports a turn may carry).
-        let received = self.images.values().filter(|i| i.data.is_some()).count();
-        if (image.data.is_some() && received >= MAX_IMAGES)
-            || bytes > MAX_BASE64_TOTAL.saturating_sub(self.encoded)
-        {
-            return Err(refusal(
-                "image receipt exceeds four images or 8 MiB of base64; nothing was truncated",
-            ));
         }
         self.encoded += bytes;
         self.images.insert(id.to_owned(), image.clone());
@@ -265,6 +267,21 @@ mod tests {
         );
     }
     #[test]
+    fn an_id_holding_a_control_character_never_names_an_image() {
+        // The first is a folder image's own local key (`crate::session_folder`).
+        for id in ["\u{0}session-folder-image-0", "im\u{1b}-1", "im-1\n"] {
+            let mut forged = complete();
+            forged["toolCallId"] = json!(id);
+            let mut state = MediaState::default();
+            assert_eq!(state.starting(&forged), None, "{id:?}");
+            assert!(state.observe(&forged).unwrap().is_none(), "{id:?}");
+            assert!(state.tracked.is_empty(), "{id:?}");
+            assert!(state.images.is_empty(), "{id:?}");
+            assert_eq!(state.encoded, 0, "{id:?}");
+            assert!(state.check_stop("end_turn").is_ok(), "{id:?}");
+        }
+    }
+    #[test]
     fn bounded_path_only_reports_stay_unverified_and_have_no_fabricated_bytes() {
         let mut value = complete();
         value["rawOutput"]["result"] = json!("");
@@ -279,11 +296,12 @@ mod tests {
         large["rawOutput"]["result"] = json!("A".repeat(MAX_BASE64_TOTAL + 1));
         assert!(MediaState::default().observe(&large).is_err());
     }
-    /// Spec 02 §Harness images · the four-image bound counts the images whose bytes arrived. A
-    /// path-only report is a claim, never an image (it is never listed nor saved), so four of
-    /// them leave room for every received image; the fifth received image is refused.
+    /// Spec 02 §Harness images · the client counts no images: a fifth, and more, are received
+    /// and delivered as the first four were, beside path-only reports, so the verb's one law
+    /// judges them (`NIKA-AGENT-007` for a delivery of a fifth image to a save, and every image
+    /// the task's without `save:`). The tracked-operation bound still caps a turn's image calls.
     #[test]
-    fn the_four_image_bound_counts_received_images_only() {
+    fn the_client_delivers_every_received_image_for_the_verb_to_count() {
         let call = |id: &str, bytes: bool| {
             let mut value = complete();
             value["toolCallId"] = json!(id);
@@ -301,15 +319,20 @@ mod tests {
                 .unwrap();
             assert!(image.data.is_none(), "a reported path carries no bytes");
         }
-        for n in 0..MAX_IMAGES {
+        for n in 0..MAX_TRACKED - 4 {
             let image = state.observe(&call(&format!("im-{n}"), true)).unwrap();
             assert!(
                 image.is_some_and(|i| i.data.is_some()),
-                "received image {n} fits beside four path-only reports"
+                "received image {n} is delivered, the fifth and later included"
             );
         }
-        let refused = state.observe(&call("im-fifth", true)).unwrap_err();
-        assert!(refused.to_string().contains("four images"), "{refused}");
+        let received = state.images().iter().filter(|i| i.data.is_some()).count();
+        assert_eq!(received, MAX_TRACKED - 4);
+        let refused = state.observe(&call("im-past-the-bound", true)).unwrap_err();
+        assert!(
+            refused.to_string().contains("too many image operations"),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -338,6 +361,25 @@ mod tests {
                 .to_string()
                 .contains("8 MiB")
         );
+        // The bound is judged before any decoding: a block one byte past what the turn has left is
+        // refused for its size, never decoded. Its bytes are not base64 at all, so had it been
+        // decoded first the refusal would name base64 instead.
+        let mut turn = MediaState::default();
+        turn.observe(&complete()).unwrap().unwrap();
+        let held = turn.encoded;
+        let over = "%".repeat(MAX_BASE64_TOTAL - held + 1);
+        let mut crossing = complete();
+        crossing["toolCallId"] = json!("im-2");
+        crossing["rawOutput"]["result"] = json!(over);
+        crossing["content"][0]["content"]["data"] = json!(over);
+        let refused = turn.observe(&crossing).unwrap_err().to_string();
+        assert!(refused.contains("8 MiB"), "{refused}");
+        assert!(!refused.contains("base64 receipt bound") && !refused.contains("not valid base64"));
+        assert_eq!(
+            turn.encoded, held,
+            "the refused block adds nothing to what the turn holds"
+        );
+        assert_eq!(turn.images.len(), 1);
         let mut bad = complete();
         bad["rawOutput"]["result"] = json!("%%%%");
         bad["content"][0]["content"]["data"] = json!("%%%%");

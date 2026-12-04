@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! An agent turn whose seat reports a call that made an image, over a scripted duplex peer
+//! opened as the spawner opens a row (spec 17 §Harness image requests): the route's recognizer
+//! alone decides, its text is the seat's own report, judged against the prompts sent, and its
+//! record follows its call's row. Every other call keeps its row alone, never its input.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fmt::Write as _;
+use std::pin::Pin;
+
+use futures_core::Stream;
+use nika_kernel::ai::harness::{
+    HarnessError, HarnessEvent, HarnessImage, HarnessImageRequest, HarnessRequest, HarnessToolCall,
+    ImageRequestRecognizer, ToolCallStatus,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
+
+use super::ImageRequests;
+
+type PeerReader = BufReader<ReadHalf<DuplexStream>>;
+type PeerWriter = WriteHalf<DuplexStream>;
+
+const SESSION: &str = "s-image-requests";
+
+/// The task's prompt.
+const PROMPT: &str = "Draw a red paper boat on a calm sea";
+
+/// A planted value in the raw input of a call no recognizer reads, which no beat may hold.
+const PLANTED: &str = "planted-brief-3e9b17c4";
+
+async fn read(peer: &mut PeerReader) -> Value {
+    let mut line = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), peer.read_line(&mut line))
+        .await
+        .expect("the client speaks within the deadline")
+        .expect("read the client");
+    serde_json::from_str(&line).expect("the client writes JSON lines")
+}
+
+async fn write(peer: &mut PeerWriter, message: &Value) {
+    let mut bytes = serde_json::to_vec(message).expect("JSON");
+    bytes.push(b'\n');
+    let _ = peer.write_all(&bytes).await;
+    let _ = peer.flush().await;
+}
+
+fn update(fields: &Value) -> Value {
+    json!({"jsonrpc":"2.0","method":"session/update",
+        "params":{"sessionId":SESSION,"update":fields}})
+}
+
+/// A `tool_call` creation with `fields`.
+fn created(fields: Value) -> Value {
+    let mut call = json!({"sessionUpdate":"tool_call"});
+    merge(&mut call, fields);
+    update(&call)
+}
+
+/// A `tool_call_update` with `fields`.
+fn changed(fields: Value) -> Value {
+    let mut call = json!({"sessionUpdate":"tool_call_update"});
+    merge(&mut call, fields);
+    update(&call)
+}
+
+fn merge(into: &mut Value, fields: Value) {
+    if let (Some(into), Value::Object(fields)) = (into.as_object_mut(), fields) {
+        into.extend(fields);
+    }
+}
+
+/// Antigravity's call to its image subagent, as measured on 1.5.22, giving it `brief`.
+fn subagent(id: &str, type_name: &str, brief: &str) -> Value {
+    created(
+        json!({"toolCallId":id,"name":"invoke_subagent","args":{},"status":"in_progress",
+        "kind":"other","title":"Run invoke_subagent",
+        "rawInput":{"Prompt":brief,"Role":"Image Generator","TypeName":type_name}}),
+    )
+}
+
+/// The end of a call `id`, with no raw value.
+fn completed(id: &str) -> Value {
+    changed(json!({"toolCallId":id,"status":"completed"}))
+}
+
+/// codex-acp's image call `id` as it starts (its source: `rawInput {id}`).
+fn codex_image_started(id: &str) -> Value {
+    created(
+        json!({"toolCallId":id,"title":"Image generation","kind":"other",
+        "status":"in_progress","rawInput":{"id":id}}),
+    )
+}
+
+/// codex-acp's image call `id` as it ends, with `raw_output`: a path-only image.
+fn codex_image_ended(id: &str, raw_output: &Value) -> Value {
+    changed(json!({"toolCallId":id,"status":"completed","rawOutput":raw_output}))
+}
+
+/// What the stream showed the engine.
+struct Played {
+    /// Every beat's name, in order.
+    order: Vec<&'static str>,
+    calls: Vec<HarnessToolCall>,
+    requests: Vec<HarnessImageRequest>,
+    images: Vec<HarnessImage>,
+    /// Every beat, as debug text: what a consumer could ever read.
+    seen: String,
+    outcome: Result<(), HarnessError>,
+}
+
+/// One session on the row `seat` launched (none: a session no spawner opened): each turn's
+/// frames after its prompt, then the prompt answered `end_turn` with its counts. A second turn
+/// is the follow-up `repair` asks.
+async fn play(seat: Option<&str>, turns: Vec<Vec<Value>>, repair: Option<&str>) -> Played {
+    let (ours, theirs) = tokio::io::duplex(1024 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (peer_read, mut w) = tokio::io::split(theirs);
+    let peer = tokio::spawn(async move {
+        let mut r = BufReader::new(peer_read);
+        let init = read(&mut r).await;
+        let identity = json!({"protocolVersion":1,"agentCapabilities":{}});
+        write(
+            &mut w,
+            &json!({"jsonrpc":"2.0","id":init["id"],"result":identity}),
+        )
+        .await;
+        let new = read(&mut r).await;
+        assert_eq!(new["method"], "session/new");
+        let opened = json!({"sessionId": SESSION});
+        write(
+            &mut w,
+            &json!({"jsonrpc":"2.0","id":new["id"],"result":opened}),
+        )
+        .await;
+        for frames in turns {
+            let prompt = read(&mut r).await;
+            assert_eq!(prompt["method"], "session/prompt");
+            for frame in &frames {
+                write(&mut w, frame).await;
+            }
+            let ended = json!({"jsonrpc":"2.0","id":prompt["id"],"result":{
+                "stopReason":"end_turn","usage":{"inputTokens":12,"outputTokens":3,
+                "cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":0,
+                "totalTokens":15}}});
+            write(&mut w, &ended).await;
+        }
+    });
+    let mut request = HarnessRequest::new(PROMPT, "/tmp");
+    if repair.is_some() {
+        request = request.with_follow_up();
+    }
+    let mut stream = crate::client::drive_profile(
+        client_read,
+        client_write,
+        request,
+        std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS),
+        None,
+        None,
+        None,
+        seat.map(crate::client::StartJudge::launched),
+    );
+    let mut repair = repair.map(str::to_owned);
+    let mut played = Played {
+        order: Vec::new(),
+        calls: Vec::new(),
+        requests: Vec::new(),
+        images: Vec::new(),
+        seen: String::new(),
+        outcome: Ok(()),
+    };
+    loop {
+        let next = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
+        if let Some(Ok(beat)) = &next {
+            writeln!(played.seen, "{beat:?}").expect("a String takes the beat");
+        }
+        match next {
+            Some(Ok(HarnessEvent::ToolCallObserved { call })) => {
+                played.order.push("call");
+                played.calls.push(*call);
+            }
+            Some(Ok(HarnessEvent::ImageRequestObserved { request })) => {
+                played.order.push("request");
+                played.requests.push(*request);
+            }
+            Some(Ok(HarnessEvent::ImageActivityObserved { .. })) => played.order.push("activity"),
+            Some(Ok(HarnessEvent::ImageObserved { image })) => {
+                played.order.push("image");
+                played.images.push(*image);
+            }
+            Some(Ok(HarnessEvent::TurnEnded { follow_up, .. })) => {
+                played.order.push("turn_ended");
+                if let Some(prompt) = repair.take() {
+                    follow_up.prompt(prompt);
+                }
+            }
+            Some(Ok(HarnessEvent::TurnFailed { .. })) => played.order.push("turn_failed"),
+            Some(Ok(HarnessEvent::Completed { .. })) => played.order.push("completed"),
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                played.outcome = Err(error);
+                break;
+            }
+            None => break,
+        }
+    }
+    peer.await.expect("the scripted peer");
+    played
+}
+
+/// The record the spec fixes for a request, field by field.
+fn record(
+    id: &str,
+    recognizer: &str,
+    role: &str,
+    prompt: Option<&str>,
+    in_sent_prompt: bool,
+    status: &str,
+) -> Value {
+    json!({"schema":"nika/harness-image-request-observation@1","source":"harness_reported",
+        "tool_call_id":id,"recognizer":recognizer,"prompt_role":role,
+        "prompt":prompt.unwrap_or_default(),"prompt_bytes":prompt.map(str::len),
+        "prompt_cut":false,"in_sent_prompt":in_sent_prompt,"status":status})
+}
+
+/// On the `codex` route, the call titled `Image generation` is an image request: its record,
+/// right after its row, keeps the prompt as the image service rewrote it (`revisedPrompt` of
+/// the call's end), which is not part of the prompt sent. The image the call returned names the
+/// same call. Without the recognizer the turn sends no `request` beat at all.
+#[tokio::test]
+async fn a_codex_image_call_yields_its_revised_prompt_right_after_its_row() {
+    let revised = "A red paper boat floating on a calm turquoise sea,\nflat illustration";
+    let command = created(json!({"toolCallId":"cmd-1","kind":"execute","title":"ls",
+        "status":"completed","rawInput":{"command":"ls"}}));
+    let output = json!({"status":"completed","revisedPrompt":revised,
+        "savedPath":"/outside/project/ig_1.png"});
+    let turn = vec![
+        command,
+        codex_image_started("ig_1"),
+        codex_image_ended("ig_1", &output),
+    ];
+    let played = play(Some("codex"), vec![turn], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    assert_eq!(
+        played.order,
+        ["call", "activity", "image", "call", "request", "completed"]
+    );
+    let [request] = played.requests.as_slice() else {
+        panic!("one request");
+    };
+    assert_eq!(
+        request.record(),
+        record(
+            "ig_1",
+            "codex.image_generation",
+            "revised_prompt",
+            Some(revised),
+            false,
+            "completed"
+        )
+    );
+    assert_eq!(
+        request.recognizer(),
+        ImageRequestRecognizer::CodexImageGeneration
+    );
+    assert_eq!(played.calls[1].tool_call_id(), request.tool_call_id());
+    assert_eq!(played.images[0].tool_call_id, request.tool_call_id());
+}
+
+/// On the `antigravity` route, the call whose raw input names `TypeName: "image-generator"` is
+/// an image request: its record keeps the brief (`rawInput.Prompt`), which here is part of the
+/// prompt sent, right after its row and at the call's last status.
+#[tokio::test]
+async fn an_antigravity_image_subagent_call_yields_its_brief() {
+    let brief = "a red paper boat on a calm sea";
+    let turn = vec![
+        subagent("call_9f2", "image-generator", brief),
+        completed("call_9f2"),
+    ];
+    let played = play(Some("antigravity"), vec![turn], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    assert_eq!(played.order, ["call", "request", "completed"]);
+    let [request] = played.requests.as_slice() else {
+        panic!("one request");
+    };
+    assert_eq!(
+        request.record(),
+        record(
+            "call_9f2",
+            "antigravity.image_subagent",
+            "subagent_brief",
+            Some(brief),
+            true,
+            "completed"
+        )
+    );
+    assert_eq!(played.calls[0].raw_input_bytes().map(|n| n > 0), Some(true));
+}
+
+/// `in_sent_prompt` is whether the whole text, as the seat reported it, is one contiguous part
+/// of a prompt sent on the session: a brief the agent rewrote is not; one taken from the
+/// prompt is; one taken from the follow-up prompt of the second turn is too, the prompts of
+/// both turns counting. A change of case is a change.
+#[tokio::test]
+async fn in_sent_prompt_is_judged_against_every_prompt_sent() {
+    let first = vec![
+        subagent(
+            "rewritten",
+            "image-generator",
+            "A red paper boat, watercolor",
+        ),
+        completed("rewritten"),
+        subagent("taken", "image-generator", "red paper boat"),
+        completed("taken"),
+        subagent("cased", "image-generator", "Red paper boat"),
+        completed("cased"),
+    ];
+    let second = vec![
+        subagent("repaired", "image-generator", "at night"),
+        completed("repaired"),
+    ];
+    let played = play(
+        Some("antigravity"),
+        vec![first, second],
+        Some("Draw it again at night"),
+    )
+    .await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    let judged: Vec<(&str, bool)> = (played.requests.iter())
+        .map(|request| (request.tool_call_id(), request.in_sent_prompt()))
+        .collect();
+    assert_eq!(
+        judged,
+        [
+            ("rewritten", false),
+            ("taken", true),
+            ("cased", false),
+            ("repaired", true)
+        ]
+    );
+}
+
+/// Every other call keeps its row alone: another subagent, a command, and on another route
+/// (or with no route: a session no spawner opened) the very call a recognizer reads elsewhere.
+/// No beat is a request, the rows keep the sizes of their raw inputs, and no beat holds the
+/// text of their inputs.
+#[tokio::test]
+async fn every_other_call_keeps_its_row_alone_and_never_its_input() {
+    let other_calls = || {
+        vec![
+            subagent("research", "browser-agent", PLANTED),
+            completed("research"),
+            created(json!({"toolCallId":"cmd","kind":"execute","title":"echo",
+                "status":"completed","rawInput":{"command":format!("echo {PLANTED}")}})),
+        ]
+    };
+    let image_subagent = || {
+        vec![
+            subagent("drawn", "image-generator", PLANTED),
+            completed("drawn"),
+        ]
+    };
+    for (seat, turn, rows) in [
+        (Some("antigravity"), other_calls(), 2),
+        (Some("codex"), image_subagent(), 1),
+        (Some("gemini-cli"), image_subagent(), 1),
+        (None, image_subagent(), 1),
+    ] {
+        let played = play(seat, vec![turn], None).await;
+        assert!(played.outcome.is_ok(), "{seat:?}: {:?}", played.outcome);
+        assert!(played.requests.is_empty(), "{seat:?}: no request");
+        assert_eq!(played.calls.len(), rows, "{seat:?}: every row is sent");
+        assert!(
+            (played.calls.iter()).all(|call| call.raw_input_bytes().is_some_and(|n| n > 0)),
+            "{seat:?}: each row keeps its input's size"
+        );
+        assert!(
+            !played.seen.contains(PLANTED),
+            "{seat:?}: an input's text reached a beat"
+        );
+    }
+}
+
+/// The call's last report decides: a Codex image call whose end reports no rewritten prompt
+/// has a record with no text (empty, its size `null`, not in a sent prompt); an Antigravity
+/// call whose later raw input names another subagent is no request any more.
+#[tokio::test]
+async fn the_last_report_of_a_call_decides_its_request() {
+    let output = json!({"status":"completed","savedPath":"/outside/ig_2.png"});
+    let codex = vec![
+        codex_image_started("ig_2"),
+        codex_image_ended("ig_2", &output),
+    ];
+    let played = play(Some("codex"), vec![codex], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    let [request] = played.requests.as_slice() else {
+        panic!("one request");
+    };
+    assert_eq!(
+        request.record(),
+        record(
+            "ig_2",
+            "codex.image_generation",
+            "revised_prompt",
+            None,
+            false,
+            "completed"
+        )
+    );
+
+    let antigravity = vec![
+        subagent("turned", "image-generator", "a boat"),
+        changed(json!({"toolCallId":"turned","status":"completed",
+            "rawInput":{"Prompt":"a boat","TypeName":"browser-agent"}})),
+    ];
+    let played = play(Some("antigravity"), vec![antigravity], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    assert_eq!(played.order, ["call", "completed"]);
+}
+
+/// A call still open when the turn ends is sent then, at its last status: its request follows
+/// it there, before the turn's end.
+#[tokio::test]
+async fn an_open_image_call_sends_its_request_at_the_turn_end() {
+    let turn = vec![subagent("open", "image-generator", "a red paper boat")];
+    let played = play(Some("antigravity"), vec![turn], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    assert_eq!(played.order, ["call", "request", "completed"]);
+    assert_eq!(played.requests[0].status(), ToolCallStatus::InProgress);
+    assert_eq!(played.requests[0].record()["status"], "in_progress");
+}
+
+/// A call `id` at `status`, titled `title`.
+fn call(id: &str, title: &str, status: &str) -> HarnessToolCall {
+    let mut call = HarnessToolCall::new(id);
+    call.set_title(title);
+    call.set_status(status);
+    call
+}
+
+/// The join an image read from the session folder takes: the id of the session's request when
+/// it sent exactly one, counted by id; none when it sent none or two.
+#[test]
+fn only_one_request_sent_names_the_session_request() {
+    let image = json!({"rawInput":{"Prompt":"a boat","TypeName":"image-generator"}});
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    assert_eq!(requests.only(), None, "none sent");
+    let first = call("one", "Run invoke_subagent", "completed");
+    requests.note(&first, &image);
+    assert_eq!(requests.only(), None, "noted, not yet sent");
+    assert!(requests.take(&first).is_some());
+    assert_eq!(requests.only(), Some("one"));
+    assert!(requests.take(&first).is_none(), "taken once");
+    let second = call("two", "Run invoke_subagent", "completed");
+    requests.note(&second, &image);
+    assert!(requests.take(&second).is_some());
+    assert_eq!(requests.only(), None, "two sent");
+}
+
+/// Past the attempt's budget of request text, a request keeps its size, its judgement and its
+/// status, and records the marker alone, cut: eight requests of a whole 32 KiB fit in 256 KiB,
+/// the ninth does not.
+#[test]
+fn past_the_attempt_budget_a_request_records_its_size_alone() {
+    let brief = "b".repeat(HarnessImageRequest::MAX_PROMPT_BYTES);
+    let image = json!({"rawInput":{"Prompt":brief,"TypeName":"image-generator"}});
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    let fit = HarnessImageRequest::MAX_ATTEMPT_PROMPT_BYTES / HarnessImageRequest::MAX_PROMPT_BYTES;
+    for n in 0..=fit {
+        let drawn = call(&format!("c{n}"), "Run invoke_subagent", "completed");
+        requests.note(&drawn, &image);
+        let request = requests.take(&drawn).expect("a request");
+        assert_eq!(request.prompt_bytes(), Some(32_768), "call {n}");
+        if n < fit {
+            assert_eq!(request.prompt(), Some(brief.as_str()), "call {n} fits");
+            assert!(!request.prompt_cut(), "call {n}");
+        } else {
+            assert_eq!(request.prompt(), Some("…"), "call {n} is past the budget");
+            assert!(request.prompt_cut(), "call {n}");
+            assert_eq!(request.record()["status"], "completed");
+        }
+    }
+}
+
+/// A session with no recognizer keeps no prompt and reads no call; on the `codex` route a
+/// call is read only while it is titled `Image generation`.
+#[test]
+fn a_recognizer_is_bound_to_its_route() {
+    let image = json!({"rawInput":{"Prompt":"a boat","TypeName":"image-generator"}});
+    for seat in [None, Some("gemini-cli"), Some("claude-code")] {
+        let mut requests = ImageRequests::new(seat);
+        assert!(!requests.recognizes());
+        requests.sent(PROMPT);
+        assert!(requests.sent.is_empty(), "{seat:?} kept a prompt");
+        let drawn = call("drawn", "Run invoke_subagent", "completed");
+        requests.note(&drawn, &image);
+        assert!(requests.take(&drawn).is_none(), "{seat:?} read a call");
+    }
+    let mut codex = ImageRequests::new(Some("codex"));
+    let mut renamed = call("ig", "Image generation", "in_progress");
+    codex.note(&renamed, &json!({}));
+    renamed.set_title("Image generation (retry)");
+    codex.note(&renamed, &json!({"rawOutput":{"revisedPrompt":"a boat"}}));
+    assert!(codex.take(&renamed).is_none(), "no longer titled so");
+}

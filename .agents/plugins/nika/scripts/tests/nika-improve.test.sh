@@ -24,13 +24,13 @@ export HOME="$ROOT/home"
 mkdir -p "$HOME"
 FAILS=0
 check() { # check <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else
+  if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else
     echo "FAIL $1 — missing: $3"
     FAILS=$((FAILS + 1))
   fi
 }
 refuse() { # refuse <label> <haystack> <needle>
-  if printf '%s' "$2" | grep -qF -- "$3"; then
+  if grep -qF -- "$3" <<<"$2"; then
     echo "FAIL $1 — unexpected: $3"
     FAILS=$((FAILS + 1))
   else echo "ok   $1"; fi

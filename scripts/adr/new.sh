@@ -16,7 +16,7 @@ fi
 TITLE_KEBAB="$1"
 
 # Validate kebab-case
-if ! printf '%s' "$TITLE_KEBAB" | grep -qE '^[a-z0-9][a-z0-9-]*[a-z0-9]$'; then
+if ! grep -qE '^[a-z0-9][a-z0-9-]*[a-z0-9]$' <<<"$TITLE_KEBAB"; then
   echo "ERROR: title must be lowercase kebab-case (e.g. 'wasm-plugin-sandbox')" >&2
   exit 2
 fi

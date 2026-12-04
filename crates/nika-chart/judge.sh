@@ -19,12 +19,12 @@ skip() {
 echo "nika-chart judge battery"
 echo "1 · cargo gates"
 cargo fmt --check >/dev/null 2>&1 && ok "fmt --check"
-if cargo clippy --all-targets 2>&1 | grep -qE '^(warning|error):'; then
+if grep -qE '^(warning|error):' < <(cargo clippy --all-targets 2>&1); then
   echo "CLIPPY DIRTY"
   exit 1
 fi
 ok "clippy 0 (det laws as lints)"
-if cargo doc --no-deps 2>&1 | grep -qE '^warning:|^error'; then
+if grep -qE '^warning:|^error' < <(cargo doc --no-deps 2>&1); then
   echo "DOC DIRTY"
   exit 1
 fi
@@ -33,10 +33,10 @@ T=$(cargo test 2>&1 | grep -oE '^test result: ok\. [0-9]+' | grep -oE '[0-9]+' |
 ok "tests ($T passed · goldens · fuzz-200 w/ attest property · properties)"
 
 echo "2 · determinism at scale"
-cargo run --release --example fuzz_deep 2>&1 | tail -1 | grep -q 'FUZZ-DEEP GREEN' && ok "10k-case corpus · 0 panics · attest Match corpus-wide"
+cargo run --release --example fuzz_deep 2>&1 | tail -1 | grep 'FUZZ-DEEP GREEN' >/dev/null && ok "10k-case corpus · 0 panics · attest Match corpus-wide"
 
 echo "3 · cross-architecture byte-parity"
-if rustup target list --installed 2>/dev/null | grep -q wasm32-wasip1 && command -v node >/dev/null; then
+if grep -q wasm32-wasip1 < <(rustup target list --installed 2>/dev/null) && command -v node >/dev/null; then
   cargo build --release --example parity >/dev/null 2>&1
   cargo build --release --target wasm32-wasip1 --example parity >/dev/null 2>&1
   TGT="${CARGO_TARGET_DIR:-target}"
@@ -50,7 +50,7 @@ fi
 echo "4 · Vega-Lite · the official compiler"
 if command -v node >/dev/null && [ -d "${VL_JUDGE_DIR:-/nonexistent}" ]; then
   cargo run --example vl_all >/dev/null 2>&1
-  (cd "$VL_JUDGE_DIR" && node judge.mjs) | tail -1 | grep -q 'ALL 6 VALID' && ok "6/6 specs compile · 0 warn (official vega-lite)"
+  (cd "$VL_JUDGE_DIR" && node judge.mjs) | tail -1 | grep 'ALL 6 VALID' >/dev/null && ok "6/6 specs compile · 0 warn (official vega-lite)"
 else
   skip "VL judge (set VL_JUDGE_DIR to a dir with node_modules/vega-lite + judge.mjs)"
 fi

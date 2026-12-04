@@ -60,8 +60,7 @@ leaks="$(git grep -I -l -E "$ALTERNATION" -- "${EXCLUDES[@]}" 2>/dev/null || tru
 # keep the file only if something private survives.
 while IFS= read -r f; do
   [ -n "$f" ] || continue
-  if git grep -I -h -oE "$NIKA_VENTURE_SHAPE" -- "$f" 2>/dev/null \
-    | grep -qvE "$NIKA_VENTURE_PUBLIC"; then
+  if grep -qvE "$NIKA_VENTURE_PUBLIC" < <(git grep -I -h -oE "$NIKA_VENTURE_SHAPE" -- "$f" 2>/dev/null); then
     leaks="$(printf '%s\n%s' "$leaks" "$f")"
   fi
 done < <(git grep -I -l -E "$NIKA_VENTURE_SHAPE" -- "${EXCLUDES[@]}" 2>/dev/null || true)

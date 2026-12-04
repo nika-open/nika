@@ -77,7 +77,7 @@ g11=$([ -f "$spec" ] && grep -q 'Review' "$spec" 2>/dev/null && echo warn || ech
 # touched the manifest is the question actually being asked, and answers
 # 18 / 63. Still a weak signal — most crates were admitted under other
 # subjects — but it is no longer destroyed by unrelated commits.
-g12=$(git log --format=%s -- "$manifest" 2>/dev/null | grep -q "admit to workspace" && echo pass || echo skip)
+g12=$(grep -q "admit to workspace" < <(git log --format=%s -- "$manifest" 2>/dev/null) && echo pass || echo skip)
 
 printf '{"crate":"%s","gates":{"1":"%s","2":"%s","3":"%s","4":"%s","5":"%s","6":"%s","7":"%s","8":"%s","9":"%s","10":"%s","11":"%s","12":"%s"},"ran_at":"%s"}\n' \
   "$crate" "$g1" "$g2" "$g3" "$g4" "$g5" "$g6" "$g7" "$g8" "$g9" "$g10" "$g11" "$g12" "$ran_at"

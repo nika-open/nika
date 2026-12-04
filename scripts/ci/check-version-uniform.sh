@@ -49,7 +49,7 @@ if [ -z "$root_version" ]; then
   red "cannot read [workspace.package] version from Cargo.toml"
   exit 1
 fi
-if ! printf '%s' "$root_version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' <<<"$root_version"; then
   red "workspace version '$root_version' is not a semver (x.y.z or x.y.z-pre)"
 fi
 

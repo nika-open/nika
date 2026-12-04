@@ -117,7 +117,7 @@ exit 2
 CALLER_EOF
 out="$(NIKA_SKIP_FILTER_SELFTEST=1 bash "$CALLER" 2>&1)"
 rc=$?
-if [ "$rc" = 2 ] && printf '%s' "$out" | grep -q REACHED_THE_VERDICT; then
+if [ "$rc" = 2 ] && grep -q REACHED_THE_VERDICT <<<"$out"; then
   printf '  ok   a caller with errexit OFF keeps it off (rc=%d)\n' "$rc"
 else
   fails=$((fails + 1))

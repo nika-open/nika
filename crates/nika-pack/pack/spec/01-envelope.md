@@ -741,21 +741,23 @@ run:
     protocol: acp           # api | acp
     fallback: none          # none · also what an omitted fallback means
     service_tier: fast      # standard | fast · omitted keeps the route's default
+    profile: draw           # a named profile the application defines · acp only · optional
   reasoning:                # optional
     effort: high            # the EXACT native value the route offers
 ```
 
 Every source of randomness and time a run consumes is **declared, never
 ambient** (normative · NEP-0010). The same block MAY declare the route that
-reaches the run's model, the service tier asked of that route and the native
-effort it asks for (§`run.access` · `run.reasoning` below). The block is
-optional; absent, the run behaves exactly as `entropy: ambient` +
-`clock: system` with the engine's own route resolution and each route's
-default tier and effort (the status quo). Each key is optional on its own: an
+reaches the run's model, the service tier asked of that route, the profile
+an agent application runs and the native effort it asks for (§`run.access` ·
+`run.reasoning` below). The block is optional; absent, the run behaves
+exactly as `entropy: ambient` + `clock: system` with the engine's own route
+resolution, each route's default tier and effort and each application's
+default profile (the status quo). Each key is optional on its own: an
 absent key leaves its dimension exactly as it was. The key set is closed
 (`{entropy, clock, access, reasoning}` only — a typo'd declaration is refused
 in both parse modes, like `permits:`), and so are the nested sets
-(`access: {via, protocol, fallback, service_tier}` · `reasoning: {effort}`).
+(`access: {via, protocol, fallback, service_tier, profile}` · `reasoning: {effort}`).
 
 - **`entropy: { seeded: N }`** forces the deterministic seams and pins the
   run's seed: two runs of the same file with the same `N` produce
@@ -782,8 +784,9 @@ in both parse modes, like `permits:`), and so are the nested sets
 
 #### `run.access` · `run.reasoning` · *the route and the native effort* (normative)
 
-`model:` says WHICH model answers. `run.access` says HOW the run reaches it
-and, with `service_tier`, how fast that route is asked to serve.
+`model:` says WHICH model answers. `run.access` says HOW the run reaches it,
+with `service_tier` how fast that route is asked to serve, and with
+`profile` which of the agent application's own profiles runs the session.
 `run.reasoning.effort` says which native effort the model is asked to spend.
 They are separate dimensions and none is derived from another. The
 credentials, account and billing a route uses stay in that route's own
@@ -795,6 +798,7 @@ configuration, never in the file.
 | `access.protocol` | `api` \| `acp` | `api` · the route's inference API · `acp` · an Agent Client Protocol session with an agent application · there is no third value |
 | `access.fallback` | `none` | the declared selection is exact · an omitted `fallback` means `none` once `access:` is declared |
 | `access.service_tier` | `standard` \| `fast` | the serving speed asked of the route · `fast` is its faster tier for the selected model, `standard` its regular one · omitted, the route keeps its own default, which may stay unknown |
+| `access.profile` | kebab-case name | a named profile the selected agent application itself defines (an agent, with its tools, instructions and defaults), run for the session in place of the application's default · `protocol: acp` only · omitted, the application's default |
 | `reasoning.effort` | nonempty string | the EXACT native value the selected route advertises for the selected model |
 
 An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
@@ -810,15 +814,16 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   adapter's implementation. A direct CLI invocation that is not an ACP
   session MUST NOT satisfy `protocol: acp`, and its record keeps naming the
   connection actually used. With `protocol` omitted, the route connects
-  the way it did before this declaration existed.
+  the way it did before this declaration existed, unless `profile` is
+  declared, which selects `acp`.
 - **No substitution · `fallback: none`.** An explicit selection (route ·
-  protocol · model · service tier · effort) is honored exactly or refused.
-  A route the engine cannot reach is refused before inference; a route that
-  fails during the run fails its task, and a declared retry stays on that
-  same route. Neither is replaced by another route, protocol, model, service
-  tier or effort — not even by an API key or a direct CLI that happens to
-  be configured on the same machine. Declared alternatives are not
-  specified; a later `fallback` value is additive.
+  protocol · profile · model · service tier · effort) is honored exactly or
+  refused. A route the engine cannot reach is refused before inference; a
+  route that fails during the run fails its task, and a declared retry stays
+  on that same route. Neither is replaced by another route, protocol,
+  profile, model, service tier or effort — not even by an API key or a
+  direct CLI that happens to be configured on the same machine. Declared
+  alternatives are not specified; a later `fallback` value is additive.
 - **Two words for the tier, bound by each route.** `service_tier` is the
   one closed vocabulary of this declaration: `standard` and `fast` are the
   language's words, not a route's. A route that offers a speed control
@@ -831,6 +836,29 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   route offers, so the tier is judged against the options offered AFTER
   both are selected. Omitted, the route keeps its own default tier, which
   may be either and may remain unknown · omission is not `standard`.
+- **A named profile, the application's own.** `profile` names a profile
+  that the selected agent application itself defines in its own
+  configuration: an Antigravity custom agent, or a Claude Code agent or a
+  Codex profile where the route binds one. The specification freezes no
+  format for that definition, and the engine never writes, edits or
+  synthesizes one: the definition stays the application's, and the workflow
+  names it. A profile is configuration, never a grant: the run's `permits:`
+  and each task's `tools:` bound its session exactly as they bound the
+  application's default
+  ([12 §Five categories](./12-gateway.md#five-categories-never-confused-normative):
+  an agent profile is not a permission). Only an agent application
+  reached over `acp` can run a named profile: `profile` with
+  `protocol: api` is refused statically, and with `protocol` omitted it
+  selects `acp`. A route that offers no named profiles, or that does not
+  define the named one, is refused before inference with a diagnostic
+  naming the field: the name is never ignored and never replaced by the
+  application's default. The model, the effort and the tier are judged
+  against what the session offers once the profile is applied, since a
+  profile can narrow them. The name is applied the way the route offers it
+  (a launch option of the application, or a session selection method),
+  before the first prompt. Where the session reports the profile it runs,
+  the report is read back and a mismatch is refused; where it does not, the
+  record says the profile was requested, never that it was confirmed.
 - **Native effort, never translated.** The value is forwarded as the
   selected route's own option. There is no universal effort scale: a value
   is not an alias of another route's value, and an engine MUST NOT map,
@@ -842,16 +870,19 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   check`) is the shape only: the closed key sets, string values, a
   nonempty ASCII kebab-case `via`, a nonempty `effort` without surrounding
   whitespace (the Unicode White_Space property · inner characters stay as
-  written), the `protocol`, `fallback` and `service_tier` enums, no
-  template · a violation is `NIKA-PARSE` · `validation_error`. Whether a
-  route exists, speaks the protocol, serves the model or offers the tier
-  or the effort is a runtime fact. The engine discovers it (an ACP handshake or a capability query is
+  written), the `protocol`, `fallback` and `service_tier` enums, a
+  nonempty ASCII kebab-case `profile` that does not sit beside
+  `protocol: api`, no template · a violation is `NIKA-PARSE` ·
+  `validation_error`. Whether a route exists, speaks the protocol, serves
+  the model, defines the named profile or offers the tier or the effort is a
+  runtime fact. The engine discovers it (an ACP handshake or a capability query is
   discovery, not inference) and MUST refuse a selection it cannot honor
   exactly before any inference request is sent — no prompt, no API
   inference call — with a diagnostic naming the failed field, the requested
   value and the available choices wherever the route revealed them.
-- **Applied, then confirmed.** Over `acp`, the model, the effort and the
-  service tier are applied, in that order, through the session's own
+- **Applied, then confirmed.** Over `acp`, a declared profile is applied
+  first, the way the route offers it; the model, the effort and the
+  service tier follow, in that order, through the session's own
   selection methods before the first prompt. Where the session exposes
   configuration options, the resulting configuration is read back, and one
   that does not hold every applied value is refused, never assumed: a
@@ -878,10 +909,13 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   and it names two facts only a witness can state: the tier carried on the
   turn itself and the tier the provider reports. Both stay unknown until
   attested · a confirmed configuration is never relabelled as the tier
-  that served. A run that declares no tier records none.
+  that served. A run that declares no tier records none. For a declared
+  profile the record keeps the name requested, the name sent and the name
+  the session reported, where it reports one; a run that declares no
+  profile records none.
   The declared selection is part of each model task's identity: a resume
-  never reuses a result obtained under a different route, protocol, model,
-  service tier or effort.
+  never reuses a result obtained under a different route, protocol,
+  profile, model, service tier or effort.
 - **Independent of entropy and clock.** `access:` and `reasoning:` take no
   part in the coupling above; the legal pairs and `NIKA-PARSE-026` ·
   `027` · `028` are judged identically with or without them.
@@ -1229,7 +1263,7 @@ A v0.1-compliant engine MUST ·
 7. Mask resolved `secrets` values in all logs · traces · journal events
 8. Enforce a declared `permits:` block on both surfaces: refuse statically-detectable escapes at check time, and fail any runtime effect outside the boundary with `NIKA-SEC-004` · once `permits:` is present every category is default-deny unless listed
 9. Compose every child process environment (§permits env · NEP-0005): the runner env floor ∪ the declared `env:` passthrough ∪ the task `env:` map, minus the dangerous-name floor · never inherit the engine environment
-10. Accept `run.access` and `run.reasoning` only in their closed literal shapes (§run · `NIKA-PARSE` · `validation_error` otherwise) · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent, never substituting another route, protocol, model, service tier or effort · an absent declaration leaves route resolution, default tier and default effort unchanged
+10. Accept `run.access` and `run.reasoning` only in their closed literal shapes (§run · `NIKA-PARSE` · `validation_error` otherwise) · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), profile, model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent, never substituting another route, protocol, profile, model, service tier or effort · an absent declaration leaves route resolution, default tier, default effort and default profile unchanged
 
 ---
 

@@ -137,6 +137,16 @@ during the turn joins `changed_mid_turn` as `service_tier=<value>` (or
 moved model or effort. No field states the tier a turn carried or the tier that
 served it: an ACP prompt result names neither.
 
+`HarnessRequest.requested_profile` carries a declared `run.access.profile`, a
+kebab-case name verbatim. The spawner applies it the way the seat's measured
+binding offers it (`nika_types::access::ProfileBinding`: Antigravity's `agy
+acp --agent <name>`) before the session opens, or refuses before any process
+starts. `HarnessSelection` keeps `profile_option` (the seat's control),
+`transmitted_profile` (the name sent) and `configured_profile` with its
+`configured_profile_source` (the name the session reported). All four stay
+`None` when no profile was asked, and `configured_profile` stays `None` on a
+session that reports none: the profile is then requested, never confirmed.
+
 ## Harness notices
 
 `HarnessEvent::Notice { notice }` carries what a harness told the person apart

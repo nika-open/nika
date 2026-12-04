@@ -1231,7 +1231,9 @@ async fn run_job(state: Arc<AuthorityState>, mut task: ExecutionTask) -> Result<
     if matches!(claim, cost_review::Claim::Duplicate) {
         return Ok(());
     }
-    let settled = run_claimed(&state, &mut task, claim).await;
+    // Boxed: the claimed run holds a whole admitted execution (its access requirement among
+    // it), past clippy's future-size bound for a stack frame.
+    let settled = Box::pin(run_claimed(&state, &mut task, claim)).await;
     state.reviewed.release(task.id.as_str());
     settled
 }

@@ -123,7 +123,8 @@ re-meant:
 `permit_checked` · `lift` · `run_sealed` ·
 `agent_tools_selected` · `agent_nudge` · `agent_stalled` ·
 `agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed` ·
-`agent_tool_call_observed` · `agent_vision_sent`
+`agent_tool_call_observed` · `agent_vision_sent` · `agent_image_folder_read` ·
+`agent_image_request_observed` · `agent_session_opened`
 
 Per-task terminal frames carry the task's witness fields (the observed
 `task_completed`: `task` · `note` · `duration_ms` · `def_hash` ·
@@ -140,7 +141,10 @@ additive), whatever the row's status: a `recovered` row whose child failed
 carries it beside the child's `code`, and a `cancelled` row carries the trace
 its child had opened when the batch stopped · `child_attempts` when the
 iteration's child call was retried (the traces of its earlier attempts,
-oldest first, each once; `child` names the last · additive). Each
+oldest first, each once; `child` names the last · additive) · the
+iteration's own `duration_ms`, `model_reported` and `model_reported_source`,
+each only when the iteration has it
+([§Per-item evidence](#per-item-evidence-additive) · additive). Each
 `task_retrying` frame of a task whose failed attempt ran a child workflow
 carries that attempt's `child` row, the record a terminal frame carries
 ([14](./14-composition.md) law 8). Failures
@@ -174,6 +178,48 @@ reference engine 0.118) beside the cost fields (`total_cost_usd` ·
 `tasks_total` · `tasks_ok` · `tasks_failed` · `tasks_recovered` ·
 `tasks_skipped` · `tasks_cancelled` · what a human card computes, so a
 machine reader never re-derives it from the task frames.
+
+### Per-item evidence (additive)
+
+A `for_each` task's terminal frame records the task as a whole. What one
+iteration recorded rides that iteration's row. A row MAY carry the fields
+below. Each has the meaning and the shape of the task-level field of the
+same name, taken over that iteration alone.
+
+| Field | Meaning |
+|---|---|
+| `duration_ms` | the task-level `duration_ms` ([04 §Task record reference](./04-variables.md#-tasksxoutput---task-record-reference)) taken over that iteration alone |
+| `model_reported` · `model_reported_source` | the session model the iteration's harness reported, and how it was learned: the pair a harness task terminal carries, with its vocabulary ([§Harness session model](#harness-session-model-additive)). Each row names the model its own session reported |
+
+**Absent is never zero.** A row carries a field only when its iteration
+has that fact. A producer never writes a placeholder (`0`, an empty string,
+`null`) for a fact the iteration does not have. A reader MUST NOT read an
+absent field as zero time, as zero spend, or as a seat that reported no
+model. A `never_started` row carries none of these fields: its iteration
+never began. A `cancelled` row never carries `duration_ms`: its iteration
+was abandoned before it recorded an outcome, so it measured no time of its
+own, and the task's `duration_ms` still covers the abandonment. It carries
+the model pair only when its harness reported it before the abandonment. A failed iteration keeps what it recorded: an
+iteration whose seat turn failed after its prompt was sent keeps the model
+its harness reported, as a failed harness task terminal may. A row carries
+`model_reported` and `model_reported_source` together or not at all. A
+`duration_ms` of `0` is a reading of the clock, never a placeholder.
+
+**The terminal is unchanged.** Its `duration_ms` stays the task's own.
+Iterations can run in parallel, so a reader never adds the rows' times to
+obtain the task's. The terminal does not fold its rows' `model_reported`
+into a model of its own. A row's `model_reported` is the harness's report,
+never `model_served`. Spend stays on the terminal: none of these fields is
+spend, and a row says nothing about what its iteration cost.
+
+These fields extend the reference engine's item rows at its next MINOR.
+They add no kind and no trace envelope version. Paged rows carry them
+alike: a `task_items` page holds whole rows of the same shape
+([§Paged item evidence](#paged-item-evidence)). An older reader may keep
+them as uninterpreted row data or ignore them; it MUST NOT read their
+absence as zero time, zero spend or a seat that reported no model. A row
+an older producer wrote carries none of them and says nothing about what
+its iteration used.
 
 ### Paged item evidence
 
@@ -261,10 +307,39 @@ instance a cancelled task; a blob may or may not exist). It carries no inline
 image payload. A peer-reported savedPath stays a claim, never file authority.
 When the task declares `images: { save: }`
 ([02 §Harness images](./02-verbs.md#harness-images--images-normative)), the
-observation of an image the engine wrote also carries `saved_path`: the
-project-relative path of that write, whose bytes are the received ones, so the
+observation of an image the engine wrote also carries `saved_path`: the path of
+that write, the `save:` path as the workflow declares it after rendering (with
+its `-n` for image *n*), which need not be relative to the project. Every run
+secret in it is masked as `***`. It can hold a host path: a save declared as an
+absolute or `~` path is kept as declared, here and in the task's
+`.output.images[].path`. The bytes written are the received ones, so the
 received digest is the file's. An image the engine did not write has no
 `saved_path`.
+
+**An image from a session folder.** An image the engine took from the
+session folder of the task's seat
+([02 §Harness images](./02-verbs.md#harness-images--images-normative)) has an
+observation of its own, written once the folder read ends, one per image of
+the task the read found (its frame's `images`), in the order of the task's
+`images`. It holds the keys above, with `source: seat_session_folder`;
+`tool_call_id: null`, since no call carried its bytes;
+`reported_saved_path: null`, since no text of the answer is read for a path;
+`file_verified: true`, since the engine read the file; `mime_type`, the type
+read from the bytes (`image/png` · `image/jpeg` · `image/webp`); and
+`received_bytes` and `received_sha256`, the size (1 byte to 6 MiB) and the
+digest of the bytes read, so `storage` is never `none`. Four keys are its own.
+
+| Key | Meaning |
+|---|---|
+| `seat` | the route whose folder it is: `antigravity` |
+| `folder_entry` | the file's name in the folder, under the receive bound of 255 bytes and masked by the id rule of [§Harness tool-call observations](#harness-tool-call-observations-additive) |
+| `file_mtime_ms` | the file's modification time, in whole milliseconds since the Unix epoch |
+| `request_tool_call_id` | the `tool_call_id` of the attempt's image request ([§Harness image requests](#harness-image-requests-additive)) when the attempt made exactly one, else `null` |
+
+The folder's path, the session's id and the home the folder lies in never
+appear in it; the id is in [§Harness sessions](#harness-sessions-additive).
+Reading the folder is no permission decision and writes no `permit_checked`
+frame: `permission_evidence` keeps its literal for the writes of a save.
 
 A task terminal (completed, failed or skipped) carries `harness_media_count`,
 closing the image sequence of that observation leg; it carries no aggregate of
@@ -441,10 +516,151 @@ reported every call, so a reader names the rows it folded and the count the
 last frame gives, and never calls the sequence complete. A reader that does not
 know the kind ignores it and still checks the chain.
 
+### Harness session model (additive)
+
 A harness task terminal MAY carry `model_reported` and `model_reported_source`
 (`session_config` · `confirmed_selection` · `accepted_request` ·
 `unspecified`): the session model the harness reported. It is not
 `model_served`, which stays a response attestation.
+
+### Harness image folder reads (additive)
+
+`agent_image_folder_read` is diagnostic Agent-class evidence: what the engine
+found in the session folder of the task's seat
+([02 §Harness images](./02-verbs.md#harness-images--images-normative)). An
+attempt of an `agent:` task that declares `images:` on a route with a session
+folder writes one, once its session has opened: when its turns end, before any
+image of the folder is observed or written, or, for a session id refused, when
+the session opens, before the first prompt. It carries `task`, `attempt`,
+optional `iteration` (the item's index, inside a `for_each`), and
+`harness_image_folder`: one compact JSON object, serialized as JSON text, with
+exactly these keys, in any order.
+
+| Key | Meaning |
+|---|---|
+| `schema` | `nika/harness-image-folder@1` |
+| `seat` | the route whose folder it is: `antigravity` |
+| `state` | `read`, or why nothing was read: `turn_not_run` (a turn of the attempt did not run, as [02 §Harness images](./02-verbs.md#harness-images--images-normative) defines it; the attempt fails with that turn's own code, never `NIKA-AGENT-007`) · `session_id_refused` (the id is not one plain path component; judged when the session opens) · `absent` (no folder once the turns ended) · `linked` (a symbolic link on the folder's path) · `not_a_directory` · `unreadable` · `too_many_entries` (the folder lists more than 512 entries) |
+| `listed` | how many entries the listing after the turns held |
+| `new_entries` | how many of them were new to the turn, by name and by time |
+| `stale` | how many were new by name only, their modification time earlier than the time noted before the first prompt (a copy that kept its time, a clock step); never opened |
+| `images` | how many images of the task the read found; it stops at the fourth without `save:`, and under `save:` at the one that makes the delivery hold five |
+| `not_examined` | how many new entries were left when the read stopped, counted and never opened; `0` when it examined them all |
+| `skipped` | the first 16 new entries the read examined that are not images of the task, in name order, each `{entry, reason}`: `entry` is the name under the receive bound of 255 bytes, masked by the id rule of [§Harness tool-call observations](#harness-tool-call-observations-additive); `reason` is `directory` · `linked` (a symbolic link, or a file whose link count is not 1) · `not_a_file` · `not_an_image` · `incomplete` · `too_large` · `unreadable` · `delivered` (the bytes of an image the session delivered on this attempt) · `sent` (the bytes of an image the engine sent on this session) |
+| `skipped_more` | how many more new entries the read examined that are not images of the task |
+
+`images`, `not_examined`, the entries in `skipped` and `skipped_more` add up
+to `new_entries`, and `listed` is at least `new_entries` plus `stale`. An image
+of the task is never in `skipped`. A state other than `read` reads nothing: its
+counts are `0` and `skipped` is empty. Under `save:`, a read that stops at the
+image that makes the delivery hold five leaves the delivery refused with
+`NIKA-AGENT-007` ([02 §Harness images](./02-verbs.md#harness-images--images-normative)); the
+frame counts what the read found up to it. The frame holds no path of the
+folder, no session id and no home. It is no permission decision. A reader that
+does not know the kind ignores it and still checks the chain.
+
+### Harness image requests (additive)
+
+`agent_image_request_observed` is diagnostic Agent-class evidence: the text a
+seat reported for a call that made an image. It is the seat's own report,
+never proof of the prompt the image model received, or of the reference
+images it used: no seat reports those today. The text never enters `.output`
+([02 §Harness images](./02-verbs.md#harness-images--images-normative)).
+
+**Which calls.** A recognizer, bound to its route and closed per minor, says
+which reported calls are image requests and which text a record keeps. Every
+other call keeps its row alone, and a row never holds a raw input
+([§Harness tool-call observations](#harness-tool-call-observations-additive)).
+
+| `recognizer` | the call, as its adapter reports it | `prompt_role` | the text kept |
+|---|---|---|---|
+| `codex.image_generation` | on the `codex` route, the call titled `Image generation` (read from the adapter's source, pending a measurement) | `revised_prompt` | the prompt as the image service rewrote it, which the call's end reports as `revisedPrompt` |
+| `antigravity.image_subagent` | on the `antigravity` route, the call whose raw input names `TypeName: "image-generator"` | `subagent_brief` | the brief the seat's agent gave its image subagent, the raw input's `Prompt` |
+
+The `antigravity` reading was measured on its 1.5.22 release.
+
+**When a record is written.** Right after its call's row: when the call
+reaches a final status, or when the turn that left it open ends. A call with
+no row (one past the task's 256 rows, or still open when the producer stopped
+reading the session) has no record.
+
+**The record.** Each frame carries `task`, `attempt`, optional `iteration`,
+and `harness_image_request`: one compact JSON object, serialized as JSON text,
+with exactly these keys, in any order.
+
+| Key | Meaning |
+|---|---|
+| `schema` | `nika/harness-image-request-observation@1` |
+| `source` | `harness_reported` |
+| `tool_call_id` | the call's id, under the receive bound and the id rule of [§Harness tool-call observations](#harness-tool-call-observations-additive): its row's |
+| `recognizer` | the recognizer above |
+| `prompt_role` | `revised_prompt` · `subagent_brief`, the recognizer's |
+| `prompt` | the text, bounded and masked (below); empty when the call reported none |
+| `prompt_bytes` | the size of the text as the harness sent it, in bytes; `null` when it reported none |
+| `prompt_cut` | `true` when the receive bound left bytes of the text out |
+| `in_sent_prompt` | `true` when the whole text, as the harness sent it, appears byte for byte as one contiguous part of a prompt the engine sent on this session; `false` otherwise, and when the call reported none |
+| `status` | the call's last status, its row's |
+
+**Bounds and masking (normative).** In this order:
+
+1. *The receive bound.* The text is bounded to 32,768 bytes as received: a
+   longer one becomes its longest head that ends on a UTF-8 scalar boundary
+   and leaves room for `…` (U+2026, 3 bytes), then `…`.
+2. *The mask.* Every occurrence of a run secret, as written or JSON-escaped,
+   line feeds between its bytes included, and, when the text ends with the
+   bound's `…`, the longest tail before it, of 4 bytes or more, that is the
+   head of such a secret. Hits that overlap or touch are merged, and each
+   merged range becomes `***` (three U+002A).
+
+The text is never folded, so its line breaks stay. It has no display cut and
+no digest: a digest of a text that held a secret would let a guess of the
+secret be checked. `in_sent_prompt` is judged before both steps, on the whole
+text; it says whether the text passed as is, never how it differs. A byte of
+the text grows to at most 6 bytes in the record's JSON text (`***` for a
+short hit, an escaped control character), so a record holds under 200,000
+bytes; a reader treats a `harness_image_request` longer than 262,144 bytes
+(256 KiB) as malformed.
+
+The receive bound precedes the masking: it can keep the head of a secret
+shorter than 4 bytes before its `…`, and that head stays in view. Also outside
+what the masking finds: a secret the seat rewrote or encoded (in base64 or
+URL-encoded, one character changed, a carriage return or an indentation inside
+it), a secret split across two calls, and a credential the run does not hold
+as a secret (the seat's own sign-in, the environment it inherits, the contents
+of a file its own tools read). It is the one kind that keeps text of a call's
+raw input or output, up to 32,768 bytes per call. `prompt_bytes` gives the
+size of the text as the harness sent it, so a text masked whole still shows
+its length.
+
+**A withheld record.** A producer that cannot write a record it understands
+writes `harness_image_request` with the exact value `***`, as for a row: never
+a request, never malformed, never joined.
+
+**The join.** A reader joins a record to its row by `task`, `attempt`,
+`iteration` and `tool_call_id`. On the `codex` route the observation of the
+image the call made carries the same `tool_call_id`. An image from a session
+folder carries the record's id in `request_tool_call_id` when its attempt made
+exactly one recognized request. Records lie where rows lie (after their task's
+start, before its terminal frame, and never after the run's terminal workflow
+frame). A reader that does not know the kind ignores it and still checks the
+chain.
+
+### Harness sessions (additive)
+
+`agent_session_opened` is diagnostic Agent-class evidence: one frame per
+session an attempt of an `agent:` task opens with an agent application,
+written when the application answers the opening with the session's id,
+before the first prompt. It carries `task`, `attempt`, optional `iteration`,
+and `harness_session`: one compact JSON object, serialized as JSON text, with
+exactly two keys, `schema` (`nika/harness-session@1`) and `session_id`, the
+id under the receive bound and the id rule of
+[§Harness tool-call observations](#harness-tool-call-observations-additive).
+The id names the session in the application's own records (its transcript,
+and on the `antigravity` route its session folder), so a reader can find
+them; writing the frame opens none of them. It is no permission decision and
+no proof of what the session did. An attempt refused before its session
+opened writes none. A reader that does not know the kind ignores it and still
+checks the chain.
 
 ## The permit witness (normative · REQUIRED · NEP-0007)
 

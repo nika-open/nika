@@ -79,6 +79,15 @@ pub struct HarnessRequest {
     /// read-back that does not hold the value. `None` sends nothing and keeps the session's
     /// own tier, which is not `standard`.
     pub requested_service_tier: Option<String>,
+    /// The named profile the caller asks the application to run (`run.access.profile`), a
+    /// kebab-case name verbatim. The spawner applies it the way the seat's measured binding
+    /// offers it (`nika_types::access::ProfileBinding`: Antigravity's `agy acp --agent <name>`)
+    /// before the session opens, or refuses before any process starts: a seat with no binding,
+    /// a one-shot completion profile, or a name that is not kebab-case. It is never dropped by
+    /// Nika. Whether the application runs it is the application's own: Antigravity 1.5.23 runs
+    /// its default agent for a name no definition carries, without an error. `None` launches
+    /// the application's default.
+    pub requested_profile: Option<String>,
     /// The confinement the session must hold (NIK-266): the workflow's `permits:` projected
     /// onto the harness's own approval mode. Unlike [`Self::requested_mode`] this is never best
     /// effort — the client applies the measured mode and reads it back before the prompt, or
@@ -132,6 +141,7 @@ impl HarnessRequest {
             requested_mode: None,
             requested_effort: None,
             requested_service_tier: None,
+            requested_profile: None,
             confinement: None,
             images: Vec::new(),
             declared_images: None,
@@ -167,6 +177,14 @@ impl HarnessRequest {
     #[must_use]
     pub fn with_requested_service_tier(mut self, service_tier: Option<String>) -> Self {
         self.requested_service_tier = service_tier;
+        self
+    }
+
+    /// Ask the application to run its named profile `profile` (`None` keeps its default; see
+    /// [`Self::requested_profile`]).
+    #[must_use]
+    pub fn with_requested_profile(mut self, profile: Option<String>) -> Self {
+        self.requested_profile = profile;
         self
     }
 
@@ -764,6 +782,17 @@ pub struct HarnessSelection {
     pub configured_service_tier: Option<String>,
     /// How `configured_service_tier` was learned.
     pub configured_service_tier_source: Option<ModelProvenance>,
+    /// The route's own control a named profile travelled through (Antigravity: its launch
+    /// option `--agent`). `None` with every other profile fact when no profile was asked:
+    /// nothing is sent or recorded.
+    pub profile_option: Option<String>,
+    /// The profile name sent, verbatim.
+    pub transmitted_profile: Option<String>,
+    /// The profile the session reported it runs, where it reports one. Antigravity 1.5.23
+    /// reports none, so a launched profile stays requested and sent, never confirmed.
+    pub configured_profile: Option<String>,
+    /// How `configured_profile` was learned.
+    pub configured_profile_source: Option<ModelProvenance>,
     /// The agent itself moved the model, the effort or the service tier away from what was
     /// configured during the turn (a `config_option_update` · e.g. a rate-limit fallback): the
     /// values it announced, `dimension=value`, in arrival order. Recorded, never hidden.

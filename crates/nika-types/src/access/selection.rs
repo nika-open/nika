@@ -126,6 +126,16 @@ pub struct AccessRequirement {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub service_tier: Option<ServiceTier>,
+    /// `run.access.profile`, verbatim: a named profile the selected agent application itself
+    /// defines, run for the session in place of its default. Absent runs the application's
+    /// default profile and leaves the identity and the receipt as they were. Declared with no
+    /// `protocol`, it selects `acp` ([`Self::effective_protocol`]); the requirement still holds
+    /// the author's words only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub profile: Option<alloc::string::String>,
 }
 
 impl AccessRequirement {
@@ -170,17 +180,37 @@ impl AccessRequirement {
         self
     }
 
-    /// Whether the requirement constrains the PATH (a route or a
-    /// protocol); an effort-only or tier-only requirement keeps today's
-    /// resolution.
+    /// The named profile, as authored.
+    #[must_use]
+    pub fn with_profile(mut self, profile: Option<alloc::string::String>) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The protocol the run is held to: the declared one, else `acp` when a profile is declared
+    /// (spec 01 §run · only an agent application reached over `acp` runs a named profile, so a
+    /// profile with `protocol` omitted selects it), else none. Route resolution reads this; the
+    /// receipt keeps [`Self::protocol`], the author's word.
+    #[must_use]
+    pub const fn effective_protocol(&self) -> Option<AccessProtocol> {
+        match (self.protocol, &self.profile) {
+            (Some(protocol), _) => Some(protocol),
+            (None, Some(_)) => Some(AccessProtocol::Acp),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether the requirement constrains the PATH (a route, a protocol, or a profile, which
+    /// selects `acp`); an effort-only or tier-only requirement keeps today's resolution.
     #[must_use]
     pub const fn selects_path(&self) -> bool {
-        self.via.is_some() || self.protocol.is_some()
+        self.via.is_some() || self.effective_protocol().is_some()
     }
 
     /// The behavior-bearing identity a resume key folds: route, protocol,
-    /// service tier and effort in a fixed order, absent dimensions omitted,
-    /// so a requirement that declares no tier keeps the identity it had.
+    /// service tier, profile and effort in a fixed order, absent dimensions
+    /// omitted, so a requirement that declares no tier and no profile keeps
+    /// the identity it had. A profile name is kebab-case, so it holds no `;`.
     /// The effort is the route's own free word and may hold a `;`, so it
     /// stays last: every part before it is a closed word, and no effort can
     /// spell another requirement's parts. `fallback` has one behavior today,
@@ -196,6 +226,9 @@ impl AccessRequirement {
         }
         if let Some(service_tier) = self.service_tier {
             parts.push(alloc::format!("service_tier={service_tier}"));
+        }
+        if let Some(profile) = &self.profile {
+            parts.push(alloc::format!("profile={profile}"));
         }
         if let Some(effort) = &self.effort {
             parts.push(alloc::format!("effort={effort}"));
@@ -302,6 +335,16 @@ pub struct SelectionEvidence {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub service_tier: Option<ServiceTierEvidence>,
+    /// The named-profile dimension, `Some` only when the file named a profile: the name
+    /// requested, the route's own control it travelled through (a launch option or a session
+    /// method), the name sent and the name the session reported, with how it was learned. A
+    /// session that reports no profile leaves `configured` absent: the profile stays requested,
+    /// never confirmed. A call that named none records none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub profile: Option<SelectedValue>,
 }
 
 impl SelectionEvidence {
@@ -358,9 +401,18 @@ impl SelectionEvidence {
         self
     }
 
+    /// The named-profile dimension of a call whose file named a profile (`None` for every
+    /// other call: nothing is recorded).
+    #[must_use]
+    pub fn with_profile(mut self, profile: Option<SelectedValue>) -> Self {
+        self.profile = profile;
+        self
+    }
+
     /// The receipt (`responder.evidence` is `unknown` when absent;
-    /// `changed_mid_turn` rides only when the route moved something, and
-    /// `service_tier` only when the file declared a tier).
+    /// `changed_mid_turn` rides only when the route moved something,
+    /// `service_tier` only when the file declared a tier, and `profile` only
+    /// when it named a profile).
     #[cfg(feature = "serde")]
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
@@ -383,6 +435,9 @@ impl SelectionEvidence {
             }
             if let Some(service_tier) = &self.service_tier {
                 object.insert("service_tier".into(), service_tier.to_json());
+            }
+            if let Some(profile) = &self.profile {
+                object.insert("profile".into(), profile.to_json());
             }
         }
         row
@@ -611,6 +666,118 @@ mod tests {
             asked.to_json()["model"],
             serde_json::json!({"requested":"deepseek/deepseek-flash","option":null,
                 "transmitted":null,"configured":null,"configured_source":null})
+        );
+    }
+
+    /// A declared profile joins the identity before the effort, and only when declared: a
+    /// requirement that names none keeps the exact identity it had.
+    #[test]
+    fn a_declared_profile_extends_the_identity_and_an_omitted_one_changes_nothing() {
+        let base = AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_protocol(Some(AccessProtocol::Acp))
+            .with_effort(Some("low".into()));
+        assert_eq!(base.identity(), "via=antigravity;protocol=acp;effort=low");
+        assert_eq!(
+            base.clone().with_profile(None).identity(),
+            "via=antigravity;protocol=acp;effort=low",
+            "an omitted profile is not a part"
+        );
+        let draw = base.clone().with_profile(Some("draw".into()));
+        assert_eq!(
+            draw.identity(),
+            "via=antigravity;protocol=acp;profile=draw;effort=low"
+        );
+        let brief = base
+            .with_service_tier(Some(ServiceTier::Fast))
+            .with_profile(Some("brief".into()));
+        assert_eq!(
+            brief.identity(),
+            "via=antigravity;protocol=acp;service_tier=fast;profile=brief;effort=low"
+        );
+        assert_ne!(
+            draw.identity(),
+            brief.identity(),
+            "two names, two selections"
+        );
+        let forged = AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_effort(Some("low;profile=draw".into()));
+        let named = AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_profile(Some("draw".into()))
+            .with_effort(Some("low".into()));
+        assert_ne!(
+            forged.identity(),
+            named.identity(),
+            "an effort cannot spell a profile part"
+        );
+    }
+
+    /// A profile alone selects `acp` for the route resolution, while the requirement keeps
+    /// the author's words: the protocol stays unwritten.
+    #[test]
+    fn a_profile_alone_selects_acp_without_writing_the_protocol() {
+        let alone = AccessRequirement::new().with_profile(Some("draw".into()));
+        assert_eq!(alone.protocol, None, "the author wrote no protocol");
+        assert_eq!(alone.effective_protocol(), Some(AccessProtocol::Acp));
+        assert!(
+            alone.selects_path(),
+            "a profile selects acp, so it selects a path"
+        );
+        assert_eq!(alone.identity(), "profile=draw");
+        let api = alone.clone().with_protocol(Some(AccessProtocol::Api));
+        assert_eq!(
+            api.effective_protocol(),
+            Some(AccessProtocol::Api),
+            "a declared protocol is never overridden (the parser refuses this pair)"
+        );
+        assert_eq!(AccessRequirement::new().effective_protocol(), None);
+        assert_eq!(
+            AccessRequirement::new()
+                .with_effort(Some("high".into()))
+                .effective_protocol(),
+            None
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_requirement_receipt_names_a_profile_only_when_declared() {
+        let named = AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_profile(Some("draw".into()));
+        assert_eq!(
+            named.to_json(),
+            serde_json::json!({"via":"antigravity","profile":"draw"}),
+            "the author's words only: no protocol is added"
+        );
+        let read: AccessRequirement =
+            serde_json::from_value(serde_json::json!({"via":"antigravity"})).expect("parses");
+        assert_eq!(
+            read.profile, None,
+            "a record written before the key reads as none"
+        );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_call_receipt_carries_a_profile_record_only_for_a_named_profile() {
+        let plain = SelectionEvidence::new(Some(AccessProtocol::Acp));
+        assert!(
+            plain.to_json().get("profile").is_none(),
+            "no profile named, no key"
+        );
+        let launched = plain.with_profile(Some(
+            SelectedValue::new()
+                .requested(Some("draw".into()))
+                .transmitted(Some("--agent".into()), Some("draw".into())),
+        ));
+        assert_eq!(
+            launched.to_json()["profile"],
+            serde_json::json!({"requested":"draw","option":"--agent","transmitted":"draw",
+                "configured":null,"configured_source":null}),
+            "a session that reports no profile leaves it requested, never confirmed"
         );
     }
 }

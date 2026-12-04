@@ -120,6 +120,13 @@ where
     let (event_tx, event_rx) = mpsc::channel::<Result<HarnessEvent, HarnessError>>(64);
     let mut start = start;
     let session_folder = start.as_mut().and_then(StartJudge::take_session_folder);
+    // A named profile travels as the launch of the session's own process, before any frame:
+    // the selection records the option and the name sent, and nothing reads one back.
+    let mut selection = HarnessSelection::default();
+    if let Some((option, name)) = start.as_mut().and_then(StartJudge::take_named_profile) {
+        selection.profile_option = Some(option.to_owned());
+        selection.transmitted_profile = Some(name);
+    }
     tokio::spawn(async move {
         // A one-shot completion reads no tool call, so it keeps no prompt either.
         let seat = start.as_ref().map(StartJudge::adapter);
@@ -134,7 +141,7 @@ where
             pending: Vec::new(),
             observed_model: None,
             observed_source: None,
-            selection: HarnessSelection::default(),
+            selection,
             media: crate::media::MediaState::default(),
             completion,
             progress,

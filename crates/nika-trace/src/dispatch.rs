@@ -299,7 +299,7 @@ fn trace_card_notes(view: &RunView) -> Vec<String> {
     let mut notes: Vec<String> = files
         .iter()
         .take(CARD_FILES)
-        .map(|f| format!("{} {}", f.verb, f.path))
+        .map(|f| format!("{} {}", f.verb, f.printed_path()))
         .collect();
     let more = u64::try_from(files.len().saturating_sub(CARD_FILES))
         .unwrap_or(u64::MAX)
@@ -456,6 +456,24 @@ mod card_tests {
                 "… +2 more files"
             ]
         );
+    }
+
+    /// #2050 · a written path whose name carries an escape is named on the trace card with the
+    /// escape written as a code point.
+    #[test]
+    fn the_trace_card_prints_a_written_path_escaped() {
+        let mut view = RunView::new();
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            0,
+            &[("task", "persist"), ("note", "invoke · nika:write")],
+        ));
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            1,
+            &[("task", "persist"), ("output", "\"out/\\u001b[2Jx.md\"")],
+        ));
+        assert_eq!(super::trace_card_notes(&view), ["wrote out/\\u{1b}[2Jx.md"]);
     }
 
     /// #2049 · 1,030 images saved by one agent task: three named, and the count takes in the

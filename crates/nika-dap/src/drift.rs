@@ -168,14 +168,16 @@ fn held_by_calls(wf: &RawWorkflow, calls: &[nika_check::ComposedCall]) -> Permit
     held
 }
 
-/// Whether the run declares an ACP access: `protocol: acp`, or a `via:` that
-/// names a shipped harness seat (`codex` · `claude-code` · …).
+/// Whether the run declares an ACP access: `protocol: acp`, a `profile:`
+/// (which selects `acp`), or a `via:` that names a shipped harness seat
+/// (`codex` · `claude-code` · …).
 #[must_use]
 pub fn declares_harness_access(wf: &RawWorkflow) -> bool {
     let Some(access) = wf.run.as_ref().and_then(|run| run.value.access.as_ref()) else {
         return false;
     };
     access.protocol == Some(nika_types::access::AccessProtocol::Acp)
+        || (access.protocol.is_none() && access.profile.is_some())
         || access
             .via
             .as_deref()
@@ -1088,6 +1090,12 @@ mod tests {
                 "{judged}: a grant no task uses still drifts"
             );
         }
+        // A profile declared alone selects `acp` (spec 01 §run): the same bridge judges it.
+        let profiled = bridged("run:\n  access:\n    profile: brief\n");
+        assert!(
+            declares_harness_access(&profiled),
+            "a profile alone selects acp"
+        );
         // An undeclared route a machine plan seats is bridged by the caller.
         let plain = bridged("");
         assert!(!declares_harness_access(&plain));

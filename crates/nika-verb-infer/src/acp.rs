@@ -119,6 +119,7 @@ impl<H> InferVerb<H> {
                 .with_requested_model(requested_model.clone())
                 .with_requested_effort(requirement.as_ref().and_then(|r| r.effort.clone()))
                 .with_requested_service_tier(selection::requested_tier(requirement.as_ref()))
+                .with_requested_profile(requirement.as_ref().and_then(|r| r.profile.clone()))
                 .with_images(images.clone());
             request.system.clone_from(&system);
             let transport = self.acp_transport.clone();

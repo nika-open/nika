@@ -176,9 +176,15 @@ async fn answer(name: &str, state: &AppState) -> Response<ResponseBody> {
         Err(refused) => return refused,
     };
     let requirement = nika_service_execution::access::declared_requirement(admitted.workflow());
-    let declared = requirement
-        .as_ref()
-        .map(nika_types::access::AccessRequirement::to_json);
+    // `declared` keeps the keys the published SDK closes it to; a declared profile is named by
+    // the `not_applicable` reason it always meets (`offer::declared_acp_seat`).
+    let declared = requirement.as_ref().map(|requirement| {
+        let mut declared = requirement.to_json();
+        if let Some(keys) = declared.as_object_mut() {
+            keys.remove("profile");
+        }
+        declared
+    });
     let seat = match offer::declared_acp_seat(requirement.as_ref()) {
         Ok(seat) => seat.to_owned(),
         Err(reason) => {

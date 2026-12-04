@@ -626,6 +626,12 @@ pub use selection::{
 mod tier;
 pub use tier::{ServiceTier, ServiceTierBinding, ServiceTierEvidence};
 
+// The named profile a run asks its agent application to run (`run.access.profile`): the shape
+// of a name and the measured way each seat applies one (the ONE table the seat's launch and the
+// access resolver read).
+mod profile;
+pub use profile::{ProfileBinding, is_profile_name};
+
 // What a harness seat's `agent:` session can be held to (NIK-266): the measured modes the
 // client selects and the residual `nika check` states, one table for both.
 mod boundary;

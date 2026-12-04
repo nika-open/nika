@@ -14,6 +14,11 @@
 //! the word to its adapter's own speed option after the effort, or refuses.
 //! The native loop binds no speed control, so it refuses a declared tier
 //! before its first call.
+//!
+//! A named profile is the application's own: the seat's spawner applies it
+//! at launch, or refuses, and the receipt keeps the name requested and sent.
+//! The native loop runs no application, so it refuses a named profile before
+//! its first call.
 
 #[cfg(feature = "access-harness")]
 use nika_kernel::ai::harness::HarnessSelection;
@@ -30,6 +35,16 @@ use crate::VerbAgentError;
 pub(crate) fn native_level(
     requirement: Option<&AccessRequirement>,
 ) -> Result<Option<ReasoningEffort>, VerbAgentError> {
+    if let Some(profile) = requirement.and_then(|r| r.profile.as_deref()) {
+        return Err(VerbAgentError::InvalidParam {
+            param: "profile",
+            detail: format!(
+                "`run.access.profile: {profile}` runs only on an agent application reached over \
+                 `acp`, and this API route runs none (declare the application's seat, such as \
+                 `run.access.via: antigravity`, or remove the key); no model call was made"
+            ),
+        });
+    }
     if let Some(tier) = requirement.and_then(|r| r.service_tier) {
         return Err(VerbAgentError::InvalidParam {
             param: "service_tier",
@@ -111,6 +126,33 @@ pub(crate) fn harness_evidence(
         .with_effort(effort)
         .with_changes(selection.changed_mid_turn.clone())
         .with_service_tier(tier_evidence(requirement, selection))
+        .with_profile(profile_evidence(requirement, selection))
+}
+
+/// The named-profile block of the receipt, only when the file named a profile: the name
+/// asked, the seat's own control it travelled through and the name sent, and the name the
+/// session reported with how it was learned. A session that reports none (Antigravity
+/// 1.5.23) leaves the profile requested, never confirmed.
+#[cfg(feature = "access-harness")]
+pub(crate) fn profile_evidence(
+    requirement: &AccessRequirement,
+    selection: &HarnessSelection,
+) -> Option<SelectedValue> {
+    let profile = requirement.profile.clone()?;
+    Some(
+        SelectedValue::new()
+            .requested(Some(profile))
+            .transmitted(
+                selection.profile_option.clone(),
+                selection.transmitted_profile.clone(),
+            )
+            .configured(
+                selection.configured_profile.clone(),
+                selection
+                    .configured_profile_source
+                    .map(|source| source.as_str().to_owned()),
+            ),
+    )
 }
 
 /// The declared service tier as the word the session request carries.

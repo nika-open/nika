@@ -1620,6 +1620,7 @@ pub nika_kernel_ai::harness::HarnessRequest::prompt: alloc::string::String
 pub nika_kernel_ai::harness::HarnessRequest::requested_effort: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::requested_mode: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::requested_model: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessRequest::requested_profile: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::requested_service_tier: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::stop: core::option::Option<nika_kernel_ai::harness::HarnessStop>
 pub nika_kernel_ai::harness::HarnessRequest::system: core::option::Option<alloc::string::String>
@@ -1634,6 +1635,7 @@ pub fn nika_kernel_ai::harness::HarnessRequest::with_max_turns(self, max_turns: 
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_effort(self, effort: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_mode(self, mode: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_model(self, model: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_service_tier(self, service_tier: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_stop(self, stop: nika_kernel_ai::harness::HarnessStop) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_system(self, system: impl core::convert::Into<alloc::string::String>) -> Self
@@ -1675,15 +1677,19 @@ pub nika_kernel_ai::harness::HarnessSelection::configured_effort: core::option::
 pub nika_kernel_ai::harness::HarnessSelection::configured_effort_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_kernel_ai::harness::HarnessSelection::configured_model: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::configured_model_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
+pub nika_kernel_ai::harness::HarnessSelection::configured_profile: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessSelection::configured_profile_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_kernel_ai::harness::HarnessSelection::configured_service_tier: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::configured_service_tier_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_kernel_ai::harness::HarnessSelection::effort_option: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::held_model: bool
 pub nika_kernel_ai::harness::HarnessSelection::model_option: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::offered_service_tier: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub nika_kernel_ai::harness::HarnessSelection::profile_option: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::service_tier_option: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::transmitted_effort: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::transmitted_model: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessSelection::transmitted_profile: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessSelection::transmitted_service_tier: core::option::Option<alloc::string::String>
 impl nika_kernel_ai::harness::HarnessSelection
 pub fn nika_kernel_ai::harness::HarnessSelection::moved_refusal(&self) -> core::option::Option<nika_kernel_ai::harness::HarnessError>

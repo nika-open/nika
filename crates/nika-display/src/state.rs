@@ -376,6 +376,15 @@ impl RunView {
             .get(task)
             .map(|images| images.json.as_str())
     }
+    /// The files Nika wrote for a task's seat images under `images: { save: }`, in frame
+    /// order, and how many more stored images the fold only counted; empty for a task that
+    /// saved none. A new attempt starts the list again, as it does the image sample.
+    #[must_use]
+    pub fn saved_images(&self, task: &str) -> (&[String], u64) {
+        self.harness_media.get(task).map_or((&[], 0), |images| {
+            (images.saved.as_slice(), images.saved_more)
+        })
+    }
     fn keep_harness_media(&mut self, event: &Event) {
         harness_media::apply(&mut self.harness_media, event);
         harness_tool_calls::apply(&mut self.harness_tool_calls, event);

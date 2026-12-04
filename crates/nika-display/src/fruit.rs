@@ -55,9 +55,26 @@ fn write_verb(row: &TaskRow) -> Option<&'static str> {
 /// Every file the run's settled write rows materialized, in row order,
 /// de-duplicated (a re-written path reads once). A `for_each` write
 /// settles as ONE row carrying an array of paths — each fans out here.
+/// An `agent:` task under `images: { save: }` wrote its seat's images
+/// through Nika: their paths come from its image frames
+/// ([`RunView::saved_images`]), never from the seat's own claim.
 #[must_use]
 pub fn written_files(view: &RunView) -> Vec<WroteFile> {
+    written(view).0
+}
+
+/// [`written_files`], and how many more files the fold counted without
+/// keeping their paths (stored seat images past its bound), so a closing
+/// line can say `+N more` exactly.
+#[must_use]
+pub fn written(view: &RunView) -> (Vec<WroteFile>, u64) {
+    fn keep(seen: &mut Vec<WroteFile>, verb: &'static str, path: String) {
+        if !seen.iter().any(|f| f.path == path) {
+            seen.push(WroteFile { verb, path });
+        }
+    }
     let mut seen: Vec<WroteFile> = Vec::new();
+    let mut more = 0_u64;
     for row in view.rows() {
         if row.state != TaskState::Ok {
             continue;
@@ -68,6 +85,11 @@ pub fn written_files(view: &RunView) -> Vec<WroteFile> {
         if row.recovered {
             continue;
         }
+        let (saved, saved_more) = view.saved_images(&row.id);
+        for path in saved {
+            keep(&mut seen, "wrote", path.clone());
+        }
+        more = more.saturating_add(saved_more);
         let Some(verb) = write_verb(row) else {
             continue;
         };
@@ -77,24 +99,19 @@ pub fn written_files(view: &RunView) -> Vec<WroteFile> {
         // The builtin's contract: ONE path string · a fan-out's array of
         // them. Anything else is not a path read — render nothing rather
         // than a guess (the hand-edited-trace stance shape.rs holds).
-        let mut push = |path: String| {
-            if !seen.iter().any(|f| f.path == path) {
-                seen.push(WroteFile { verb, path });
-            }
-        };
         match serde_json::from_str(text) {
-            Ok(serde_json::Value::String(path)) => push(path),
+            Ok(serde_json::Value::String(path)) => keep(&mut seen, verb, path),
             Ok(serde_json::Value::Array(items)) => {
                 for item in items {
                     if let serde_json::Value::String(path) = item {
-                        push(path);
+                        keep(&mut seen, verb, path);
                     }
                 }
             }
             _ => {}
         }
     }
-    seen
+    (seen, more)
 }
 
 /// The last word the model spoke: the LAST settled inference row whose
@@ -371,6 +388,112 @@ mod tests {
         assert_eq!(files[0].path, "output.md");
         assert_eq!(files[1].verb, "edited");
         assert_eq!(files[1].path, "notes/log.md");
+    }
+
+    /// One image frame of `task`, as the runtime journals it (`harness_image` is its JSON).
+    fn image(task: &str, ms: u64, image: &serde_json::Value) -> nika_event::Event {
+        ev(
+            EventKind::AgentImageObserved,
+            ms,
+            &[("task", task), ("harness_image", &image.to_string())],
+        )
+    }
+
+    /// An agent task under `images: { save: }` names the files Nika wrote for it, in frame
+    /// order and beside a later `nika:write`; the seat's own `reported_saved_path` and an
+    /// image Nika did not store are never named (#2036).
+    #[test]
+    fn written_files_name_the_images_an_agent_task_saved() {
+        let mut view = RunView::new();
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            0,
+            &[
+                ("task", "draw"),
+                ("note", "agent · gemini/gemini-4-hydrogen"),
+            ],
+        ));
+        for (ms, saved) in [(1, "./out/fox.jpg"), (2, "./out/fox-2.jpg")] {
+            view.apply(&image(
+                "draw",
+                ms,
+                &serde_json::json!({"storage": "stored", "saved_path": saved,
+                                    "reported_saved_path": "/elsewhere/fox.jpg"}),
+            ));
+        }
+        view.apply(&image(
+            "draw",
+            3,
+            &serde_json::json!({"storage": "not_stored", "saved_path": "./out/fox-3.jpg"}),
+        ));
+        view.apply(&image(
+            "draw",
+            4,
+            &serde_json::json!({"storage": "stored", "saved_path": null,
+                                "reported_saved_path": "/elsewhere/raw.png"}),
+        ));
+        view.apply(&ev(EventKind::TaskCompleted, 5, &[("task", "draw")]));
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            6,
+            &[("task", "receipt"), ("note", "invoke · nika:write")],
+        ));
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            7,
+            &[("task", "receipt"), ("output", "\"./out/fox.json\"")],
+        ));
+        let files = written_files(&view);
+        let paths: Vec<_> = files.iter().map(|f| (f.verb, f.path.as_str())).collect();
+        assert_eq!(
+            paths,
+            [
+                ("wrote", "./out/fox.jpg"),
+                ("wrote", "./out/fox-2.jpg"),
+                ("wrote", "./out/fox.json"),
+            ]
+        );
+        assert_eq!(written(&view).1, 0);
+    }
+
+    /// A task that failed after its images were observed wrote no file, and a new attempt
+    /// forgets what an earlier one saved: neither is named.
+    #[test]
+    fn written_files_skip_a_failed_or_retried_save() {
+        let saved = serde_json::json!({"storage": "stored", "saved_path": "./out/a.jpg"});
+        let mut failed = RunView::new();
+        failed.apply(&ev(EventKind::TaskStarted, 0, &[("task", "draw")]));
+        failed.apply(&image("draw", 1, &saved));
+        failed.apply(&ev(EventKind::TaskFailed, 2, &[("task", "draw")]));
+        assert!(written_files(&failed).is_empty());
+
+        let mut retried = RunView::new();
+        retried.apply(&ev(EventKind::TaskStarted, 0, &[("task", "draw")]));
+        retried.apply(&image("draw", 1, &saved));
+        retried.apply(&ev(EventKind::TaskStarted, 2, &[("task", "draw")]));
+        retried.apply(&ev(EventKind::TaskCompleted, 3, &[("task", "draw")]));
+        assert!(written_files(&retried).is_empty());
+    }
+
+    /// Past the fold's bound the saved paths are counted, not kept, so the closing line's
+    /// `+N more` stays exact for a `for_each` task that saved many images.
+    #[test]
+    fn saved_images_past_the_bound_are_counted() {
+        let mut view = RunView::new();
+        view.apply(&ev(EventKind::TaskStarted, 0, &[("task", "draw")]));
+        for n in 0..1_030_u64 {
+            let path = format!("./out/i-{n}.jpg");
+            view.apply(&image(
+                "draw",
+                1 + n,
+                &serde_json::json!({"storage": "stored", "saved_path": path}),
+            ));
+        }
+        view.apply(&ev(EventKind::TaskCompleted, 2_000, &[("task", "draw")]));
+        let (files, more) = written(&view);
+        assert_eq!(files.len(), 1_024);
+        assert_eq!(more, 6);
+        assert_eq!(files[1_023].path, "./out/i-1023.jpg");
     }
 
     /// A fan-out write settles as ONE row carrying an array of paths —

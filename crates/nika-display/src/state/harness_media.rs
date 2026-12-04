@@ -9,6 +9,9 @@ use super::{BTreeMap, Event, EventKind, int_field, str_field};
 const SAMPLE: usize = 4;
 /// A single observation frame larger than this is malformed evidence.
 const FRAME_BYTES: usize = 64 * 1024;
+/// Saved paths a task keeps for the closing card: `images: { save: }` writes at most four per
+/// session, so only a `for_each` task reaches this bound; past it the paths are counted.
+const SAVED: usize = 1024;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Images {
@@ -16,6 +19,11 @@ pub(super) struct Images {
     observed: u64,
     expected: Option<u64>,
     malformed: bool,
+    /// Every `saved_path` Nika wrote for this leg (`storage: stored`), in frame order, up to
+    /// [`SAVED`]; never the seat's own `reported_saved_path`, a file Nika did not open.
+    pub(super) saved: Vec<String>,
+    /// Stored images past [`SAVED`].
+    pub(super) saved_more: u64,
     /// The view's JSON: `images` (sample) · `observed` · `expected` · `complete`.
     pub(super) json: String,
 }
@@ -54,6 +62,17 @@ pub(super) fn apply(all: &mut BTreeMap<String, Images>, event: &Event) {
                 .filter(|raw| raw.len() <= FRAME_BYTES)
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                 .filter(serde_json::Value::is_object);
+            if let Some(path) = image
+                .as_ref()
+                .filter(|image| image["storage"] == "stored")
+                .and_then(|image| image["saved_path"].as_str())
+            {
+                if images.saved.len() < SAVED {
+                    images.saved.push(path.to_owned());
+                } else {
+                    images.saved_more = images.saved_more.saturating_add(1);
+                }
+            }
             match image {
                 Some(image) if images.rows.len() < SAMPLE => images.rows.push(serde_json::json!({
                     "image": image,

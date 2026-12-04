@@ -314,7 +314,8 @@ fn validate_entry(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), Pi
         && (name.as_bytes()[0].is_ascii_lowercase() || name.as_bytes()[0].is_ascii_digit());
     if !valid_name {
         return Err(corrupt(format!(
-            "server name `{name}` is not a valid mcp: id ([a-z0-9][a-z0-9-]*)"
+            "server name `{}` is not a valid mcp: id ([a-z0-9][a-z0-9-]*)",
+            shown(name)
         )));
     }
     match (&entry.command, &entry.url) {
@@ -1201,10 +1202,17 @@ mod tests {
                 &format!(r#"{key}: {{"command": "never-run"}}"#),
             );
             match load_server_configs(&dir) {
-                Err(PinError::Corrupt { why, .. }) => assert!(
-                    why.contains("[a-z0-9][a-z0-9-]*"),
-                    "{name:?} teaches the grammar: {why}"
-                ),
+                Err(PinError::Corrupt { why, .. }) => {
+                    assert!(
+                        why.contains("[a-z0-9][a-z0-9-]*"),
+                        "{name:?} teaches the grammar: {why}"
+                    );
+                    // The refused name is the committed file's word: never a raw control.
+                    assert!(
+                        !why.chars().any(char::is_control),
+                        "{name:?} is quoted raw: {why:?}"
+                    );
+                }
                 other => panic!("{name:?} must be refused as Corrupt: {other:?}"),
             }
             let _ = std::fs::remove_dir_all(&dir);

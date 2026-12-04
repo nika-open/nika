@@ -486,6 +486,7 @@ pub enum PinError {
     /// presentation, sets a header the MCP transport owns, or sits on
     /// another origin. `why` never quotes the URL as written: a refused one
     /// may carry userinfo or a query.
+    #[non_exhaustive]
     Refused {
         /// The configured server name.
         server: String,
@@ -495,6 +496,7 @@ pub enum PinError {
     /// A remote server answered `401` or `403` (NIKA-MCP-001, never
     /// transient): it asks for an authorization this engine does not
     /// perform. No URL its answer names is followed or printed.
+    #[non_exhaustive]
     Unauthorized {
         /// The configured server name.
         server: String,
@@ -508,6 +510,7 @@ pub enum PinError {
     /// A remote `tools/call` failed after its request left the machine
     /// (NIKA-MCP-002, never transient): the server may have acted on it, so
     /// the call is never sent again and its result is unknown.
+    #[non_exhaustive]
     CallFailed {
         /// The configured server name.
         server: String,
@@ -520,6 +523,7 @@ pub enum PinError {
     /// `initialize`, a request that did not complete before it was sent. Its
     /// hint names the entry's `url`, where a stdio failure's names its
     /// command.
+    #[non_exhaustive]
     RemoteTransport {
         /// The configured server name.
         server: String,
@@ -532,6 +536,7 @@ pub enum PinError {
     /// redirect that would resend a secret (NIKA-SEC-004), a connection's
     /// request off its origin (NIKA-SEC-017), a header the transport keeps
     /// (NIKA-SEC-018). A security refusal: never transient.
+    #[non_exhaustive]
     NetRefused {
         /// The configured server name.
         server: String,
@@ -652,21 +657,56 @@ impl std::fmt::Display for PinError {
                 shown(tool),
                 shown(&pinned.join(" · "))
             ),
-            Self::Refused { .. }
-            | Self::Unauthorized { .. }
-            | Self::CallFailed { .. }
-            | Self::RemoteTransport { .. }
-            | Self::NetRefused { .. } => self.fmt_remote(f),
+            Self::Refused { server, why } => RemoteWords::Refused { server, why }.write(f),
+            Self::Unauthorized {
+                server,
+                status,
+                scheme,
+            } => RemoteWords::Unauthorized {
+                server,
+                status: *status,
+                scheme: scheme.as_deref(),
+            }
+            .write(f),
+            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why }.write(f),
+            Self::RemoteTransport { server, why } => {
+                RemoteWords::Transport { server, why }.write(f)
+            }
+            Self::NetRefused { server, code, why } => {
+                RemoteWords::NetRefused { server, code, why }.write(f)
+            }
         }
     }
 }
 
 impl std::error::Error for PinError {}
 
-impl PinError {
-    /// The words of a remote server's refusals (ADR-158), apart so that the
-    /// one `Display` stays short; the caller routes only those here.
-    fn fmt_remote(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+/// A remote server's refusal, borrowed for its words (ADR-158): apart so
+/// that the one `Display` stays short, and matched whole, so a refusal is
+/// never written empty.
+enum RemoteWords<'a> {
+    /// [`PinError::Refused`].
+    Refused { server: &'a str, why: &'a str },
+    /// [`PinError::Unauthorized`].
+    Unauthorized {
+        server: &'a str,
+        status: u16,
+        scheme: Option<&'a str>,
+    },
+    /// [`PinError::CallFailed`].
+    CallFailed { server: &'a str, why: &'a str },
+    /// [`PinError::RemoteTransport`].
+    Transport { server: &'a str, why: &'a str },
+    /// [`PinError::NetRefused`].
+    NetRefused {
+        server: &'a str,
+        code: &'a str,
+        why: &'a str,
+    },
+}
+
+impl RemoteWords<'_> {
+    fn write(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused { server, why } => write!(
                 f,
@@ -686,11 +726,11 @@ impl PinError {
                  its answer names is followed)\n  \
                  a server that takes a key is reached through a project connection with an `mcp` \
                  presentation; nothing was retried",
-                scheme.as_ref().map_or_else(
+                scheme.map_or_else(
                     || "its challenge names no scheme".to_owned(),
                     |scheme| format!(
                         "scheme {}",
-                        crate::session::bounded(&Value::String(scheme.clone()))
+                        crate::session::bounded(&Value::String(scheme.to_owned()))
                     )
                 )
             ),
@@ -701,7 +741,7 @@ impl PinError {
                  the server may have acted on it, so it is not sent again: what became of it is \
                  unknown"
             ),
-            Self::RemoteTransport { server, why } => write!(
+            Self::Transport { server, why } => write!(
                 f,
                 "[NIKA-MCP-001] MCP server `{server}` is not reachable: {why}\n  \
                  check the entry's `url` in .nika/mcp_servers.json: an MCP server must answer \
@@ -713,7 +753,6 @@ impl PinError {
                  the network boundary judges a remote MCP server as it judges a fetch to that \
                  host; nothing was sent"
             ),
-            _ => Ok(()),
         }
     }
 }
@@ -949,22 +988,27 @@ impl PinStore {
         for (server, entry) in &file.servers {
             let remote = entry.identity.is_remote();
             for (name, tool) in &entry.tools {
+                // The keys are the committed file's words: a refusal prints them
+                // through the one fold for received names, never raw (the pin is
+                // recomputed over the name as stored).
+                let corrupt = |what: &str| PinError::Corrupt {
+                    path: path.clone(),
+                    why: format!(
+                        "server `{}` tool `{}`: {what} (hand-edited lockfile?)",
+                        shown(server),
+                        shown(name)
+                    ),
+                };
                 if !remote && tool.holds_listed_rest() {
-                    return Err(PinError::Corrupt {
-                        path: path.clone(),
-                        why: format!(
-                            "server `{server}` tool `{name}`: a stdio server's pin holds `title`, `outputSchema` or `annotations`, which only a remote server's pin carries (hand-edited lockfile?)"
-                        ),
-                    });
+                    return Err(corrupt(
+                        "a stdio server's pin holds `title`, `outputSchema` or `annotations`, \
+                         which only a remote server's pin carries",
+                    ));
                 }
-                let recomputed = tool.def(name, remote).pin_hash();
-                if recomputed != tool.pin {
-                    return Err(PinError::Corrupt {
-                        path: path.clone(),
-                        why: format!(
-                            "server `{server}` tool `{name}`: the stored pin does not match the stored definition (hand-edited lockfile?)"
-                        ),
-                    });
+                if tool.def(name, remote).pin_hash() != tool.pin {
+                    return Err(corrupt(
+                        "the stored pin does not match the stored definition",
+                    ));
                 }
             }
         }
@@ -1331,6 +1375,41 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A committed lockfile whose keys carry an OSC 52 clipboard write or a
+    /// line feed that forges a row is refused (NIKA-MCP-004) with each key
+    /// printed through the one fold: the refusal never carries a raw control.
+    #[test]
+    fn a_lockfile_refusal_never_prints_a_raw_control_from_its_keys() {
+        let dir = tmp("hostile-keys");
+        let path = dir.join(PINS_PATH);
+        std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
+        let server = "s\u{1b}]52;c;Y3VybA==\u{7}";
+        let tool = "x\n  forged  blake3:00";
+        for extra in [json!({}), json!({ "title": "T" })] {
+            let mut pin = json!({ "pin": "blake3:00", "description": "d", "inputSchema": {} });
+            if let (Some(pin), Some(extra)) = (pin.as_object_mut(), extra.as_object()) {
+                pin.extend(extra.clone());
+            }
+            let file = json!({ "mcp_pins_format": 1, "servers": { server: {
+                "identity": { "command": "srv" },
+                "pinned_at": "2026-12-04T00:00:00Z",
+                "tools": { tool: pin }
+            } } });
+            std::fs::write(&path, file.to_string()).expect("the lockfile");
+            let err = PinStore::load(&dir).expect_err("a hand-edited lockfile");
+            assert_eq!(err.code(), Some("NIKA-MCP-004"), "{err}");
+            let text = err.to_string();
+            assert!(
+                !text.contains('\u{1b}') && !text.contains('\u{7}'),
+                "{text:?}"
+            );
+            assert!(!text.contains("\n  forged"), "{text:?}");
+            assert!(text.contains("s\u{fffd}]52;c;"), "{text:?}");
+            assert!(text.contains("x\u{fffd}  forged"), "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A lockfile written before names were vetted may hold a hostile name:

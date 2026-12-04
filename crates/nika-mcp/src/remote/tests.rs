@@ -6,11 +6,14 @@
 //! exact `127.0.0.1` declared (the loopback declassification), no redirect.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use nika_http::{NetBoundary, ReqwestHttp};
-use nika_kernel::CancelCtx;
+use nika_kernel::http::HttpPostDyn;
 use nika_kernel::tool_executor::{StopOutcome, ToolCall};
+use nika_kernel::{CancelCtx, HttpError, HttpRequest, HttpResponse, HttpStreamResponse};
 use serde_json::{Value, json};
 
 use super::test_server::{
@@ -29,6 +32,26 @@ const WAIT: Duration = Duration::from_secs(10);
 fn http() -> ReqwestHttp {
     let net = NetBoundary::Declared(vec!["127.0.0.1".to_owned()]);
     ReqwestHttp::with_config(http_config(net)).expect("the client builds")
+}
+
+/// A client that does not promise one attempt per request (the kernel
+/// seam's default): it counts what it is asked to send.
+struct Retrying(Arc<AtomicUsize>);
+
+impl HttpPostDyn for Retrying {
+    async fn post(&self, _request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(HttpError::Other {
+            reason: "a test client sends nothing".to_owned(),
+        })
+    }
+
+    async fn send_streaming(&self, _request: HttpRequest) -> Result<HttpStreamResponse, HttpError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(HttpError::Other {
+            reason: "a test client sends nothing".to_owned(),
+        })
+    }
 }
 
 /// A session with `server`'s `/mcp`, at the given call deadline.
@@ -524,6 +547,34 @@ fn a_401_on_a_notification_or_an_answer_is_unauthorized() {
         "{err}"
     );
     assert!(!err.is_transient());
+}
+
+/// An injected client that may send a request twice (a protocol retry, a
+/// followed redirect) is refused before any thread starts or request is
+/// sent, never transient; the production client promises one attempt.
+#[test]
+fn a_client_that_may_send_a_request_twice_is_refused_before_any_request() {
+    assert!(
+        http().supports_single_attempt(),
+        "the approve client sends once"
+    );
+    let asked = Arc::new(AtomicUsize::new(0));
+    let url = vet_url("scripted", "https://mcp.example.com/mcp").expect("an https URL");
+    let err = RemoteSession::open(
+        "scripted",
+        &url,
+        None,
+        Retrying(Arc::clone(&asked)),
+        WAIT,
+        WAIT,
+    )
+    .err()
+    .expect("a client that may retry");
+    assert!(matches!(err, PinError::Unsupported { .. }), "{err}");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(!err.is_transient());
+    assert!(err.to_string().contains("more than once"), "{err}");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing was sent");
 }
 
 /// A refusal of the network boundary (here the SSRF floor: a client whose

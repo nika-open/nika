@@ -70,11 +70,15 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     ///
     /// # Errors
     ///
-    /// [`PinError::RemoteTransport`] when the executor or the thread cannot
-    /// start, or the handshake fails (an unreachable server, another
-    /// revision, a redirect, a refused session id) · [`PinError::Unauthorized`]
-    /// for a `401` or `403` · [`PinError::NetRefused`] when the network
-    /// boundary refuses the request.
+    /// [`PinError::Unsupported`], before any thread starts or request is
+    /// sent, when `http` does not guarantee one attempt per request (a
+    /// protocol retry, a followed redirect): a request that has left is never
+    /// sent again (ADR-158 §2) · [`PinError::RemoteTransport`] when the
+    /// executor or the thread cannot start, or the handshake fails (an
+    /// unreachable server, another revision, a redirect, a refused session
+    /// id) · [`PinError::Unauthorized`] for a `401` or `403` ·
+    /// [`PinError::NetRefused`] when the network boundary refuses the
+    /// request.
     pub(crate) fn open(
         server: &str,
         url: &url::Url,
@@ -83,6 +87,15 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         timeout: Duration,
         call_timeout: Duration,
     ) -> Result<Self, PinError> {
+        if !http.supports_single_attempt() {
+            return Err(PinError::Unsupported {
+                server: server.to_owned(),
+                why: "its HTTP client may send a request more than once (a protocol retry) or \
+                      follow a redirect, and a remote MCP request is sent once, to one URL: build \
+                      the client with retries off and no redirect followed"
+                    .to_owned(),
+            });
+        }
         let transport = |why: String| PinError::RemoteTransport {
             server: server.to_owned(),
             why,

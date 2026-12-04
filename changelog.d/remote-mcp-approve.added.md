@@ -10,8 +10,8 @@
   loopback host, approval asks on a terminal, or needs `--yes`. Listing a
   server's tools now follows `nextCursor` pages, for stdio servers too, and
   refuses a listing past 64 pages, 16 MiB or 1024 tools, or a tool name
-  longer than 128 characters or holding a control, format or whitespace
-  character. A run still refuses a remote server for now. A tool name read
+  the name rule refuses (see the entry on one Unicode set for a tool name).
+  A run still refuses a remote server for now. A tool name read
   from a server or a lockfile is printed with its control and invisible
   characters masked in the approve receipt, the drift diff, the
   `NIKA-MCP-006` and lockfile refusals, an unknown-tool approval error, and

@@ -1425,6 +1425,32 @@ mod tests {
         }
     }
 
+    /// The length bound counts code points (Unicode scalar values), never
+    /// bytes or UTF-16 units: 128 three-byte CJK letters or 128 emoji outside
+    /// the BMP are a name, 129 letters are not.
+    #[test]
+    fn the_tool_name_bound_counts_code_points() {
+        let accepted = ["\u{6771}".repeat(128), "\u{1f600}".repeat(128)];
+        for name in &accepted {
+            let tools = json!([{ "name": name }]);
+            for (shape, listed) in [
+                ("stdio", McpToolDef::from_list_value("s", &tools)),
+                ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+            ] {
+                let listed = listed.expect(shape);
+                assert_eq!(listed[0].name.chars().count(), 128, "{shape}");
+            }
+        }
+        let tools = json!([{ "name": "\u{6771}".repeat(129) }]);
+        for (shape, refused) in [
+            ("stdio", McpToolDef::from_list_value("s", &tools)),
+            ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+        ] {
+            let err = refused.expect_err(shape);
+            assert_eq!(err.code(), Some("NIKA-MCP-002"), "{shape}: {err}");
+        }
+    }
+
     /// A committed lockfile whose keys carry an OSC 52 clipboard write or a
     /// line feed that forges a row is refused (NIKA-MCP-004) with each key
     /// printed through the one fold: the refusal never carries a raw control.

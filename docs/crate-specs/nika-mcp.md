@@ -233,8 +233,10 @@ unreadable registry or lockfile unread (unreadable).
   goes only to the URL that issued it; the session sends `DELETE` once when dropped.
 - **Pins** · `nika mcp approve` reads a server's `tools/list` over HTTP, paged by `nextCursor`
   (stdio too: at most 64 pages, 16 MiB and 1024 tools a listing, each entry checked as its page
-  arrives, a repeated cursor refused, all `NIKA-MCP-002`). A tool name holds at most 128
-  characters and no control, format or whitespace character, on every listing; a name read
+  arrives, a repeated cursor refused, all `NIKA-MCP-002`). A tool name holds 1 to 128 code
+  points (Unicode scalar values), none of them `Cc`, `White_Space`, `Cf` or
+  `Default_Ignorable_Code_Point` at Unicode 16.0, judged by `nika_kernel_ai::text::refused_in_a_name`
+  on every listing; the engine refuses no other name for its characters or its length; a name read
   back from a lockfile is printed through the kernel's one fold for received names. A remote
   server's identity is its URL in normal form, and its tools pin their full definition (name,
   title, description, input and output schemas, annotations); a stdio server's pins and

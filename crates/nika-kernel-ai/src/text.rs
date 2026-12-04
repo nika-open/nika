@@ -29,9 +29,10 @@ pub fn one_line(text: &str) -> String {
 /// characters (general category `Cf`) and the `Default_Ignorable_Code_Point` characters of
 /// Unicode 16.0.0, as `extracted/DerivedGeneralCategory.txt` and `DerivedCoreProperties.txt`
 /// list them, merged into 25 ranges. That is a direction mark, override or isolate, a
-/// zero-width character, a filler (the Hangul and Khmer ones), a variation selector, a tag, the
-/// Arabic, Syriac, Kaithi, Egyptian, shorthand and musical format controls, and the code points
-/// reserved as default-ignorable (U+2065, U+FFF0 to U+FFF8, U+E0080 to U+E0FFF). It holds every
+/// zero-width character, a Hangul filler, a Khmer inherent vowel (U+17B4, U+17B5), a variation
+/// selector (U+E0100 to U+E01EF are selectors 17 to 256), a tag, the Arabic, Syriac, Kaithi,
+/// Egyptian, shorthand and musical format controls, and the code points reserved as
+/// default-ignorable (U+2065, U+FFF0 to U+FFF8, U+E0080 to U+E00FF, U+E01F0 to U+E0FFF). It holds every
 /// character the run's display refuses to print (`nika_display::render::is_format_char`), so a
 /// line this fold made prints there; a test on each side pins the same sample list.
 #[must_use]

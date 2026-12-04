@@ -2658,6 +2658,7 @@ pub fn nika_display::fruit::last_said(view: &nika_display::state::RunView) -> co
 pub fn nika_display::fruit::recovered_ok(view: &nika_display::state::RunView) -> bool
 pub fn nika_display::fruit::rehearsal(view: &nika_display::state::RunView) -> bool
 pub fn nika_display::fruit::rehearsal_note(view: &nika_display::state::RunView) -> core::option::Option<&'static str>
+pub fn nika_display::fruit::written(view: &nika_display::state::RunView) -> (alloc::vec::Vec<nika_display::fruit::WroteFile>, u64)
 pub fn nika_display::fruit::written_files(view: &nika_display::state::RunView) -> alloc::vec::Vec<nika_display::fruit::WroteFile>
 pub mod nika_display::model_scope
 pub fn nika_display::model_scope::decision_status(word: &str, source: &str, endpoint: core::result::Result<(alloc::string::String, u64), &str>) -> alloc::string::String
@@ -3386,6 +3387,7 @@ pub fn nika_display::state::RunView::new() -> Self
 pub fn nika_display::state::RunView::plan(&self) -> core::option::Option<&[alloc::vec::Vec<alloc::string::String>]>
 pub fn nika_display::state::RunView::recovered_count(&self) -> usize
 pub fn nika_display::state::RunView::rows(&self) -> &[nika_display::state::TaskRow]
+pub fn nika_display::state::RunView::saved_images(&self, task: &str) -> (&[alloc::string::String], u64)
 pub fn nika_display::state::RunView::set_plan(&mut self, waves: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>)
 pub fn nika_display::state::RunView::workflow_outputs(&self) -> core::option::Option<&nika_display::run_story::Outputs>
 impl nika_display::state::RunView

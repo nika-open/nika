@@ -133,7 +133,7 @@ pub(super) fn fruit_notes(
 ) -> Vec<String> {
     use crate::display::{fruit, shape};
     let mut notes = Vec::new();
-    let files = fruit::written_files(view);
+    let (files, uncounted) = fruit::written(view);
     if let Some(slug) = try_slug {
         // C12 · UX-3: the try sandbox discards the room. Naming a path
         // that will not exist after the verb returns is the lie.
@@ -154,8 +154,11 @@ pub(super) fn fruit_notes(
                 None => format!("{} {}", f.verb, f.path),
             });
         }
-        if files.len() > 3 {
-            notes.push(format!("… +{} more files", files.len() - 3));
+        let more = u64::try_from(files.len().saturating_sub(3))
+            .unwrap_or(u64::MAX)
+            .saturating_add(uncounted);
+        if more > 0 {
+            notes.push(format!("… +{more} more files"));
         }
         if trace_recorded {
             // The trace is the one engine file this run is known to have

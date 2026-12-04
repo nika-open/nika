@@ -13,9 +13,11 @@
 //!
 //! What an adapter wrote is carried as `nika serve` carries it, in the rows
 //! and in the JSON alike: a listed value only as a short printable-ASCII
-//! [`token`] (any other is counted in `+N more`), the adapter's release
-//! through [`shown_release`], a reason through [`public_reason`]. Every
-//! control or format character a reason still holds then reads U+FFFD.
+//! [`token`](nika_harness::offer::token) (any other is counted in
+//! `+N more`), the adapter's release through
+//! [`shown_release`](nika_types::access::shown_release), a reason through
+//! [`public_reason`](nika_harness::offer::public_reason). Every control or
+//! format character a reason still holds then reads U+FFFD.
 //!
 //! A refusal before any reading (no such seat, a named seat that is not
 //! ready, a registry that does not load) exits 3, and so does a named seat

@@ -894,21 +894,14 @@ where
         {
             return denial;
         }
-        // The call's project connection, then the cost cap before the request ([`Self::cost_hold`]
-        // · NIKA-1704, nothing sent), its hold taken last: nothing returns between the hold and the
-        // call ([`bound_and_held`]). The call is read once: the commit counts this reading.
+        // The connection, then the cost hold taken last, the call read once ([`bound_and_held`]).
         let reading = self.invoke.mcp_reading(&tool);
-        let outcome = bound_and_held(
-            &self.connections,
-            &note,
-            (&tool, &args),
-            (ctx, scope),
-            || Self::cost_hold(&tool, &args, reading.as_ref(), ctx),
-        );
-        let (connection, hold) = match outcome {
-            Ok(bound) => bound,
-            Err(refused) => return *refused,
-        };
+        let cost = || Self::cost_hold(&tool, &args, reading.as_ref(), ctx);
+        let (connection, hold) =
+            match bound_and_held(&self.connections, &note, (&tool, &args), (ctx, scope), cost) {
+                Ok(bound) => bound,
+                Err(refused) => return *refused,
+            };
         let input = invoke_input(tool, args, (ctx, scope), connection);
         // F-P6 · the gated firing lane (PREVIEW → tamper seam → COMMIT
         // gate → run · `dispatch/commit.rs` owns the binding).

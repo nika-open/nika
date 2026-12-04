@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use nika_check::CheckReport;
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::RemoteMcpClient;
 use super::test_server::{
-    Part, Reply, Seen, TestServer, handshake, json_reply, rpc_result, status,
+    Part, Reply, Seen, TestServer, handshake, initialize_result, json_reply, rpc_result, status,
 };
 use crate::client::{McpServerConfig, SERVERS_PATH, ToolsListDyn, approve_server};
 use crate::dispatch::{McpToolPlane, run_plane};
@@ -41,17 +41,38 @@ tasks:
     invoke: { tool: "mcp:hosted/search", args: { q: "nika" } }
 "#;
 
-/// A server that gives each session its own id (`sess-secret-<n>`), answers
-/// what every session needs alike, and `answer` for the rest.
-fn scripted(answer: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> TestServer {
+/// What every session needs alike, each session given its own id
+/// (`sess-secret-<n>`), and `answer` for the rest.
+fn answering(
+    answer: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
+) -> impl Fn(&Seen) -> Reply + Send + Sync + 'static {
     let sessions = AtomicUsize::new(0);
-    TestServer::start(move |seen| {
+    move |seen: &Seen| {
         if seen.rpc_method() == Some("initialize") {
             let id = format!("{SESSION}-{}", sessions.fetch_add(1, Ordering::SeqCst) + 1);
             return handshake(seen, Some(&id)).expect("an initialize is answered");
         }
         handshake(seen, None).unwrap_or_else(|| answer(seen))
-    })
+    }
+}
+
+/// A server answering through [`answering`], one request per connection.
+fn scripted(answer: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> TestServer {
+    TestServer::start(answering(answer))
+}
+
+/// A client that serves a fixed listing without any request: approval of a
+/// server the test never lets answer it.
+struct Listed;
+
+impl ToolsListDyn for Listed {
+    fn tools_list(&self) -> Result<Vec<McpToolDef>, PinError> {
+        Ok(vec![McpToolDef::new(
+            "search",
+            "Find documents",
+            json!({ "type": "object" }),
+        )])
+    }
 }
 
 /// The listing every session reads: one tool, `search`.
@@ -79,12 +100,27 @@ fn text_result(seen: &Seen, text: &str) -> Value {
 
 /// A project whose registry names `hosted` at `url`.
 fn project_at(tag: &str, url: &str) -> PathBuf {
+    project_with(tag, &[("hosted", url)])
+}
+
+/// A project whose registry names each `(server, url)`.
+fn project_with(tag: &str, servers: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nika-mcp-run-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".nika")).expect("the state dir");
-    let registry = json!({ "mcp_servers_format": 1, "servers": { "hosted": { "url": url } } });
+    let entries: serde_json::Map<String, Value> = (servers.iter())
+        .map(|(name, url)| ((*name).to_owned(), json!({ "url": url })))
+        .collect();
+    let registry = json!({ "mcp_servers_format": 1, "servers": entries });
     std::fs::write(dir.join(SERVERS_PATH), registry.to_string()).expect("the registry");
     dir
+}
+
+/// Approve `server` at `url` in `dir` through `nika mcp approve`'s own client.
+fn approve_remote(dir: &Path, server: &str, url: &str) {
+    let config = McpServerConfig::remote(server, url);
+    let client = RemoteMcpClient::for_project(&config, dir).expect("an anonymous loopback entry");
+    approve_server(&config, &client, dir, 1_700_000_000).expect("approved");
 }
 
 /// A project whose registry names `hosted` at `server`'s `/mcp`, its tools
@@ -92,9 +128,7 @@ fn project_at(tag: &str, url: &str) -> PathBuf {
 fn approved_project(tag: &str, server: &TestServer) -> PathBuf {
     let url = server.url("/mcp");
     let dir = project_at(tag, &url);
-    let config = McpServerConfig::remote("hosted", url.as_str());
-    let client = RemoteMcpClient::for_project(&config, &dir).expect("an anonymous loopback entry");
-    approve_server(&config, &client, &dir, 1_700_000_000).expect("approved");
+    approve_remote(&dir, "hosted", &url);
     dir
 }
 
@@ -144,7 +178,11 @@ fn bound_plane(dir: &Path) -> McpToolPlane {
 }
 
 fn search(id: &str) -> ToolCall {
-    ToolCall::new(id, "mcp:hosted/search", json!({ "q": "nika" }))
+    search_on("hosted", id)
+}
+
+fn search_on(server: &str, id: &str) -> ToolCall {
+    ToolCall::new(id, format!("mcp:{server}/search"), json!({ "q": "nika" }))
 }
 
 fn code(result: &ToolResult) -> Option<&str> {
@@ -229,16 +267,6 @@ async fn approve_then_run_calls_the_remote_tool_and_delivers_its_result() {
 /// refuses it already).
 #[tokio::test]
 async fn a_host_outside_the_runs_boundary_is_refused_at_run_before_any_request() {
-    struct Listed;
-    impl ToolsListDyn for Listed {
-        fn tools_list(&self) -> Result<Vec<McpToolDef>, PinError> {
-            Ok(vec![McpToolDef::new(
-                "search",
-                "Find documents",
-                json!({ "type": "object" }),
-            )])
-        }
-    }
     let url = "https://mcp.example.com/mcp";
     let dir = project_at("boundary", url);
     approve_server(&McpServerConfig::remote("hosted", url), &Listed, &dir, 1).expect("approved");
@@ -388,5 +416,204 @@ fn a_call_stopped_in_flight_is_cancelled_and_the_run_ends_its_session_once() {
     assert_eq!(deletes(&server) - before, 1, "the run ends its session");
     drop(plane);
     assert_eq!(deletes(&server) - before, 1, "and never twice");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two servers on one host (`/a` and `/b`) that keep their connections open:
+/// each session builds its own client, so `b` never waits on a connection
+/// `a`'s idle session opened, and answers well inside a reply's 15 s.
+#[test]
+fn two_servers_on_one_host_each_answer_promptly() {
+    let server = TestServer::start_keep_alive(answering(|seen| match seen.rpc_method() {
+        Some("tools/list") => listing(seen),
+        _ => json_reply(200, &text_result(seen, "ok")),
+    }));
+    let (a, b) = (server.url("/a"), server.url("/b"));
+    let dir = project_with("one-host", &[("a", a.as_str()), ("b", b.as_str())]);
+    approve_remote(&dir, "a", &a);
+    approve_remote(&dir, "b", &b);
+    let plane = bound_plane(&dir);
+    let first = plane.call(&search_on("a", "tc-a")).expect("a result");
+    assert!(!first.is_error, "{}", first.content);
+    let started = Instant::now();
+    let second = plane.call(&search_on("b", "tc-b")).expect("a result");
+    assert!(!second.is_error, "{}", second.content);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "b waited {:?}",
+        started.elapsed()
+    );
+    plane.end_run();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A plane serves one run at a time: the end of a run withdraws its
+/// boundary, so a call between runs is refused before any request, and the
+/// next run's boundary is the one judged (here it does not name the
+/// loopback host: the SSRF floor refuses it, nothing is sent).
+#[test]
+fn a_rebound_plane_judges_the_new_runs_boundary() {
+    let server = scripted(|seen| match seen.rpc_method() {
+        Some("tools/list") => listing(seen),
+        _ => json_reply(200, &text_result(seen, "ok")),
+    });
+    let dir = approved_project("rebind", &server);
+    let plane = bound_plane(&dir);
+    assert!(!plane.call(&search("tc-1")).expect("a result").is_error);
+    plane.end_run();
+    let before = server.seen().len();
+    let between = plane.call(&search("tc-2")).expect("a result");
+    assert_eq!(code(&between), Some("NIKA-MCP-001"), "{}", between.content);
+    assert!(!transient(&between));
+    assert!(
+        (between.content).contains("no run lent the plane a network boundary"),
+        "{}",
+        between.content
+    );
+    plane.bind_run(McpRunScope::new(vec!["mcp.example.com".to_owned()]));
+    let next = plane.call(&search("tc-3")).expect("a result");
+    assert_eq!(code(&next), Some("NIKA-SEC-005"), "{}", next.content);
+    assert_eq!(
+        server.seen().len(),
+        before,
+        "nothing was sent after the run"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Three sessions whose `DELETE` the server never answers: the end of the run
+/// starts closing all three, then waits for them together, so it returns
+/// within about one close bound (2 s, and 1 s for the threads), not three.
+#[test]
+fn ending_a_run_waits_once_for_all_its_sessions() {
+    let stall = Arc::new(AtomicBool::new(false));
+    let stalls = Arc::clone(&stall);
+    let forward = answering(|seen| match seen.rpc_method() {
+        Some("tools/list") => listing(seen),
+        _ => json_reply(200, &text_result(seen, "ok")),
+    });
+    let slow = TestServer::start(move |seen| {
+        if seen.method == "DELETE" && stalls.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_secs(8));
+        }
+        forward(seen)
+    });
+    let urls: Vec<(String, String)> = ["a", "b", "c"]
+        .iter()
+        .map(|name| ((*name).to_owned(), slow.url(&format!("/{name}"))))
+        .collect();
+    let named: Vec<(&str, &str)> = (urls.iter())
+        .map(|(name, url)| (name.as_str(), url.as_str()))
+        .collect();
+    let dir = project_with("teardown", &named);
+    for (name, url) in &named {
+        approve_remote(&dir, name, url);
+    }
+    stall.store(true, Ordering::SeqCst);
+    let plane = bound_plane(&dir);
+    for (name, _) in &named {
+        let out = plane.call(&search_on(name, "tc")).expect("a result");
+        assert!(!out.is_error, "{name}: {}", out.content);
+    }
+    let started = Instant::now();
+    plane.end_run();
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(4500), "took {took:?}");
+    wait_for(|| deletes(&slow) >= 6);
+    assert_eq!(deletes(&slow), 6, "three for approval, one per run session");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run stopped while a server answers its listing slowly (each page just
+/// inside its own bound, a new cursor every time): the call stops at once,
+/// unsent, and the end of the run does not wait for the listing.
+#[test]
+fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
+    let listings = AtomicUsize::new(0);
+    let server = scripted(move |seen| match seen.rpc_method() {
+        Some("tools/list") if listings.fetch_add(1, Ordering::SeqCst) == 0 => listing(seen),
+        Some("tools/list") => {
+            std::thread::sleep(Duration::from_secs(3));
+            json_reply(
+                200,
+                &rpc_result(seen, json!({ "tools": [], "nextCursor": "more" })),
+            )
+        }
+        _ => json_reply(200, &text_result(seen, "ok")),
+    });
+    let dir = approved_project("slow-listing", &server);
+    let plane = Arc::new(bound_plane(&dir));
+    let stop = CancelCtx::new();
+    let (running, stopping) = (Arc::clone(&plane), stop.clone());
+    let call = std::thread::spawn(move || running.call_until(&search("tc-1"), &stopping));
+    wait_for(|| server.rpc("tools/list").len() >= 2);
+    let stopped_at = Instant::now();
+    stop.cancel();
+    let out = call.join().expect("the call thread").expect("a result");
+    assert!(
+        stopped_at.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        stopped_at.elapsed()
+    );
+    assert_eq!(code(&out), Some("NIKA-CANCEL-001"), "{}", out.content);
+    assert!(
+        out.content.contains("before it was sent"),
+        "{}",
+        out.content
+    );
+    assert!(
+        server.rpc("tools/call").is_empty(),
+        "the call was never sent"
+    );
+    let ending = Instant::now();
+    plane.end_run();
+    assert!(
+        ending.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        ending.elapsed()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A connect that fails keeps its class: an unreachable server (a refused
+/// connection, before any byte left) may be retried; a server that answers
+/// another revision never is (the same request gets the same answer).
+#[test]
+fn a_failed_connect_keeps_its_class() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let gone = format!("http://{}/mcp", closed.local_addr().expect("its address"));
+    drop(closed);
+    let other = TestServer::start(|seen| match seen.rpc_method() {
+        Some("initialize") => json_reply(200, &rpc_result(seen, initialize_result("2025-06-18"))),
+        _ => status(202, &[]),
+    });
+    let elsewhere = other.url("/mcp");
+    let entries = [("gone", gone.as_str()), ("other", elsewhere.as_str())];
+    let dir = project_with("classes", &entries);
+    for (name, url) in entries {
+        let config = McpServerConfig::remote(name, url);
+        approve_server(&config, &Listed, &dir, 1).expect("approved");
+    }
+    let plane = bound_plane(&dir);
+    let unreachable = plane.call(&search_on("gone", "tc-1")).expect("a result");
+    assert_eq!(
+        code(&unreachable),
+        Some("NIKA-MCP-001"),
+        "{}",
+        unreachable.content
+    );
+    assert!(
+        transient(&unreachable),
+        "nothing was sent: {}",
+        unreachable.content
+    );
+    let incompatible = plane.call(&search_on("other", "tc-2")).expect("a result");
+    assert_eq!(
+        code(&incompatible),
+        Some("NIKA-MCP-001"),
+        "{}",
+        incompatible.content
+    );
+    assert!(!transient(&incompatible), "{}", incompatible.content);
     let _ = std::fs::remove_dir_all(&dir);
 }

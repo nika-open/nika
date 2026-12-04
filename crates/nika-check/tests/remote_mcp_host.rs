@@ -229,3 +229,59 @@ tasks:
         report.findings
     );
 }
+
+/// `--infer-permits` never grants a loopback server: lifting the SSRF floor
+/// for that host is the owner's act. The block leaves it out, its net face is
+/// partial, and a note says so.
+#[test]
+fn infer_permits_never_grants_a_loopback_server_and_says_why() {
+    let wf = parsed("nika: local\ntasks:\n  search:\n    invoke: { tool: \"mcp:local/search\" }\n");
+    let inferred = infer_permits_with(&wf, &mut reader(REGISTRY, "{}"));
+    assert!(inferred.permits.net.is_none(), "{}", inferred.to_yaml());
+    assert!(inferred.partial.net, "the net face is incomplete");
+    assert!(
+        (inferred.notes.iter())
+            .any(|note| note.contains("`127.0.0.1`") && note.contains("never inferred")),
+        "{:?}",
+        inferred.notes
+    );
+}
+
+/// A server bound to a connection is judged as any remote server, and the
+/// check says, as advice, that a run refuses it until its credential is
+/// sent; an anonymous server gets no such word.
+#[test]
+fn a_connection_bound_server_is_judged_and_a_hint_says_a_run_refuses_it() {
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "bound":{"url":"https://mcp.example.com/mcp","connection":"api"}}}"#;
+    let source = "nika: bound\npermits:\n  tools: [\"mcp:bound/search\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  search:\n    invoke: { tool: \"mcp:bound/search\" }\n";
+    let report = check_composed(&parsed(source), "wf.nika", &mut reader(registry, "{}"));
+    assert!(report.is_clean(), "{:#?}", report.findings);
+    let hints: Vec<_> = (report.hints.iter())
+        .filter(|hint| hint.kind == "mcp-connection")
+        .collect();
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert_eq!(hints[0].task, "search");
+    assert!(
+        hints[0].advice.contains("connection `api`") && hints[0].advice.contains("NIKA-MCP-001"),
+        "{}",
+        hints[0].advice
+    );
+    let anonymous = composed(&SEARCH.replace("api.other.com", "mcp.example.com"));
+    assert!(
+        !anonymous
+            .hints
+            .iter()
+            .any(|hint| hint.kind == "mcp-connection"),
+        "{:?}",
+        anonymous.hints
+    );
+    let unbound =
+        composed("nika: bare\ntasks:\n  search:\n    invoke: { tool: \"mcp:hosted/search\" }\n");
+    assert!(
+        !unbound
+            .hints
+            .iter()
+            .any(|hint| hint.kind == "mcp-connection")
+    );
+}

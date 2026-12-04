@@ -982,17 +982,16 @@ pub fn infer_permits(wf: &RawWorkflow) -> InferredPermits {
 /// [`infer_permits`] with the project's MCP registry, read through `read`
 /// (`.nika/mcp_servers.json`, as the composed check reads it): a call to a
 /// remote MCP server also needs the host its `url` names in
-/// `permits.net.http` (ADR-158 §6), which the block then grants. An
-/// unreadable registry adds nothing.
+/// `permits.net.http` (ADR-158 §6), which the block then grants, as for a
+/// literal fetch; a host the SSRF floor refuses (a loopback one included) is
+/// never granted, and a note says so. An unreadable registry adds nothing.
 #[must_use]
 pub fn infer_permits_with(
     wf: &RawWorkflow,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> InferredPermits {
-    let mut inferred = permits_infer::infer_block(wf);
-    let hosts = remote_mcp::hosts(&remote_mcp::calls(wf, read));
-    permits_infer::grant_hosts(&mut inferred, hosts);
-    inferred
+    let remote = remote_mcp::task_hosts(&remote_mcp::calls(wf, read));
+    permits_infer::infer_block_reaching_remote(wf, &remote)
 }
 
 /// ONE task's capability attribution as deterministic permit strings —

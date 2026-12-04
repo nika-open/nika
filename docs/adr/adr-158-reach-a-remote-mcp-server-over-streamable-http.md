@@ -291,8 +291,13 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
     `crates/nika-mcp/src/session.rs`).
   - `tools/call` gets 120 s (`DEFAULT_CALL_TIMEOUT`, the same file), or the task's `timeout:` when
     that is shorter.
-  - The `DELETE` gets 2 s.
-  - nika-http's idle-read guard stays under the call's deadline.
+  - A connect, the handshake and every `tools/list` page together, gets 60 s, and a stopped run
+    abandons a connect still under way.
+  - The `DELETE` gets 2 s. A run ending several sessions starts closing them all, then waits for
+    them together.
+  - nika-http's idle-read guard is the call's deadline: a tool may compute in silence as long as
+    a call may last. Each request's own deadline starts first, and it is the one that cancels the
+    request at the server.
 - **Sizes.** 8 MiB per message, 16 MiB per response (one 8 MiB message and as much again of other
   messages before it), for `nika mcp approve` and a run alike, 64 pages per `tools/list`.
 - **Stopping a call.**
@@ -551,7 +556,7 @@ New or amended, as the spec change (S1) records them:
 - **Implemented for a server with no connection.** §2, §3, §6, §7 and §8 hold for a remote
   server with no `connection`: `nika mcp approve` reads and pins it, and a run calls it under the
   workflow's `permits.net.http`, judged at check (`NIKA-SEC-004`, `--infer-permits`, the
-  trifecta's egress leg) and on every request of the run's one client, within the sizes of §8. A
+  trifecta's egress leg) and on every request of the run, within the sizes of §8. A
   connection-bound server (§4, §5, and the connection rules of §6) is still refused
   (`NIKA-MCP-001`) until its credential is sent.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a

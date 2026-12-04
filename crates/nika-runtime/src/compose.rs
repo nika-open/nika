@@ -1196,11 +1196,12 @@ mod tests {
         );
     }
 
-    /// The plane a host installs is lent the run's declared `permits.net.http`
-    /// (ADR-158 §6), the boundary the fetch client is judged by; a run with no
-    /// declared boundary lends no host.
-    #[test]
-    fn the_mcp_plane_is_lent_the_declared_net_boundary() {
+    /// Each run lends the plane the run's declared `permits.net.http` when it
+    /// starts (ADR-158 §6), the boundary the fetch client is judged by, and
+    /// asks it to end its sessions when it ends; a run with no declared
+    /// boundary lends no host.
+    #[tokio::test]
+    async fn each_run_lends_the_mcp_plane_its_declared_net_boundary() {
         let hosted = || McpRunScope::new(vec!["mcp.example.com".to_owned()]);
         assert_eq!(
             mcp_scope_of(&NetBoundary::Declared(vec!["mcp.example.com".to_owned()])),
@@ -1211,7 +1212,8 @@ mod tests {
             McpRunScope::default()
         );
         let lent: Arc<std::sync::Mutex<Vec<McpRunScope>>> = Arc::default();
-        let into = Arc::clone(&lent);
+        let ends = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (into, ended) = (Arc::clone(&lent), Arc::clone(&ends));
         let plane = crate::McpPlane::new(
             Arc::new(|call: nika_kernel::tool_executor::ToolCall| {
                 Ok(nika_kernel::tool_executor::ToolResult::success(
@@ -1227,20 +1229,42 @@ mod tests {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(scope);
             }),
-            Arc::new(|| {}),
+            Arc::new(move || {
+                ended.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                None
+            }),
         );
-        let caps = capabilities_of(&parse(
-            "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"mcp:hosted/search\"]\ntasks:\n  t:\n    invoke: { tool: \"mcp:hosted/search\" }\n",
-        ));
-        let _runtime = production_runtime("mock/echo", caps, None)
+        let wf = parse(
+            "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"nika:jq\"]\ntasks:\n  t:\n    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }\n",
+        );
+        let report = nika_check::check(&wf);
+        assert!(report.is_clean(), "{:?}", report.findings);
+        let runtime = production_runtime("mock/echo", capabilities_of(&wf), None)
             .expect("composes")
             .with_mcp_plane(plane);
+        assert!(
+            lent.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "installing lends nothing: a run does"
+        );
+        for run in 0..2 {
+            let mut stamper = crate::DeterministicStamper::new();
+            let mut sink = crate::VecSink::new();
+            let outcome = runtime.run(&wf, &report, &mut stamper, &mut sink).await;
+            // The first run is a real one; a second run binds and ends whatever it settles to.
+            if run == 0 {
+                assert!(outcome.expect("the run").ok);
+            }
+        }
         assert_eq!(
             *lent
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
-            [hosted()]
+            [hosted(), hosted()],
+            "each run lends its own"
         );
+        assert_eq!(ends.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

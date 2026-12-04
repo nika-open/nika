@@ -387,6 +387,9 @@ pub nika_mcp::pin::PinError::RemoteIncompatible::why: alloc::string::String
 #[non_exhaustive] pub nika_mcp::pin::PinError::RemoteTransport
 pub nika_mcp::pin::PinError::RemoteTransport::server: alloc::string::String
 pub nika_mcp::pin::PinError::RemoteTransport::why: alloc::string::String
+#[non_exhaustive] pub nika_mcp::pin::PinError::RunUnsupported
+pub nika_mcp::pin::PinError::RunUnsupported::server: alloc::string::String
+pub nika_mcp::pin::PinError::RunUnsupported::why: alloc::string::String
 pub nika_mcp::pin::PinError::Sandbox
 pub nika_mcp::pin::PinError::Sandbox::server: alloc::string::String
 pub nika_mcp::pin::PinError::Sandbox::why: alloc::string::String
@@ -853,14 +856,17 @@ pub const nika_mcp::session::DEFAULT_CALL_TIMEOUT: core::time::Duration
 pub const nika_mcp::session::DEFAULT_TIMEOUT: core::time::Duration
 pub trait nika_mcp::session::McpConnectDyn: core::marker::Send + core::marker::Sync
 pub fn nika_mcp::session::McpConnectDyn::connect(&self, config: &nika_mcp::client::McpServerConfig) -> core::result::Result<alloc::boxed::Box<dyn nika_mcp::session::McpSessionDyn>, nika_mcp::pin::PinError>
+pub fn nika_mcp::session::McpConnectDyn::connect_until(&self, config: &nika_mcp::client::McpServerConfig, _stop: &nika_types::cancel::CancelCtx) -> core::result::Result<alloc::boxed::Box<dyn nika_mcp::session::McpSessionDyn>, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::McpConnectDyn::jails_offline(&self) -> bool
 impl nika_mcp::session::McpConnectDyn for nika_mcp::session::StdioConnector
 pub fn nika_mcp::session::StdioConnector::connect(&self, config: &nika_mcp::client::McpServerConfig) -> core::result::Result<alloc::boxed::Box<dyn nika_mcp::session::McpSessionDyn>, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::StdioConnector::jails_offline(&self) -> bool
 pub trait nika_mcp::session::McpSessionDyn: core::marker::Send
+pub fn nika_mcp::session::McpSessionDyn::begin_close(&mut self)
 pub fn nika_mcp::session::McpSessionDyn::tools_call(&mut self, tool: &str, arguments: &serde_json::value::Value) -> core::result::Result<nika_mcp::session::CallOutcome, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::McpSessionDyn::tools_call_until(&mut self, tool: &str, arguments: &serde_json::value::Value, _stop: &nika_types::cancel::CancelCtx) -> core::result::Result<nika_mcp::session::CallOutcome, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::McpSessionDyn::tools_list(&mut self) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
+pub fn nika_mcp::session::McpSessionDyn::tools_list_until(&mut self, _stop: &nika_types::cancel::CancelCtx) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::McpSessionDyn::unconfined_note(&self) -> core::option::Option<alloc::string::String>
 impl nika_mcp::session::McpSessionDyn for nika_mcp::session::StdioSession
 pub fn nika_mcp::session::StdioSession::tools_call(&mut self, tool: &str, arguments: &serde_json::value::Value) -> core::result::Result<nika_mcp::session::CallOutcome, nika_mcp::pin::PinError>

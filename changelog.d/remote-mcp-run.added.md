@@ -5,11 +5,13 @@
   server's host, as a fetch to that host would: `nika check` refuses a host
   outside it (`NIKA-SEC-004`, `NIKA-AUTH-006` with no `permits:` block,
   `NIKA-SEC-005` for a loopback host not declared exactly), `nika check
-  --infer-permits` writes the grant, and the run's own client judges the
-  same boundary on every request, before any is sent. That client keeps
+  --infer-permits` writes the grant (never for a loopback host, whose
+  exception stays the owner's act: a note says so), and the run judges the
+  same boundary on every request, before any is sent. Each session keeps
   the SSRF floor, sends each request once, follows no redirect and reads at
   most 16 MiB per answer. A run opens one session per server, verifies the
-  served tools against the pins before any call, and lets calls to one
+  served tools against the pins within 60 s before any call (a stopped run
+  abandons that connect), and lets calls to one
   server, a `for_each` fan-out included, reach it one at a time. When the
   server ends the session, that call fails `NIKA-MCP-002`, never transient,
   and the next call opens a new session. The run ends each session it
@@ -26,4 +28,5 @@
   redirect, or `400`, `404` or `405` at `initialize` is now refused for
   good (`NIKA-MCP-001`, never transient), and a call that never left the
   machine is recorded as not sent. A server bound to a connection is still
-  refused until its credential is sent.
+  refused until its credential is sent, and `nika check` says so in an
+  advisory `mcp-connection` hint.

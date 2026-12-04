@@ -490,13 +490,12 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
 
     /// Install the MCP plane on the invoke seam (#1575): an `mcp:<server>/<tool>` task now
     /// resolves against the project registry + the approved pins, not the builtin dispatcher.
-    /// Installed once (a second plane is ignored): either way the verb holds a plane. The plane
-    /// is first lent this run's scope (ADR-158 §6): a remote server is reached under the
-    /// `permits.net.http` the composition judged the fetch client by. The run ends the sessions
-    /// the plane opened ([`Self::run`]).
+    /// Installed once (a second plane is ignored): either way the verb holds a plane. Each run
+    /// lends it its scope when it starts (ADR-158 §6: a remote server is reached under the
+    /// `permits.net.http` the composition judged the fetch client by) and ends the sessions it
+    /// opened ([`Self::run`]).
     #[must_use]
     pub fn with_mcp_plane(mut self, plane: McpPlane) -> Self {
-        plane.bind_run(self.mcp_scope.clone());
         let _installed = self.invoke.install_mcp_plane(plane);
         self.mcp_plane = true;
         self
@@ -1084,6 +1083,9 @@ where
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) -> Result<RunOutcome, RuntimeError> {
+        // The MCP plane reaches remote servers under this run's own boundary, lent afresh by
+        // every run, and withdrawn when it ends.
+        self.invoke.bind_mcp_run(self.mcp_scope.clone());
         let outcome = self.run_admitted(wf, report, stamper, sink).await;
         // The run owns the sessions its MCP plane opened: each ends here, after a stop, a
         // failure or a refusal too, on a worker thread (a remote session ends with one

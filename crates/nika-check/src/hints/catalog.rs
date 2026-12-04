@@ -351,6 +351,14 @@ const ROWS: &[(&str, &str)] = &[
          tool's definition is unchanged. Advisory (`is_clean` ignores it)",
     ),
     (
+        "mcp-connection",
+        "a call to a remote MCP server bound to a connection — a run reaches only \
+         a remote server with no connection today, so it refuses the call \
+         (NIKA-MCP-001) and sends nothing until the connection's credential is \
+         sent. Remove the entry's `connection` to reach the server anonymously, \
+         or call another server. Advisory (`is_clean` ignores it)",
+    ),
+    (
         "skipped-read",
         "a read that steps into the value of a task that can be skipped \
          (`tasks.X.output.field` · `size(tasks.X.output)` · `with.out.field` \

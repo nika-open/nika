@@ -143,12 +143,16 @@ lockfile are read once, on the first `mcp:` task; a run that names no MCP
 tool touches neither. The `nika test` rehearsal keeps every `mcp:` tool
 refused (effects disabled) — it never spawns a server.
 
-A remote server is reached through one HTTP client per run: the SSRF floor,
-the workflow's `permits.net.http` on every request, one attempt per request,
-no redirect followed, at most 16 MiB per answer. The run ends each remote
-session it opened with one `DELETE` (bounded at 2 s) when it ends, after a
-stop or a failure too; the session id never reaches an event, the trace or
-an error. A call's JSON-RPC error reaches the model and the trace cut at
+A remote server is reached under the SSRF floor and the workflow's
+`permits.net.http`, judged on every request, with one attempt per request,
+no redirect followed and at most 16 MiB per answer. Opening a session (the
+handshake and the whole listing) takes at most 60 s, and a stopped run
+abandons it. The run ends each remote session it opened with one `DELETE`
+(bounded at 2 s) when it ends, after a stop or a failure too, all sessions
+together; the session id never reaches an event, the trace or an error. A
+server bound to a connection is not called by a run yet: `nika check` says
+so in an `mcp-connection` hint, and the run refuses the call
+(`NIKA-MCP-001`). A call's JSON-RPC error reaches the model and the trace cut at
 1024 characters, its control and invisible characters shown as U+FFFD.
 Under `--max-cost-usd` a remote call reads unpriced (no price is held for
 it), so the run is refused before it starts (`NIKA-1709`); the refusal

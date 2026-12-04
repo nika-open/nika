@@ -45,7 +45,7 @@ pub enum PinError {
         why: String,
     },
     /// The server has no usable transport configured yet (NIKA-MCP-001 ·
-    /// only stdio `command` servers can be pinned today).
+    /// it cannot be pinned this way).
     Unsupported {
         /// The configured server name.
         server: String,
@@ -154,6 +154,17 @@ pub enum PinError {
         /// What failed.
         why: String,
     },
+    /// A run does not reach this server yet (NIKA-MCP-001, never transient):
+    /// a remote server bound to a connection, whose credential this build
+    /// does not send, or any remote server of a plane no run lent a network
+    /// boundary. Nothing is sent to it.
+    #[non_exhaustive]
+    RunUnsupported {
+        /// The configured server name.
+        server: String,
+        /// Why a run does not reach it.
+        why: String,
+    },
     /// A remote server answered the handshake in a way this client never
     /// accepts (NIKA-MCP-001, never transient · ADR-158 §2): another protocol
     /// revision, a refusal of `initialize` with `400`, `404` or `405` (a
@@ -193,6 +204,7 @@ impl PinError {
             Self::Transport { .. }
             | Self::RemoteTransport { .. }
             | Self::RemoteIncompatible { .. }
+            | Self::RunUnsupported { .. }
             | Self::Unsupported { .. }
             | Self::Unauthorized { .. } => Some("NIKA-MCP-001"),
             Self::NetRefused { code, .. } => Some(*code),
@@ -315,6 +327,7 @@ impl std::fmt::Display for PinError {
             Self::RemoteIncompatible { server, why } => {
                 RemoteWords::Incompatible { server, why }.write(f)
             }
+            Self::RunUnsupported { server, why } => RemoteWords::NotRun { server, why }.write(f),
             Self::NetRefused { server, code, why } => {
                 RemoteWords::NetRefused { server, code, why }.write(f)
             }
@@ -342,6 +355,8 @@ enum RemoteWords<'a> {
     Transport { server: &'a str, why: &'a str },
     /// [`PinError::RemoteIncompatible`].
     Incompatible { server: &'a str, why: &'a str },
+    /// [`PinError::RunUnsupported`].
+    NotRun { server: &'a str, why: &'a str },
     /// [`PinError::NetRefused`].
     NetRefused {
         server: &'a str,
@@ -399,6 +414,12 @@ impl RemoteWords<'_> {
                  check the entry's `url` in .nika/mcp_servers.json: an MCP server must answer \
                  there over Streamable HTTP, at protocol revision 2025-11-25; the same request \
                  gets the same answer, so nothing was retried"
+            ),
+            Self::NotRun { server, why } => write!(
+                f,
+                "[NIKA-MCP-001] MCP server `{server}` is not reached by a run yet: {why}\n  \
+                 a run reaches a remote server with no connection, under the workflow's \
+                 `permits.net.http`; nothing was sent"
             ),
             Self::NetRefused { server, code, why } => write!(
                 f,
@@ -500,6 +521,10 @@ mod tests {
                 server: server(),
                 why: why(),
             },
+            PinError::RunUnsupported {
+                server: server(),
+                why: why(),
+            },
             PinError::NetRefused {
                 server: server(),
                 code: "NIKA-SEC-005",
@@ -531,6 +556,7 @@ mod tests {
                 PinError::CallFailed { .. } => "call-failed",
                 PinError::RemoteTransport { .. } => "remote-transport",
                 PinError::RemoteIncompatible { .. } => "remote-incompatible",
+                PinError::RunUnsupported { .. } => "run-unsupported",
                 PinError::NetRefused { .. } => "net-refused",
             })
             .collect();

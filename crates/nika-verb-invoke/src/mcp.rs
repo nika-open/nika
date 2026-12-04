@@ -14,10 +14,12 @@
 //! every `mcp:` name still reaches the executor, which resolves none
 //! (the pre-plane behavior · the `nika test` rehearsal keeps it).
 //!
-//! The plane is SYNC (the MCP client is tokio-free by dependency law); the
-//! verb offloads a call to a worker thread (`offload`) and awaits it.
-//! This crate carries zero runtime tokio by the same law, so the bridge is
-//! a std thread + a [`Waker`] — runtime-agnostic.
+//! The plane is SYNC: a call blocks its caller (a stdio server's pipe, or a
+//! remote server's session, whose own current-thread executor runs on its
+//! own I/O thread around the nika-http seam), so the verb offloads a call to
+//! a worker thread (`offload`) and awaits it. This crate carries zero runtime
+//! tokio by dependency law, so the bridge is a std thread + a [`Waker`] —
+//! runtime-agnostic.
 //!
 //! A call can be STOPPED: each one carries a [`CancelCtx`], a child of the
 //! run's stop when the runtime installed one
@@ -82,10 +84,15 @@ impl McpRunScope {
 /// call.
 pub type McpBindFn = dyn Fn(McpRunScope) + Send + Sync;
 
-/// The closing half of the plane: the run ends the sessions the plane opened
-/// for it. It may block for a bounded time (a remote session ends with one
-/// request), so its caller runs it on a thread of its own.
-pub type McpEndFn = dyn Fn() + Send + Sync;
+/// The work that ends the sessions a plane opened for its run. It may block
+/// for a bounded time (a remote session ends with one request), so its
+/// caller runs it on a thread of its own.
+pub type McpClosing = Box<dyn FnOnce() + Send>;
+
+/// The closing half of the plane: the run ended, so the plane forgets what
+/// the run lent it and hands back the work that ends the sessions it opened,
+/// or `None` when it opened none. Asking never blocks.
+pub type McpEndFn = dyn Fn() -> Option<McpClosing> + Send + Sync;
 
 /// The installed MCP plane: a call, a definitions source, the readings, and
 /// the run's two hooks.
@@ -130,7 +137,7 @@ impl McpPlane {
             defs,
             readings: Arc::new(|_: &str| McpReading::Unread(McpUnread::NoReadings)),
             bind: Arc::new(|_: McpRunScope| {}),
-            end: Arc::new(|| {}),
+            end: Arc::new(|| None),
         }
     }
 
@@ -152,17 +159,20 @@ impl McpPlane {
         self
     }
 
-    /// Lend the plane its run's scope. The composition root does it once,
-    /// before any call.
+    /// Lend the plane its run's scope, before the run's first call. Each run
+    /// lends its own: a later scope replaces an earlier one.
     pub fn bind_run(&self, scope: McpRunScope) {
         (self.bind)(scope);
     }
 
-    /// End the sessions the plane opened for its run. It may block for a
-    /// bounded time: [`InvokeVerb::end_mcp_run`](crate::InvokeVerb::end_mcp_run)
-    /// runs it on a worker thread.
-    pub fn end_run(&self) {
-        (self.end)();
+    /// The run ended: the plane forgets what the run lent it, and hands back
+    /// the work that ends the sessions it opened (`None` when it opened
+    /// none). Asking never blocks; the work may, for a bounded time:
+    /// [`InvokeVerb::end_mcp_run`](crate::InvokeVerb::end_mcp_run) runs it
+    /// on a worker thread.
+    #[must_use]
+    pub fn end_run(&self) -> Option<McpClosing> {
+        (self.end)()
     }
 
     /// Dispatch one `mcp:` call (sync · the caller offloads), watching
@@ -519,9 +529,12 @@ mod tests {
                     .push(scope);
             }),
             Arc::new(move || {
-                out.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(std::thread::current().id());
+                let out = Arc::clone(&out);
+                Some(Box::new(move || {
+                    out.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(std::thread::current().id());
+                }) as McpClosing)
             }),
         );
         let scope = McpRunScope::new(vec!["mcp.example.com".to_owned()]);

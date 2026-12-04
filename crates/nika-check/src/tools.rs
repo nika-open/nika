@@ -695,21 +695,31 @@ pub(crate) fn mcp_server_of(tool: &str) -> Option<&str> {
     (!server.is_empty() && !name.is_empty()).then_some(server)
 }
 
+/// One server a registry names: a remote entry's `url` as written and the
+/// connection it names (both `None` for a stdio entry).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ConfiguredServer {
+    /// The `url` of a remote entry, as written.
+    pub(crate) url: Option<String>,
+    /// The project connection the entry names.
+    pub(crate) connection: Option<String>,
+}
+
 /// The servers `.nika/mcp_servers.json` names, read through the injected
 /// reader ([`parse_configured_servers`]). An unreadable registry names none.
 pub(crate) fn configured_servers(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
-) -> BTreeMap<String, Option<String>> {
+) -> BTreeMap<String, ConfiguredServer> {
     read(MCP_SERVERS_PATH)
         .map(|text| parse_configured_servers(&text))
         .unwrap_or_default()
 }
 
 /// The servers a registry names, each with the `url` of a remote entry as
-/// written (`None` for a stdio one, or a `url` that is not a string). A
-/// registry that is not JSON, or at another format, names none
-/// (fail-closed).
-fn parse_configured_servers(text: &str) -> BTreeMap<String, Option<String>> {
+/// written and the connection it names (`None` for a field that is absent or
+/// not a string). A registry that is not JSON, or at another format, names
+/// none (fail-closed).
+fn parse_configured_servers(text: &str) -> BTreeMap<String, ConfiguredServer> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
         return BTreeMap::new();
     };
@@ -725,8 +735,16 @@ fn parse_configured_servers(text: &str) -> BTreeMap<String, Option<String>> {
             servers
                 .iter()
                 .map(|(name, entry)| {
-                    let url = entry.get("url").and_then(serde_json::Value::as_str);
-                    (name.clone(), url.map(str::to_owned))
+                    let field = |key: &str| {
+                        (entry.get(key))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    };
+                    let server = ConfiguredServer {
+                        url: field("url"),
+                        connection: field("connection"),
+                    };
+                    (name.clone(), server)
                 })
                 .collect()
         })

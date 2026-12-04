@@ -207,25 +207,31 @@ impl<H: HttpPostDyn> Wire<H> {
     }
 
     /// `initialize` at [`CLIENT_PROTOCOL_VERSION`], declaring no client
-    /// capability; any other revision answered is refused, naming both. The
-    /// result's `instructions` and `serverInfo` pass the echo seam, then
-    /// `notifications/initialized` is sent.
-    pub(super) async fn initialize(&mut self, id: u64, deadline: Duration) -> Result<(), PinError> {
+    /// capability, within `deadline` and watching `stop`; any other revision
+    /// answered is refused, naming both, and so is a JSON-RPC error answer
+    /// (the same request gets the same answer). The result's `instructions`
+    /// and `serverInfo` pass the echo seam, then `notifications/initialized`
+    /// is sent.
+    pub(super) async fn initialize(
+        &mut self,
+        id: u64,
+        deadline: Duration,
+        stop: Option<&CancelCtx>,
+    ) -> Result<(), PinError> {
         let params = json!({
             "protocolVersion": CLIENT_PROTOCOL_VERSION,
             "capabilities": {},
             "clientInfo": { "name": "nika", "version": env!("CARGO_PKG_VERSION") },
         });
         let reply = self
-            .request(Phase::Initialize, id, "initialize", &params, deadline, None)
+            .request(Phase::Initialize, id, "initialize", &params, deadline, stop)
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
             Ok(Err(error)) => {
-                return Err(self.transport(format!(
-                    "the server refused `initialize`: {}",
-                    bounded(&error)
-                )));
+                return Err(
+                    self.incompatible(refused_initialize("with a JSON-RPC error", Some(&error)))
+                );
             }
             Err(failure) => return Err(self.unanswered(failure)),
         };
@@ -254,15 +260,17 @@ impl<H: HttpPostDyn> Wire<H> {
         })
     }
 
-    /// One `tools/list` page; its tool definitions pass the echo seam.
+    /// One `tools/list` page within `deadline`, watching `stop`; its tool
+    /// definitions pass the echo seam.
     pub(super) async fn list_page(
         &mut self,
         id: u64,
         params: &Value,
         deadline: Duration,
+        stop: Option<&CancelCtx>,
     ) -> Result<Value, PinError> {
         let reply = self
-            .request(Phase::List, id, "tools/list", params, deadline, None)
+            .request(Phase::List, id, "tools/list", params, deadline, stop)
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
@@ -886,27 +894,32 @@ fn left_the_machine(err: &HttpError) -> bool {
 /// the revisions it names when its error lists them, else the legacy
 /// transport this client never probes for.
 fn initialize_refusal(status: u16, body: &[u8]) -> String {
-    let supported: Vec<String> = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|reply| reply.pointer("/error/data/supported").cloned())
-        .and_then(|supported| supported.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .take(8)
-        .map(bounded)
-        .collect();
-    if supported.is_empty() {
-        format!(
-            "the server refused `initialize` with HTTP {status}: no MCP endpoint at protocol \
-             revision {CLIENT_PROTOCOL_VERSION} answers at this URL (a server that offers only \
-             the deprecated HTTP+SSE transport answers so; it is not supported)"
-        )
-    } else {
-        format!(
-            "the server refused `initialize` with HTTP {status}: it supports protocol revisions \
-             {}, and this client asked for {CLIENT_PROTOCOL_VERSION} and speaks no other",
+    let reply = serde_json::from_slice::<Value>(body).ok();
+    let error = reply.as_ref().and_then(|reply| reply.get("error"));
+    refused_initialize(&format!("with HTTP {status}"), error)
+}
+
+/// The words of an `initialize` refused `how` (with an HTTP status, or a
+/// JSON-RPC error over a `200`): the revisions the server's `error` names
+/// when it lists them, else that error, else the legacy transport this
+/// client never probes for.
+fn refused_initialize(how: &str, error: Option<&Value>) -> String {
+    let supported: Vec<String> = (error.and_then(|error| error.pointer("/data/supported")))
+        .and_then(Value::as_array)
+        .map(|listed| listed.iter().take(8).map(bounded).collect())
+        .unwrap_or_default();
+    match error {
+        _ if !supported.is_empty() => format!(
+            "the server refused `initialize` {how}: it supports protocol revisions {}, and this \
+             client asked for {CLIENT_PROTOCOL_VERSION} and speaks no other",
             supported.join(", ")
-        )
+        ),
+        Some(error) => format!("the server refused `initialize` {how}: {}", bounded(error)),
+        None => format!(
+            "the server refused `initialize` {how}: no MCP endpoint at protocol revision \
+             {CLIENT_PROTOCOL_VERSION} answers at this URL (a server that offers only the \
+             deprecated HTTP+SSE transport answers so; it is not supported)"
+        ),
     }
 }
 

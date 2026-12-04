@@ -32,8 +32,8 @@ use nika_kernel::tool_executor::StopOutcome;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-use super::CLOSE_TIMEOUT;
 use super::wire::Wire;
+use super::{CLOSE_TIMEOUT, CONNECT_TIMEOUT};
 use crate::pin::{McpToolDef, PinError};
 use crate::session::{CallOutcome, McpSessionDyn, list_params, paged_tools_list};
 
@@ -51,15 +51,43 @@ const JOIN_POLL: Duration = Duration::from_millis(10);
 /// protocol state, and answers through the channel it captured.
 type Job<H> = Box<dyn FnOnce(&Runtime, &mut Wire<H>) + Send>;
 
+/// The bounds of one session (ADR-158 §8): each reply of the handshake and
+/// of the listing, the whole connect (the handshake and every listing page
+/// together), and each `tools/call`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bounds {
+    /// Each `initialize` and `tools/list` reply.
+    pub(crate) reply: Duration,
+    /// The handshake and the whole listing together.
+    pub(crate) connect: Duration,
+    /// Each `tools/call`.
+    pub(crate) call: Duration,
+}
+
+impl Bounds {
+    /// `reply` per handshake or listing reply and `call` per call, the whole
+    /// connect within [`CONNECT_TIMEOUT`].
+    pub(crate) fn new(reply: Duration, call: Duration) -> Self {
+        Self {
+            reply,
+            connect: CONNECT_TIMEOUT,
+            call,
+        }
+    }
+}
+
 /// The caller's half of one remote session over the HTTP client `H`.
 pub(crate) struct RemoteSession<H: 'static> {
     server: String,
-    /// The I/O thread's inbox; `None` once the session is dropped.
+    /// The I/O thread's inbox; `None` once the session is closing.
     jobs: Option<mpsc::Sender<Job<H>>>,
     worker: Option<JoinHandle<()>>,
     next_id: u64,
-    timeout: Duration,
-    call_timeout: Duration,
+    bounds: Bounds,
+    /// When the connect (the handshake and the whole listing) must be done.
+    connect_by: Option<Instant>,
+    /// When the session began to close: its end is waited for from then.
+    closing: Option<Instant>,
 }
 
 impl<H: HttpPostDyn + 'static> RemoteSession<H> {
@@ -86,6 +114,25 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         http: H,
         timeout: Duration,
         call_timeout: Duration,
+    ) -> Result<Self, PinError> {
+        let bounds = Bounds::new(timeout, call_timeout);
+        Self::open_until(server, url, connection, http, bounds, None)
+    }
+
+    /// [`Self::open`] within `bounds`, watching `stop` during the handshake:
+    /// a stopped run abandons a connect still under way.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], and [`PinError::RemoteTransport`] when `stop` is
+    /// cancelled before the handshake ends.
+    pub(crate) fn open_until(
+        server: &str,
+        url: &url::Url,
+        connection: Option<String>,
+        http: H,
+        bounds: Bounds,
+        stop: Option<&CancelCtx>,
     ) -> Result<Self, PinError> {
         if !http.supports_single_attempt() {
             return Err(PinError::Unsupported {
@@ -115,11 +162,39 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
             jobs: Some(jobs),
             worker: Some(worker),
             next_id: 0,
-            timeout,
-            call_timeout,
+            bounds,
+            connect_by: Instant::now().checked_add(bounds.connect),
+            closing: None,
         };
-        session.handshake()?;
+        session.handshake(stop)?;
         Ok(session)
+    }
+
+    /// The bound of the next handshake or listing reply: the reply's own,
+    /// within what is left of the connect's.
+    fn reply_bound(&self) -> Result<Duration, PinError> {
+        let Some(by) = self.connect_by else {
+            return Ok(self.bounds.reply);
+        };
+        let left = by.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(self.transport(format!(
+                "the connect (the handshake and the whole listing) takes at most {}s",
+                self.bounds.connect.as_secs()
+            )));
+        }
+        Ok(left.min(self.bounds.reply))
+    }
+
+    /// Start ending the session: its inbox closes, so the I/O thread ends the
+    /// server's session (`DELETE`) and itself, while the caller goes on. The
+    /// drop then waits for that end from this moment, so sessions closed
+    /// together end together.
+    fn start_close(&mut self) {
+        if self.closing.is_none() {
+            self.closing = Some(Instant::now());
+            drop(self.jobs.take());
+        }
     }
 
     fn transport(&self, why: String) -> PinError {
@@ -185,25 +260,29 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         self.answer(&receiver, bound)
     }
 
-    /// `initialize` → `notifications/initialized`, on the I/O thread.
-    fn handshake(&mut self) -> Result<(), PinError> {
+    /// `initialize` → `notifications/initialized`, on the I/O thread,
+    /// watching `stop`.
+    fn handshake(&mut self, stop: Option<&CancelCtx>) -> Result<(), PinError> {
         let id = self.take_id();
-        let timeout = self.timeout;
-        self.on_io(timeout, move |runtime, wire| {
-            runtime.block_on(wire.initialize(id, timeout))
+        let bound = self.reply_bound()?;
+        let stop = stop.cloned();
+        self.on_io(bound, move |runtime, wire| {
+            runtime.block_on(wire.initialize(id, bound, stop.as_ref()))
         })?
     }
 
     /// Every `tools/list` page, vetted as one listing in the remote shape
-    /// (each tool's full definition, as its pin covers it).
-    fn list_tools(&mut self) -> Result<Vec<McpToolDef>, PinError> {
+    /// (each tool's full definition, as its pin covers it), within the
+    /// connect's bound and watching `stop`.
+    fn list_tools(&mut self, stop: Option<&CancelCtx>) -> Result<Vec<McpToolDef>, PinError> {
         let server = self.server.clone();
         let tools = paged_tools_list(&server, |cursor| {
             let id = self.take_id();
             let params = list_params(cursor);
-            let timeout = self.timeout;
-            self.on_io(timeout, move |runtime, wire| {
-                runtime.block_on(wire.list_page(id, &params, timeout))
+            let bound = self.reply_bound()?;
+            let stop = stop.cloned();
+            self.on_io(bound, move |runtime, wire| {
+                runtime.block_on(wire.list_page(id, &params, bound, stop.as_ref()))
             })?
         })?;
         McpToolDef::from_remote_list_value(&server, &tools)
@@ -229,7 +308,7 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         }
         let id = self.take_id();
         let params = json!({ "name": tool, "arguments": arguments });
-        let timeout = self.call_timeout;
+        let timeout = self.bounds.call;
         let stop = stop.cloned();
         let name = tool.to_owned();
         let handed = self.hand(move |runtime, wire| {
@@ -251,7 +330,15 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
 
 impl<H: HttpPostDyn + 'static> McpSessionDyn for RemoteSession<H> {
     fn tools_list(&mut self) -> Result<Vec<McpToolDef>, PinError> {
-        self.list_tools()
+        self.list_tools(None)
+    }
+
+    fn tools_list_until(&mut self, stop: &CancelCtx) -> Result<Vec<McpToolDef>, PinError> {
+        self.list_tools(Some(stop))
+    }
+
+    fn begin_close(&mut self) {
+        self.start_close();
     }
 
     fn tools_call(&mut self, tool: &str, arguments: &Value) -> Result<CallOutcome, PinError> {
@@ -270,14 +357,16 @@ impl<H: HttpPostDyn + 'static> McpSessionDyn for RemoteSession<H> {
 
 impl<H: 'static> Drop for RemoteSession<H> {
     /// Close the inbox (the I/O thread then ends the server's session and
-    /// itself), then wait for the thread, bounded: one still stuck past the
-    /// bound is left to end on its own.
+    /// itself), unless closing began already, then wait for the thread,
+    /// bounded from when closing began: one still stuck past the bound is
+    /// left to end on its own.
     fn drop(&mut self) {
+        let since = *self.closing.get_or_insert_with(Instant::now);
         drop(self.jobs.take());
         let Some(worker) = self.worker.take() else {
             return;
         };
-        let until = Instant::now().checked_add(CLOSE_TIMEOUT.saturating_add(JOIN_SLACK));
+        let until = since.checked_add(CLOSE_TIMEOUT.saturating_add(JOIN_SLACK));
         while !worker.is_finished() && until.is_some_and(|until| Instant::now() < until) {
             std::thread::sleep(JOIN_POLL);
         }

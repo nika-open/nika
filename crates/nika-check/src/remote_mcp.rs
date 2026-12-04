@@ -11,11 +11,14 @@
 //! declared. `nika check --infer-permits` grants the host, and the run judges
 //! the same boundary on every request it sends the server.
 //!
+//! A server bound to a connection is judged the same way, and a hint says
+//! that a run refuses it until its credential is sent (`mcp-connection`).
+//!
 //! The registry is read through the injected reader (this crate reads no
 //! file): an unreadable registry names no remote server, and a call to a
 //! server it does not name is the unknown-tool finding's.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::Permits;
@@ -24,27 +27,44 @@ use crate::destination::{Destinations, HostGrant, host_grant_repair};
 use crate::permits_fit::{CapabilityEscape, url_host};
 use crate::tools::{configured_servers, mcp_server_of};
 
+/// One remote server the registry names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemoteServer {
+    /// The host its `url` names.
+    host: String,
+    /// The project connection it is bound to, if any.
+    connection: Option<String>,
+}
+
 /// One call of a workflow that reaches a remote MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteCall {
     /// The task that makes the call.
     task: String,
+    /// The server it reaches.
+    server: String,
     /// The tool it calls: `mcp:<server>/<tool>`, or `mcp:<server>/*` for an
     /// `agent:` whose whitelist may admit any tool of the server.
     tool: String,
     /// The host the server's `url` names.
     host: String,
+    /// The project connection the server is bound to, if any.
+    connection: Option<String>,
 }
 
-/// The remote servers the registry names, each with the host its `url`
-/// names. An entry whose `url` names no host is left out: the run refuses it
-/// before any request (`NIKA-MCP-007`).
+/// The remote servers the registry names, with the host each `url` names.
+/// An entry whose `url` names no host is left out: the run refuses it before
+/// any request (`NIKA-MCP-007`).
 pub(crate) fn remote_servers(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
-) -> BTreeMap<String, String> {
+) -> BTreeMap<String, RemoteServer> {
     configured_servers(read)
         .into_iter()
-        .filter_map(|(name, url)| Some((name, url_host(&url?)?)))
+        .filter_map(|(name, entry)| {
+            let host = url_host(entry.url.as_deref()?)?;
+            let connection = entry.connection;
+            Some((name, RemoteServer { host, connection }))
+        })
         .collect()
 }
 
@@ -62,25 +82,30 @@ pub(crate) fn calls(
     let mut out = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let call = |tool: String, host: &String| RemoteCall {
+        let call = |server: &str, tool: String, remote: &RemoteServer| RemoteCall {
             task: id.to_owned(),
+            server: server.to_owned(),
             tool,
-            host: host.clone(),
+            host: remote.host.clone(),
+            connection: remote.connection.clone(),
         };
         match &task.value.action {
             RawAction::Invoke(invoke) => {
                 let Some(tool) = invoke.tool() else {
                     continue;
                 };
-                if let Some(host) = mcp_server_of(&tool.value).and_then(|s| servers.get(s)) {
-                    out.push(call(tool.value.clone(), host));
+                let Some(server) = mcp_server_of(&tool.value) else {
+                    continue;
+                };
+                if let Some(remote) = servers.get(server) {
+                    out.push(call(server, tool.value.clone(), remote));
                 }
             }
             RawAction::Agent(agent) => {
                 let list = crate::trifecta::agent_whitelist(&agent.tools);
-                for (server, host) in &servers {
+                for (server, remote) in &servers {
                     if list.may_admit_prefixed(&format!("mcp:{server}/")) {
-                        out.push(call(format!("mcp:{server}/*"), host));
+                        out.push(call(server, format!("mcp:{server}/*"), remote));
                     }
                 }
             }
@@ -161,8 +186,33 @@ pub(crate) fn escapes(wf: &RawWorkflow, calls: &[RemoteCall]) -> Vec<CapabilityE
         .collect()
 }
 
-/// The hosts `calls` reach: what `nika check --infer-permits` adds to
-/// `permits.net.http`.
-pub(crate) fn hosts(calls: &[RemoteCall]) -> BTreeSet<String> {
-    calls.iter().map(|call| call.host.clone()).collect()
+/// The advice beside each call that reaches a server bound to a connection
+/// (`mcp-connection`): a run reaches only a remote server with no connection
+/// today, so it refuses that call before any request. Advice, never a
+/// refusal: the check judges the call's host as for any remote server.
+pub(crate) fn connection_hints(calls: &[RemoteCall]) -> Vec<crate::hints::Hint> {
+    (calls.iter())
+        .filter_map(|call| {
+            let name = call.connection.as_deref()?;
+            Some(crate::hints::hint(
+                "mcp-connection",
+                &call.task,
+                format!(
+                    "`{}` reaches MCP server `{}`, which is bound to connection `{name}`: a run \
+                     reaches only a remote server with no connection today, so it refuses this \
+                     call (NIKA-MCP-001) and sends nothing until the connection's credential \
+                     is sent",
+                    call.tool, call.server
+                ),
+            ))
+        })
+        .collect()
+}
+
+/// The `(task, host)` of each of `calls`: what `nika check --infer-permits`
+/// judges for `permits.net.http`.
+pub(crate) fn task_hosts(calls: &[RemoteCall]) -> Vec<(String, String)> {
+    (calls.iter())
+        .map(|call| (call.task.clone(), call.host.clone()))
+        .collect()
 }

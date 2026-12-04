@@ -199,7 +199,37 @@ pub(super) struct Inference {
 /// facts, and the certificate keeps its own [`infer`]. The hosts the block leaves out are kept and
 /// restored for `needed`.
 pub(super) fn infer_block_with(wf: &RawWorkflow, flow: &FlowFacts) -> Inference {
+    infer_block_reaching(wf, flow, &[])
+}
+
+/// [`infer_block`] with the remote MCP servers the workflow calls, each
+/// `(task, host)` (`remote`): each host is a grant the block needs too, as a
+/// literal fetch to it is, and a host the SSRF floor refuses is never
+/// granted, its note teaching the opt-in instead (a loopback exception is the
+/// owner's act, never inferred).
+pub(super) fn infer_block_reaching_remote(
+    wf: &RawWorkflow,
+    remote: &[(String, String)],
+) -> InferredPermits {
+    infer_block_reaching(wf, &crate::destination::facts_of(wf), remote).block
+}
+
+/// [`infer_block_with`] with the hosts of `remote` (see
+/// [`infer_block_reaching_remote`]).
+fn infer_block_reaching(
+    wf: &RawWorkflow,
+    flow: &FlowFacts,
+    remote: &[(String, String)],
+) -> Inference {
     let mut c = collect_workflow(wf);
+    for (task, host) in remote {
+        if nika_types::net::host_is_blocked(host) {
+            c.partial.net = true;
+            floor_host_note(&mut c, task, host);
+        } else {
+            c.hosts.insert(host.clone());
+        }
+    }
     let partial = PartialFaces {
         exec: c.exec_dynamic,
         ..c.partial
@@ -752,20 +782,6 @@ fn build_fs(reads: BTreeSet<String>, writes: BTreeSet<String>) -> Option<FsPermi
         reads.into_iter().collect(),
         writes.into_iter().collect(),
     ))
-}
-
-/// `block` with `hosts` granted in its `permits.net.http` too (the hosts of
-/// the remote MCP servers the workflow calls, which the body's own effects
-/// do not name).
-pub(super) fn grant_hosts(block: &mut InferredPermits, hosts: BTreeSet<String>) {
-    if hosts.is_empty() {
-        return;
-    }
-    let mut all: BTreeSet<String> = (block.permits.net.iter())
-        .flat_map(|net| net.http.iter().cloned())
-        .collect();
-    all.extend(hosts);
-    block.permits.net = build_net(all);
 }
 
 fn build_net(hosts: BTreeSet<String>) -> Option<NetPermits> {

@@ -43,7 +43,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
@@ -55,6 +56,18 @@ use crate::pin::{PinError, PinStore, Verify};
 use crate::reading::McpPrices;
 use crate::remote::McpRunContext;
 use crate::session::{CallOutcome, McpConnectDyn, McpSessionDyn, StdioConnector};
+
+/// How long the end of a run waits for a call still holding a server's
+/// session (a stopped call sending its cancel). Past it, that session is
+/// left to its call, which drops it once done.
+const BUSY_SESSION_WAIT: Duration = Duration::from_secs(3);
+
+/// How often the end of a run looks whether a busy session is free.
+const BUSY_SESSION_POLL: Duration = Duration::from_millis(10);
+
+/// The work that ends the sessions a run opened, handed to the caller to run
+/// on a thread of its own.
+type Closing = Box<dyn FnOnce() + Send>;
 
 /// The wire code an MCP tool-side failure carries (spec 05 · `NIKA-MCP-002`
 /// · « MCP tool call failed (transport · tool-side error) »).
@@ -79,9 +92,9 @@ pub struct McpToolPlane {
     connector: Box<dyn McpConnectDyn>,
     /// The price data each call's reading reads ([`crate::reading`]).
     prices: McpPrices,
-    /// What the run lent the plane for its remote servers; unset, a remote
-    /// server is refused before any request.
-    run: OnceLock<McpRunContext>,
+    /// What the current run lent the plane for its remote servers; unset, a
+    /// remote server is refused before any request.
+    run: Mutex<Option<Arc<McpRunContext>>>,
     world: OnceLock<Result<World, PinError>>,
     sessions: Mutex<BTreeMap<String, Slot>>,
 }
@@ -127,34 +140,68 @@ impl McpToolPlane {
             project_dir: project_dir.into(),
             connector,
             prices,
-            run: OnceLock::new(),
+            run: Mutex::new(None),
             world: OnceLock::new(),
             sessions: Mutex::new(BTreeMap::new()),
         }
     }
 
-    /// Take what the run lends the plane for its remote servers: its
-    /// declared `permits.net.http` (`scope`), which every remote request is
-    /// judged against. Taken once: a later scope is ignored.
+    /// Take what a run lends the plane for its remote servers: its declared
+    /// `permits.net.http` (`scope`), which every remote request is judged
+    /// against. Each run lends its own: a later scope replaces an earlier
+    /// one, and the end of a run withdraws it ([`Self::end_run`]).
     pub(crate) fn bind_run(&self, scope: McpRunScope) {
-        let _first = self.run.set(McpRunContext::of(scope));
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Arc::new(McpRunContext::of(scope)));
     }
 
-    /// End every session the plane opened (a remote one with one bounded
-    /// `DELETE`, a stdio one by ending its process), waiting for a call still
-    /// running on one. It blocks for a bounded time: the run calls it on a
-    /// worker thread. A later call opens a new session.
+    /// The run ended: withdraw what it lent the plane, then end every session
+    /// the plane opened (a remote one with one bounded `DELETE`, a stdio one
+    /// by ending its process), all together. A session a call still holds is
+    /// waited for at most [`BUSY_SESSION_WAIT`], then left to that call. It
+    /// blocks for a bounded time: the run calls it on a worker thread.
     pub(crate) fn end_run(&self) {
-        drop(self.take_sessions());
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        end_sessions(self.take_sessions(BUSY_SESSION_WAIT));
     }
 
-    /// Every open session, out of its slot.
-    fn take_sessions(&self) -> Vec<Box<dyn McpSessionDyn>> {
+    /// The run ended: withdraw what it lent the plane at once, and hand back
+    /// the work that ends the sessions it opened, or `None` when it opened
+    /// none, so a run that reached no server starts no thread to end them.
+    /// Asking never blocks on a session.
+    fn closing(self: &Arc<Self>) -> Option<Closing> {
+        *self.run.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let opened = !(self.sessions.lock().unwrap_or_else(PoisonError::into_inner)).is_empty();
+        let plane = Arc::clone(self);
+        opened.then(|| Box::new(move || plane.end_run()) as Closing)
+    }
+
+    /// Every open session, out of its slot, waiting at most `wait` (in all)
+    /// for a slot a call still holds: past it, the session is left to that
+    /// call, whose slot is no longer the plane's, so it is dropped once the
+    /// call is done.
+    fn take_sessions(&self, wait: Duration) -> Vec<Box<dyn McpSessionDyn>> {
         let slots =
             std::mem::take(&mut *self.sessions.lock().unwrap_or_else(PoisonError::into_inner));
+        let until = Instant::now().checked_add(wait);
         slots
             .into_values()
-            .filter_map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner).take())
+            .filter_map(|slot| {
+                loop {
+                    match slot.try_lock() {
+                        Ok(mut session) => break session.take(),
+                        Err(TryLockError::Poisoned(poisoned)) => {
+                            break poisoned.into_inner().take();
+                        }
+                        Err(TryLockError::WouldBlock)
+                            if until.is_some_and(|until| Instant::now() < until) =>
+                        {
+                            std::thread::sleep(BUSY_SESSION_POLL);
+                        }
+                        Err(TryLockError::WouldBlock) => break None,
+                    }
+                }
+            })
             .collect()
     }
 
@@ -284,12 +331,18 @@ impl McpToolPlane {
         // outside the sandbox; a confined server stays quiet.
         let mut unconfined = None;
         if guard.is_none() {
-            match self.open_verified(config, &world.pins) {
+            match self.open_verified(config, &world.pins, stop) {
                 Ok(session) => {
                     unconfined = session.unconfined_note();
                     *guard = Some(session);
                 }
-                Err(err) => return Ok(refusal(&id, &err, false)),
+                // A connect the run stopped sent no call; any other failure
+                // keeps its class: an unreachable server may be retried, a
+                // drift or a refusal never is (ADR-158 §8).
+                Err(_) if stop.is_cancelled() => {
+                    return Ok(ToolResult::stopped(call, StopOutcome::NotSent));
+                }
+                Err(err) => return Ok(refusal(&id, &err, err.is_transient())),
             }
         }
         let Some(session) = guard.as_mut() else {
@@ -330,19 +383,27 @@ impl McpToolPlane {
         )
     }
 
-    /// A session with `config`'s server: a stdio one through the plane's
-    /// connector, a remote one through what the run lent the plane.
-    fn connect(&self, config: &McpServerConfig) -> Result<Box<dyn McpSessionDyn>, PinError> {
+    /// A session with `config`'s server, watching `stop` while it connects:
+    /// a stdio one through the plane's connector, a remote one through what
+    /// the current run lent the plane.
+    fn connect(
+        &self,
+        config: &McpServerConfig,
+        stop: &CancelCtx,
+    ) -> Result<Box<dyn McpSessionDyn>, PinError> {
         if config.url.is_none() {
-            return self.connector.connect(config);
+            return self.connector.connect_until(config, stop);
         }
-        match self.run.get() {
-            Some(run) => run.connect(config),
-            None => Err(PinError::Unsupported {
+        let run = self
+            .run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match run {
+            Some(run) => run.connect(config, stop),
+            None => Err(PinError::RunUnsupported {
                 server: config.name.clone(),
-                why: "it is a remote server, reached only within a run, under the run's \
-                      `permits.net.http`, and this plane was lent no run"
-                    .to_owned(),
+                why: "no run lent the plane a network boundary".to_owned(),
             }),
         }
     }
@@ -354,9 +415,10 @@ impl McpToolPlane {
         &self,
         config: &McpServerConfig,
         pins: &PinStore,
+        stop: &CancelCtx,
     ) -> Result<Box<dyn McpSessionDyn>, PinError> {
-        let mut session = self.connect(config)?;
-        let served = session.tools_list()?;
+        let mut session = self.connect(config, stop)?;
+        let served = session.tools_list_until(stop)?;
         match pins.verify(&config.name, &config.identity(), &served) {
             Verify::Clean => Ok(session),
             // Unreachable by construction (the pin gate above ran), kept
@@ -378,13 +440,14 @@ impl Drop for McpToolPlane {
     /// thread join, which never run on an async worker. With no executor,
     /// they end here, on the dropping thread.
     fn drop(&mut self) {
-        let sessions = self.take_sessions();
+        // Never waits on a busy session here: it is left to its call.
+        let sessions = self.take_sessions(Duration::ZERO);
         if sessions.is_empty() {
             return;
         }
         match tokio::runtime::Handle::try_current() {
-            Ok(executor) => drop(executor.spawn_blocking(move || drop(sessions))),
-            Err(_) => drop(sessions),
+            Ok(executor) => drop(executor.spawn_blocking(move || end_sessions(sessions))),
+            Err(_) => end_sessions(sessions),
         }
     }
 }
@@ -409,8 +472,17 @@ pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
     .with_readings(Arc::new(move |tool: &str| readings.reading(tool)))
     .with_run_hooks(
         Arc::new(move |scope: McpRunScope| bind.bind_run(scope)),
-        Arc::new(move || end.end_run()),
+        Arc::new(move || end.closing()),
     )
+}
+
+/// End `sessions` together: each starts closing first, then each is dropped,
+/// so their bounded ends overlap instead of adding up.
+fn end_sessions(mut sessions: Vec<Box<dyn McpSessionDyn>>) {
+    for session in &mut sessions {
+        session.begin_close();
+    }
+    drop(sessions);
 }
 
 /// Read the registry + the lockfile under `project_dir`. A refusal names the

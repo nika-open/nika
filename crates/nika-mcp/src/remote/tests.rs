@@ -481,8 +481,8 @@ fn a_failure_after_send_is_mcp_002_and_not_transient() {
 }
 
 /// Every answer the handshake never accepts is the same answer next time:
-/// another revision, a `400`, `404` or `405` at `initialize`, a redirect, a
-/// refused session id. Each is NIKA-MCP-001 and never transient, so a
+/// another revision, a JSON-RPC error (over a `200` or a `400`), a `404` or
+/// `405` at `initialize`, a redirect, a refused session id. Each is NIKA-MCP-001 and never transient, so a
 /// `retry:` does not send it again; a server error at the handshake stays
 /// transient.
 #[test]
@@ -495,6 +495,20 @@ fn a_fixed_refusal_at_the_handshake_is_never_transient() {
                     json_reply(200, &rpc_result(seen, initialize_result("2025-06-18")))
                 }
                 _ => accepted(),
+            }),
+        ),
+        (
+            "a JSON-RPC error over a 200",
+            TestServer::start(|seen| {
+                json_reply(
+                    200,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": seen.body["id"].clone(),
+                        "error": { "code": -32602, "message": "Unsupported protocol version",
+                                   "data": { "supported": ["2026-07-28"] } }
+                    }),
+                )
             }),
         ),
         (
@@ -527,6 +541,9 @@ fn a_fixed_refusal_at_the_handshake_is_never_transient() {
     ];
     for (case, server) in &fixed {
         let err = open_with(server, WAIT).err().expect(case);
+        if case.contains("JSON-RPC") {
+            assert!(err.to_string().contains("\"2026-07-28\""), "{case}: {err}");
+        }
         assert!(
             matches!(err, PinError::RemoteIncompatible { .. }),
             "{case}: {err}"
@@ -1106,9 +1123,9 @@ fn every_connection_rule_is_mcp_007_before_any_request() {
 /// `nika mcp approve` over HTTP: the client reads the listing from the
 /// loopback server, the pins land under the URL in normal form (the
 /// identity holds nothing else) with each tool's full definition, and the
-/// receipt names the endpoint. The connect path then verifies the served
-/// tools against those pins, and a plane that no run lent its boundary sends
-/// the server nothing.
+/// receipt names the endpoint. The connect path, which pins on first
+/// contact, refuses it, and a plane that no run lent its boundary sends the
+/// server nothing.
 #[test]
 fn approve_writes_a_pin_whose_identity_is_the_url() {
     let server = serving(Some("sess-approve"), |seen| {
@@ -1172,12 +1189,10 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
         "the approve session is ended"
     );
 
-    let verified = connect_verified(&config, &client, &dir, 2).expect("the run's connect");
-    assert!(matches!(
-        verified,
-        crate::client::ConnectOutcome::Verified { .. }
-    ));
     let before = server.seen().len();
+    let err = connect_verified(&config, &client, &dir, 2)
+        .expect_err("the connect path never pins a remote server");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
     std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
     std::fs::write(
         dir.join(SERVERS_PATH),
@@ -1189,7 +1204,16 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
         .call(&ToolCall::new("tc-1", "mcp:hosted/search", json!({})))
         .expect("a refusal is a tool result");
     assert!(out.is_error);
-    assert!(out.content.contains("lent no run"), "{}", out.content);
+    assert_eq!(
+        out.error_meta.as_ref().and_then(|m| m.spec_code.as_deref()),
+        Some("NIKA-MCP-001")
+    );
+    assert!(
+        out.content
+            .contains("is not reached by a run yet: no run lent the plane a network boundary"),
+        "{}",
+        out.content
+    );
     assert_eq!(
         server.seen().len(),
         before,

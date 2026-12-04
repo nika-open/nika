@@ -1105,6 +1105,11 @@ pub mod nika_schema::project_file
 pub nika_schema::project_file::ProjectFileRead::Linked
 pub nika_schema::project_file::ProjectFileRead::Missing
 pub nika_schema::project_file::ProjectFileRead::NotRegular
+#[non_exhaustive] pub nika_schema::project_file::ProjectFileRead::StoresUnknown
+pub nika_schema::project_file::ProjectFileRead::StoresUnknown::project_file: alloc::string::String
+pub nika_schema::project_file::ProjectFileRead::Withheld
+impl nika_schema::project_file::ProjectFileRead
+pub fn nika_schema::project_file::ProjectFileRead::stores_unknown(project_file: impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::clone(&self) -> nika_schema::project_file::ProjectFileRead
 impl core::cmp::Eq for nika_schema::project_file::ProjectFileRead
@@ -1112,7 +1117,6 @@ impl core::cmp::PartialEq for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::eq(&self, other: &nika_schema::project_file::ProjectFileRead) -> bool
 impl core::fmt::Debug for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_schema::project_file::ProjectFileRead
 impl core::marker::StructuralPartialEq for nika_schema::project_file::ProjectFileRead
 impl<D> owo_colors::OwoColorize for nika_schema::project_file::ProjectFileRead
 impl<Q, K> hashbrown::Equivalent<K> for nika_schema::project_file::ProjectFileRead where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
@@ -2688,6 +2692,7 @@ impl<T> nika_error::traits::AsAny for nika_schema::skill::SkillFinding where T: 
 pub fn nika_schema::skill::SkillFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_schema::skill::parse_skill(text: &str) -> core::result::Result<nika_schema::skill::SkillDoc, nika_schema::skill::SkillDefect>
 pub fn nika_schema::skill::resolve_skills(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_schema::skill::ResolvedSkills
+pub fn nika_schema::skill::resolve_skills_withholding(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>, withheld: &mut dyn core::ops::function::FnMut(&str) -> core::option::Option<nika_schema::project_file::ProjectFileRead>) -> nika_schema::skill::ResolvedSkills
 pub fn nika_schema::skill::skill_refs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(&str, &nika_source::span::Spanned<alloc::string::String>)>
 pub mod nika_schema::source
 pub use nika_schema::source::ByteOffset
@@ -2744,6 +2749,11 @@ pub fn nika_schema::parser::ParseMode::as_any(&self) -> &(dyn core::any::Any + '
 pub nika_schema::ProjectFileRead::Linked
 pub nika_schema::ProjectFileRead::Missing
 pub nika_schema::ProjectFileRead::NotRegular
+#[non_exhaustive] pub nika_schema::ProjectFileRead::StoresUnknown
+pub nika_schema::ProjectFileRead::StoresUnknown::project_file: alloc::string::String
+pub nika_schema::ProjectFileRead::Withheld
+impl nika_schema::project_file::ProjectFileRead
+pub fn nika_schema::project_file::ProjectFileRead::stores_unknown(project_file: impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::clone(&self) -> nika_schema::project_file::ProjectFileRead
 impl core::cmp::Eq for nika_schema::project_file::ProjectFileRead
@@ -2751,7 +2761,6 @@ impl core::cmp::PartialEq for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::eq(&self, other: &nika_schema::project_file::ProjectFileRead) -> bool
 impl core::fmt::Debug for nika_schema::project_file::ProjectFileRead
 pub fn nika_schema::project_file::ProjectFileRead::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_schema::project_file::ProjectFileRead
 impl core::marker::StructuralPartialEq for nika_schema::project_file::ProjectFileRead
 impl<D> owo_colors::OwoColorize for nika_schema::project_file::ProjectFileRead
 impl<Q, K> hashbrown::Equivalent<K> for nika_schema::project_file::ProjectFileRead where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
@@ -3380,4 +3389,5 @@ pub fn nika_schema::parse(yaml: &str, file_id: nika_source::span::FileId, mode: 
 pub fn nika_schema::parse_skill(text: &str) -> core::result::Result<nika_schema::skill::SkillDoc, nika_schema::skill::SkillDefect>
 pub fn nika_schema::project_file_refs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(&str, &'static str, &nika_schema::raw::action::ProjectFileRef)>
 pub fn nika_schema::resolve_skills(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_schema::skill::ResolvedSkills
+pub fn nika_schema::resolve_skills_withholding(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>, withheld: &mut dyn core::ops::function::FnMut(&str) -> core::option::Option<nika_schema::project_file::ProjectFileRead>) -> nika_schema::skill::ResolvedSkills
 pub fn nika_schema::skill_refs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(&str, &nika_source::span::Spanned<alloc::string::String>)>

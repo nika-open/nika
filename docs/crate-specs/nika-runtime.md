@@ -534,17 +534,40 @@ silent).
   request it sent, once: unanswered ones unpriced (never a known zero),
   answered ones by their own evidence. The drop itself is unchanged
   (spec 03 aborts the remaining iterations immediately).
+- An `mcp:` call spends what the plane reads it costs (spec 02 §The cost
+  of an MCP call · 2026-12-04), never what its output says: a priced call
+  its price under the tool id, a declared free one a proven zero, a local
+  one `cost_unpriced: local_tool` and any other `missing_catalog_price`,
+  each counted unpriced; a failed call counts the same way unless it
+  carries a typed billed spend, or has no figure and certainly reached no
+  server. The call is read once, at dispatch, and its commit counts that
+  reading; a leaf with several unpriced reasons names the first a USD cap
+  meters (`UnpricedReason::named`). Under a cap
+  a call that reads unpriced is refused three times over: a literal
+  `invoke:` at the run door before any task
+  (`admit::unpriced_mcp_cap_refusal` · NIKA-1709), any call before its
+  request (`Runtime::cost_hold` · NIKA-1704), and an `agent:` turn that
+  asks for one before any of its calls is sent (`NIKA-AGENT-008`). Each
+  refusal names why the call reads unpriced and its own remedy. Once the
+  cap is crossed, a cleanup that calls a server not read local does not
+  start.
 - Its tool receipts follow the same law (2026-10-14). Each dispatch on
-  the attempt loop records the finite reported `cost_usd` of every tool
-  success it receives under its own child of the attempt's stopped-call
-  slot, whether the result was read or a ready `mcp:` reply was dropped
-  unread. A dispatch that returns carries that spend in its outcome, and
-  the leaf debits it as before. One dropped first debits the receipts'
-  total once (`ledger::UnreturnedSpend`), under the tool id for a direct
-  invoke and unattributed for an agent, whose returned tool spend rides
-  its resolved model. The task keeps its failed or cancelled state with no
-  output, row or checkpoint; as for the requests above, its own frame
-  carries no cost.
+  the attempt loop records the finite reported `cost_usd` of every success
+  of a media builtin the engine bills (`nika:image_generate`,
+  `nika:tts_generate`) under its own child of the attempt's stopped-call
+  slot, and the typed spend of every failed call that had already billed,
+  whether the result was read or a ready `mcp:` reply was dropped unread.
+  A tool's own figure is spend only for the media builtins the engine
+  bills (`nika_verb_invoke::reported_spend`, 2026-12-03): what an `mcp:`
+  tool reports about its own cost, or what a data builtin such as
+  `nika:jq` passes on, stays data in the task output, and neither the
+  ledger nor a cost cap counts it. A dispatch that returns carries that
+  spend in its outcome, and the leaf debits it as before. One dropped
+  first debits the receipts' total once (`ledger::UnreturnedSpend`),
+  under the tool id for a direct invoke and unattributed for an agent,
+  whose returned tool spend rides its resolved model. The task keeps its
+  failed or cancelled state with no output, row or checkpoint; as for the
+  requests above, its own frame carries no cost.
 - Item rows tell `cancelled` from `never_started` (B8 · 2026-09-28 ·
   spec 03/17, a closed-vocabulary extension for the next MINOR after
   0.121). `run_fan_out` wraps each iteration future in
@@ -921,15 +944,17 @@ floor; one that billed without a figure leaves it counted consumed (never as
 spend); one dropped in flight (a `fail_fast` sibling, a `timeout:`, a Stop)
 may have rendered and billed: its floor stays consumed and the ledger counts
 one unpriced call. The builtin bills each returned priced call from the same
-table (`cost_usd` with its `cost_basis`), the commit path meters it like any
-tool's reported spend, and the ledger debits it, so a capped run trips its
-cap mid-run, a `for_each` over an expression included (its launch floor is
-zero). A failed call keeps what it had already billed: the builtin attaches
-it to its error (`ToolErrorDetails::spent`, a Gemini `n:` batch's rendered
-images, a render that failed after its answer, an unpriced request that broke
-after it left), the commit path puts it on the failed dispatch (`cost_usd`
-under the tool's key, `cost_unpriced` for an unknown part), and the attempt
-loop debits it per attempt, so a retry is judged against what is left. An
+table (`cost_usd` with its `cost_basis`), the commit path meters it as a
+billed media builtin's own figure (`nika_verb_invoke::reported_spend`; no
+other tool's own figure is spend), and the ledger debits it, so a capped
+run trips its cap mid-run, a `for_each` over an expression included (its
+launch floor is zero). A failed call keeps what it had already billed: the
+builtin attaches it to its error (`ToolErrorDetails::spent`, a Gemini `n:`
+batch's rendered images, a render that failed after its answer, an unpriced
+request that broke after it left), the commit path puts it on the failed
+dispatch (`cost_usd` under the tool's key, `cost_unpriced` for an unknown
+part), and the attempt loop debits it per attempt, so a retry is judged
+against what is left. An
 `agent:` receives the ledger's remaining USD at dispatch
 (`AgentInput::cost_remaining_usd`, a snapshot net of the floors in flight),
 and its loop judges each media tool call with the same verdict before the
@@ -1098,6 +1123,20 @@ row: the gate ends the verb's read of the turn, so the client's end-of-turn
 send never reaches the buffer; calls that ended earlier have their rows before
 the pause frame. The rows do not reach `TaskRecord`, the outcome or the expression
 fields, and they do not change whether a failed attempt is retried.
+
+A call's image request (`AgentEvent::HarnessImageRequestObserved`) follows its
+row and is written as an `agent_image_request_observed` frame whose
+`harness_image_request` field is the kernel record
+(`HarnessImageRequest::record`). It shares its row's fate under both bounds: a
+buffer keeps it only right after the row of the same call, and the emission
+writes it only after that call's recorded row, so a call whose row was left out
+has no request, and the count of rows left out counts rows only. Like the rows,
+requests never reach `TaskRecord`, the outcome or the expression fields. Unlike
+them, a request is an effect: its image tool may have billed or drawn. Once the
+buffer saw one, recorded or left out with its row, `block_connection_replay`
+vetoes the replay of the task's failure as it does after a reported image
+operation, `on_codes:` included, and the failure keeps its own code and words
+(`tests/harness_retry.rs`: one request, no image, a lost session, one attempt).
 
 ## Operator Stop and stopped-call provenance
 

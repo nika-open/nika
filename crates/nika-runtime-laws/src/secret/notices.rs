@@ -98,7 +98,7 @@ fn understood(key: &str, value: &Value) -> bool {
 }
 
 /// Where the longest tail of `body` that is a head of `form` starts, from [`HEAD_MIN`] bytes.
-fn head_start(body: &str, form: &str) -> Option<usize> {
+pub(super) fn head_start(body: &str, form: &str) -> Option<usize> {
     let first = form.as_bytes().first()?;
     let last = body.len().checked_sub(HEAD_MIN)?;
     let from = body.len().saturating_sub(form.len());

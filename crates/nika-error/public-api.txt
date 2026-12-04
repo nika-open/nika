@@ -557,6 +557,10 @@ pub const nika_error::codes::NIKA_470: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_470: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_471: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_471: nika_error::codes::NikaCode
+pub const nika_error::codes::NIKA_472: nika_error::codes::NikaCode
+pub const nika_error::codes::NIKA_472: nika_error::codes::NikaCode
+pub const nika_error::codes::NIKA_473: nika_error::codes::NikaCode
+pub const nika_error::codes::NIKA_473: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_600: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_600: nika_error::codes::NikaCode
 pub const nika_error::codes::NIKA_601: nika_error::codes::NikaCode
@@ -951,6 +955,8 @@ pub const nika_error::prelude::codes::NIKA_468: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_469: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_470: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_471: nika_error::codes::NikaCode
+pub const nika_error::prelude::codes::NIKA_472: nika_error::codes::NikaCode
+pub const nika_error::prelude::codes::NIKA_473: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_600: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_601: nika_error::codes::NikaCode
 pub const nika_error::prelude::codes::NIKA_602: nika_error::codes::NikaCode

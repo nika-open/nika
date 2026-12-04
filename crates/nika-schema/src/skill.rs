@@ -262,6 +262,34 @@ pub fn resolve_skills(
     wf: &RawWorkflow,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> ResolvedSkills {
+    resolve_skills_withholding(wf, read, &mut |_| None)
+}
+
+/// Why the project's credential stores refuse the skill path `key` (ADR-157), its cause named: a
+/// project file above that cannot be read or does not parse, or a credential store itself.
+fn withheld_detail(key: &str, why: Option<&crate::project_file::ProjectFileRead>) -> String {
+    match why {
+        Some(crate::project_file::ProjectFileRead::StoresUnknown { project_file, .. }) => format!(
+            "`{key}` is not read: the project file `{project_file}` above this workflow cannot be \
+             read or does not parse, so the project's credential stores are unknown until it is \
+             fixed"
+        ),
+        _ => format!(
+            "`{key}` is the credential store of a project connection, which no workflow reads; \
+             the connection sends the credential itself"
+        ),
+    }
+}
+
+/// [`resolve_skills`] with the project's credential stores withheld (ADR-157): a granted skill
+/// path that `withheld` refuses (a credential store, or any path while a project file above
+/// cannot be read or does not parse) is refused with `NIKA-AUTH-012`, naming that cause, and
+/// never read.
+pub fn resolve_skills_withholding(
+    wf: &RawWorkflow,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    withheld: &mut dyn FnMut(&str) -> Option<crate::project_file::ProjectFileRead>,
+) -> ResolvedSkills {
     let mut resolved = ResolvedSkills::default();
     // path → the defect of an already-diagnosed bad file (N references
     // to one bad file each get a row without N reads).
@@ -287,6 +315,10 @@ pub fn resolve_skills(
         // invoke lane's `NIKA-AUTH-006` (2026-08-18: this lane said
         // SEC-004 for both, one voice restored) · a DECLARED block whose
         // fs.read does not admit the path is `NIKA-SEC-004`.
+        // Judged by identity only (no content is read), so asking before the boundary is safe.
+        let withheld_why = (!defects.contains_key(key))
+            .then(|| withheld(key))
+            .flatten();
         let (code, detail) = match (defects.get(key), wf.permits.as_ref()) {
             (Some((code, detail)), _) => (*code, detail.clone()),
             (None, None) => {
@@ -305,6 +337,11 @@ pub fn resolve_skills(
                 );
                 defects.insert(key.to_owned(), ("NIKA-SEC-004", d.clone()));
                 ("NIKA-SEC-004", d)
+            }
+            (None, Some(_)) if withheld_why.is_some() => {
+                let d = withheld_detail(key, withheld_why.as_ref());
+                defects.insert(key.to_owned(), ("NIKA-AUTH-012", d.clone()));
+                ("NIKA-AUTH-012", d)
             }
             (None, Some(_)) => match read(key) {
                 Ok(text) => match parse_skill(&text) {

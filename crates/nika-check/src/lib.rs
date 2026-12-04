@@ -125,6 +125,7 @@ mod certificate;
 mod composed_call;
 mod composition;
 mod conformance_codes;
+mod connections;
 mod consent;
 mod content_flow;
 mod cost;
@@ -173,6 +174,10 @@ pub use analysis::{DagAnalysis, TaskBlast, WriteConflict};
 pub use certificate::{Bound, CertTerm, RunCertificate};
 pub use composed_call::{CallFlow, ComposedCall};
 pub use composition::CompositionFinding;
+pub use connections::{
+    ConnectionBinding, ConnectionFinding, ConnectionLane, ConnectionMap, ConnectionOffer,
+    mcp_server_sites,
+};
 pub use consent::ConsentFinding;
 pub use cost::{ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal};
 pub use data_journey::{
@@ -197,7 +202,7 @@ pub use order::OrderFinding;
 pub use permit_taint::{PermitTaint, PermitTaintKind};
 pub use permits_fit::CapabilityEscape;
 pub use permits_infer::InferredPermits;
-pub use project_files::{ProjectFileFinding, check_project};
+pub use project_files::{ProjectFileFinding, check_project, check_project_connected};
 pub use reach::{GateFinding, GateFindingKind, STATUS_VOCAB};
 pub use requirements::{ModelRequirement, Requirements, SecretRequirement};
 pub use retry_safety::RetrySafetyFinding;
@@ -542,6 +547,12 @@ pub struct CheckReport {
     /// it. Only [`check_composed`] fills it. Additive, absent when empty.
     #[serde(default, skip_serializing_if = "mcp_roles::McpRoleMap::is_empty")]
     pub mcp_tool_roles: mcp_roles::McpRoleMap,
+    /// The project's connections (ADR-157): every refusal of a connection fetch, where each one
+    /// sends a credential, and the tasks whose connection reads private data. Only the
+    /// connection-aware entries fill it; a plain [`check`] knows no project. Additive, absent
+    /// when empty.
+    #[serde(flatten)]
+    pub connections: ConnectionLane,
     /// Project files (spec 02 §Project files): what [`check_project`] could not compose. A plain
     /// [`check`] reads no files. Additive, and absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -595,6 +606,7 @@ impl CheckReport {
             && self.exec_floor_findings.is_empty()
             && self.permit_taints.is_empty()
             && self.sink_findings.is_empty()
+            && self.connections.connection_findings.is_empty()
             && self.consent_findings.is_empty()
             && self.order_findings.is_empty()
             && self.lift_findings.is_empty()
@@ -701,7 +713,7 @@ fn gated_scans(
     edges: &[analyzer::Edge],
     topo_waves: &[Vec<usize>],
     calls: &[ComposedCall],
-    roles: &mcp_roles::McpRoleMap,
+    legs: &connections::DeclaredLegs,
 ) -> (
     nika_cap::TrifectaVerdict,
     consent::ConsentScan,
@@ -715,7 +727,14 @@ fn gated_scans(
         );
     }
     (
-        trifecta::scan_trifecta_declared(wf, edges, topo_waves, calls, roles),
+        trifecta::scan_trifecta_with_readers(
+            wf,
+            edges,
+            topo_waves,
+            calls,
+            &legs.roles,
+            &legs.connections.connection_readers,
+        ),
         consent::scan_consent(wf, edges, topo_waves, calls),
         order::scan_order(wf, edges, calls),
     )
@@ -746,15 +765,35 @@ fn dag_facts(
 
 #[must_use]
 pub fn check(wf: &RawWorkflow) -> CheckReport {
-    check_calls(wf, Vec::new(), mcp_roles::McpRoleMap::new())
+    check_connected(
+        wf,
+        Vec::new(),
+        mcp_roles::McpRoleMap::new(),
+        &ConnectionMap::not_read(),
+    )
 }
 
-/// [`check`] over the child calls a composed check resolved (NIK-273) and
-/// the MCP tool roles it read from the pin lockfile.
-pub(crate) fn check_calls(
+/// [`check`] over the child calls a composed check resolved (NIK-273), the MCP tool roles it
+/// read from the pin lockfile, and the project's connections (ADR-157). Every lane but the
+/// connection lane judges the workflow with each usable connection fetch lowered to the `url` it
+/// resolves to ([`connections::lower`]).
+pub(crate) fn check_connected(
     wf: &RawWorkflow,
     composed_calls: Vec<ComposedCall>,
-    mcp_tool_roles: mcp_roles::McpRoleMap,
+    roles: mcp_roles::McpRoleMap,
+    map: &ConnectionMap,
+) -> CheckReport {
+    let connections = connections::lane(wf, map);
+    let lowered = connections::lower(wf, map);
+    let legs = connections::DeclaredLegs { roles, connections };
+    judge(lowered.as_ref().unwrap_or(wf), composed_calls, legs)
+}
+
+/// Every lane of the check, over the workflow the connection lane lowered.
+fn judge(
+    wf: &RawWorkflow,
+    composed_calls: Vec<ComposedCall>,
+    legs: connections::DeclaredLegs,
 ) -> CheckReport {
     let (conformance, topo_waves, edges) = dag_facts(wf);
     // One IFC pass over every task — the taint fact base both leak reports
@@ -774,14 +813,8 @@ pub(crate) fn check_calls(
     // scans, and the legal-zero hint. Both must answer from the same fact,
     // and a predicate spelled twice is a place for them to drift apart.
     let conforms = conformance.is_empty();
-    let (trifecta, mut consent_scan, order_findings) = gated_scans(
-        wf,
-        conforms,
-        &edges,
-        &topo_waves,
-        &composed_calls,
-        &mcp_tool_roles,
-    );
+    let (trifecta, mut consent_scan, order_findings) =
+        gated_scans(wf, conforms, &edges, &topo_waves, &composed_calls, &legs);
     hints.extend(std::mem::take(&mut consent_scan.hints));
     hints.extend(skipped_read::hints(wf, conforms, &edges, &topo_waves));
     let mut hints = trifecta::advise(hints, wf, &edges, &topo_waves, &composed_calls, &trifecta);
@@ -839,7 +872,8 @@ pub(crate) fn check_calls(
         // the resolved half needs a reader — `check_composed`
         composition: composition::scan_static(wf),
         composed_calls,
-        mcp_tool_roles,
+        mcp_tool_roles: legs.roles,
+        connections: legs.connections,
         project_files: Vec::new(),
         hints,
         waves: topo_waves,
@@ -896,7 +930,35 @@ pub fn check_composed(
     root: &str,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> CheckReport {
-    project_files::check_with(wf, root, read, None)
+    check_composed_connected(wf, root, read, &ConnectionMap::not_read())
+}
+
+/// The connection lane over `wf` under `map` (ADR-157): what a report of
+/// [`check_project_connected`] carries in [`CheckReport::connections`]. The run's admission
+/// re-derives it under the map the run was given, and refuses a report that judged another.
+#[must_use]
+pub fn connection_lane(wf: &RawWorkflow, map: &ConnectionMap) -> ConnectionLane {
+    connections::lane(wf, map)
+}
+
+/// `wf` with each usable connection fetch lowered to the `url` it resolves to: the workflow every
+/// lane but the connection lane judges, so the run's admission re-derives them the same way.
+/// `None` when no fetch names a usable connection.
+#[must_use]
+pub fn lower_connections(wf: &RawWorkflow, map: &ConnectionMap) -> Option<RawWorkflow> {
+    connections::lower(wf, map)
+}
+
+/// [`check_composed`] under the project's connections (ADR-157), as
+/// [`check_project_connected`] judges them.
+#[must_use]
+pub fn check_composed_connected(
+    wf: &RawWorkflow,
+    root: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    connections: &ConnectionMap,
+) -> CheckReport {
+    project_files::check_with(wf, root, read, (None, connections))
 }
 
 /// Infer the TIGHTEST `permits:` block the workflow actually needs —

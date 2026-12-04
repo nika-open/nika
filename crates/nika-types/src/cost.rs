@@ -54,6 +54,12 @@ pub enum UnpricedReason {
     /// context, another response model, inconsistent or unpriceable meters).
     /// The spend is real and stays unknown; the price is not missing.
     UsageRejected,
+    /// An `mcp:` call to a server the engine runs locally, in a jail it
+    /// enforces that leaves it no network at all (spec 02 §The cost of an MCP
+    /// call):
+    /// the operator's compute is not priced. Never « free », even with a
+    /// sourced price of zero.
+    LocalTool,
 }
 
 impl UnpricedReason {
@@ -67,7 +73,36 @@ impl UnpricedReason {
             Self::ProviderDidNotReportUsage => "provider_did_not_report_usage",
             Self::SubscriptionQuota => "subscription_quota",
             Self::UsageRejected => "usage_rejected",
+            Self::LocalTool => "local_tool",
         }
+    }
+
+    /// Whether a USD cost cap meters this reason's spend: a paid call whose
+    /// price or usage is missing is real spend in USD. The mock spends
+    /// nothing, and local compute (a local model's, an MCP server's the
+    /// engine runs local) is not billed in USD.
+    #[must_use]
+    pub const fn usd_metered(self) -> bool {
+        !matches!(
+            self,
+            Self::MockProvider | Self::LocalModel | Self::LocalTool
+        )
+    }
+
+    /// The one reason a frame names for a leaf whose spend has several
+    /// (`reasons`, in call order): the first a USD cap meters, else the
+    /// first, so the order of the calls never hides a metered reason behind
+    /// local compute.
+    #[must_use]
+    pub fn named(reasons: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut first = None;
+        for reason in reasons {
+            if reason.usd_metered() {
+                return Some(reason);
+            }
+            first = first.or(Some(reason));
+        }
+        first
     }
 }
 
@@ -392,6 +427,7 @@ mod tests {
             "subscription_quota"
         );
         assert_eq!(UnpricedReason::UsageRejected.as_str(), "usage_rejected");
+        assert_eq!(UnpricedReason::LocalTool.as_str(), "local_tool");
         let all = [
             UnpricedReason::LocalModel,
             UnpricedReason::MockProvider,
@@ -399,6 +435,7 @@ mod tests {
             UnpricedReason::ProviderDidNotReportUsage,
             UnpricedReason::SubscriptionQuota,
             UnpricedReason::UsageRejected,
+            UnpricedReason::LocalTool,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
@@ -547,5 +584,40 @@ mod tests {
     #[test]
     fn cost_is_send_sync() {
         _assert_send_sync::<Cost>();
+    }
+
+    /// The named reason does not depend on the order of the calls: the first
+    /// reason a USD cap meters wins over local compute in either order, and
+    /// with none metered the first one is named.
+    #[test]
+    fn the_named_reason_is_the_first_metered_one_in_either_order() {
+        use super::UnpricedReason::{
+            LocalModel, LocalTool, MissingCatalogPrice, MockProvider, ProviderDidNotReportUsage,
+        };
+        for reasons in [
+            [LocalTool, MissingCatalogPrice],
+            [MissingCatalogPrice, LocalTool],
+        ] {
+            assert_eq!(UnpricedReason::named(reasons), Some(MissingCatalogPrice));
+        }
+        for reasons in [
+            [LocalModel, ProviderDidNotReportUsage],
+            [ProviderDidNotReportUsage, LocalModel],
+        ] {
+            assert_eq!(
+                UnpricedReason::named(reasons),
+                Some(ProviderDidNotReportUsage)
+            );
+        }
+        assert_eq!(
+            UnpricedReason::named([LocalTool, LocalModel]),
+            Some(LocalTool)
+        );
+        assert_eq!(UnpricedReason::named([]), None);
+        let unmetered = [MockProvider, LocalModel, LocalTool];
+        assert!(unmetered.iter().all(|reason| !reason.usd_metered()));
+        assert!(MissingCatalogPrice.usd_metered());
+        assert!(UnpricedReason::SubscriptionQuota.usd_metered());
+        assert!(UnpricedReason::UsageRejected.usd_metered());
     }
 }

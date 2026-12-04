@@ -102,6 +102,8 @@ pub static ALL_BUILTINS: &[Builtin] = &[
         Network,
         &[
             "url",
+            "connection",
+            "path",
             "method",
             "headers",
             "body",

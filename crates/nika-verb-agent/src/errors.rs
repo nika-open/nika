@@ -16,13 +16,14 @@
 //! — the wire speaks the boundary's own `NIKA-SEC-004`/`NIKA-SEC-005`,
 //! never fed back to the model), and the final message cut at the output
 //! cap (470 · spec `NIKA-AGENT-006`), and a declared `images: { save: }` whose session
-//! delivered no image bytes (471 · spec `NIKA-AGENT-007`). A seat that ended its turn on a
-//! refusal, its own request limit or an unknown stop speaks the provider class (463 · wire
-//! `NIKA-INFER-001`).
+//! delivered no image bytes, or images a save cannot write as delivered (471 · spec
+//! `NIKA-AGENT-007`), or an image whose type is not the one the save path names (472 · spec
+//! `NIKA-INFER-006`). A seat that ended its turn on a refusal, its own request limit or an
+//! unknown stop speaks the provider class (463 · wire `NIKA-INFER-001`).
 
 use nika_error::codes::{
     NIKA_460, NIKA_461, NIKA_462, NIKA_463, NIKA_464, NIKA_465, NIKA_466, NIKA_467, NIKA_468,
-    NIKA_469, NIKA_470, NIKA_471, NIKA_1806, NikaCode,
+    NIKA_469, NIKA_470, NIKA_471, NIKA_472, NIKA_473, NIKA_1806, NikaCode,
 };
 use nika_error::traits::NikaErrorCode;
 use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
@@ -313,22 +314,88 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
+    /// Under a cost cap, the model asked for an `mcp:` call that reads unpriced
+    /// (NIKA-473 · wire `NIKA-AGENT-008` · spec 02 §The cost of an MCP call): the
+    /// cap cannot bound it, so the loop fails before any call of that turn is
+    /// sent. A `budget_error`, as an exhausted turn or token budget is, never fed
+    /// back to the model; the last assistant text rides `partial_output`.
+    #[error(
+        "agent's call to `{tool}` was refused before its request: it reads unpriced (the \
+         engine neither runs its server local, jailed with no network grant, nor holds a \
+         price for it), so the cost cap cannot bound it — narrow the agent's tools: to mcp: \
+         tools the engine prices, has declared free or runs local, run with no cap, or \
+         recover the partial output through on_error:"
+    )]
+    #[diagnostic(code(nika::verb::agent_mcp_cost_cap))]
+    McpCostCapped {
+        /// The refused `mcp:` tool.
+        tool: String,
+        /// The last assistant text (the spec's `partial_output`).
+        partial_output: String,
+        /// The spend the loop had already incurred.
+        spend: Box<SpendOnFailure>,
+    },
+
     /// The task declares `images: { save: }` and its harness session delivered no image
     /// bytes (NIKA-471 · wire `NIKA-AGENT-007` · spec 02 §Harness images): none was
     /// generated, or the harness only REPORTED a saved path, which is never opened. The
     /// declared file is never left unwritten behind a success.
     #[error(
         "the task declares `images: {{ save: }}` and its session delivered no image bytes \
-         ({reported} path(s) the harness reported were not opened, by design)"
+         ({reported} path(s) the harness reported were not opened, by design){}",
+        folder_words(.folder.as_deref())
     )]
     #[diagnostic(code(nika::verb::agent_no_image))]
     NoImage {
         /// How many image observations carried only a reported path.
         reported: usize,
+        /// On a seat whose images are read from its session folder, why that read gave none
+        /// (spec 17 §Harness image folder reads): « its session folder held no new image ».
+        folder: Option<String>,
         /// What the turn gave, as a failure keeps it (`error.details.partial_output`): its
         /// whole text, every message on a line of its own, when the turn held several
         /// messages; otherwise its one message, or under `schema:` the object validated in it,
         /// as JSON.
+        partial_output: String,
+        /// Empty-honest: a harness reports no meterable spend.
+        spend: Box<SpendOnFailure>,
+    },
+
+    /// The task declares `images: { save: }` and the images its session gave cannot be saved
+    /// as delivered (NIKA-471 · wire `NIKA-AGENT-007` · spec 02 §Harness images): more than
+    /// the four a save writes, or, on a seat whose images are read from its session folder, a
+    /// session id that names no folder (judged before any prompt). Nothing is written.
+    #[error("the task declares `images: {{ save: }}` and {reason}")]
+    #[diagnostic(code(nika::verb::agent_image_delivery))]
+    #[non_exhaustive]
+    ImageDelivery {
+        /// Why the delivery cannot be saved, in words that end the message.
+        reason: String,
+        /// What the turn gave, as [`Self::NoImage`] keeps it; empty before any prompt.
+        partial_output: String,
+        /// Empty-honest: a harness reports no meterable spend.
+        spend: Box<SpendOnFailure>,
+    },
+
+    /// The task declares `images: { save: }` and an image's bytes are not the type the save
+    /// path's extension names (NIKA-472 · wire `NIKA-INFER-006` · spec 02 §Harness images): a
+    /// JPEG under `.png` is refused before any write, and the bytes are never converted.
+    #[error(
+        "the image to be saved at `{path}` is {}, where the path's extension names {named}; \
+         nothing was written (its bytes are never converted)",
+        .found.unwrap_or("of no image type")
+    )]
+    #[diagnostic(code(nika::verb::agent_image_type))]
+    #[non_exhaustive]
+    ImageType {
+        /// The path the image would be written at (with `-n` for image n ≥ 2).
+        path: String,
+        /// The media type the path's extension names.
+        named: &'static str,
+        /// The media type read from the image's bytes, `None` for no image type.
+        found: Option<&'static str>,
+        /// What the turn gave, as [`Self::NoImage`] keeps it: the turn ran before the save
+        /// refused its image.
         partial_output: String,
         /// Empty-honest: a harness reports no meterable spend.
         spend: Box<SpendOnFailure>,
@@ -415,9 +482,12 @@ impl VerbAgentError {
             | Self::Inference { spend, .. }
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
+            | Self::McpCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
+            | Self::ImageDelivery { spend, .. }
+            | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => *spend = incurred,
             Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => {}
@@ -443,9 +513,12 @@ impl VerbAgentError {
             | Self::Inference { spend, .. }
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
+            | Self::McpCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
+            | Self::ImageDelivery { spend, .. }
+            | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => spend.has_signal().then_some(spend),
             Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => None,
@@ -478,7 +551,9 @@ impl VerbAgentError {
                 }
                 Some(details)
             }
-            Self::MaxTurns { partial_output, .. } | Self::MaxTokens { partial_output, .. }
+            Self::MaxTurns { partial_output, .. }
+            | Self::MaxTokens { partial_output, .. }
+            | Self::McpCostCapped { partial_output, .. }
                 if !partial_output.is_empty() =>
             {
                 Some(serde_json::json!({ "partial_output": partial_output }))
@@ -501,7 +576,9 @@ impl VerbAgentError {
                 "partial_output": partial_output,
                 "stop_reason": stop_reason,
             })),
-            Self::NoImage { partial_output, .. } => Some(serde_json::json!({
+            Self::NoImage { partial_output, .. }
+            | Self::ImageDelivery { partial_output, .. }
+            | Self::ImageType { partial_output, .. } => Some(serde_json::json!({
                 "partial_output": partial_output,
             })),
             Self::Harness { source, .. } => Some(access_details(source)),
@@ -539,6 +616,12 @@ fn access_details(source: &HarnessError) -> serde_json::Value {
         }
     }
     serde_json::json!({ "access": access })
+}
+
+/// The end of a missing image's message on a seat whose images are read from its session
+/// folder: why that read gave none.
+fn folder_words(folder: Option<&str>) -> String {
+    folder.map_or_else(String::new, |why| format!("; {why}"))
 }
 
 /// A stopped seat turn's message, before its recovery hint: what the turn's word means. The two
@@ -584,7 +667,9 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTurns { .. } => NIKA_460,
             Self::MaxTokens { .. } => NIKA_461,
             Self::FinalCut { .. } => NIKA_470,
-            Self::NoImage { .. } => NIKA_471,
+            Self::NoImage { .. } | Self::ImageDelivery { .. } => NIKA_471,
+            Self::ImageType { .. } => NIKA_472,
+            Self::McpCostCapped { .. } => NIKA_473,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
             Self::Inference { .. }
@@ -631,7 +716,9 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTurns { .. } => "NIKA-AGENT-001".to_owned(),
             Self::MaxTokens { .. } => "NIKA-AGENT-002".to_owned(),
             Self::FinalCut { .. } => "NIKA-AGENT-006".to_owned(),
-            Self::NoImage { .. } => "NIKA-AGENT-007".to_owned(),
+            Self::NoImage { .. } | Self::ImageDelivery { .. } => "NIKA-AGENT-007".to_owned(),
+            Self::ImageType { .. } | Self::VisionRoute { .. } => "NIKA-INFER-006".to_owned(),
+            Self::McpCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
             Self::Inference { .. }
@@ -640,7 +727,6 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStoppedBeforeTurn { .. }
             | Self::Harness { .. } => "NIKA-INFER-001".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
-            Self::VisionRoute { .. } => "NIKA-INFER-006".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
             | Self::ToolDefs { .. }
@@ -662,6 +748,9 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStopped { .. }
             | Self::HarnessStoppedBeforeTurn { .. }
             | Self::NoImage { .. }
+            | Self::ImageDelivery { .. }
+            | Self::ImageType { .. }
+            | Self::McpCostCapped { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }
             | Self::SchemaValidation { .. }
@@ -792,6 +881,7 @@ mod tests {
     fn a_missing_saved_image_is_agent_007_a_verdict_with_its_message() {
         let err = VerbAgentError::NoImage {
             reported: 1,
+            folder: None,
             partial_output: "I saved it to ~/.codex/generated_images".to_owned(),
             spend: Box::default(),
         };
@@ -806,6 +896,90 @@ mod tests {
             VerbAgentError::details_of(&err),
             Some(serde_json::json!({"partial_output": "I saved it to ~/.codex/generated_images"}))
         );
+    }
+
+    /// Spec 02 §Harness images · a save that cannot write what the session gave is
+    /// `NIKA-AGENT-007`, a type the path does not name is `NIKA-INFER-006`; both verdicts, and
+    /// a missing image on a folder seat says why the folder gave none.
+    #[test]
+    fn an_undeliverable_or_mistyped_image_has_its_own_code() {
+        let five = VerbAgentError::ImageDelivery {
+            reason: "its session delivered 5 images".to_owned(),
+            partial_output: "five boats".to_owned(),
+            spend: Box::default(),
+        };
+        assert_eq!(
+            (five.nika_code(), five.spec_code().as_str()),
+            (NIKA_471, "NIKA-AGENT-007")
+        );
+        assert!(!five.is_transient());
+        assert_eq!(
+            VerbAgentError::details_of(&five),
+            Some(serde_json::json!({"partial_output": "five boats"}))
+        );
+        let mistyped = VerbAgentError::ImageType {
+            path: "./out/boat.png".to_owned(),
+            named: "image/png",
+            found: Some("image/jpeg"),
+            partial_output: "a red boat".to_owned(),
+            spend: Box::default(),
+        };
+        assert_eq!(
+            (mistyped.nika_code(), mistyped.spec_code().as_str()),
+            (NIKA_472, "NIKA-INFER-006")
+        );
+        assert!(!mistyped.is_transient());
+        assert_eq!(
+            mistyped.to_string(),
+            "the image to be saved at `./out/boat.png` is image/jpeg, where the path's extension \
+             names image/png; nothing was written (its bytes are never converted)"
+        );
+        assert_eq!(
+            VerbAgentError::details_of(&mistyped),
+            Some(serde_json::json!({"partial_output": "a red boat"}))
+        );
+        let absent = VerbAgentError::NoImage {
+            reported: 0,
+            folder: Some("its session folder was absent after the turns".to_owned()),
+            partial_output: String::new(),
+            spend: Box::default(),
+        };
+        assert!(
+            absent
+                .to_string()
+                .ends_with("by design); its session folder was absent after the turns"),
+            "{absent}"
+        );
+    }
+
+    /// Spec 02 §The cost of an MCP call: an unpriced `mcp:` call a cap refused is
+    /// `NIKA-AGENT-008` on the wire (473 inside), a verdict, its message naming the
+    /// tool and the remedy, the last assistant text at `partial_output`.
+    #[test]
+    fn an_unpriced_mcp_call_under_a_cap_is_agent_008_with_its_partial_output() {
+        let err = VerbAgentError::McpCostCapped {
+            tool: "mcp:remote/search".to_owned(),
+            partial_output: "Let me look that up.".to_owned(),
+            spend: Box::default(),
+        };
+        assert_eq!(err.nika_code(), NIKA_473);
+        assert_eq!(err.spec_code(), "NIKA-AGENT-008");
+        assert!(!err.is_transient(), "the same call meets the same cap");
+        let message = err.to_string();
+        assert!(message.contains("`mcp:remote/search`"), "{message}");
+        assert!(message.contains("reads unpriced"), "{message}");
+        assert!(message.contains("narrow the agent's tools:"), "{message}");
+        assert!(message.contains("on_error:"), "{message}");
+        assert_eq!(
+            VerbAgentError::details_of(&err),
+            Some(serde_json::json!({"partial_output": "Let me look that up."}))
+        );
+        let spent = SpendOnFailure::new(
+            nika_types::token_usage::TokenUsage::new(40, 12),
+            None,
+            Some("mock/agent".to_owned()),
+        );
+        assert_eq!(err.with_spend(spent.clone()).spend(), Some(&spent));
     }
 
     #[test]

@@ -84,13 +84,16 @@ pub use lookup::{
     builtin_media_provider, builtin_provider_floor_usd, find_builtin, find_media_model,
     find_transform, is_known_builtin, is_known_transform, media_rates,
 };
+#[cfg(feature = "mcp")]
+pub use lookup::{
+    MCP_TOOL_PRICES, McpToolPrice, find_mcp_server, find_mcp_tool_price, is_known_mcp_server,
+    resolve_mcp_name,
+};
 #[cfg(feature = "pricing")]
 pub use lookup::{
     estimate_cost, estimate_cost_for, estimate_cost_usage_for, find_pricing, find_pricing_for,
     find_pricing_scoped,
 };
-#[cfg(feature = "mcp")]
-pub use lookup::{find_mcp_server, is_known_mcp_server, resolve_mcp_name};
 #[cfg(feature = "providers")]
 pub use lookup::{find_provider, model_facts};
 #[cfg(all(feature = "serde", feature = "providers", feature = "capabilities"))]

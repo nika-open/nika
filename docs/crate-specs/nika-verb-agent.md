@@ -126,12 +126,18 @@ invoke, feed results back as tool-result messages → repeat. Terminates on:
    preserved at `error.details.partial_output`.
 4. **`max_tokens_total` exhausted** → `TokensLimit` · failure · `NIKA_461`
    (spec NIKA-AGENT-002).
+5. **An unpriced `mcp:` call under a cost cap** (spec 02 §The cost of an
+   MCP call · 2026-12-04) → failure · `NIKA_473` (spec NIKA-AGENT-008 ·
+   budget_error) · last assistant message at `error.details.partial_output`.
+   The whole turn is judged before any of its calls is sent: one call that
+   reads unpriced fails the loop and none of that turn's calls leaves.
 
 **Tool errors are fed back, not fatal** (the agentic convention): a failing
 tool call returns its typed error to the model as the tool result; the loop
 continues against its budgets. The ONE exception: a **whitelist violation**
 (`security_error`) fails the task IMMEDIATELY → `NIKA_462` — security
-boundaries are not model-negotiable.
+boundaries are not model-negotiable. A cost cap's refusal of an unpriced
+`mcp:` call (`NIKA_473`, terminal 5 above) is never fed back either.
 
 ## §3 · The tool whitelist (default-deny · glob)
 
@@ -153,6 +159,7 @@ ONLY inside an agent whitelist (the loop sentinel).
 | NIKA_464 | `SchemaValidation` (final message vs schema) | NIKA-INFER-002 (shared schema class · #468) | `false` |
 | NIKA_465 | `InvalidParam` (empty prompt · temp range) | — | `false` |
 | NIKA_470 | `FinalCut { partial_output, stop_reason }` (final message stopped at the output cap) | NIKA-AGENT-006 | `false` |
+| NIKA_473 | `McpCostCapped { tool, partial_output }` (an `mcp:` call that reads unpriced under a cost cap) | NIKA-AGENT-008 | `false` |
 
 The agent block 460-469 is full; `FinalCut` takes 470 in the Verb range. An
 agent turn runs under the provider's own output cap (the agent declares no
@@ -434,6 +441,15 @@ decision joins the row; it is `None` for a decision no ask carried an id for
 This field was added to a public variant: a caller that builds
 `PermissionJudged` names it.
 
+Each `HarnessEvent::ImageRequestObserved` reaches the observer as
+`AgentEvent::HarnessImageRequestObserved { request }`, the kernel
+`HarnessImageRequest` unmasked, right after its call's row: evidence of what
+the seat said it asked its image tool, never part of the task's value, a
+permission or a frame of its own (the runtime buffers it with its row). It is
+not an image beat (`is_harness_image`): the runtime reads it apart, as an effect
+that vetoes the automatic replay of a failed attempt (`nika-runtime` §Seat
+tool-call rows). This variant was added to a public, `#[non_exhaustive]` enum.
+
 `AgentEvent::HarnessToolCallsNotRecorded { count }` is in the same public enum
 but the verb never sends it. It is a consumer's marker: the runtime's
 `BufferingObserver` writes it in place of the calls past its bound, where the
@@ -464,9 +480,11 @@ remains unavailable until its separate pre-execution no-tools requirement is
 attested.
 
 The current Codex ACP wire repeats nonempty base64 in both content and rawOutput,
-with an additional optional savedPath/uri. `nika-harness` admits up to four images,
-16 tracked operations, and 8 MiB **total encoded** payload per delegated turn
-(at most 6 MiB decoded). Its 18 MiB per-line transport bound allows the two
+with an additional optional savedPath/uri. `nika-harness` admits 16 tracked
+operations and 8 MiB **total encoded** payload per delegated turn (at most 6 MiB
+decoded). It counts no images: the verb refuses a delivery of a fifth image to a
+save (`NIKA-AGENT-007`, before any write, on every seat), and without `save:` every
+received image is the task's. Its 18 MiB per-line transport bound allows the two
 copies and JSON metadata. Journal/trace bounds remain 1 MiB. Overflow refuses
 without truncation. PNG requires matching ACP content, valid base64 and a
 nonzero PNG header; this is not full pixel decoding. Path-only reports have no
@@ -615,8 +633,10 @@ call that billed without a figure stays charged at its floor. Nothing
 refused reaches the executor, so nothing bills; the model may choose a
 priced model, the keyless `system` voice, or a `local` or `mock` provider.
 Without a cap the call runs. A priced call's `cost_usd` (the builtin's bill
-from the dated media table), and the priced part of what a failed call had
-already billed (`ToolErrorDetails::spent`), join `AgentOutput::tools_cost_usd`,
+from the dated media table: a tool's own figure is spend only for the media
+builtins the engine bills, `nika_verb_invoke::reported_spend`), and the priced
+part of what a failed call had already billed (`ToolErrorDetails::spent`),
+join `AgentOutput::tools_cost_usd`,
 which the runtime adds to the task's spend. A returned paid media call that
 reported no `cost_usd` is named once per call in `AgentOutput::tools_unpriced`
 (`missing_catalog_price`, or `provider_did_not_report_usage` for a priced

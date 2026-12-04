@@ -93,6 +93,14 @@ pub struct Scope<'a> {
     /// `nika check` secret-flow analysis · ADR-092) and is NEVER emitted to
     /// the event stream (notes carry the program/model, not field values).
     secrets: &'a BTreeMap<String, Value>,
+    /// The credentials of the project's connections the run resolved, by connection name
+    /// (ADR-157). No expression reads them: no root names this map, so a `secrets.<name>` is
+    /// never one of them whatever its name. Only the guards read them: the masker, the secrets
+    /// a call carries to its transport and the connection a call binds ([`Self::guarded`]).
+    credentials: &'a BTreeMap<String, Value>,
+    /// The task each bound connection serves, task id → connection name: the bindings the
+    /// check listed. A connection is bound for these tasks only.
+    credential_tasks: &'a BTreeMap<String, String>,
     /// `with.<key>` — task-local injection (None outside a task body).
     with_ns: Option<&'a BTreeMap<String, Value>>,
     /// `item` / `index` — `for_each` locals (None outside an iteration).
@@ -121,6 +129,27 @@ pub struct Scope<'a> {
     /// The bound a rehearsal room puts on every value this scope's evaluations build;
     /// `None` outside a room.
     bound: Option<&'a ValueBound>,
+}
+
+/// The credentials of a scope no run bound any to ([`Scope::with_credentials`]).
+static NO_CREDENTIALS: BTreeMap<String, Value> = BTreeMap::new();
+
+/// The bound tasks of a scope no run bound a connection for.
+static NO_CREDENTIAL_TASKS: BTreeMap<String, String> = BTreeMap::new();
+
+/// The union of `secrets` and `credentials` [`Scope::guarded`] returns, for the callers that hold
+/// the two maps without a scope.
+#[must_use]
+pub fn guarded(
+    secrets: &BTreeMap<String, Value>,
+    credentials: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Value> {
+    let secrets = secrets
+        .iter()
+        .map(|(name, value)| (format!("secrets.{name}"), value.clone()));
+    let credentials =
+        (credentials.iter()).map(|(name, value)| (format!("connections.{name}"), value.clone()));
+    secrets.chain(credentials).collect()
 }
 
 impl<'a> Scope<'a> {
@@ -163,6 +192,8 @@ impl<'a> Scope<'a> {
             inputs,
             consts,
             secrets,
+            credentials: &NO_CREDENTIALS,
+            credential_tasks: &NO_CREDENTIAL_TASKS,
             with_ns: None,
             item: None,
             index: None,
@@ -198,6 +229,19 @@ impl<'a> Scope<'a> {
     #[must_use]
     pub fn with_value_bound(mut self, bound: Option<&'a ValueBound>) -> Self {
         self.bound = bound;
+        self
+    }
+
+    /// Bind the credentials of the project's connections this run resolved (ADR-157): never a
+    /// namespace, only what [`Self::guarded`] and [`Self::credentials`] return.
+    #[must_use]
+    pub fn with_credentials(
+        mut self,
+        credentials: &'a BTreeMap<String, Value>,
+        tasks: &'a BTreeMap<String, String>,
+    ) -> Self {
+        self.credentials = credentials;
+        self.credential_tasks = tasks;
         self
     }
 
@@ -245,6 +289,27 @@ impl<'a> Scope<'a> {
     #[must_use]
     pub const fn secrets(&self) -> &'a BTreeMap<String, Value> {
         self.secrets
+    }
+
+    /// The connections' credentials bound by [`Self::with_credentials`], by connection name.
+    #[must_use]
+    pub const fn credentials(&self) -> &'a BTreeMap<String, Value> {
+        self.credentials
+    }
+
+    /// The task each connection is bound for (task id → connection), as the check listed.
+    #[must_use]
+    pub const fn credential_tasks(&self) -> &'a BTreeMap<String, String> {
+        self.credential_tasks
+    }
+
+    /// Every value this scope must never let out: the resolved secrets and the connections'
+    /// credentials, under keys that cannot collide (`secrets.<name>`, `connections.<name>`).
+    /// The masker, a call's transport secrets and the outputs' scrub read this union; no
+    /// expression does.
+    #[must_use]
+    pub fn guarded(&self) -> BTreeMap<String, Value> {
+        guarded(self.secrets, self.credentials)
     }
 
     /// The optional task-local `with:` namespace.
@@ -477,6 +542,21 @@ fn push_unescaped(out: &mut String, s: &str) {
 /// ship as literal output). [`DataflowError::WhenUnsupported`] when the
 /// reference form is outside the v0 subset (NIKA-1703).
 pub fn render(text: &str, scope: &Scope<'_>) -> Result<String, DataflowError> {
+    render_encoded(text, scope, &str::to_owned)
+}
+
+/// [`render`], each island's rendered value passed through `encode` before it joins the author's
+/// text: a caller that reads the result as one syntax (a URL path) keeps each inserted value as
+/// data, never as syntax. The literal parts stay as written.
+///
+/// # Errors
+///
+/// As [`render`].
+pub fn render_encoded(
+    text: &str,
+    scope: &Scope<'_>,
+    encode: &dyn Fn(&str) -> String,
+) -> Result<String, DataflowError> {
     // Island finding (open + `\${{` escape + quote-aware close) is delegated to
     // `nika_tmpl::scan_islands` — the SAME lexer the checker uses, so `check` ⇄
     // `run` agree on island bounds by construction (the 2026-06-18 escape-drift
@@ -490,7 +570,9 @@ pub fn render(text: &str, scope: &Scope<'_>) -> Result<String, DataflowError> {
     let mut cursor = 0;
     for isl in islands {
         push_unescaped(&mut out, &text[cursor..isl.start]);
-        out.push_str(&render_value(&scope.resolve_expr(isl.body.trim())?));
+        out.push_str(&encode(&render_value(
+            &scope.resolve_expr(isl.body.trim())?,
+        )));
         crate::bound::fits(scope.bound, out.len())?;
         cursor = isl.end;
     }

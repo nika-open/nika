@@ -56,6 +56,7 @@ mod bags;
 pub mod child;
 pub mod compose;
 pub mod config;
+pub mod connections;
 pub mod cost_choice;
 mod dispatch;
 mod emit_items;
@@ -136,9 +137,9 @@ use bags::ValueBags;
 pub use admit::{
     access_pin_refusal, budget_floor_refusal, budget_floor_refusal_bound,
     budget_floor_refusal_bound_over, budget_floor_refusal_remaining, budget_floor_refusal_seated,
-    effective_workflow, first_modelless_task, floor_refusal, modelless_refusal, plan_refusal,
-    remaining_cost, required_inputs_refusal, resolve_model_expr, scope_to_task, seated_on_harness,
-    unbounded_breakdown,
+    effective_workflow, first_modelless_task, floor_refusal, harness_agents, modelless_refusal,
+    plan_refusal, remaining_cost, required_inputs_refusal, resolve_model_expr, scope_to_task,
+    seated_file_credential, seated_on_harness, unbounded_breakdown,
 };
 pub use compose::{
     ProdRuntime, RunSeams, RuntimeCapabilities, SimRuntime, capabilities_of, production_runtime,
@@ -150,7 +151,7 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
-pub use nika_verb_invoke::McpPlane;
+pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpUnread};
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
@@ -277,6 +278,13 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// the prior behavior); the composer injects an env/file resolver via
     /// [`Self::with_secret_resolver`].
     secrets: Arc<dyn WorkflowSecretResolver>,
+    /// The project's connections (ADR-157), as [`connections::discover_for`] found them for the
+    /// workflow's directory: the run's admission re-judges the report's connection lane under
+    /// them. Empty by default, which refuses a report that judged any connection.
+    connections: connections::ConnectionMap,
+    /// The credential stores no workflow of this run reaches (ADR-157): the project's, set with
+    /// the connections, or the root's for a child ([`Self::with_withheld`]).
+    withheld: connections::WithheldStores,
     /// Operator-supplied `vars:` values (`nika run --var key=value` · F4)
     /// — merged OVER the envelope defaults at run start, so an override
     /// wins and a `required: true` var without a default becomes
@@ -436,6 +444,8 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
                 .with_operator(config.approval_operator.clone()),
             config,
             secrets: Arc::new(nika_secret::NoSecrets),
+            connections: connections::ConnectionMap::not_read(),
+            withheld: connections::WithheldStores::default(),
             var_overrides: BTreeMap::new(),
             input_origins: BTreeMap::new(),
             resume_plan: resume::ResumePlan::new(),
@@ -647,6 +657,24 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_secret_resolver(mut self, resolver: Arc<dyn WorkflowSecretResolver>) -> Self {
         self.secrets = resolver;
+        self
+    }
+
+    /// Bind the project's connections (ADR-157): the map [`connections::discover_for`] found
+    /// for the workflow's directory, the same one its check judged. Builder form.
+    #[must_use]
+    pub fn with_connections(mut self, connections: connections::ConnectionMap) -> Self {
+        self.withheld = connections::WithheldStores::of(&connections);
+        self.connections = connections;
+        self
+    }
+
+    /// The credential stores this run withholds, when they are not its own map's: a child keeps
+    /// its root project's (a child binds no connection, and reaches no store either). Call after
+    /// [`Self::with_connections`].
+    #[must_use]
+    pub fn with_withheld(mut self, stores: connections::WithheldStores) -> Self {
+        self.withheld = stores;
         self
     }
 
@@ -1061,7 +1089,7 @@ where
         let settled = resume::settled(&self.resume_plan, wf, &identity);
         admit::gates_with_transport(
             wf,
-            report,
+            (report, &self.connections),
             &self.var_overrides,
             (self.config.max_cost_usd, &settled),
             self.model_override.as_deref(),
@@ -1072,18 +1100,27 @@ where
             ),
             self.access_plan.is_none() && self.harness_seat_id.is_some(),
         )?;
+        // Spec 02 §The cost of an MCP call: under a cap, a literal `mcp:` call the
+        // plane reads unpriced refuses the run here too, before the prologue.
+        if let Some(err) =
+            admit::unpriced_mcp_cap_refusal(wf, self.config.max_cost_usd, &settled, &|tool| {
+                self.invoke.mcp_reading(tool)
+            })
+        {
+            return Err(err);
+        }
         let EnvelopeValues {
             inputs,
             consts,
             workflow_name,
         } = envelope_values(wf, &self.var_overrides);
-        // Secrets resolve once; misses stay unbound and fail closed.
-        let secrets = secret::resolve_secrets(self.secrets.as_ref(), &wf.secrets);
-        let mut scrub = secret::RedactingSink::new(sink, &secrets);
+        let (secrets, credentials, credential_tasks) = self.held_values(wf, report)?;
+        let guarded = nika_dataflow::expr::guarded(&secrets, &credentials);
+        let mut scrub = secret::RedactingSink::new(sink, &guarded);
         let admission = self.config.inference_admission.as_ref();
         let sink: &mut dyn EventSink = &mut cost_choice::ObservedSink(&mut scrub, admission);
         // Resume identities and leak guards are derived once per run.
-        let resume_ctx = self.resume_context(wf, &secrets);
+        let resume_ctx = self.resume_context(wf, &guarded);
         // The declared capability boundary flows to every dispatch scope.
         let permits = wf.permits.as_ref().map(|spanned| &spanned.value);
         // Type expressions are self-contained; the name environment is empty.
@@ -1102,6 +1139,8 @@ where
             inputs: &inputs,
             consts: &consts,
             secrets: &secrets,
+            credentials: &credentials,
+            credential_tasks: &credential_tasks,
             run: resume_ctx.run_value(),
             bound: self.value_bound.as_deref(),
         };
@@ -1134,6 +1173,50 @@ where
         ))
     }
 
+    /// The run's held values (split out of `run_admitted` at the 100-line ratchet): the
+    /// workflow's secrets, the connections' credentials, and the task each connection is bound
+    /// for. Before any of them resolves, a reach to a connection's credential store is refused
+    /// (ADR-157): a declared secret that is a store, an `exec:` jail that binds a credential
+    /// file, a stdio MCP server beside one; then each opened `file` secret is judged again on
+    /// its handle. A secret that does not resolve stays unbound and fails closed.
+    #[allow(clippy::type_complexity)] // three named maps, each consumed by name at the call site
+    fn held_values(
+        &self,
+        wf: &RawWorkflow,
+        report: &CheckReport,
+    ) -> Result<
+        (
+            BTreeMap<String, Value>,
+            BTreeMap<String, Value>,
+            BTreeMap<String, String>,
+        ),
+        RuntimeError,
+    > {
+        connections::refuse_unread_projects(&self.withheld)?;
+        connections::refuse_store_secrets(&wf.secrets, &self.withheld)?;
+        // The root and the home the exec jail itself binds from (`exec_sandbox_spec`).
+        let jail_root = (self.config.sandbox_root.clone())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
+        let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+        connections::refuse_jail_reach(wf, &self.withheld, &jail_root, home.as_deref())?;
+        connections::refuse_mcp_beside_file(wf, &self.withheld)?;
+        let secrets = connections::resolve_secrets_withholding(
+            self.secrets.as_ref(),
+            &wf.secrets,
+            &self.withheld,
+        )?;
+        // The connections' credentials ride their own map: no expression can name them.
+        let credentials =
+            connections::resolve_credentials(&*self.secrets, &self.connections, report);
+        // A connection is bound only for the tasks the check listed (task id → connection).
+        let credential_tasks = (report.connections.connection_bindings.iter())
+            .map(|binding| (binding.task.clone(), binding.connection.clone()))
+            .collect();
+        Ok((secrets, credentials, credential_tasks))
+    }
+
     /// The run's close (split out of `run` at the 100-line ratchet): resolve
     /// `outputs:` before the terminal frame so a type failure fails the run,
     /// scrub the map (it bypasses the event sink), stamp the terminal with
@@ -1150,7 +1233,7 @@ where
         sink: &mut dyn EventSink,
     ) -> RunOutcome {
         let mut outputs = resolve_outputs(wf, &records, bags);
-        crate::secret::scrub_outputs(&mut outputs, bags.secrets);
+        crate::secret::scrub_outputs(&mut outputs, &bags.guarded());
         let snapshot = run_ledger.snapshot_at(self.clock.now());
         let unused = unused_answers::of(&self.prompt_answers, wf, &records);
         let (ok, settlement) = settlement::finalize_outputs(

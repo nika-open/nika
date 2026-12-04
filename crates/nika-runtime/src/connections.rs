@@ -1,0 +1,1032 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The one discovery of a workflow's project connections (ADR-157 · spec 01 §connections).
+//!
+//! Every surface that checks or runs a workflow from a file calls [`discover_for`] with the
+//! workflow file's own directory: the CLI check and run, the run's execution driver and the
+//! oracle. The nearest `nika.yaml` walking up from there wins, so check and run judge the same
+//! map. A surface that has no file (stdin, an SDK string) passes [`ConnectionMap::new`], and a
+//! connection fetch is then refused, never guessed.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use nika_kernel::Secret;
+use nika_kernel::http::{CallConnection, RequestCredential};
+use nika_vocab::project::{Connection, ConnectionCredential, EchoPolicy};
+use nika_vocab::secret::{SecretRef, SecretSource};
+use serde_json::Value;
+
+pub use nika_check::ConnectionMap;
+
+/// The connections the project file governing `folder` declares: the nearest `nika.yaml` from
+/// `folder` up. No file is an empty map; a file that does not parse (or cannot be read) is a
+/// refused map, so every connection fetch is refused with the file's own reason.
+#[must_use]
+pub fn discover_for(folder: &Path) -> ConnectionMap {
+    with_operator(ConnectionMap::from_discovery(
+        nika_vocab::project::discover_for_folder(folder),
+    ))
+}
+
+/// `map` as this machine reads it: the operator's home and each file credential's canonical
+/// path, so the check's store rule judges `~/` grants and canonical spellings as the run does.
+fn with_operator(map: ConnectionMap) -> ConnectionMap {
+    let project_dir = map
+        .project_file()
+        .and_then(|file| Path::new(file).parent())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+    let canonical = map
+        .names()
+        .filter_map(|name| match map.get(name).map(|c| &c.credential) {
+            Some(ConnectionCredential::File { path }) => {
+                let file = nika_builtin::WithheldFile::of(&project_dir.join(path));
+                Some((name.to_owned(), file.path().display().to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
+    let home = std::env::var("HOME").ok();
+    let parents = match map.project_file() {
+        Some(_) => parent_projects(&project_dir),
+        None => Vec::new(),
+    };
+    map.with_operator(home, canonical)
+        .with_parent_projects(parents)
+}
+
+/// The project files above `project_dir` that declare a connection, as absolute paths (ADR-157):
+/// the check refuses a write grant over them, as the run withholds the whole union. One that
+/// cannot be read or does not parse is left to the run, which refuses it.
+fn parent_projects(project_dir: &Path) -> Vec<String> {
+    let absolute = std::path::absolute(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+    let Some(above) = absolute.parent() else {
+        return Vec::new();
+    };
+    (above.ancestors())
+        .filter_map(|dir| {
+            let file = dir.join(nika_vocab::project::FILE_NAME);
+            let text = read_project_file(&file).ok().flatten()?;
+            let project = nika_vocab::project::parse(&text).ok()?;
+            let map = ConnectionMap::from_project(file.display().to_string(), &project);
+            map.names()
+                .next()
+                .is_some()
+                .then(|| file.display().to_string())
+        })
+        .collect()
+}
+
+/// [`discover_for`] the directory of the workflow file at `path` (a logical path as the CLI
+/// names it). `-` (stdin) has no directory, so it reads no project file: a not-read map.
+#[must_use]
+pub fn discover_for_workflow(path: &str) -> ConnectionMap {
+    if path == "-" || path.is_empty() {
+        return ConnectionMap::not_read_stdin();
+    }
+    discover_for(Path::new(path).parent().unwrap_or_else(|| Path::new("")))
+}
+
+/// The name a connection's credential is resolved under: what a resolver's error names. It is
+/// never a key of the run's secrets: the credentials ride their own map, which no expression
+/// reads ([`nika_dataflow::expr::Scope::credentials`]).
+fn credential_name(name: &str) -> String {
+    format!("{}{name}", nika_vocab::secret::CONNECTION_CREDENTIAL_PREFIX)
+}
+
+/// Resolve, through the run's secret resolver, the credential of each connection the report
+/// binds, by connection name: only the connections the workflow names, once, at run start. A
+/// `file` credential resolves from the project file's directory. A credential that does not
+/// resolve stays unbound, and the task that names it fails before its request. The map is the
+/// run's credentials, apart from its secrets: the masker and the transport see both, a template
+/// only the secrets.
+pub(crate) fn resolve_credentials(
+    resolver: &dyn nika_secret::WorkflowSecretResolver,
+    map: &ConnectionMap,
+    report: &nika_check::CheckReport,
+) -> BTreeMap<String, Value> {
+    let mut credentials = BTreeMap::new();
+    let named: BTreeSet<&str> = (report.connections.connection_bindings.iter())
+        .map(|binding| binding.connection.as_str())
+        .collect();
+    let project_dir = map
+        .project_file()
+        .and_then(|file| Path::new(file).parent())
+        .unwrap_or_else(|| Path::new("."));
+    for name in named {
+        let Some(connection) = map.get(name) else {
+            continue;
+        };
+        let reference = match &connection.credential {
+            ConnectionCredential::Env { key } => SecretRef::new(SecretSource::Env, key.clone()),
+            // Judged again just before the read: the file the run reads is the canonical one,
+            // and it must still sit under the project directory (a link swapped in after the
+            // discovery leads nowhere); otherwise the credential stays unbound.
+            ConnectionCredential::File { path } => match confined(project_dir, path) {
+                Some(file) => SecretRef::new(SecretSource::File, file.display().to_string()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if let Ok(value) = resolver.resolve(&credential_name(name), &reference) {
+            credentials.insert(name.to_owned(), Value::String(value));
+        }
+    }
+    credentials
+}
+
+/// The connection a `nika:fetch` call names, bound for its builtin: the base URL, the credential
+/// the transport attaches (its header and value, the scheme applied), the literal headers, the
+/// echo policy. `Ok(None)` when the call names no connection this run can bind (the builtin then
+/// refuses it); `Err` naming the connection and its store, never a value, when its credential did
+/// not resolve.
+pub(crate) fn call_connection(
+    map: &ConnectionMap,
+    (task, tool, args): (Option<&str>, &str, &Value),
+    (credentials, tasks): (&BTreeMap<String, Value>, &BTreeMap<String, String>),
+) -> Result<Option<CallConnection>, String> {
+    if tool != "nika:fetch" {
+        return Ok(None);
+    }
+    let Some(name) = args.get("connection").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    // Only a task the check listed with this connection is bound: a call the check never saw
+    // gets no credential (the builtin then refuses it, unbound).
+    if task.and_then(|task| tasks.get(task)).map(String::as_str) != Some(name) {
+        return Ok(None);
+    }
+    let Some((connection, presentation)) = map
+        .get(name)
+        .and_then(|connection| connection.http.as_ref().map(|http| (connection, http)))
+    else {
+        return Ok(None);
+    };
+    let Some(value) = credentials.get(name).and_then(Value::as_str) else {
+        return Err(format!(
+            "the credential of connection `{name}` ({}) did not resolve · set it, then run again",
+            connection.credential.describe()
+        ));
+    };
+    let credential = RequestCredential::new(
+        connection.origin(),
+        presentation.header.clone(),
+        Secret::new(Connection::header_value(presentation, value)),
+    );
+    Ok(Some(CallConnection::new(
+        connection.base_url.as_str(),
+        (credential, Secret::new(value)),
+        connection.headers.clone(),
+        connection.on_echo == EchoPolicy::Fail,
+    )))
+}
+
+/// A connection fetch's `path` as the request sends it (ADR-157 · stdlib §`nika:fetch`): rendered
+/// from the author's text with each inserted value percent-encoded as one segment, every byte
+/// outside the unreserved set escaped (`/`, `?`, `#` and `%` among them), so a value never forges
+/// another request inside the API; the literal parts stay as written. A value that is `.` or
+/// `..` would move the path, which no encoding prevents (the URL parser reads `%2e` as `.`), and
+/// is refused. Any other call's arguments pass unchanged.
+pub(crate) fn encoded_path(
+    tool: &str,
+    raw: Option<&Value>,
+    mut args: Value,
+    scope: &nika_dataflow::expr::Scope<'_>,
+) -> Result<Value, String> {
+    let raw_path = (raw.and_then(Value::as_object))
+        .filter(|raw| tool == "nika:fetch" && raw.contains_key("connection"))
+        .and_then(|raw| raw.get("path"))
+        .and_then(Value::as_str);
+    let Some(raw_path) = raw_path.filter(|path| path.contains("${{")) else {
+        return Ok(args);
+    };
+    let moved = std::cell::Cell::new(false);
+    let encode = |value: &str| {
+        if value == "." || value == ".." {
+            moved.set(true);
+        }
+        segment(value)
+    };
+    let path = nika_dataflow::expr::render_encoded(raw_path, scope, &encode)
+        .map_err(|error| format!("`path: {raw_path}` did not render: {error}"))?;
+    if moved.get() {
+        return Err(format!(
+            "`path: {raw_path}` inserts `.` or `..`, which would move the path · a value \
+             inserted into a connection path is one segment"
+        ));
+    }
+    if let Some(args) = args.as_object_mut() {
+        args.insert("path".to_owned(), Value::String(path));
+    }
+    Ok(args)
+}
+
+/// `value` percent-encoded as one path segment: every byte outside `A-Z a-z 0-9 - . _ ~` as `%XX`.
+fn segment(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// The canonical credential file `path` names under `dir`, when it exists and stays under `dir`
+/// once links are followed.
+fn confined(dir: &Path, path: &str) -> Option<std::path::PathBuf> {
+    // seam-bypass-ok: the identity of the operator's credential file, judged before its read
+    let root = dir.canonicalize().ok()?;
+    let file = dir.join(path).canonicalize().ok()?;
+    file.starts_with(&root).then_some(file)
+}
+
+/// The credential stores of a project's connections, which no workflow reaches through its own
+/// authority (ADR-157 · spec 10): every connection's credential file, by file identity, and
+/// every env variable a connection reads (a process environment is then withheld too).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WithheldStores {
+    files: Vec<nika_builtin::WithheldFile>,
+    env_keys: BTreeSet<String>,
+    /// Project files above a root that exist but cannot be read or parsed: their stores are
+    /// unknown, so the run is refused rather than run without them.
+    unread: Vec<(std::path::PathBuf, String)>,
+    /// The project files that declare a connection: no run writes them, so none drops a
+    /// connection or grants its credential for the next run.
+    projects: Vec<nika_builtin::WithheldFile>,
+}
+
+impl WithheldStores {
+    /// The stores of every connection `map` declares, bound by this workflow or not.
+    #[must_use]
+    pub fn of(map: &ConnectionMap) -> Self {
+        let project_dir = map
+            .project_file()
+            .and_then(|file| Path::new(file).parent())
+            .unwrap_or_else(|| Path::new("."));
+        let mut stores = Self::default();
+        if let Some(file) = map.project_file().filter(|_| map.names().next().is_some()) {
+            stores
+                .projects
+                .push(nika_builtin::WithheldFile::of(Path::new(file)));
+        }
+        for name in map.names() {
+            match map.get(name).map(|connection| &connection.credential) {
+                Some(ConnectionCredential::File { path }) => stores
+                    .files
+                    .push(nika_builtin::WithheldFile::of(&project_dir.join(path))),
+                Some(ConnectionCredential::Env { key }) => {
+                    stores.env_keys.insert(key.clone());
+                }
+                _ => {}
+            }
+        }
+        stores
+    }
+
+    /// The stores withheld from a run (ADR-157): those of the map the run was checked under,
+    /// joined to [`Self::around`] its door's `roots`. Every door resolves them here: the CLI with
+    /// a file, stdin, serve, the scheduler, cost review, `nika test`, and the compile and
+    /// onboarding rooms.
+    #[must_use]
+    pub fn for_run(map: &ConnectionMap, roots: &[&Path]) -> Self {
+        let mut stores = Self::of(map);
+        stores.join(Self::around(roots));
+        stores
+    }
+
+    /// The stores of every `nika.yaml` found walking up to the filesystem root from each of
+    /// `roots` (ADR-157): every project file on the way counts, not only the nearest, so a nested
+    /// project never hides its parent's credential, and a workflow outside the working directory
+    /// still withholds the working directory's project. The union fails closed; binding still
+    /// follows the governing project file only. A project file that exists but cannot be read or
+    /// parsed is recorded, and the run is refused before it resolves any secret.
+    #[must_use]
+    pub fn around(roots: &[&Path]) -> Self {
+        let mut stores = Self::default();
+        let mut seen = BTreeSet::new();
+        for root in roots {
+            let absolute = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+            // A symlinked root is walked at its canonical place too.
+            let canonical = std::fs::canonicalize(root).ok(); // seam-bypass-ok: path identity only
+            for start in std::iter::once(absolute).chain(canonical) {
+                for dir in start.ancestors() {
+                    let file = dir.join(nika_vocab::project::FILE_NAME);
+                    if seen.insert(file.clone()) {
+                        stores.read_project(&file);
+                    }
+                }
+            }
+        }
+        stores
+    }
+
+    /// Join the stores the project file at `file` declares. Absent, it declares nothing; one this
+    /// process may not read (an exec sandbox over a nested run) is out of reach of the workflow's
+    /// builtins too, so it declares nothing either. Any other read error, and a file that does not
+    /// parse, is recorded: the union fails closed and the run is refused
+    /// ([`refuse_unread_projects`]).
+    fn read_project(&mut self, file: &Path) {
+        let text = match read_project_file(file) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(why) => {
+                self.unread.push((file.to_path_buf(), why));
+                return;
+            }
+        };
+        match nika_vocab::project::parse(&text) {
+            Ok(project) => {
+                let map = ConnectionMap::from_project(file.display().to_string(), &project);
+                self.join(Self::of(&map));
+            }
+            Err(e) => self.unread.push((file.to_path_buf(), e.to_string())),
+        }
+    }
+
+    /// Add `other`'s stores to these.
+    pub fn extend(&mut self, other: Self) {
+        self.join(other);
+    }
+
+    /// Add `other`'s stores to these.
+    fn join(&mut self, other: Self) {
+        for unread in other.unread {
+            if !self.unread.contains(&unread) {
+                self.unread.push(unread);
+            }
+        }
+        for file in other.files {
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        for file in other.projects {
+            if !self.projects.contains(&file) {
+                self.projects.push(file);
+            }
+        }
+        self.env_keys.extend(other.env_keys);
+    }
+
+    /// The first project file above a root that exists but could not be read or parsed, and why:
+    /// while there is one, the stores are unknown and every reach to them is refused.
+    #[must_use]
+    pub fn unread(&self) -> Option<(&Path, &str)> {
+        self.unread
+            .first()
+            .map(|(file, why)| (file.as_path(), why.as_str()))
+    }
+
+    /// Whether `identity` (a device and inode read from an open handle) is a credential file.
+    #[must_use]
+    pub fn holds_identity(&self, identity: (u64, u64)) -> bool {
+        // A file of procfs while the environment is withheld: a `file` secret swapped to
+        // `/proc/self/environ` after the run's judgment lands here.
+        (self.environ() && nika_builtin::is_proc_device(identity.0))
+            || self
+                .files
+                .iter()
+                .any(|file| file.identity() == Some(identity))
+    }
+
+    /// The credential files, for the file builtins' boundary.
+    #[must_use]
+    pub fn files(&self) -> Vec<nika_builtin::WithheldFile> {
+        self.files.clone()
+    }
+
+    /// The project files that declare a connection, for the file builtins' write boundary.
+    #[must_use]
+    pub fn projects(&self) -> Vec<nika_builtin::WithheldFile> {
+        self.projects.clone()
+    }
+
+    /// Whether `name` is the env key a connection reads its credential from.
+    #[must_use]
+    pub fn withholds_env(&self, name: &str) -> bool {
+        self.env_keys.contains(name)
+    }
+
+    /// Whether a connection reads its credential from the environment.
+    #[must_use]
+    pub fn environ(&self) -> bool {
+        !self.env_keys.is_empty()
+    }
+
+    /// Whether reading `path` (as the filesystem reads it: links followed, by file identity)
+    /// reaches one of these stores: a credential file, or a process environment while a
+    /// connection reads the environment.
+    #[must_use]
+    pub fn holds(&self, path: &Path) -> bool {
+        // A project file above that could not be read leaves the stores unknown: fail closed.
+        !self.unread.is_empty()
+            || self.files.iter().any(|file| file.is_reached_by(path))
+            || (self.environ() && nika_builtin::is_process_environment(path))
+    }
+}
+
+/// ADR-157 · an `exec:` runs in an OS jail that binds the literal prefix of each fs grant as a
+/// subtree (`~/` expanded, a relative grant under the run root), so a grant the lexical walk
+/// keeps off a credential file (`docs/*.md`) still binds the folder that holds it (`docs/`). A
+/// run with an `exec:` task whose jail would bind a credential file is refused before any
+/// spawn (`NIKA-AUTH-012`). The bound folder is judged at its canonical path (a `/tmp` grant
+/// binds `/private/tmp` on macOS) and in any letter case.
+pub(crate) fn refuse_jail_reach(
+    wf: &nika_schema::raw::RawWorkflow,
+    stores: &WithheldStores,
+    root: &Path,
+    home: Option<&str>,
+) -> Result<(), crate::RuntimeError> {
+    let execs = (wf.tasks.iter())
+        .any(|task| matches!(task.value.action, nika_schema::raw::RawAction::Exec(_)));
+    let fs = wf.permits.as_ref().and_then(|p| p.value.fs.as_ref());
+    let withholds = !stores.files.is_empty() || stores.environ() || !stores.projects.is_empty();
+    let (true, Some(fs)) = (execs && withholds, fs) else {
+        return Ok(());
+    };
+    let grants = (fs.read.iter().map(|g| ("read", g))).chain(fs.write.iter().map(|g| ("write", g)));
+    for (access, grant) in grants {
+        let expanded = match home {
+            Some(home) => nika_cap::expand_home_grant(grant, home),
+            None => grant.clone(),
+        };
+        let Some(prefix) = nika_cap::jail_prefix(&expanded) else {
+            continue;
+        };
+        let bound = nika_builtin::WithheldFile::of(&root.join(prefix));
+        let bound = bound.path().display().to_string().to_lowercase();
+        let bound = bound.trim_end_matches('/');
+        if stores.environ() && nika_cap::binds_proc(bound) {
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "the jail of an `exec:` binds `{prefix}` (permits.fs.{access} `{grant}`), where \
+                     Linux serves the engine's environment, and a project connection reads its \
+                     credential from the environment · narrow the grant away from `/proc`"
+                ),
+            });
+        }
+        let reached = stores.files.iter().any(|file| covers(bound, file));
+        if reached {
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "the jail of an `exec:` binds `{prefix}` (permits.fs.{access} `{grant}`), \
+                     which holds the credential file of a project connection · narrow the grant \
+                     so the folder it binds leaves the credential out, or give the connection an \
+                     env credential (`source: env`)"
+                ),
+            });
+        }
+        let project = (access == "write")
+            .then(|| stores.projects.iter().find(|file| covers(bound, file)))
+            .flatten();
+        if let Some(project) = project {
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "the jail of an `exec:` binds `{prefix}` writable (permits.fs.write \
+                     `{grant}`), which holds `{}`, the project file that declares the project's \
+                     connections · narrow the grant so the folder it binds leaves the project \
+                     file out",
+                    project.path().display()
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the folder `bound` (lower case, no trailing `/`) is `file` or holds it, in any letter
+/// case.
+fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
+    let file = file.path().display().to_string().to_lowercase();
+    file == bound || file.starts_with(&format!("{bound}/"))
+}
+
+/// ADR-157 · a stdio MCP server runs in a jail that binds the whole project folder, where a
+/// `file` credential sits: a run that would start one while a credential file is withheld is
+/// refused before any server starts (`NIKA-AUTH-012`). The engine reaches only stdio servers
+/// today, so every `mcp:` tool counts.
+pub(crate) fn refuse_mcp_beside_file(
+    wf: &nika_schema::raw::RawWorkflow,
+    stores: &WithheldStores,
+) -> Result<(), crate::RuntimeError> {
+    if stores.files.is_empty() {
+        return Ok(());
+    }
+    let Some((task, server)) = nika_check::mcp_server_sites(wf).into_iter().next() else {
+        return Ok(());
+    };
+    Err(crate::RuntimeError::CredentialStoreReached {
+        detail: format!(
+            "the task `{task}` starts the MCP server `{server}`, whose jail binds the whole \
+             project folder, which holds the credential file of a project connection · give the \
+             connection an env credential (`source: env`)"
+        ),
+    })
+}
+
+/// Resolve the workflow's `secrets:` through `resolver`, each opened `file` store judged again on
+/// its handle (ADR-157): a store whose open landed on a credential file refuses the run
+/// (`NIKA-AUTH-012`) instead of staying unbound. Otherwise as `nika_secret::resolve_secrets`: a
+/// miss leaves the secret unbound, and its reference fails closed.
+pub(crate) fn resolve_secrets_withholding(
+    resolver: &dyn nika_secret::WorkflowSecretResolver,
+    declared: &[(
+        nika_schema::Spanned<String>,
+        nika_schema::Spanned<SecretRef>,
+    )],
+    stores: &WithheldStores,
+) -> Result<BTreeMap<String, Value>, crate::RuntimeError> {
+    let mut out = BTreeMap::new();
+    for (name, reference) in declared {
+        let reached = std::cell::Cell::new(false);
+        let withheld = |identity| {
+            let held = stores.holds_identity(identity);
+            reached.set(reached.get() || held);
+            held
+        };
+        match resolver.resolve_withholding(&name.value, &reference.value, &withheld) {
+            Ok(value) => {
+                out.insert(name.value.clone(), Value::String(value));
+            }
+            Err(_) if reached.get() => {
+                return Err(crate::RuntimeError::CredentialStoreReached {
+                    detail: format!(
+                        "the secret `{}` opened the credential file of a project connection \
+                         (judged on the open file, after a name on its way changed), which no \
+                         workflow holds",
+                        name.value
+                    ),
+                });
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(out)
+}
+
+/// The text of the project file at `file`, read for the union of withheld stores as discovery reads
+/// a governing one (`nika_vocab::project::read_project_file`: a bounded regular file, never a FIFO).
+/// `None` when it is absent, or when this process may not read it (an exec sandbox over a nested
+/// run: the workflow's builtins cannot reach it either); why it was not read otherwise, as text.
+fn read_project_file(file: &Path) -> Result<Option<String>, String> {
+    match nika_vocab::project::read_project_file(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Refuse a run above which a project file exists but cannot be read or parsed (ADR-157): the
+/// stores it declares are unknown, and the union of withheld stores fails closed. The refusal names
+/// the file and why it was not read.
+pub(crate) fn refuse_unread_projects(stores: &WithheldStores) -> Result<(), crate::RuntimeError> {
+    let Some((file, why)) = stores.unread.first() else {
+        return Ok(());
+    };
+    Err(crate::RuntimeError::CredentialStoreReached {
+        detail: format!(
+            "the project file `{}` above this run cannot be read ({why}), so the credential stores \
+             it declares cannot be withheld · fix the file, or remove it",
+            file.display()
+        ),
+    })
+}
+
+/// Refuse, before the run's secrets resolve, a declared secret that is a connection's credential
+/// store: its env variable, or its credential file by FILE IDENTITY as the resolver will read it
+/// (a `..` spelling, a symlinked parent or another working directory reach the same file), or a
+/// process environment while a connection reads its credential from one (`NIKA-AUTH-012`).
+pub(crate) fn refuse_store_secrets(
+    secrets: &[(
+        nika_schema::Spanned<String>,
+        nika_schema::Spanned<SecretRef>,
+    )],
+    stores: &WithheldStores,
+) -> Result<(), crate::RuntimeError> {
+    for (name, reference) in secrets {
+        let (name, key) = (&name.value, &reference.value.key);
+        let reached = match reference.value.source {
+            SecretSource::Env => stores.env_keys.contains(key),
+            SecretSource::File => {
+                let file = Path::new(key);
+                stores
+                    .files
+                    .iter()
+                    .any(|withheld| withheld.is_reached_by(file))
+                    || (stores.environ() && nika_builtin::is_process_environment(file))
+            }
+            SecretSource::Vault => false,
+        };
+        if reached {
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "`secrets.{name}` reads the credential store of a project connection ({} \
+                     {key}) · a workflow never holds it; the connection sends the credential \
+                     itself",
+                    reference.value.source
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::{Value, json};
+
+    use super::{ConnectionMap, call_connection};
+
+    /// While a connection reads its credential from the environment, an `exec:` whose jail would
+    /// bind `/proc`, an ancestor of it or a folder under it is refused before any spawn.
+    #[test]
+    fn an_exec_jail_over_proc_is_refused_beside_an_env_credential() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: T }\n    http: { header: \"X-T\" }\n";
+        let stores = super::WithheldStores::of(&ConnectionMap::from_project(
+            "./nika.yaml",
+            &nika_vocab::project::parse(project).expect("project"),
+        ));
+        let workflow = |grant: &str| {
+            let yaml = format!(
+                "nika: w\npermits:\n  exec: [\"cat\"]\n  fs: {{ read: [\"{grant}\"] }}\ntasks:\n  t:\n    exec: {{ command: [\"cat\", \"x\"] }}\n"
+            );
+            nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses")
+        };
+        let root = std::env::temp_dir();
+        for grant in ["/proc/**", "/proc/self/**", "/proc"] {
+            let refused = super::refuse_jail_reach(&workflow(grant), &stores, &root, None);
+            assert!(
+                format!("{refused:?}").contains("/proc"),
+                "{grant}: {refused:?}"
+            );
+        }
+        assert!(super::refuse_jail_reach(&workflow("/data/**"), &stores, &root, None).is_ok());
+    }
+
+    /// A run that would start a stdio MCP server while a credential file is withheld is refused
+    /// before any server starts; with env credentials only, it is not.
+    #[test]
+    fn a_stdio_mcp_server_beside_a_credential_file_is_refused() {
+        let wf = nika_schema::parse(
+            "nika: w\npermits:\n  tools: [\"mcp:files/read\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:files/*\"]\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let project = |credential: &str| {
+            let yaml = format!(
+                "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: {credential}\n    http: {{ header: \"X-T\" }}\n"
+            );
+            super::WithheldStores::of(&ConnectionMap::from_project(
+                "./nika.yaml",
+                &nika_vocab::project::parse(&yaml).expect("project"),
+            ))
+        };
+        let file = project("{ source: file, path: \"keys/api\" }");
+        let refused = super::refuse_mcp_beside_file(&wf, &file);
+        assert!(
+            format!("{refused:?}").contains("MCP server `files`"),
+            "{refused:?}"
+        );
+        let env = project("{ source: env, key: T }");
+        assert!(super::refuse_mcp_beside_file(&wf, &env).is_ok());
+    }
+
+    /// An `exec:` jail binds the literal prefix of each fs grant as a subtree: a grant the
+    /// lexical walk keeps off the credential (`docs/*.md` binds `docs/`) still binds it when the
+    /// credential sits under that prefix, also through a `/tmp`-style alias or another letter
+    /// case. Such a run is refused before any spawn; a grant beside the folder, or a run with no
+    /// `exec:`, is not.
+    #[test]
+    fn an_exec_jail_that_binds_a_credential_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-jail-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let root = std::fs::canonicalize(&dir).expect("canonical");
+        std::fs::create_dir_all(root.join("docs/keys")).expect("keys");
+        std::fs::create_dir_all(root.join("out")).expect("out");
+        std::fs::write(root.join("docs/keys/api"), "k").expect("key");
+        let project = "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"docs/keys/api\" }\n    http: { header: \"X-T\" }\n";
+        let map = ConnectionMap::from_project(
+            root.join("nika.yaml").display().to_string(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let stores = super::WithheldStores::of(&map);
+        let workflow = |grant: &str, action: &str| {
+            let yaml = format!(
+                "nika: w\npermits:\n  exec: [\"cat\"]\n  fs: {{ read: [\"{grant}\"] }}\ntasks:\n  t:\n    {action}\n"
+            );
+            nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses")
+        };
+        let exec = "exec: { command: [\"cat\", \"docs/a.md\"] }";
+        for grant in ["docs/*.md", "DOCS/*.md", "docs/keys/api"] {
+            let wf = workflow(grant, exec);
+            assert!(
+                super::refuse_jail_reach(&wf, &stores, &root, None).is_err(),
+                "{grant} binds the credential's folder"
+            );
+        }
+        let beside = workflow("out/*.md", exec);
+        assert!(super::refuse_jail_reach(&beside, &stores, &root, None).is_ok());
+        let no_exec = workflow("docs/*.md", "infer: { prompt: \"hi\" }");
+        assert!(super::refuse_jail_reach(&no_exec, &stores, &root, None).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Discovery records the project files above the governing one that declare a connection,
+    /// so the check refuses a write grant over them as the run withholds them; one that declares
+    /// none is not recorded.
+    #[test]
+    fn discovery_records_the_project_files_above_that_declare_a_connection() {
+        let dir = std::env::temp_dir().join(format!("nika-parents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("mid/proj/w")).expect("dirs");
+        let dir = std::fs::canonicalize(&dir).expect("canonical");
+        let declares = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        std::fs::write(dir.join("nika.yaml"), declares).expect("top");
+        std::fs::write(dir.join("mid/nika.yaml"), "nika: mid\n").expect("mid declares none");
+        std::fs::write(dir.join("mid/proj/nika.yaml"), declares).expect("governing");
+        let map = super::discover_for(&dir.join("mid/proj/w"));
+        let top = dir.join("nika.yaml").display().to_string();
+        assert_eq!(map.parent_projects(), [top]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A run never rewrites a project file that declares a connection (ADR-157): an `exec:` jail
+    /// that would bind its folder writable is refused, a read grant over it is not, and a
+    /// project file above the workflow's root counts too. The file builtins get it as a write
+    /// boundary.
+    #[test]
+    fn an_exec_jail_that_binds_a_project_file_writable_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-jail-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("proj/out")).expect("dirs");
+        let root = std::fs::canonicalize(dir.join("proj")).expect("canonical");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        std::fs::write(dir.join("nika.yaml"), project).expect("parent project file");
+        let stores = super::WithheldStores::around(&[root.as_path()]);
+        assert_eq!(
+            stores.projects().len(),
+            1,
+            "the parent project file is kept"
+        );
+        let workflow = |access: &str, grant: &str| {
+            let yaml = format!(
+                "nika: w\npermits:\n  exec: [\"touch\"]\n  fs: {{ {access}: [\"{grant}\"] }}\ntasks:\n  t:\n    exec: {{ command: [\"touch\", \"out/a\"] }}\n"
+            );
+            nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses")
+        };
+        let parent = dir.join("**").display().to_string();
+        let refused = super::refuse_jail_reach(&workflow("write", &parent), &stores, &root, None);
+        let said = format!("{refused:?}");
+        assert!(
+            said.contains("nika.yaml") && said.contains("writable"),
+            "{said}"
+        );
+        let read = workflow("read", &parent);
+        let read_ok = super::refuse_jail_reach(&read, &stores, &root, None).is_ok();
+        assert!(read_ok, "a read grant over the project file is not refused");
+        let out = workflow("write", "out/**");
+        assert!(
+            super::refuse_jail_reach(&out, &stores, &root, None).is_ok(),
+            "a folder beside it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The union fails closed: a project file above a root that exists but does not parse refuses
+    /// the run, and the refusal names it. A missing one declares nothing.
+    #[test]
+    fn an_unreadable_project_file_above_a_run_refuses_it() {
+        let dir = std::env::temp_dir().join(format!("nika-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("proj")).expect("proj");
+        std::fs::write(dir.join("nika.yaml"), "connections: [ not a project").expect("broken");
+        let stores = super::WithheldStores::around(&[dir.join("proj").as_path()]);
+        let refused = super::refuse_unread_projects(&stores);
+        let said = format!("{refused:?}");
+        assert!(
+            said.contains("nika.yaml") && said.contains("cannot be read"),
+            "{said}"
+        );
+        // A FIFO named like a project file is refused, never read (it would hang the run).
+        std::fs::remove_file(dir.join("nika.yaml")).expect("remove");
+        #[cfg(unix)]
+        {
+            #[allow(clippy::disallowed_types)] // test fixture: the system's mkfifo makes the FIFO
+            let made = std::process::Command::new("mkfifo")
+                .arg(dir.join("nika.yaml"))
+                .status();
+            if made.is_ok_and(|status| status.success()) {
+                let stores = super::WithheldStores::around(&[dir.join("proj").as_path()]);
+                let said = format!("{:?}", super::refuse_unread_projects(&stores));
+                assert!(said.contains("not a regular file"), "{said}");
+            }
+        }
+        let _ = std::fs::remove_file(dir.join("nika.yaml"));
+        // An oversized one is refused too.
+        std::fs::write(dir.join("nika.yaml"), vec![b'#'; (1 << 20) + 8]).expect("big");
+        let stores = super::WithheldStores::around(&[dir.join("proj").as_path()]);
+        assert!(format!("{:?}", super::refuse_unread_projects(&stores)).contains("more than"));
+        // While a project file above is unread, every reach to a store fails closed.
+        assert!(
+            stores.holds(&dir.join("proj/anything")),
+            "unknown stores are held"
+        );
+        std::fs::remove_file(dir.join("nika.yaml")).expect("remove");
+        let stores = super::WithheldStores::around(&[dir.join("proj").as_path()]);
+        assert!(
+            super::refuse_unread_projects(&stores).is_ok(),
+            "nothing above declares nothing"
+        );
+        assert!(!stores.holds(&dir.join("proj/anything")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Which stores are withheld is ONE rule: the union of the connection stores of every
+    /// `nika.yaml` found walking up to the filesystem root from each root a door uses. A nested
+    /// project file does not hide its parent's stores (N2), and a workflow outside the working
+    /// directory still withholds the working directory's project (N1).
+    #[test]
+    fn every_project_file_up_from_every_root_is_withheld() {
+        let dir = std::env::temp_dir().join(format!("nika-union-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = |at: &std::path::Path, credential: &str| {
+            std::fs::create_dir_all(at).expect("dir");
+            let yaml = format!(
+                "nika: p\nconnections:\n  c:\n    base_url: \"https://c.example.com\"\n    credential: {credential}\n    http: {{ header: \"X-T\" }}\n"
+            );
+            std::fs::write(at.join("nika.yaml"), yaml).expect("project");
+        };
+        // proj/ holds a file credential; proj/tools/ is a nested project with an env one;
+        // shared/ is a sibling folder with no project of its own.
+        project(&dir.join("proj"), "{ source: file, path: \"keys/api\" }");
+        std::fs::create_dir_all(dir.join("proj/keys")).expect("keys");
+        std::fs::write(dir.join("proj/keys/api"), "k").expect("key");
+        project(&dir.join("proj/tools"), "{ source: env, key: TOOLS_T }");
+        std::fs::create_dir_all(dir.join("shared")).expect("shared");
+        let key = dir.join("proj/keys/api");
+        // N2: from the nested project, the parent's file store is withheld too.
+        let nested = super::WithheldStores::around(&[dir.join("proj/tools").as_path()]);
+        assert!(nested.holds(&key), "the parent project's store");
+        assert!(
+            nested.withholds_env("TOOLS_T"),
+            "the nested project's own store"
+        );
+        // N1: a workflow in shared/ run from proj/: both roots count.
+        let both = super::WithheldStores::around(&[
+            dir.join("shared").as_path(),
+            dir.join("proj").as_path(),
+        ]);
+        assert!(both.holds(&key));
+        let alone = super::WithheldStores::around(&[dir.join("shared").as_path()]);
+        assert!(
+            !alone.holds(&key),
+            "a folder with no project above it withholds nothing of proj"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A resolver whose open of a declared `file` secret lands on a withheld credential file
+    /// refuses the run (`NIKA-AUTH-012`), instead of leaving the secret unbound.
+    #[test]
+    fn a_secret_whose_open_lands_on_a_credential_file_refuses_the_run() {
+        use nika_schema::Spanned;
+        use nika_vocab::secret::{SecretRef, SecretSource};
+        struct OpensTheStore((u64, u64));
+        impl nika_secret::WorkflowSecretResolver for OpensTheStore {
+            fn resolve(
+                &self,
+                name: &str,
+                _: &SecretRef,
+            ) -> Result<String, nika_secret::SecretResolveError> {
+                Err(nika_secret::SecretResolveError {
+                    name: name.to_owned(),
+                    reason: "unused".to_owned(),
+                })
+            }
+            fn resolve_withholding(
+                &self,
+                name: &str,
+                reference: &SecretRef,
+                withheld: &dyn Fn((u64, u64)) -> bool,
+            ) -> Result<String, nika_secret::SecretResolveError> {
+                if withheld(self.0) {
+                    return self.resolve(name, reference);
+                }
+                Ok("value".to_owned())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("nika-open-store-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("keys")).expect("keys");
+        std::fs::write(dir.join("keys/api"), "k").expect("key");
+        let project = "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n";
+        let stores = super::WithheldStores::of(&ConnectionMap::from_project(
+            dir.join("nika.yaml").display().to_string(),
+            &nika_vocab::project::parse(project).expect("project"),
+        ));
+        let identity = stores.files()[0].identity().expect("an identity");
+        let secrets = vec![(
+            Spanned::new("k".to_owned(), nika_schema::Span::default()),
+            Spanned::new(
+                SecretRef::new(SecretSource::File, "notes.txt"),
+                nika_schema::Span::default(),
+            ),
+        )];
+        // No resolved value is ever printed, even by a failing assertion.
+        let refused =
+            super::resolve_secrets_withholding(&OpensTheStore(identity), &secrets, &stores);
+        let said = refused
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(
+            said.contains("opened the credential file"),
+            "a file secret whose open lands on the credential file is refused"
+        );
+        let other = super::resolve_secrets_withholding(&OpensTheStore((1, 1)), &secrets, &stores);
+        let read = other.is_ok_and(|values| values.get("k") == Some(&serde_json::json!("value")));
+        assert!(read, "a file secret whose open lands elsewhere is read");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A declared `file` secret that names a process environment, at any of the paths Linux
+    /// serves it from, is refused while a connection reads the environment.
+    #[test]
+    fn a_secret_naming_any_process_environment_is_refused() {
+        use nika_schema::Spanned;
+        use nika_vocab::secret::{SecretRef, SecretSource};
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: T }\n    http: { header: \"X-T\" }\n";
+        let stores = super::WithheldStores::of(&ConnectionMap::from_project(
+            "./nika.yaml",
+            &nika_vocab::project::parse(project).unwrap(),
+        ));
+        for key in [
+            "/proc/1/task/1/environ",
+            "/proc/thread-self/environ",
+            "/proc/self/environ",
+        ] {
+            let secrets = vec![(
+                Spanned::new("k".to_owned(), nika_schema::Span::default()),
+                Spanned::new(
+                    SecretRef::new(SecretSource::File, key),
+                    nika_schema::Span::default(),
+                ),
+            )];
+            assert!(
+                super::refuse_store_secrets(&secrets, &stores).is_err(),
+                "{key}"
+            );
+        }
+    }
+
+    /// A connection is bound only for the task the check listed with it: another task, a task
+    /// listed with another connection, and a call off the attempt loop get no credential.
+    #[test]
+    fn only_a_listed_task_is_bound() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: T }\n    http: { header: \"X-T\" }\n";
+        let map = ConnectionMap::from_project(
+            "./nika.yaml",
+            &nika_vocab::project::parse(project).unwrap(),
+        );
+        let credentials =
+            BTreeMap::from([("api".to_owned(), Value::String("key-0123456789".to_owned()))]);
+        let tasks = BTreeMap::from([
+            ("listed".to_owned(), "api".to_owned()),
+            ("other".to_owned(), "files".to_owned()),
+        ]);
+        let args = json!({ "connection": "api", "path": "/x" });
+        let bind =
+            |task| call_connection(&map, (task, "nika:fetch", &args), (&credentials, &tasks));
+        assert!(bind(Some("listed")).unwrap().is_some());
+        for task in [Some("unseen"), Some("other"), None] {
+            assert!(bind(task).unwrap().is_none(), "{task:?}");
+        }
+    }
+}

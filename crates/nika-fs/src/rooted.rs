@@ -247,22 +247,38 @@ impl FsReadDyn for RootedFs {
     ///
     /// CANCEL SAFETY: cancel-safe (read-only); a drain waits for a dropped read.
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        let read = self.read_contained_identified(path, limit).await;
+        read.map(|(read, _)| read)
+    }
+
+    /// [`Self::read_contained`], with the identity of the file the walk opened, read from its
+    /// handle ([`crate::handle_identity`]).
+    ///
+    /// CANCEL SAFETY: as [`Self::read_contained`].
+    async fn read_contained_identified(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> Result<(BoundedRead, Option<(u64, u64)>), FsError> {
         let relative = room_relative(path)?;
         let (room, named) = (Arc::clone(&self.room), path.to_path_buf());
         let bound = self.ledger.byte_bound();
         self.blocking(None, path, move || {
             let (parents, name) = split_leaf(&relative, &named)?;
             let mut file = open_regular(&open_dirs(&room, parents, &named)?, name, &named)?;
+            let identity =
+                crate::handle_identity(&file).map_err(|error| FsError::from_io(&error, &named))?;
             let size = (file.metadata())
                 .map_err(|error| FsError::from_io(&error, &named))?
                 .len();
-            match crate::contained::bounded(&mut file, size, limit.min(bound)) {
+            let read = match crate::contained::bounded(&mut file, size, limit.min(bound)) {
                 Ok(BoundedRead::Over { len }) if len <= limit => Err(FsError::InvalidData {
                     path: shown(&named),
                     reason: format!("larger than the room bound of {bound} bytes"),
                 }),
                 read => read.map_err(|error| FsError::from_io(&error, &named)),
-            }
+            };
+            read.map(|read| (read, identity))
         })
         .await
     }

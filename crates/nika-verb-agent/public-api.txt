@@ -138,6 +138,16 @@ pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::spend: alloc::boxed
 pub nika_verb_agent::errors::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn
 pub nika_verb_agent::errors::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+#[non_exhaustive] pub nika_verb_agent::errors::VerbAgentError::ImageDelivery
+pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::partial_output: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::reason: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::ImageDelivery::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+#[non_exhaustive] pub nika_verb_agent::errors::VerbAgentError::ImageType
+pub nika_verb_agent::errors::VerbAgentError::ImageType::found: core::option::Option<&'static str>
+pub nika_verb_agent::errors::VerbAgentError::ImageType::named: &'static str
+pub nika_verb_agent::errors::VerbAgentError::ImageType::partial_output: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::ImageType::path: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::ImageType::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite::code: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::ImageWrite::detail: alloc::string::String
@@ -160,7 +170,12 @@ pub nika_verb_agent::errors::VerbAgentError::MaxTurns::blame_source: &'static st
 pub nika_verb_agent::errors::VerbAgentError::MaxTurns::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::MaxTurns::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::MaxTurns::turns: u32
+pub nika_verb_agent::errors::VerbAgentError::McpCostCapped
+pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::partial_output: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::tool: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::NoImage
+pub nika_verb_agent::errors::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::NoImage::reported: usize
 pub nika_verb_agent::errors::VerbAgentError::NoImage::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
@@ -251,8 +266,12 @@ pub nika_verb_agent::observe::AgentEvent::Finished::turns: u32
 pub nika_verb_agent::observe::AgentEvent::GateAnswerSpent
 pub nika_verb_agent::observe::AgentEvent::HarnessImageActivity
 pub nika_verb_agent::observe::AgentEvent::HarnessImageActivity::tool_call_id: alloc::string::String
+pub nika_verb_agent::observe::AgentEvent::HarnessImageFolderRead
+pub nika_verb_agent::observe::AgentEvent::HarnessImageFolderRead::read: alloc::boxed::Box<nika_kernel_ai::harness::folder::HarnessFolderRead>
 pub nika_verb_agent::observe::AgentEvent::HarnessImageObserved
 pub nika_verb_agent::observe::AgentEvent::HarnessImageObserved::image: nika_kernel_ai::harness::HarnessImage
+pub nika_verb_agent::observe::AgentEvent::HarnessImageRequestObserved
+pub nika_verb_agent::observe::AgentEvent::HarnessImageRequestObserved::request: alloc::boxed::Box<nika_kernel_ai::harness::image_request::HarnessImageRequest>
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved::path: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved::tool_call_id: alloc::string::String
@@ -261,6 +280,8 @@ pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::stored: core::resu
 pub nika_verb_agent::observe::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice
 pub nika_verb_agent::observe::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::observe::AgentEvent::HarnessSessionOpened
+pub nika_verb_agent::observe::AgentEvent::HarnessSessionOpened::session: nika_kernel_ai::harness::session::HarnessSession
 pub nika_verb_agent::observe::AgentEvent::HarnessToolCallObserved
 pub nika_verb_agent::observe::AgentEvent::HarnessToolCallObserved::call: alloc::boxed::Box<nika_kernel_ai::harness::tool_call::HarnessToolCall>
 pub nika_verb_agent::observe::AgentEvent::HarnessToolCallsNotRecorded
@@ -586,8 +607,12 @@ pub nika_verb_agent::AgentEvent::Finished::turns: u32
 pub nika_verb_agent::AgentEvent::GateAnswerSpent
 pub nika_verb_agent::AgentEvent::HarnessImageActivity
 pub nika_verb_agent::AgentEvent::HarnessImageActivity::tool_call_id: alloc::string::String
+pub nika_verb_agent::AgentEvent::HarnessImageFolderRead
+pub nika_verb_agent::AgentEvent::HarnessImageFolderRead::read: alloc::boxed::Box<nika_kernel_ai::harness::folder::HarnessFolderRead>
 pub nika_verb_agent::AgentEvent::HarnessImageObserved
 pub nika_verb_agent::AgentEvent::HarnessImageObserved::image: nika_kernel_ai::harness::HarnessImage
+pub nika_verb_agent::AgentEvent::HarnessImageRequestObserved
+pub nika_verb_agent::AgentEvent::HarnessImageRequestObserved::request: alloc::boxed::Box<nika_kernel_ai::harness::image_request::HarnessImageRequest>
 pub nika_verb_agent::AgentEvent::HarnessImageSaved
 pub nika_verb_agent::AgentEvent::HarnessImageSaved::path: alloc::string::String
 pub nika_verb_agent::AgentEvent::HarnessImageSaved::tool_call_id: alloc::string::String
@@ -596,6 +621,8 @@ pub nika_verb_agent::AgentEvent::HarnessImageStored::stored: core::result::Resul
 pub nika_verb_agent::AgentEvent::HarnessImageStored::tool_call_id: alloc::string::String
 pub nika_verb_agent::AgentEvent::HarnessNotice
 pub nika_verb_agent::AgentEvent::HarnessNotice::notice: nika_kernel_ai::harness::notice::HarnessNotice
+pub nika_verb_agent::AgentEvent::HarnessSessionOpened
+pub nika_verb_agent::AgentEvent::HarnessSessionOpened::session: nika_kernel_ai::harness::session::HarnessSession
 pub nika_verb_agent::AgentEvent::HarnessToolCallObserved
 pub nika_verb_agent::AgentEvent::HarnessToolCallObserved::call: alloc::boxed::Box<nika_kernel_ai::harness::tool_call::HarnessToolCall>
 pub nika_verb_agent::AgentEvent::HarnessToolCallsNotRecorded
@@ -827,6 +854,16 @@ pub nika_verb_agent::VerbAgentError::HarnessStopped::spend: alloc::boxed::Box<ni
 pub nika_verb_agent::VerbAgentError::HarnessStopped::stop_reason: alloc::string::String
 pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn
 pub nika_verb_agent::VerbAgentError::HarnessStoppedBeforeTurn::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+#[non_exhaustive] pub nika_verb_agent::VerbAgentError::ImageDelivery
+pub nika_verb_agent::VerbAgentError::ImageDelivery::partial_output: alloc::string::String
+pub nika_verb_agent::VerbAgentError::ImageDelivery::reason: alloc::string::String
+pub nika_verb_agent::VerbAgentError::ImageDelivery::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+#[non_exhaustive] pub nika_verb_agent::VerbAgentError::ImageType
+pub nika_verb_agent::VerbAgentError::ImageType::found: core::option::Option<&'static str>
+pub nika_verb_agent::VerbAgentError::ImageType::named: &'static str
+pub nika_verb_agent::VerbAgentError::ImageType::partial_output: alloc::string::String
+pub nika_verb_agent::VerbAgentError::ImageType::path: alloc::string::String
+pub nika_verb_agent::VerbAgentError::ImageType::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::ImageWrite
 pub nika_verb_agent::VerbAgentError::ImageWrite::code: alloc::string::String
 pub nika_verb_agent::VerbAgentError::ImageWrite::detail: alloc::string::String
@@ -849,7 +886,12 @@ pub nika_verb_agent::VerbAgentError::MaxTurns::blame_source: &'static str
 pub nika_verb_agent::VerbAgentError::MaxTurns::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::MaxTurns::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::MaxTurns::turns: u32
+pub nika_verb_agent::VerbAgentError::McpCostCapped
+pub nika_verb_agent::VerbAgentError::McpCostCapped::partial_output: alloc::string::String
+pub nika_verb_agent::VerbAgentError::McpCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::VerbAgentError::McpCostCapped::tool: alloc::string::String
 pub nika_verb_agent::VerbAgentError::NoImage
+pub nika_verb_agent::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::NoImage::reported: usize
 pub nika_verb_agent::VerbAgentError::NoImage::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>

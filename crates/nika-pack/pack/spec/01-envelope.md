@@ -326,7 +326,11 @@ inline literal value) is rejected (`NIKA-PARSE` · `validation_error`).
 
 Sensitive values available via `${{ secrets.<name> }}`. A secret is always
 a **reference to a store**, never an inline literal. The engine **masks**
-resolved secret values in logs, traces, and journal events.
+resolved secret values in logs, traces, and journal events. A secret name
+that starts with `connection:` is refused (`NIKA-PARSE-014`): the prefix
+names the credentials of the project's
+[connections](#the-projects-connections--connections-normative), which no
+workflow declares or reads.
 
 **`source` · closed enum** (the only three v0.1 values) ·
 
@@ -423,6 +427,13 @@ is a literal you can check OR the secret itself, never both). Sanctioning the
 egress clears the **send**, not the **capture**: a sanctioned `exec:`/tool can
 still embed the secret in its captured output, so that output stays tainted and
 re-leaks if it reaches an unsanctioned sink downstream.
+
+A request made through a project [connection](#the-projects-connections--connections-normative)
+is not a secret's egress: the credential is never a workflow value, so there is nothing to
+sanction and nothing to taint. That capture is **private data** instead, for the lethal-trifecta
+law ([10 §connections](./10-authority.md#connections-carry-private-data-normative)), and the engine
+masks an echo of the credential before the workflow sees it
+([stdlib §`nika:fetch`](../stdlib/builtins-v0.1.md#nikafetch)).
 
 **Route fields (normative) · no `egress:` rule declassifies them.** A few
 fields name *where* an effect goes or *which* model it calls instead of
@@ -1099,6 +1110,60 @@ arm:
     plafond: 0.80
     manqué: rattraper-une-fois  # one digest that covers every missed day, told the range it covers
 ```
+
+## The project's connections · `connections:` (normative)
+
+A `nika.yaml` may declare **connections**: an API the project calls with a credential its
+operator holds. A connection names the base URL, the credential's store, and how each transport
+presents it. A workflow names the connection and a path
+([stdlib §`nika:fetch`](../stdlib/builtins-v0.1.md#nikafetch)); the engine adds the credential to
+the request itself, so the credential is **never a value of the workflow**: no expression reads
+it, no output carries it, and the flow analysis has no edge for it.
+
+```yaml
+nika: research
+connections:
+  api:
+    base_url: "https://api.example.com/v1"
+    credential: { source: env, key: API_TOKEN }
+    http: { header: "X-Api-Token" }                       # sends the credential as is
+    mcp:  { header: "Authorization", scheme: "Bearer" }   # sends "Bearer <credential>"
+    headers: { X-Org: "my-team" }                         # literal, never a credential
+    reads_private: true                                   # the default · 10 §connections
+    on_echo: mask                                         # the default · stdlib §nika:fetch
+```
+
+| Key | Rule |
+|---|---|
+| name | kebab-case, unique in the project |
+| `base_url` | required · a literal `https` URL whose host is a domain name (an IP literal, `localhost` and a `.localhost` name are refused: the run's network floor refuses them) · no `${{ }}`, no userinfo, no query, no fragment · its path, when present, is the prefix every request keeps |
+| `credential` | required · the closed `source:` set of [`secrets:`](#secrets--optional--a-reference-to-a-store--masked) (`env` with `key:`, `file` with `path:`) · a `file` path resolves from the directory that holds this `nika.yaml`, is relative, has no `..` segment, and stays under that directory once links are followed |
+| `http` · `mcp` | at least one · `{ header, scheme? }` · the value sent is the credential, or `<scheme> <credential>` |
+| `headers` | optional · literal string values only · a `${{ }}` is refused |
+| `reads_private` | optional · boolean · default `true` |
+| `on_echo` | optional · `mask` or `fail` · default `mask` |
+
+A header named by a presentation may not appear in `headers:`. Neither may `Host`, `Forwarded`,
+`X-Forwarded` or any `X-Forwarded-*`, a client-address header (`X-Real-IP`, `True-Client-IP`,
+`X-Client-IP`, `CF-Connecting-IP`, `Fastly-Client-IP`, `X-Cluster-Client-IP`), `Via`, a target
+or method override (`X-Original-URL`, `X-Rewrite-URL`, `X-Original-Host`, `X-Host`,
+`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`), `Accept-Encoding`, nor a
+hop-by-hop header (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`,
+`Transfer-Encoding`, `Upgrade`). Header names compare case-insensitively with `_` read as `-`, the `X-Forwarded-`
+prefix included. A `file` credential's `path` is relative, has no `..` segment, and stays under
+the project file's directory once links are followed. An unknown key, a missing required key or
+a refused value fails the project's check (`NIKA-PARSE-029`).
+
+**Operator keys.** `connections:`, and in it `reads_private` and `on_echo`, exist only in
+`nika.yaml`. A workflow carries none of them: the project's operator states what a key unlocks
+and how an echo of it is handled, never the text an author or a model writes.
+
+**Which project.** A workflow's project file is the nearest `nika.yaml` found by walking up from
+the **workflow file's own directory**, never from the current directory, so check and run read
+the same one. A workflow with no project file cannot name a connection.
+
+**What gets committed.** The project file names the variable or the file, never the value, as a
+workflow's `secrets:` block does.
 
 ## Examples
 

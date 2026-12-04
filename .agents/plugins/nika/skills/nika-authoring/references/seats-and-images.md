@@ -73,13 +73,15 @@ outputs:
   object matching `schema:`). Each image is
   `{ index, path, sha256, size_bytes, mime_type, width, height }`, in delivery
   order; `path` is `null` without `save:`.
-- **This session's bytes only.** An image counts when its bytes arrived on
-  this task's own session. A path the application reports (its shared
-  generated-images folder) is never opened, listed or saved.
+- **This session's images only.** An image counts when its bytes arrived on
+  this task's own session or, on `antigravity`, when Nika read it from that
+  session's own folder (below). A path the application reports (Codex's
+  shared generated-images folder) is never opened, listed or saved.
 - **The `-n` naming and the four-image limit.** The first image lands at the
   `save:` path, image *n* (2 to 4) at the path with `-n` before the extension
   (`banner.png`, `banner-2.png` … `banner-4.png`). A fifth image fails the task
-  before any file is written.
+  `NIKA-AGENT-007` before any file is written, on every seat. Without `save:`
+  there is no such count.
 - **The permits judgment.** Every one of the four paths is judged against
   `permits.fs.write` before any byte is written. An exact-file grant holds the
   first image only: check refuses it `NIKA-SEC-004`, naming `banner-2.png`.
@@ -115,7 +117,7 @@ Measured on 3 December 2026 on `nika 0.126.1 (de53dacf1)`:
 | Seat | Who draws | Model for the agent turn | One image (task time) | What comes back |
 |---|---|---|---|---|
 | `codex` | Codex's image tool (`gpt-image-2`) | `openai/gpt-6-luna`, effort `low` | 23 s to 34 s, four of four delivered | PNG bytes on the session, so `images.save` works |
-| `antigravity` | the `image-generator` subagent, which calls `generate_image` | `gemini/gemini-4-hydrogen`, effort `low` | 42 s to 209 s over nine renders on `gemini-4-neon` | a JPEG path only (next section) |
+| `antigravity` | the `image-generator` subagent, which calls `generate_image` | `gemini/gemini-4-hydrogen`, effort `low` | 42 s to 209 s over nine renders on `gemini-4-neon` | no bytes on the session: a JPEG in the session's folder, which Nika reads for `images.save` with a `.jpg` path (next section) |
 | `claude-code` | nobody: Claude Code has no raster image tool | | | |
 
 The agent turn around the render is overhead. Give it the fastest model the
@@ -162,21 +164,26 @@ image path as an input, and feed it an image from `nika:image_generate` with
 `provider: mock` or a committed PNG. Everything else under `--model mock/echo`
 stays real: tools, writes and fetches.
 
-## Antigravity: the image comes back as a path
+## Antigravity: Nika reads the image from the session's folder
 
 The `antigravity` seat (after v0.126.1: check that `nika run --help` lists it
 among the seats) draws with Antigravity's own `image-generator` subagent. Its
-ACP session carries no image bytes, so `agent.images` receives nothing and a
-`save:` fails `NIKA-AGENT-007`. Measured on Antigravity CLI 1.5.22, nine live
-renders, 3 December 2026:
+ACP session carries no image bytes: Antigravity writes the file in a folder
+that holds that session's files alone. For a task that declares `images:`,
+a build that reads that folder (after v0.126.1) takes the image from there
+once the turn has ended, so `agent.images.save` works with a `.jpg` path
+(spec 02 §Harness images). On v0.126.1 the session delivers nothing and a
+`save:` fails `NIKA-AGENT-007`. Nika accepts a PNG, JPEG or WebP; measured
+on Antigravity CLI 1.5.22, nine live renders, 3 December 2026:
 
 - **Where the file lands.** `~/.gemini/antigravity-cli/brain/<session id>/`
   as `<name>_<epoch ms>.jpg`. The folder is the ACP session id, the parent
   session's even when the subagent drew. The bytes are JPEG whatever the
-  prompt asks (nine of nine): 1024×1024 for 1:1, 1376×768 for 16:9,
-  1200×896 for 4:3, 896×1200 for 3:4. The image builtins read PNG only, so
-  `nika:image_fx` and `nika:image_compose` refuse a render
-  (`NIKA-BUILTIN-IMAGE_FX-003`).
+  prompt asks (nine of nine), so declare a `.jpg` path: a JPEG under `.png`
+  fails `NIKA-INFER-006` before any write, and the bytes are never
+  converted. Sizes: 1024×1024 for 1:1, 1376×768 for 16:9, 1200×896 for 4:3,
+  896×1200 for 3:4. The image builtins read PNG only, so `nika:image_fx` and
+  `nika:image_compose` refuse a render (`NIKA-BUILTIN-IMAGE_FX-003`).
 - **Model and effort.** `model: gemini/gemini-4-neon` and
   `run.reasoning.effort: low` are confirmed by the session. They govern the
   agent you prompt, not the `image-generator` subagent, which runs its own
@@ -184,24 +191,27 @@ renders, 3 December 2026:
 - **Time.** 42 s to 209 s per `draw`, median 62 s; about 20 s of it is the
   two agent turns around the render. The render alone took from 11 s to
   168 s, and two concurrent sessions did not run faster than one.
+- **Tokens.** The seat reports the cached context it reads as input tokens,
+  so a draw reports far more input than its prompt holds: the recipe's
+  `max_tokens_total` is 200,000.
 - **Capacity errors.** `generate_image` answered `HTTP 503 … No capacity
   available` on 3 of 9 calls. The subagent never retries one, and the turn
   still ends `end_turn` with tokens counted, so the seat's no-token rule does
-  not catch it: without a `schema:` the notice becomes the task's output.
+  not catch it: no image is written, and a `save:` fails `NIKA-AGENT-007`.
 - **Quota.** The image model has its own quota, which `agy usage` does not
   show. Once spent, `generate_image` answers `HTTP 429 RESOURCE_EXHAUSTED …
   Your quota will reset after 4h21m` (measured after about a dozen renders in
   one afternoon): retrying it in the session only burns minutes.
 - **Retry.** A turn the seat did not run fails `NIKA-INFER-001` with
   `retry_offered: false`: a plain `retry:` does not replay it, and
-  `retry.on_codes` must name it. A reply that still misses the `schema:` after
-  its one repair prompt fails `NIKA-INFER-002`.
+  `retry.on_codes` must name it.
 
-The recipe that delivered every render: the agent retries a capacity error
-inside its session and returns the path or the generator's error under a
-`schema:`; Nika refuses a file older than the run, then copies the bytes
-itself. Permits take no `~` (measured `NIKA-SEC-004`), so write the home
-folder out; replace `/Users/you`.
+The recipe: the agent retries a capacity error inside its session, and Nika
+reads the image from the session's folder after the turn and writes it at
+the `save:` path. The folder read needs no `fs.read` grant and consults
+none; the save writes inside `permits.fs.write`. Checked clean under
+`--native-strict` on a build with the seat; the folder read itself ships
+after v0.126.1.
 
 ```yaml
 nika: antigravity-image
@@ -212,23 +222,16 @@ run:
   access: { via: antigravity, protocol: acp }
   reasoning: { effort: low }
 permits:
-  tools: ["nika:assert", "nika:date", "nika:jq", "nika:read", "nika:write"]
   fs:
-    read: ["/Users/you/.gemini/antigravity-cli/brain/**"]
     write: ["./out/**"]
 tasks:
-  epoch:
-    invoke: { tool: "nika:date", args: { op: now } }
-  start:
-    with: { now: "${{ tasks.epoch.output }}" }
-    invoke: { tool: "nika:date", args: { op: format, input: "${{ with.now }}", format: "%s" } }
   draw:
     retry:
       max_attempts: 3
       backoff_strategy: exponential
       backoff_ms: 15000
       jitter: true
-      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+      on_codes: [NIKA-INFER-001]
     agent:
       prompt: |
         Generate exactly one image with your image-generator subagent: ${{ inputs.prompt }}
@@ -236,62 +239,25 @@ tasks:
         10 seconds and call it again: at most 3 generator calls in total.
         Stop at once on a quota or 429 error, and at any other error.
         Do not copy, convert or move the file, and run no command.
-        Report only a path the image generator gave you in this turn.
-        Final reply, one JSON object: {"image_path": "<absolute path>"} when an
-        image was saved, {"error": "<the generator's last error>"} otherwise.
-      max_tokens_total: 150000
-      schema:
-        oneOf:
-          - type: object
-            additionalProperties: false
-            required: [image_path]
-            properties:
-              image_path:
-                type: string
-                pattern: "^/Users/you/\\.gemini/antigravity-cli/brain/[0-9a-f-]+/[A-Za-z0-9._-]+_[0-9]{13}\\.(jpg|jpeg|png|webp)$"
-          - type: object
-            additionalProperties: false
-            required: [error]
-            properties:
-              error: { type: string, minLength: 1 }
-  outcome:
-    with: { d: "${{ tasks.draw.output }}", s: "${{ tasks.start.output }}" }
-    invoke:
-      tool: "nika:jq"
-      args:
-        input: { d: "${{ with.d }}", s: "${{ with.s }}" }
-        expression: >-
-          (.s | tonumber) as $start | .d as $d
-          | if ($d | has("image_path")) then
-              {ok: true, error: "", path: $d.image_path,
-               fresh: (($d.image_path | capture("_(?<ms>[0-9]{13})\\.").ms | tonumber / 1000) >= $start - 5)}
-            else {ok: false, error: $d.error, path: "", fresh: false} end
-  delivered:
-    with: { o: "${{ tasks.outcome.output }}" }
-    invoke:
-      tool: "nika:assert"
-      args: { condition: "${{ with.o.ok && with.o.fresh }}", message: "no fresh image: ${{ with.o.error }}" }
-  source:
-    after: { delivered: success }
-    with: { o: "${{ tasks.outcome.output }}" }
-    invoke: { tool: "nika:read", args: { path: "${{ with.o.path }}", binary: true } }
-  save:
-    with: { src: "${{ tasks.source.output }}" }
-    invoke:
-      tool: "nika:write"
-      args: { path: "./out/image.jpg", content: "${{ with.src }}", create_dirs: true, overwrite: true }
+        Reply in one sentence: the image you made, or the generator's last error.
+      max_tokens_total: 200000
+      images:
+        save: "./out/image.jpg"
 outputs:
-  image: ${{ tasks.save.output }}
+  image: ${{ tasks.draw.output.images[0] }}
+  note: ${{ tasks.draw.output.message }}
 ```
 
-- `nika:read` with `binary: true` returns `{bytes_base64, len}`, and
-  `nika:write` decodes that value back to bytes. `nika:hash` does not: it
-  hashes the JSON or the base64 text, never the file's bytes, so compare two
-  copies by the hash of their base64 and do not call it the file's sha256.
-- The filename check is what ties the path to this run: the brain folder holds
-  every earlier session's renders, and the `fs.read` grant admits all of them.
-- A refusal by the generator fails `delivered` at once with Antigravity's
-  words; only `NIKA-INFER-001` and `NIKA-INFER-002` open a new session.
-  Measured on an exhausted quota: the run failed `delivered` with the 429
-  text verbatim and wrote no file.
+- Only a file new in the folder since just before the prompt, whole and at
+  most 6 MiB, is an image. The read fails closed: a turn that did not run, a
+  session id that is not one plain path component, a folder behind a
+  symbolic link (a `.gemini` kept as a dotfiles link included) or one of
+  more than 512 entries reads nothing, and a `save:` then fails
+  `NIKA-AGENT-007` with the reason. The usage guide's « Images on the
+  Antigravity seat » states the whole rule.
+- Each attempt journals one `agent_image_folder_read` frame before its
+  images: whether the folder was read or why not, and its counts.
+- A refusal by the generator leaves no new file: the save fails
+  `NIKA-AGENT-007` and nothing is written. Only `NIKA-INFER-001` opens a new
+  session.
 - No mock rehearsal: rehearse the steps after `draw` on a committed JPEG.

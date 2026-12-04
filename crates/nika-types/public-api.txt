@@ -1117,6 +1117,8 @@ pub const nika_types::access::MAX_HARNESS_IMAGES: usize
 pub const nika_types::access::UNMEASURED_HARNESS_UNASKED: &str
 pub fn nika_types::access::harness_image_path(save: &str, index: usize) -> alloc::string::String
 pub fn nika_types::access::harness_image_paths(save: &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_types::access::image_is_complete(bytes: &[u8]) -> bool
+pub fn nika_types::access::saved_image_mime(path: &str) -> core::option::Option<&'static str>
 pub fn nika_types::access::shown_release(reported: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub fn nika_types::access::unmeasured_check_advice(seat: &str) -> alloc::string::String
 pub mod nika_types::baggage
@@ -1505,6 +1507,7 @@ pub fn nika_types::compression::CompressionPolicy::from(t: T) -> T
 pub mod nika_types::cost
 #[non_exhaustive] pub enum nika_types::cost::UnpricedReason
 pub nika_types::cost::UnpricedReason::LocalModel
+pub nika_types::cost::UnpricedReason::LocalTool
 pub nika_types::cost::UnpricedReason::MissingCatalogPrice
 pub nika_types::cost::UnpricedReason::MockProvider
 pub nika_types::cost::UnpricedReason::ProviderDidNotReportUsage
@@ -1512,6 +1515,8 @@ pub nika_types::cost::UnpricedReason::SubscriptionQuota
 pub nika_types::cost::UnpricedReason::UsageRejected
 impl nika_types::cost::UnpricedReason
 pub const fn nika_types::cost::UnpricedReason::as_str(self) -> &'static str
+pub fn nika_types::cost::UnpricedReason::named(reasons: impl core::iter::traits::collect::IntoIterator<Item = Self>) -> core::option::Option<Self>
+pub const fn nika_types::cost::UnpricedReason::usd_metered(self) -> bool
 impl core::clone::Clone for nika_types::cost::UnpricedReason
 pub fn nika_types::cost::UnpricedReason::clone(&self) -> nika_types::cost::UnpricedReason
 impl core::cmp::Eq for nika_types::cost::UnpricedReason
@@ -3134,6 +3139,7 @@ pub fn nika_types::memory::Score::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::memory::Score where T: for<'de> serde_core::de::Deserialize<'de>
 pub mod nika_types::net
 pub const nika_types::net::HOST_EXTRACTION_VECTORS: &[(&str, core::option::Option<&str>)]
+pub const nika_types::net::KEPT_CONNECTION_HEADERS: &[&str]
 pub const nika_types::net::MAX_FETCH_RESPONSE_STATUSES: usize
 pub const nika_types::net::MAX_TRAVERSE_PAGES: u64
 pub const nika_types::net::MULTIPART_PART_KEYS: [&str; 5]
@@ -3145,6 +3151,7 @@ pub fn nika_types::net::ip_is_blocked(ip: core::net::ip_addr::IpAddr) -> bool
 pub fn nika_types::net::is_documentation_host(host: &str) -> bool
 pub fn nika_types::net::is_exact_loopback_literal(entry: &str) -> bool
 pub fn nika_types::net::is_idempotency_key_header(name: &str) -> bool
+pub fn nika_types::net::is_kept_connection_header(name: &str) -> bool
 pub fn nika_types::net::loopback_declassified(allowlist: &[alloc::string::String], host: &str) -> bool
 pub fn nika_types::net::method_replays_effects(method: &str) -> bool
 pub fn nika_types::net::retry_is_effect_safe<'a>(method: &str, header_names: impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> bool

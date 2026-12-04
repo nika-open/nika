@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8420
+  classified_files: 8436
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5161
+    authored: 5177
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: ff24b7009fd6efc36c0fb34aca66ea19696841a003ee202a9e4feb872545e39b
+  sha256: 3c4af07f49ffd8fac657563d594a7e9bf5d85cbddda03ac6bc7a8206b891dda7
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: 04229af9a8eda79539c725efc8324488dc06acc6ae1f0f2b5ef0e50c954f5466
+  sha256: 396efd078a80d566d90a5da3efdfb3f59084dcbacf7653b5f88c2626f2d7566b
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -89,7 +89,7 @@ files:
     - "docs/adr/adr-*.md YAML frontmatter"
 - path: "fuzz/Cargo.lock"
   class: generated
-  sha256: 76da25e9c04dac2f4fc56942cf74cea9af2abd48c4fb9b1ae6154c72438f85a2
+  sha256: 4b573224566ed7ac9b8cd2baa710d0323dd04ec39aae39a29083c7b27a2a5af9
   evidence: "cargo's resolver writes it for the fuzz workspace; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against fuzz/Cargo.toml)"
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: 6e41a5e17534b2b34bbb010d4d4fa305c6e37c1fe8425078ec5e9bb5406cd082
+  aggregate_sha256: 6a8fb2fb4a1747dc9bad6c20a8dc9524c7dfe6ddd021a15533e1a9a40ee1641d
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: cc4c4d49bf23f9977abf9b0a65270cc4c8ebfad01fc6827c3e069e8433942ff7
+  aggregate_sha256: 90a61f35c1494355e8a40b39c0fcc95bc367d7eb2034ae06f9514dddaf10db97
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2594
-  aggregate_sha256: cbbdf3bf311550d1df8d9464bdceb6c0c5e5796cf52f17d26e6c176244f1f4c3
+  match_count: 2604
+  aggregate_sha256: 035d62254a290a27f232d98b0786c0499ec597920363a6a40f319413bbb98bba
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 907
-  aggregate_sha256: bf33e54d842638760db8971793b0fa85e779e3a5728a3b92efa93f45dba34e22
+  match_count: 912
+  aggregate_sha256: a846002f678d607c0c7acb2f6dd0bad253bfbbff6ddc7fe048f1594e44b1820d
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 716
-  aggregate_sha256: a076b603c3a13072ba405ae6249fa0ba056fd05a9cf3b66cb41d511016632e3d
+  aggregate_sha256: 9f9b4dd7293178ed39059ca328fa744a87b35874806af5e87d428057399e4f16
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: af20b92a3d750b47df2e88c66e8b59b61c21210f0d03cc2cf87f548fde834ae0
+  aggregate_sha256: 460cdb20c13dd107b7fbc4ece2f4711146f05946b1acc1085d0205c0c0e989c0
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 7
-  aggregate_sha256: 46bae853b4585a83a2bf43c0ec3d6591eb31098acf753ed29370fa9754b42c49
+  match_count: 8
+  aggregate_sha256: 328b2e71acb533115e6e4809adff641e3332bc2ca28afd5b1d01e96080383746
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

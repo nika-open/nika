@@ -490,6 +490,22 @@ secrets:
         assert!(err.to_string().contains("implicit"), "{err}");
     }
 
+    /// ADR-157: `connection:` names the credentials of the project's connections, which no
+    /// workflow declares or reads; a secret under that prefix is refused (NIKA-PARSE-014).
+    #[test]
+    fn a_secret_named_like_a_connection_credential_is_refused() {
+        let yaml = "\
+secrets:
+  \"connection:api\":
+    source: env
+    key: ANY
+";
+        let err = parse_strict(yaml).expect_err("reserved name");
+        assert!(matches!(err, SchemaError::BadSecretRef { .. }), "{err:?}");
+        assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-014", "{err}");
+        assert!(err.to_string().contains("connection:api"), "{err}");
+    }
+
     #[test]
     fn secrets_inline_literal_errors() {
         // Spec 01 · « never an inline literal ».

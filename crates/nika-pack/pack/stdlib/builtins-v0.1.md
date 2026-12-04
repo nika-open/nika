@@ -479,7 +479,8 @@ invoke: { tool: "nika:fetch", args: { url: "https://example.com/article", mode: 
 ```
 | Arg | Notes |
 |---|---|
-| `url` | required · may use `${{ ... }}` |
+| `url` | required unless `connection` is given · may use `${{ ... }}` |
+| `connection` · `path` | a project [connection](../spec/01-envelope.md#the-projects-connections--connections-normative) and the path to call on it · exclusive with `url` · `path` is required with `connection`, starts with a literal `/` (a templated path too), may use `${{ ... }}` · see **Connections** below |
 | `method` | `GET` (default) · `POST` · `PUT` · `DELETE` · `PATCH` · `HEAD` |
 | `headers` · `body` | extra headers · body (objects auto-JSON: a non-string `body` is sent as JSON with `content-type: application/json` unless `headers` names a content type · a string body is sent as written) · auth rides `headers` (`x-api-key: "${{ secrets.KEY }}"` · masked) |
 | `form` | `application/x-www-form-urlencoded` object of scalar fields (string · number · boolean — nesting refused · reshape with `nika:jq`) · body-bearing method required |
@@ -607,6 +608,92 @@ when: ${{ with.observed_status == 404 }}
 Its 404 follows the success edge; a failure edge is reserved for actual failures.
 JSON extraction of an HTML error body still fails, and a HEAD or 204
 response with an empty body remains an empty string under `mode: raw`.
+
+**Connections (normative)** · a fetch that names `connection` calls the project's API with the
+credential the project declares; the workflow never holds it.
+
+- **The arguments.** `connection` with `url`, `connection` without `path`, a `path` that does not
+  start with a literal `/`, `traverse` with `connection`, and a connection the project does not
+  declare (or no project file reachable from the workflow file's directory) are refused at check
+  with `NIKA-BUILTIN-FETCH-002`.
+- **The resolved URL** is built in four steps, never by a relative join (which drops the base
+  path for a path that starts with `/`): (1) concatenate the base URL, without its trailing `/`,
+  and `path`; (2) parse the result with the WHATWG URL parser, whose host parser lowercases the
+  host and maps IDNA to punycode, and which resolves `.` and `..` segments, `%2e` among them, and
+  decodes no other percent-encoding (`..%2f` stays a name); (3) the parsed origin (scheme, host,
+  port) MUST equal the base URL's; (4) the parsed path MUST start with the base path segment by
+  segment (`/v1` is a prefix of `/v1/search`, not of `/v10/search`; a trailing `/` and a bare `/`
+  add no segment). A literal `path` is judged at check, a templated one before the request; a
+  path that fails either step is `NIKA-SEC-017`.
+- **A value inserted into `path` is one segment.** Each value a `${{ }}` inserts is
+  percent-encoded before step (1), every byte outside `A-Z a-z 0-9 - . _ ~` escaped (`/`, `?`,
+  `#` and `%` among them), so a value never adds a segment, a query or a fragment and cannot
+  forge another request inside the API; the literal parts of `path` stay as written. A value
+  that is `.` or `..` would move the path, which no encoding prevents, and is refused before the
+  request (`NIKA-SEC-017`).
+- **The base path is not a credential boundary.** The credential is bound to the origin: a
+  same-origin redirect may leave the prefix, and the credential still rides it.
+- **Headers.** `headers:` may add headers, except the connection's presentation header, a header
+  the connection's own `headers:` sets (the operator scopes access, and an author never overrides
+  it), `Host`, `Forwarded`, `X-Forwarded` or any `X-Forwarded-*`, the client-address headers
+  (`X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `CF-Connecting-IP`, `Fastly-Client-IP`,
+  `X-Cluster-Client-IP`), `Via`, the target and method overrides (`X-Original-URL`,
+  `X-Rewrite-URL`, `X-Original-Host`, `X-Host`, `X-HTTP-Method-Override`, `X-HTTP-Method`,
+  `X-Method-Override`), `Accept-Encoding` (an author's value would turn the client's own
+  decompression off, and the echo scan would read compressed bytes) and the hop-by-hop headers
+  (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`,
+  `Upgrade`), header names compared case-insensitively with `_` read as `-`, the `X-Forwarded-`
+  prefix included: refused at check, and refused again by the transport whatever a templated
+  header map renders to (`NIKA-SEC-018`).
+- **The credential is resolved at run start,** and only for the connections the workflow names;
+  a `file` credential is judged again just before it is read, and stays unbound when the file
+  then leads out of the project directory. A connection is bound only for the tasks check
+  listed with it.
+  A credential that does not resolve fails the task before its request; the error names the
+  connection and the variable or file, never a value, with `NIKA-VAR-001`, the code a
+  `${{ secrets.<name> }}` that does not resolve fails with.
+- **The credential is added by the transport,** per hop, only when the hop's origin equals the
+  connection's, with the connection's literal `headers:`. It never sits in the request's header
+  map, an argument, a task record, an event or a child's environment; the engine masks it like a
+  secret wherever it would appear.
+- **Redirects.** A redirect to another origin is refused before any contact (`NIKA-SEC-017`: the
+  request leaves its connection), whatever else the new URL carries. The error never names the
+  host, since a redirect's host is the server's choice: it says "another origin". A
+  same-origin redirect is followed, credential included, under the usual hop cap.
+- **The echo scan.** Before a value is released to the workflow, the engine looks for the
+  credential in the raw response (body and headers), in the value extracted by `mode`,
+  `selector` or `jq`, and in a body kept for a status listed in `response.accept`. It looks for
+  the credential raw; JSON-escaped (with `\/` and `\uXXXX` spellings); percent-encoded (a `+`
+  read both as a space and as written); hex in either case; and base64, standard and URL-safe,
+  padded or not, after 0, 1 and 2 preceding bytes (the three alignments a value takes inside a
+  longer encoded string). A partial encoding is found by decoding the text, view by view over
+  the whole of it: percent (a `+` read both ways), percent twice, JSON, percent of the
+  JSON-decoded text and JSON of the percent-decoded one, and HTML character references (numeric
+  and named); the hit masks the span it was decoded from. A credential made only of hex digits
+  is looked for in lower case and in upper case, in the text and in each decoded view; a mix of
+  cases is not found. The raw, hex and base64 forms are also found when wrapped across lines, in
+  the text and in its JSON-decoded view. The scan also covers the keys of an extracted JSON
+  object, and the text of a failure (its message and details) before the failure reaches the
+  workflow. Each hit is replaced with `***` and recorded as a warning that names the connection,
+  the count and the forms, never the value; with `on_echo: fail` the task fails instead
+  (`NIKA-SEC-019`).
+- **What the echo scan costs, and misses.** At most two decoded views are alive at once, about
+  10 bytes of views per body byte, so about 640 MiB at the 64 MiB body cap. A text past 4 GiB,
+  which the body cap keeps out of reach, is masked whole: the scan fails closed. It does not
+  find a body compressed with zstd (the client never asks for zstd, and an author's
+  `Accept-Encoding` is refused on a connection request), encodings stacked beyond the composed
+  views, HTML references combined with another view, or an HTML reference written without its
+  `;`. This is defence in depth: a server can return the credential transformed beyond these
+  forms, and a token derived from it (a token exchange) is a new value the engine does not
+  know.
+- **The file builtins never reach the store.** A file builtin judges each path by file identity
+  against the withheld credential stores (the union of every project file above the run's
+  roots), whatever `permits.fs` grants, and judges again the identity read from the open handle
+  once the file is open, under a declared `permits.fs` boundary or under none; a volume that
+  reports inode 0 is compared by canonical path only. While a connection reads the environment,
+  any canonical path under `/proc/` whose last component is `environ` is refused, and so is any
+  file a read opens on procfs, judged on the open handle. Each refusal is `NIKA-AUTH-012`
+  ([10 §connections](../spec/10-authority.md#connections-carry-private-data-normative)).
 
 **Security (engine MUST)** · SSRF defense (reject private-net + cloud-metadata `169.254.169.254` unless configured) · honor task-level `timeout` · reject self-signed TLS by default.
 

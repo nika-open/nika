@@ -531,7 +531,9 @@ pub fn run_snapshot_export(path: &str, theme: Theme) -> VerbOutput {
     };
     let service = nika_execution::ExecutionService::default();
     let probes = nika_service_execution::access::provider_probes_env();
-    let admitted = match service.admit_with_model_override_over(&project, &root, None, &probes) {
+    // The project's connections (ADR-157), from the one discovery check and run call.
+    let connections = nika_runtime::connections::discover_for_workflow(path);
+    let admitted = match service.admit_connected((&project, &root), None, &probes, &connections) {
         Ok(admitted) => admitted,
         Err(error) => {
             let code = if matches!(&error, nika_execution::ExecutionError::Io { .. }) {

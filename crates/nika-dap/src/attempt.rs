@@ -196,10 +196,10 @@ pub struct AttemptSpend {
     pub unknown: bool,
 }
 
-/// Unpriced reasons a USD ceiling does not meter, the two sparing arms of
-/// the run's own admission: the mock spends nothing and local compute is
-/// not billed in USD.
-const UNMETERED: &[&str] = &["mock_provider", "local_model"];
+/// Unpriced reasons a USD ceiling does not meter, the sparing arms of the
+/// run's own admission: the mock spends nothing, and local compute, a local
+/// model's or an MCP server's the engine runs local, is not billed in USD.
+const UNMETERED: &[&str] = &["mock_provider", "local_model", "local_tool"];
 
 /// What an attempt whose journal has no terminal record may have spent
 /// (ADR-156 §6). `wf` is the attempt's own workflow and `inputs` the

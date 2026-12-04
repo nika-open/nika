@@ -173,6 +173,12 @@ pub struct ServiceExecutionDriver {
     child_account: Option<nika_providers::InferenceAdmission>,
     /// The host's provider gate: a child's calls count against the same cap.
     child_gate: Option<Arc<dyn nika_providers::ProviderCallGate>>,
+    /// The project's connections the admission checked under (ADR-157): the run binds them,
+    /// and a task-scoped cone is checked under them too.
+    connections: nika_check::ConnectionMap,
+    /// The root project's credential stores (ADR-157): withheld from every file builtin and
+    /// every declared secret of this run and of its children, which keep the root's.
+    withheld: nika_runtime::connections::WithheldStores,
 }
 
 impl std::fmt::Debug for ServiceExecutionDriver {
@@ -203,6 +209,8 @@ impl Clone for ServiceExecutionDriver {
             probe_source: self.probe_source,
             child_account: self.child_account.clone(),
             child_gate: self.child_gate.clone(),
+            connections: self.connections.clone(),
+            withheld: self.withheld.clone(),
         }
     }
 }
@@ -244,6 +252,12 @@ impl ServiceExecutionDriver {
         let workflow = context.workflow().clone();
         let mut report = context.check().clone();
         stamp_workflow_semantic(&workflow, &mut report);
+        // ADR-157 · the ONE place a door's withheld stores resolve: every project file up from
+        // each root the run reads against.
+        let roots = door_roots(&display_root, &root_logical, surface);
+        let roots: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+        let withheld =
+            nika_runtime::connections::WithheldStores::for_run(context.connections(), &roots);
         Some(Self {
             snapshot,
             root_logical,
@@ -260,7 +274,19 @@ impl ServiceExecutionDriver {
             probe_source: access::access_probes_env,
             child_account: None,
             child_gate: None,
+            withheld,
+            connections: context.connections().clone(),
         })
+    }
+
+    /// Withhold also the stores of every project file up from `roots` (ADR-157): a room passes
+    /// the observed project it was copied from, whose stores its own folder cannot see.
+    #[must_use]
+    pub fn withholding_around(mut self, roots: &[&Path]) -> Self {
+        let mut stores = nika_runtime::connections::WithheldStores::around(roots);
+        stores.extend(self.withheld);
+        self.withheld = stores;
+        self
     }
 
     /// Inject the local interface's child trace implementation.
@@ -294,7 +320,12 @@ impl ServiceExecutionDriver {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("captured world has no unit `{path}`"))
         };
-        self.report = nika_check::check_composed(&self.workflow, &self.root_logical, &mut reader);
+        self.report = nika_check::check_composed_connected(
+            &self.workflow,
+            &self.root_logical,
+            &mut reader,
+            &self.connections,
+        );
         stamp_workflow_semantic(&self.workflow, &mut self.report);
         Ok(self)
     }
@@ -412,10 +443,15 @@ impl ServiceExecutionDriver {
     fn base_runtime(
         &self,
         default_model: &str,
-        caps: RuntimeCapabilities,
+        mut caps: RuntimeCapabilities,
         run: Option<&nika_schema::types::RunDecl>,
         config: Option<RuntimeConfig>,
     ) -> Result<ProdRuntime, ComposeError> {
+        // The root project's credential stores stay withheld from the file builtins (ADR-157).
+        caps.fs = caps
+            .fs
+            .withholding(self.withheld.files(), self.withheld.environ())
+            .keeping(self.withheld.projects());
         let (emitter, root) = match self.surface {
             DriverSurface::Service => (StderrEmitter::metadata_only(), self.display_root.clone()),
             DriverSurface::Local => (
@@ -423,7 +459,12 @@ impl ServiceExecutionDriver {
                 std::env::current_dir().unwrap_or_default(),
             ),
         };
-        production_runtime_with_emitter(default_model, caps, run, emitter, root, config)
+        production_runtime_with_emitter(default_model, caps, run, emitter, root, config).map(
+            |runtime| {
+                (runtime.with_connections(self.connections.clone()))
+                    .with_withheld(self.withheld.clone())
+            },
+        )
     }
 
     /// The frozen access plan for one execution attempt of the admitted
@@ -575,12 +616,18 @@ impl ServiceExecutionDriver {
                     format!("child `{}` does not parse: {error}", path.display()),
                 )
             })?;
-        let report = nika_check::check_composed(&workflow, &logical, &mut |path| {
-            self.snapshot
-                .text(path)
-                .map(str::to_owned)
-                .ok_or_else(|| format!("captured world has no unit `{path}`"))
-        });
+        // A child binds no connection yet (ADR-157): checked under the child map it runs with.
+        let report = nika_check::check_composed_connected(
+            &workflow,
+            &logical,
+            &mut |path| {
+                self.snapshot
+                    .text(path)
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("captured world has no unit `{path}`"))
+            },
+            &nika_check::ConnectionMap::for_child(),
+        );
         if !report.is_clean() {
             let (code, detail) = first_finding(&report);
             return Err(refusal(
@@ -1314,6 +1361,10 @@ impl ChildRunner for ServiceExecutionDriver {
             let runtime = self
                 .base_runtime(model, caps, run, self.child_config(run))
                 .map_err(|error| refusal("NIKA-COMP-001", format!("child runtime: {error}")))?
+                // Children are not wired to the project's connections yet (ADR-157): checked
+                // with no map, a child runs with none, so check and run judge it alike.
+                .with_connections(nika_check::ConnectionMap::for_child())
+                .with_withheld(self.withheld.clone())
                 .with_var_overrides(call.args.clone().into_iter().collect())
                 .with_max_cost_usd(call.remaining_budget_usd)
                 .with_source_sha256(sha256_hex(source.as_bytes()))
@@ -1327,6 +1378,7 @@ impl ChildRunner for ServiceExecutionDriver {
                     .ok_or_else(|| format!("captured world has no unit `{skill}`"))
             };
             let mut child_driver = self.clone();
+            child_driver.connections = nika_check::ConnectionMap::for_child();
             child_driver.root_logical.clone_from(&logical);
             child_driver.root_source.clone_from(&source);
             child_driver.workflow.clone_from(&workflow);
@@ -1553,6 +1605,23 @@ fn first_failure(outcome: &RunOutcome) -> (String, String) {
         "NIKA-COMP-001".to_owned(),
         "child run failed without a task error".to_owned(),
     )
+}
+
+/// The roots a door's run reads against (ADR-157): the display root (a server's held project, the
+/// CLI's working directory or workflow folder, a room), the workflow file's own folder, and, on
+/// the local surface, the working directory the builtins and the exec jail resolve against.
+fn door_roots(display_root: &Path, root_logical: &str, surface: DriverSurface) -> Vec<PathBuf> {
+    let mut roots = vec![display_root.to_path_buf()];
+    roots.extend(
+        display_root
+            .join(root_logical)
+            .parent()
+            .map(Path::to_path_buf),
+    );
+    if matches!(surface, DriverSurface::Local) {
+        roots.extend(std::env::current_dir().ok());
+    }
+    roots
 }
 
 #[cfg(test)]

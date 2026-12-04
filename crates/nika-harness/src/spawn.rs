@@ -276,6 +276,12 @@ pub struct HarnessAdapter {
     /// Kept crate-private: registry rows own this evidence; local-dev
     /// declarations remain honest without inventing a vendor dialect.
     pub(crate) command_shape_probe: Option<CommandShapeProbe>,
+    /// Where the application keeps the images of one session, below the home its process runs
+    /// with (`/`-separated plain components; the session's id is the next one): a task that
+    /// declares `images:` reads it after its turns (spec 02 §Harness images ·
+    /// `crate::session_folder`). Kept crate-private: only a registry row names one, measured,
+    /// and only for a folder that holds the files of one session.
+    pub(crate) session_image_folder: Option<&'static str>,
 }
 
 impl HarnessAdapter {
@@ -309,6 +315,7 @@ impl HarnessAdapter {
             version_args: vec!["--version".to_owned()],
             probe_via_handshake: false,
             command_shape_probe: None,
+            session_image_folder: None,
         })
     }
 
@@ -394,6 +401,14 @@ impl HarnessAdapter {
         });
         self
     }
+
+    /// Name the folder, below the application's home, that holds one folder per session, each
+    /// named by the session's id (see [`Self::session_image_folder`]).
+    #[must_use]
+    pub(crate) fn with_session_image_folder(mut self, below_home: &'static str) -> Self {
+        self.session_image_folder = Some(below_home);
+        self
+    }
 }
 
 /// A spawned, session-ready harness — `AgentBackend` over the
@@ -409,6 +424,9 @@ pub struct SpawnedHarness {
     hosts: crate::hosts::Hosts,
     /// What this seat's first good proof established, shared by its clones (NIK-385).
     proven: Proven,
+    /// The home the adapter runs with, set by a test that reads its session folder from a
+    /// home of its own; `None` keeps the composed environment's `HOME`.
+    home: Option<std::path::PathBuf>,
 }
 
 /// The environment a proven profile runs with, as `(name, value)` pairs.
@@ -583,7 +601,17 @@ impl SpawnedHarness {
             completion: None,
             hosts: crate::hosts::Hosts::from_env(),
             proven: Proven::default(),
+            home: None,
         }
+    }
+
+    /// The same seat under its own home: its adapter runs with `HOME` set to `home`, and its
+    /// session folder is read there.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_home(mut self, home: &std::path::Path) -> Self {
+        self.home = Some(home.to_path_buf());
+        self
     }
 
     /// The same seat under an explicit host switch: a test that starts its own stub under a
@@ -665,7 +693,26 @@ impl SpawnedHarness {
             env.insert(name.to_owned(), value.to_owned());
         }
         env.extend(profile_env.iter().cloned());
+        if let Some(home) = &self.home {
+            env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        }
         env
+    }
+
+    /// Where this row's application keeps a session's images, under the `HOME` its process is
+    /// given, when the row names such a folder and that environment holds a home.
+    fn session_folder(
+        &self,
+        profile_env: &[(String, String)],
+    ) -> Option<crate::session_folder::SessionFolder> {
+        let below_home = self.adapter.session_image_folder?;
+        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let home = self.session_env(&parent, profile_env).remove("HOME")?;
+        Some(crate::session_folder::SessionFolder {
+            seat: self.adapter.id.clone(),
+            home: std::path::PathBuf::from(home),
+            below_home,
+        })
     }
 
     /// Spawn the adapter child — piped stdio · composed env ·
@@ -969,6 +1016,8 @@ impl SpawnedHarness {
         // contract.
         let (completion, marks) = (self.completion, call.map(|(_, marks)| marks));
         let meta = self.session_meta();
+        let folder = self.session_folder(&profile_env);
+        let start = start.map(|start| start.with_session_folder(folder));
         let session = crate::client::drive_profile(
             stdout, stdin, request, idle, completion, marks, meta, start,
         );
@@ -1770,6 +1819,14 @@ mod deadline_tests;
 #[cfg(unix)]
 mod session_group_tests;
 
+/// The Antigravity row's session folder, read after the turns of a task that declares `images:`.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_folder_tests;
+/// The Antigravity row's image requests, and the image read from its folder that names one.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_request_tests;
 /// The Antigravity row started as a process: its sessions know the row they run.
 #[cfg(test)]
 #[cfg(unix)]

@@ -244,7 +244,13 @@ fn verb_help(num: u16) -> &'static str {
             "The agent's final message stopped at the output cap (`max_tokens`): it is cut, not a completion. Raise the turn's `max_tokens`, or recover the partial message from error.details.partial_output through `on_error:`."
         }
         471 => {
-            "The task declares `images: { save: }` and its agent session delivered no image bytes (none generated, or only a path the application reported, which is never opened). Ask for an image in the prompt, or drop `save:` and read `.output.images` when none is expected."
+            "The task declares `images: { save: }` and its agent session delivered no image bytes (none generated, or only a path the application reported, which is never opened), more than the four images a save writes, or, on a seat whose images are read from its session folder, a session id that names no folder. Ask for an image in the prompt, ask for at most four, or drop `save:` and read `.output.images` when none is expected."
+        }
+        472 => {
+            "The task declares `images: { save: }` and an image's bytes are not the type the save path's extension names (a JPEG under `.png`): nothing is written, and the bytes are never converted. Name the path with the extension of the type the route draws (`.jpg` for a JPEG), or ask for that type in the prompt."
+        }
+        473 => {
+            "Under a cost cap the agent asked for an `mcp:` call that reads unpriced: the engine neither runs its server local (jailed with no network grant) nor holds a price for it, so the cap cannot bound it and nothing was sent. Narrow the agent's `tools:` to `mcp:` tools the engine prices, has declared free or runs local (a stdio entry with no `network` grant), run with no cap, or recover the partial output from error.details.partial_output through `on_error:`."
         }
         _ => "Verb execution failed. Check the task definition against the spec for this verb.",
     }
@@ -585,6 +591,19 @@ fn builtin_code_name(code: &str) -> Option<(String, String)> {
         .then(|| (name.to_ascii_lowercase(), num.to_owned()))
 }
 
+/// `NIKA-BUILTIN-FETCH-002`: a fetch that names a project connection and cannot be bound
+/// (ADR-157), at check or, where connections are not bound yet, before the request.
+const FETCH_002: &str = "  A `nika:fetch` that names a project connection (`connection:` with `path:`) \
+             cannot be bound. At check: `connection` with `url` (they are exclusive), \
+             `connection` without `path` or `path` without `connection`, a `path` that does \
+             not start with a literal `/`, `traverse` with `connection` (a connection does not \
+             crawl), and a connection the governing `nika.yaml` does not declare, or no \
+             project file reachable from the workflow file's own directory up.\n\n  \
+             This engine does not bind project connections yet in an `agent:` task's tool \
+             loop or in a child workflow: a connection fetch there is refused with this code \
+             before any request. Call the connection from an `invoke:` task of the workflow \
+             the project governs, and pass the child or the agent what it needs.\n";
+
 /// The per-code contract lessons (kept beside the namespace voice so
 /// CLI and MCP explain teach identically). Only the codes whose cause
 /// and exits are STABLE spec surface earn an entry — everything else
@@ -604,6 +623,7 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              read the runtime message for the specific cause. The expression \
              must emit exactly one JSON value; wrap a stream in `[ ... ]`.\n",
         ),
+        ("fetch", "002") => Some(FETCH_002),
         ("validate", "001") => Some(
             "  `nika:validate` received invalid arguments or an invalid JSON Schema. \
              With `format: json` (the default), `data:` is a JSON value, never \

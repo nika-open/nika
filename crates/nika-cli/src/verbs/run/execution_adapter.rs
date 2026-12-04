@@ -13,6 +13,9 @@ pub(super) struct AdmittedWorld {
     pub(super) trace_id: nika_types::id::TraceId,
     pub(super) snapshot_digest: String,
     snapshot: nika_execution::ExecutionSnapshot,
+    /// The project's connections the admission checked under (ADR-157): a readmitted leg is
+    /// checked under the same map.
+    connections: nika_check::ConnectionMap,
     probes: Vec<nika_providers::probe::ProviderProbe>,
     display_root: std::path::PathBuf,
     task_scope: Option<String>,
@@ -42,6 +45,7 @@ impl AdmittedWorld {
         let trace_id = context.trace_id();
         let snapshot_digest = context.snapshot().digest().to_owned();
         let snapshot = context.snapshot().clone();
+        let connections = context.connections().clone();
         let driver = nika_service_execution::ServiceExecutionDriver::for_local_interface(
             context,
             display_root.clone(),
@@ -57,6 +61,7 @@ impl AdmittedWorld {
             trace_id,
             snapshot_digest,
             snapshot,
+            connections,
             probes: probes.to_vec(),
             display_root,
             task_scope: None,
@@ -88,10 +93,11 @@ impl AdmittedWorld {
     ) -> Result<(nika_execution::ExecutionSession, Self), Box<RunVerdict>> {
         let service = nika_execution::ExecutionService::default();
         let admitted = service
-            .readmit_snapshot_with_model_override_over(
+            .readmit_connected(
                 self.snapshot.clone(),
                 model_override,
                 &self.probes,
+                &self.connections,
             )
             .map_err(|error| Box::new(admission_refusal(&error, output_json)))?;
         let session = service.begin(admitted);
@@ -355,16 +361,18 @@ fn admit_source_over(
     model_override: Option<&str>,
     probes: &[nika_providers::probe::ProviderProbe],
 ) -> Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError> {
+    // The project's connections (ADR-157), from the one discovery `nika check` calls: the run
+    // judges the same map (stdin has no directory, so no project).
+    let connections = nika_runtime::connections::discover_for_workflow(source.logical_path());
     if source.logical_path() == "-" {
-        service.admit_root_bytes_with_model_override_over(
-            project,
-            root,
-            source.source().as_bytes(),
+        service.admit_root_bytes_connected(
+            (project, root, source.source().as_bytes()),
             model_override,
             probes,
+            &connections,
         )
     } else {
-        service.admit_with_model_override_over(project, root, model_override, probes)
+        service.admit_connected((project, root), model_override, probes, &connections)
     }
 }
 

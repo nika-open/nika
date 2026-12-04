@@ -31,7 +31,7 @@ use super::{CheckReport, FindingSeverity};
 pub struct UnifiedFinding {
     /// The class slug (`conformance` · `secret_leak` · `secret_egress` ·
     /// `literal_credential` ·
-    /// `capability_escape` · `exec_floor` · `permit_taint` · `data_sink` ·
+    /// `capability_escape` · `exec_floor` · `permit_taint` · `data_sink` · `connection` ·
     /// `consent` · `trifecta` · `schema_type` · `gate` ·
     /// `run_decl` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
     /// `unknown_tool` ·
@@ -147,7 +147,7 @@ fn fold_composition(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 ///   clears, the destination is decided and the grant is the repair, unless
 ///   another secret the request carries is not cleared for that host
 ///   ([`crate::destination`]).
-fn leak_fix(l: &SecretLeak) -> String {
+fn leak_fix(l: &SecretLeak, connections: &crate::ConnectionLane) -> String {
     use super::declass::LeakReason as R;
     let secret = &l.secret;
     let task = &l.task;
@@ -155,6 +155,9 @@ fn leak_fix(l: &SecretLeak) -> String {
         l.reason,
         R::ModelRoute | R::WorkingDirectory | R::ImageSavePath | R::ToolPath
     );
+    if let Some(fix) = (!route).then(|| connection_fix(l, connections)).flatten() {
+        return fix;
+    }
     if let Some(carrier) = l.carrier.as_ref().filter(|_| !route) {
         return carried_fix(task, secret, carrier);
     }
@@ -362,6 +365,21 @@ fn self_destination_fix(l: &SecretLeak) -> String {
     )
 }
 
+/// ADR-157 §6: a secret a fetch sent in a header taints its response, and a project connection
+/// sends the key itself, so its response carries none. When the leak rides such a fetch's record,
+/// the connection is offered first and the carried repair (the rule kept, a guard or an order)
+/// second: a repair never widens the rule. `None` when no connection would serve the carrier.
+fn connection_fix(l: &SecretLeak, connections: &crate::ConnectionLane) -> Option<String> {
+    let offer = (connections.connection_offers.iter())
+        .find(|offer| l.carrier.as_deref() == Some(offer.task.as_str()))?;
+    let kept = carried_fix(&l.task, &l.secret, &offer.task);
+    Some(format!(
+        "fix: {} · or {}",
+        offer.repair(),
+        kept.trim_start_matches("fix: ")
+    ))
+}
+
 /// The repair for a secret that reaches `task` through `carrier`'s record:
 /// keep the rule, read the record only where no value crosses.
 fn carried_fix(task: &str, secret: &str, carrier: &str) -> String {
@@ -386,7 +404,7 @@ fn push_secret_rows(out: &mut Vec<UnifiedFinding>, report: &CheckReport) {
                 l.sink,
                 l.task,
                 l.trace,
-                leak_fix(l)
+                leak_fix(l, &report.connections)
             ),
         );
         // W4 (spec 10): the flow refusal carries its wire code — the
@@ -520,6 +538,7 @@ pub(super) fn collect(report: &CheckReport) -> Vec<UnifiedFinding> {
     fold_idle_doors(report, &mut out);
     fold_permit_taints(report, &mut out);
     fold_sink_findings(report, &mut out);
+    fold_connection_findings(report, &mut out);
     fold_exec_floor(report, &mut out);
     fold_consent(report, &mut out);
     fold_trifecta(report, &mut out);
@@ -619,6 +638,24 @@ fn fold_sink_findings(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
         f.code = Some(code.to_owned());
         f.docs_url = Some(format!("{}/{code}", super::ERROR_DOCS_BASE));
         f.task = Some(s.task.clone());
+        out.push(f);
+    }
+}
+
+/// The project connection class (ADR-157): the detail names what the fetch does, the fix the
+/// repair; the code is the finding's own.
+fn fold_connection_findings(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
+    for c in &report.connections.connection_findings {
+        let mut f = UnifiedFinding::new(
+            "connection",
+            "CONNECTIONS",
+            // A task's finding names the task; a site's (a permit, a secret, a child) names
+            // the site, never as a task.
+            format!("{} ({}) — fix: {}", c.detail, c.place(), c.fix),
+        );
+        f.code = Some(c.code.to_owned());
+        f.docs_url = Some(format!("{}/{}", super::ERROR_DOCS_BASE, c.code));
+        f.task.clone_from(&c.task);
         out.push(f);
     }
 }

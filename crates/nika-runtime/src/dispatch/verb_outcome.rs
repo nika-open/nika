@@ -247,10 +247,16 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
     });
     split.seat = out.seat.map(seat_facts);
     let split = split.carried();
-    // C-D3 · a paid media tool call that billed with no reported spend is
-    // outside `cost_usd`: named on the frame when the LLM leg is priced, and
-    // counted per call by the ledger.
-    let tools_unpriced = out.tools_unpriced.first().copied();
+    // C-D3 · a paid media tool call that billed with no reported spend, and
+    // an `mcp:` call that reads local or unpriced (spec 02 §The cost of an MCP
+    // call), is outside `cost_usd`: counted per call by the ledger, and one
+    // reason is named on the frame, the first a USD cap meters whatever the
+    // order of the calls ([`UnpricedReason::named`]).
+    let unpriced = UnpricedReason::named(
+        llm_unpriced
+            .into_iter()
+            .chain(out.tools_unpriced.iter().copied()),
+    );
     let mut dispatched = Dispatched::ok_metered(
         note,
         value,
@@ -258,7 +264,7 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
         None,
         cost_usd,
         out.model_resolved.clone(),
-        llm_unpriced.or(tools_unpriced),
+        unpriced,
     )
     .with_usage(split)
     .with_access(access.map(|lane| lane.with_selection(out.selection)));

@@ -174,6 +174,15 @@ pub(super) struct Resolved {
     pub(super) findings: Vec<CompositionFinding>,
     /// Every direct `invoke: workflow:` call, in task order.
     pub(super) calls: Vec<crate::ComposedCall>,
+    /// The child workflows the walk read that call a project connection: not wired yet, so the
+    /// check refuses them as the run's admission does (ADR-157).
+    pub(super) connection_children: Vec<String>,
+    /// Each child workflow the walk read, with its own `secrets:` (judged against the root
+    /// project's connections: a child may not hold a connection's store either).
+    pub(super) child_secrets: Vec<(String, crate::connections::Secrets)>,
+    /// Each child workflow the walk read, with its own `permits.env` passthrough (judged against
+    /// the root project's connections the same way).
+    pub(super) child_env: Vec<(String, Vec<String>)>,
 }
 
 /// The RESOLVED half — walks the call graph through the injected reader.
@@ -230,10 +239,28 @@ pub(super) fn scan_resolved_with(
             files.compose_child(id, child);
         }
     }
+    let child_secrets = (walker.parsed.iter())
+        .map(|(id, child)| (id.clone(), child.secrets.clone()))
+        .collect();
+    let child_env = (walker.parsed.iter())
+        .map(|(id, child)| {
+            let names = (child.permits.as_ref())
+                .map(|p| p.value.env_passthrough().to_vec())
+                .unwrap_or_default();
+            (id.clone(), names)
+        })
+        .collect();
+    let connection_children = (walker.parsed.iter())
+        .filter(|(_, child)| crate::connections::names_a_connection(child))
+        .map(|(id, _)| id.clone())
+        .collect();
     let calls = super::composed_call::resolve(wf, root, &mut walker);
     Resolved {
         findings: out,
         calls,
+        connection_children,
+        child_secrets,
+        child_env,
     }
 }
 

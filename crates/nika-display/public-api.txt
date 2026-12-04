@@ -893,6 +893,7 @@ impl<T> zvariant::optional::NoneValue for nika_display::check_render::VerdictLay
 pub type nika_display::check_render::VerdictLayers::NoneType = T
 pub fn nika_display::check_render::VerdictLayers::null_value() -> T
 pub fn nika_display::check_render::boundary_clauses(report: &nika_check::CheckReport) -> (alloc::string::String, alloc::string::String)
+pub fn nika_display::check_render::connections(out: &mut alloc::string::String, report: &nika_check::CheckReport, t: nika_display::theme::Theme)
 pub fn nika_display::check_render::host_voice_unpriced(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<&'static str>
 pub fn nika_display::check_render::mark(theme: nika_display::theme::Theme, ok: bool) -> alloc::string::String
 pub fn nika_display::check_render::permits(out: &mut alloc::string::String, report: &nika_check::CheckReport, wf: &nika_schema::raw::workflow::RawWorkflow, t: nika_display::theme::Theme)
@@ -2672,6 +2673,7 @@ pub fn nika_display::project_render::verdict(path: &str, name: &str, governs: &s
 pub mod nika_display::render
 pub fn nika_display::render::frame(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::render::frame_with_outputs(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_display::render::is_format_char(c: char) -> bool
 pub fn nika_display::render::stream_header(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::render::stream_settled_line(view: &nika_display::state::RunView, task: &str, theme: &nika_display::theme::Theme, outputs: bool) -> core::option::Option<alloc::string::String>
 pub fn nika_display::render::stream_summary(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, notes: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>

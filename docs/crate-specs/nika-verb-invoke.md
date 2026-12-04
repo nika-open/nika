@@ -83,7 +83,32 @@ impl<T: ToolExecuteDyn + Send + Sync> InvokeVerb<T> {
     pub fn new(executor: Arc<T>) -> Self;
     pub async fn run(&self, input: InvokeInput) -> Result<InvokeOutput, VerbInvokeError>;
 }
+
+/// The spend a returned tool's own value reports, when the run counts it.
+pub fn reported_spend(tool: &str, value: &serde_json::Value) -> Option<f64>;
 ```
+
+`reported_spend` is the one reading of a tool's own cost figure, shared by
+the runtime's invoke path, the agent loop and the receipts below. A tool's
+own figure is spend only for the media builtins the engine bills
+(`nika:image_generate`, `nika:tts_generate`, which bill from the dated media
+table): their top-level finite, non-negative `cost_usd` counts. Every other
+tool's figure stays data in its value and never meters a run or spends its
+cost cap: what an `mcp:` tool reports about its own cost is its server's
+word, not a price, and a data builtin such as `nika:jq` only passes on what
+its input held.
+
+What an `mcp:` call costs is the engine's reading instead (spec 02 §The cost
+of an MCP call · 2026-12-04): `InvokeVerb::mcp_reading` asks the installed
+plane (`McpPlane::with_readings`) and answers `McpReading`: `Local`,
+`Priced`, `DeclaredFree`, `Unpriced`, or `Unread` with an `McpUnread` saying
+why the server could not be read (no plane, a plane with no readings, a
+server the registry does not name, a registry or lockfile that could not be
+read). A cap refuses every reading but `Local` and a price its reading holds
+(`refused_under_a_cap`); a price that is not finite and above zero for
+`Priced`, or not zero for `DeclaredFree`, reads unpriced.
+`VerbInvokeError::never_sent` tells a call that certainly reached no tool
+(an unresolved id, a call stopped before it was sent), which counts nothing.
 
 ## §2 · Error model (one-voice · vector 37)
 
@@ -157,6 +182,9 @@ proptest · tokio (test rt)  # + an inline mock ToolExecute
 2026-10-12  the stop seam — `install_run_stop`, `McpPlane::stoppable`,
               `InvokeInput::stopped` (`StoppedCallSlot`): the operator's Stop
               and a task `timeout:` stop an `mcp:` call (§0 item 5).
+2026-12-03  `reported_spend`: a tool's own `cost_usd` is spend only for the
+              media builtins the engine bills; every other tool's figure,
+              an `mcp:` tool's included, stays data (§1, the receipts below).
 ```
 
 ## Stopped-call collection
@@ -166,14 +194,17 @@ witness to the caller's longer-lived parent. `snapshot` returns all retained
 witnesses without consuming them; the existing `take` remains a one-shot local
 read. A returned stopped MCP result is recorded only when its typed tool/call ID
 match the physical call. Poll and drop take a ready result under the worker's
-handoff lock, preserving its exact Stop metadata or finite non-negative success
-`cost_usd` even without a final poll. Only an unresolved drop cancels the token
+handoff lock, preserving its exact Stop metadata or, for a billed media
+builtin, the finite non-negative success `cost_usd` even without a final
+poll. Only an unresolved drop cancels the token
 and records `unknown` if begun, `not_sent` otherwise. One physical completion
 has one receipt owner; later drop cannot record or charge it twice. Reusing a
 textual call ID on a distinct physical turn does not suppress that later cost.
 
-`reported_cost_usd` exposes only the retained numeric cost subtotal: a
-success's `cost_usd`, and the priced part of what a failed call had already
+`reported_cost_usd` exposes only the retained numeric cost subtotal: a billed
+media builtin's success `cost_usd` (`reported_spend`; any other tool's own
+figure, an `mcp:` tool's included, is never one), and the priced part of what
+a failed call had already
 billed (its error's typed `ToolErrorDetails::spent`, which can only tighten a
 cost cap); foreign Stop metadata and arbitrary result text add no Stop
 control or cost report. Inline executor completions record the same

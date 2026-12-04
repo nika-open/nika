@@ -422,10 +422,12 @@ pub nika_kernel_runtime::tool_executor::ToolCall::id: nika_kernel_runtime::tool_
 pub nika_kernel_runtime::tool_executor::ToolCall::input: serde_json::value::Value
 pub nika_kernel_runtime::tool_executor::ToolCall::name: alloc::string::String
 impl nika_kernel_runtime::tool_executor::ToolCall
+pub const fn nika_kernel_runtime::tool_executor::ToolCall::connection(&self) -> core::option::Option<&nika_kernel_core::io::http::CallConnection>
 pub const fn nika_kernel_runtime::tool_executor::ToolCall::deadline(&self) -> core::option::Option<core::time::Duration>
 pub fn nika_kernel_runtime::tool_executor::ToolCall::new(id: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>, input: serde_json::value::Value) -> Self
 pub const fn nika_kernel_runtime::tool_executor::ToolCall::run_start(&self) -> core::option::Option<nika_kernel_runtime::tool_executor::ToolRunStart>
 pub const fn nika_kernel_runtime::tool_executor::ToolCall::secrets(&self) -> &nika_kernel_core::io::http::RequestSecrets
+pub fn nika_kernel_runtime::tool_executor::ToolCall::with_connection(self, connection: core::option::Option<nika_kernel_core::io::http::CallConnection>) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolCall::with_deadline(self, deadline: core::time::Duration) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolCall::with_run_start(self, run_start: nika_kernel_runtime::tool_executor::ToolRunStart) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolCall::with_secrets(self, secrets: nika_kernel_core::io::http::RequestSecrets) -> Self

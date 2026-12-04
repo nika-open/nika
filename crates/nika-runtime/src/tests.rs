@@ -25,6 +25,8 @@ mod harness_confinement;
 #[cfg(feature = "access-harness")]
 mod harness_failed_usage;
 #[cfg(feature = "access-harness")]
+mod harness_image_requests;
+#[cfg(feature = "access-harness")]
 mod harness_image_room;
 #[cfg(feature = "access-harness")]
 mod harness_image_values;

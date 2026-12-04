@@ -68,29 +68,57 @@ impl<'a, F> JudgedFs<'a, F> {
 }
 
 impl<F: FsReadDyn> JudgedFs<'_, F> {
-    /// The judged read. An UNDECLARED boundary judges nothing, so nothing
-    /// is pinned either: delegate verbatim (the pre-permits floor · this
+    /// The judged read. A DECLARED boundary is judged at open time and
+    /// pinned. An UNDECLARED boundary judges no glob: when it withholds
+    /// nothing, the read delegates verbatim (the pre-permits floor · this
     /// is also what keeps a virtual mock fs byte-identical, its paths
-    /// having no real disk to open).
+    /// having no real disk to open); when it withholds a credential store,
+    /// the read is judged on the file it opened ([`Self::read_withheld`]).
     async fn read_bytes(&self, path: &Path) -> Result<Bytes, FsError> {
-        if !self.boundary.is_declared() {
-            return self.inner.read(path).await;
+        if self.boundary.is_declared() {
+            return self.read_pinned(path).await.map_err(PinError::into_fs);
         }
-        self.read_pinned(path).await.map_err(PinError::into_fs)
+        match self.read_withheld(path).await? {
+            Some(bytes) => Ok(bytes),
+            None => self.inner.read(path).await,
+        }
     }
 
     /// The judged string read · same delegation law, then the pinned
     /// bytes decoded (non-UTF-8 stays the `InvalidData` class the ops
     /// already map, e.g. `NIKA-BUILTIN-READ-003`).
     async fn read_string(&self, path: &Path) -> Result<String, FsError> {
-        if !self.boundary.is_declared() {
-            return self.inner.read_to_string(path).await;
-        }
-        let bytes = self.read_bytes(path).await?;
+        let bytes = if self.boundary.is_declared() {
+            self.read_pinned(path).await.map_err(PinError::into_fs)?
+        } else {
+            match self.read_withheld(path).await? {
+                Some(bytes) => bytes,
+                None => return self.inner.read_to_string(path).await,
+            }
+        };
         String::from_utf8(bytes.to_vec()).map_err(|e| FsError::InvalidData {
             path: path.display().to_string(),
             reason: e.to_string(),
         })
+    }
+
+    /// The read under an UNDECLARED boundary that withholds a credential
+    /// store (ADR-157): the name is judged against the withheld stores, read
+    /// through the backend's pin, and the file the pin OPENED is judged on
+    /// its identity, so an ancestor swapped between the judgment and the
+    /// open cannot land the read on a credential file. A symlinked name is
+    /// still followed, its target judged the same way. `Ok(None)` when the
+    /// boundary withholds nothing, or when the backend has no pin (a virtual
+    /// backend has no disk to swap): the caller then reads as before.
+    async fn read_withheld(&self, path: &Path) -> Result<Option<Bytes>, FsError> {
+        if !self.boundary.withholds() {
+            return Ok(None);
+        }
+        match self.read_pinned(path).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(PinError::Fs(FsError::PinUnavailable { .. })) => Ok(None),
+            Err(other) => Err(other.into_fs()),
+        }
     }
 
     /// The pinned read: re-judge at open time, then the backend's own pin
@@ -106,8 +134,15 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
         let mut current = path.to_path_buf();
         let mut hops = 0u8;
         loop {
-            match self.inner.read_pinned(&current).await {
-                Ok(bytes) => return Ok(bytes),
+            match self.inner.read_pinned_identified(&current).await {
+                Ok((bytes, identity)) => {
+                    // The open is judged again on the handle: an ancestor swapped between the
+                    // judgment and the open cannot land the read on a credential file.
+                    self.boundary
+                        .refuse_opened(&current, identity)
+                        .map_err(PinError::Denied)?;
+                    return Ok(bytes);
+                }
                 Err(FsError::SymlinkRefused { .. }) => {
                     if hops == MAX_HOPS {
                         return Err(PinError::Denied(storm_refusal(path)));
@@ -237,16 +272,25 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
 
     /// The contained read: the same at-open re-judgment as every judged read, then the
     /// backend's own contained walk, which refuses a link at any component rather than
-    /// resolving it, so there is no resolve-and-re-judge loop. An undeclared boundary judges
-    /// nothing and the walk still refuses every link.
+    /// resolving it, so there is no resolve-and-re-judge loop. The withheld credential stores
+    /// are judged whether or not a boundary is declared (ADR-157): by name before the walk, then
+    /// on the identity of the file the walk OPENED, so a name swapped between the two (a hard
+    /// link renamed in, a parent folder swapped) or a handle on procfs while the environment is
+    /// withheld is refused, and its bytes never come back.
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
-        if self.boundary.is_declared() {
-            self.boundary
-                .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Read)
-                .await
-                .map_err(|denied| PinError::Denied(denied).into_fs())?;
-        }
-        self.inner.read_contained(path, limit).await
+        let refused = |denied| PinError::Denied(denied).into_fs();
+        (self.boundary)
+            .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Read)
+            .await
+            .map_err(refused)?;
+        let (read, identity) = self.inner.read_contained_identified(path, limit).await?;
+        self.boundary
+            .refuse_unidentified(path, identity)
+            .map_err(refused)?;
+        self.boundary
+            .refuse_opened(path, identity)
+            .map_err(refused)?;
+        Ok(read)
     }
 }
 
@@ -592,6 +636,131 @@ mod tests {
         }
     }
 
+    /// A backend whose open lands on another file than the name judged (an ancestor swapped
+    /// between the judgment and the open): it hands back the identity of the file it opened.
+    struct OpensElsewhere(Option<(u64, u64)>);
+
+    impl FsReadDyn for OpensElsewhere {
+        async fn read(&self, _: &Path) -> Result<Bytes, FsError> {
+            Ok(Bytes::from_static(b"operator-key"))
+        }
+
+        async fn read_to_string(&self, _: &Path) -> Result<String, FsError> {
+            Ok("operator-key".to_owned())
+        }
+
+        async fn exists(&self, _: &Path) -> bool {
+            true
+        }
+
+        async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+            Ok(path.to_path_buf())
+        }
+
+        async fn read_pinned_identified(
+            &self,
+            _: &Path,
+        ) -> Result<(Bytes, Option<(u64, u64)>), FsError> {
+            Ok((Bytes::from_static(b"operator-key"), self.0))
+        }
+
+        async fn read_contained_identified(
+            &self,
+            _: &Path,
+            _: u64,
+        ) -> Result<(BoundedRead, Option<(u64, u64)>), FsError> {
+            let read = BoundedRead::Whole(Bytes::from_static(b"operator-key"));
+            Ok((read, self.0))
+        }
+    }
+
+    /// ADR-157 · a read judged clean whose OPEN lands on a withheld credential file is refused
+    /// on the identity of the open handle, and its bytes never come back; an open that lands on
+    /// any other file reads as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_open_that_lands_on_a_withheld_file_is_refused() {
+        let scratch = Scratch::new();
+        let credential = crate::permits::WithheldFile::of(&scratch.root.join("oob/secret.txt"));
+        let identity = credential.identity();
+        assert!(
+            identity.is_some(),
+            "a unix volume gives the credential an identity"
+        );
+        let boundary = scratch.boundary().withholding(vec![credential], false);
+        let judged = scratch.root.join("allowed/real.txt");
+        let refused = JudgedFs::new(&OpensElsewhere(identity), &boundary)
+            .read(&judged)
+            .await;
+        assert!(
+            matches!(&refused, Err(FsError::Io { reason }) if reason.contains("NIKA-AUTH-012")),
+            "{refused:?}"
+        );
+        let elsewhere = JudgedFs::new(&OpensElsewhere(Some((1, 1))), &boundary)
+            .read(&judged)
+            .await;
+        assert!(elsewhere.is_ok(), "{elsewhere:?}");
+    }
+
+    /// ADR-157 · the same open under an UNDECLARED boundary: no glob is judged, but a withheld
+    /// credential file still is, on the identity of the open handle, for both read forms.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_undeclared_read_that_lands_on_a_withheld_file_is_refused() {
+        let scratch = Scratch::new();
+        let credential = crate::permits::WithheldFile::of(&scratch.root.join("oob/secret.txt"));
+        let identity = credential.identity();
+        assert!(
+            identity.is_some(),
+            "a unix volume gives the credential an identity"
+        );
+        let boundary = FsBoundary::unbounded().withholding(vec![credential], false);
+        assert!(!boundary.is_declared());
+        let judged = scratch.root.join("allowed/real.txt");
+        let lands = OpensElsewhere(identity);
+        let refused = JudgedFs::new(&lands, &boundary).read(&judged).await;
+        assert!(
+            matches!(&refused, Err(FsError::Io { reason }) if reason.contains("NIKA-AUTH-012")),
+            "{refused:?}"
+        );
+        let refused = JudgedFs::new(&lands, &boundary)
+            .read_to_string(&judged)
+            .await;
+        assert!(
+            matches!(&refused, Err(FsError::Io { reason }) if reason.contains("NIKA-AUTH-012")),
+            "{refused:?}"
+        );
+        let elsewhere = JudgedFs::new(&OpensElsewhere(Some((1, 1))), &boundary)
+            .read(&judged)
+            .await;
+        assert!(
+            matches!(&elsewhere, Ok(bytes) if &bytes[..] == b"operator-key"),
+            "{elsewhere:?}"
+        );
+    }
+
+    /// A virtual backend has no pin and no disk to swap: under an undeclared boundary that
+    /// withholds a file, its read is served as before.
+    #[tokio::test]
+    async fn an_undeclared_read_over_a_backend_without_a_pin_still_reads() {
+        let scratch = Scratch::new();
+        let credential = crate::permits::WithheldFile::of(&scratch.root.join("oob/secret.txt"));
+        let boundary = FsBoundary::unbounded().withholding(vec![credential], true);
+        let judged = JudgedFs::new(&VirtualFs, &boundary);
+        let bytes = judged.read(Path::new("/nika-virtual-room/data.txt")).await;
+        assert!(
+            matches!(&bytes, Ok(served) if &served[..] == b"virtual-bytes"),
+            "{bytes:?}"
+        );
+        let text = judged
+            .read_to_string(Path::new("/nika-virtual-room/data.txt"))
+            .await;
+        assert!(
+            matches!(&text, Ok(served) if served == "virtual-bytes"),
+            "{text:?}"
+        );
+    }
+
     #[tokio::test]
     async fn a_backend_without_a_pin_refuses_a_declared_read_typed() {
         let fs = VirtualFs;
@@ -688,5 +857,95 @@ mod tests {
             .await;
         let text = format!("{read:?}");
         assert!(read.is_err() && text.contains(SEC_DENIED), "{text}");
+    }
+
+    /// ADR-157 · the contained read is judged on the open handle as every judged read is,
+    /// declared boundary or not: a walk whose open lands on a withheld credential file (a hard
+    /// link renamed onto the judged name under the read) is refused, and so is one that lands on
+    /// procfs, whatever mount it is, while the environment is withheld; neither hands its bytes
+    /// back. An open that lands on any other file reads as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_contained_read_is_judged_on_the_file_it_opened() {
+        let scratch = Scratch::new();
+        let credential = crate::permits::WithheldFile::of(&scratch.root.join("oob/secret.txt"));
+        let identity = credential.identity();
+        assert!(
+            identity.is_some(),
+            "a unix volume gives the credential an identity"
+        );
+        let judged = scratch.root.join("allowed/real.txt");
+        let procfs = Some((nika_kernel::fs::PROCFS_DEVICE, 5));
+        for boundary in [
+            scratch
+                .boundary()
+                .withholding(vec![credential.clone()], true),
+            FsBoundary::unbounded().withholding(vec![credential.clone()], true),
+        ] {
+            for lands in [identity, procfs] {
+                let read = JudgedFs::new(&OpensElsewhere(lands), &boundary)
+                    .read_contained(&judged, 64)
+                    .await;
+                let said = format!("{read:?}");
+                assert!(
+                    said.contains("NIKA-AUTH-012") && !said.contains("operator-key"),
+                    "{lands:?}: {said}"
+                );
+            }
+            let elsewhere = JudgedFs::new(&OpensElsewhere(Some((1, 1))), &boundary)
+                .read_contained(&judged, 64)
+                .await;
+            assert!(
+                matches!(&elsewhere, Ok(BoundedRead::Whole(bytes)) if &bytes[..] == b"operator-key"),
+                "{elsewhere:?}"
+            );
+            // A backend that cannot say which file it opened fails closed while a store is
+            // withheld.
+            let unidentified = JudgedFs::new(&OpensElsewhere(None), &boundary)
+                .read_contained(&judged, 64)
+                .await;
+            let said = format!("{unidentified:?}");
+            assert!(
+                said.contains("NIKA-AUTH-012") && said.contains("cannot be judged"),
+                "{said}"
+            );
+        }
+        // End to end, `nika:read` with a contained read reports the store's own code.
+        let boundary = FsBoundary::unbounded().withholding(vec![credential.clone()], true);
+        let args = (serde_json::json!({
+            "path": judged.display().to_string(), "binary": true,
+            crate::file::CONTAINED_READ_ARG: 64,
+        }))
+        .as_object()
+        .cloned()
+        .expect("an object literal");
+        let failure =
+            crate::file::read(&JudgedFs::new(&OpensElsewhere(identity), &boundary), &args)
+                .await
+                .expect_err("refused");
+        assert_eq!(failure.code, "NIKA-AUTH-012", "{}", failure.message);
+        // With nothing withheld, the same backend reads.
+        let open = FsBoundary::unbounded();
+        let read = JudgedFs::new(&OpensElsewhere(None), &open)
+            .read_contained(&judged, 64)
+            .await;
+        assert!(matches!(&read, Ok(BoundedRead::Whole(_))), "{read:?}");
+    }
+
+    /// The host backend hands back the identity of the file its contained walk opened: the
+    /// device and inode the file reports, so the judgment above compares real handles.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_host_contained_read_reports_the_opened_file() {
+        use std::os::unix::fs::MetadataExt as _;
+        let scratch = Disposable::new(&[("allowed/a.txt", "bytes")]);
+        let path = scratch.join("allowed/a.txt");
+        let meta = std::fs::metadata(&path).expect("metadata");
+        let (read, identity) = TokioFs
+            .read_contained_identified(&path, 64)
+            .await
+            .expect("read");
+        assert!(matches!(read, BoundedRead::Whole(ref bytes) if &bytes[..] == b"bytes"));
+        assert_eq!(identity, Some((meta.dev(), meta.ino())));
     }
 }

@@ -186,6 +186,20 @@ pub fn inline_literal_teaching(name: &str) -> String {
     )
 }
 
+/// The prefix the run names a project connection's credential under (ADR-157). No workflow
+/// declares a secret under it: the credential is never a workflow value.
+pub const CONNECTION_CREDENTIAL_PREFIX: &str = "connection:";
+
+/// A `secrets:` name under [`CONNECTION_CREDENTIAL_PREFIX`] (NIKA-PARSE-014).
+#[must_use]
+pub fn reserved_connection_name_teaching(name: &str) -> String {
+    format!(
+        "secret `{name}` uses the prefix `connection:`, which names the credentials of the \
+         project's connections — no workflow declares or reads one; rename the secret, or call \
+         the API through its connection (`connection:` with `path:` on `nika:fetch`)"
+    )
+}
+
 /// No `source:` — the provenance is explicit, never defaulted (R8). The
 /// teaching names the contract's sources only: spec 01 §secrets withdrew
 /// `vault`, which no engine resolves.

@@ -54,6 +54,8 @@ pub nika_runtime_laws::errors::RuntimeError::CelEval::code: &'static str
 pub nika_runtime_laws::errors::RuntimeError::CelEval::message: alloc::string::String
 pub nika_runtime_laws::errors::RuntimeError::ContractViolation
 pub nika_runtime_laws::errors::RuntimeError::ContractViolation::message: alloc::string::String
+pub nika_runtime_laws::errors::RuntimeError::CredentialStoreReached
+pub nika_runtime_laws::errors::RuntimeError::CredentialStoreReached::detail: alloc::string::String
 pub nika_runtime_laws::errors::RuntimeError::Dataflow(nika_dataflow::errors::DataflowError)
 pub nika_runtime_laws::errors::RuntimeError::Decode
 pub nika_runtime_laws::errors::RuntimeError::Decode::message: alloc::string::String

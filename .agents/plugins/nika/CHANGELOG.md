@@ -170,6 +170,16 @@ image bytes, so `images.save` keeps them, and four of four images took 23 s
 to 34 s with `openai/gpt-6-luna` at effort `low`. Antigravity's agent turn is
 fastest on `gemini-4-hydrogen`. Claude Code draws no raster image.
 
+The Antigravity recipe is now `agent.images.save` with a `.jpg` path: on a
+build after 0.126.1, Nika reads the image from the session's own folder once
+the turn has ended, so the path schema, the read grant on the brain folder,
+the freshness check and the copy through `nika:read` and `nika:write` are
+gone. Nika accepts a PNG, JPEG or WebP there, and the nine live renders were
+JPEGs, prompts that asked for a PNG included. The recipe's
+`max_tokens_total` is 200,000, because the seat reports the cached context
+it reads as input. A fifth image delivered to a save fails `NIKA-AGENT-007`
+on every seat.
+
 ## 0.126.1 — 2026-12-03
 
 Lockstep on the engine wave.

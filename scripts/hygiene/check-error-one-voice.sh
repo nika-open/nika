@@ -27,7 +27,7 @@ set -uo pipefail
 ENGINE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ENGINE_ROOT" || exit 2
 
-# shellcheck source=../ci/_lib.sh
+# shellcheck source=scripts/ci/_lib.sh
 . "$ENGINE_ROOT/scripts/ci/_lib.sh"
 
 ALLOWLIST="scripts/ci/error-one-voice-allowlist.tsv"

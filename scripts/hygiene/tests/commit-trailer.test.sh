@@ -61,7 +61,7 @@ expect_quiet() {
   printf '%s\n\n%s\n\n%s\n' "$SUBJECT" "$BODY" "$trailer" >"$f"
   local out
   out="$(bash "$HOOK" "$f" 2>&1)"
-  if printf '%s' "$out" | grep -qF -- "$needle"; then
+  if grep -qF -- "$needle" <<<"$out"; then
     fails=$((fails + 1))
     printf '  FAIL %s — the gate still says: %s\n' "$label" "$needle" >&2
   else

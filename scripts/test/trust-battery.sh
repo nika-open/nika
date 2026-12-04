@@ -63,9 +63,9 @@ say "── trust battery · $("$BIN" --version)"
 TRACE=$(/bin/ls -t .nika/traces/*.ndjson 2>/dev/null | head -1)
 [ -n "$TRACE" ] || fail "[T1] no trace recorded"
 OUT=$("$BIN" run wf.nika --resume "$TRACE" --color never 2>&1)
-printf '%s' "$OUT" | grep -q "cache hit" || fail "[T1] resume shows no visible cache hit"
+grep -q "cache hit" <<<"$OUT" || fail "[T1] resume shows no visible cache hit"
 OUT=$("$BIN" run wf.nika --resume "$TRACE" --from think --color never 2>&1)
-printf '%s' "$OUT" | grep -qE "1 skipped.*1 ran live|1 skipped.*2 ran live|ran live" \
+grep -qE "1 skipped.*1 ran live|1 skipped.*2 ran live|ran live" <<<"$OUT" \
   || fail "[T1] --from did not re-run the subtree: $OUT"
 
 # T2 · reproduce: two runs of the same workflow → REPRODUCED
@@ -74,7 +74,7 @@ T_OLD=$(/bin/ls -t .nika/traces/*.ndjson | tail -1)
 T_NEW=$(/bin/ls -t .nika/traces/*.ndjson | head -1)
 OUT=$("$BIN" trace reproduce "$T_OLD" "$T_NEW" 2>&1)
 RC=$?
-printf '%s' "$OUT" | grep -q "REPRODUCED" || fail "[T2] not REPRODUCED: $OUT"
+grep -q "REPRODUCED" <<<"$OUT" || fail "[T2] not REPRODUCED: $OUT"
 [ "$RC" -eq 0 ] || fail "[T2] reproduce exit $RC"
 
 # T3 · both chains verify (UNPIPED exits)

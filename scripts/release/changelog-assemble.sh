@@ -134,7 +134,7 @@ check() {
   while IFS= read -r frag; do
     [ -n "$frag" ] || continue
     base="$(basename "$frag")"
-    if ! printf '%s' "$base" | grep -qE "^[A-Za-z0-9][A-Za-z0-9._-]*\.($sec_alt)\.md$"; then
+    if ! grep -qE "^[A-Za-z0-9][A-Za-z0-9._-]*\.($sec_alt)\.md$" <<<"$base"; then
       printf '%s\n' "$base" >&2
       printf '  name must be <sort-key>.<section>.md · section one of: %s\n' "${SECTIONS[*]}" >&2
       rc=1

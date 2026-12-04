@@ -52,7 +52,7 @@ total=0
 found_any=0
 while IFS= read -r f; do
   [ -z "$f" ] && continue
-  if [ -n "$_allowed_files" ] && printf '%s\n' "$_allowed_files" | grep -qF "$f"; then
+  if [ -n "$_allowed_files" ] && grep -qF "$f" <<<"$_allowed_files"; then
     continue
   fi
   hits=$(strip_test_items "$f" | grep -nE '\.expect\(' || true)

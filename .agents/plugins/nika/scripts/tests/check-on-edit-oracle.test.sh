@@ -62,7 +62,7 @@ judge() {
   payload="$(printf '{"hook_event_name":"PostToolUse","tool_input":{"file_path":"%s"}}' "$file")"
   out="$(printf '%s' "$payload" | env -u NIKA_BIN -u CARGO_TARGET_DIR \
     PATH="$ROOT/path-bin:/usr/bin:/bin" "$@" bash "$HOOK" 2>&1)"
-  if printf '%s' "$out" | grep -qF "finding from $want"; then
+  if grep -qF "finding from $want" <<<"$out"; then
     printf 'ok   %s\n' "$label"
   else
     printf 'FAIL %s: wanted the %s judge, got:\n%s\n' "$label" "$want" "$out"

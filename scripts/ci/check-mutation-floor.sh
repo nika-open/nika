@@ -237,7 +237,13 @@ else
     echo "cargo-mutants not installed (run: cargo install cargo-mutants)"
     exit 3
   fi
-  mutants_args=(mutants -p "$crate")
+  # Every outcome is printed (`--caught --unviable`), not only the
+  # survivors, and the run's output reaches the job log as each mutant
+  # finishes (the `tee` below) instead of once at the end. A job whose
+  # runner dies mid-run leaves no record and no summary; its log then still
+  # names the last mutant that finished, so the next one in the run's order
+  # is the one that was running.
+  mutants_args=(mutants -p "$crate" --caught --unviable)
   if [ -n "$shard" ]; then
     # Round-robin (mutant i on shard i % N) gives every shard about 1/N of
     # the crate's time. The default, slice, hands each shard a contiguous run
@@ -245,7 +251,7 @@ else
     # limit is sized as the crate's time over N.
     mutants_args+=(--shard "$shard" --sharding round-robin)
   fi
-  out="$(cargo "${mutants_args[@]}" -- --lib 2>&1)"
+  out="$(cargo "${mutants_args[@]}" -- --lib 2>&1 | tee /dev/stderr)"
   # Canonical summary, e.g.:
   #   "3 mutants tested in 11s: 1 caught, 2 unviable"
   #   "41 mutants tested in 2m: 34 caught, 7 missed"

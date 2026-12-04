@@ -293,13 +293,28 @@ fn a_tick_that_would_wrap_the_frame_is_not_painted_in_place() {
             fold.last_width, before,
             "painted at 9.5 s in {columns} columns"
         );
-        let quiet = fold.writer.len();
+        let (lines, quiet) = (fold.last_lines, fold.writer.len());
         fold.spin_at(11_600);
-        assert_eq!(
-            fold.writer.len() > quiet,
-            painted,
-            "{columns} columns: the 10 s tick is painted in place only when it fits"
-        );
+        if painted {
+            // Redrawn in place: climb the frame on screen, clear, paint the wider frame.
+            let frame = painted_since(&fold, quiet);
+            assert!(
+                frame.starts_with(&format!("\x1b[?2026h\x1b[{lines}A\x1b[0J")),
+                "{frame:?}"
+            );
+            assert!(frame.contains("10.6s"), "{frame:?}");
+            assert_eq!(
+                fold.last_width, after,
+                "the next climb reads the wider frame"
+            );
+        } else {
+            assert_eq!(fold.writer.len(), quiet, "{columns} columns: no repaint");
+            assert_eq!(
+                (fold.last_lines, fold.last_width),
+                (lines, before),
+                "the next climb still reads the frame on screen"
+            );
+        }
     }
 }
 

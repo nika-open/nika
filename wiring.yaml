@@ -46,20 +46,11 @@ capabilities:
   # judged by crates/nika-cli/src/verbs/run/sink/live_clock_tests.rs
   - id: display.run-live-clock
     kind: operator-teaching
-    declared_at: crates/nika-cli/src/verbs/run/sink.rs:291
+    declared_at: crates/nika-cli/src/verbs/run/sink.rs:305
     shipped_when: "default"
     reachable_by: "nika run <file> in a terminal, with a task that runs for seconds"
     proven_by: rust
     issue: 2010
-  # judged by crates/nika-cli/src/verbs/run/sink/live_clock_tests.rs and the
-  # painted_width tests of crates/nika-tui/src/terminal.rs
-  - id: display.run-live-clock-frame-width
-    kind: operator-teaching
-    declared_at: crates/nika-cli/src/verbs/run/sink.rs:148
-    shipped_when: "default"
-    reachable_by: "nika run <file> in a terminal exactly as wide as the live view, past 10 s"
-    proven_by: rust
-    issue: 2030
   - id: gate.issue-proof.judges-every-close
     kind: ci-gate
     declared_at: .github/workflows/issue-proof.yml:48

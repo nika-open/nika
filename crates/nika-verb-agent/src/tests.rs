@@ -668,13 +668,17 @@ async fn inference_error_mid_loop_maps_to_463() {
 
 #[tokio::test]
 async fn failed_loop_carries_tool_spend_for_the_ledger() {
-    // Turn 1 dispatches a PRICED tool ($0.06 via the honest-spend
-    // channel) · turn 2's provider call dies — the loop's tool spend
-    // must not vanish with the failure (it already happened).
+    // Turn 1 dispatches a PRICED media builtin ($0.06 via the
+    // honest-spend channel) · turn 2's provider call dies — the loop's
+    // tool spend must not vanish with the failure (it already happened).
     use nika_kernel::ai::provider::ProviderError;
     let r = rig(
         MockProvider::new("mock")
-            .enqueue_response(tool_use_response("c", "nika:read", serde_json::json!({})))
+            .enqueue_response(tool_use_response(
+                "c",
+                "nika:image_generate",
+                serde_json::json!({"prompt": "logo", "output_dir": "./out"}),
+            ))
             .enqueue_error(ProviderError::Api {
                 status: 500,
                 message: "upstream 500".to_owned(),
@@ -683,10 +687,10 @@ async fn failed_loop_carries_tool_spend_for_the_ledger() {
             ToolResult::success("c", "rendered")
                 .with_structured(serde_json::json!({"ok": true, "cost_usd": 0.06})),
         ),
-        vec![def("nika:read")],
+        vec![def("nika:image_generate")],
     );
     let mut input = AgentInput::new("burns a paid tool then dies");
-    input.tools = vec!["nika:read".to_owned()];
+    input.tools = vec!["nika:image_generate".to_owned()];
     let err = r.verb.run(input).await.expect_err("provider error");
     let spend = err.spend().expect("spend rides");
     assert_eq!(

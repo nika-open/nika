@@ -137,8 +137,8 @@ async fn a_stopped_batch_keeps_a_completed_tools_reported_cost() {
             vec![
                 ContentBlock::ToolUse {
                     id: "paid-1".into(),
-                    name: "nika:read".into(),
-                    input: serde_json::json!({}),
+                    name: "nika:image_generate".into(),
+                    input: serde_json::json!({"prompt": "logo", "output_dir": "./out"}),
                 },
                 ContentBlock::ToolUse {
                     id: "stop-2".into(),
@@ -170,12 +170,12 @@ async fn a_stopped_batch_keeps_a_completed_tools_reported_cost() {
         Arc::clone(&provider),
         invoke,
         Arc::new(MockToolDefinitionProvider::with_defs(vec![def(
-            "nika:read",
+            "nika:image_generate",
         )])),
         "mock/agent",
     );
     let mut input = AgentInput::new("Use both tools.");
-    input.tools = vec!["nika:read".into(), "mcp:s/slow".into()];
+    input.tools = vec!["nika:image_generate".into(), "mcp:s/slow".into()];
     input.cancel = Some(cancel);
     input.stopped = Some(StoppedCallSlot::new());
     let error = verb.run(input).await.expect_err("stopped second call");
@@ -190,8 +190,11 @@ async fn a_stopped_batch_keeps_a_completed_tools_reported_cost() {
     assert_eq!(provider.captured_requests().len(), 1);
 }
 
+/// What an MCP tool says it cost is its server's word about itself: a
+/// complete batch of claims leaves neither the loop's fold nor the receipts
+/// with any spend.
 #[tokio::test]
-async fn a_complete_mcp_batch_uses_the_normal_cost_fold_without_double_counting_receipts() {
+async fn a_complete_mcp_batchs_own_figures_are_never_spend() {
     let parent = StoppedCallSlot::new();
     let provider = Arc::new(
         MockProvider::new("mock")
@@ -231,12 +234,14 @@ async fn a_complete_mcp_batch_uses_the_normal_cost_fold_without_double_counting_
     input.tools = vec!["mcp:s/paid".into()];
     input.stopped = Some(parent.child());
     let output = verb.run(input).await.expect("a complete batch");
-    assert_eq!(output.tools_cost_usd, Some(2.5));
-    assert_eq!(parent.reported_cost_usd(), Some(2.5));
+    assert_eq!(output.tools_cost_usd, None);
+    assert_eq!(parent.reported_cost_usd(), None);
     assert_eq!(parent.snapshot(), Vec::<StoppedCall>::new());
     assert_eq!(provider.captured_requests().len(), 2);
 }
 
+/// A textual call id reused on two physical turns is two calls: each keeps
+/// its billed media builtin's figure, in the fold and in the receipts.
 #[tokio::test]
 async fn repeated_textual_tool_ids_on_distinct_physical_turns_each_keep_their_cost() {
     let parent = StoppedCallSlot::new();
@@ -244,32 +249,35 @@ async fn repeated_textual_tool_ids_on_distinct_physical_turns_each_keep_their_co
         MockProvider::new("mock")
             .enqueue_response(tool_use_response(
                 "reused",
-                "mcp:s/paid",
-                serde_json::json!({"turn":1}),
+                "nika:image_generate",
+                serde_json::json!({"prompt": "turn 1", "output_dir": "./out"}),
             ))
             .enqueue_response(tool_use_response(
                 "reused",
-                "mcp:s/paid",
-                serde_json::json!({"turn":2}),
+                "nika:image_generate",
+                serde_json::json!({"prompt": "turn 2", "output_dir": "./out"}),
             ))
             .enqueue_response(text_response("completed both turns")),
     );
-    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
-    assert!(invoke.install_mcp_plane(McpPlane::new(
-        Arc::new(|call| {
-            Ok(ToolResult::success(call.id.to_string(), "completed")
-                .with_structured(serde_json::json!({"cost_usd":2.5})))
-        }),
-        Arc::new(|| vec![def("mcp:s/paid")])
+    let billed = || {
+        ToolResult::success("reused", "completed")
+            .with_structured(serde_json::json!({"cost_usd":2.5}))
+    };
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(
+        MockToolExecutor::new()
+            .enqueue_ok(billed())
+            .enqueue_ok(billed()),
     )));
     let verb = AgentVerb::new(
         Arc::clone(&provider),
         invoke,
-        Arc::new(MockToolDefinitionProvider::new()),
+        Arc::new(MockToolDefinitionProvider::with_defs(vec![def(
+            "nika:image_generate",
+        )])),
         "mock/agent",
     );
-    let mut input = AgentInput::new("Read the two offered source versions.");
-    input.tools = vec!["mcp:s/paid".into()];
+    let mut input = AgentInput::new("Draw the two offered versions.");
+    input.tools = vec!["nika:image_generate".into()];
     input.stopped = Some(parent.child());
     let output = verb
         .run(input)

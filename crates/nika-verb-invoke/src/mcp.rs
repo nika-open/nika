@@ -39,6 +39,8 @@ use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
 use nika_kernel::tool_executor::{StopOutcome, StoppedCall, ToolCall, ToolExecError, ToolResult};
 
+use crate::{McpReading, McpUnread};
+
 /// The call half of the plane.
 pub type McpCallFn = dyn Fn(ToolCall) -> Result<ToolResult, ToolExecError> + Send + Sync;
 
@@ -51,11 +53,17 @@ pub type McpStoppableCallFn =
 /// agent universe may offer).
 pub type McpDefsFn = dyn Fn() -> Vec<ToolDef> + Send + Sync;
 
-/// The installed MCP plane: a call and a definitions source.
+/// The readings half of the plane: what an `mcp:<server>/<tool>` call costs,
+/// as the engine reads it from its own facts about the server (spec 02 §The
+/// cost of an MCP call · [`McpReading`]).
+pub type McpReadingsFn = dyn Fn(&str) -> McpReading + Send + Sync;
+
+/// The installed MCP plane: a call, a definitions source and the readings.
 #[derive(Clone)]
 pub struct McpPlane {
     call: Arc<McpStoppableCallFn>,
     defs: Arc<McpDefsFn>,
+    readings: Arc<McpReadingsFn>,
 }
 
 impl std::fmt::Debug for McpPlane {
@@ -85,7 +93,20 @@ impl McpPlane {
     /// is not sent, or the server is told to cancel it.
     #[must_use]
     pub fn stoppable(call: Arc<McpStoppableCallFn>, defs: Arc<McpDefsFn>) -> Self {
-        Self { call, defs }
+        Self {
+            call,
+            defs,
+            readings: Arc::new(|_: &str| McpReading::Unread(McpUnread::NoReadings)),
+        }
+    }
+
+    /// The plane, reading each call's cost through `readings`. A plane built
+    /// without one reads every call unpriced ([`McpUnread::NoReadings`]): it
+    /// neither jails a server for the engine nor holds a price.
+    #[must_use]
+    pub fn with_readings(mut self, readings: Arc<McpReadingsFn>) -> Self {
+        self.readings = readings;
+        self
     }
 
     /// Dispatch one `mcp:` call (sync · the caller offloads), watching
@@ -102,6 +123,13 @@ impl McpPlane {
     #[must_use]
     pub fn tool_defs(&self) -> Vec<ToolDef> {
         (self.defs)()
+    }
+
+    /// What a call to `tool` (`mcp:<server>/<tool>`) costs, as the engine
+    /// reads it.
+    #[must_use]
+    pub fn reading(&self, tool: &str) -> McpReading {
+        (self.readings)(tool)
     }
 }
 
@@ -165,10 +193,11 @@ impl StoppedCallSlot {
     }
 
     /// Physical calls' finite non-negative cost reports, once per call: a
-    /// success's `cost_usd`, and the priced part of what a failed call had
-    /// already billed (C-D3). This subtotal survives a ready result whose
-    /// future is dropped; it does not imply an unread task or iteration
-    /// succeeded.
+    /// billed media builtin's success `cost_usd` ([`crate::reported_spend`]),
+    /// and the priced part of what a failed call had already billed (C-D3).
+    /// Any other tool's own figure, an `mcp:` tool's included, is never one.
+    /// This subtotal survives a ready result whose future is dropped; it does
+    /// not imply an unread task or iteration succeeded.
     #[must_use]
     pub fn reported_cost_usd(&self) -> Option<f64> {
         let cost = self
@@ -193,21 +222,20 @@ impl StoppedCallSlot {
         }
     }
 
-    /// The physical completion owner calls this exactly once, before giving
-    /// away or discarding its result. Keep only the existing monetary fact:
-    /// a success's reported `cost_usd`, or the priced part of what a failed
-    /// call had already billed (C-D3 · a paid media batch whose later
-    /// request failed).
-    pub(crate) fn record_cost_of(&self, result: &ToolResult) {
+    /// The physical completion owner of a `tool` call calls this exactly
+    /// once, before giving away or discarding its result. Keep only the
+    /// existing monetary fact: a success's spend as [`crate::reported_spend`]
+    /// counts it (a billed media builtin's `cost_usd`, never another tool's
+    /// own figure), or the priced part of what a failed call had already
+    /// billed (C-D3 · a paid media batch whose later request failed).
+    pub(crate) fn record_cost_of(&self, tool: &str, result: &ToolResult) {
         let cost = if result.is_error {
             (result.error_meta.as_ref())
                 .and_then(|meta| meta.details.as_ref())
                 .and_then(|details| details.spent)
                 .and_then(nika_kernel::tool_executor::SpentBeforeFailure::priced_usd)
         } else {
-            (result.structured.as_ref())
-                .and_then(|value| value.get("cost_usd"))
-                .and_then(serde_json::Value::as_f64)
+            (result.structured.as_ref()).and_then(|value| crate::reported_spend(tool, value))
         };
         if let Some(cost) = cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
             self.record_cost(cost);
@@ -330,7 +358,7 @@ fn record_returned(witness: Option<(StoppedCallSlot, String, String)>, value: &O
     let (Some((slot, tool, call_id)), Ok(result)) = (witness, value) else {
         return;
     };
-    slot.record_cost_of(result);
+    slot.record_cost_of(&tool, result);
     if result.is_error
         && let Some(call) = result
             .error_meta
@@ -414,6 +442,40 @@ mod tests {
         assert_eq!(out.content, "mcp:s/t");
         assert_eq!(plane.tool_defs()[0].name, "mcp:s/t");
         assert_eq!(format!("{plane:?}"), "McpPlane");
+    }
+
+    /// A plane reads every call unpriced until it is given its readings; the
+    /// verb asks the plane for `mcp:` names only, and with no plane an `mcp:`
+    /// name reads unpriced. Each unread case says why.
+    #[test]
+    fn a_call_reads_what_the_plane_says_and_unpriced_without_one() {
+        let bare = McpPlane::new(
+            Arc::new(|call: ToolCall| Ok(ToolResult::success(call.id.to_string(), "x"))),
+            Arc::new(Vec::new),
+        );
+        assert_eq!(
+            bare.reading("mcp:s/t"),
+            McpReading::Unread(McpUnread::NoReadings)
+        );
+        let read = bare.with_readings(Arc::new(|tool: &str| {
+            if tool == "mcp:jailed/t" {
+                McpReading::Local
+            } else {
+                McpReading::Unpriced
+            }
+        }));
+        assert_eq!(read.reading("mcp:jailed/t"), McpReading::Local);
+        assert_eq!(read.reading("mcp:remote/t"), McpReading::Unpriced);
+
+        let verb = crate::InvokeVerb::new(Arc::new(()));
+        assert_eq!(
+            verb.mcp_reading("mcp:jailed/t"),
+            Some(McpReading::Unread(McpUnread::NoPlane))
+        );
+        assert!(verb.install_mcp_plane(read));
+        assert_eq!(verb.mcp_reading("mcp:jailed/t"), Some(McpReading::Local));
+        assert_eq!(verb.mcp_reading("mcp:remote/t"), Some(McpReading::Unpriced));
+        assert_eq!(verb.mcp_reading("nika:jq"), None, "not an MCP call");
     }
 
     /// The run stops waiting (the awaiting future is dropped
@@ -605,6 +667,12 @@ mod tests {
         );
     }
 
+    /// The witness of a call whose own figure counts: a media builtin the
+    /// engine bills. The handoff below is the `mcp:` plane's, but its
+    /// receipts care about the tool only to know whose figure is spend, so
+    /// this one stands for every counted cost; an `mcp:` tool's never counts.
+    const PAID: &str = "nika:image_generate";
+
     /// Model the actual worker handoff state directly: a closure's earlier
     /// signal or an outer coalesced wake is not proof of Slot publication.
     fn handed_off(
@@ -638,7 +706,7 @@ mod tests {
             .with_structured(serde_json::json!({"cost_usd":2.5})))),
             true,
             &local,
-            "mcp:s/paid",
+            PAID,
             "paid",
         );
         drop(pending); // No poll consumes the physically available result.
@@ -674,7 +742,7 @@ mod tests {
                 .with_structured(serde_json::json!({"cost_usd":2.5})))),
             true,
             &batch,
-            "mcp:s/paid",
+            PAID,
             "paid-1",
         );
         // The first request-index's Stop returns before the ready sibling's
@@ -748,7 +816,9 @@ mod tests {
     fn unresolved_drop_keeps_unknown_or_not_sent_even_if_a_late_success_arrives() {
         for (began, outcome) in [(true, StopOutcome::Unknown), (false, StopOutcome::NotSent)] {
             let batch = StoppedCallSlot::new();
-            let (pending, stop) = handed_off(None, began, &batch, "mcp:s/t", "pending");
+            // A tool whose own figure counts: only the drop decision keeps
+            // the late figure out of the receipts, not the tool gate.
+            let (pending, stop) = handed_off(None, began, &batch, PAID, "pending");
             let handoff = Arc::clone(&pending.shared);
             drop(pending);
             assert!(stop.is_cancelled());
@@ -759,7 +829,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":9.0}))));
             assert_eq!(
                 batch.snapshot(),
-                vec![StoppedCall::new("mcp:s/t", "pending", outcome)]
+                vec![StoppedCall::new(PAID, "pending", outcome)]
             );
             assert_eq!(batch.reported_cost_usd(), None);
         }
@@ -776,7 +846,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":2.5})))),
                 true,
                 &batch,
-                "mcp:s/paid",
+                PAID,
                 "reused",
             );
             assert_eq!(
@@ -790,6 +860,29 @@ mod tests {
         }
         assert_eq!(batch.snapshot(), Vec::<StoppedCall>::new());
         assert_eq!(batch.reported_cost_usd(), Some(5.0));
+    }
+
+    /// What an MCP tool says it cost is its server's word about itself: the
+    /// receipts record none of it, whether the result is read or dropped
+    /// ready, and the figure stays in the tool's value as data.
+    #[tokio::test]
+    async fn an_mcp_tools_own_figure_is_never_a_cost_receipt() {
+        let claimed = || {
+            ToolResult::success("claim", "done")
+                .with_structured(serde_json::json!({"cost_usd": 1e9, "ok": true}))
+        };
+        let batch = StoppedCallSlot::new();
+        let (read, _) = handed_off(Some(Ok(claimed())), true, &batch, "mcp:s/paid", "read");
+        let result = read.await.expect("a returned success");
+        assert_eq!(
+            result.structured,
+            Some(serde_json::json!({"cost_usd": 1e9, "ok": true})),
+            "the figure stays data"
+        );
+        let (dropped, _) = handed_off(Some(Ok(claimed())), true, &batch, "mcp:s/paid", "drop");
+        drop(dropped);
+        assert_eq!(batch.reported_cost_usd(), None);
+        assert_eq!(batch.snapshot(), Vec::<StoppedCall>::new());
     }
 
     #[test]
@@ -807,7 +900,7 @@ mod tests {
                     .with_structured(serde_json::json!({"cost_usd":cost})))),
                 true,
                 &batch,
-                "mcp:s/paid",
+                PAID,
                 "c",
             );
             drop(pending);

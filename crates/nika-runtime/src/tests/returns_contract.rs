@@ -2,7 +2,9 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! `invoke.tool` must judge the produced value before publishing success.
-//! These regressions run the checked workflow through the real jq dispatcher.
+//! These regressions run the checked workflow through the real jq dispatcher;
+//! the two that keep a spend through the judgment run a media builtin the
+//! engine bills, answered by the test's executor.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -55,6 +57,24 @@ fn workflow(input: &Value, contract: Option<&str>, policy: &str) -> String {
     format!(
         "nika: invoke-returns\nmodel: mock/echo\npermits: {{ tools: [\"nika:jq\"] }}\ntasks:\n  probe:\n{returns}{policy}    invoke:\n      tool: \"nika:jq\"\n      args: {{ input: {input}, expression: \".\" }}\n    extract: {{ copied: \".\" }}\noutputs:\n  value: \"${{{{ tasks.probe.output }}}}\"\n"
     )
+}
+
+/// [`workflow`] on a media builtin the engine bills, the only kind of tool
+/// whose own `cost_usd` is spend; the test's executor answers with the value
+/// ([`billed`]).
+/// Fixture only: a real `provider: mock` call bills nothing; spend keys on the tool.
+fn media_workflow(contract: Option<&str>, policy: &str) -> String {
+    let returns = contract.map_or_else(String::new, |ty| format!("    returns: {ty}\n"));
+    format!(
+        "nika: invoke-returns\nmodel: mock/echo\npermits:\n  tools: [\"nika:image_generate\"]\n  fs: {{ write: [\"./out/**\"] }}\ntasks:\n  probe:\n{returns}{policy}    invoke:\n      tool: \"nika:image_generate\"\n      args: {{ provider: mock, prompt: \"a star\", output_dir: \"./out\" }}\n    extract: {{ copied: \".\" }}\noutputs:\n  value: \"${{{{ tasks.probe.output }}}}\"\n"
+    )
+}
+
+/// The executor answering one media call with `value`, its `cost_usd` the
+/// bill the call reports.
+fn billed(value: &Value) -> MockToolExecutor {
+    MockToolExecutor::new()
+        .enqueue_ok(ToolResult::success("tc1", value.to_string()).with_structured(value.clone()))
 }
 
 async fn run<T: ToolExecuteDyn>(yaml: &str, tools: T) -> TestResult<(RunOutcome, VecSink, usize)> {
@@ -281,12 +301,8 @@ async fn on_error_recovers_type_101_and_preserves_incurred_spend() -> TestResult
     );
     let contract = "{ object: { x: { optional: string }, cost_usd: number } }";
     let (outcome, sink, calls) = run(
-        &workflow(
-            &json!({"x": null, "cost_usd": 0.125}),
-            Some(contract),
-            &policy,
-        ),
-        builtins(),
+        &media_workflow(Some(contract), &policy),
+        billed(&json!({"x": null, "cost_usd": 0.125})),
     )
     .await?;
     assert_eq!(calls, 1);
@@ -303,7 +319,9 @@ async fn on_error_recovers_type_101_and_preserves_incurred_spend() -> TestResult
     assert_eq!(outcome.total_cost_usd, Some(0.125));
     assert_eq!(outcome.priced_calls, 1);
     assert_eq!(outcome.unpriced_calls, 0);
-    assert!((outcome.settlement.spend.by_source["nika:jq"] - 0.125).abs() < f64::EPSILON);
+    assert!(
+        (outcome.settlement.spend.by_source["nika:image_generate"] - 0.125).abs() < f64::EPSILON
+    );
     let recovered = frame(&sink, EventKind::TaskRecovered);
     assert_eq!(text(recovered, "code"), Some("NIKA-TYPE-101"));
     let completed = frame(&sink, EventKind::TaskCompleted);
@@ -330,7 +348,7 @@ async fn rejected_output_keeps_the_fired_call_and_cost_in_the_receipt() -> TestR
     for x in [json!("alpha"), Value::Null] {
         let value = json!({"x": x, "cost_usd": 0.125});
         let (outcome, sink, calls) =
-            run(&workflow(&value, Some(contract), RETRY), builtins()).await?;
+            run(&media_workflow(Some(contract), RETRY), billed(&value)).await?;
         assert_eq!(calls, 1);
         if x.is_null() {
             assert_rejected(&outcome, &sink)?;
@@ -340,7 +358,10 @@ async fn rejected_output_keeps_the_fired_call_and_cost_in_the_receipt() -> TestR
         assert_eq!(outcome.total_cost_usd, Some(0.125));
         assert_eq!(outcome.priced_calls, 1);
         assert_eq!(outcome.unpriced_calls, 0);
-        assert!((outcome.settlement.spend.by_source["nika:jq"] - 0.125).abs() < f64::EPSILON);
+        assert!(
+            (outcome.settlement.spend.by_source["nika:image_generate"] - 0.125).abs()
+                < f64::EPSILON
+        );
         let kind = if x.is_null() {
             EventKind::TaskFailed
         } else {

@@ -20,17 +20,18 @@ pub(crate) struct Resolved {
     pub(crate) block: ContentBlock,
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
-    /// Real spend the tool reported (top-level `cost_usd` in its
-    /// structured output, or the priced part of what a failed call had
+    /// Real spend a billed media builtin reported (top-level `cost_usd` in
+    /// its structured output, or the priced part of what a failed call had
     /// already billed) — summed into the batch.
     pub(crate) cost_usd: Option<f64>,
     pub(crate) compose: Option<ComposeOutcome>,
     /// The effect memory's verdict on this call (#1470) — what the fold
     /// remembers (`Fresh`) or reports as refused (`Replay`).
     pub(crate) gate: EffectGate,
-    /// Why part of what a failed call had already billed is unknown (C-D3 ·
-    /// a paid media request that broke after it left).
-    pub(crate) failed_unpriced: Option<UnpricedReason>,
+    /// Why part of what this call spent is unknown: a paid media request that
+    /// broke after it left (C-D3), or an `mcp:` call that reads local or
+    /// unpriced (spec 02 §The cost of an MCP call).
+    pub(crate) unpriced: Option<UnpricedReason>,
 }
 
 impl Resolved {
@@ -49,20 +50,21 @@ impl Resolved {
             cost_usd,
             compose,
             gate,
-            failed_unpriced: None,
+            unpriced: None,
         }
     }
 
-    /// Name why part of what this failed call billed is unknown (builder).
-    pub(crate) fn with_failed_unpriced(mut self, reason: Option<UnpricedReason>) -> Self {
-        self.failed_unpriced = reason;
+    /// Name why part of what this call spent is unknown (builder).
+    pub(crate) fn with_unpriced(mut self, reason: Option<UnpricedReason>) -> Self {
+        self.unpriced = reason;
         self
     }
 }
 
-/// The loop's tool spend: the real USD its tools reported, and why each
-/// call that billed without reporting is outside it (C-D3 · a paid media
-/// call the catalog cannot price), one entry per call.
+/// The loop's tool spend: the real USD its media builtins reported and its
+/// priced `mcp:` calls cost, and why each call whose spend is unknown is
+/// outside it (C-D3 · a paid media call the catalog cannot price · an `mcp:`
+/// call that reads local or unpriced), one entry per call.
 #[derive(Default)]
 pub(crate) struct ToolSpend {
     pub(crate) usd: f64,
@@ -138,8 +140,9 @@ impl BatchFold {
             self.tools.unpriced.push(reason);
         }
         // A failed call's priced part is in `cost_usd` above; its unknown
-        // part is counted apart (C-D3).
-        if let Some(reason) = r.failed_unpriced {
+        // part is counted apart (C-D3), as an `mcp:` call's local or unpriced
+        // spend is.
+        if let Some(reason) = r.unpriced {
             self.tools.unpriced.push(reason);
         }
         // An intrinsic reports ComposeChecked; a real dispatch reports

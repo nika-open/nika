@@ -534,6 +534,23 @@ silent).
   request it sent, once: unanswered ones unpriced (never a known zero),
   answered ones by their own evidence. The drop itself is unchanged
   (spec 03 aborts the remaining iterations immediately).
+- An `mcp:` call spends what the plane reads it costs (spec 02 §The cost
+  of an MCP call · 2026-12-04), never what its output says: a priced call
+  its price under the tool id, a declared free one a proven zero, a local
+  one `cost_unpriced: local_tool` and any other `missing_catalog_price`,
+  each counted unpriced; a failed call counts the same way unless it
+  carries a typed billed spend, or has no figure and certainly reached no
+  server. The call is read once, at dispatch, and its commit counts that
+  reading; a leaf with several unpriced reasons names the first a USD cap
+  meters (`UnpricedReason::named`). Under a cap
+  a call that reads unpriced is refused three times over: a literal
+  `invoke:` at the run door before any task
+  (`admit::unpriced_mcp_cap_refusal` · NIKA-1709), any call before its
+  request (`Runtime::cost_hold` · NIKA-1704), and an `agent:` turn that
+  asks for one before any of its calls is sent (`NIKA-AGENT-008`). Each
+  refusal names why the call reads unpriced and its own remedy. Once the
+  cap is crossed, a cleanup that calls a server not read local does not
+  start.
 - Its tool receipts follow the same law (2026-10-14). Each dispatch on
   the attempt loop records the finite reported `cost_usd` of every success
   of a media builtin the engine bills (`nika:image_generate`,

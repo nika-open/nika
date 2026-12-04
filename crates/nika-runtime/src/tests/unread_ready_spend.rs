@@ -11,7 +11,9 @@
 //! timeout or a `fail_fast` sibling, inside an agent), its value keeps the
 //! figure as data, the ledger counts none of it and the cap is untouched.
 //! The cost these receipts do debit is the engine's own typed word: the part
-//! a failed call had already billed.
+//! a failed call had already billed. The fixture's server reads local (spec
+//! 02 §The cost of an MCP call), so a cap admits its calls, and one that
+//! returned counts unpriced (`local_tool`), never free.
 //!
 //! An `mcp:` call runs on its own worker thread, which stores the result in
 //! the handoff BEFORE it wakes the task. The test waker counts only the wakes
@@ -37,7 +39,7 @@ use nika_providers::{ProviderRegistry, ProvidersConfig};
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
-use nika_verb_invoke::{InvokeVerb, McpPlane};
+use nika_verb_invoke::{InvokeVerb, McpPlane, McpReading};
 use serde_json::json;
 
 use super::*;
@@ -161,6 +163,7 @@ impl Calls {
             }),
             Arc::new(|| vec![ToolDef::new("mcp:s/paid", "fixture tool", json!({}))]),
         )
+        .with_readings(Arc::new(|_: &str| McpReading::Local))
     }
 }
 
@@ -395,8 +398,8 @@ fn assert_failed_without_credit(ran: &Ran, cause: TerminalCause, code: &str) {
 }
 
 /// [`BILLED_USD`] on the ledger from one priced leaf, under `source` when
-/// named.
-fn assert_debited_once(spend: &crate::ledger::LedgerSnapshot, source: Option<&str>) {
+/// named, beside `local` returned local calls counted unpriced.
+fn assert_debited_once(spend: &crate::ledger::LedgerSnapshot, source: Option<&str>, local: u32) {
     assert!(
         (spend.spent_usd - BILLED_USD).abs() < 1e-9,
         "{BILLED_USD} USD once, not {}",
@@ -404,7 +407,7 @@ fn assert_debited_once(spend: &crate::ledger::LedgerSnapshot, source: Option<&st
     );
     assert!(spend.any_priced);
     assert_eq!(spend.priced_calls, 1);
-    assert_eq!(spend.unpriced_calls, 0);
+    assert_eq!(spend.unpriced_calls, local);
     if let Some(source) = source {
         assert_eq!(spend.by_source.len(), 1, "{:?}", spend.by_source);
         assert!((spend.by_source[source] - BILLED_USD).abs() < 1e-9);
@@ -462,8 +465,8 @@ fn a_timeout_debits_a_ready_unread_failures_billed_spend_once() {
     assert_failed_without_credit(&ran, TerminalCause::Timeout, "NIKA-TIMEOUT-001");
     assert!(ran.spend.stopped_calls.is_empty());
     assert!(!ran.calls.stops()[0].is_cancelled());
-    assert_debited_once(&ran.spend, Some("mcp:s/paid"));
-    assert_debited_once(&ran.ledger.snapshot(), Some("mcp:s/paid"));
+    assert_debited_once(&ran.spend, Some("mcp:s/paid"), 0);
+    assert_debited_once(&ran.ledger.snapshot(), Some("mcp:s/paid"), 0);
     assert!(
         ran.ledger.tripped(),
         "a billed figure counts against the cap"
@@ -529,8 +532,9 @@ fn a_fail_fast_drop_debits_a_ready_unread_siblings_billed_spend_once() {
         billed,
     );
     assert_paid_dropped_unread(&ran);
-    assert_debited_once(&ran.spend, Some("mcp:s/paid"));
-    assert_debited_once(&ran.ledger.snapshot(), Some("mcp:s/paid"));
+    // `boom` returned: a local call, counted unpriced.
+    assert_debited_once(&ran.spend, Some("mcp:s/paid"), 1);
+    assert_debited_once(&ran.ledger.snapshot(), Some("mcp:s/paid"), 1);
 }
 
 /// An agent whose one turn calls `mcp:s/paid`.
@@ -574,8 +578,8 @@ fn an_agent_timeout_debits_its_ready_unread_tools_billed_spend_once() {
     assert_eq!(provider.captured_requests().len(), 1);
     assert!(ran.spend.stopped_calls.is_empty());
     // The agent's unreturned spend is unattributed: no source is named.
-    assert_debited_once(&ran.spend, None);
-    assert_debited_once(&ran.ledger.snapshot(), None);
+    assert_debited_once(&ran.spend, None, 0);
+    assert_debited_once(&ran.ledger.snapshot(), None, 0);
 }
 
 #[test]

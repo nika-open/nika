@@ -39,6 +39,8 @@ use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
 use nika_kernel::tool_executor::{StopOutcome, StoppedCall, ToolCall, ToolExecError, ToolResult};
 
+use crate::{McpReading, McpUnread};
+
 /// The call half of the plane.
 pub type McpCallFn = dyn Fn(ToolCall) -> Result<ToolResult, ToolExecError> + Send + Sync;
 
@@ -51,11 +53,17 @@ pub type McpStoppableCallFn =
 /// agent universe may offer).
 pub type McpDefsFn = dyn Fn() -> Vec<ToolDef> + Send + Sync;
 
-/// The installed MCP plane: a call and a definitions source.
+/// The readings half of the plane: what an `mcp:<server>/<tool>` call costs,
+/// as the engine reads it from its own facts about the server (spec 02 §The
+/// cost of an MCP call · [`McpReading`]).
+pub type McpReadingsFn = dyn Fn(&str) -> McpReading + Send + Sync;
+
+/// The installed MCP plane: a call, a definitions source and the readings.
 #[derive(Clone)]
 pub struct McpPlane {
     call: Arc<McpStoppableCallFn>,
     defs: Arc<McpDefsFn>,
+    readings: Arc<McpReadingsFn>,
 }
 
 impl std::fmt::Debug for McpPlane {
@@ -85,7 +93,20 @@ impl McpPlane {
     /// is not sent, or the server is told to cancel it.
     #[must_use]
     pub fn stoppable(call: Arc<McpStoppableCallFn>, defs: Arc<McpDefsFn>) -> Self {
-        Self { call, defs }
+        Self {
+            call,
+            defs,
+            readings: Arc::new(|_: &str| McpReading::Unread(McpUnread::NoReadings)),
+        }
+    }
+
+    /// The plane, reading each call's cost through `readings`. A plane built
+    /// without one reads every call unpriced ([`McpUnread::NoReadings`]): it
+    /// neither jails a server for the engine nor holds a price.
+    #[must_use]
+    pub fn with_readings(mut self, readings: Arc<McpReadingsFn>) -> Self {
+        self.readings = readings;
+        self
     }
 
     /// Dispatch one `mcp:` call (sync · the caller offloads), watching
@@ -102,6 +123,13 @@ impl McpPlane {
     #[must_use]
     pub fn tool_defs(&self) -> Vec<ToolDef> {
         (self.defs)()
+    }
+
+    /// What a call to `tool` (`mcp:<server>/<tool>`) costs, as the engine
+    /// reads it.
+    #[must_use]
+    pub fn reading(&self, tool: &str) -> McpReading {
+        (self.readings)(tool)
     }
 }
 
@@ -414,6 +442,40 @@ mod tests {
         assert_eq!(out.content, "mcp:s/t");
         assert_eq!(plane.tool_defs()[0].name, "mcp:s/t");
         assert_eq!(format!("{plane:?}"), "McpPlane");
+    }
+
+    /// A plane reads every call unpriced until it is given its readings; the
+    /// verb asks the plane for `mcp:` names only, and with no plane an `mcp:`
+    /// name reads unpriced. Each unread case says why.
+    #[test]
+    fn a_call_reads_what_the_plane_says_and_unpriced_without_one() {
+        let bare = McpPlane::new(
+            Arc::new(|call: ToolCall| Ok(ToolResult::success(call.id.to_string(), "x"))),
+            Arc::new(Vec::new),
+        );
+        assert_eq!(
+            bare.reading("mcp:s/t"),
+            McpReading::Unread(McpUnread::NoReadings)
+        );
+        let read = bare.with_readings(Arc::new(|tool: &str| {
+            if tool == "mcp:jailed/t" {
+                McpReading::Local
+            } else {
+                McpReading::Unpriced
+            }
+        }));
+        assert_eq!(read.reading("mcp:jailed/t"), McpReading::Local);
+        assert_eq!(read.reading("mcp:remote/t"), McpReading::Unpriced);
+
+        let verb = crate::InvokeVerb::new(Arc::new(()));
+        assert_eq!(
+            verb.mcp_reading("mcp:jailed/t"),
+            Some(McpReading::Unread(McpUnread::NoPlane))
+        );
+        assert!(verb.install_mcp_plane(read));
+        assert_eq!(verb.mcp_reading("mcp:jailed/t"), Some(McpReading::Local));
+        assert_eq!(verb.mcp_reading("mcp:remote/t"), Some(McpReading::Unpriced));
+        assert_eq!(verb.mcp_reading("nika:jq"), None, "not an MCP call");
     }
 
     /// The run stops waiting (the awaiting future is dropped

@@ -53,6 +53,7 @@
 
 mod errors;
 pub mod mcp;
+mod mcp_reading;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -64,6 +65,7 @@ use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn, ToolRunStart};
 
 pub use errors::VerbInvokeError;
 pub use mcp::{McpPlane, StoppedCallSlot};
+pub use mcp_reading::{McpPrice, McpReading, McpUnread};
 
 // The closed namespace set moved to `nika_vocab::tool_ref::ToolNamespace`
 // with the rest of the grammar — a second copy here is how the two readers
@@ -238,6 +240,22 @@ impl<T> InvokeVerb<T> {
     #[must_use]
     pub fn mcp_tool_defs(&self) -> Vec<ToolDef> {
         self.mcp.get().map(McpPlane::tool_defs).unwrap_or_default()
+    }
+
+    /// What a call to `tool` costs, as the engine reads it (spec 02 §The cost
+    /// of an MCP call), when `tool` is an `mcp:` name; `None` for any other.
+    /// With no plane installed an `mcp:` name reaches the executor, a server
+    /// the engine neither jails nor prices: it reads unpriced
+    /// ([`McpUnread::NoPlane`]).
+    #[must_use]
+    pub fn mcp_reading(&self, tool: &str) -> Option<McpReading> {
+        tool.starts_with("mcp:").then(|| {
+            self.mcp
+                .get()
+                .map_or(McpReading::Unread(McpUnread::NoPlane), |plane| {
+                    plane.reading(tool)
+                })
+        })
     }
 }
 

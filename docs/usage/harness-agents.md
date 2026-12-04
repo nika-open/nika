@@ -860,6 +860,75 @@ An offer authorizes nothing. A model, an effort or a tier can leave a seat
 between the offer and the run: the run selects, reads back and refuses on
 its own session exactly as before.
 
+## `nika doctor --seats`
+
+`nika serve` asks for one workflow's route. `nika doctor --seats` asks every
+seat on this machine, with no workflow and no server:
+
+```sh
+nika doctor --seats              # every detected, signed-in seat
+nika doctor --seats codex        # that seat alone
+nika doctor --seats --json       # the nika/seat-offers@1 document
+```
+
+- It reads only the seats `nika doctor` shows as detected, in their pin and
+  signed in. A seat whose sign-in check did not answer is not read.
+- It opens one agent session per seat, all at once, names no model and
+  ends each session before any prompt, within 30 seconds. No turn of your
+  subscription is spent, but the application may keep the empty session in
+  its own history. Plain `nika doctor` opens no session.
+- Each row names the adapter and its release, the models the session lists
+  with the current one marked (`current <id>` when the list does not hold
+  it), then the efforts and service tiers of that current model. A list is
+  bounded and says how many values it left out (`+N more`). An id that is
+  not short printable ASCII is left out, and no control or format character
+  from the adapter reaches the terminal or the JSON.
+- `--seats` refuses beside `--ping` and `--verbose`, and a build of `nika`
+  without agent seats refuses `--seats` instead of running the plain doctor.
+
+The `--json` document has one object per seat read, in a fixed order, not
+the order the seats answer in. A seat that answered holds its lists; a seat
+whose session gave no offer holds `error`, with the same engine numbers as
+`nika serve` (`NIKA-1803` adapter absent, silent or outside its pin;
+`NIKA-1804` session failed; `NIKA-1805` refused):
+
+```json
+{
+  "schema": "nika/seat-offers@1",
+  "seats": [
+    {
+      "seat": "codex",
+      "adapter": "@agentclientprotocol/codex-acp", "adapter_version": "1.13.1",
+      "models": ["gpt-5.4", "gpt-5.5"], "models_omitted": 0, "current_model": "gpt-5.5",
+      "effort": { "option": "reasoning_effort", "values": ["low", "medium", "high"],
+                  "omitted": 0, "current": "medium" },
+      "service_tier": { "option": "fast-mode", "tiers": ["standard", "fast"],
+                        "current": "standard" }
+    },
+    {
+      "seat": "copilot",
+      "error": { "code": "NIKA-1804", "reason": "harness session failed: …" }
+    }
+  ]
+}
+```
+
+The exit code follows one rule. Without a name the command exits 0, and a
+seat that gave no offer is a warning row (with no ready seat, the document
+holds `"seats": []`). A named seat whose session fails exits 3. The command
+refuses, exit 3 and no session opened, when the named seat is unknown
+(`NIKA-1802`), when it is not ready or the adapter registry does not load
+(`NIKA-1803`). A refusal prints its reason on stderr, or with `--json` one
+object on stdout:
+
+```json
+{ "schema": "nika/seat-offers@1",
+  "error": { "code": "NIKA-1802", "reason": "no seat `nope` · the seats this binary knows: …" } }
+```
+
+What a seat offers now can change before a run, as with `nika serve`: the
+run still selects, reads back and refuses on its own session.
+
 ## Notices a seat sends
 
 A harness sometimes tells you something apart from its answer: a mode it

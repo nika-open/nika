@@ -537,6 +537,41 @@ an `unknown` row (glyph `?`, counted in `summary.unknown`, the exit code unchang
 teaches no sign-in, never `not signed in`. A check that answers stays as it was: signed in is
 `ok`, signed out a warning that teaches the sign-in.
 
+## Doctor seat offers
+
+`doctor --seats [SEAT]` (#2018) reads what each detected, signed-in harness seat offers
+now. Detected means in its pin; signed in means `AdapterProbeRow::authenticated` is
+`Some(true)`, so a sign-in check that did not answer is not read. The read goes through
+`nika_harness::session_offer` with `OfferProfile::Agent`, no model and a 30-second bound,
+which is the same door `nika serve` answers `/v1/access-offers` with. Seats are read
+concurrently on one current-thread runtime and their rows keep the registry's order. Each
+session ends before any prompt: no turn is spent, but the application may keep the empty
+session in its own history. Plain `doctor` opens no session, and clap refuses `--seats`
+beside `--ping` or `--verbose`.
+
+The rows list the adapter, the models with the current one marked (`current <id>` when the
+bounded list does not hold it), and the efforts and service tiers of that model. Both
+readings hold adapter text to the bounds `nika serve` uses. A model, effort or option id
+and the adapter's name are tokens (`nika_harness::offer::token`: printable ASCII, at most
+160 bytes); a listed value that is not one is dropped and counted in `+N more`, any other
+is left out. The adapter's release passes `nika_types::access::shown_release` (printable
+ASCII, at most 40 characters), and a reason passes `nika_harness::offer::public_reason`
+(no path, one line, at most 240 bytes), then each control character (C0, DEL, C1) and
+each format character `nika_display::render::is_format_char` names becomes U+FFFD, in
+the rows and in the JSON alike. A seat whose session gives no offer is a row with its
+engine code and reason, never an invented list.
+
+`--json` emits `nika/seat-offers@1`: `{"schema":…,"seats":[…]}`, one object per seat
+holding either the lists or `error: {code, reason}` (`NIKA-1803` unavailable, `NIKA-1804`
+session failed, `NIKA-1805` refused). Exit rule: a refusal exits 3, and so does a named
+seat whose session fails; without a name, failed seats are warning rows and the command
+exits 0. A refusal is an unknown seat (`NIKA-1802`), a named seat that is not ready, a
+registry that does not load, or a build without the `access-harness` feature
+(`NIKA-1803`, `doctor::seats_unavailable`). It opens no session and prints its reason in
+words on stderr, or with `--json` one object on stdout:
+`{"schema":"nika/seat-offers@1","error":{"code":…,"reason":…}}`. An offer authorizes
+nothing: a run still selects, reads back and refuses on its own session.
+
 The direct-API authoring backend records `cost_basis: unpriced; billing_unverified`. Its usage completeness and requested/observed model evidence are separate observations; this door does not calculate a catalog valuation or certify billing. Harness-provided descriptors retain their own basis.
 
 `redact_authoring_error` re-exports the provider-owned authoring error projection. It preserves local AdmissionDenied with an engine-authored remedy and removes provider text from all other failures. Serve consumes this shared host boundary; the compiler keeps its typed refusal distinction.

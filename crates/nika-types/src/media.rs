@@ -266,6 +266,21 @@ mod tests {
         assert_eq!(dims(&png(640, 480)), Some((640, 480)));
     }
 
+    /// `IHDR` must be the first chunk: a PNG that opens on another chunk keeps
+    /// its type and gives no size, whatever bytes sit where `IHDR`'s would.
+    #[test]
+    fn a_png_whose_first_chunk_is_not_ihdr_gives_no_size() {
+        let mut b = png(640, 480);
+        b[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(
+            sniff(&b),
+            Some(ImageInfo {
+                image_type: ImageType::Png,
+                dimensions: None,
+            })
+        );
+    }
+
     #[test]
     fn a_jpeg_gives_the_size_of_its_frame_header() {
         assert_eq!(dims(&jpeg(0xC0, 800, 600)), Some((800, 600)));
@@ -357,6 +372,33 @@ mod tests {
         let b = [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0x3F, 0];
         assert_eq!(dims(&b), None);
         assert_eq!(sniff(&b).map(|i| i.image_type), Some(ImageType::Jpeg));
+    }
+
+    /// The walk stops at the first scan: a frame header that follows it is
+    /// not read as this image's size.
+    #[test]
+    fn a_jpeg_stops_at_its_first_scan_even_when_a_frame_header_follows() {
+        let mut b = alloc::vec![0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0x3F, 0];
+        b.extend_from_slice(&jpeg(0xC0, 3, 2)[2..]);
+        assert_eq!(
+            sniff(&b),
+            Some(ImageInfo {
+                image_type: ImageType::Jpeg,
+                dimensions: None,
+            })
+        );
+    }
+
+    /// A segment's length counts its own two bytes: length 2 is an empty
+    /// segment the walk steps over, a length under 2 ends the walk.
+    #[test]
+    fn an_empty_jpeg_segment_is_skipped_and_a_shorter_length_gives_no_size() {
+        let mut empty = alloc::vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x02];
+        empty.extend_from_slice(&jpeg(0xC0, 5, 4)[2..]);
+        assert_eq!(dims(&empty), Some((5, 4)));
+        let mut short = alloc::vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01];
+        short.extend_from_slice(&jpeg(0xC0, 5, 4)[2..]);
+        assert_eq!(dims(&short), None);
     }
 
     #[test]

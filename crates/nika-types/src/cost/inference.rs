@@ -161,4 +161,36 @@ mod tests {
         assert!(restored.served_models.is_empty());
         assert_eq!(serde_json::to_string(&restored).expect("encode"), old);
     }
+
+    /// A known estimate needs its pricing provenance and cache reads within
+    /// the input they are part of: up to every input token read from the
+    /// cache, never more.
+    #[test]
+    fn an_estimate_needs_pricing_and_cache_reads_within_the_input() {
+        let mut call = InferenceCall::new();
+        call.route = Some(InferenceRoute::new(
+            "openai".into(),
+            "gpt-4o-mini".into(),
+            "https://api.openai.com/v1/chat/completions".into(),
+        ));
+        call.response_model = Some("gpt-4o-mini".into());
+        call.usage_complete = true;
+        call.pricing = Some("{}".into());
+        call.estimated_usd = Some(Cost::new(7));
+        let mut usage = TokenUsage::new(100, 5);
+        for (cache_read, want) in [
+            (None, Some(Cost::new(7))),
+            (Some(40), Some(Cost::new(7))),
+            (Some(100), Some(Cost::new(7))),
+            (Some(101), None),
+        ] {
+            usage.cache_read_tokens = cache_read;
+            call.usage = Some(usage.clone());
+            assert_eq!(call.known_estimate(), want, "cache_read {cache_read:?}");
+        }
+        usage.cache_read_tokens = Some(40);
+        call.usage = Some(usage);
+        call.pricing = None;
+        assert_eq!(call.known_estimate(), None, "no pricing provenance");
+    }
 }

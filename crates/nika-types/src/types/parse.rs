@@ -846,6 +846,25 @@ mod tests {
         assert!(err.detail.contains("`Inner`"), "{}", err.detail);
     }
 
+    /// The distance behind the hint, at exact values: a substitution, an
+    /// insertion and a deletion each cost one, and a name three edits away
+    /// gets no hint.
+    #[test]
+    fn the_edit_distance_counts_each_substitution_insertion_and_deletion_once() {
+        for (a, b, want) in [
+            ("Inner", "Inner", 0),
+            ("Summary", "Sumary", 1),
+            ("Sumary", "Summary", 1),
+            ("Inner", "Inn", 2),
+            ("kitten", "sitting", 3),
+            ("Abc", "Xyz", 3),
+        ] {
+            assert_eq!(lev(a, b), want, "{a} → {b}");
+        }
+        let err = parse_type(&json!("Abc"), &names(&["Xyz"]), "t").unwrap_err();
+        assert_eq!(err.detail, "t · unknown type name `Abc`");
+    }
+
     #[test]
     fn a_union_needs_two_members_and_an_enum_needs_one() {
         let n = names(&[]);

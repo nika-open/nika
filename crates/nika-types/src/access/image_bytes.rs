@@ -236,6 +236,62 @@ mod tests {
         assert!(!image_is_complete(b""));
     }
 
+    // The pieces of `jpeg_bytes`, to rebuild it with one change.
+    const SOI_APP0: [u8; 8] = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
+    const SOF0: [u8; 13] = [
+        0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x07, 0x00, 0x05, 0x01, 0x01, 0x11, 0x00,
+    ];
+    const SOS: [u8; 10] = [0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00];
+    const SCAN_DATA: [u8; 7] = [0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56];
+    const EOI: [u8; 2] = [0xFF, 0xD9];
+
+    /// `jpeg_bytes` with `extra` before its frame header, `frame` as that
+    /// header and `data` as its scan data.
+    fn jpeg_with(extra: &[u8], frame: &[u8], data: &[u8]) -> Vec<u8> {
+        [&SOI_APP0[..], extra, frame, &SOS, data, &EOI].concat()
+    }
+
+    /// A whole JPEG may hold a fill byte before a marker, a standalone marker
+    /// between segments, an empty segment (length 2), a frame header of the
+    /// smallest length (8), and a fill byte before a stuffed `FF 00` in its
+    /// scan data.
+    #[test]
+    fn a_whole_jpeg_may_hold_fill_bytes_standalone_markers_and_empty_segments() {
+        assert_eq!(jpeg_with(&[], &SOF0, &SCAN_DATA), jpeg_bytes());
+        let short_frame: [u8; 10] = [0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x07, 0x00, 0x05, 0x01];
+        for (case, bytes) in [
+            ("a fill byte", jpeg_with(&[0xFF], &SOF0, &SCAN_DATA)),
+            (
+                "a standalone marker",
+                jpeg_with(&[0xFF, 0xD3], &SOF0, &SCAN_DATA),
+            ),
+            (
+                "an empty segment",
+                jpeg_with(&[0xFF, 0xE1, 0x00, 0x02], &SOF0, &SCAN_DATA),
+            ),
+            (
+                "a frame header of length 8",
+                jpeg_with(&[], &short_frame, &SCAN_DATA),
+            ),
+            (
+                "a fill byte, then FF 00",
+                jpeg_with(&[], &SOF0, &[0x12, 0xFF, 0xFF, 0x00, 0x34]),
+            ),
+        ] {
+            assert!(image_is_complete(&bytes), "{case}");
+        }
+    }
+
+    /// A start marker or a stuffed zero where a marker belongs ends the walk:
+    /// the bytes are not one whole image, whatever follows them.
+    #[test]
+    fn a_start_marker_or_a_zero_where_a_marker_belongs_is_never_whole() {
+        for misplaced in [[0xFF_u8, 0xD8, 0x00, 0x02], [0xFF, 0x00, 0x00, 0x02]] {
+            let bytes = jpeg_with(&misplaced, &SOF0, &SCAN_DATA);
+            assert!(!image_is_complete(&bytes), "{misplaced:02X?}");
+        }
+    }
+
     #[test]
     fn a_save_path_names_a_type_by_its_extension_in_any_case() {
         assert_eq!(saved_image_mime("./out/a.png"), Some("image/png"));

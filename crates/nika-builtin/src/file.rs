@@ -89,6 +89,16 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
             "NIKA-BUILTIN-READ-002",
             format!("`{path}`: the backend answered a bounded read this engine cannot read"),
         )),
+        // A withheld credential store refused by the judged reader keeps its own code.
+        Err(FsError::Io { reason }) if reason.starts_with(STORE_REFUSED) => {
+            Err(BuiltinFailure::new(
+                crate::permits::AUTH_STORE,
+                reason
+                    .strip_prefix(STORE_REFUSED)
+                    .unwrap_or(&reason)
+                    .to_owned(),
+            ))
+        }
         Err(FsError::SymlinkRefused { path: link }) => Err(BuiltinFailure::new(
             LINKED,
             format!(
@@ -99,6 +109,10 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
         Err(other) => Err(read_failure(other, path)),
     }
 }
+
+/// How the judged reader spells a credential-store refusal inside an `Io` error: its code, then
+/// ` · `, then its message.
+const STORE_REFUSED: &str = "NIKA-AUTH-012 · ";
 
 fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
     match e {

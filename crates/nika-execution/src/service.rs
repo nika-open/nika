@@ -71,6 +71,41 @@ impl ExecutionService {
         self.readmit_snapshot_with_model_override_over(snapshot, model_override, probes)
     }
 
+    /// [`Self::admit_with_model_override_over`] with the root checked under the project's
+    /// connections (ADR-157): the map `nika_runtime::connections::discover_for` found for the
+    /// workflow's directory, the same one `nika check` judged. The admitted execution carries it
+    /// to the run.
+    ///
+    /// # Errors
+    /// Returns the same refusals as [`Self::admit`].
+    pub fn admit_connected(
+        &self,
+        (project, root): (&OwnedDir, &Path),
+        model_override: Option<&str>,
+        probes: &[nika_providers::probe::ProviderProbe],
+        connections: &nika_check::ConnectionMap,
+    ) -> Result<AdmittedExecution, ExecutionError> {
+        let snapshot = ExecutionSnapshot::capture(project, root, self.limits)?;
+        self.readmit_connected(snapshot, model_override, probes, connections)
+    }
+
+    /// [`Self::admit_root_bytes_with_model_override_over`] under the project's connections, as
+    /// [`Self::admit_connected`].
+    ///
+    /// # Errors
+    /// Returns the same refusals as [`Self::admit_root_bytes`].
+    pub fn admit_root_bytes_connected(
+        &self,
+        (project, root, root_bytes): (&OwnedDir, &Path, &[u8]),
+        model_override: Option<&str>,
+        probes: &[nika_providers::probe::ProviderProbe],
+        connections: &nika_check::ConnectionMap,
+    ) -> Result<AdmittedExecution, ExecutionError> {
+        let snapshot =
+            ExecutionSnapshot::capture_root_bytes(project, root, root_bytes, self.limits)?;
+        self.readmit_connected(snapshot, model_override, probes, connections)
+    }
+
     /// Admit root bytes already captured by an interface, with transitive
     /// dependencies resolved from the held project directory.
     ///
@@ -178,6 +213,7 @@ impl ExecutionService {
             workflow,
             check,
             skills,
+            connections,
         } = admitted;
         ExecutionSession {
             execution_id,
@@ -186,6 +222,7 @@ impl ExecutionService {
             workflow,
             check,
             skills,
+            connections,
         }
     }
 
@@ -234,8 +271,28 @@ impl ExecutionService {
         model_override: Option<&str>,
         probes: &[nika_providers::probe::ProviderProbe],
     ) -> Result<AdmittedExecution, ExecutionError> {
+        self.readmit_connected(
+            snapshot,
+            model_override,
+            probes,
+            &nika_check::ConnectionMap::not_read(),
+        )
+    }
+
+    /// [`Self::readmit_snapshot_with_model_override_over`] under the project's connections, as
+    /// [`Self::admit_connected`].
+    ///
+    /// # Errors
+    /// Returns the same refusals as [`Self::readmit_snapshot`].
+    pub fn readmit_connected(
+        &self,
+        snapshot: ExecutionSnapshot,
+        model_override: Option<&str>,
+        probes: &[nika_providers::probe::ProviderProbe],
+        connections: &nika_check::ConnectionMap,
+    ) -> Result<AdmittedExecution, ExecutionError> {
         snapshot.revalidate(self.limits)?;
-        let (root, workflow, check) = checked_root(&snapshot)?;
+        let (root, workflow, check) = checked_root(&snapshot, connections)?;
         validate_models(&root, &workflow, model_override, probes)?;
         let skills = validate_skills(&snapshot, &root, &workflow)?;
         validate_child_worlds(&snapshot, &root, Some(probes))?;
@@ -247,6 +304,7 @@ impl ExecutionService {
             workflow,
             check,
             skills,
+            connections: connections.clone(),
         })
     }
 }
@@ -266,6 +324,7 @@ pub struct AdmittedExecution {
     workflow: RawWorkflow,
     check: CheckReport,
     skills: ResolvedSkills,
+    connections: nika_check::ConnectionMap,
 }
 
 impl std::fmt::Debug for AdmittedExecution {
@@ -368,6 +427,7 @@ pub struct ExecutionContext<'a> {
     workflow: &'a RawWorkflow,
     check: &'a CheckReport,
     skills: &'a ResolvedSkills,
+    connections: &'a nika_check::ConnectionMap,
 }
 
 #[allow(clippy::elidable_lifetime_names)] // Preserve the locked public trait shape.
@@ -417,6 +477,12 @@ impl<'a> ExecutionContext<'a> {
     pub const fn skills(self) -> &'a ResolvedSkills {
         self.skills
     }
+
+    /// The project's connections the root was checked under (ADR-157): the run binds the same.
+    #[must_use]
+    pub const fn connections(self) -> &'a nika_check::ConnectionMap {
+        self.connections
+    }
 }
 
 /// Owned execution session held between admission and a typed verdict.
@@ -431,6 +497,7 @@ pub struct ExecutionSession {
     workflow: RawWorkflow,
     check: CheckReport,
     skills: ResolvedSkills,
+    connections: nika_check::ConnectionMap,
 }
 
 impl std::fmt::Debug for ExecutionSession {
@@ -455,6 +522,7 @@ impl ExecutionSession {
             workflow: &self.workflow,
             check: &self.check,
             skills: &self.skills,
+            connections: &self.connections,
         }
     }
 
@@ -583,7 +651,7 @@ fn validate_skills(
 /// # Errors
 /// The refusal the run's admission would give this world, models aside.
 pub fn check_world(snapshot: &ExecutionSnapshot) -> Result<(), ExecutionError> {
-    let (root, workflow, _) = checked_root(snapshot)?;
+    let (root, workflow, _) = checked_root(snapshot, &nika_check::ConnectionMap::not_read())?;
     validate_skills(snapshot, &root, &workflow)?;
     validate_child_worlds(snapshot, &root, None)
 }
@@ -591,6 +659,7 @@ pub fn check_world(snapshot: &ExecutionSnapshot) -> Result<(), ExecutionError> {
 /// The captured root, parsed and checked composed against the captured units only.
 fn checked_root(
     snapshot: &ExecutionSnapshot,
+    connections: &nika_check::ConnectionMap,
 ) -> Result<(String, RawWorkflow, CheckReport), ExecutionError> {
     let root = snapshot.root().to_owned();
     let root_text = snapshot
@@ -606,7 +675,7 @@ fn checked_root(
             .map(str::to_owned)
             .ok_or_else(|| format!("captured world has no unit `{path}`"))
     };
-    let check = nika_check::check_composed(&workflow, &root, &mut reader);
+    let check = nika_check::check_composed_connected(&workflow, &root, &mut reader, connections);
     if !check.is_clean() {
         let findings = crate::snapshot::report_findings(&root, &check);
         return Err(ExecutionError::CheckFailed { findings });
@@ -635,7 +704,13 @@ fn validate_child_worlds(
                 .map(str::to_owned)
                 .ok_or_else(|| format!("captured world has no unit `{path}`"))
         };
-        let report = nika_check::check_composed(&workflow, unit.logical_path(), &mut reader);
+        // A child binds no connection yet (ADR-157): judged under the child map, as it runs.
+        let report = nika_check::check_composed_connected(
+            &workflow,
+            unit.logical_path(),
+            &mut reader,
+            &nika_check::ConnectionMap::for_child(),
+        );
         if !report.is_clean() {
             return Err(ExecutionError::CheckFailed {
                 findings: crate::snapshot::report_findings(unit.logical_path(), &report),

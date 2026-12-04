@@ -355,7 +355,9 @@ fn net_defs() -> Vec<ToolDef> {
             "fetch",
             "HTTP request + content extraction · default: extracted body, non-2xx is an error. response.accept opts into exact named statuses as {status_code, url, body}; no response headers. SSRF-defended.",
             serde_json::json!({
-                "url": s("the URL"),
+                "url": s("the URL · or name a project connection with connection + path instead"),
+                "connection": s("a connection the project's nika.yaml declares · the engine adds its credential; exclusive with url"),
+                "path": s("with connection: the path under its base URL, starting with /"),
                 "method": s("GET (default) | POST | PUT | DELETE | PATCH | HEAD"),
                 "headers": { "type": "object", "description": "string map · auth rides here: { x-api-key: \"${{ secrets.KEY }}\" }" },
                 "body": { "description": "request body (objects auto-JSON) · at most one of body/form/multipart" },
@@ -371,7 +373,9 @@ fn net_defs() -> Vec<ToolDef> {
                 "selector": s("CSS selector (mode: selector only)"),
                 "jq": s("a jq expression (mode: jq only · the one data language)")
             }),
-            &["url"],
+            // `url`, or `connection` + `path` (stdlib §fetch · ADR-157): neither alone is
+            // required, and the check names the missing one.
+            &[],
         ),
         def(
             "notify",

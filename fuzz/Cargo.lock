@@ -2346,6 +2346,7 @@ dependencies = [
  "nika-fx",
  "nika-kernel",
  "nika-types",
+ "nika-vocab",
  "regex",
  "serde_json",
  "serde_yaml_bw",
@@ -2747,6 +2748,7 @@ dependencies = [
  "nika-verb-exec",
  "nika-verb-infer",
  "nika-verb-invoke",
+ "nika-vocab",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -2938,6 +2940,7 @@ dependencies = [
  "nika-types",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

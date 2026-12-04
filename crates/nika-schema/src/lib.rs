@@ -56,7 +56,8 @@ pub use project_file::{
     compose_project_files, project_file_refs,
 };
 pub use skill::{
-    ResolvedSkills, SkillDefect, SkillDoc, SkillFinding, parse_skill, resolve_skills, skill_refs,
+    ResolvedSkills, SkillDefect, SkillDoc, SkillFinding, parse_skill, resolve_skills,
+    resolve_skills_withholding, skill_refs,
 };
 pub use source::{ByteOffset, FileId, LineCol, SourceFile, SourceRegistry, Span, Spanned};
 

@@ -34,14 +34,14 @@ pub(crate) use nika_check::analyzer::unpriced_cloud_seat;
 /// prologue, so a refused run emits zero events and spends zero tasks.
 pub(crate) fn gates_with_transport(
     wf: &RawWorkflow,
-    report: &CheckReport,
+    (report, connections): (&CheckReport, &nika_check::ConnectionMap),
     overrides: &BTreeMap<String, Value>,
     (budget, settled): (Option<f64>, &BTreeSet<String>),
     model_override: Option<&str>,
     (access_pin, probes, plan): (Option<&str>, &[ProviderProbe], Option<&ExecutionAccessPlan>),
     planless_harness: bool,
 ) -> Result<(), RuntimeError> {
-    crate::trust::check_report(wf, report)?;
+    crate::trust::check_report(wf, report, connections)?;
     if let Some(err) = unread_project_files_refusal(wf) {
         return Err(err);
     }
@@ -72,6 +72,9 @@ pub(crate) fn gates_with_transport(
         Some(plan) => {
             if let Some(err) = plan_refusal(plan) {
                 return Err(err);
+            }
+            if let Some(detail) = seated_file_credential(wf, report, plan) {
+                return Err(RuntimeError::CredentialStoreReached { detail });
             }
             // Judge the same effective envelope that produced the plan.
             // A task-local model keeps winning over the operator's default.
@@ -112,6 +115,65 @@ pub fn seated_on_harness(
     !models.is_empty() && models.iter().all(|model| plan.seat_for(model).is_some())
 }
 
+#[must_use]
+/// The `agent:` tasks a harness seat serves, each with that seat, in file order: the check door
+/// and the run's admission read this one list.
+///
+/// the plan's seat for the task's model, else the seat `run.access.via` declares. A task
+/// with a `tools:` whitelist is native-only — a harness refuses it (its `schema:` is
+/// validated by Nika on the seat's final message).
+pub fn harness_agents(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    plan: &ExecutionAccessPlan,
+) -> Vec<(String, String)> {
+    let declared = (wf.run.as_ref())
+        .and_then(|run| run.value.access.as_ref())
+        .and_then(|access| access.via.as_deref())
+        .filter(|via| nika_types::access::HarnessRuntime::lookup(via).is_some());
+    (wf.tasks.iter())
+        .filter_map(|task| {
+            let nika_schema::raw::RawAction::Agent(agent) = &task.value.action else {
+                return None;
+            };
+            if !agent.tools.is_empty() {
+                return None;
+            }
+            let id = &task.value.id.value;
+            let model = (report.requirements.models.iter())
+                .find(|req| req.tasks.contains(id))
+                .map_or("", |req| req.model.as_str());
+            let seat = plan.seat_for(model).or(declared)?;
+            Some((id.clone(), seat.to_owned()))
+        })
+        .collect()
+}
+
+/// ADR-157 · a harness seat reads files on its own, and Nika confines nothing there: a run that
+/// binds a connection whose credential is a FILE and seats an `agent:` on a harness is refused
+/// (`NIKA-AUTH-012`). An env credential is not affected: every seat spawn clears its environment.
+/// `None` when the run seats no agent or binds no file credential.
+#[must_use]
+pub fn seated_file_credential(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    plan: &ExecutionAccessPlan,
+) -> Option<String> {
+    let binding = (report.connections.connection_bindings.iter()).find(|binding| {
+        matches!(
+            binding.store,
+            nika_vocab::project::ConnectionCredential::File { .. }
+        )
+    })?;
+    let (task, seat) = harness_agents(wf, report, plan).into_iter().next()?;
+    Some(format!(
+        "the agent task `{task}` runs on the harness seat `{seat}`, which reads files on its \
+         own, and the connection `{}` reads its credential from a file ({}) · give the \
+         connection an env credential (`source: env`), or run the agent off the seat",
+        binding.connection, binding.credential
+    ))
+}
+
 /// Spec 02 §Project files: a run never starts on a project file no compose step read; its
 /// field would reach the provider empty. Refused before the prologue: zero events, zero spend.
 fn unread_project_files_refusal(wf: &RawWorkflow) -> Option<RuntimeError> {
@@ -143,7 +205,7 @@ pub(crate) fn gates(
 ) -> Result<(), RuntimeError> {
     gates_with_transport(
         wf,
-        report,
+        (report, &nika_check::ConnectionMap::not_read()),
         overrides,
         (budget, &BTreeSet::new()),
         model_override,

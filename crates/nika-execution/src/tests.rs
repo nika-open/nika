@@ -623,3 +623,56 @@ fn secret_shaped_outcome(_cx: crate::ExecutionContext<'_>) -> &'static str {
 fn debug_execution_context(cx: crate::ExecutionContext<'_>) -> String {
     format!("{cx:?}")
 }
+
+/// A captured world carries no clean verdict of its own (ADR-157): the capture leaves the
+/// connection lane to the admission, and every admission re-judges the root under the map it is
+/// given. Without the project's map a connection fetch is refused, by every admission door and
+/// by `check_world`; under it, the admitted report binds the connection and the context carries
+/// the same map to the run.
+#[test]
+fn a_captured_connection_world_is_admitted_only_under_its_map() {
+    let root = "nika: w\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { connection: api, path: \"/x\", mode: raw }\n";
+    let (_tmp, owned) = project(&[("root.nika", root)]);
+    let snapshot = crate::ExecutionSnapshot::capture(
+        &owned,
+        Path::new("root.nika"),
+        SnapshotLimits::default(),
+    )
+    .expect("a world is captured whatever connection its fetches name");
+    let service = ExecutionService::default();
+    let names_the_code = |result: &Result<_, ExecutionError>| {
+        matches!(result, Err(ExecutionError::CheckFailed { findings })
+            if findings.iter().any(|f| f.contains("NIKA-BUILTIN-FETCH-002")))
+    };
+    let empty = nika_check::ConnectionMap::new();
+    for (door, refused) in [
+        (
+            "readmit_snapshot",
+            service.readmit_snapshot(snapshot.clone()).map(|_| ()),
+        ),
+        (
+            "admit",
+            service.admit(&owned, Path::new("root.nika")).map(|_| ()),
+        ),
+        (
+            "readmit_connected without a map",
+            service
+                .readmit_connected(snapshot.clone(), None, &[], &empty)
+                .map(|_| ()),
+        ),
+        ("check_world", crate::check_world(&snapshot)),
+    ] {
+        assert!(names_the_code(&refused), "{door}: {refused:?}");
+    }
+    let project = nika_vocab::project::parse(
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: T }\n    http: { header: \"X-Api-Token\" }\n",
+    )
+    .expect("the project parses");
+    let map = nika_check::ConnectionMap::from_project("nika.yaml", &project);
+    let admitted = service
+        .readmit_connected(snapshot, None, &[], &map)
+        .expect("admitted under its map");
+    assert_eq!(admitted.check().connections.connection_bindings.len(), 1);
+    let session = service.begin(admitted);
+    assert_eq!(session.context().connections(), &map);
+}

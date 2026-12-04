@@ -29,26 +29,59 @@
 //!   Five are judged here (`workflow` · `cadence` · `où` · `plafond` ·
 //!   `manqué`); the cadence arc's eight ride verbatim, their values
 //!   judged THERE (law 8 — deux parseurs, jamais en désaccord).
+//! - `connections:` — the APIs the project calls with a credential its
+//!   operator holds (ADR-157): read and shape-checked here, never
+//!   resolved ([`Connection`]).
 //!
 //! NO `seat`, NO `profile`, NO permits here — the portability test
-//! (D-2026-08-10-N2) rejected them; the file carries exactly five
+//! (D-2026-08-10-N2) rejected them; the file carries exactly six
 //! top-level keys. This module NEVER opens a network, never reads an
 //! env var, and opens exactly ONE file (the discovery read — the
 //! `policy.toml` class of local operator data).
 
+mod connection_map;
+mod connection_rules;
+mod connections;
 mod parse;
 
 #[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
 mod tests;
+
+pub use connections::{
+    Connection, ConnectionCredential, ConnectionPathError, EchoPolicy, KEPT_HEADERS, Presentation,
+    is_kept_header, resolve_under,
+};
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use connection_map::{ConnectionMap, NotRead};
+pub use connection_rules::{
+    ConnectionBinding, ConnectionFinding, ConnectionOffer, STORE_CODE, Secrets, credential_paths,
+    env_reaches, folded_grants, grant_reaches, proc_grant_reaches, project_write_reaches,
+    secret_reaches,
+};
 pub use parse::parse;
 
 /// The one file name, at the discovered root.
 pub const FILE_NAME: &str = "nika.yaml";
+
+/// Every name discovery reads as a project file (today [`FILE_NAME`] alone): a workflow that may
+/// not write the project file may not write or create a file under any of them either (ADR-157).
+pub const FILE_NAMES: &[&str] = &[FILE_NAME];
+
+/// Whether `name` is a project-file name, in any letter case, Unicode included: a
+/// case-insensitive volume opens `NIKA.YAML` as `nika.yaml`, and macOS's APFS also opens
+/// `ni\u{212A}a.yaml` (KELVIN SIGN) as `nika.yaml`. Compared by Unicode lowercase, which maps
+/// U+212A to `k`.
+#[must_use]
+pub fn is_project_file_name(name: &str) -> bool {
+    let folded: String = name.chars().flat_map(char::to_lowercase).collect();
+    FILE_NAMES.iter().any(|file| *file == folded)
+}
 
 /// `^[a-z][a-z0-9-]*$` — the kebab-case resource-name shape, the SAME
 /// rule the workflow envelope applies to its own `nika:` (spec 01
@@ -112,7 +145,14 @@ pub fn is_project_document(yaml: &str) -> bool {
 /// so consumers DERIVE from it instead of retyping it (the
 /// `nika_schema::parser::TOP_LEVEL_KEYS` precedent: a mirror validated
 /// against itself proves nothing).
-pub const TOP_LEVEL_KEYS: &[&str] = &["nika", "ceiling", "arm", "traces", "registry"];
+pub const TOP_LEVEL_KEYS: &[&str] = &[
+    "nika",
+    "ceiling",
+    "arm",
+    "traces",
+    "registry",
+    "connections",
+];
 
 /// The project file's JSON Schema (draft 2020-12 · English descriptions ·
 /// the keys the parser reads) — what `nika spec --schema --project` prints
@@ -165,6 +205,9 @@ pub struct Project {
     /// (the cadence arc consumes the entries; this module schedules
     /// nothing). Private field + slice accessor (FCI-014).
     arm: Vec<ArmEntry>,
+    /// `connections:` — the declared API connections by name, read and
+    /// never resolved. Private field + accessors (FCI-014).
+    connections: std::collections::BTreeMap<String, Connection>,
 }
 
 impl Project {
@@ -172,6 +215,18 @@ impl Project {
     #[must_use]
     pub fn arm(&self) -> &[ArmEntry] {
         &self.arm
+    }
+
+    /// The declared connections, by name.
+    #[must_use]
+    pub const fn connections(&self) -> &std::collections::BTreeMap<String, Connection> {
+        &self.connections
+    }
+
+    /// The connection a workflow names, when the project declares it.
+    #[must_use]
+    pub fn connection(&self, name: &str) -> Option<&Connection> {
+        self.connections.get(name)
     }
 }
 
@@ -590,11 +645,10 @@ pub struct Discovery {
 pub fn discover_reachable(start: &Path) -> Result<Discovery, ProjectError> {
     for dir in start.ancestors() {
         let candidate = dir.join(FILE_NAME);
-        // seam-bypass-ok: local operator config, read-only — the
-        // registry `policy.toml` class (#512 follow-up).
-        match std::fs::read_to_string(&candidate) {
+        match read_project_file(&candidate) {
             Ok(text) => {
                 let project = parse(&text).map_err(|e| e.in_path(&candidate))?;
+                connections::confine_credentials(&candidate, &project)?;
                 return Ok(Discovery {
                     found: Some((candidate, project)),
                     unreachable: None,
@@ -618,10 +672,118 @@ pub fn discover_reachable(start: &Path) -> Result<Discovery, ProjectError> {
     })
 }
 
-/// The CWD door — discovery walks up from the invocation directory,
-/// git-style. Every run-time consumer (the budget gate · the
-/// retention ladder · the registry floor) enters here so the walk
-/// law lives exactly once.
+/// The most a project file may hold: a larger one is not a project file (ADR-157).
+pub const PROJECT_FILE_BOUND: u64 = 1 << 20;
+
+/// `O_NONBLOCK`, which `std` does not name, for exactly the targets whose value is written here:
+/// Linux and Android on x86, x86_64, arm, aarch64 and riscv64 (`0o4000`), and macOS, iOS,
+/// FreeBSD, OpenBSD and NetBSD (`0x0004`). Nika ships Linux x86_64 and aarch64 and macOS. Any
+/// other unix target (Linux on MIPS, SPARC, Alpha or PA-RISC, where the value differs; illumos;
+/// AIX) opens without the flag: the file's type is still judged before and after the open, but a
+/// FIFO swapped in between those two judgments would block the open there.
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
+const OPEN_NONBLOCK: Option<i32> = Some(0o4000);
+/// See the Linux value above.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+const OPEN_NONBLOCK: Option<i32> = Some(0x0004);
+/// See the Linux value above: no flag on a target this list does not name.
+#[cfg(all(
+    unix,
+    not(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "riscv64"
+            )
+        ),
+        any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        )
+    ))
+))]
+const OPEN_NONBLOCK: Option<i32> = None;
+
+/// The text of the project file at `path`, read as a project file is (ADR-157): a regular file
+/// within [`PROJECT_FILE_BOUND`], opened without blocking so a FIFO swapped in under the name never
+/// hangs the reader, and its type judged again on the open handle. The local operator's config,
+/// read-only (the registry `policy.toml` class).
+///
+/// # Errors
+/// The read's own error (`NotFound`, `PermissionDenied`, …), or `InvalidData` when the path is not
+/// a regular file or holds more than the bound.
+pub fn read_project_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let invalid = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
+    let meta = std::fs::metadata(path)?; // seam-bypass-ok: the project file's type, read-only
+    if !meta.is_file() {
+        return Err(invalid("it is not a regular file"));
+    }
+    if meta.len() > PROJECT_FILE_BOUND {
+        return Err(invalid("it holds more than 1 MiB"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    if let Some(flag) = OPEN_NONBLOCK {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(flag);
+    }
+    let mut file = options.open(path)?; // seam-bypass-ok: the operator's project file, read-only
+    if !file.metadata()?.is_file() {
+        return Err(invalid("it is not a regular file"));
+    }
+    let mut text = String::new();
+    (&mut file)
+        .take(PROJECT_FILE_BOUND + 1)
+        .read_to_string(&mut text)?;
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > PROJECT_FILE_BOUND {
+        return Err(invalid("it holds more than 1 MiB"));
+    }
+    Ok(text)
+}
+
+/// The project file that governs a workflow (ADR-157): the nearest `nika.yaml` from `folder`, the
+/// workflow file's own directory, up, as [`discover_reachable`] finds it. `folder` is made
+/// absolute first, so a relative `.` walks past the current directory. The one read every surface
+/// that checks or runs a workflow from a file composes with the pure
+/// `nika_check::ConnectionMap::from_discovery`.
+///
+/// # Errors
+/// As [`discover_reachable`].
+pub fn discover_for_folder(folder: &Path) -> Result<Discovery, ProjectError> {
+    let start = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    let start = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    discover_reachable(&start)
+}
+
+/// The project file at or above the CWD, as [`discover`] finds it.
 ///
 /// # Errors
 /// As [`discover`]; a CWD that will not resolve reads as unreadable.

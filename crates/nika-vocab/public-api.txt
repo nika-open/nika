@@ -530,6 +530,128 @@ impl<T> core::clone::CloneToUninit for nika_vocab::project::ArmLocus where T: co
 pub unsafe fn nika_vocab::project::ArmLocus::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::project::ArmLocus
 pub fn nika_vocab::project::ArmLocus::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::project::ConnectionCredential
+pub nika_vocab::project::ConnectionCredential::Env
+pub nika_vocab::project::ConnectionCredential::Env::key: alloc::string::String
+pub nika_vocab::project::ConnectionCredential::File
+pub nika_vocab::project::ConnectionCredential::File::path: alloc::string::String
+impl nika_vocab::project::ConnectionCredential
+pub fn nika_vocab::project::ConnectionCredential::describe(&self) -> alloc::string::String
+impl core::clone::Clone for nika_vocab::project::ConnectionCredential
+pub fn nika_vocab::project::ConnectionCredential::clone(&self) -> nika_vocab::project::ConnectionCredential
+impl core::cmp::Eq for nika_vocab::project::ConnectionCredential
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionCredential
+pub fn nika_vocab::project::ConnectionCredential::eq(&self, other: &nika_vocab::project::ConnectionCredential) -> bool
+impl core::fmt::Debug for nika_vocab::project::ConnectionCredential
+pub fn nika_vocab::project::ConnectionCredential::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionCredential
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionCredential where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionCredential::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionCredential where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionCredential::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionCredential where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionCredential::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionCredential::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionCredential where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionCredential::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionCredential::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionCredential where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionCredential::Owned = T
+pub fn nika_vocab::project::ConnectionCredential::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionCredential::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::ConnectionCredential where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionCredential::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionCredential where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionCredential::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionCredential where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionCredential::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionCredential where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionCredential::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionCredential
+pub fn nika_vocab::project::ConnectionCredential::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::project::ConnectionPathError
+pub nika_vocab::project::ConnectionPathError::LeavesBasePath
+pub nika_vocab::project::ConnectionPathError::LeavesOrigin
+pub nika_vocab::project::ConnectionPathError::NotAbsolute
+pub nika_vocab::project::ConnectionPathError::Unparsable
+impl core::clone::Clone for nika_vocab::project::ConnectionPathError
+pub fn nika_vocab::project::ConnectionPathError::clone(&self) -> nika_vocab::project::ConnectionPathError
+impl core::cmp::Eq for nika_vocab::project::ConnectionPathError
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionPathError
+pub fn nika_vocab::project::ConnectionPathError::eq(&self, other: &nika_vocab::project::ConnectionPathError) -> bool
+impl core::error::Error for nika_vocab::project::ConnectionPathError
+impl core::fmt::Debug for nika_vocab::project::ConnectionPathError
+pub fn nika_vocab::project::ConnectionPathError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_vocab::project::ConnectionPathError
+pub fn nika_vocab::project::ConnectionPathError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_vocab::project::ConnectionPathError
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionPathError
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionPathError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionPathError::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionPathError where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionPathError::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionPathError where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionPathError::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionPathError::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionPathError where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionPathError::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionPathError::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionPathError where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionPathError::Owned = T
+pub fn nika_vocab::project::ConnectionPathError::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionPathError::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_vocab::project::ConnectionPathError where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionPathError::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_vocab::project::ConnectionPathError where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionPathError::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionPathError where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionPathError::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionPathError where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionPathError::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionPathError where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionPathError::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionPathError
+pub fn nika_vocab::project::ConnectionPathError::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::project::EchoPolicy
+pub nika_vocab::project::EchoPolicy::Fail
+pub nika_vocab::project::EchoPolicy::Mask
+impl nika_vocab::project::EchoPolicy
+pub const fn nika_vocab::project::EchoPolicy::as_str(self) -> &'static str
+impl core::clone::Clone for nika_vocab::project::EchoPolicy
+pub fn nika_vocab::project::EchoPolicy::clone(&self) -> nika_vocab::project::EchoPolicy
+impl core::cmp::Eq for nika_vocab::project::EchoPolicy
+impl core::cmp::PartialEq for nika_vocab::project::EchoPolicy
+pub fn nika_vocab::project::EchoPolicy::eq(&self, other: &nika_vocab::project::EchoPolicy) -> bool
+impl core::default::Default for nika_vocab::project::EchoPolicy
+pub fn nika_vocab::project::EchoPolicy::default() -> nika_vocab::project::EchoPolicy
+impl core::fmt::Debug for nika_vocab::project::EchoPolicy
+pub fn nika_vocab::project::EchoPolicy::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_vocab::project::EchoPolicy
+impl core::marker::StructuralPartialEq for nika_vocab::project::EchoPolicy
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::EchoPolicy where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::EchoPolicy::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::EchoPolicy where U: core::convert::From<T>
+pub fn nika_vocab::project::EchoPolicy::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::EchoPolicy where U: core::convert::Into<T>
+pub type nika_vocab::project::EchoPolicy::Error = core::convert::Infallible
+pub fn nika_vocab::project::EchoPolicy::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::EchoPolicy where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::EchoPolicy::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::EchoPolicy::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::EchoPolicy where T: core::clone::Clone
+pub type nika_vocab::project::EchoPolicy::Owned = T
+pub fn nika_vocab::project::EchoPolicy::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::EchoPolicy::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::EchoPolicy where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::EchoPolicy::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::EchoPolicy where T: ?core::marker::Sized
+pub fn nika_vocab::project::EchoPolicy::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::EchoPolicy where T: ?core::marker::Sized
+pub fn nika_vocab::project::EchoPolicy::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::EchoPolicy where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::EchoPolicy::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::EchoPolicy
+pub fn nika_vocab::project::EchoPolicy::from(t: T) -> T
 #[non_exhaustive] pub enum nika_vocab::project::MissPolicy
 pub nika_vocab::project::MissPolicy::Rattraper
 pub nika_vocab::project::MissPolicy::RattraperDerniers(core::num::nonzero::NonZeroU32)
@@ -571,6 +693,46 @@ impl<T> core::clone::CloneToUninit for nika_vocab::project::MissPolicy where T: 
 pub unsafe fn nika_vocab::project::MissPolicy::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::project::MissPolicy
 pub fn nika_vocab::project::MissPolicy::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::project::NotRead
+pub nika_vocab::project::NotRead::Child
+pub nika_vocab::project::NotRead::Stdin
+pub nika_vocab::project::NotRead::Surface
+impl nika_vocab::project::NotRead
+pub fn nika_vocab::project::NotRead::detail(self) -> &'static str
+pub fn nika_vocab::project::NotRead::fix(self) -> &'static str
+impl core::clone::Clone for nika_vocab::project::NotRead
+pub fn nika_vocab::project::NotRead::clone(&self) -> nika_vocab::project::NotRead
+impl core::cmp::Eq for nika_vocab::project::NotRead
+impl core::cmp::PartialEq for nika_vocab::project::NotRead
+pub fn nika_vocab::project::NotRead::eq(&self, other: &nika_vocab::project::NotRead) -> bool
+impl core::fmt::Debug for nika_vocab::project::NotRead
+pub fn nika_vocab::project::NotRead::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_vocab::project::NotRead
+impl core::marker::StructuralPartialEq for nika_vocab::project::NotRead
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::NotRead where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::NotRead::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::NotRead where U: core::convert::From<T>
+pub fn nika_vocab::project::NotRead::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::NotRead where U: core::convert::Into<T>
+pub type nika_vocab::project::NotRead::Error = core::convert::Infallible
+pub fn nika_vocab::project::NotRead::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::NotRead where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::NotRead::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::NotRead::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::NotRead where T: core::clone::Clone
+pub type nika_vocab::project::NotRead::Owned = T
+pub fn nika_vocab::project::NotRead::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::NotRead::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::NotRead where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::NotRead::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::NotRead where T: ?core::marker::Sized
+pub fn nika_vocab::project::NotRead::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::NotRead where T: ?core::marker::Sized
+pub fn nika_vocab::project::NotRead::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::NotRead where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::NotRead::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::NotRead
+pub fn nika_vocab::project::NotRead::from(t: T) -> T
 #[non_exhaustive] pub enum nika_vocab::project::ProjectErrorKind
 pub nika_vocab::project::ProjectErrorKind::BadValue
 pub nika_vocab::project::ProjectErrorKind::Grammar
@@ -707,6 +869,236 @@ impl<T> core::clone::CloneToUninit for nika_vocab::project::ArmEntry where T: co
 pub unsafe fn nika_vocab::project::ArmEntry::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::project::ArmEntry
 pub fn nika_vocab::project::ArmEntry::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::Connection
+pub nika_vocab::project::Connection::base_url: url::Url
+pub nika_vocab::project::Connection::credential: nika_vocab::project::ConnectionCredential
+pub nika_vocab::project::Connection::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub nika_vocab::project::Connection::http: core::option::Option<nika_vocab::project::Presentation>
+pub nika_vocab::project::Connection::mcp: core::option::Option<nika_vocab::project::Presentation>
+pub nika_vocab::project::Connection::on_echo: nika_vocab::project::EchoPolicy
+pub nika_vocab::project::Connection::reads_private: bool
+impl nika_vocab::project::Connection
+pub fn nika_vocab::project::Connection::header_value(presentation: &nika_vocab::project::Presentation, credential: &str) -> alloc::string::String
+pub fn nika_vocab::project::Connection::origin(&self) -> alloc::string::String
+pub fn nika_vocab::project::Connection::resolve(&self, path: &str) -> core::result::Result<url::Url, nika_vocab::project::ConnectionPathError>
+impl core::clone::Clone for nika_vocab::project::Connection
+pub fn nika_vocab::project::Connection::clone(&self) -> nika_vocab::project::Connection
+impl core::cmp::Eq for nika_vocab::project::Connection
+impl core::cmp::PartialEq for nika_vocab::project::Connection
+pub fn nika_vocab::project::Connection::eq(&self, other: &nika_vocab::project::Connection) -> bool
+impl core::fmt::Debug for nika_vocab::project::Connection
+pub fn nika_vocab::project::Connection::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::Connection
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::Connection where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::Connection::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::Connection where U: core::convert::From<T>
+pub fn nika_vocab::project::Connection::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::Connection where U: core::convert::Into<T>
+pub type nika_vocab::project::Connection::Error = core::convert::Infallible
+pub fn nika_vocab::project::Connection::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::Connection where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::Connection::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::Connection::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::Connection where T: core::clone::Clone
+pub type nika_vocab::project::Connection::Owned = T
+pub fn nika_vocab::project::Connection::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::Connection::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::Connection where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::Connection::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::Connection where T: ?core::marker::Sized
+pub fn nika_vocab::project::Connection::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::Connection where T: ?core::marker::Sized
+pub fn nika_vocab::project::Connection::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::Connection where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::Connection::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::Connection
+pub fn nika_vocab::project::Connection::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::ConnectionBinding
+pub nika_vocab::project::ConnectionBinding::connection: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::credential: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::header: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::origin: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::project_file: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::store: nika_vocab::project::ConnectionCredential
+pub nika_vocab::project::ConnectionBinding::task: alloc::string::String
+impl nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::line(&self) -> alloc::string::String
+pub fn nika_vocab::project::ConnectionBinding::of(task: &str, (name, connection): (&str, &nika_vocab::project::Connection), project_file: &str, header: alloc::string::String) -> Self
+impl core::clone::Clone for nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::clone(&self) -> nika_vocab::project::ConnectionBinding
+impl core::cmp::Eq for nika_vocab::project::ConnectionBinding
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::eq(&self, other: &nika_vocab::project::ConnectionBinding) -> bool
+impl core::fmt::Debug for nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionBinding
+impl serde_core::ser::Serialize for nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionBinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionBinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionBinding where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionBinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionBinding where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionBinding::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionBinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionBinding where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionBinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionBinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionBinding where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionBinding::Owned = T
+pub fn nika_vocab::project::ConnectionBinding::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionBinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::ConnectionBinding where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionBinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionBinding where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionBinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionBinding where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionBinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionBinding where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionBinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionBinding
+pub fn nika_vocab::project::ConnectionBinding::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::ConnectionFinding
+pub nika_vocab::project::ConnectionFinding::code: &'static str
+pub nika_vocab::project::ConnectionFinding::detail: alloc::string::String
+pub nika_vocab::project::ConnectionFinding::fix: alloc::string::String
+pub nika_vocab::project::ConnectionFinding::site: core::option::Option<alloc::string::String>
+pub nika_vocab::project::ConnectionFinding::task: core::option::Option<alloc::string::String>
+impl nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::at_site(site: impl core::convert::Into<alloc::string::String>, code: &'static str, detail: impl core::convert::Into<alloc::string::String>, fix: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_vocab::project::ConnectionFinding::at_task(task: impl core::convert::Into<alloc::string::String>, code: &'static str, detail: impl core::convert::Into<alloc::string::String>, fix: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_vocab::project::ConnectionFinding::place(&self) -> alloc::string::String
+impl core::clone::Clone for nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::clone(&self) -> nika_vocab::project::ConnectionFinding
+impl core::cmp::Eq for nika_vocab::project::ConnectionFinding
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::eq(&self, other: &nika_vocab::project::ConnectionFinding) -> bool
+impl core::fmt::Debug for nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionFinding
+impl serde_core::ser::Serialize for nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionFinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionFinding where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionFinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionFinding where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionFinding::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionFinding where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionFinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionFinding where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionFinding::Owned = T
+pub fn nika_vocab::project::ConnectionFinding::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionFinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::ConnectionFinding where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionFinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionFinding where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionFinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionFinding where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionFinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionFinding where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionFinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionFinding
+pub fn nika_vocab::project::ConnectionFinding::from(t: T) -> T
+pub struct nika_vocab::project::ConnectionMap
+impl nika_vocab::project::ConnectionMap
+pub const fn nika_vocab::project::ConnectionMap::canonical(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub const fn nika_vocab::project::ConnectionMap::connections(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_vocab::project::Connection>
+pub fn nika_vocab::project::ConnectionMap::for_child() -> Self
+pub fn nika_vocab::project::ConnectionMap::from_discovery(found: core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>) -> Self
+pub fn nika_vocab::project::ConnectionMap::from_project(project_file: impl core::convert::Into<alloc::string::String>, project: &nika_vocab::project::Project) -> Self
+pub fn nika_vocab::project::ConnectionMap::get(&self, name: &str) -> core::option::Option<&nika_vocab::project::Connection>
+pub const fn nika_vocab::project::ConnectionMap::has_project(&self) -> bool
+pub fn nika_vocab::project::ConnectionMap::home(&self) -> core::option::Option<&str>
+pub fn nika_vocab::project::ConnectionMap::names(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+pub fn nika_vocab::project::ConnectionMap::new() -> Self
+pub fn nika_vocab::project::ConnectionMap::not_read() -> Self
+pub fn nika_vocab::project::ConnectionMap::not_read_stdin() -> Self
+pub fn nika_vocab::project::ConnectionMap::parent_projects(&self) -> &[alloc::string::String]
+pub fn nika_vocab::project::ConnectionMap::project_file(&self) -> core::option::Option<&str>
+pub fn nika_vocab::project::ConnectionMap::refusal(&self) -> core::option::Option<&str>
+pub fn nika_vocab::project::ConnectionMap::refused(project_file: impl core::convert::Into<alloc::string::String>, why: impl core::convert::Into<alloc::string::String>) -> Self
+pub const fn nika_vocab::project::ConnectionMap::unread_reason(&self) -> core::option::Option<nika_vocab::project::NotRead>
+pub fn nika_vocab::project::ConnectionMap::with_operator(self, home: core::option::Option<alloc::string::String>, canonical: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
+pub fn nika_vocab::project::ConnectionMap::with_parent_projects(self, files: alloc::vec::Vec<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_vocab::project::ConnectionMap
+pub fn nika_vocab::project::ConnectionMap::clone(&self) -> nika_vocab::project::ConnectionMap
+impl core::cmp::Eq for nika_vocab::project::ConnectionMap
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionMap
+pub fn nika_vocab::project::ConnectionMap::eq(&self, other: &nika_vocab::project::ConnectionMap) -> bool
+impl core::default::Default for nika_vocab::project::ConnectionMap
+pub fn nika_vocab::project::ConnectionMap::default() -> nika_vocab::project::ConnectionMap
+impl core::fmt::Debug for nika_vocab::project::ConnectionMap
+pub fn nika_vocab::project::ConnectionMap::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionMap
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionMap where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionMap::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionMap where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionMap::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionMap where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionMap::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionMap::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionMap where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionMap::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionMap::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionMap where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionMap::Owned = T
+pub fn nika_vocab::project::ConnectionMap::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionMap::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::ConnectionMap where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionMap::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionMap where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionMap::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionMap where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionMap::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionMap where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionMap::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionMap
+pub fn nika_vocab::project::ConnectionMap::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::ConnectionOffer
+pub nika_vocab::project::ConnectionOffer::connection: core::option::Option<alloc::string::String>
+pub nika_vocab::project::ConnectionOffer::host: alloc::string::String
+pub nika_vocab::project::ConnectionOffer::permit_missing: bool
+pub nika_vocab::project::ConnectionOffer::task: alloc::string::String
+impl nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::new(task: alloc::string::String, host: alloc::string::String, connection: core::option::Option<alloc::string::String>, permit_missing: bool) -> Self
+pub fn nika_vocab::project::ConnectionOffer::repair(&self) -> alloc::string::String
+impl core::clone::Clone for nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::clone(&self) -> nika_vocab::project::ConnectionOffer
+impl core::cmp::Eq for nika_vocab::project::ConnectionOffer
+impl core::cmp::PartialEq for nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::eq(&self, other: &nika_vocab::project::ConnectionOffer) -> bool
+impl core::fmt::Debug for nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::ConnectionOffer
+impl serde_core::ser::Serialize for nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::ConnectionOffer where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionOffer::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::ConnectionOffer where U: core::convert::From<T>
+pub fn nika_vocab::project::ConnectionOffer::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::ConnectionOffer where U: core::convert::Into<T>
+pub type nika_vocab::project::ConnectionOffer::Error = core::convert::Infallible
+pub fn nika_vocab::project::ConnectionOffer::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::ConnectionOffer where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::ConnectionOffer::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::ConnectionOffer::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::ConnectionOffer where T: core::clone::Clone
+pub type nika_vocab::project::ConnectionOffer::Owned = T
+pub fn nika_vocab::project::ConnectionOffer::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::ConnectionOffer::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::ConnectionOffer where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionOffer::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::ConnectionOffer where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionOffer::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::ConnectionOffer where T: ?core::marker::Sized
+pub fn nika_vocab::project::ConnectionOffer::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::ConnectionOffer where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::ConnectionOffer::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::ConnectionOffer
+pub fn nika_vocab::project::ConnectionOffer::from(t: T) -> T
 #[non_exhaustive] pub struct nika_vocab::project::Discovery
 pub nika_vocab::project::Discovery::found: core::option::Option<(std::path::PathBuf, nika_vocab::project::Project)>
 pub nika_vocab::project::Discovery::unreachable: core::option::Option<(std::path::PathBuf, core::io::error::Error)>
@@ -728,6 +1120,41 @@ impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::Discovery where T: ?
 pub fn nika_vocab::project::Discovery::borrow_mut(&mut self) -> &mut T
 impl<T> core::convert::From<T> for nika_vocab::project::Discovery
 pub fn nika_vocab::project::Discovery::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::Presentation
+pub nika_vocab::project::Presentation::header: alloc::string::String
+pub nika_vocab::project::Presentation::scheme: core::option::Option<alloc::string::String>
+impl core::clone::Clone for nika_vocab::project::Presentation
+pub fn nika_vocab::project::Presentation::clone(&self) -> nika_vocab::project::Presentation
+impl core::cmp::Eq for nika_vocab::project::Presentation
+impl core::cmp::PartialEq for nika_vocab::project::Presentation
+pub fn nika_vocab::project::Presentation::eq(&self, other: &nika_vocab::project::Presentation) -> bool
+impl core::fmt::Debug for nika_vocab::project::Presentation
+pub fn nika_vocab::project::Presentation::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::project::Presentation
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::Presentation where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::Presentation::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::Presentation where U: core::convert::From<T>
+pub fn nika_vocab::project::Presentation::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::Presentation where U: core::convert::Into<T>
+pub type nika_vocab::project::Presentation::Error = core::convert::Infallible
+pub fn nika_vocab::project::Presentation::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::Presentation where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::Presentation::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::Presentation::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::Presentation where T: core::clone::Clone
+pub type nika_vocab::project::Presentation::Owned = T
+pub fn nika_vocab::project::Presentation::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::Presentation::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::Presentation where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::Presentation::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::Presentation where T: ?core::marker::Sized
+pub fn nika_vocab::project::Presentation::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::Presentation where T: ?core::marker::Sized
+pub fn nika_vocab::project::Presentation::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::Presentation where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::Presentation::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::Presentation
+pub fn nika_vocab::project::Presentation::from(t: T) -> T
 #[non_exhaustive] pub struct nika_vocab::project::Project
 pub nika_vocab::project::Project::ceiling: core::option::Option<f64>
 pub nika_vocab::project::Project::name: core::option::Option<alloc::string::String>
@@ -735,6 +1162,8 @@ pub nika_vocab::project::Project::registry: core::option::Option<nika_vocab::pro
 pub nika_vocab::project::Project::traces: core::option::Option<nika_vocab::project::TracesPolicy>
 impl nika_vocab::project::Project
 pub fn nika_vocab::project::Project::arm(&self) -> &[nika_vocab::project::ArmEntry]
+pub fn nika_vocab::project::Project::connection(&self, name: &str) -> core::option::Option<&nika_vocab::project::Connection>
+pub const fn nika_vocab::project::Project::connections(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_vocab::project::Connection>
 impl core::clone::Clone for nika_vocab::project::Project
 pub fn nika_vocab::project::Project::clone(&self) -> nika_vocab::project::Project
 impl core::cmp::PartialEq for nika_vocab::project::Project
@@ -881,16 +1310,33 @@ pub unsafe fn nika_vocab::project::TracesPolicy::clone_to_uninit(&self, dest: *m
 impl<T> core::convert::From<T> for nika_vocab::project::TracesPolicy
 pub fn nika_vocab::project::TracesPolicy::from(t: T) -> T
 pub const nika_vocab::project::FILE_NAME: &str
+pub const nika_vocab::project::FILE_NAMES: &[&str]
+pub const nika_vocab::project::KEPT_HEADERS: &[&str]
+pub const nika_vocab::project::PROJECT_FILE_BOUND: u64
 pub const nika_vocab::project::PROJECT_SCHEMA_JSON: &str
 pub const nika_vocab::project::STARTER: &str
+pub const nika_vocab::project::STORE_CODE: &str
 pub const nika_vocab::project::TOP_LEVEL_KEYS: &[&str]
+pub fn nika_vocab::project::credential_paths(map: &nika_vocab::project::ConnectionMap, path: &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_vocab::project::discover(start: &std::path::Path) -> core::result::Result<core::option::Option<(std::path::PathBuf, nika_vocab::project::Project)>, nika_vocab::project::ProjectError>
+pub fn nika_vocab::project::discover_for_folder(folder: &std::path::Path) -> core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::discover_from_cwd() -> core::result::Result<core::option::Option<(std::path::PathBuf, nika_vocab::project::Project)>, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::discover_reachable(start: &std::path::Path) -> core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>
+pub fn nika_vocab::project::env_reaches(map: &nika_vocab::project::ConnectionMap, names: &[alloc::string::String], child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::folded_grants(permits: &nika_cap::permits::Permits, home: core::option::Option<&str>) -> nika_cap::permits::Permits
+pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::is_kebab_id(s: &str) -> bool
+pub fn nika_vocab::project::is_kept_header(name: &str) -> bool
 pub fn nika_vocab::project::is_project_document(yaml: &str) -> bool
+pub fn nika_vocab::project::is_project_file_name(name: &str) -> bool
 pub fn nika_vocab::project::is_retired_version_tag(s: &str) -> bool
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>
+pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::read_project_file(path: &std::path::Path) -> core::io::error::Result<alloc::string::String>
+pub fn nika_vocab::project::resolve_under(base_url: &url::Url, path: &str) -> core::result::Result<url::Url, nika_vocab::project::ConnectionPathError>
+pub fn nika_vocab::project::secret_reaches(map: &nika_vocab::project::ConnectionMap, secrets: &nika_vocab::project::Secrets, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub type nika_vocab::project::Secrets = alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<nika_vocab::secret::SecretRef>)>
 pub mod nika_vocab::registry_ref
 #[non_exhaustive] pub enum nika_vocab::registry_ref::RefDefect
 pub nika_vocab::registry_ref::RefDefect::BadName
@@ -1530,6 +1976,7 @@ pub unsafe fn nika_vocab::secret::SecretRef::clone_to_uninit(&self, dest: *mut u
 impl<T> core::convert::From<T> for nika_vocab::secret::SecretRef
 pub fn nika_vocab::secret::SecretRef::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::secret::SecretRef where T: for<'de> serde_core::de::Deserialize<'de>
+pub const nika_vocab::secret::CONNECTION_CREDENTIAL_PREFIX: &str
 pub fn nika_vocab::secret::egress_entry_shape_teaching(name: &str) -> alloc::string::String
 pub fn nika_vocab::secret::egress_host_and_self_teaching(name: &str) -> alloc::string::String
 pub fn nika_vocab::secret::egress_missing_to_teaching(name: &str) -> alloc::string::String
@@ -1538,6 +1985,7 @@ pub fn nika_vocab::secret::egress_not_a_sink_teaching(name: &str, to: &str) -> a
 pub fn nika_vocab::secret::inline_literal_teaching(name: &str) -> alloc::string::String
 pub fn nika_vocab::secret::missing_reference_teaching(name: &str, source: nika_vocab::secret::SecretSource, want: &str) -> alloc::string::String
 pub fn nika_vocab::secret::missing_source_teaching(name: &str) -> alloc::string::String
+pub fn nika_vocab::secret::reserved_connection_name_teaching(name: &str) -> alloc::string::String
 pub fn nika_vocab::secret::unknown_source_teaching(name: &str, source: &str) -> alloc::string::String
 pub fn nika_vocab::secret::wrong_field_teaching(name: &str, source: nika_vocab::secret::SecretSource, want: &str, reject: &str) -> alloc::string::String
 pub mod nika_vocab::tool_ref

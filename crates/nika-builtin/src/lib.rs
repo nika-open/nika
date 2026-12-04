@@ -51,6 +51,7 @@ pub(crate) mod judged_fs;
 pub mod live;
 pub(crate) mod media;
 pub mod net;
+mod net_echo;
 pub(crate) mod net_payload;
 pub(crate) mod net_traverse;
 pub mod permits;
@@ -75,7 +76,7 @@ use nika_kernel::runtime::tool_executor::{
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
 pub use image::ImageKeys;
 pub use live::LiveInspect;
-pub use permits::FsBoundary;
+pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
 pub use tts::{SpeechFuture, SpeechRunner, SystemSynth, SystemVoice, TtsKeys};
 pub use write_origins::{CreatedFile, WriteOrigin, WriteOrigins};
 
@@ -434,7 +435,10 @@ where
         args: &serde_json::Value,
         jq_clock: JqClock,
         deadline: Option<std::time::Duration>,
-        secrets: &nika_kernel::http::RequestSecrets,
+        (secrets, conn): (
+            &nika_kernel::http::RequestSecrets,
+            Option<&nika_kernel::http::CallConnection>,
+        ),
     ) -> Result<(BuiltinOutcome, Option<String>), ToolExecError> {
         let args = args
             .as_object()
@@ -496,7 +500,9 @@ where
             // network 2 — fetch's `multipart:` file parts ride the SAME
             // permits.fs READ boundary as the file builtins (gated inside
             // resolve_multipart · the judged fs pins each file read).
-            "fetch" => Ok(self.route_fetch(args, jq_clock, deadline, secrets).await),
+            "fetch" => Ok(self
+                .route_fetch(args, (jq_clock, deadline, secrets, conn, &mut warning))
+                .await),
             "notify" => Ok(net::notify_with_secrets(self.http.as_ref(), args, secrets).await),
             // media 5 — provider calls ride dedicated planes (const endpoints);
             // saves gate each final path on the permits.fs boundary before I/O.
@@ -585,19 +591,26 @@ where
     async fn route_fetch(
         &self,
         args: &Args,
-        jq_clock: JqClock,
-        deadline: Option<std::time::Duration>,
-        secrets: &nika_kernel::http::RequestSecrets,
+        (jq_clock, deadline, secrets, connection, warning): (
+            JqClock,
+            Option<std::time::Duration>,
+            &nika_kernel::http::RequestSecrets,
+            Option<&nika_kernel::http::CallConnection>,
+            &mut Option<String>,
+        ),
     ) -> BuiltinOutcome {
-        net::fetch_with_clock(
+        let (outcome, said) = net::fetch_with_echo(
             self.http.as_ref(),
             &self.judged(),
             &self.fs_boundary,
             args,
             jq_clock,
-            (deadline, secrets),
+            (deadline, secrets, connection),
         )
-        .await
+        .await;
+        // The echo scan's warning rides the seam's own lane, as a glob's does.
+        *warning = said;
+        outcome
     }
 
     /// The `nika:tts_generate` plumbing (kept out of `route`'s match for
@@ -878,7 +891,7 @@ where
                 &call.input,
                 jq_clock,
                 call.deadline(),
-                call.secrets(),
+                (call.secrets(), call.connection()),
             )
             .await?;
         let result = render(call.id.as_str(), outcome);

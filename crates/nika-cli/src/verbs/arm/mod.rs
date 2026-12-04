@@ -400,11 +400,15 @@ mod tests {
         let arm_block = TWO_BEATS
             .strip_prefix("nika: proj\n")
             .expect("TWO_BEATS opens on the project name");
-        let snippets: [(&str, &str); 5] = [
+        let snippets: [(&str, &str); 6] = [
             ("nika", "nika: proj\n"),
             ("ceiling", "ceiling: 2.0\n"),
             ("traces", "traces:\n  keep: 30d\n"),
             ("registry", "registry:\n  floor: provenanced\n"),
+            (
+                "connections",
+                "connections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_TOKEN }\n    http: { header: \"X-Api-Token\" }\n",
+            ),
             ("arm", arm_block),
         ];
         let mut keys: Vec<&str> = snippets.iter().map(|(k, _)| *k).collect();

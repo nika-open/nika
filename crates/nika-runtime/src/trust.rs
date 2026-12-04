@@ -43,7 +43,11 @@ use crate::errors::RuntimeError;
 /// boundary lanes the workflow's own re-derivation contradicts is
 /// [`RuntimeError::ReportMismatch`] (NIKA-1707) — `Ok` only when the
 /// report may vouch for THESE bytes.
-pub(crate) fn check_report(wf: &RawWorkflow, report: &CheckReport) -> Result<(), RuntimeError> {
+pub(crate) fn check_report(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    connections: &nika_check::ConnectionMap,
+) -> Result<(), RuntimeError> {
     // Bound the named list — a fully-escaping workflow must not bomb
     // the diagnostic (the full lanes are one `nika check` away).
     const MAX_NAMED: usize = 8;
@@ -64,6 +68,10 @@ pub(crate) fn check_report(wf: &RawWorkflow, report: &CheckReport) -> Result<(),
                 .to_owned(),
         });
     }
+    // The project's connections (ADR-157): every other lane is re-derived over the workflow the
+    // connection lane lowered, with its private readers.
+    let (lowered, lane) = judged_connections(wf, report, connections)?;
+    let wf = lowered.as_ref().unwrap_or(wf);
     if wf.permits.is_none() {
         return Ok(());
     }
@@ -88,12 +96,13 @@ pub(crate) fn check_report(wf: &RawWorkflow, report: &CheckReport) -> Result<(),
     // ADD legs, so an honest report's lanes equal these, and a report that
     // lists no role is judged as the bytes alone show it.
     let trifecta = match nika_check::analyze(wf) {
-        Ok(a) => nika_check::trifecta::scan_trifecta_declared(
+        Ok(a) => nika_check::trifecta::scan_trifecta_with_readers(
             wf,
             &a.edges,
             &a.topo_waves,
             &calls,
             &report.mcp_tool_roles,
+            &lane.connection_readers,
         ),
         Err(_) => nika_cap::TrifectaVerdict::default(),
     };
@@ -132,6 +141,24 @@ pub(crate) fn check_report(wf: &RawWorkflow, report: &CheckReport) -> Result<(),
     Err(RuntimeError::ReportMismatch {
         detail: named.join(" · "),
     })
+}
+
+/// The connection lane this run's map gives, which must be the report's (else the report judged
+/// another `nika.yaml`), and the workflow lowered as the check lowered it.
+fn judged_connections(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    connections: &nika_check::ConnectionMap,
+) -> Result<(Option<RawWorkflow>, nika_check::ConnectionLane), RuntimeError> {
+    let lane = nika_check::connection_lane(wf, connections);
+    if lane != report.connections {
+        return Err(RuntimeError::ReportMismatch {
+            detail: "the report judged other project connections than this run's (nika.yaml \
+                     changed after the check, or another one governs this workflow)"
+                .to_owned(),
+        });
+    }
+    Ok((nika_check::lower_connections(wf, connections), lane))
 }
 
 /// Every `invoke: workflow:` call of `wf` as the gate judges it: the
@@ -400,12 +427,13 @@ mod tests {
             "the child's ingress is cleared"
         );
         assert!(
-            super::check_report(&wf, &report).is_ok(),
+            super::check_report(&wf, &report, &nika_check::ConnectionMap::new()).is_ok(),
             "the re-derivation over the report's calls agrees"
         );
         let mut stripped = report.clone();
         stripped.composed_calls.clear();
-        let err = super::check_report(&wf, &stripped).expect_err("the credit needs the calls");
+        let err = super::check_report(&wf, &stripped, &nika_check::ConnectionMap::new())
+            .expect_err("the credit needs the calls");
         assert_eq!(err.spec_code(), "NIKA-1707");
     }
 
@@ -442,12 +470,13 @@ mod tests {
             .collect();
         assert_eq!(credited, vec![("send", "ask")], "the gate is credited");
         assert!(
-            super::check_report(&wf, &report).is_ok(),
+            super::check_report(&wf, &report, &nika_check::ConnectionMap::new()).is_ok(),
             "the re-derivation over the report's roles agrees"
         );
         let mut stripped = report.clone();
         stripped.mcp_tool_roles.clear();
-        let err = super::check_report(&wf, &stripped).expect_err("the credit needs the roles");
+        let err = super::check_report(&wf, &stripped, &nika_check::ConnectionMap::new())
+            .expect_err("the credit needs the roles");
         assert_eq!(err.spec_code(), "NIKA-1707");
     }
 

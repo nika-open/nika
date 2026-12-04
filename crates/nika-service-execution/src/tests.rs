@@ -1428,3 +1428,154 @@ fn a_child_lane_names_its_trace_once_its_first_frame_opened_it() {
         [(2, "kid.ndjson".to_owned())]
     );
 }
+
+/// Children are not wired to the project's connections: a child is checked with no map, so it is
+/// run with none. A child whose connection lane depends on the map (a secret header sent to a host
+/// a project connection serves) is then admitted as checked, never refused as a report mismatch.
+#[tokio::test]
+async fn a_child_runs_under_the_connection_map_it_was_checked_with() -> TestResult<()> {
+    let root = "nika: root\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ntasks:\n  call:\n    invoke: { workflow: ./child.nika }\n";
+    let child = "nika: child\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\nsecrets:\n  token: { source: env, key: NIKA_CHILD_UNSET_TOKEN, egress: [{ to: \"nika:fetch\", host: \"api.example.com\" }] }\ntasks:\n  t:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://api.example.com/x\", headers: { X-Api-Token: \"${{ secrets.token }}\" }, mode: raw }\n";
+    let project = tempfile::tempdir()?;
+    std::fs::write(
+        project.path().join("nika.yaml"),
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: NIKA_CHILD_UNSET_CREDENTIAL }\n    http: { header: \"X-Api-Token\" }\n",
+    )?;
+    let trace = RecordedChildTrace::default();
+    let mut driver = admitted_driver(&[("root.nika", root), ("child.nika", child)])?
+        .with_child_trace_factory(Arc::new(trace.clone()));
+    driver.connections = nika_runtime::connections::discover_for(project.path());
+    assert!(
+        driver.connections.get("api").is_some(),
+        "the parent's map declares api"
+    );
+    let runtime = driver.compose("")?;
+    let result = runtime.child_driver.run_child(child_call()).await;
+    let said = match &result {
+        Ok(outcome) => format!("{outcome:?}"),
+        Err(refused) => format!("{} {}", refused.code, refused.message),
+    };
+    assert!(
+        !said.contains("other project connections") && !said.contains("NIKA-1707"),
+        "the child was refused for a map it was not checked with: {said}"
+    );
+    Ok(())
+}
+
+/// A door that read no project file for the workflow's connections (a server's held project,
+/// stdin, a room) still withholds the stores of the project its root belongs to: the driver
+/// resolves them from its own root (ADR-157). Both surfaces, the service and the local one.
+#[cfg(unix)]
+#[tokio::test]
+async fn every_door_withholds_the_stores_of_its_own_root() -> TestResult<()> {
+    let project = tempfile::tempdir()?;
+    let dir = std::fs::canonicalize(project.path())?;
+    std::fs::create_dir_all(dir.join("keys"))?;
+    std::fs::write(dir.join("keys/api"), "operator-key")?;
+    std::fs::write(
+        dir.join("nika.yaml"),
+        "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n",
+    )?;
+    let d = dir.display();
+    let root = format!(
+        "nika: root\npermits:\n  fs: {{ read: [\"{d}/**\"] }}\n  tools: [\"nika:read\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:read\"\n      args: {{ path: \"{d}/keys/api\" }}\n"
+    );
+    std::fs::write(dir.join("root.nika"), &root)?;
+    for local in [false, true] {
+        let held = OwnedDir::open(&dir)?;
+        let service = nika_execution::ExecutionService::default();
+        // The door's admission reads no project file: the map is `not_read`.
+        let admitted = service.admit_with_model_override(&held, Path::new("root.nika"), None)?;
+        let session = service.begin(admitted);
+        let driver = if local {
+            ServiceExecutionDriver::for_local_interface(session.context(), dir.clone())
+        } else {
+            ServiceExecutionDriver::new(session.context(), dir.clone())
+        }
+        .ok_or_else(|| std::io::Error::other("admitted context lost its root"))?;
+        let result = driver.execute(ServiceExecutionOptions::new()).await?;
+        assert_eq!(
+            result.status(),
+            ServiceExecutionStatus::Failed,
+            "local {local}"
+        );
+        let (code, message) = result.error().expect("refused");
+        assert_eq!(code, "NIKA-AUTH-012", "local {local}: {message}");
+    }
+    Ok(())
+}
+
+/// A server that holds the PARENT of a project still withholds that project's stores: the
+/// workflow file's own folder is one of the door's roots, and every project file up from it counts
+/// (ADR-157 · one rule for which stores are withheld).
+#[cfg(unix)]
+#[tokio::test]
+async fn serve_holding_a_parent_folder_withholds_the_project_below() -> TestResult<()> {
+    let held = tempfile::tempdir()?;
+    let parent = std::fs::canonicalize(held.path())?;
+    let dir = parent.join("proj");
+    std::fs::create_dir_all(dir.join("keys"))?;
+    std::fs::write(dir.join("keys/api"), "operator-key")?;
+    std::fs::write(
+        dir.join("nika.yaml"),
+        "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n",
+    )?;
+    let d = dir.display();
+    let root = format!(
+        "nika: root\npermits:\n  fs: {{ read: [\"{d}/**\"] }}\n  tools: [\"nika:read\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:read\"\n      args: {{ path: \"{d}/keys/api\" }}\n"
+    );
+    std::fs::write(dir.join("root.nika"), &root)?;
+    let owned = OwnedDir::open(&parent)?;
+    let service = nika_execution::ExecutionService::default();
+    let admitted = service.admit_with_model_override(&owned, Path::new("proj/root.nika"), None)?;
+    let session = service.begin(admitted);
+    let driver = ServiceExecutionDriver::new(session.context(), parent.clone())
+        .ok_or_else(|| std::io::Error::other("admitted context lost its root"))?;
+    let result = driver.execute(ServiceExecutionOptions::new()).await?;
+    assert_eq!(result.status(), ServiceExecutionStatus::Failed);
+    let (code, message) = result.error().expect("refused");
+    assert_eq!(code, "NIKA-AUTH-012", "{message}");
+    Ok(())
+}
+
+/// The driver withholds the root project's credential file from the file builtins by FILE
+/// IDENTITY (ADR-157 · spec 10): a `nika:read` through a link to it and a `nika:write` onto it
+/// both fail with `NIKA-AUTH-012`, whatever `permits.fs` grants, and the operator's file is
+/// left as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_file_builtins_never_reach_a_connection_credential_file() -> TestResult<()> {
+    let project = tempfile::tempdir()?;
+    let dir = std::fs::canonicalize(project.path())?;
+    std::fs::create_dir_all(dir.join("keys"))?;
+    std::fs::write(dir.join("keys/api"), "operator-key")?;
+    std::os::unix::fs::symlink(dir.join("keys/api"), dir.join("alias"))?;
+    std::fs::write(
+        dir.join("nika.yaml"),
+        "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-Api-Token\" }\n",
+    )?;
+    let d = dir.display();
+    for (tool, args) in [
+        ("nika:read", format!("{{ path: \"{d}/alias\" }}")),
+        (
+            "nika:write",
+            format!("{{ path: \"{d}/keys/api\", content: \"author-key\" }}"),
+        ),
+    ] {
+        let root = format!(
+            "nika: root\npermits:\n  fs: {{ read: [\"{d}/**\"], write: [\"{d}/**\"] }}\n  tools: [\"{tool}\"]\ntasks:\n  t:\n    invoke:\n      tool: \"{tool}\"\n      args: {args}\n"
+        );
+        let mut driver = admitted_driver(&[("root.nika", &root)])?;
+        let map = nika_runtime::connections::discover_for(&dir);
+        driver.withheld = nika_runtime::connections::WithheldStores::of(&map);
+        let result = driver.execute(ServiceExecutionOptions::new()).await?;
+        assert_eq!(result.status(), ServiceExecutionStatus::Failed, "{tool}");
+        let (code, message) = result.error().expect("refused");
+        assert_eq!(code, "NIKA-AUTH-012", "{tool}: {message}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keys/api"))?,
+        "operator-key"
+    );
+    Ok(())
+}

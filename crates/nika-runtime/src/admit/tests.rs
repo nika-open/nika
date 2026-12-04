@@ -718,7 +718,7 @@ fn a_declared_seat_without_a_plan_does_not_seat_the_cap() {
     for planless_harness in [false, true] {
         let launch = gates_with_transport(
             &wf,
-            &report,
+            (&report, &nika_check::ConnectionMap::new()),
             &BTreeMap::new(),
             (Some(0.01), &BTreeSet::new()),
             None,
@@ -1224,4 +1224,57 @@ fn a_run_never_starts_on_an_unread_project_file() {
     let composed = nika_schema::compose_project_files(&wf, ".", &mut read);
     assert!(composed.findings.is_empty(), "{:?}", composed.findings);
     assert!(unread_project_files_refusal(&composed.workflow).is_none());
+}
+
+/// ADR-157 · a harness seat reads files on its own: a run that seats an `agent:` on a harness and
+/// binds a connection whose credential is a file is refused before the prologue
+/// (`NIKA-AUTH-012`); the same run with an env credential passes this gate.
+#[test]
+fn a_seated_agent_beside_a_file_credential_is_refused() {
+    let project = |credential: &str| {
+        format!(
+            "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: {credential}\n    http: {{ header: \"X-Api-Token\" }}\n"
+        )
+    };
+    let wf = parse(
+        "nika: w\nmodel: openai/gpt-4.1\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ntasks:\n  issues:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { connection: api, path: \"/issues\", mode: raw }\n  think:\n    agent:\n      prompt: \"plan the week\"\n",
+    );
+    let pinned = ExecutionAccessPlan::new(
+        BTreeMap::new(),
+        Some("codex".to_owned()),
+        Some("codex".to_owned()),
+        None,
+    );
+    let admit = |credential: &str| {
+        let map = nika_check::ConnectionMap::from_project(
+            "./nika.yaml",
+            &nika_vocab::project::parse(&project(credential)).expect("project"),
+        );
+        let report = nika_check::check_composed_connected(
+            &wf,
+            "w.nika",
+            &mut |_| Err("absent".to_owned()),
+            &map,
+        );
+        assert!(report.is_clean(), "{:?}", report.findings);
+        gates_with_transport(
+            &wf,
+            (&report, &map),
+            &BTreeMap::new(),
+            (None, &BTreeSet::new()),
+            None,
+            (None, &[], Some(&pinned)),
+            false,
+        )
+    };
+    let refused = admit("{ source: file, path: \"keys/api\" }");
+    assert!(
+        matches!(refused, Err(RuntimeError::CredentialStoreReached { .. })),
+        "{refused:?}"
+    );
+    let env = admit("{ source: env, key: API_TOKEN }");
+    assert!(
+        !matches!(env, Err(RuntimeError::CredentialStoreReached { .. })),
+        "{env:?}"
+    );
 }

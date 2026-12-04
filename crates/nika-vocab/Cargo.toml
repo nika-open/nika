@@ -16,6 +16,7 @@ nika-cap    = { path = "../nika-cap", version = "0.126.1" }    # permits/policy 
 nika-types  = { path = "../nika-types", version = "0.126.1" }  # the ONE type core (parse_type · fits) behind the TypeExpr helpers
 serde       = { workspace = true }
 serde_json  = { workspace = true }
+url         = { workspace = true } # connections: a base URL and a resolved path are judged by the WHATWG parser the transport connects with
 marked-yaml = { workspace = true } # the project-file parser — per-key spans (a refusal names its line · the nika-schema idiom)
 
 [dev-dependencies]

@@ -23,6 +23,7 @@ sha2        = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+nika-vocab = { path = "../nika-vocab", version = "0.126.1" } # a project with connections, parsed for the admission tests (ADR-157)
 proptest = { workspace = true }
 
 [package.metadata.lore]

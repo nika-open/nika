@@ -48,11 +48,14 @@ fn program(root: &Path, beat: &Beat, binding: ProjectBinding) -> (ReceiptIdentit
     let config = nika_runtime::compose::config_from_env();
     let providers = nika_providers::ProviderRegistry::without_http(config.clone());
     let probes = nika_providers::probe::collect_provider_probes(&providers);
-    let admitted = match service.admit_with_model_override_over(
-        &project,
-        Path::new(&beat.workflow),
+    // The project's connections (ADR-157), from the one discovery check, run and fire compose.
+    let workflow = root.join(&beat.workflow);
+    let connections = nika_runtime::connections::discover_for(workflow.parent().unwrap_or(root));
+    let admitted = match service.admit_connected(
+        (&project, Path::new(&beat.workflow)),
         None,
         &probes,
+        &connections,
     ) {
         Ok(admitted) => admitted,
         Err(error) => return unavailable("workflow_unavailable", error.to_string()),

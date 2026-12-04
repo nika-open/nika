@@ -198,6 +198,14 @@ impl<F: FsReadDyn + Send + Sync> FsReadDyn for ReadOnly<F> {
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
         self.0.read_contained(path, limit).await
     }
+
+    async fn read_contained_identified(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> Result<(BoundedRead, Option<(u64, u64)>), FsError> {
+        self.0.read_contained_identified(path, limit).await
+    }
 }
 
 impl<F: Send + Sync> FsWriteDyn for ReadOnly<F> {

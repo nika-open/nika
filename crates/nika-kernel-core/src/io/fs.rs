@@ -176,6 +176,11 @@ impl FsError {
     }
 }
 
+/// The device an opened file's identity reports when the handle lives on procfs (Linux, judged by
+/// the filesystem type of the handle, `fstatfs`): every procfs mount, a second one included, reads
+/// the same to a check that withholds a process's environment. No real device has this number.
+pub const PROCFS_DEVICE: u64 = u64::MAX;
+
 /// What a bounded read ([`FsRead::read_contained`]) handed over: the whole
 /// file, or the word that it holds more than the limit. A file is never cut.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +246,22 @@ pub trait FsRead: Send + Sync {
         async move { Err(refused) }
     }
 
+    /// [`Self::read_pinned`], with the identity (device, inode) of the file the pin OPENED, the
+    /// device reported as [`PROCFS_DEVICE`] when the handle lives on procfs,
+    /// read from the open handle: what a caller compares again when a name it judged could have
+    /// been swapped (an ancestor replaced) between the judgment and the open. `None` when the
+    /// backend cannot tell, which is the default.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only).
+    fn read_pinned_identified(
+        &self,
+        path: &Path,
+    ) -> impl std::future::Future<Output = Result<(Bytes, Option<(u64, u64)>), FsError>> + Send
+    {
+        let pinned = self.read_pinned(path);
+        async move { pinned.await.map(|bytes| (bytes, None)) }
+    }
+
     /// Read the regular file `path` names, at most `limit` bytes of it,
     /// through held directories: a symbolic link at any component the backend
     /// walks is refused ([`FsError::SymlinkRefused`], nothing followed), and so
@@ -267,6 +288,23 @@ pub trait FsRead: Send + Sync {
             path: path.display().to_string(),
         };
         async move { Err(refused) }
+    }
+
+    /// [`Self::read_contained`], with the identity (device, inode) of the file the walk OPENED,
+    /// read from the open handle, the device reported as [`PROCFS_DEVICE`] when the handle lives
+    /// on procfs: what a caller judges again when a name it judged could have been swapped
+    /// between the judgment and the open. `None` when the backend cannot tell, which is the
+    /// default.
+    ///
+    /// CANCEL SAFETY: cancel-safe (read-only).
+    fn read_contained_identified(
+        &self,
+        path: &Path,
+        limit: u64,
+    ) -> impl std::future::Future<Output = Result<(BoundedRead, Option<(u64, u64)>), FsError>> + Send
+    {
+        let read = self.read_contained(path, limit);
+        async move { read.await.map(|read| (read, None)) }
     }
 }
 

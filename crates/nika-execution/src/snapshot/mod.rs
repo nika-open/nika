@@ -798,7 +798,11 @@ impl<'a, S: ByteSource> SnapshotBuilder<'a, S> {
                     .map(str::to_owned)
                     .ok_or_else(|| format!("captured world has no workflow `{path}`"))
             };
-            let report = nika_check::check_composed(&workflow, &logical_path, &mut reader);
+            let mut report = nika_check::check_composed(&workflow, &logical_path, &mut reader);
+            // The project's connections are the admission's to judge, under the map the one
+            // discovery found for the workflow's directory (ADR-157): a captured world is whole
+            // whatever connection its fetches name.
+            report.connections = nika_check::ConnectionLane::default();
             if !report.is_clean() {
                 return Err(ExecutionError::CheckFailed {
                     findings: report_findings(&logical_path, &report),

@@ -271,14 +271,26 @@ pub(super) fn check_exec_permits(
 /// NEP-0005 · the declared `permits.env:` passthrough for the spawn
 /// site, witnessed (NEP-0007): the passed names ARE the exercised
 /// authority — one `env` frame per spawn, allow-side by construction
-/// (an undeclared name never reaches the composition).
+/// (an undeclared name never reaches the composition). A connection's env key never passes
+/// (ADR-157): the spawned process would hold the credential, so it is dropped and witnessed.
 pub(super) fn env_passthrough_witnessed(
     permits: Option<&Permits>,
     witness: &PermitWitness,
+    withheld: &crate::connections::WithheldStores,
 ) -> Vec<String> {
-    let names = permits
+    let (names, dropped): (Vec<String>, Vec<String>) = permits
         .map(|p| p.env_passthrough().to_vec())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|name| !withheld.withholds_env(name));
+    if !dropped.is_empty() {
+        witness.record(
+            "env",
+            dropped.join(","),
+            "deny",
+            "a project connection's credential (ADR-157)",
+        );
+    }
     witness.record(
         "env",
         names.join(","),
@@ -293,6 +305,26 @@ pub(super) fn env_passthrough_witnessed(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A connection's env key never rides an `exec:` passthrough, whatever `permits.env` lists:
+    /// the spawned process would hold the credential (ADR-157). Other names still pass.
+    #[test]
+    fn an_exec_passthrough_drops_a_connection_key() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_TOKEN }\n    http: { header: \"X-T\" }\n";
+        let stores = crate::connections::WithheldStores::of(
+            &crate::connections::ConnectionMap::from_project(
+                "./nika.yaml",
+                &nika_vocab::project::parse(project).expect("project"),
+            ),
+        );
+        let mut permits = Permits::default();
+        permits.env = Some(vec!["LANG".to_owned(), "API_TOKEN".to_owned()]);
+        let passed = env_passthrough_witnessed(Some(&permits), &PermitWitness::new(), &stores);
+        assert_eq!(passed, ["LANG"]);
+        let open = crate::connections::WithheldStores::default();
+        let passed = env_passthrough_witnessed(Some(&permits), &PermitWitness::new(), &open);
+        assert_eq!(passed, ["LANG", "API_TOKEN"]);
+    }
 
     #[test]
     fn agent_exclusions_do_not_demand_runtime_authority() {

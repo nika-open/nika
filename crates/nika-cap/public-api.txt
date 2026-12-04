@@ -898,6 +898,7 @@ pub fn nika_cap::Permits::allows_path(&self, path: &str, write: bool) -> bool
 pub fn nika_cap::Permits::allows_path_in(&self, path: &str, write: bool, home: core::option::Option<&str>) -> bool
 pub fn nika_cap::Permits::jail_admits_read(&self, path: &str) -> bool
 pub fn nika_cap::Permits::jail_admits_read_in(&self, path: &str, home: core::option::Option<&str>) -> bool
+pub fn nika_cap::Permits::jail_admits_write(&self, path: &str) -> bool
 impl nika_cap::Permits
 pub fn nika_cap::Permits::intersect(&self, other: &Self) -> Self
 pub fn nika_cap::Permits::union(&self, other: &Self) -> Self
@@ -1221,6 +1222,7 @@ pub const nika_cap::RUNNER_FLOOR_ENV_VARS: &[&str]
 pub const nika_cap::SYSTEM_VOICE_ESPEAK: &str
 pub const nika_cap::SYSTEM_VOICE_SAY: &str
 pub const nika_cap::WITHHELD_JQ_NATIVES: &[nika_cap::WithheldNative]
+pub fn nika_cap::binds_proc(prefix: &str) -> bool
 pub fn nika_cap::builtin_effect(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> core::option::Option<nika_cap::BuiltinEffect>
 pub fn nika_cap::builtin_egresses(tool: &str) -> bool
 pub fn nika_cap::builtin_invoke_refusal(tool: &str) -> core::option::Option<&'static str>
@@ -1248,6 +1250,7 @@ pub fn nika_cap::is_pure_internal(tool: &str) -> bool
 pub fn nika_cap::is_pure_internal_call(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::is_pure_internal_call_proven(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::is_withheld_jq_native(name: &str) -> bool
+pub fn nika_cap::jail_prefix(glob: &str) -> core::option::Option<&str>
 pub fn nika_cap::jq_capability_rule(name: &str, kind: nika_cap::JqSymbolKind) -> core::option::Option<&'static nika_cap::JqCapabilityRule>
 pub fn nika_cap::jq_error_within_bound(message: &str) -> alloc::borrow::Cow<'_, str>
 pub fn nika_cap::jq_program_bound(program: &str) -> core::result::Result<(), nika_cap::JqBound>

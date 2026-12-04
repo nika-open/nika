@@ -965,7 +965,7 @@
       "affects_layers": ["L0"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-093","ADR-094","ADR-096","ADR-098","ADR-106"],
+      "related": ["ADR-093","ADR-094","ADR-096","ADR-098","ADR-106","ADR-157"],
       "requires": [],
       "enables": [],
       "amends": []
@@ -1016,7 +1016,7 @@
       "affects_layers": ["L0.5","L1","L2","L3"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-001","ADR-003","ADR-016","ADR-080","ADR-081","ADR-105"],
+      "related": ["ADR-001","ADR-003","ADR-016","ADR-080","ADR-081","ADR-105","ADR-157"],
       "requires": ["ADR-003"],
       "enables": [],
       "amends": []
@@ -1970,6 +1970,23 @@
       "superseded_by": [],
       "related": ["ADR-019","ADR-128","ADR-130","ADR-132","ADR-155"],
       "requires": ["ADR-099","ADR-117","ADR-119","ADR-129"],
+      "enables": [],
+      "amends": []
+    }
+    ,
+    {
+      "id": "ADR-157",
+      "title": "Keep an API credential in the transport: project connections for nika:fetch",
+      "status": "accepted",
+      "date": "2026-12-03",
+      "filename": "adr-157-keep-an-api-credential-in-the-transport.md",
+      "tags": ["security","secrets","information-flow","fetch","http","project","connections","trifecta"],
+      "affects_crates": ["nika-vocab","nika-schema","nika-check","nika-cap","nika-builtin","nika-http","nika-kernel-core","nika-runtime","nika-runtime-laws","nika-error","nika-catalog","nika-pack"],
+      "affects_layers": [],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-092","ADR-095"],
+      "requires": [],
       "enables": [],
       "amends": []
     }

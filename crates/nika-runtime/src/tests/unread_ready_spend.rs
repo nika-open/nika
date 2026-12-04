@@ -287,6 +287,8 @@ fn run(source: &str, timer: Timer, provider: MockProvider, between: Option<Betwe
         inputs: &values,
         consts: &values,
         secrets: &values,
+        credentials: &values,
+        credential_tasks: &BTreeMap::new(),
         run: None,
         bound: None,
     };

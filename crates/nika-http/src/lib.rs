@@ -375,9 +375,12 @@ impl ReqwestHttp {
         let mut headers = request.headers;
         let mut url = request.url;
         let secrets = request.secrets;
+        let credential = request.credential;
+        connection_headers(credential.as_ref(), &mut headers)?;
 
         // First attempt + up to max_redirects follow-ups.
         for _hop in 0..=u32::from(self.config.max_redirects) {
+            connection_hop(credential.as_ref(), &url)?;
             let vetted = self.vet(&url).await?;
 
             let mut builder = self.inner.request(method.clone(), vetted.as_str());
@@ -385,6 +388,7 @@ impl ReqwestHttp {
                 builder = builder.timeout(deadline);
             }
             builder = with_request_headers(builder, &headers)?;
+            builder = with_connection_credential(builder, credential.as_ref())?;
             if let Some(bytes) = &body {
                 builder = builder.body(bytes.clone());
             }
@@ -424,6 +428,9 @@ impl ReqwestHttp {
                         || status == reqwest::StatusCode::FOUND)
                         && method == reqwest::Method::POST);
                 if !same_origin(&vetted, &next) {
+                    // The connection rule first: a hop off its origin is that refusal, whatever
+                    // the new URL carries.
+                    connection_hop(credential.as_ref(), next.as_str())?;
                     strip_sensitive_headers(&mut headers);
                     let kept_body = if demote { None } else { body.as_deref() };
                     cross_origin_secret_hop(&next, kept_body, &mut headers, &secrets)?;
@@ -653,7 +660,7 @@ fn cross_origin_secret_hop(
         return Ok(());
     }
     headers.retain(|_, value| !secrets.found_in(value.as_bytes()));
-    let host = || next.host_str().unwrap_or_default().to_owned();
+    let host = || shown_host(next.host_str().unwrap_or_default(), secrets);
     if secrets.found_in_url(next.as_str().as_bytes()) {
         return Err(HttpError::RedirectWouldCarrySecret {
             host: host(),
@@ -667,6 +674,95 @@ fn cross_origin_secret_hop(
         });
     }
     Ok(())
+}
+
+/// The headers of a request that carries a connection's credential: an author copy of its header
+/// is dropped (the transport sets it), and a header the transport keeps for itself
+/// ([`nika_types::net::is_kept_connection_header`]) is refused before anything is sent (ADR-157).
+fn connection_headers(
+    credential: Option<&nika_kernel::io::http::RequestCredential>,
+    headers: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), HttpError> {
+    let Some(credential) = credential else {
+        return Ok(());
+    };
+    // Any spelling of the presentation header: names compare in any case, `_` read as `-`.
+    let presented = credential.header().replace('_', "-");
+    headers.retain(|name, _| !name.replace('_', "-").eq_ignore_ascii_case(&presented));
+    match headers
+        .keys()
+        .find(|name| nika_types::net::is_kept_connection_header(name))
+    {
+        Some(name) => Err(HttpError::ConnectionKeptHeader {
+            header: name.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// A host as an error names it: empty (withheld, « another origin ») when it holds one of the
+/// run's secrets in any case, since a host a redirect names is the server's choice.
+fn shown_host(host: &str, secrets: &nika_kernel::io::http::RequestSecrets) -> String {
+    if secrets.found_in_host(host) {
+        String::new()
+    } else {
+        host.to_owned()
+    }
+}
+
+/// A request that carries a connection's credential goes to the credential's origin only, on its
+/// first hop and on every redirect: any other origin is refused here, before the hop is vetted
+/// or sent, without naming it. A URL that does not parse is left to the vetting, which refuses
+/// it.
+fn connection_hop(
+    credential: Option<&nika_kernel::io::http::RequestCredential>,
+    url: &str,
+) -> Result<(), HttpError> {
+    let Some(credential) = credential else {
+        return Ok(());
+    };
+    let Ok(parsed) = url::Url::parse(url) else {
+        return Ok(());
+    };
+    if parsed.origin().ascii_serialization() == credential.origin() {
+        return Ok(());
+    }
+    // The host a redirect names is the server's choice: on a connection request it is never
+    // named (a hex or dot-split spelling of the credential would ride it), so it is withheld.
+    Err(HttpError::ConnectionLeftOrigin {
+        host: String::new(),
+    })
+}
+
+/// The connection's credential on the request being built, marked sensitive, replacing any value
+/// of that header (the caller already dropped an author copy).
+fn with_connection_credential(
+    builder: reqwest::RequestBuilder,
+    credential: Option<&nika_kernel::io::http::RequestCredential>,
+) -> Result<reqwest::RequestBuilder, HttpError> {
+    let Some(credential) = credential else {
+        return Ok(builder);
+    };
+    let name =
+        reqwest::header::HeaderName::from_bytes(credential.header().as_bytes()).map_err(|_| {
+            HttpError::Other {
+                reason: format!("`{}` is not a header name", credential.header()),
+            }
+        })?;
+    let mut value =
+        reqwest::header::HeaderValue::from_str(credential.value().expose()).map_err(|_| {
+            HttpError::Other {
+                reason: format!(
+                    "the credential for `{}` is not a header value",
+                    credential.header()
+                ),
+            }
+        })?;
+    value.set_sensitive(true);
+    let mut map = reqwest::header::HeaderMap::new();
+    map.insert(name, value);
+    // `headers` replaces an existing field value, where `header` would append a second one.
+    Ok(builder.headers(map))
 }
 
 /// Two URLs share an origin when scheme, host, and effective port all

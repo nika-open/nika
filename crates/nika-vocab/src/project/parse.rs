@@ -86,6 +86,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
 
     let mut project = Project::default();
     let mut arm = Vec::new();
+    let mut connections = std::collections::BTreeMap::new();
     let mut seen_tag = false;
     for (key, value) in mapping.iter() {
         let name = key.as_str();
@@ -98,6 +99,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
             "traces" => project.traces = Some(parse_traces(value)?),
             "registry" => project.registry = Some(parse_registry(value)?),
             "arm" => arm = parse_arm(value)?,
+            "connections" => connections = super::connections::parse_connections(value)?,
             _ => return Err(unknown_key(name, TOP_LEVEL_KEYS, key.span())),
         }
     }
@@ -110,6 +112,7 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
         ));
     }
     project.arm = arm;
+    project.connections = connections;
     Ok(project)
 }
 
@@ -491,7 +494,7 @@ fn usd(value: &Node, key: &str) -> Result<f64, ProjectError> {
 }
 
 /// The node must be a scalar — named by its key.
-fn scalar<'a>(value: &'a Node, key: &str) -> Result<&'a MarkedScalarNode, ProjectError> {
+pub(super) fn scalar<'a>(value: &'a Node, key: &str) -> Result<&'a MarkedScalarNode, ProjectError> {
     value.as_scalar().ok_or_else(|| {
         ProjectError::at(
             ProjectErrorKind::BadValue,
@@ -503,7 +506,10 @@ fn scalar<'a>(value: &'a Node, key: &str) -> Result<&'a MarkedScalarNode, Projec
 }
 
 /// The node must be a mapping — named by its key.
-fn mapping_of<'a>(value: &'a Node, key: &str) -> Result<&'a MarkedMappingNode, ProjectError> {
+pub(super) fn mapping_of<'a>(
+    value: &'a Node,
+    key: &str,
+) -> Result<&'a MarkedMappingNode, ProjectError> {
     value.as_mapping().ok_or_else(|| {
         ProjectError::at(
             ProjectErrorKind::BadValue,
@@ -526,7 +532,7 @@ fn wrong_shape(what: &str, expected: &str, node: &Node) -> ProjectError {
 
 /// The unknown-key refusal — NEVER a silent drop (a typo'd knob that
 /// no-ops is invisible to the operator; the closed set names itself).
-fn unknown_key(key: &str, closed: &[&str], span: &YamlSpan) -> ProjectError {
+pub(super) fn unknown_key(key: &str, closed: &[&str], span: &YamlSpan) -> ProjectError {
     ProjectError::at(
         ProjectErrorKind::UnknownKey,
         format!("unknown key `{key}`"),
@@ -544,7 +550,7 @@ fn is_null_document(node: &Node) -> bool {
 }
 
 /// The 1-based line a span starts on, when it carries one.
-fn line_of(span: &YamlSpan) -> Option<usize> {
+pub(super) fn line_of(span: &YamlSpan) -> Option<usize> {
     span.start().map(marked_yaml::Marker::line)
 }
 
@@ -564,7 +570,10 @@ fn grammar(err: &LoadError) -> ProjectError {
     ProjectError::at(
         ProjectErrorKind::Grammar,
         format!("the YAML does not parse — {err}"),
-        "fix the YAML · the grammar is closed: nika · ceiling · arm · traces · registry",
+        format!(
+            "fix the YAML · the grammar is closed: {}",
+            TOP_LEVEL_KEYS.join(" · ")
+        ),
         line,
     )
 }

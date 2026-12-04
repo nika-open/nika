@@ -373,7 +373,8 @@ where
         // NEP-0005 · the declared `permits.env:` passthrough rides the
         // command to the spawn site (a cleared slate — nothing ambient
         // crosses undeclared).
-        input.env_passthrough = super::permits::env_passthrough_witnessed(permits, witness);
+        input.env_passthrough =
+            super::permits::env_passthrough_witnessed(permits, witness, &self.withheld);
         #[cfg(test)]
         test_tamper::exec(&mut input);
         match exec_request(&input).and_then(|r| gate(&preview, &r)) {

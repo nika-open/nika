@@ -36,8 +36,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_core::Stream;
-use nika_http::ReqwestHttp;
-use nika_kernel::http::HttpPostDyn as _;
+use nika_kernel::ai::text::shown;
+use nika_kernel::http::HttpPostDyn;
 use nika_kernel::tool_executor::StopOutcome;
 use nika_kernel::{CancelCtx, HttpError, HttpMethod, HttpRequest, HttpStreamResponse};
 use serde_json::{Value, json};
@@ -89,6 +89,16 @@ enum Failure {
     Abandoned(PinError),
 }
 
+/// Why a notification, an answer to a server request or a cancel was not
+/// taken.
+enum Quiet {
+    /// The request did not complete.
+    Failed(HttpError),
+    /// The server answered this status, not a `2xx`, and this challenge
+    /// scheme with a `401` or `403`.
+    Status(u16, Option<String>),
+}
+
 /// Why an answer's body could not be read whole.
 enum Unread {
     /// The stream broke off.
@@ -98,12 +108,13 @@ enum Unread {
 }
 
 /// The protocol state of one remote session, owned by its I/O thread.
-pub(super) struct Wire {
+pub(super) struct Wire<H> {
     server: String,
     endpoint: url::Url,
     /// The connection the entry names; `None` for an anonymous server.
     connection: Option<String>,
-    http: ReqwestHttp,
+    /// The client every request goes through (the kernel seam).
+    http: H,
     /// The `Mcp-Session-Id` the server gave at `initialize`, sent to this
     /// endpoint only and never written to an error.
     session_id: Option<String>,
@@ -115,12 +126,12 @@ pub(super) struct Wire {
     ended: bool,
 }
 
-impl Wire {
+impl<H: HttpPostDyn> Wire<H> {
     pub(super) fn new(
         server: &str,
         endpoint: &url::Url,
         connection: Option<String>,
-        http: ReqwestHttp,
+        http: H,
     ) -> Self {
         Self {
             server: server.to_owned(),
@@ -134,7 +145,7 @@ impl Wire {
     }
 
     fn transport(&self, why: String) -> PinError {
-        PinError::Transport {
+        PinError::RemoteTransport {
             server: self.server.clone(),
             why,
         }
@@ -213,10 +224,8 @@ impl Wire {
         self.scan_definitions("its `initialize` result", &about)?;
         self.negotiated = true;
         let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        self.send_quiet(&initialized).await.map_err(|why| {
-            self.transport(format!(
-                "the server did not accept `notifications/initialized`: {why}"
-            ))
+        self.send_quiet(&initialized).await.map_err(|quiet| {
+            self.quiet_failure(Phase::Initialize, "`notifications/initialized`", quiet)
         })
     }
 
@@ -355,6 +364,9 @@ impl Wire {
     /// A request the client could not send or complete: on a call, a failure
     /// once the request may have left is never transient.
     fn send_failure(&self, phase: Phase, err: &HttpError) -> PinError {
+        if let Some(refusal) = net_refusal(&self.server, err) {
+            return refusal;
+        }
         let why = format!("the request did not complete: {err}");
         if phase == Phase::Call && left_the_machine(err) {
             self.call_failed(why)
@@ -376,6 +388,7 @@ impl Wire {
             401 | 403 => Err(Failure::Refused(PinError::Unauthorized {
                 server: self.server.clone(),
                 status,
+                scheme: challenge_scheme(&response.headers),
             })),
             300..=399 => Err(self.refused(phase, self.redirect_text(status, &response.headers))),
             404 if self.session_id.is_some() => {
@@ -537,11 +550,12 @@ impl Wire {
                             ),
                         )));
                     }
-                    self.answer(id, method).await.map_err(|why| {
-                        self.refused(
+                    self.answer(id, method).await.map_err(|quiet| {
+                        Failure::Refused(self.quiet_failure(
                             phase,
-                            format!("the answer to a request of the server failed: {why}"),
-                        )
+                            "the answer to a request of the server",
+                            quiet,
+                        ))
                     })?;
                 } else {
                     // A notification, or a reply to another id: never delivered and never
@@ -563,7 +577,7 @@ impl Wire {
 
     /// Answer a request the server sent on a stream: `ping` with an empty
     /// result, anything else (sampling, elicitation, roots…) with `-32601`.
-    async fn answer(&self, id: &Value, method: &str) -> Result<(), String> {
+    async fn answer(&self, id: &Value, method: &str) -> Result<(), Quiet> {
         let reply = if method == "ping" {
             json!({ "jsonrpc": "2.0", "id": id, "result": {} })
         } else {
@@ -589,19 +603,38 @@ impl Wire {
     }
 
     /// POST a notification or an answer, bounded by [`NOTIFY_TIMEOUT`]; any
-    /// `2xx` (`202 Accepted` expected) takes it.
-    async fn send_quiet(&self, message: &Value) -> Result<(), String> {
+    /// `2xx` (`202 Accepted` expected) takes it. Only the status is read: the
+    /// body of such a reply carries nothing this client needs, so it is
+    /// dropped unread, never read up to the response bound.
+    async fn send_quiet(&self, message: &Value) -> Result<(), Quiet> {
         let mut request = self.message_request(message);
         request.timeout = Some(NOTIFY_TIMEOUT);
-        let response = self
-            .http
-            .post(request)
+        let (status, scheme) = status_only(&self.http, request)
             .await
-            .map_err(|err| format!("the request did not complete: {err}"))?;
-        if (200..300).contains(&response.status) {
+            .map_err(Quiet::Failed)?;
+        if (200..300).contains(&status) {
             Ok(())
         } else {
-            Err(format!("HTTP {}", response.status))
+            Err(Quiet::Status(status, scheme))
+        }
+    }
+
+    /// A notification or an answer `what` names, not taken, as the error of
+    /// `phase`: a `401` or `403` is the authorization refusal it is (never
+    /// transient), a network-boundary refusal keeps the fetch's code, and
+    /// any other failure is coded as its phase's are.
+    fn quiet_failure(&self, phase: Phase, what: &str, quiet: Quiet) -> PinError {
+        match quiet {
+            Quiet::Status(status @ (401 | 403), scheme) => PinError::Unauthorized {
+                server: self.server.clone(),
+                status,
+                scheme,
+            },
+            Quiet::Status(status, _) => {
+                self.failed(phase, format!("{what} was answered HTTP {status}"))
+            }
+            Quiet::Failed(err) => net_refusal(&self.server, &err)
+                .unwrap_or_else(|| self.failed(phase, format!("{what} did not complete: {err}"))),
         }
     }
 
@@ -644,10 +677,10 @@ impl Wire {
         let Some(connection) = &self.connection else {
             return Ok(());
         };
-        // TODO(E5): run the shared echo scan of a connection fetch over `texts` with the
-        // connection's resolved credential, and refuse any hit with NIKA-SEC-019 whatever
-        // `on_echo` says (no pin is written from it). Until then a bound server is refused
-        // here; the connector already refuses it before any request.
+        // Later step (ADR-158 §5): run the shared echo scan of a connection fetch over `texts`
+        // with the connection's resolved credential, and refuse any hit with NIKA-SEC-019
+        // whatever `on_echo` says (no pin is written from it). Until then a bound server is
+        // refused here; the connector already refuses it before any request.
         Err(PinError::Unsupported {
             server: self.server.clone(),
             why: format!(
@@ -670,8 +703,85 @@ impl Wire {
         request.follow_redirects = false;
         request.timeout = Some(CLOSE_TIMEOUT);
         self.session_headers(&mut request.headers);
-        let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.http.post(request)).await;
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, status_only(&self.http, request)).await;
     }
+}
+
+/// Send `request` and keep only its status, and the challenge scheme of a
+/// `401` or `403`: the answer's body is dropped unread, which closes its
+/// stream.
+async fn status_only<H: HttpPostDyn>(
+    http: &H,
+    request: HttpRequest,
+) -> Result<(u16, Option<String>), HttpError> {
+    let response = http.send_streaming(request).await?;
+    let status = response.status;
+    let scheme = challenge_scheme(&response.headers);
+    drop(response);
+    Ok((status, scheme))
+}
+
+/// A network-boundary refusal of `nika-http`, coded as a fetch's (the same
+/// errors, the same codes as `nika:fetch`): a host outside the declared
+/// boundary or a redirect that would resend a secret is NIKA-SEC-004, the
+/// SSRF floor NIKA-SEC-005, a connection's request off its origin
+/// NIKA-SEC-017, a header the transport keeps NIKA-SEC-018. Each is refused
+/// before any contact and is never transient. `None` for any other failure.
+fn net_refusal(server: &str, err: &HttpError) -> Option<PinError> {
+    let (code, why) = match err {
+        HttpError::HostNotAllowed { host } => (
+            "NIKA-SEC-004",
+            format!(
+                "`{}` is outside the declared net.http boundary",
+                shown(host)
+            ),
+        ),
+        HttpError::SsrfBlocked { url } => (
+            "NIKA-SEC-005",
+            format!(
+                "`{}` resolves to a loopback, private, link-local or metadata address (the \
+                 SSRF floor)",
+                shown(url)
+            ),
+        ),
+        HttpError::ConnectionLeftOrigin { .. } => (
+            "NIKA-SEC-017",
+            "a connection's request would leave its origin".to_owned(),
+        ),
+        HttpError::ConnectionKeptHeader { header } => (
+            "NIKA-SEC-018",
+            format!(
+                "`{}` is a header the transport keeps for itself",
+                shown(header)
+            ),
+        ),
+        HttpError::RedirectWouldCarrySecret { .. } => (
+            "NIKA-SEC-004",
+            "a redirect would resend a secret to another origin".to_owned(),
+        ),
+        _ => return None,
+    };
+    Some(PinError::NetRefused {
+        server: server.to_owned(),
+        code,
+        why,
+    })
+}
+
+/// The authentication scheme a `401` or `403` challenge names (`Bearer`,
+/// `Basic`…): the first word of `WWW-Authenticate`, kept only when it is an
+/// HTTP token of at most 32 characters. Its parameters, a URL among them,
+/// are never kept, so no URL the answer names is printed.
+fn challenge_scheme(headers: &BTreeMap<String, String>) -> Option<String> {
+    let value = headers.get("www-authenticate")?;
+    let scheme = value
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .next()?;
+    let token = !scheme.is_empty()
+        && scheme.len() <= 32
+        && (scheme.bytes()).all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+    token.then(|| scheme.to_owned())
 }
 
 /// Every string `value` holds, its object keys included, in order: what the

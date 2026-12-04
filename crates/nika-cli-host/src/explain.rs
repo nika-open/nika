@@ -374,8 +374,9 @@ fn mcp_pin_help(code: &str) -> Option<String> {
             "security_error",
             "a remote MCP server's entry in `.nika/mcp_servers.json` is refused before any \
              request: its `url` is not https (plain http only on an exact loopback host), its \
-             host is an IP literal other than an exact loopback one, or it carries userinfo, a \
-             query or a fragment; or the connection it names is not declared by the project \
+             host is an IP literal other than an exact loopback one or a name under \
+             `.localhost` (only `localhost` itself is a loopback host), or it carries \
+             userinfo, a query or a fragment; or the connection it names is not declared by the project \
              file, declares no `mcp` presentation, sets a header the MCP transport owns in its \
              `headers:` (`Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept`, `Content-Type`), \
              or sits on another origin than the URL",
@@ -387,8 +388,11 @@ fn mcp_pin_help(code: &str) -> Option<String> {
         "NIKA-MCP-003" => (
             "security_error",
             "the tools a pinned MCP server serves drifted from the definitions approved in \
-             `.nika/mcp_pins.json` (a changed description or input schema, a tool added or \
-             removed): no tool from that server reaches the run until a human re-approves it",
+             `.nika/mcp_pins.json` (a changed description or input schema, for a remote server \
+             also a changed title, output schema or annotations, so each of its six pinned \
+             fields: name, title, description, input schema, output schema, annotations; a \
+             tool added or removed; a remote server's URL changed): no tool from that server \
+             reaches the run until a human re-approves it",
             "if the change is expected, review it and re-pin deliberately: `nika mcp approve \
              <server>`; if not, the server or its supply chain changed under you: investigate \
              it first, or drop the server from `.nika/mcp_servers.json`",
@@ -1639,6 +1643,8 @@ mod tests {
                 "an https URL on a domain name",
             ),
             ("MCP-007", "NIKA-MCP-007", "`mcp` presentation"),
+            ("NIKA-MCP-007", "NIKA-MCP-007", "a name under `.localhost`"),
+            ("NIKA-MCP-003", "NIKA-MCP-003", "output schema, annotations"),
         ] {
             for door in [Door::Cli, Door::Oracle] {
                 let out = super::run_for(wire, Theme::new(false, false, false), door);

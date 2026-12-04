@@ -55,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nika_kernel::ai::text::shown;
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{EgressAllowlist, NetPolicy};
 use nika_runtime::sandbox_select::SandboxPolicy;
@@ -465,9 +466,11 @@ impl From<PinError> for ApproveError {
     }
 }
 
-/// `` `a`, `b` `` for a receipt line.
+/// `` `a`, `b` `` for a receipt line, each name through the one fold for
+/// received names (a server's names, an operator's typo: never a raw
+/// control).
 fn backticked(names: &[String]) -> String {
-    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{}`", shown(n))).collect();
     quoted.join(", ")
 }
 

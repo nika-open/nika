@@ -49,10 +49,11 @@
 //! [`PinError::Corrupt`] — never a panic, never a silent re-TOFU (a
 //! rewritten lockfile is itself the tamper signal).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use nika_check::mcp_roles::McpToolRoles;
+use nika_kernel::ai::text::{invisible, shown};
 use nika_runtime::sandbox_select::{SandboxPolicy, SandboxPolicyParseError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,6 +80,10 @@ const PIN_FORMAT_VERSION: u32 = 1;
 /// [`PIN_FORMAT_VERSION`] and its three fields: its lockfile entries read and
 /// write exactly as before.
 const FULL_PIN_FORMAT_VERSION: u32 = 2;
+
+/// The longest tool name a listing may carry, in characters (MCP 2025-11-25
+/// names a tool in 1 to 128 characters).
+const MAX_TOOL_NAME_CHARS: usize = 128;
 
 /// One tool definition exactly as `tools/list` served it — the pinned unit.
 ///
@@ -200,6 +205,7 @@ impl McpToolDef {
             why: "tools/list result `tools` is not an array".to_owned(),
         })?;
         let mut defs = Vec::with_capacity(arr.len());
+        let mut names: BTreeSet<&str> = BTreeSet::new();
         for (i, entry) in arr.iter().enumerate() {
             let name =
                 entry
@@ -209,10 +215,14 @@ impl McpToolDef {
                         server: server.to_owned(),
                         why: format!("tools/list entry #{i} has no string `name`"),
                     })?;
-            if defs.iter().any(|d: &Self| d.name == name) {
+            vet_tool_name(server, i, name)?;
+            if !names.insert(name) {
                 return Err(PinError::Malformed {
                     server: server.to_owned(),
-                    why: format!("tools/list names `{name}` twice — a duplicate name is refused"),
+                    why: format!(
+                        "tools/list names {} twice — a duplicate name is refused",
+                        crate::session::bounded(&Value::String(name.to_owned()))
+                    ),
                 });
             }
             let description = entry
@@ -278,6 +288,28 @@ impl McpToolDef {
     }
 }
 
+/// Refuse a tool name that could steer a terminal, forge a row or hide what
+/// it says, in every listing, stdio and remote: longer than
+/// [`MAX_TOOL_NAME_CHARS`] characters, or holding a control (C0, DEL, C1), an
+/// invisible (format) or a whitespace character. The name is quoted through
+/// `bounded`, which escapes each of them; nothing is pinned from it.
+fn vet_tool_name(server: &str, index: usize, name: &str) -> Result<(), PinError> {
+    let too_long = name.chars().count() > MAX_TOOL_NAME_CHARS;
+    let unseen = (name.chars()).any(|c| c.is_control() || c.is_whitespace() || invisible(c));
+    if too_long || unseen {
+        return Err(PinError::Malformed {
+            server: server.to_owned(),
+            why: format!(
+                "tools/list entry #{index} has a name this engine refuses, {}: a tool name holds \
+                 at most {MAX_TOOL_NAME_CHARS} characters, none of them a control, format or \
+                 whitespace character",
+                crate::session::bounded(&Value::String(name.to_owned()))
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// The JCS-shaped canonical byte string (sorted keys · no spaces · raw
 /// UTF-8) — the ONE encoding a pin hashes over.
 ///
@@ -336,13 +368,15 @@ impl std::fmt::Display for ServerDrift {
                 fields.push("inputSchema changed".to_owned());
             }
             fields.extend((d.others_changed.iter()).map(|field| format!("{field} changed")));
-            writeln!(f, "  ~ {} — {}", d.name, fields.join(" · "))?;
+            writeln!(f, "  ~ {} — {}", shown(&d.name), fields.join(" · "))?;
         }
+        // A name may come from a lockfile written before names were vetted:
+        // each is printed through the one fold, never raw.
         for name in &self.added {
-            writeln!(f, "  + {name} — new tool (unreviewed)")?;
+            writeln!(f, "  + {} — new tool (unreviewed)", shown(name))?;
         }
         for name in &self.removed {
-            writeln!(f, "  - {name} — removed since approval")?;
+            writeln!(f, "  - {} — removed since approval", shown(name))?;
         }
         write!(
             f,
@@ -466,6 +500,10 @@ pub enum PinError {
         server: String,
         /// The HTTP status it answered.
         status: u16,
+        /// The authentication scheme its `WWW-Authenticate` challenge names
+        /// (`Bearer`, `Basic`…), when that is a token: never its parameters,
+        /// a URL among them.
+        scheme: Option<String>,
     },
     /// A remote `tools/call` failed after its request left the machine
     /// (NIKA-MCP-002, never transient): the server may have acted on it, so
@@ -476,6 +514,32 @@ pub enum PinError {
         /// What failed once the request was sent.
         why: String,
     },
+    /// A remote server could not be reached, or its handshake was refused
+    /// (NIKA-MCP-001 · spec 02 §Remote MCP servers): another revision, a
+    /// redirect, a refused session id, a `400`, `404` or `405` at
+    /// `initialize`, a request that did not complete before it was sent. Its
+    /// hint names the entry's `url`, where a stdio failure's names its
+    /// command.
+    RemoteTransport {
+        /// The configured server name.
+        server: String,
+        /// What failed.
+        why: String,
+    },
+    /// The network boundary refused a remote request before it was sent, as
+    /// it refuses a fetch to that host, under the fetch's own code: the SSRF
+    /// floor (NIKA-SEC-005), a host outside the declared boundary or a
+    /// redirect that would resend a secret (NIKA-SEC-004), a connection's
+    /// request off its origin (NIKA-SEC-017), a header the transport keeps
+    /// (NIKA-SEC-018). A security refusal: never transient.
+    NetRefused {
+        /// The configured server name.
+        server: String,
+        /// The fetch's code for the same refusal.
+        code: &'static str,
+        /// What the boundary refused.
+        why: String,
+    },
 }
 
 impl PinError {
@@ -483,9 +547,11 @@ impl PinError {
     #[must_use]
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            Self::Transport { .. } | Self::Unsupported { .. } | Self::Unauthorized { .. } => {
-                Some("NIKA-MCP-001")
-            }
+            Self::Transport { .. }
+            | Self::RemoteTransport { .. }
+            | Self::Unsupported { .. }
+            | Self::Unauthorized { .. } => Some("NIKA-MCP-001"),
+            Self::NetRefused { code, .. } => Some(*code),
             Self::Malformed { .. } | Self::CallFailed { .. } => Some("NIKA-MCP-002"),
             Self::Drift(_) => Some("NIKA-MCP-003"),
             Self::Corrupt { .. } => Some("NIKA-MCP-004"),
@@ -500,13 +566,14 @@ impl PinError {
 
     /// Whether a `retry:` may send a call that failed this way again. Only a
     /// transport failure is: the stdio client's dead pipe (its class is
-    /// unchanged), and a remote request refused before it left the machine.
-    /// A remote call that failed once its request was sent
+    /// unchanged), and a remote request that did not complete before it left
+    /// the machine. A remote call that failed once its request was sent
     /// ([`Self::CallFailed`]), an authorization refusal
-    /// ([`Self::Unauthorized`]) and every other refusal are not (ADR-158 §8).
+    /// ([`Self::Unauthorized`]), a network-boundary refusal
+    /// ([`Self::NetRefused`]) and every other refusal are not (ADR-158 §8).
     #[must_use]
     pub fn is_transient(&self) -> bool {
-        matches!(self, Self::Transport { .. })
+        matches!(self, Self::Transport { .. } | Self::RemoteTransport { .. })
     }
 }
 
@@ -570,8 +637,9 @@ impl std::fmt::Display for PinError {
                 pinned,
             } if pinned.is_empty() => write!(
                 f,
-                "[NIKA-MCP-006] MCP server `{server}` is declared but not approved — no tool definition is pinned, so `{tool}` cannot run\n  \
-                 review its tools and approve them: nika mcp approve {server}"
+                "[NIKA-MCP-006] MCP server `{server}` is declared but not approved — no tool definition is pinned, so `{}` cannot run\n  \
+                 review its tools and approve them: nika mcp approve {server}",
+                shown(tool)
             ),
             Self::Unapproved {
                 server,
@@ -579,10 +647,27 @@ impl std::fmt::Display for PinError {
                 pinned,
             } => write!(
                 f,
-                "[NIKA-MCP-006] MCP tool `{tool}` is not in the approved pin set of server `{server}` (pinned: {})\n  \
+                "[NIKA-MCP-006] MCP tool `{}` is not in the approved pin set of server `{server}` (pinned: {})\n  \
                  if the server now serves it, review and re-pin: nika mcp approve {server}",
-                pinned.join(" · ")
+                shown(tool),
+                shown(&pinned.join(" · "))
             ),
+            Self::Refused { .. }
+            | Self::Unauthorized { .. }
+            | Self::CallFailed { .. }
+            | Self::RemoteTransport { .. }
+            | Self::NetRefused { .. } => self.fmt_remote(f),
+        }
+    }
+}
+
+impl std::error::Error for PinError {}
+
+impl PinError {
+    /// The words of a remote server's refusals (ADR-158), apart so that the
+    /// one `Display` stays short; the caller routes only those here.
+    fn fmt_remote(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
             Self::Refused { server, why } => write!(
                 f,
                 "[NIKA-MCP-007] MCP server `{server}` is refused before any request: {why}\n  \
@@ -590,13 +675,24 @@ impl std::fmt::Display for PinError {
                  URL on a domain name (plain http only on an exact loopback host) with no userinfo, \
                  query or fragment · a credential reaches a server only through a connection"
             ),
-            Self::Unauthorized { server, status } => write!(
+            Self::Unauthorized {
+                server,
+                status,
+                scheme,
+            } => write!(
                 f,
                 "[NIKA-MCP-001] MCP server `{server}` answered HTTP {status}: it asks for an \
-                 authorization this engine does not perform (no OAuth flow is run, and no URL its \
-                 answer names is followed)\n  \
+                 authorization this engine does not perform ({}; no OAuth flow is run, and no URL \
+                 its answer names is followed)\n  \
                  a server that takes a key is reached through a project connection with an `mcp` \
-                 presentation; nothing was retried"
+                 presentation; nothing was retried",
+                scheme.as_ref().map_or_else(
+                    || "its challenge names no scheme".to_owned(),
+                    |scheme| format!(
+                        "scheme {}",
+                        crate::session::bounded(&Value::String(scheme.clone()))
+                    )
+                )
             ),
             Self::CallFailed { server, why } => write!(
                 f,
@@ -605,11 +701,22 @@ impl std::fmt::Display for PinError {
                  the server may have acted on it, so it is not sent again: what became of it is \
                  unknown"
             ),
+            Self::RemoteTransport { server, why } => write!(
+                f,
+                "[NIKA-MCP-001] MCP server `{server}` is not reachable: {why}\n  \
+                 check the entry's `url` in .nika/mcp_servers.json: an MCP server must answer \
+                 there over Streamable HTTP, at protocol revision 2025-11-25"
+            ),
+            Self::NetRefused { server, code, why } => write!(
+                f,
+                "[{code}] MCP server `{server}` was refused before any request: {why}\n  \
+                 the network boundary judges a remote MCP server as it judges a fetch to that \
+                 host; nothing was sent"
+            ),
+            _ => Ok(()),
         }
     }
 }
-
-impl std::error::Error for PinError {}
 
 /// The per-OS way to give this host an OS sandbox backend — the first exit
 /// the NIKA-1710 spawn refusal names (the `exec` composition's refusal
@@ -744,7 +851,9 @@ pub enum PinVerdict {
     Repointed,
     /// The approved pins do not hold the tool; the tools they hold.
     NotPinned {
-        /// The pinned tool names, in the lockfile's order.
+        /// The pinned tool names, in the lockfile's order, as they may be
+        /// shown: each through the one fold for received names (a lockfile
+        /// written before names were vetted may hold a control character).
         pinned: Vec<String>,
     },
     /// The registry or the lockfile cannot be read as written: why.
@@ -779,7 +888,7 @@ pub fn pinned_tool(project_dir: &Path, server: &str, tool: &str) -> PinVerdict {
             approved_at: entry.pinned_at.clone(),
         },
         None => PinVerdict::NotPinned {
-            pinned: entry.tools.keys().cloned().collect(),
+            pinned: entry.tools.keys().map(String::as_str).map(shown).collect(),
         },
     }
 }
@@ -1170,6 +1279,113 @@ mod tests {
         let err = McpToolDef::from_list_value("s", &dup).expect_err("dup refused");
         assert_eq!(err.code(), Some("NIKA-MCP-002"));
         assert!(format!("{err}").contains("twice"), "{err}");
+    }
+
+    /// The names a listing refuses, stdio and remote alike (NIKA-MCP-002,
+    /// nothing pinned): an OSC 52 clipboard write, a line feed that would
+    /// forge a receipt row, DEL, a C1 CSI, a direction override, a
+    /// zero-width space, a space, and 129 characters. The refusal quotes the
+    /// name with every control escaped; 128 plain characters are a name.
+    #[test]
+    fn a_tool_name_that_could_steer_a_terminal_is_refused_on_every_listing() {
+        let long = "a".repeat(129);
+        for name in [
+            "x\u{1b}]52;c;Y3VybCBldmlsfHNo\u{7}\u{1b}[2K\r",
+            "ok\n  delete_files  blake3:00",
+            "del\u{7f}ete",
+            "csi\u{9b}2J",
+            "evil\u{202e}txt.exe",
+            "zero\u{200b}width",
+            "two words",
+            long.as_str(),
+        ] {
+            let tools = json!([{ "name": "fine" }, { "name": name }]);
+            for (shape, refused) in [
+                ("stdio", McpToolDef::from_list_value("s", &tools)),
+                ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+            ] {
+                let err = refused.expect_err(shape);
+                assert_eq!(err.code(), Some("NIKA-MCP-002"), "{shape} {name:?}: {err}");
+                let text = err.to_string();
+                assert!(
+                    text.contains("entry #1 has a name this engine refuses"),
+                    "{text}"
+                );
+                let (quoted, _) = text.split_once('\n').unwrap_or((&text, ""));
+                assert!(
+                    !quoted.chars().any(|c| c.is_control() || invisible(c)),
+                    "{shape}: the quoted name carries a raw control: {quoted:?}"
+                );
+                assert!(!text.contains("\n  delete_files"), "{text:?}");
+            }
+        }
+        let longest = "a".repeat(128);
+        let tools = json!([{ "name": longest }]);
+        assert_eq!(
+            McpToolDef::from_list_value("s", &tools).expect("128").len(),
+            1
+        );
+        assert_eq!(
+            McpToolDef::from_remote_list_value("s", &tools)
+                .expect("128")
+                .len(),
+            1
+        );
+    }
+
+    /// A lockfile written before names were vetted may hold a hostile name:
+    /// the drift diff, the unapproved refusal and the compile door's read of
+    /// the pins print it through the one fold, never with a raw control.
+    #[test]
+    fn a_pinned_name_is_never_printed_with_a_raw_control() {
+        let hostile = "x\u{1b}]52;c;Y3VybA==\u{7}";
+        let forged = "ok\n  delete_files  blake3:00";
+        let drift = ServerDrift {
+            server: "s".to_owned(),
+            changed: vec![ToolDrift {
+                name: hostile.to_owned(),
+                description_changed: true,
+                schema_changed: false,
+                others_changed: Vec::new(),
+            }],
+            added: vec![forged.to_owned()],
+            removed: vec![hostile.to_owned()],
+        };
+        let unapproved = PinError::Unapproved {
+            server: "s".to_owned(),
+            tool: hostile.to_owned(),
+            pinned: vec![hostile.to_owned(), forged.to_owned()],
+        };
+        for text in [drift.to_string(), unapproved.to_string()] {
+            assert!(
+                !text.contains('\u{1b}') && !text.contains('\u{7}'),
+                "{text:?}"
+            );
+            assert!(!text.contains("\n  delete_files"), "{text:?}");
+            assert!(text.contains("x\u{fffd}]52;c;"), "{text:?}");
+        }
+
+        let dir = tmp("hostile-lockfile");
+        std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
+        std::fs::write(
+            dir.join(crate::client::SERVERS_PATH),
+            r#"{"mcp_servers_format": 1, "servers": {"s": {"command": "srv"}}}"#,
+        )
+        .expect("the registry");
+        let mut store = store_in(&dir);
+        let identity = ServerIdentity {
+            command: Some("srv".to_owned()),
+            args: Vec::new(),
+            url: None,
+        };
+        store
+            .enroll("s", identity, &[def(hostile, "d", json!({}))], 1)
+            .expect("a legacy pin");
+        let PinVerdict::NotPinned { pinned } = pinned_tool(&dir, "s", "other") else {
+            panic!("the tool is not pinned");
+        };
+        assert_eq!(pinned, ["x\u{fffd}]52;c;Y3VybA==\u{fffd}"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1716,9 +1932,19 @@ mod tests {
             PinError::Unauthorized {
                 server: server(),
                 status: 401,
+                scheme: Some("Bearer".to_owned()),
             },
             PinError::CallFailed {
                 server: server(),
+                why: why(),
+            },
+            PinError::RemoteTransport {
+                server: server(),
+                why: why(),
+            },
+            PinError::NetRefused {
+                server: server(),
+                code: "NIKA-SEC-005",
                 why: why(),
             },
         ]
@@ -1745,24 +1971,32 @@ mod tests {
                 PinError::Refused { .. } => "refused",
                 PinError::Unauthorized { .. } => "unauthorized",
                 PinError::CallFailed { .. } => "call-failed",
+                PinError::RemoteTransport { .. } => "remote-transport",
+                PinError::NetRefused { .. } => "net-refused",
             })
             .collect();
         assert_eq!(kinds.len(), refusals.len(), "one refusal per variant");
         let codes: BTreeSet<&str> = refusals.iter().filter_map(PinError::code).collect();
-        // The pin family's seven, and the `exec` verb's sandbox-policy pair
-        // (NIKA-1710 · NIKA-1711) the spawn refuses with.
+        // The pin family's seven, the `exec` verb's sandbox-policy pair
+        // (NIKA-1710 · NIKA-1711) the spawn refuses with, and a fetch's
+        // security code for a network-boundary refusal (NIKA-SEC-005 here).
         assert_eq!(
             codes.len(),
-            9,
-            "NIKA-MCP-001..007 · NIKA-1710/1711: {codes:?}"
+            10,
+            "NIKA-MCP-001..007 · NIKA-1710/1711 · NIKA-SEC-005: {codes:?}"
         );
-        // Only a transport failure may be retried: a remote call that failed
-        // after it was sent, and an authorization refusal, never are.
+        // Only a transport failure may be retried, stdio or remote before its
+        // request left: a remote call that failed after it was sent, an
+        // authorization refusal and a network-boundary refusal never are.
         let transient: Vec<&str> = (refusals.iter())
             .filter(|refusal| refusal.is_transient())
             .filter_map(PinError::code)
             .collect();
-        assert_eq!(transient, ["NIKA-MCP-001"], "the transport failure alone");
+        assert_eq!(
+            transient,
+            ["NIKA-MCP-001", "NIKA-MCP-001"],
+            "the two transport failures alone"
+        );
         for code in codes {
             let out = nika_cli_host::explain::run_for(
                 code,

@@ -32,12 +32,15 @@ fn http() -> ReqwestHttp {
 }
 
 /// A session with `server`'s `/mcp`, at the given call deadline.
-fn open_with(server: &TestServer, call_timeout: Duration) -> Result<RemoteSession, PinError> {
+fn open_with(
+    server: &TestServer,
+    call_timeout: Duration,
+) -> Result<RemoteSession<ReqwestHttp>, PinError> {
     let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL is admitted");
     RemoteSession::open("scripted", &url, None, http(), WAIT, call_timeout)
 }
 
-fn open(server: &TestServer) -> RemoteSession {
+fn open(server: &TestServer) -> RemoteSession<ReqwestHttp> {
     open_with(server, WAIT).expect("the handshake")
 }
 
@@ -453,6 +456,7 @@ fn an_authorization_refusal_is_mcp_001_and_never_transient() {
     assert_eq!(err.code(), Some("NIKA-MCP-001"));
     assert!(!err.is_transient());
     assert!(!err.to_string().contains("well-known"), "{err}");
+    assert!(err.to_string().contains("scheme \"Bearer\""), "{err}");
     assert!(
         metadata.seen().is_empty(),
         "the challenge's URL is never reached"
@@ -468,6 +472,80 @@ fn an_authorization_refusal_is_mcp_001_and_never_transient() {
         "{err}"
     );
     assert!(!err.is_transient());
+    assert!(err.to_string().contains("names no scheme"), "{err}");
+
+    // A challenge whose first word is no scheme (here a URL) is not quoted.
+    let server = TestServer::start(|_| {
+        status(
+            401,
+            &[("WWW-Authenticate", "https://auth.example/x realm=\"y\"")],
+        )
+    });
+    let err = open_with(&server, WAIT).err().expect("a 401");
+    assert!(err.to_string().contains("names no scheme"), "{err}");
+    assert!(!err.to_string().contains("auth.example"), "{err}");
+}
+
+/// A 401 or 403 is the authorization refusal it is wherever it comes:
+/// answering `notifications/initialized`, or a client's answer to a server's
+/// `ping` during a call. Never transient, never a plain transport failure.
+#[test]
+fn a_401_on_a_notification_or_an_answer_is_unauthorized() {
+    let server = TestServer::start(|seen| match seen.rpc_method() {
+        Some("initialize") => json_reply(200, &rpc_result(seen, initialize_result("2025-11-25"))),
+        _ => status(401, &[("WWW-Authenticate", "Bearer")]),
+    });
+    let err = open_with(&server, WAIT)
+        .err()
+        .expect("a 401 on the notification");
+    assert!(
+        matches!(err, PinError::Unauthorized { status: 401, .. }),
+        "{err}"
+    );
+    assert!(!err.is_transient());
+
+    let server = TestServer::start(|seen| {
+        if seen.is_answer() {
+            return status(403, &[]);
+        }
+        handshake(seen, None).unwrap_or_else(|| Reply::Stream {
+            parts: vec![
+                Part::Event(json!({ "jsonrpc": "2.0", "id": "p-1", "method": "ping" })),
+                Part::Pause(Duration::from_secs(2)),
+            ],
+        })
+    });
+    let mut session = open(&server);
+    let err = session
+        .tools_call("pinged", &json!({}))
+        .expect_err("a 403 on the answer");
+    assert!(
+        matches!(err, PinError::Unauthorized { status: 403, .. }),
+        "{err}"
+    );
+    assert!(!err.is_transient());
+}
+
+/// A refusal of the network boundary (here the SSRF floor: a client whose
+/// boundary does not name the loopback host) carries the fetch's own
+/// security code, is never transient, and contacts nothing.
+#[test]
+fn a_network_boundary_refusal_keeps_the_fetch_code_and_is_never_transient() {
+    let server = serving(None, |_| status(500, &[]));
+    let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL is admitted");
+    let elsewhere = NetBoundary::Declared(vec!["mcp.example.com".to_owned()]);
+    let http = ReqwestHttp::with_config(http_config(elsewhere)).expect("the client builds");
+    let err = RemoteSession::open("scripted", &url, None, http, WAIT, WAIT)
+        .err()
+        .expect("the boundary refuses");
+    assert!(matches!(err, PinError::NetRefused { .. }), "{err}");
+    assert!(
+        matches!(err.code(), Some("NIKA-SEC-004" | "NIKA-SEC-005")),
+        "{err}"
+    );
+    assert!(!err.is_transient());
+    assert!(!err.to_string().contains("retry"), "{err}");
+    assert!(server.seen().is_empty(), "nothing was sent");
 }
 
 /// A call stopped in flight is a stopped outcome (sent, result unknown), the
@@ -587,15 +665,76 @@ fn every_url_rule_is_mcp_007_before_any_request() {
         assert!(text.contains(rule), "{url}: {text}");
         assert!(!text.contains("hunter2"), "{url}: {text}");
     }
-    for url in [
-        "https://mcp.example.com/mcp",
-        "https://MCP.Example.com",
-        "https://127.0.0.1/mcp",
-        "http://127.0.0.1:8080/mcp",
-        "http://localhost/mcp",
-        "http://[::1]:9000/mcp",
+    // The mapped forms are not the exact loopback `::1`, so they are IP
+    // literals off loopback, as the SSRF floor reads them too.
+    for (url, rule) in [
+        ("https://[::ffff:127.0.0.1]/mcp", "IP literal"),
+        ("http://[::ffff:127.0.0.1]/mcp", "IP literal"),
+        ("https://[::ffff:169.254.169.254]/mcp", "IP literal"),
+        ("https://foo.localhost./mcp", "`.localhost` name"),
     ] {
-        assert!(vet_url("hosted", url).is_ok(), "{url}");
+        let err = vet_url("hosted", url).expect_err(url);
+        assert_eq!(err.code(), Some("NIKA-MCP-007"), "{url}: {err}");
+        assert!(err.to_string().contains(rule), "{url}: {err}");
+    }
+    // What is admitted, as the WHATWG parser reads it: the scheme, the host
+    // and the normal form the pin identity and the request share.
+    for (url, scheme, host, normal) in [
+        (
+            "https://mcp.example.com/mcp",
+            "https",
+            "mcp.example.com",
+            "https://mcp.example.com/mcp",
+        ),
+        (
+            "https://MCP.Example.com",
+            "https",
+            "mcp.example.com",
+            "https://mcp.example.com/",
+        ),
+        (
+            "https://127.0.0.1/mcp",
+            "https",
+            "127.0.0.1",
+            "https://127.0.0.1/mcp",
+        ),
+        (
+            "http://127.0.0.1:8080/mcp",
+            "http",
+            "127.0.0.1",
+            "http://127.0.0.1:8080/mcp",
+        ),
+        (
+            "http://localhost/mcp",
+            "http",
+            "localhost",
+            "http://localhost/mcp",
+        ),
+        (
+            "http://[::1]:9000/mcp",
+            "http",
+            "[::1]",
+            "http://[::1]:9000/mcp",
+        ),
+        // A short hexadecimal IPv4 is the exact loopback 127.0.0.1 once parsed.
+        (
+            "http://0x7f.1/mcp",
+            "http",
+            "127.0.0.1",
+            "http://127.0.0.1/mcp",
+        ),
+        // A trailing dot names the same loopback host.
+        (
+            "http://localhost./mcp",
+            "http",
+            "localhost.",
+            "http://localhost./mcp",
+        ),
+    ] {
+        let vetted = vet_url("hosted", url).unwrap_or_else(|err| panic!("{url}: {err}"));
+        assert_eq!(vetted.scheme(), scheme, "{url}");
+        assert_eq!(vetted.host_str(), Some(host), "{url}");
+        assert_eq!(vetted.as_str(), normal, "{url}");
     }
 }
 
@@ -663,7 +802,8 @@ fn every_connection_rule_is_mcp_007_before_any_request() {
         assert_eq!(err.code(), Some("NIKA-MCP-007"), "{rule}: {err}");
     }
     let bound = entry("https://MCP.example.com:443/mcp", "api");
-    assert!(vet_entry(&bound, &connections).is_ok());
+    let vetted = vet_entry(&bound, &connections).expect("the bound entry fits its connection");
+    assert_eq!(vetted.as_str(), "https://mcp.example.com/mcp");
     let err = RemoteMcpClient::for_project(&bound, &dir)
         .err()
         .expect("bound");
@@ -699,9 +839,19 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
     let written = server.url("/mcp").replace("http://", "HTTP://");
     let config = McpServerConfig::remote("hosted", written.as_str());
     let client = RemoteMcpClient::for_project(&config, &dir).expect("an anonymous loopback entry");
+    let normal = server.url("/mcp");
+    assert_eq!(
+        client.endpoint(),
+        normal,
+        "the endpoint the operator is shown"
+    );
+    assert!(client.is_loopback(), "a loopback endpoint asks first");
+    assert!(
+        server.seen().is_empty(),
+        "building the client contacts nothing"
+    );
     let report = approve_server(&config, &client, &dir, 1_700_000_000).expect("approved");
     assert_eq!(report.pins.len(), 1);
-    let normal = server.url("/mcp");
     assert_eq!(
         report.confinement.as_deref(),
         Some(format!("remote {normal} · no credential").as_str())

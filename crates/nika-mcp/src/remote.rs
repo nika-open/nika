@@ -235,8 +235,9 @@ fn is_transport_header(name: &str) -> bool {
 pub(crate) fn refuse_bound(config: &McpServerConfig) -> Result<(), PinError> {
     match &config.connection {
         None => Ok(()),
-        // TODO(E5): resolve the connection's credential through the run's resolver and present
-        // it (`mcp` presentation) on every request of the session, then lift this refusal.
+        // Later step (ADR-158 §4): resolve the connection's credential through the run's
+        // resolver and present it (`mcp` presentation) on every request of the session, then
+        // lift this refusal.
         Some(name) => Err(PinError::Unsupported {
             server: config.name.clone(),
             why: format!(
@@ -262,14 +263,17 @@ pub(crate) fn http_config(net: NetBoundary) -> HttpConfig {
     config
 }
 
-/// The client for a session with the entry's own server: its host is the
-/// whole declared boundary (an exact loopback host is declassified from the
-/// SSRF floor by being named, as `permits.net.http` does it).
-// TODO(E4b): the run's sessions take the workflow's `permits.net.http` boundary instead.
+/// The approve path's default client for a session with the entry's own
+/// server: its host is the whole declared boundary (an exact loopback host is
+/// declassified from the SSRF floor by being named, as `permits.net.http`
+/// does it). A session takes any client through the kernel seam
+/// ([`RemoteSession::open`]).
+// Later step (ADR-158 §3, §6): the run's sessions take the client its composition
+// builds, bounded by the workflow's `permits.net.http`, through `RemoteSession::open`.
 fn client_for(server: &str, url: &url::Url) -> Result<ReqwestHttp, PinError> {
     let host = host_of(url).unwrap_or_default();
     ReqwestHttp::with_config(http_config(NetBoundary::Declared(vec![host]))).map_err(|err| {
-        PinError::Transport {
+        PinError::RemoteTransport {
             server: server.to_owned(),
             why: format!("cannot build the HTTP client: {err}"),
         }
@@ -352,6 +356,24 @@ impl RemoteMcpClient {
             endpoint,
             connector: RemoteConnector::new(),
         })
+    }
+
+    /// The endpoint the client will contact, judged and in normal form (the
+    /// WHATWG serialization: no userinfo, query or fragment), for the notice
+    /// the operator reads before any request.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        self.endpoint.as_str()
+    }
+
+    /// Whether the endpoint is on an exact loopback host (`localhost`,
+    /// `127.x.y.z`, `::1`): a local service, which a committed registry entry
+    /// may name at any port and path, so the operator confirms before any
+    /// request.
+    #[must_use]
+    pub fn is_loopback(&self) -> bool {
+        host_of(&self.endpoint)
+            .is_some_and(|host| nika_types::net::is_exact_loopback_literal(&host))
     }
 }
 

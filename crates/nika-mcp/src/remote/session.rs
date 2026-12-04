@@ -11,17 +11,23 @@
 //! answer under the job's own deadline plus a slack: the I/O thread bounds
 //! every exchange itself, so the slack only catches a thread that stopped.
 //!
+//! The client is any [`HttpPostDyn`] the caller injects (approve builds the
+//! entry's own, bounded to its host; a run's composition passes its own,
+//! bounded by the workflow's `permits.net.http`): the session only calls the
+//! kernel seam's methods.
+//!
 //! Dropping the session closes the channel: the I/O thread ends the
 //! server's session (`DELETE`, once, bounded), drops its executor on its own
-//! thread, and ends. The drop waits for that end, bounded, so a caller never
-//! leaks a thread that still talks to the server.
+//! thread, and ends. The drop waits for that end in short sleeps, at most
+//! about 3 s; a thread still stuck past that is left to end on its own, so a
+//! session is dropped from a plain thread, never inside an async executor.
 
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use nika_http::ReqwestHttp;
 use nika_kernel::CancelCtx;
+use nika_kernel::http::HttpPostDyn;
 use nika_kernel::tool_executor::StopOutcome;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -43,20 +49,20 @@ const JOIN_POLL: Duration = Duration::from_millis(10);
 
 /// One job for the I/O thread: it runs with the executor and the session's
 /// protocol state, and answers through the channel it captured.
-type Job = Box<dyn FnOnce(&Runtime, &mut Wire) + Send>;
+type Job<H> = Box<dyn FnOnce(&Runtime, &mut Wire<H>) + Send>;
 
-/// The caller's half of one remote session.
-pub(crate) struct RemoteSession {
+/// The caller's half of one remote session over the HTTP client `H`.
+pub(crate) struct RemoteSession<H: 'static> {
     server: String,
     /// The I/O thread's inbox; `None` once the session is dropped.
-    jobs: Option<mpsc::Sender<Job>>,
+    jobs: Option<mpsc::Sender<Job<H>>>,
     worker: Option<JoinHandle<()>>,
     next_id: u64,
     timeout: Duration,
     call_timeout: Duration,
 }
 
-impl RemoteSession {
+impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     /// Start the I/O thread for `url` (already vetted) over `http`, then
     /// handshake (`initialize` at 2025-11-25 · `notifications/initialized`).
     /// `timeout` bounds the handshake and each `tools/list` page,
@@ -64,19 +70,20 @@ impl RemoteSession {
     ///
     /// # Errors
     ///
-    /// [`PinError::Transport`] when the executor or the thread cannot start,
-    /// or the handshake fails (an unreachable server, another revision, a
-    /// redirect, a refused session id) · [`PinError::Unauthorized`] for a
-    /// `401` or `403`.
+    /// [`PinError::RemoteTransport`] when the executor or the thread cannot
+    /// start, or the handshake fails (an unreachable server, another
+    /// revision, a redirect, a refused session id) · [`PinError::Unauthorized`]
+    /// for a `401` or `403` · [`PinError::NetRefused`] when the network
+    /// boundary refuses the request.
     pub(crate) fn open(
         server: &str,
         url: &url::Url,
         connection: Option<String>,
-        http: ReqwestHttp,
+        http: H,
         timeout: Duration,
         call_timeout: Duration,
     ) -> Result<Self, PinError> {
-        let transport = |why: String| PinError::Transport {
+        let transport = |why: String| PinError::RemoteTransport {
             server: server.to_owned(),
             why,
         };
@@ -85,7 +92,7 @@ impl RemoteSession {
             .build()
             .map_err(|err| transport(format!("cannot start the session's executor: {err}")))?;
         let wire = Wire::new(server, url, connection, http);
-        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (jobs, inbox) = mpsc::channel::<Job<H>>();
         let worker = std::thread::Builder::new()
             .name(format!("nika-mcp-remote-{server}"))
             .spawn(move || serve(runtime, wire, inbox))
@@ -103,7 +110,7 @@ impl RemoteSession {
     }
 
     fn transport(&self, why: String) -> PinError {
-        PinError::Transport {
+        PinError::RemoteTransport {
             server: self.server.clone(),
             why,
         }
@@ -120,13 +127,13 @@ impl RemoteSession {
     fn on_io<T: Send + 'static>(
         &self,
         bound: Duration,
-        work: impl FnOnce(&Runtime, &mut Wire) -> T + Send + 'static,
+        work: impl FnOnce(&Runtime, &mut Wire<H>) -> T + Send + 'static,
     ) -> Result<T, PinError> {
         let Some(jobs) = &self.jobs else {
             return Err(self.transport("the session is closed".to_owned()));
         };
         let (sender, receiver) = mpsc::channel();
-        let job: Job = Box::new(move |runtime: &Runtime, wire: &mut Wire| {
+        let job: Job<H> = Box::new(move |runtime: &Runtime, wire: &mut Wire<H>| {
             let _ = sender.send(work(runtime, wire));
         });
         jobs.send(job)
@@ -168,6 +175,10 @@ impl RemoteSession {
     /// before it began is never sent. Once handed to the I/O thread, a call
     /// whose answer never came back is a call that may have been sent: it
     /// fails as [`PinError::CallFailed`], never transient.
+    ///
+    /// Later step (ADR-158 §6): a call that failed before it reached the
+    /// I/O thread is also reported as sent. Nothing retries it, so this is
+    /// safe, but the run should record it as not sent.
     fn call_tool(
         &mut self,
         tool: &str,
@@ -190,13 +201,15 @@ impl RemoteSession {
         });
         match answered {
             Ok(outcome) => outcome,
-            Err(PinError::Transport { server, why }) => Err(PinError::CallFailed { server, why }),
+            Err(PinError::RemoteTransport { server, why }) => {
+                Err(PinError::CallFailed { server, why })
+            }
             Err(other) => Err(other),
         }
     }
 }
 
-impl McpSessionDyn for RemoteSession {
+impl<H: HttpPostDyn + 'static> McpSessionDyn for RemoteSession<H> {
     fn tools_list(&mut self) -> Result<Vec<McpToolDef>, PinError> {
         self.list_tools()
     }
@@ -215,7 +228,7 @@ impl McpSessionDyn for RemoteSession {
     }
 }
 
-impl Drop for RemoteSession {
+impl<H: 'static> Drop for RemoteSession<H> {
     /// Close the inbox (the I/O thread then ends the server's session and
     /// itself), then wait for the thread, bounded: one still stuck past the
     /// bound is left to end on its own.
@@ -236,7 +249,11 @@ impl Drop for RemoteSession {
 
 /// The I/O thread: one job at a time until the caller's half is dropped,
 /// then the server's session ends, then the executor, on this thread.
-fn serve(runtime: Runtime, mut wire: Wire, inbox: mpsc::Receiver<Job>) {
+fn serve<H: HttpPostDyn + 'static>(
+    runtime: Runtime,
+    mut wire: Wire<H>,
+    inbox: mpsc::Receiver<Job<H>>,
+) {
     while let Ok(job) = inbox.recv() {
         job(&runtime, &mut wire);
     }

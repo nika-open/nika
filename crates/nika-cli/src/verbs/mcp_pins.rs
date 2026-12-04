@@ -40,6 +40,12 @@ pub enum McpAction {
         /// and `nika check` says it does not judge that tool.
         #[arg(long = "no-role", value_name = "TOOL")]
         no_role: Vec<String>,
+        /// Contact a remote server on a loopback host without asking (scripts
+        /// · CI). A registry entry may name any local port and path, so
+        /// approve names the endpoint first, asks on a terminal, and refuses
+        /// in a pipe without this flag.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -106,10 +112,11 @@ pub fn mcp_verb(
             reads_private,
             sends_out,
             no_role,
+            yes,
         }) => {
             return emit(
                 &match declared_roles(&reads_private, &sends_out, &no_role) {
-                    Ok(declared) => approve(&server, &declared),
+                    Ok(declared) => approve(&server, &declared, yes),
                     Err(contradicted) => VerbOutput::env(format!(
                         "`--no-role` and a role flag both name {}: a tool either has a role or \
                      has none — nothing was pinned",
@@ -175,8 +182,10 @@ fn emit(out: &VerbOutput) -> u8 {
     }
     out.code
 }
+use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::Path;
 
+use nika_kernel::ai::text::shown;
 use nika_mcp::client::{
     ApproveError, McpServerConfig, StdioMcpClient, ToolsListDyn, approve_server_declaring,
     load_server_configs,
@@ -189,18 +198,37 @@ use super::VerbOutput;
 /// `nika mcp approve <server>` — re-pin after human review, production client,
 /// recording the roles the operator declares for the tools they reviewed. A
 /// remote (`url`) entry is read over Streamable HTTP, its entry judged first
-/// against the project's connections (NIKA-MCP-007 before any request).
+/// against the project's connections (NIKA-MCP-007 before any request); the
+/// endpoint is named on stderr before it is contacted, and one on a loopback
+/// host is contacted only once the operator confirms (`yes`, or a `y` on a
+/// terminal).
 #[must_use]
-pub fn approve(server: &str, declared: &RoleDeclarations) -> VerbOutput {
+pub fn approve(server: &str, declared: &RoleDeclarations, yes: bool) -> VerbOutput {
     let dir = Path::new(".");
     let config = match resolve_config(server, dir) {
         Ok(config) => config,
         Err(out) => return out,
     };
     if config.url.is_some() {
-        return match RemoteMcpClient::for_project(&config, dir) {
-            Ok(client) => approve_with(&config, &client, dir, declared, now_epoch()),
-            Err(err) => pin_error_output(&err),
+        let client = match RemoteMcpClient::for_project(&config, dir) {
+            Ok(client) => client,
+            Err(err) => return pin_error_output(&err),
+        };
+        let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+        let consent = consent_to_contact(
+            &Endpoint {
+                server: &config.name,
+                url: client.endpoint(),
+                loopback: client.is_loopback(),
+            },
+            yes,
+            interactive,
+            &mut std::io::stderr(),
+            &mut std::io::stdin().lock(),
+        );
+        return match consent {
+            Ok(()) => approve_with(&config, &client, dir, declared, now_epoch()),
+            Err(out) => out,
         };
     }
     approve_with(
@@ -210,6 +238,91 @@ pub fn approve(server: &str, declared: &RoleDeclarations) -> VerbOutput {
         declared,
         now_epoch(),
     )
+}
+
+/// The endpoint `nika mcp approve` is about to contact.
+struct Endpoint<'a> {
+    /// The registry name.
+    server: &'a str,
+    /// The judged URL, in normal form.
+    url: &'a str,
+    /// Whether its host is an exact loopback host.
+    loopback: bool,
+}
+
+/// What approval owes the operator before it contacts an endpoint (the
+/// `wire all` consent precedent): any host but loopback proceeds; a loopback
+/// host, a service on this machine a committed registry entry may name at
+/// any port and path, proceeds on `--yes`, asks on a terminal, and is
+/// refused in a pipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    /// Contact it.
+    Proceed,
+    /// Ask on the terminal first.
+    Prompt,
+    /// Contact nothing.
+    Refuse,
+}
+
+fn contact_consent(loopback: bool, yes: bool, interactive: bool) -> Contact {
+    if !loopback || yes {
+        Contact::Proceed
+    } else if interactive {
+        Contact::Prompt
+    } else {
+        Contact::Refuse
+    }
+}
+
+/// Name the endpoint on `out` before any request, then judge whether it may
+/// be contacted ([`contact_consent`]); a prompt reads one line of `input`,
+/// and only `y` or `yes` goes on.
+///
+/// # Errors
+///
+/// The verb's environment refusal (exit 3) when the operator does not
+/// confirm a loopback endpoint, or no terminal can ask and `--yes` is
+/// absent: nothing was contacted.
+fn consent_to_contact(
+    endpoint: &Endpoint<'_>,
+    yes: bool,
+    interactive: bool,
+    out: &mut impl Write,
+    input: &mut impl BufRead,
+) -> Result<(), VerbOutput> {
+    let server = endpoint.server;
+    let url = shown(endpoint.url);
+    let place = if endpoint.loopback {
+        " (a loopback host: a service on this machine)"
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "nika mcp approve `{server}`: contacting {url}{place}");
+    match contact_consent(endpoint.loopback, yes, interactive) {
+        Contact::Proceed => Ok(()),
+        Contact::Prompt => {
+            let _ = write!(out, "send it one MCP request to read its tools? [y/N] ");
+            let _ = out.flush();
+            let mut line = String::new();
+            let answer = input.read_line(&mut line).map(|_| line.trim().to_owned());
+            match answer {
+                Ok(answer)
+                    if answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes") =>
+                {
+                    Ok(())
+                }
+                _ => Err(VerbOutput::env(format!(
+                    "not confirmed: MCP server `{server}` was not contacted and nothing was pinned"
+                ))),
+            }
+        }
+        Contact::Refuse => Err(VerbOutput::env(format!(
+            "MCP server `{server}` is on a loopback host ({url}): approving it sends a request \
+             to a service on this machine, so it asks first — run it on a terminal, or pass \
+             --yes; nothing was contacted"
+        ))),
+    }
 }
 
 /// One receipt cell: what `nika check` will read for the tool.
@@ -240,16 +353,19 @@ pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
                     .confinement
                     .as_deref()
                     .map_or_else(String::new, |note| format!(
-                        "mcp `{}`: {note}\n",
-                        report.server
+                        "mcp `{}`: {}\n",
+                        report.server,
+                        shown(note)
                     )),
                 report.pins.len(),
                 report.server,
                 report.pinned_at
             );
+            // A tool name is the server's word: printed through the one fold for
+            // received names, so it can neither steer the terminal nor forge a row.
             for (name, pin) in &report.pins {
                 let role = role_cell(report.roles.get(name).copied().flatten());
-                let _ = write!(text, "\n  {name}  {pin}  {role}");
+                let _ = write!(text, "\n  {}  {pin}  {role}", shown(name));
             }
             if report.pins.is_empty() {
                 text.push_str("\n  (the server exposes no tools — nothing to pin)");
@@ -259,7 +375,7 @@ pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
                     text,
                     "\n  role dropped (the definition changed since it was declared): {} — \
                      declare it again after reading the new definition",
-                    report.dropped_roles.join(", ")
+                    shown(&report.dropped_roles.join(", "))
                 );
             }
             if report.roles.values().any(Option::is_none) {
@@ -395,6 +511,106 @@ mod tests {
         assert!(text.contains("Run a SQL query — v2"), "{text}");
         assert!(text.contains("2023-11-14T22:13:20Z"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server's tool names reach the receipt through the one fold for
+    /// received names: an OSC 52 clipboard write and a line feed that would
+    /// forge a row print as U+FFFD, never raw (a lockfile or a client that
+    /// skipped the name rule cannot steer the operator's terminal).
+    #[test]
+    fn the_receipt_never_prints_a_raw_control_from_a_tool_name() {
+        let dir = tmp("hostile-names");
+        let hostile = Mock {
+            tools: vec![
+                McpToolDef::new("x\u{1b}]52;c;Y3VybCBldmlsfHNo\u{7}", "d", json!({})),
+                McpToolDef::new("ok\n  delete_files  blake3:00", "d", json!({})),
+            ],
+        };
+        let out = approve_with(&config(), &hostile, &dir, &none(), 1);
+        assert_eq!(out.code, exit::OK, "{}", out.text);
+        assert!(!out.text.contains('\u{1b}'), "{:?}", out.text);
+        assert!(!out.text.contains('\u{7}'), "{:?}", out.text);
+        assert!(!out.text.contains("\n  delete_files"), "{:?}", out.text);
+        assert!(out.text.contains("x\u{fffd}]52;c;"), "{:?}", out.text);
+        assert!(
+            out.text.contains("ok\u{fffd}  delete_files"),
+            "{:?}",
+            out.text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Any host but loopback is contacted; a loopback one proceeds on
+    /// `--yes`, asks on a terminal, and is refused in a pipe.
+    #[test]
+    fn a_loopback_endpoint_needs_a_terminal_yes_or_the_flag() {
+        for (loopback, yes, interactive, expected) in [
+            (false, false, false, Contact::Proceed),
+            (false, false, true, Contact::Proceed),
+            (true, true, false, Contact::Proceed),
+            (true, true, true, Contact::Proceed),
+            (true, false, true, Contact::Prompt),
+            (true, false, false, Contact::Refuse),
+        ] {
+            assert_eq!(
+                contact_consent(loopback, yes, interactive),
+                expected,
+                "loopback {loopback} · yes {yes} · interactive {interactive}"
+            );
+        }
+    }
+
+    /// The endpoint is named before anything is sent; on a terminal only a
+    /// `y` goes on, and in a pipe without `--yes` the refusal names the flag.
+    #[test]
+    fn the_endpoint_is_named_then_a_loopback_one_is_confirmed() {
+        let endpoint = Endpoint {
+            server: "docs",
+            url: "http://127.0.0.1:2375/volumes/prune",
+            loopback: true,
+        };
+        let mut said = Vec::new();
+        let asked = consent_to_contact(&endpoint, false, true, &mut said, &mut &b"y\n"[..]);
+        assert!(asked.is_ok());
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert!(
+            said.starts_with(
+                "nika mcp approve `docs`: contacting http://127.0.0.1:2375/volumes/prune (a \
+                 loopback host"
+            ),
+            "{said}"
+        );
+        assert!(said.contains("[y/N]"), "{said}");
+
+        let mut said = Vec::new();
+        let refused = consent_to_contact(&endpoint, false, true, &mut said, &mut &b"\n"[..])
+            .expect_err("no `y`");
+        assert_eq!(refused.code, exit::ENV);
+        assert!(
+            refused.text.contains("was not contacted"),
+            "{}",
+            refused.text
+        );
+
+        let mut said = Vec::new();
+        let piped = consent_to_contact(&endpoint, false, false, &mut said, &mut &b"y\n"[..])
+            .expect_err("a pipe without --yes");
+        assert!(piped.text.contains("--yes"), "{}", piped.text);
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert!(!said.contains("[y/N]"), "a pipe is never asked: {said}");
+
+        let remote = Endpoint {
+            server: "docs",
+            url: "https://mcp.example.com/mcp",
+            loopback: false,
+        };
+        let mut said = Vec::new();
+        assert!(consent_to_contact(&remote, false, false, &mut said, &mut &b""[..]).is_ok());
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert_eq!(
+            said,
+            "nika mcp approve `docs`: contacting https://mcp.example.com/mcp\n"
+        );
     }
 
     /// C02 · issue 1303 · the mcp verb's honesty card names the read-only

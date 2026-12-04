@@ -210,6 +210,38 @@ unreadable registry or lockfile unread (unreadable).
 
 ---
 
+## 6bis. Remote servers (ADR-158 · first step)
+
+- **`remote`** · a registry entry may name a server by `url`. Before any request it is checked
+  (`NIKA-MCP-007`): `https`, or plain `http` on an exact loopback host; no other IP literal, no
+  name under `.localhost`, no userinfo, query or fragment; a named `connection` must exist in
+  the project, declare an `mcp` presentation, share the URL's origin and set none of the headers
+  the MCP transport owns. `nika mcp approve` prints the endpoint before contacting it, and asks
+  on a terminal (or needs `--yes`) when its host is loopback.
+- **`remote::session` · `remote::wire`** · the Streamable HTTP client at protocol revision
+  2025-11-25 only (any other answer, the legacy HTTP+SSE transport, a redirect at initialize is
+  `NIKA-MCP-001`). A 401 or 403, at initialize or on a call (an answer to a server request
+  included), is `NIKA-MCP-001` and never transient. A refusal of the network boundary (the SSRF
+  floor, the declared hosts, a connection's rules) carries the fetch's own code (`NIKA-SEC-004`,
+  `005`, `017`, `018`) and is never transient. One session owns one I/O thread with a
+  current-thread runtime and an injected client behind the kernel `HttpPostDyn` seam (approve
+  builds a nika-http client bounded to the entry's host: SSRF floor, no redirects, no protocol
+  retries), and runs one request at a time. A reply is JSON or an SSE stream (`sse`, bounded);
+  a reply to a notification, an answer or the `DELETE` is read for its status only. A server
+  `ping` is answered, every other server request gets `-32601`, at most 8 per call. Any other
+  failure after a call's request has left is `NIKA-MCP-002` and never transient. The session id
+  goes only to the URL that issued it; the session sends `DELETE` once when dropped.
+- **Pins** · `nika mcp approve` reads a server's `tools/list` over HTTP, paged by `nextCursor`
+  (stdio too: at most 64 pages, 16 MiB and 1024 tools a listing, each entry checked as its page
+  arrives, a repeated cursor refused, all `NIKA-MCP-002`). A tool name holds at most 128
+  characters and no control, format or whitespace character, on every listing; a name read
+  back from a lockfile is printed through the kernel's one fold for received names. A remote
+  server's identity is its URL in normal form, and its tools pin their full definition (name,
+  title, description, input and output schemas, annotations); a stdio server's pins and
+  lockfile entries are unchanged.
+- **Not yet** · a run still refuses a remote server; the run's network boundary, the credential
+  of a connection-bound server and the echo scan of its definitions come in later steps.
+
 ## 5. The 12 gates (readiness map)
 
 | Gate | Status |

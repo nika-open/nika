@@ -5273,6 +5273,8 @@ name = "nika-mcp"
 version = "0.126.1"
 dependencies = [
  "blake3",
+ "bytes",
+ "futures-core",
  "getrandom 0.3.4",
  "nika-builtin",
  "nika-catalog",
@@ -5282,6 +5284,7 @@ dependencies = [
  "nika-fs",
  "nika-graph",
  "nika-harness",
+ "nika-http",
  "nika-kernel",
  "nika-migrate",
  "nika-onboard",
@@ -5292,11 +5295,13 @@ dependencies = [
  "nika-sandbox-seatbelt",
  "nika-schema",
  "nika-session-change",
+ "nika-types",
  "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "url",
 ]
 
 [[package]]

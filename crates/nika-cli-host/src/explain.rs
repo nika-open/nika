@@ -98,6 +98,11 @@ fn run_with_seat_tail(
         format!("NIKA-{wire}")
     };
     let Some(code) = lookup(&normalized) else {
+        // The MCP pin refusals: a run that refuses with one prints `fix: nika explain <code>`,
+        // so the answer carries the remedy, which the canon's row (a failure text) does not.
+        if let Some(text) = mcp_pin_help(&normalized) {
+            return VerbOutput::ok(text);
+        }
         // Not a numeric registry code — the spec conformance codes
         // (NIKA-DAG-002 …) live in the embedded canon's error_codes
         // table. Same binary, same single source of truth.
@@ -115,11 +120,6 @@ fn run_with_seat_tail(
         // row — the shared teaching lives in `nika-error::codes` so the
         // MCP explain tool answers with the SAME text (one voice).
         if let Some(text) = nika_error::codes::namespace_help(&normalized, &docs) {
-            return VerbOutput::ok(text);
-        }
-        // The MCP pin refusals the engine mints before the canon lists them (NIK-254): a run
-        // that refuses with one prints `fix: nika explain <code>`.
-        if let Some(text) = mcp_pin_help(&normalized) {
             return VerbOutput::ok(text);
         }
         // The last rung before the 404: a code nothing served is often ONE
@@ -361,18 +361,36 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
     Some(closer)
 }
 
-/// The MCP pin family `nika-mcp` mints (`PinError` · `pin.rs`) and the canon table does not
-/// carry yet (NIK-254): what failed, then the remedy the refusal itself prints. 003 to 005 wear
-/// the category the spec registry reserves for them; 006 has no registry row yet and wears the
-/// security category of the pin refusals beside it. The rung goes once the canon carries these
-/// rows: its tripwire test fails then.
+/// The MCP pin family `nika-mcp` mints (`PinError` · `pin.rs`): what failed, then the remedy
+/// the refusal itself points to. The canon carries some of these codes (003, 006 and 007 from
+/// the spec revision that adds remote servers, ADR-158) with a failure text and no remedy, so
+/// this rung answers before the canon's and wears the same category; a test keeps the two
+/// categories equal.
 fn mcp_pin_help(code: &str) -> Option<String> {
     let (category, meaning, fix) = match code {
+        "NIKA-MCP-007" => (
+            "security_error",
+            "a remote MCP server's entry in `.nika/mcp_servers.json` is refused before any \
+             request: its `url` is not https (plain http only on an exact loopback host), its \
+             host is an IP literal other than an exact loopback one or a name under \
+             `.localhost` (only `localhost` itself is a loopback host), or it carries \
+             userinfo, a query or a fragment; or the connection it names is not declared by the project \
+             file, declares no `mcp` presentation, sets a header the MCP transport owns in its \
+             `headers:` (`Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept`, `Content-Type`), \
+             or sits on another origin than the URL",
+            "write an https URL on a domain name with no userinfo, query or fragment; a \
+             credential reaches a server only through a project connection with an `mcp` \
+             presentation on the URL's origin; then review the server's tools: `nika mcp \
+             approve <server>`",
+        ),
         "NIKA-MCP-003" => (
             "security_error",
             "the tools a pinned MCP server serves drifted from the definitions approved in \
-             `.nika/mcp_pins.json` (a changed description or input schema, a tool added or \
-             removed): no tool from that server reaches the run until a human re-approves it",
+             `.nika/mcp_pins.json` (a changed description or input schema, for a remote server \
+             also a changed title, output schema or annotations, so each of its six pinned \
+             fields: name, title, description, input schema, output schema, annotations; a \
+             tool added or removed; a remote server's URL changed): no tool from that server \
+             reaches the run until a human re-approves it",
             "if the change is expected, review it and re-pin deliberately: `nika mcp approve \
              <server>`; if not, the server or its supply chain changed under you: investigate \
              it first, or drop the server from `.nika/mcp_servers.json`",
@@ -1617,6 +1635,14 @@ mod tests {
             ("NIKA-MCP-005", "NIKA-MCP-005", "sandbox"),
             ("NIKA-MCP-006", "NIKA-MCP-006", "nika mcp approve"),
             ("MCP-006", "NIKA-MCP-006", "nika mcp approve"),
+            (
+                "NIKA-MCP-007",
+                "NIKA-MCP-007",
+                "an https URL on a domain name",
+            ),
+            ("MCP-007", "NIKA-MCP-007", "`mcp` presentation"),
+            ("NIKA-MCP-007", "NIKA-MCP-007", "a name under `.localhost`"),
+            ("NIKA-MCP-003", "NIKA-MCP-003", "output schema, annotations"),
         ] {
             for door in [Door::Cli, Door::Oracle] {
                 let out = super::run_for(wire, Theme::new(false, false, false), door);
@@ -1626,19 +1652,19 @@ mod tests {
                 assert!(!out.text.contains("unknown code"), "{wire}:\n{}", out.text);
             }
         }
-        // The tripwire: once the canon carries these rows, its rung answers them and
-        // `mcp_pin_help` is deleted.
-        let rows = nika_pack::error_codes();
-        for code in [
-            "NIKA-MCP-003",
-            "NIKA-MCP-004",
-            "NIKA-MCP-005",
-            "NIKA-MCP-006",
-        ] {
-            assert!(
-                rows.iter().all(|row| row.code != code),
-                "{code} is a canon row now: delete `mcp_pin_help`"
-            );
+        // Where the canon carries one of these codes, the remedy rung wears its category.
+        for row in nika_pack::error_codes()
+            .into_iter()
+            .filter(|row| row.code.starts_with("NIKA-MCP-"))
+        {
+            if let Some(text) = super::mcp_pin_help(row.code) {
+                assert!(
+                    text.starts_with(&format!("{} · {} ·", row.code, row.category)),
+                    "{}: the canon says {}, the remedy rung says {text}",
+                    row.code,
+                    row.category
+                );
+            }
         }
     }
 

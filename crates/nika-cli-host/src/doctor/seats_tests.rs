@@ -91,7 +91,7 @@ fn line_of<'a>(text: &'a str, seat: &str) -> &'a str {
 fn assert_clean(json: &str) {
     for c in json.chars() {
         assert!(
-            !(c.is_control() || is_format_char(c)),
+            !(c.is_control() || nika_kernel::ai::text::invisible(c)),
             "U+{:04X} in {json}",
             u32::from(c)
         );

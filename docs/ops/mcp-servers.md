@@ -59,6 +59,14 @@ from now on. Commit the lockfile with the
 project; never hand-edit it (a pin that no longer matches its snapshot is
 `NIKA-MCP-004`, refused, and nothing is re-pinned).
 
+A remote server (a registry entry with `url`, ADR-158) is approved the same
+way, over MCP Streamable HTTP: the command first prints the endpoint it will
+contact. On a loopback host it asks for confirmation on a terminal; in a
+script, pass `--yes`, or it refuses. Its pins cover each tool's full
+definition (`name`, `title`, `description`, `inputSchema`, `outputSchema`,
+`annotations`) under the server's URL. A server bound to a connection is
+refused for now, and a run still refuses every remote server.
+
 Re-run `approve` after a deliberate server upgrade — a changed or added
 tool is otherwise a drift refusal at run.
 

@@ -761,7 +761,7 @@
       "affects_layers": ["L0.5","L2","L3","L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-006","ADR-014","ADR-020","ADR-030","ADR-079","ADR-095"],
+      "related": ["ADR-006","ADR-014","ADR-020","ADR-030","ADR-079","ADR-095","ADR-158"],
       "requires": ["ADR-006","ADR-014","ADR-079"],
       "enables": [],
       "amends": []
@@ -965,7 +965,7 @@
       "affects_layers": ["L0"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-093","ADR-094","ADR-096","ADR-098","ADR-106","ADR-157"],
+      "related": ["ADR-093","ADR-094","ADR-096","ADR-098","ADR-106","ADR-157","ADR-158"],
       "requires": [],
       "enables": [],
       "amends": []
@@ -1985,8 +1985,25 @@
       "affects_layers": [],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-092","ADR-095"],
+      "related": ["ADR-092","ADR-095","ADR-158"],
       "requires": [],
+      "enables": [],
+      "amends": []
+    }
+    ,
+    {
+      "id": "ADR-158",
+      "title": "Reach a remote MCP server over Streamable HTTP, authenticated through a project connection",
+      "status": "proposed",
+      "date": "2026-12-04",
+      "filename": "adr-158-reach-a-remote-mcp-server-over-streamable-http.md",
+      "tags": ["security","mcp","http","streamable-http","connections","secrets","trifecta","pinning"],
+      "affects_crates": ["nika-mcp","nika-http","nika-kernel-core","nika-builtin","nika-check","nika-cap","nika-runtime","nika-verb-invoke","nika-cli","nika-error","nika-pack"],
+      "affects_layers": [],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-080","ADR-092","ADR-157"],
+      "requires": ["ADR-157"],
       "enables": [],
       "amends": []
     }

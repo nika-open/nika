@@ -75,6 +75,8 @@ where
         title_call: None,
         close_offered: false,
         tool_calls: super::tool_calls::ToolCalls::default(),
+        session_folder: None,
+        folder: None,
     };
     driver.offer(&request).await
 }

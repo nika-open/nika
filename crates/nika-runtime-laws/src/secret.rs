@@ -20,6 +20,7 @@ pub use nika_secret::{REDACTED, resolve_secrets};
 
 use crate::stamp::EventSink;
 
+mod folder_entries;
 mod hits;
 #[cfg(test)]
 mod line_feed_tests;
@@ -72,7 +73,8 @@ const PAYLOAD_FIELDS: [&str; 10] = [
 /// lines on every run too (the `notices` module): the exact secrets,
 /// through the split, the bounds and the fold a notice's text goes through.
 /// A seat's tool-call rows are masked and their titles cut the same way, on
-/// every run (the `tool_calls` module).
+/// every run (the `tool_calls` module), and a seat's session-folder entries
+/// by the id rule (the `folder_entries` module).
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
@@ -313,6 +315,11 @@ impl EventSink for RedactingSink<'_> {
                 if let FieldValue::String(text) = &mut kv.value {
                     let scrubbed = match kv.key.as_str() {
                         "items" => self.scrub_items(text),
+                        // A session folder's entries are masked by the id rule first.
+                        "harness_image_folder" => self.folder_read(text),
+                        "harness_image" => self.image_observation(text),
+                        // So is a session's id (spec 17 §Harness sessions).
+                        "harness_session" => self.session_record(text),
                         // Not scrubbed here: a mask before every hit is found
                         // hides a longer secret (one that holds this one, or that
                         // the fold rebuilds). Masked with its lines below.

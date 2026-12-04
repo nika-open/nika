@@ -345,8 +345,6 @@ these failures:
   the seat's one-shot;
 - on `infer:` over a seat's direct command, declared or pinned at launch,
   only a seat check that did not answer in time (`session`);
-- on `agent:`, declared or not, a seat that delivered more images than the
-  four a save writes (`refused`);
 - under a declared `run.access` or `run.reasoning`, a task whose model is
   known only as it runs, when the seat cannot run it then (`unavailable`).
 
@@ -513,22 +511,34 @@ halftone:
   copy its image into the project; declare `save:` instead.
 - With `save:`, Nika writes the received bytes at that path through
   `nika:write`, inside `permits.fs.write` (`NIKA-SEC-004` outside it). A
-  second image lands at `banner-2.png`, a third at `banner-3.png`, up to
-  four. Every path is judged before any file is written: `nika check` judges
-  all four for a literal path (grant the directory, `./out/release/**`, or
-  the four files `--infer-permits` lists), and the run judges the received
-  ones before the first write. The written file has the digest of the
-  received bytes. A task whose session delivered no image fails
-  `NIKA-AGENT-007` instead of succeeding with no file. Its
-  `partial_output` keeps the turn's whole text, every message on a line of
-  its own, when the turn held several messages; otherwise its one message,
-  or under `schema:` the object validated in it.
+  second image lands at `banner-2.png`, a third at `banner-3.png`, up to four.
+  A session that delivers a fifth image fails `NIKA-AGENT-007` before any file
+  is written, on every seat; without `save:`, every image the session
+  delivered is listed. Every path is judged before any file is written:
+  `nika check` judges all four for a literal path (grant the directory,
+  `./out/release/**`, or the four files `--infer-permits` lists), and the run
+  judges the received ones before the first write. The written file has the
+  digest of the received bytes. A task whose session delivered no image fails
+  `NIKA-AGENT-007` instead of succeeding with no file. Its `partial_output`
+  keeps the turn's whole text, every message on a line of its own, when the
+  turn held several messages; otherwise its one message, or under `schema:`
+  the object validated in it.
 - A save is a write: two tasks that can run at the same time and save on one
   path, a `for_each` task that saves one path, or a save beside a
   `nika:write` of one of its files are refused (`NIKA-SEC-012`), like two
   `nika:write` tasks. Order them with `after:` or give each its own path.
-- Nika recognises the image tool of Codex. On another application,
-  `images: { save: }` receives nothing and fails `NIKA-AGENT-007`.
+- Each image's `mime_type` is read from its bytes, never from the type the
+  application declared or a file's name. Under `save:`, the extension of the
+  path names a type: `.png` a PNG, `.jpg` or `.jpeg` a JPEG, `.gif` a GIF and
+  `.webp` a WebP, in any letter case. An image of another type fails
+  `NIKA-INFER-006` before any file is written: a JPEG under `banner.png` is
+  refused, so name the file `banner.jpg`. Nika never converts the bytes. A
+  path with another extension, or none, names no type and is written as
+  received. A delivery of a fifth image fails before the types are judged.
+- Nika recognises the image tool of Codex, and reads the images Antigravity
+  writes in its session's own folder ([Images on the Antigravity
+  seat](#images-on-the-antigravity-seat)). On another application, `images:
+  { save: }` receives nothing and fails `NIKA-AGENT-007`.
 - `images:` belongs to a task on a seat. On an API or local model, `nika
   check` names it as a blocker and the run refuses it (`NIKA-465`): the
   engine's own loop gets its images from `nika:image_generate`.
@@ -1068,11 +1078,9 @@ never routed here: the Gemini CLI seat and the API keep that name.
 - It is an `agent:` seat only. It has no one-shot for `infer:`, so a run
   that asks this seat for an `infer:` task is refused before its first
   task.
-- `images:` receives nothing on this seat today, like on every application
-  but Codex ([Images and structured answers on a
-  seat](#images-and-structured-answers-on-a-seat)). Measured on 1.5.22:
-  when Antigravity draws, it sends no image on the session. It writes the
-  file in its own folder and names it in its answer.
+- When Antigravity draws, it sends no image on the session: Nika reads the
+  image from the session's own folder ([Images on the Antigravity
+  seat](#images-on-the-antigravity-seat)).
 
 ### A turn Antigravity does not run
 
@@ -1109,17 +1117,99 @@ turn's text quoted on one line.
 - Not measured: a turn that fails after it produced text or called a tool.
   If Antigravity reports counts for it, Nika reads it as an answer.
 
+### Images on the Antigravity seat
+
+Measured on 1.5.22, Antigravity sends no image bytes on the session when it
+draws. It writes the image in a folder that holds the files of that session
+alone, `~/.gemini/antigravity-cli/brain/<session id>/` under the home its
+process runs with, and names the file in its answer. Nika accepts a PNG,
+JPEG or WebP file there. Nine live draws on 1.5.22 produced JPEGs, prompts
+that asked for a PNG included, so declare a `.jpg` path:
+
+```yaml
+boat:
+  agent:
+    prompt: "Draw a red paper boat on a calm sea"
+    max_tokens_total: 200000
+    images:
+      save: ./out/boat.jpg   # a JPEG under .png fails NIKA-INFER-006
+```
+
+The seat reports the cached context it reads as input tokens, so a turn
+that draws reports far more input than its prompt holds: the example's
+ceiling of 200,000 tokens leaves room for it.
+
+For a task that declares `images:` on this seat, Nika reads that folder,
+never the answer's text, under this rule:
+
+- **When.** Once the last turn has ended (a `schema:` repair turn included)
+  and before the session closes, and only when every turn ran: a turn that
+  failed, was stopped, ended otherwise than `end_turn`, or that Antigravity
+  ended without counting it ([A turn Antigravity does not
+  run](#a-turn-antigravity-does-not-run)) reads nothing, and the task keeps
+  that turn's own code.
+- **Which folder.** The session's id names the folder only when it is one
+  plain path component: 1 to 128 bytes of ASCII letters, digits, `.`, `_`
+  and `-`, and neither `.` nor `..`. Under `save:`, any other id fails the
+  task `NIKA-AGENT-007` before the prompt is sent, so no turn is spent;
+  without `save:`, the turn runs and the folder is not read. The folder is
+  opened through real directories only: a symbolic link anywhere below the
+  home refuses the read. A `.gemini` folder kept as a link, as a dotfiles
+  manager may keep it, therefore refuses every read. So does a folder of
+  more than 512 entries.
+- **Which files.** Just before the prompt Nika lists the folder and notes
+  the time; an absent folder lists as empty. After the turns, an entry is
+  new when its name was not listed and its modification time is not earlier
+  than the noted time, both in whole seconds. A file renamed into the folder
+  keeps its old time: it is counted as stale and never opened. A subfolder,
+  a symbolic link, any other node and a file with more than one link are
+  skipped unopened.
+- **Which bytes.** Each new file is opened relative to the folder, without
+  following a link, and judged on the opened file. Only a whole PNG, JPEG
+  or WebP of at most 6 MiB is an image: a file still being written (a JPEG
+  with no end marker, say), a larger file and any other file are skipped.
+  The bytes are kept as read, never converted. A file whose bytes are those
+  of an image the session sent, or of a `vision:` reference sent with the
+  prompt, is skipped too.
+- **How many.** The new files are examined in the order of their times,
+  then names. Without `save:`, Nika keeps at most four images and counts the
+  files left as not examined, never opening them. Under `save:`, the read
+  stops at the fifth image, which fails the task `NIKA-AGENT-007` before any
+  file is written.
+- **Fail closed.** A refused read, or a folder absent after the turns,
+  gives no image: under `save:`, the task fails `NIKA-AGENT-007` and its
+  message says why; without `save:`, `images` is empty.
+- No `permits.fs.read` grant is needed or consulted, and no
+  `permit_checked` frame is written for the read: the rule above is its
+  boundary. `save:` writes inside `permits.fs.write` as on Codex.
+- No other folder is opened. On Codex, where every session saves its images
+  in one shared folder, Nika never opens it.
+
+Image generation has a quota of its own. Measured on 1.5.23, `agy usage`
+does not show it: its five-hour Gemini counter read 85% while every draw
+was refused `RESOURCE_EXHAUSTED (HTTP 429)`. That quota resets at the
+boundary of the five-hour window. A draw Antigravity refuses fails the task
+with Antigravity's own message, and nothing is written.
+
 ## Reading the trace
 
 Each harness `agent:` task journals the frames below when it settles, after
 its `task_retrying` frames and before its terminal frame (or, for a run paused
 at an ask, its `workflow_paused` frame). They come in the order the adapter's
-events arrived, each attempt's session mode first: a decision, a refused call,
-a tool call's row and an image are interleaved as they happened, not grouped
-by kind.
+events arrived, each attempt's session first, then its session mode: a
+decision, a refused call, a tool call's row and an image are interleaved as
+they happened, not grouped by kind.
 Each carries the attempt it came from, so a row is placed by its `attempt`,
 never by the `task_retrying` frames before it:
 
+- one `agent_session_opened` per session the attempt opened, on every seat,
+  written when the application answered the opening with the session's id and
+  before the first prompt. Its `harness_session` holds exactly two keys,
+  `schema` (`nika/harness-session@1`) and `session_id`, the id the
+  application gave (at most 256 bytes, a longer one cut and ending in `…`,
+  each run secret in it masked). It names the session in the application's
+  own records; Nika opens none of them for it. An attempt refused before its
+  session opened has none;
 - one `permit_checked` with plane `agent`, gate `session mode · <mode>` and
   decision `confine` (the measured mode was selected) or `unmeasured` (the
   harness's own mode was only observed),
@@ -1186,7 +1276,20 @@ never by the `task_retrying` frames before it:
 - one `agent_image_observed` per image: the digest and size of the received
   bytes, the local blob, the path the harness reported (never opened) and,
   under `images: { save: }`, the `saved_path` Nika wrote. `nika serve` lists
-  that file among the run's artifacts with the received digest;
+  that file among the run's artifacts with the received digest. An image
+  read from Antigravity's session folder has `source: seat_session_folder`,
+  no `tool_call_id`, `file_verified: true`, the `seat`, the file's name in
+  the folder (`folder_entry`, each run secret in it masked) and its time
+  (`file_mtime_ms`);
+- on the Antigravity seat, for a task that declares `images:`, one
+  `agent_image_folder_read` per attempt, before its images:
+  `harness_image_folder` says whether the folder was read (`state: read`)
+  or why not (`turn_not_run`, `session_id_refused`, `absent`, `linked`,
+  `not_a_directory`, `unreadable`, `too_many_entries`), how many entries it
+  listed, how many were new, stale, images or not examined, and the first
+  16 skipped entries in name order with their reason (`skipped_more` counts
+  the others). It never holds a path, the session's id or the home, and
+  each run secret in an entry's name is masked;
 - its terminal frame, or the `workflow_paused` frame when the run paused on
   it, with `seat_notice_count` and `seat_notices` when the seat sent notices
   ([Notices a seat sends](#notices-a-seat-sends)).

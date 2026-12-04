@@ -118,6 +118,8 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let (event_tx, event_rx) = mpsc::channel::<Result<HarnessEvent, HarnessError>>(64);
+    let mut start = start;
+    let session_folder = start.as_mut().and_then(StartJudge::take_session_folder);
     tokio::spawn(async move {
         let mut driver = Driver {
             reader: BufReader::new(reader),
@@ -143,6 +145,8 @@ where
             title_call: None,
             close_offered: false,
             tool_calls: tool_calls::ToolCalls::default(),
+            session_folder,
+            folder: None,
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -218,6 +222,11 @@ struct Driver<R, W> {
     close_offered: bool,
     /// The tool calls the harness reports on the agent path (`tool_calls.rs`).
     tool_calls: tool_calls::ToolCalls,
+    /// Where the row's application keeps a session's images, when the spawner named such a
+    /// folder (`folder.rs`).
+    session_folder: Option<crate::session_folder::SessionFolder>,
+    /// The session whose folder is read after its turns, once its id was judged (`folder.rs`).
+    folder: Option<folder::FolderWatch>,
 }
 
 impl<R, W> Driver<R, W>
@@ -228,8 +237,44 @@ where
     async fn run(&mut self, request: HarnessRequest) -> Result<(), HarnessError> {
         let session = self.open_session(&request).await?;
         self.turn.opened(&session.session_id);
+        self.announce(&request, &session.session_id).await;
+        if let Err(refused) = self.watch_folder(&request, &session.session_id).await {
+            self.close_session(&session.session_id).await;
+            return Err(refused);
+        }
+        let ran = self.session_turns(&session, &request).await;
+        if ran.is_err() {
+            // A session that ends with an error read no folder: its turn did not run.
+            self.folder_not_run().await;
+        }
+        ran
+    }
+
+    /// The session the application just opened, sent before anything else of it (spec 17
+    /// §Harness sessions) when the request asks it of an agent session. A one-shot completion
+    /// profile never sends it: its readers refuse every beat they do not expect.
+    async fn announce(&mut self, request: &HarnessRequest, session_id: &str) {
+        if !request.announce_session || self.completion.is_some() {
+            return;
+        }
+        let session = nika_kernel::ai::harness::HarnessSession::new(session_id);
+        // Best effort, as every beat: a stream no one reads drops it.
+        let _ = self
+            .event_tx
+            .send(Ok(HarnessEvent::SessionOpened { session }))
+            .await;
+    }
+
+    /// The opened session's turns, to its terminal beat: its title and selection, its prompt
+    /// and the follow-up the request kept room for, then the read of its session folder, its
+    /// close and its outcome.
+    async fn session_turns(
+        &mut self,
+        session: &wire::NewSessionResult,
+        request: &HarnessRequest,
+    ) -> Result<(), HarnessError> {
         self.title_call = self.give_title(&session.session_id).await?;
-        self.seat_session(&session, &request).await?;
+        self.seat_session(session, request).await?;
         Milestone::SelectionChecked.reached(self.progress.as_ref());
 
         // The system prompt has no v1 seat outside session modes — B3.1
@@ -241,11 +286,12 @@ where
         };
         // A turn starts: the consumer's stop is this driver's to serve until it returns. A stop
         // asked before the prompt is written sends none, and the session ends with no turn.
-        let _serving = stop::serving(&request);
-        if stop::is_asked(&request) {
+        let _serving = stop::serving(request);
+        if stop::is_asked(request) {
             self.close_session(&session.session_id).await;
             return Err(stop::before_the_prompt());
         }
+        self.list_folder().await;
         self.send_request(
             ID_PROMPT,
             wire::METHOD_SESSION_PROMPT,
@@ -254,14 +300,19 @@ where
         .await?;
         Milestone::PromptWritten.reached(self.progress.as_ref());
 
-        let ended = self.pump(&session.session_id, &request, ID_PROMPT).await;
+        let ended = self.pump(&session.session_id, request, ID_PROMPT).await;
         let ended = self.or_failed_turn(ended).await?;
+        let first_ran = folder::turn_ran(&ended);
         // A stopped turn is the session's last: no follow-up after it (`stop.rs`).
-        let outcome = if stop::is_asked(&request) {
+        let outcome = if stop::is_asked(request) {
             ended
         } else {
-            self.follow_up(&session.session_id, &request, ended).await?
+            self.follow_up(&session.session_id, request, ended).await?
         };
+        // Every turn ran (a repair turn included) and none was stopped: only then is the
+        // folder read, before the session is closed (spec 02 §Harness images).
+        let ran = first_ran && folder::turn_ran(&outcome) && !stop::is_asked(request);
+        self.read_folder(request, ran).await;
         self.close_session(&session.session_id).await;
         let _ = self
             .event_tx
@@ -982,6 +1033,9 @@ mod prompt;
 /// starts is one rule, which each turn of a conversation follows too (`turn::Messages`).
 mod turn;
 
+/// The seat's session folder, read after the turns of a task that declares `images:`
+/// (`crate::session_folder`).
+mod folder;
 /// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
 mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
@@ -1862,6 +1916,9 @@ mod media_bound_tests;
 
 #[cfg(test)]
 mod model_selection_tests;
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 pub(crate) mod refusal_tests;

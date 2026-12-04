@@ -464,9 +464,11 @@ remains unavailable until its separate pre-execution no-tools requirement is
 attested.
 
 The current Codex ACP wire repeats nonempty base64 in both content and rawOutput,
-with an additional optional savedPath/uri. `nika-harness` admits up to four images,
-16 tracked operations, and 8 MiB **total encoded** payload per delegated turn
-(at most 6 MiB decoded). Its 18 MiB per-line transport bound allows the two
+with an additional optional savedPath/uri. `nika-harness` admits 16 tracked
+operations and 8 MiB **total encoded** payload per delegated turn (at most 6 MiB
+decoded). It counts no images: the verb refuses a delivery of a fifth image to a
+save (`NIKA-AGENT-007`, before any write, on every seat), and without `save:` every
+received image is the task's. Its 18 MiB per-line transport bound allows the two
 copies and JSON metadata. Journal/trace bounds remain 1 MiB. Overflow refuses
 without truncation. PNG requires matching ACP content, valid base64 and a
 nonzero PNG header; this is not full pixel decoding. Path-only reports have no

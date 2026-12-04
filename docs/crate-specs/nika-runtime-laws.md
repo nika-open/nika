@@ -48,6 +48,24 @@ wave and before `run` returns. It takes received bytes only, never a
 peer-reported path. It dispatches nothing and composes nothing: seating stays in
 `nika-runtime`. The edges are L3 → L1 (`nika-fs`, `nika-blob`).
 
+### Session-folder entries in the sink
+
+An `agent_image_folder_read` frame's `harness_image_folder` and an
+`agent_image_observed` frame's `harness_image` can hold names a seat's session
+folder gave: each skipped entry's `entry`, and the `folder_entry` of an image
+read from the folder (`secret/folder_entries.rs`). On a run with secrets, each
+such name is masked by the id rule first (as the `tool_call_id` field: every
+hit of every run secret, whatever its length, as written and JSON-escaped),
+then the whole record is scrubbed as its field is. A folder record the sink
+cannot read as a JSON object is withheld whole as `***`; an image observation
+it cannot read is scrubbed as before.
+
+An `agent_session_opened` frame's `harness_session` holds the id a seat's
+application answered the opening of a session with (spec 17 §Harness sessions).
+On a run with secrets, its `session_id` is masked by the same id rule, then the
+record is scrubbed as its field is; a record the sink cannot read as a JSON
+object is withheld whole as `***`.
+
 ### Seat tool-call rows in the sink
 
 `RedactingSink` treats an `agent_tool_call_observed` frame's

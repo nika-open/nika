@@ -143,6 +143,22 @@ pub enum AgentEvent {
         /// The path written, as the task declared it (`-n` added for image n ≥ 2).
         path: String,
     },
+    /// The seat's application answered the opening of the attempt's session with its id, before
+    /// the first prompt (spec 17 §Harness sessions · the `agent_session_opened` frame). The id is
+    /// received text under its receive bound, masked by whatever records it by the id rule. An
+    /// attempt refused before its session opened has none.
+    HarnessSessionOpened {
+        /// The session, its id as the seat's client bounded it.
+        session: nika_kernel::ai::harness::HarnessSession,
+    },
+    /// What the read of the seat's session folder found, once per attempt, before any image it
+    /// took (spec 17 §Harness image folder reads · the `agent_image_folder_read` frame). It names
+    /// no path, no session id and no home; its entries are received names, masked by whatever
+    /// records them.
+    HarnessImageFolderRead {
+        /// The read's counts, state and skipped entries.
+        read: Box<nika_kernel::ai::harness::HarnessFolderRead>,
+    },
     /// The seat's harness told the person something apart from its answer: never the value,
     /// never a verdict. Its text is the harness's own and unmasked: whatever shows or records
     /// it folds it onto one line, masks the run's secrets in it, then cuts it.

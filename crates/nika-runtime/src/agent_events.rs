@@ -381,15 +381,11 @@ fn vision_sent(vision_image: &str) -> (EventKind, Vec<(&'static str, FieldValue)
 #[allow(clippy::type_complexity)] // one private call site · the tuple IS the contract
 fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldValue)>)> {
     match event {
-        AgentEvent::HarnessImageObserved { image } => Some((
-            EventKind::AgentImageObserved,
-            vec![("harness_image", s(&image.observation().to_string()))],
-        )),
-        // The call as the seat reported it: the sink folds, masks and cuts its texts.
-        AgentEvent::HarnessToolCallObserved { call } => Some((
-            EventKind::AgentToolCallObserved,
-            vec![("harness_tool_call", s(&call.observation().to_string()))],
-        )),
+        // A seat's own observations, each one record (extracted · the fn-length law).
+        AgentEvent::HarnessImageObserved { .. }
+        | AgentEvent::HarnessImageFolderRead { .. }
+        | AgentEvent::HarnessToolCallObserved { .. }
+        | AgentEvent::HarnessSessionOpened { .. } => harness_fields(event),
         AgentEvent::VisionSent { vision_image } => Some(vision_sent(vision_image)),
         AgentEvent::ToolsSelected {
             turn,
@@ -477,6 +473,39 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         AgentEvent::PermissionJudged { .. } => permission_judged_fields(event),
         _ => None,
     }
+}
+
+/// A seat's observation → its frame, the record whole in one field: an image it gave; what the
+/// read of its session folder found (spec 17 §Harness image folder reads: its entries are
+/// received names, which the sink masks by the id rule); a call as the seat reported it (the
+/// sink folds, masks and cuts its texts); the session it opened (spec 17 §Harness sessions: its
+/// id is received text, which the sink masks by the id rule).
+#[allow(clippy::type_complexity)] // one private call site · the tuple IS the contract
+fn harness_fields(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldValue)>)> {
+    let (kind, field, record) = match event {
+        AgentEvent::HarnessImageObserved { image } => (
+            EventKind::AgentImageObserved,
+            "harness_image",
+            image.observation(),
+        ),
+        AgentEvent::HarnessImageFolderRead { read } => (
+            EventKind::AgentImageFolderRead,
+            "harness_image_folder",
+            read.record(),
+        ),
+        AgentEvent::HarnessToolCallObserved { call } => (
+            EventKind::AgentToolCallObserved,
+            "harness_tool_call",
+            call.observation(),
+        ),
+        AgentEvent::HarnessSessionOpened { session } => (
+            EventKind::AgentSessionOpened,
+            "harness_session",
+            session.record(),
+        ),
+        _ => return None,
+    };
+    Some((kind, vec![(field, s(&record.to_string()))]))
 }
 
 /// `PermissionJudged` → the `permit_checked` frame fields (SAME kind +
@@ -612,6 +641,44 @@ mod tests {
             panic!("the gate rides as a string");
         };
         assert_eq!(gate, "execute · git");
+    }
+
+    /// Spec 17 §Harness image folder reads · the read's frame carries its record whole under
+    /// `harness_image_folder`, and nothing else of its own: the task, attempt and iteration
+    /// are stamped like every agent frame's.
+    #[test]
+    fn a_folder_read_rides_its_own_frame() {
+        use nika_kernel::ai::harness::{FolderReadState, HarnessFolderRead};
+        let read = HarnessFolderRead::unread("antigravity", FolderReadState::Absent);
+        let (kind, fields) = fields_of(&AgentEvent::HarnessImageFolderRead {
+            read: Box::new(read.clone()),
+        })
+        .expect("a frame");
+        assert_eq!(kind, EventKind::AgentImageFolderRead);
+        let [("harness_image_folder", FieldValue::String(record))] = fields.as_slice() else {
+            panic!("one field: {fields:?}");
+        };
+        let record: serde_json::Value = serde_json::from_str(record).expect("JSON");
+        assert_eq!(record, read.record());
+        assert_eq!(record["state"], "absent");
+    }
+
+    /// Spec 17 §Harness sessions · the session's frame carries `harness_session` alone, a
+    /// compact JSON object with exactly `schema` and `session_id`; the task, attempt and
+    /// iteration are stamped like every agent frame's.
+    #[test]
+    fn a_session_rides_its_own_frame_with_exactly_two_keys() {
+        let session = nika_kernel::ai::harness::HarnessSession::new("01JD7-agy");
+        let event = AgentEvent::HarnessSessionOpened { session };
+        let (kind, fields) = fields_of(&event).expect("a frame");
+        assert_eq!(kind, EventKind::AgentSessionOpened);
+        let [("harness_session", FieldValue::String(record))] = fields.as_slice() else {
+            panic!("one field: {fields:?}");
+        };
+        assert_eq!(
+            record, r#"{"schema":"nika/harness-session@1","session_id":"01JD7-agy"}"#,
+            "compact JSON text, its two keys only"
+        );
     }
 
     #[test]

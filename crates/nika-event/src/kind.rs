@@ -116,11 +116,22 @@ pub enum EventKind {
     /// One received harness image observation; bounded metadata, never inline bytes.
     /// Task terminal `harness_media_count` closes the observation sequence.
     AgentImageObserved,
+    /// What the read of a harness seat's session folder found, once per attempt, before any
+    /// image it took (`harness_image_folder`: the read's state and counts, and the first
+    /// skipped entries with their reasons); never a path, a session id or a home (spec 17
+    /// §Harness image folder reads).
+    AgentImageFolderRead,
     /// One tool call a harness seat reported, asked or not (`harness_tool_call`: kind, masked
     /// title, last status, paths, raw sizes); or the task's last such row, counting the calls
     /// past its bound (`harness_tool_calls_not_recorded`). The adapter's report, never a
     /// judgment: the decisions ride `PermitChecked`.
     AgentToolCallObserved,
+    /// The session an attempt of an `agent:` task opened with an agent application, once the
+    /// application answered the opening with its id and before the first prompt
+    /// (`harness_session`: exactly `schema` and `session_id`, the id under its receive bound and
+    /// masked by the id rule · spec 17 §Harness sessions). An attempt refused before its session
+    /// opened writes none.
+    AgentSessionOpened,
     /// One reference image an `agent:` task's `vision:` sent its seat with the session's
     /// first prompt (`vision_image`: index, path, digest, size, type, dimensions, block),
     /// never its bytes; never a permission decision (spec 17 §Agent vision records).
@@ -263,7 +274,9 @@ impl EventKind {
             Self::AgentComposeChecked => "agent_compose_checked",
             Self::AgentBudgetCheckpoint => "agent_budget_checkpoint",
             Self::AgentImageObserved => "agent_image_observed",
+            Self::AgentImageFolderRead => "agent_image_folder_read",
             Self::AgentToolCallObserved => "agent_tool_call_observed",
+            Self::AgentSessionOpened => "agent_session_opened",
             Self::AgentVisionSent => "agent_vision_sent",
             Self::TaskCacheHit => "task_cache_hit",
             Self::WorkflowPaused => "workflow_paused",
@@ -361,7 +374,9 @@ impl EventKind {
             | Self::AgentComposeChecked
             | Self::AgentBudgetCheckpoint
             | Self::AgentImageObserved
+            | Self::AgentImageFolderRead
             | Self::AgentToolCallObserved
+            | Self::AgentSessionOpened
             | Self::AgentVisionSent => EventClass::Agent,
         }
     }
@@ -436,7 +451,9 @@ mod tests {
         EventKind::AgentComposeChecked,
         EventKind::AgentBudgetCheckpoint,
         EventKind::AgentImageObserved,
+        EventKind::AgentImageFolderRead,
         EventKind::AgentToolCallObserved,
+        EventKind::AgentSessionOpened,
         EventKind::AgentVisionSent,
         EventKind::TaskCacheHit,
         EventKind::WorkflowPaused,
@@ -482,7 +499,9 @@ mod tests {
                 | EventKind::AgentComposeChecked
                 | EventKind::AgentBudgetCheckpoint
                 | EventKind::AgentImageObserved
+                | EventKind::AgentImageFolderRead
                 | EventKind::AgentToolCallObserved
+                | EventKind::AgentSessionOpened
                 | EventKind::AgentVisionSent
                 | EventKind::TaskCacheHit
                 | EventKind::WorkflowPaused
@@ -496,7 +515,7 @@ mod tests {
                 | EventKind::QuarantineRecorded => {}
             }
         }
-        assert_eq!(ALL.len(), 37, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 39, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -602,7 +621,9 @@ mod tests {
             EventKind::AgentComposeChecked,
             EventKind::AgentBudgetCheckpoint,
             EventKind::AgentImageObserved,
+            EventKind::AgentImageFolderRead,
             EventKind::AgentToolCallObserved,
+            EventKind::AgentSessionOpened,
             EventKind::AgentVisionSent,
         ] {
             assert!(!k.is_terminal(), "{k:?} must not be terminal");

@@ -29,6 +29,15 @@ expect_rc() {
   fi
 }
 
+# Cargo starts the runner itself, not through bash: without the executable
+# bit every crate's baseline would fail.
+if [ -x "$RUNNER" ]; then
+  echo "ok: the runner is executable"
+else
+  echo "FAIL: ${RUNNER} is not executable; cargo cannot start it"
+  FAILURES=$((FAILURES + 1))
+fi
+
 expect_rc 3 "a cap that is not a number refuses" \
   env MUTANT_TEST_MEMORY_KB=8G bash "$RUNNER" true
 expect_rc 3 "a zero cap refuses" \
@@ -36,15 +45,16 @@ expect_rc 3 "a zero cap refuses" \
 expect_rc 3 "no binary refuses" bash "$RUNNER"
 
 if (ulimit -v 1048576) 2>/dev/null; then
-  shown="$(MUTANT_TEST_MEMORY_KB=1048576 bash "$RUNNER" bash -c 'printf "%s %s %s" "$(ulimit -v)" "$MALLOC_ARENA_MAX" "$1"' _ 'an argument')"
-  if [ "$shown" = "1048576 2 an argument" ]; then
-    echo "ok: the binary runs with its argument under the cap"
+  shown="$(MUTANT_TEST_MEMORY_KB=1048576 bash "$RUNNER" bash -c 'printf "%s %s %s %s %s" "$(ulimit -v)" "$(ulimit -c)" "$(nice)" "$MALLOC_ARENA_MAX" "$1"' _ 'an argument')"
+  want="1048576 0 $(($(nice) + 10)) 2 an argument"
+  if [ "$shown" = "$want" ]; then
+    echo "ok: the binary runs with its argument under the cap, no core file, at nice +10"
   else
-    echo "FAIL: the binary saw '${shown}', expected '1048576 2 an argument'"
+    echo "FAIL: the binary saw '${shown}', expected '${want}'"
     FAILURES=$((FAILURES + 1))
   fi
-  expect_rc 7 "the binary's exit code passes through" \
-    env MUTANT_TEST_MEMORY_KB=1048576 bash "$RUNNER" bash -c 'exit 7'
+  expect_rc 7 "the binary's exit code passes through, started as cargo starts it" \
+    env MUTANT_TEST_MEMORY_KB=1048576 "./${RUNNER}" bash -c 'exit 7'
   # A 64 MiB cap, then a binary that holds 256 MiB: the allocation fails
   # inside the binary, which ends non-zero instead of growing. The same
   # binary without the runner holds it and ends 0.

@@ -17,7 +17,7 @@ amends: []
 fci: []
 inv: []
 shadow_zones: []
-nika_codes: ["NIKA-MCP-001", "NIKA-MCP-002", "NIKA-MCP-003", "NIKA-MCP-006", "NIKA-MCP-007", "NIKA-SEC-004", "NIKA-SEC-017", "NIKA-SEC-019", "NIKA-AUTH-006", "NIKA-AUTH-012", "NIKA-VAR-001"]
+nika_codes: ["NIKA-MCP-001", "NIKA-MCP-002", "NIKA-MCP-003", "NIKA-MCP-006", "NIKA-MCP-007", "NIKA-SEC-004", "NIKA-SEC-005", "NIKA-SEC-017", "NIKA-SEC-018", "NIKA-SEC-019", "NIKA-AUTH-006", "NIKA-AUTH-012", "NIKA-VAR-001"]
 timeline: "v0.127"
 follow_ups: ["the sessionless MCP revision (2026-07-28) for the stdio and HTTP clients together", "OAuth connections that mint and refresh their own token", "parallel calls on one remote server session", "the stdio client's failure class once a request is sent", "negotiating down to an older handshake-era revision", "the price of an MCP call, which the pricing record decides", "a remote MCP server for a workflow run outside a project"]
 ---
@@ -136,7 +136,8 @@ connection authenticates the server, it is private data by default.**
   - When `initialize` returns `Mcp-Session-Id`, the client checks that it holds 1 to 1024 visible
     ASCII characters, or refuses the server. It sends the id on every later request.
   - The id is never written to an event, the trace or an error.
-  - A 404 to a request that carried the id means the session expired. That request is never
+  - A 404 to a request that carried the id means the session expired. During `tools/list` it is
+    `NIKA-MCP-001`, transient, since listing has no effect. During a call, that request is never
     sent again: it fails with `NIKA-MCP-002`, not transient, since it may have been received. The
     next call opens a new session, which is a connect (`initialize`, `tools/list`, pin
     verification) before any call on it.
@@ -180,9 +181,10 @@ connection authenticates the server, it is private data by default.**
   - Dropping the session stops that thread. The executor never drops inside the run's async
     context.
 - **The HTTP client is nika-http.**
-  - The composition root builds a `ReqwestHttp` with the fetch plane's configuration: the SSRF
-    floor enforced, `permits.net.http` on every hop, no ambient proxy
-    (`crates/nika-runtime/src/compose.rs:689-698`).
+  - The composition root builds a `ReqwestHttp` with the fetch plane's boundary and SSRF floor,
+    single attempt and no redirects: `permits.net.http` on every hop, no ambient proxy, no retry.
+    A session refuses an injected client that may retry or follow a redirect, since that could
+    send a POST again.
   - It injects that client through the kernel `HttpPostDyn` seam, so tests drive the session with
     a scripted client.
   - reqwest stays behind nika-http.
@@ -340,6 +342,8 @@ Reused:
 - `NIKA-MCP-004`: the lockfile.
 - `NIKA-MCP-006`: an unapproved tool.
 - `NIKA-SEC-004`: a host outside `permits.net.http` at run.
+- `NIKA-SEC-005`: the SSRF floor (a loopback, private, link-local or metadata address).
+- `NIKA-SEC-018`: a header the transport keeps.
 - `NIKA-SEC-017`: a hop off the connection's origin (the second wall; no redirect is followed).
 - `NIKA-SEC-019`: an echo in a result or an error under `on_echo: fail`, and any hit in a tool
   definition, whatever `on_echo` says.

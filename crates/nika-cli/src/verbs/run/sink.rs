@@ -59,6 +59,9 @@ pub struct FoldSink<W: Write> {
     resume_carry: String,
     /// Lines painted by the previous frame (to clear before the redraw).
     last_lines: usize,
+    /// The widest of those lines, in terminal cells: a line wider than the window wraps into
+    /// rows the frame does not count.
+    last_width: usize,
     /// The spinner phase — advanced by the timer rider, read by every
     /// repaint (events repaint at the CURRENT phase, never reset it).
     tick: usize,
@@ -96,22 +99,43 @@ pub struct FoldSink<W: Write> {
 const CANCELLING: &str = "cancelling · Ctrl-C again to abort";
 
 /// The terminal facts a TIMER repaint obeys, as the run verb read them
-/// (#2010). Redrawing in place needs cursor motion, which `TERM=dumb` does
-/// not have, and a frame the window holds whole: a taller one pushes its
-/// overflow into the scrollback on every redraw. Event repaints keep their
-/// contract, one per frame whatever the screen.
+/// (#2010). Redrawing in place needs cursor motion, which a dumb or unnamed
+/// terminal may not have, and a frame the window holds whole, row for row:
+/// a taller one, or one whose lines wrap in a narrow pane, takes more rows
+/// than it counts and leaves stale rows behind on every redraw. Event
+/// repaints keep their contract, one per frame whatever the screen.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Screen {
-    /// `TERM=dumb`.
+    /// `TERM` is `dumb`, empty or unset.
     pub(super) dumb: bool,
-    /// The window's height in rows, asked at each timer beat (a window can
-    /// change mid-run): `None` when unknown, which refuses nothing.
-    pub(super) rows: fn() -> Option<u16>,
+    /// The window's `(columns, rows)`, asked at each timer beat (a window
+    /// can change mid-run): `None` when unknown, which refuses nothing.
+    pub(super) size: fn() -> Option<(u16, u16)>,
+}
+
+/// Whether `TERM` names a terminal a timer repaint cannot trust with cursor motion: `dumb`, and
+/// also an empty or unset one, which names no terminal at all (ADR-139 §3 names `TERM=dumb`
+/// for the renderer; a timer repaint is the narrower act and refuses both).
+pub(super) fn dumb_term(term: Option<&str>) -> bool {
+    term.is_none_or(|t| t.is_empty() || t == "dumb")
 }
 
 /// No window reading: the screen facts of a fold nobody described.
-const fn unknown_rows() -> Option<u16> {
+const fn unknown_size() -> Option<(u16, u16)> {
     None
+}
+
+/// The narrowest window a timer repaint redraws in: below it the rows' notes and timers wrap.
+const TIMER_MIN_COLUMNS: u16 = 80;
+
+/// Whether a window of `size` holds a frame of `lines` lines whose widest takes `width`
+/// cells, row for row: more rows than lines (the cursor climbs `lines` rows from the one
+/// below the frame), at least [`TIMER_MIN_COLUMNS`] columns, and none narrower than the
+/// widest line. An unknown size refuses nothing.
+fn holds_frame(size: Option<(u16, u16)>, lines: usize, width: usize) -> bool {
+    size.is_none_or(|(columns, rows)| {
+        usize::from(rows) > lines && columns >= TIMER_MIN_COLUMNS && usize::from(columns) >= width
+    })
 }
 
 /// The shared handle the spinner rider and the event stream both hold —
@@ -226,6 +250,7 @@ impl<W: Write> FoldSink<W> {
             explore: None,
             resume_carry: String::new(),
             last_lines: 0,
+            last_width: 0,
             tick: 0,
             opened: None,
             clock_painted_ms: None,
@@ -233,7 +258,7 @@ impl<W: Write> FoldSink<W> {
             cancel: None,
             screen: Screen {
                 dumb: false,
-                rows: unknown_rows,
+                size: unknown_size,
             },
             map: None,
             error: None,
@@ -299,14 +324,12 @@ impl<W: Write> FoldSink<W> {
         }
     }
 
-    /// Whether a timer repaint can redraw the last frame in place: never
-    /// under `TERM=dumb`, and only while that frame fits the window (the
-    /// cursor cannot climb above the top row). An unknown height refuses
-    /// nothing. Lines wider than the window wrap into more rows than the
-    /// frame counts: that limit is the event repaint's too.
+    /// Whether a timer repaint can redraw the last frame in place: never on
+    /// a dumb or unnamed terminal, and only while the window holds that
+    /// frame row for row ([`holds_frame`]). Event repaints keep the limit
+    /// of a frame wider or taller than the window.
     fn timer_redraws_in_place(&self) -> bool {
-        let fits = |rows: u16| usize::from(rows) > self.last_lines;
-        !self.screen.dumb && (self.screen.rows)().is_none_or(fits)
+        !self.screen.dumb && holds_frame((self.screen.size)(), self.last_lines, self.last_width)
     }
 
     /// Whether the timer drives the live clock (#2010 · default on). The
@@ -574,6 +597,11 @@ impl<W: Write> FoldSink<W> {
             write!(self.writer, "\x1b[?2026l")?;
         }
         self.last_lines = lines.len();
+        self.last_width = lines
+            .iter()
+            .map(|line| nika_tui::terminal::painted_width(line))
+            .max()
+            .unwrap_or(0);
         self.writer.flush()
     }
 

@@ -679,16 +679,19 @@ impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessRejection
 #[non_exhaustive] pub struct nika_types::access::AccessRequirement
 pub nika_types::access::AccessRequirement::effort: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRequirement::fallback: core::option::Option<nika_types::access::AccessFallback>
+pub nika_types::access::AccessRequirement::profile: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRequirement::protocol: core::option::Option<nika_types::access::AccessProtocol>
 pub nika_types::access::AccessRequirement::service_tier: core::option::Option<nika_types::access::ServiceTier>
 pub nika_types::access::AccessRequirement::via: core::option::Option<alloc::string::String>
 impl nika_types::access::AccessRequirement
+pub const fn nika_types::access::AccessRequirement::effective_protocol(&self) -> core::option::Option<nika_types::access::AccessProtocol>
 pub fn nika_types::access::AccessRequirement::identity(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::new() -> Self
 pub const fn nika_types::access::AccessRequirement::selects_path(&self) -> bool
 pub fn nika_types::access::AccessRequirement::to_json(&self) -> serde_json::value::Value
 pub fn nika_types::access::AccessRequirement::with_effort(self, effort: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_types::access::AccessRequirement::with_fallback(self, fallback: core::option::Option<nika_types::access::AccessFallback>) -> Self
+pub fn nika_types::access::AccessRequirement::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_types::access::AccessRequirement::with_protocol(self, protocol: core::option::Option<nika_types::access::AccessProtocol>) -> Self
 pub const fn nika_types::access::AccessRequirement::with_service_tier(self, service_tier: core::option::Option<nika_types::access::ServiceTier>) -> Self
 pub fn nika_types::access::AccessRequirement::with_via(self, via: core::option::Option<alloc::string::String>) -> Self
@@ -896,6 +899,48 @@ impl<T> core::clone::CloneToUninit for nika_types::access::HarnessRuntime where 
 pub unsafe fn nika_types::access::HarnessRuntime::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::access::HarnessRuntime
 pub fn nika_types::access::HarnessRuntime::from(t: T) -> T
+#[non_exhaustive] pub struct nika_types::access::ProfileBinding
+pub nika_types::access::ProfileBinding::launch_option: &'static str
+pub nika_types::access::ProfileBinding::measured_on: &'static str
+pub nika_types::access::ProfileBinding::seat: &'static str
+impl nika_types::access::ProfileBinding
+pub const nika_types::access::ProfileBinding::ANTIGRAVITY: Self
+pub const nika_types::access::ProfileBinding::MEASURED: [Self; 1]
+pub fn nika_types::access::ProfileBinding::for_seat(id: &str) -> core::option::Option<Self>
+pub fn nika_types::access::ProfileBinding::seats() -> alloc::vec::Vec<&'static str>
+impl core::clone::Clone for nika_types::access::ProfileBinding
+pub fn nika_types::access::ProfileBinding::clone(&self) -> nika_types::access::ProfileBinding
+impl core::cmp::Eq for nika_types::access::ProfileBinding
+impl core::cmp::PartialEq for nika_types::access::ProfileBinding
+pub fn nika_types::access::ProfileBinding::eq(&self, other: &nika_types::access::ProfileBinding) -> bool
+impl core::fmt::Debug for nika_types::access::ProfileBinding
+pub fn nika_types::access::ProfileBinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::ProfileBinding
+pub fn nika_types::access::ProfileBinding::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::ProfileBinding
+impl core::marker::StructuralPartialEq for nika_types::access::ProfileBinding
+impl<T, U> core::convert::Into<U> for nika_types::access::ProfileBinding where U: core::convert::From<T>
+pub fn nika_types::access::ProfileBinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::ProfileBinding where U: core::convert::Into<T>
+pub type nika_types::access::ProfileBinding::Error = core::convert::Infallible
+pub fn nika_types::access::ProfileBinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::ProfileBinding where U: core::convert::TryFrom<T>
+pub type nika_types::access::ProfileBinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::ProfileBinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::ProfileBinding where T: core::clone::Clone
+pub type nika_types::access::ProfileBinding::Owned = T
+pub fn nika_types::access::ProfileBinding::clone_into(&self, target: &mut T)
+pub fn nika_types::access::ProfileBinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::ProfileBinding where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::ProfileBinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::ProfileBinding where T: ?core::marker::Sized
+pub fn nika_types::access::ProfileBinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::ProfileBinding where T: ?core::marker::Sized
+pub fn nika_types::access::ProfileBinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::ProfileBinding where T: core::clone::Clone
+pub unsafe fn nika_types::access::ProfileBinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::ProfileBinding
+pub fn nika_types::access::ProfileBinding::from(t: T) -> T
 #[non_exhaustive] pub struct nika_types::access::SelectedValue
 pub nika_types::access::SelectedValue::configured: core::option::Option<alloc::string::String>
 pub nika_types::access::SelectedValue::configured_source: core::option::Option<alloc::string::String>
@@ -950,6 +995,7 @@ impl<T> serde_core::de::DeserializeOwned for nika_types::access::SelectedValue w
 pub nika_types::access::SelectionEvidence::changed_mid_turn: alloc::vec::Vec<alloc::string::String>
 pub nika_types::access::SelectionEvidence::effort: nika_types::access::SelectedValue
 pub nika_types::access::SelectionEvidence::model: nika_types::access::SelectedValue
+pub nika_types::access::SelectionEvidence::profile: core::option::Option<nika_types::access::SelectedValue>
 pub nika_types::access::SelectionEvidence::protocol: core::option::Option<nika_types::access::AccessProtocol>
 pub nika_types::access::SelectionEvidence::responder: core::option::Option<alloc::string::String>
 pub nika_types::access::SelectionEvidence::responder_source: core::option::Option<alloc::string::String>
@@ -961,6 +1007,7 @@ pub fn nika_types::access::SelectionEvidence::to_json(&self) -> serde_json::valu
 pub fn nika_types::access::SelectionEvidence::with_changes(self, changes: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_types::access::SelectionEvidence::with_effort(self, effort: nika_types::access::SelectedValue) -> Self
 pub fn nika_types::access::SelectionEvidence::with_model(self, model: nika_types::access::SelectedValue) -> Self
+pub fn nika_types::access::SelectionEvidence::with_profile(self, profile: core::option::Option<nika_types::access::SelectedValue>) -> Self
 pub fn nika_types::access::SelectionEvidence::with_responder(self, model: core::option::Option<alloc::string::String>, source: &'static str) -> Self
 pub fn nika_types::access::SelectionEvidence::with_service_tier(self, service_tier: core::option::Option<nika_types::access::ServiceTierEvidence>) -> Self
 impl core::clone::Clone for nika_types::access::SelectionEvidence
@@ -1117,6 +1164,9 @@ pub const nika_types::access::MAX_HARNESS_IMAGES: usize
 pub const nika_types::access::UNMEASURED_HARNESS_UNASKED: &str
 pub fn nika_types::access::harness_image_path(save: &str, index: usize) -> alloc::string::String
 pub fn nika_types::access::harness_image_paths(save: &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_types::access::image_is_complete(bytes: &[u8]) -> bool
+pub fn nika_types::access::is_profile_name(name: &str) -> bool
+pub fn nika_types::access::saved_image_mime(path: &str) -> core::option::Option<&'static str>
 pub fn nika_types::access::shown_release(reported: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub fn nika_types::access::unmeasured_check_advice(seat: &str) -> alloc::string::String
 pub mod nika_types::baggage

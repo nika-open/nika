@@ -900,12 +900,27 @@ price page (`YYYY-MM-DD`). When neither the provider's report nor the
 catalog yields a figure (a model the catalog does not price, or one it
 prices by tokens only whose response reports no usage), `cost_usd` is
 `null` and both markers are absent — never an estimate dressed as truth,
-never a zero. The catalog itself is engine
+never a zero — and a call to a paid provider enters the run's cost
+ledger as unpriced.
+The catalog itself is engine
 data, not language surface (spend-honesty law ·
 [07](../spec/07-conformance.md)). **Invoke-cost metering (normative)** · a
-tool whose structured output carries a top-level numeric `cost_usd`
-reports real spend; engines SHOULD meter it into the run's cost ledger
-through the same honest-spend channel `infer:` rides.
+builtin meters its call when its own output contract has the top-level
+numeric `cost_usd` ride a `cost_basis`: `provider_reported`, the exact
+bill a provider the engine called with the operator's key returned, or a
+catalog basis (`catalog_rate_x_usage` · `catalog_price_x_images` ·
+`catalog_rate_x_characters`), the engine's dated rates applied to what
+the call used. `nika:image_generate` and `nika:tts_generate` are those
+builtins; engines SHOULD meter that `cost_usd` into the run's cost ledger
+through the same honest-spend channel `infer:` rides. When such a
+builtin's call to a paid provider returns a `null` `cost_usd`, the call
+enters the ledger as unpriced, never as zero, as the keyless `system`
+voice's does (`cost_unpriced: local_model`). A `cost_usd` any other tool
+returns is data, never metered, whatever `cost_basis` rides beside it: a
+builtin that passes on a figure from its input (`nika:jq`,
+`nika:json_merge_patch`) prices nothing, and an `mcp:` tool's figure is
+its server's word about itself
+([02 §the cost of an MCP call](../spec/02-verbs.md#the-cost-of-an-mcp-call-normative)).
 
 **Security (engine MUST)** · provider endpoints are ENGINE-FIXED constants
 (never workflow data — the provider egress is engine transport, exactly like

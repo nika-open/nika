@@ -106,6 +106,31 @@ async fn a_declared_service_tier_refuses_on_the_api_route_with_zero_requests() {
     }
 }
 
+/// The API route runs no agent application: a named profile refuses before any request,
+/// never dropped and never replaced by a default.
+#[tokio::test]
+async fn a_named_profile_refuses_on_the_api_route_with_zero_requests() {
+    let seam = SeamHttp::with_json(&[FLASH_ANSWER]);
+    let requirement = effort("high").with_profile(Some("draw".into()));
+    let err = deepseek(&seam)
+        .run(InferInput::new("plan the migration").with_requirement(Some(&requirement)))
+        .await
+        .expect_err("no application runs on this route");
+    match &err {
+        VerbInferError::InvalidParam { param, detail } => {
+            assert_eq!(*param, "profile");
+            assert!(
+                detail.contains("run.access.profile: draw")
+                    && detail.contains("this API route")
+                    && detail.contains("nothing was sent"),
+                "{detail}"
+            );
+        }
+        _ => panic!("expected the profile refusal"),
+    }
+    assert!(seam.captured().is_empty(), "zero inference requests");
+}
+
 #[tokio::test]
 async fn a_level_the_exact_model_does_not_list_refuses_before_any_byte() {
     let seam = SeamHttp::with_json(&[FLASH_ANSWER]);

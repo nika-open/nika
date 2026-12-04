@@ -309,6 +309,41 @@ async fn a_workflow_without_a_declared_acp_route_opens_no_session() {
     server.stop().await.expect("clean stop");
 }
 
+/// A declared `run.access.profile` is never read under the route's default profile: the door
+/// opens no session, says why, and keeps `declared` to the keys it publishes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declared_profile_opens_no_session_under_the_default_one() {
+    let world = TestWorld::new();
+    write(
+        &world,
+        "profiled.nika",
+        "nika: t\nmodel: gemini/gemini-3.1-pro-preview\nrun:\n  access: { via: antigravity, \
+         protocol: acp, fallback: none, profile: brief }\ntasks:\n  act:\n    agent: \
+         { prompt: go }\n",
+    );
+    let script = Script::answering(|_| Ok(luna()));
+    let (server, _state) = start(&world, &script, clock()).await;
+    let answer = offer(&server, "profiled.nika").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_declared(&server, &answer).await;
+    let profiled = answer.json();
+    assert_eq!(profiled["status"], "not_applicable", "{profiled}");
+    assert!(
+        profiled["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("`run.access.profile`"),
+        "{profiled}"
+    );
+    assert_eq!(
+        profiled["declared"],
+        json!({"via": "antigravity", "protocol": "acp", "fallback": "none"}),
+        "the published keys; the reason names the profile"
+    );
+    assert!(script.calls().is_empty(), "no session was opened");
+    server.stop().await.expect("clean stop");
+}
+
 /// A routed workflow is read once per session shape its tasks run in. The answer is the
 /// whole document; it is served again while fresh, to another workflow on the same route
 /// and model too, and the route is asked anew once the minute has passed.

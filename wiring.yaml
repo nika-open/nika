@@ -43,6 +43,14 @@ capabilities:
     reachable_by: "a task blocked by a settled upstream binding"
     proven_by: rust
     issue: 1198
+  # judged by crates/nika-cli/src/verbs/run/sink/live_clock_tests.rs
+  - id: display.run-live-clock
+    kind: operator-teaching
+    declared_at: crates/nika-cli/src/verbs/run/sink.rs:291
+    shipped_when: "default"
+    reachable_by: "nika run <file> in a terminal, with a task that runs for seconds"
+    proven_by: rust
+    issue: 2010
   - id: gate.issue-proof.judges-every-close
     kind: ci-gate
     declared_at: .github/workflows/issue-proof.yml:48
@@ -92,6 +100,15 @@ capabilities:
     shipped_when: "--features access-harness"
     reachable_by: "nika run F --access claude-code"
     proven_by: acp-quarantine
+  # judged by crates/nika-harness/src/session_folder/tests.rs and
+  # crates/nika-harness/src/spawn/antigravity_folder_tests.rs
+  - id: access.seat.antigravity.session-folder-images
+    kind: access-seat
+    declared_at: crates/nika-harness/src/session_folder.rs:122
+    shipped_when: "--features access-harness"
+    reachable_by: "nika run F --access antigravity, with agent.images declared"
+    proven_by: rust
+    issue: 2007
   # ── The 38 cataloged providers (#1184) ────────────────────────────────
   # The catalog is DATA and the wire is CODE, and they are deliberately
   # different sizes: 38 vendor rows, 16 of which this build can seat. What
@@ -407,6 +424,15 @@ capabilities:
     reachable_by: "nika try standup-digest --model mock/echo"
     proven_by: rust
     issue: 1307
+  # judged by crates/nika-harness/src/spawn/named_profile_tests.rs and
+  # crates/nika-providers/src/plan/declared/tests.rs
+  - id: access.run-access-profile
+    kind: access-seat
+    declared_at: crates/nika-harness/src/spawn.rs:995
+    shipped_when: "--features access-harness"
+    reachable_by: "nika run F with run.access: { via: antigravity, profile: draw }"
+    proven_by: rust
+    issue: 2016
 
   # templates and verbs · the declared surface (2026-09-10 · G3 read 40 of them as
   # undeclared) · a row without proven_by stays a finding by design

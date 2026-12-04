@@ -274,9 +274,23 @@ fn a_fan_out_records_one_file_per_item() {
             ],
         ),
     );
+    let mut opened = clean.clone();
+    let session = json!({"schema": "nika/harness-session@1", "session_id": "s-1"});
+    opened.insert(
+        1,
+        event(
+            EventKind::AgentSessionOpened,
+            150,
+            &[
+                ("task", "draw".to_owned()),
+                ("harness_session", session.to_string()),
+            ],
+        ),
+    );
     let refused = [
         ("an agent frame came from it", agent),
         ("a seat reported a tool call from it", seat),
+        ("a seat opened a session for it", opened),
         (
             "its gates name two tools",
             fan_out(

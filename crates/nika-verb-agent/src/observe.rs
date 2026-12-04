@@ -143,6 +143,22 @@ pub enum AgentEvent {
         /// The path written, as the task declared it (`-n` added for image n ≥ 2).
         path: String,
     },
+    /// The seat's application answered the opening of the attempt's session with its id, before
+    /// the first prompt (spec 17 §Harness sessions · the `agent_session_opened` frame). The id is
+    /// received text under its receive bound, masked by whatever records it by the id rule. An
+    /// attempt refused before its session opened has none.
+    HarnessSessionOpened {
+        /// The session, its id as the seat's client bounded it.
+        session: nika_kernel::ai::harness::HarnessSession,
+    },
+    /// What the read of the seat's session folder found, once per attempt, before any image it
+    /// took (spec 17 §Harness image folder reads · the `agent_image_folder_read` frame). It names
+    /// no path, no session id and no home; its entries are received names, masked by whatever
+    /// records them.
+    HarnessImageFolderRead {
+        /// The read's counts, state and skipped entries.
+        read: Box<nika_kernel::ai::harness::HarnessFolderRead>,
+    },
     /// The seat's harness told the person something apart from its answer: never the value,
     /// never a verdict. Its text is the harness's own and unmasked: whatever shows or records
     /// it folds it onto one line, masks the run's secrets in it, then cuts it.
@@ -158,6 +174,16 @@ pub enum AgentEvent {
     HarnessToolCallObserved {
         /// The call, its texts bounded by the harness client.
         call: Box<nika_kernel::ai::harness::HarnessToolCall>,
+    },
+    /// A reported call the seat's route recognizes as one that made an image, sent right after
+    /// that call's [`Self::HarnessToolCallObserved`] row (spec 17 §Harness image requests · the
+    /// `agent_image_request_observed` frame): the text the seat reported for it, its own report
+    /// and never the prompt its image model received. Evidence for the trace only: it never
+    /// enters the task's value. Its texts are received text and unmasked: whatever records them
+    /// masks the run's secrets in them first.
+    HarnessImageRequestObserved {
+        /// The request, its text bounded by the kernel.
+        request: Box<nika_kernel::ai::harness::HarnessImageRequest>,
     },
     /// How many more tool calls the seat reported than a consumer records: its bound left them
     /// out (the runtime's buffer, one per task or per `for_each` item, writes it where the first

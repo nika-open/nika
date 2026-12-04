@@ -193,6 +193,25 @@ fn a_vision_task_on_a_direct_seat_is_not_run_ready() {
     }
 }
 
+/// A profile declared with no protocol selects `acp` (spec 01 §run): an `infer:` on the seat is
+/// judged as its ACP one-shot, which carries `vision:` files, never as the direct one. The
+/// profile's own refusal belongs to the access line.
+#[test]
+fn a_profile_alone_judges_the_seat_as_its_acp_one_shot() {
+    let direct = direct_infer("codex", "openai/gpt-6-luna", VISION_FILE);
+    let profiled = direct.replace("    via: codex\n", "    via: codex\n    profile: brief\n");
+    assert_ne!(profiled, direct, "the profile was declared");
+    let judged = audit(&profiled);
+    assert!(
+        seat_blockers(&judged)
+            .iter()
+            .all(|blocker| !blocker.contains("direct one-shot")),
+        "{:?}",
+        judged.verdict.layers.blockers
+    );
+    assert!(judged.verdict.seated.contains("ask"));
+}
+
 /// The remedy never leads to a second refusal: a task that also sets what the ACP one-shot
 /// refuses is sent to an API route first, with those fields named, and the clean remedy is
 /// one the ACP judge then admits.

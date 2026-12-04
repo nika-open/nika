@@ -626,6 +626,12 @@ pub use selection::{
 mod tier;
 pub use tier::{ServiceTier, ServiceTierBinding, ServiceTierEvidence};
 
+// The named profile a run asks its agent application to run (`run.access.profile`): the shape
+// of a name and the measured way each seat applies one (the ONE table the seat's launch and the
+// access resolver read).
+mod profile;
+pub use profile::{ProfileBinding, is_profile_name};
+
 // What a harness seat's `agent:` session can be held to (NIK-266): the measured modes the
 // client selects and the residual `nika check` states, one table for both.
 mod boundary;
@@ -643,6 +649,12 @@ pub use release::{AdapterRelease, shown_release};
 // one table for the writer, the static judges and the client's media bound.
 mod images;
 pub use images::{MAX_HARNESS_IMAGES, harness_image_path, harness_image_paths};
+
+// What a seat's image bytes say of themselves beyond their type and size (spec 02 §Harness
+// images): whether they are whole, and the type a `save:` path names, read the same way by the
+// client and by the verb.
+mod image_bytes;
+pub use image_bytes::{image_is_complete, saved_image_mime};
 
 /// How far a HARNESS seat's readiness is PROVEN — a rung, never a
 /// word, beside [`Trust`] (which grades identity). A seat on PATH is

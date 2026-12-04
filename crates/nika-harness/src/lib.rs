@@ -35,6 +35,7 @@ mod oneshot;
 pub mod probe;
 pub mod registry;
 pub mod run_acp;
+mod session_folder;
 pub mod spawn;
 pub mod wire;
 

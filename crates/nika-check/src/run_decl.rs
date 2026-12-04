@@ -93,9 +93,16 @@ pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
 /// §Reference images, module docs): `api` refuses the field, `acp` a
 /// `source: url` entry. One finding per task.
 fn scan_vision_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
-    let protocol = (wf.run.as_ref())
-        .and_then(|run| run.value.access.as_ref())
-        .and_then(|access| access.protocol);
+    let access = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
+    // A profile declared with no protocol selects `acp` (spec 01 §run).
+    let implied =
+        access.is_some_and(|access| access.protocol.is_none() && access.profile.is_some());
+    let protocol = access.and_then(|access| access.protocol);
+    let protocol = if implied {
+        Some(AccessProtocol::Acp)
+    } else {
+        protocol
+    };
     let mut out = Vec::new();
     for task in &wf.tasks {
         let RawAction::Agent(agent) = &task.value.action else {
@@ -112,6 +119,13 @@ fn scan_vision_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
                  has no session to send `vision:` images to — the run refuses it before the \
                  first request, nothing sent",
                 "declare a seat (`run.access: { via: codex, protocol: acp }`), or drop `vision:`",
+            ),
+            Some(AccessProtocol::Acp) if url && implied => (
+                "`run.access.profile` selects `acp`, which runs this `agent:` on a seat, and a \
+                 `vision:` `source: url` entry asks the application to fetch the image, which \
+                 Nika never does — the run refuses it before the session opens, nothing sent",
+                "point the entry at a file the engine reads (`{ source: file, path: <path> }`) \
+                 inside `permits.fs.read`, or drop it",
             ),
             Some(AccessProtocol::Acp) if url => (
                 "`run.access.protocol: acp` runs this `agent:` on a seat, and a `vision:` \
@@ -239,6 +253,26 @@ mod tests {
         );
         let f = findings_of(&agent);
         assert_eq!(f.len(), 1, "the exact whitelist entry is judged: {f:?}");
+    }
+
+    /// A profile declared with no protocol selects `acp`: a `vision:` URL entry is judged as on
+    /// a seat, and the finding names the key that selected it.
+    #[test]
+    fn a_profile_alone_judges_vision_as_on_a_seat() {
+        let y = "nika: w\nrun:\n  access: { via: antigravity, profile: brief }\ntasks:\n  look:\n    \
+                 agent:\n      prompt: \"x\"\n      vision:\n        - { source: url, url: \
+                 \"https://example.com/a.png\" }\n";
+        let wf = parse(y, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        let f = scan(&wf);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].source, "vision");
+        assert!(
+            f[0].detail.starts_with(
+                "`run.access.profile` selects `acp`, which runs this `agent:` on a seat"
+            ),
+            "{}",
+            f[0].detail
+        );
     }
 
     #[test]

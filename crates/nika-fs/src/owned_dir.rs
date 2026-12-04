@@ -471,6 +471,16 @@ impl OwnedDir {
     /// # Errors
     /// Returns an error when the held directory cannot be read.
     pub fn names(&self) -> io::Result<Vec<String>> {
+        self.names_up_to(usize::MAX)
+    }
+
+    /// List at most `max` child names relative to the held directory, in the order the directory
+    /// yields them, and stop reading there: a caller that refuses a directory past a bound asks
+    /// for one name more than the bound, so a directory of any size costs it that many names.
+    ///
+    /// # Errors
+    /// Returns an error when the held directory cannot be read, or a name it reads is not UTF-8.
+    pub fn names_up_to(&self, max: usize) -> io::Result<Vec<String>> {
         let mut dir = Dir::openat(
             &self.fd,
             ".",
@@ -480,6 +490,9 @@ impl OwnedDir {
         .map_err(io_error)?;
         let mut names = Vec::new();
         for entry in dir.iter() {
+            if names.len() >= max {
+                break;
+            }
             let entry = entry.map_err(io_error)?;
             let name = entry.file_name().to_str().map_err(|_| {
                 io::Error::new(
@@ -893,6 +906,13 @@ mod tests {
         let mut names = dir.names().expect("names");
         names.sort();
         assert_eq!(names, ["archive.ndjson", "history.ndjson", "last.json"]);
+        assert!(dir.names_up_to(0).expect("none").is_empty());
+        let first_two = dir.names_up_to(2).expect("two");
+        assert_eq!(first_two.len(), 2, "reading stops at the bound");
+        assert!(first_two.iter().all(|name| names.contains(name)));
+        let mut every = dir.names_up_to(5).expect("every");
+        every.sort();
+        assert_eq!(every, names, "a bound above the count lists every name");
 
         dir.remove("archive.ndjson").expect("remove archive");
         dir.remove("archive.ndjson").expect("idempotent remove");

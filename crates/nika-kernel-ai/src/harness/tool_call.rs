@@ -364,8 +364,8 @@ impl HarnessToolCall {
 }
 
 /// `text` when it holds at most `max` bytes; otherwise its head, cut on a character boundary,
-/// and the marker, at most `max` bytes in all.
-fn bounded(text: &str, max: usize) -> String {
+/// and the marker, at most `max` bytes in all. Also the bound of a session's id (`session.rs`).
+pub(super) fn bounded(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }

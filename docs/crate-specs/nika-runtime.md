@@ -1124,6 +1124,20 @@ send never reaches the buffer; calls that ended earlier have their rows before
 the pause frame. The rows do not reach `TaskRecord`, the outcome or the expression
 fields, and they do not change whether a failed attempt is retried.
 
+A call's image request (`AgentEvent::HarnessImageRequestObserved`) follows its
+row and is written as an `agent_image_request_observed` frame whose
+`harness_image_request` field is the kernel record
+(`HarnessImageRequest::record`). It shares its row's fate under both bounds: a
+buffer keeps it only right after the row of the same call, and the emission
+writes it only after that call's recorded row, so a call whose row was left out
+has no request, and the count of rows left out counts rows only. Like the rows,
+requests never reach `TaskRecord`, the outcome or the expression fields. Unlike
+them, a request is an effect: its image tool may have billed or drawn. Once the
+buffer saw one, recorded or left out with its row, `block_connection_replay`
+vetoes the replay of the task's failure as it does after a reported image
+operation, `on_codes:` included, and the failure keeps its own code and words
+(`tests/harness_retry.rs`: one request, no image, a lost session, one attempt).
+
 ## Operator Stop and stopped-call provenance
 
 A genuine caller cancellation and a typed stopped dispatch settle a started task as

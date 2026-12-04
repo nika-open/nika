@@ -292,7 +292,13 @@ fn antigravity_row() -> Result<AdapterRow, HarnessError> {
             .with_command_shape_probe(
                 vec!["acp".to_owned(), "--help".to_owned()],
                 "Agent Client Protocol",
-            ),
+            )
+            // Measured 2026-12-02 (1.5.22): the server sends no image bytes on the session; an
+            // image a turn draws is written in `brain/<session id>/` under the home its process
+            // runs with, a folder that holds the files of that session alone (the session's id
+            // is its name). A task that declares `images:` reads it after its turns, under the
+            // rule of spec 02 §Harness images (`crate::session_folder`).
+            .with_session_image_folder(".gemini/antigravity-cli/brain"),
         serves: &["antigravity"],
         auth: AuthProbe::HomeFile(".gemini/antigravity-cli/cache/acp-auth-state.json"),
         directory_auth: None,
@@ -443,6 +449,11 @@ mod tests {
             row.adapter.answers_as("Antigravity ACP Server"),
             "the measured `agentInfo.name` (1.5.22) is a declared identity"
         );
+        assert_eq!(
+            row.adapter.session_image_folder,
+            Some(".gemini/antigravity-cli/brain"),
+            "its images are read from the session's own folder, measured on 1.5.22"
+        );
         assert!(
             !row.adapter.probe_via_handshake,
             "`agy --version` prints the release; handshake is the wrapper class"
@@ -487,6 +498,22 @@ mod tests {
             !row.adapter.args.iter().any(|a| a == "--login"),
             "`acp --login` signs in and exits, never the session argv"
         );
+    }
+
+    /// Spec 02 §Harness images · a row names a session folder only where the application
+    /// keeps one folder per session: Antigravity alone. Codex saves its images where its
+    /// sessions share a folder, which is never opened.
+    #[test]
+    fn only_antigravity_names_a_session_image_folder() {
+        let rows = registry_with(&no_env).expect("loads");
+        let named: Vec<(&str, &str)> = (rows.iter())
+            .filter_map(|row| Some((row.adapter.id.as_str(), row.adapter.session_image_folder?)))
+            .collect();
+        assert_eq!(named, [("antigravity", ".gemini/antigravity-cli/brain")]);
+        let codex = (rows.iter())
+            .find(|row| row.adapter.id == "codex")
+            .expect("codex ships");
+        assert_eq!(codex.adapter.session_image_folder, None);
     }
 
     #[test]

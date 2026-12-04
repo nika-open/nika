@@ -244,7 +244,10 @@ fn verb_help(num: u16) -> &'static str {
             "The agent's final message stopped at the output cap (`max_tokens`): it is cut, not a completion. Raise the turn's `max_tokens`, or recover the partial message from error.details.partial_output through `on_error:`."
         }
         471 => {
-            "The task declares `images: { save: }` and its agent session delivered no image bytes (none generated, or only a path the application reported, which is never opened). Ask for an image in the prompt, or drop `save:` and read `.output.images` when none is expected."
+            "The task declares `images: { save: }` and its agent session delivered no image bytes (none generated, or only a path the application reported, which is never opened), more than the four images a save writes, or, on a seat whose images are read from its session folder, a session id that names no folder. Ask for an image in the prompt, ask for at most four, or drop `save:` and read `.output.images` when none is expected."
+        }
+        472 => {
+            "The task declares `images: { save: }` and an image's bytes are not the type the save path's extension names (a JPEG under `.png`): nothing is written, and the bytes are never converted. Name the path with the extension of the type the route draws (`.jpg` for a JPEG), or ask for that type in the prompt."
         }
         473 => {
             "Under a cost cap the agent asked for an `mcp:` call that reads unpriced: the engine neither runs its server local (jailed with no network grant) nor holds a price for it, so the cap cannot bound it and nothing was sent. Narrow the agent's `tools:` to `mcp:` tools the engine prices, has declared free or runs local (a stdio entry with no `network` grant), run with no cap, or recover the partial output from error.details.partial_output through `on_error:`."

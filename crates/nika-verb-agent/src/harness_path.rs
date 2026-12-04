@@ -35,8 +35,8 @@ use std::sync::Arc;
 
 use nika_cap::{HarnessAskFacts, HarnessGate, judge_harness_ask};
 use nika_kernel::ai::harness::{
-    DynAgentBackend, HarnessConfinement, HarnessError, HarnessEvent, HarnessRequest,
-    PermissionDecision, PermissionReply,
+    DeclaredImages, DynAgentBackend, FolderReadState, HarnessConfinement, HarnessError,
+    HarnessEvent, HarnessFolderRead, HarnessRequest, PermissionDecision, PermissionReply,
 };
 use nika_kernel::runtime::agent::AgentStopReason;
 
@@ -172,6 +172,8 @@ pub(crate) async fn run_on_harness(
         gate_answer: input.gate_answer.clone(),
         received: Vec::new(),
         reported_only: 0,
+        folder: None,
+        store: images,
         spent: crate::harness_turn::SessionSpent::default(),
         closing: false,
     };
@@ -184,7 +186,7 @@ pub(crate) async fn run_on_harness(
         .run_agent_boxed(request)
         .await
         .map_err(|e| harness_err(e, typed))?;
-    let ran = session.read(stream, observer, images).await;
+    let ran = session.read(stream, observer).await;
     if ran.is_err() {
         session.spent.failed(&input, observer);
     }
@@ -200,6 +202,10 @@ struct Session<'a> {
     gate_answer: Option<serde_json::Value>,
     received: Vec<crate::harness_images::ReceivedImage>,
     reported_only: usize,
+    /// What the read of the seat's session folder found, once the session said.
+    folder: Option<HarnessFolderRead>,
+    /// Where received image bytes are stored.
+    store: Option<&'a Arc<dyn crate::spill::SpillStoreDyn>>,
     spent: crate::harness_turn::SessionSpent,
     /// The session's last turn ended and the backend closes the session.
     closing: bool,
@@ -211,7 +217,6 @@ impl Session<'_> {
         &mut self,
         mut stream: nika_kernel::ai::harness::HarnessEventStream,
         observer: &dyn AgentObserver,
-        images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
     ) -> Result<HarnessRun, VerbAgentError> {
         let (input, typed) = (self.input, self.typed);
         loop {
@@ -237,6 +242,9 @@ impl Session<'_> {
                         });
                     }
                 }
+                Some(Ok(HarnessEvent::SessionOpened { session })) => {
+                    observer.on_event(&AgentEvent::HarnessSessionOpened { session });
+                }
                 Some(Ok(HarnessEvent::ClientCallRefused { method })) => {
                     observer.on_event(&refused_call_witness(method, self.closing));
                 }
@@ -249,12 +257,15 @@ impl Session<'_> {
                 Some(Ok(HarnessEvent::ToolCallObserved { call })) => {
                     observer.on_event(&AgentEvent::HarnessToolCallObserved { call });
                 }
+                Some(Ok(HarnessEvent::ImageRequestObserved { request })) => {
+                    observer.on_event(&AgentEvent::HarnessImageRequestObserved { request });
+                }
                 Some(Ok(HarnessEvent::ImageObserved { image })) => {
                     self.spent.prompted();
-                    match store_image(*image, images, observer).await? {
-                        Some(image) => self.received.push(image),
-                        None => self.reported_only += 1,
-                    }
+                    self.image(*image, observer).await?;
+                }
+                Some(Ok(HarnessEvent::ImageFolderRead { read })) => {
+                    self.folder_read(*read, observer)?;
                 }
                 Some(Ok(HarnessEvent::MessageChunk { .. })) => self.spent.prompted(),
                 Some(Ok(HarnessEvent::TurnFailed { outcome })) => self.spent.turn(&outcome, input),
@@ -331,10 +342,51 @@ impl Session<'_> {
         (self.repair.repair_failed(&e)).unwrap_or_else(|| harness_err(e, self.typed))
     }
 
-    /// The task's run: its output and the images the session received.
+    /// The task's run: its output, the images the session received, and what the read of its
+    /// session folder found.
     fn run(&mut self, output: AgentOutput) -> HarnessRun {
         let received = std::mem::take(&mut self.received);
-        HarnessRun::new(output, received, self.reported_only)
+        HarnessRun::new(output, received, self.reported_only).with_folder(self.folder.take())
+    }
+
+    /// One image the session delivered or its folder gave: its receipt, then its bytes stored
+    /// and kept for the task's `images:`, or a path-only report counted.
+    async fn image(
+        &mut self,
+        image: nika_kernel::ai::harness::HarnessImage,
+        observer: &dyn AgentObserver,
+    ) -> Result<(), VerbAgentError> {
+        match store_image(image, self.store, observer).await? {
+            Some(image) => self.received.push(image),
+            None => self.reported_only += 1,
+        }
+        Ok(())
+    }
+
+    /// What the read of the seat's session folder found, journaled (spec 17 §Harness image
+    /// folder reads). Under `save:`, a session id that names no folder fails the task here,
+    /// before any prompt (spec 02 §Harness images · `NIKA-AGENT-007`).
+    fn folder_read(
+        &mut self,
+        read: HarnessFolderRead,
+        observer: &dyn AgentObserver,
+    ) -> Result<(), VerbAgentError> {
+        observer.on_event(&AgentEvent::HarnessImageFolderRead {
+            read: Box::new(read.clone()),
+        });
+        let saving = (self.input.images.as_ref()).is_some_and(|images| images.save.is_some());
+        if saving && read.state == FolderReadState::SessionIdRefused {
+            return Err(VerbAgentError::ImageDelivery {
+                reason: format!(
+                    "{}; no prompt was sent",
+                    FolderReadState::SessionIdRefused.why()
+                ),
+                partial_output: String::new(),
+                spend: Box::default(),
+            });
+        }
+        self.folder = Some(read);
+        Ok(())
     }
 }
 
@@ -379,7 +431,8 @@ fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
 /// the task's declared turn limit, which only a seat that is sent it reaches
 /// ([`refuse_unenforceable`]). An undeclared limit sends none: the native loop's default of
 /// 10 turns is the native loop's, never a seat's. The stop the runtime may ask of the turn
-/// rides it too (`harness_stop`).
+/// rides it too (`harness_stop`), and the session it opens is announced for the journal (spec
+/// 17 §Harness sessions).
 fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let prompt = match &input.schema {
         Some(schema) => format!(
@@ -393,8 +446,10 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     let mut request = HarnessRequest::new(prompt, seat.cwd.clone())
         .with_requested_effort(input.requirement.as_ref().and_then(|r| r.effort.clone()))
         .with_requested_service_tier(crate::selection::requested_tier(input.requirement.as_ref()))
+        .with_requested_profile(input.requirement.as_ref().and_then(|r| r.profile.clone()))
         .with_confinement(confinement_for(input.permits.as_ref()))
-        .with_max_turns(input.max_turns);
+        .with_max_turns(input.max_turns)
+        .with_announced_session();
     if let Some(system) = &input.system {
         request = request.with_system(system.clone());
     }
@@ -403,6 +458,13 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     }
     if let Some(stop) = &input.seat_stop {
         request = request.with_stop(stop.clone());
+    }
+    if let Some(images) = &input.images {
+        request = request.with_declared_images(if images.save.is_some() {
+            DeclaredImages::Save
+        } else {
+            DeclaredImages::Value
+        });
     }
     // `vision:` (spec 02 §Reference images): the bytes read, after the prompt's text, in list
     // order. The client sends them with the first prompt only, never with a repair prompt,
@@ -503,13 +565,19 @@ async fn store_image(
     };
     let received = crate::harness_images::ReceivedImage::of(&image, data.clone());
     let tool_call_id = image.tool_call_id.clone();
-    observer.on_event(&AgentEvent::HarnessImageActivity {
-        tool_call_id: tool_call_id.clone(),
-    });
+    // An image a call carried is image activity; one read from the session folder came with
+    // no call, and its key is never a call's id.
+    if image.folder.is_none() {
+        observer.on_event(&AgentEvent::HarnessImageActivity {
+            tool_call_id: tool_call_id.clone(),
+        });
+    }
     observer.on_event(&AgentEvent::HarnessImageObserved { image });
+    // The blob's type is the one read from the bytes, never the one declared with them.
+    let mime_type = received.mime_type.unwrap_or("application/octet-stream");
     let stored = match store {
         Some(store) => store
-            .put(data, "image/png")
+            .put(data, mime_type)
             .await
             .map_err(|error| format!("image bytes were received but could not be stored: {error}")),
         None => Err("image bytes were received but no image blob store is configured".into()),
@@ -1223,6 +1291,38 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Spec 17 §Harness sessions · every session the verb opens asks to be announced, and the
+    /// session a seat announces reaches the observer as it came.
+    #[tokio::test]
+    async fn the_session_a_seat_opened_reaches_the_observer() {
+        let backend = Arc::new(RecordingBackend(Mutex::new(Vec::new())));
+        let seat = HarnessSeat::new(backend.clone(), "/work/project");
+        run_on_harness(&seat, AgentInput::new("go"), &crate::NoopObserver)
+            .await
+            .expect("completes");
+        assert!(backend.0.lock().expect("requests")[0].announce_session);
+
+        let session = nika_kernel::ai::harness::HarnessSession::new("s-42");
+        let seat = seat_with(vec![
+            HarnessEvent::SessionOpened {
+                session: session.clone(),
+            },
+            completed("done"),
+        ]);
+        let observer = VecObserver::default();
+        run_on_harness(&seat, AgentInput::new("go"), &observer)
+            .await
+            .expect("completes");
+        let events = observer.0.lock().expect("observer");
+        let opened: Vec<_> = (events.iter())
+            .filter_map(|event| match event {
+                AgentEvent::HarnessSessionOpened { session } => Some(session),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, [&session]);
     }
 
     /// NIK-266 · the confinement the session settled and a client method it

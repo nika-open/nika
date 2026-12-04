@@ -16,6 +16,11 @@
 //! binds the word to its adapter's own speed option after the effort, or
 //! refuses. The API path and the direct one-shot bind no speed control, so
 //! each refuses a declared tier before any request.
+//!
+//! A declared `run.access.profile` runs only on an agent application over
+//! `acp`. The API path runs no application and refuses it; the direct
+//! one-shot never satisfies the `acp` a profile selects; the ACP one-shot
+//! carries it to the seat, whose spawner applies it or refuses.
 
 use nika_kernel::ai::provider::ReasoningEffort;
 #[cfg(feature = "access-harness")]
@@ -40,11 +45,28 @@ fn unbound_tier(requirement: &AccessRequirement, route: &str) -> Result<(), Verb
     })
 }
 
+/// The refusal a route that runs no agent application owes a named profile: it is honored or
+/// refused, never dropped and never replaced by a default.
+fn no_profile(requirement: &AccessRequirement, route: &str) -> Result<(), VerbInferError> {
+    let Some(profile) = requirement.profile.as_deref() else {
+        return Ok(());
+    };
+    Err(VerbInferError::InvalidParam {
+        param: "profile",
+        detail: format!(
+            "`run.access.profile: {profile}` cannot ride {route}: a named profile runs only on \
+             an agent application reached over `acp` (declare its seat, or remove the key); \
+             nothing was sent"
+        ),
+    })
+}
+
 /// The declared effort as the API wire's exact level, or the refusal.
 pub(crate) fn with_declared_level(
     mut input: InferInput,
     requirement: &AccessRequirement,
 ) -> Result<InferInput, VerbInferError> {
+    no_profile(requirement, "this API route")?;
     unbound_tier(requirement, "this API route")?;
     let Some(word) = requirement.effort.as_deref() else {
         return Ok(input);
@@ -108,14 +130,16 @@ pub(crate) fn direct_one_shot(
     let Some(requirement) = requirement else {
         return Ok(None);
     };
-    if requirement.protocol == Some(AccessProtocol::Acp) {
+    if requirement.effective_protocol() == Some(AccessProtocol::Acp) {
         return Err(VerbInferError::HarnessAccess {
             detail: format!(
                 "`{seat}` would serve this `infer:` through its direct one-shot, which never \
-                 satisfies `run.access.protocol: acp`; nothing was sent"
+                 satisfies `run.access.protocol: acp` (a declared `run.access.profile` selects \
+                 it too); nothing was sent"
             ),
         });
     }
+    no_profile(requirement, &format!("the direct `{seat}` one-shot"))?;
     unbound_tier(requirement, &format!("the direct `{seat}` one-shot"))?;
     Ok(requirement.effort.clone())
 }
@@ -130,11 +154,11 @@ pub(crate) fn direct_evidence(requested: &str, observed: Option<String>) -> Sele
         .with_responder(observed, "cli_reported")
 }
 
-/// Whether the workflow declares the ACP protocol: its `infer:` then rides
-/// the route's ACP one-shot, never the direct CLI one.
+/// Whether the workflow declares the ACP protocol, or a named profile, which selects it: its
+/// `infer:` then rides the route's ACP one-shot, never the direct CLI one.
 #[cfg(feature = "access-harness")]
 pub(crate) fn declares_acp(requirement: Option<&AccessRequirement>) -> bool {
-    requirement.is_some_and(|r| r.protocol == Some(AccessProtocol::Acp))
+    requirement.is_some_and(|r| r.effective_protocol() == Some(AccessProtocol::Acp))
 }
 
 /// The ACP one-shot's receipt, from what the client sent and read back —
@@ -197,6 +221,22 @@ pub(crate) fn acp_evidence(
         .with_effort(effort)
         .with_changes(selection.changed_mid_turn.clone())
         .with_service_tier(tier)
+        .with_profile(requirement.profile.clone().map(|profile| {
+            // Only when the file named a profile: the name asked, the seat's control and the
+            // name sent, and the name the session reported, where it reports one.
+            SelectedValue::new()
+                .requested(Some(profile))
+                .transmitted(
+                    selection.profile_option.clone(),
+                    selection.transmitted_profile.clone(),
+                )
+                .configured(
+                    selection.configured_profile.clone(),
+                    selection
+                        .configured_profile_source
+                        .map(|source| source.as_str().to_owned()),
+                )
+        }))
 }
 
 /// The declared service tier as the word the session request carries.

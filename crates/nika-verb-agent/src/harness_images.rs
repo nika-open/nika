@@ -13,9 +13,16 @@
 //! `NIKA-AGENT-007`, never a success with nothing written, its `partial_output` what the turn
 //! gave (`whole_text`). The `message` is the task's value without `images:`: the turn's last
 //! message, or the object a `schema:` validated in it.
+//!
+//! The images are those whose bytes the session delivered, then those the client read from the
+//! seat's session folder, in that order. Each one's type is read from its bytes, never the type
+//! declared with them or a file's name. Before any write a save judges, in order: a fifth image
+//! (`NIKA-AGENT-007`: a save names at most four files), then each image's type against the type
+//! the save path's extension names (`NIKA-INFER-006`: a JPEG under `.png` is never written).
 
 use base64::Engine as _;
 use nika_kernel::runtime::tool_executor::ToolExecuteDyn;
+use nika_types::media::sniff;
 use nika_verb_invoke::InvokeInput;
 use sha2::Digest as _;
 
@@ -30,8 +37,9 @@ pub(crate) struct ReceivedImage {
     pub(crate) bytes: bytes::Bytes,
     /// SHA-256 of [`Self::bytes`], lowercase hexadecimal.
     pub(crate) sha256: String,
-    /// The media type the wire declared with the bytes.
-    pub(crate) mime_type: String,
+    /// The media type read from the bytes (PNG, JPEG, GIF, WebP), `None` for bytes of none of
+    /// these types.
+    pub(crate) mime_type: Option<&'static str>,
 }
 
 impl ReceivedImage {
@@ -40,26 +48,16 @@ impl ReceivedImage {
         Self {
             tool_call_id: image.tool_call_id.clone(),
             sha256: format!("{:x}", sha2::Sha256::digest(&bytes)),
-            mime_type: image
-                .mime_type
-                .clone()
-                .unwrap_or_else(|| "application/octet-stream".to_owned()),
+            mime_type: sniff(&bytes).map(|info| info.image_type.mime()),
             bytes,
         }
     }
 
-    /// Width and height from a PNG header (`IHDR`, big-endian), when the bytes are a PNG.
+    /// Width and height from the image's header (PNG, JPEG, GIF, WebP), when it can be read.
     fn dimensions(&self) -> (Option<u32>, Option<u32>) {
-        let header = self.bytes.get(..24).filter(|h| {
-            h.starts_with(b"\x89PNG\r\n\x1a\n") && h.get(12..16) == Some(b"IHDR".as_slice())
-        });
-        let read = |at: usize| {
-            header
-                .and_then(|h| h.get(at..at + 4))
-                .and_then(|b| <[u8; 4]>::try_from(b).ok())
-                .map(u32::from_be_bytes)
-        };
-        (read(16), read(20))
+        sniff(&self.bytes)
+            .and_then(|info| info.dimensions)
+            .map_or((None, None), |(width, height)| (Some(width), Some(height)))
     }
 }
 
@@ -74,6 +72,8 @@ pub(crate) struct HarnessRun {
     pub(crate) received: Vec<ReceivedImage>,
     /// Image observations that carried only a reported path (never opened).
     pub(crate) reported_only: usize,
+    /// What the read of the seat's session folder found, on a route with one.
+    pub(crate) folder: Option<nika_kernel::ai::harness::HarnessFolderRead>,
 }
 
 impl HarnessRun {
@@ -86,8 +86,67 @@ impl HarnessRun {
             output,
             received,
             reported_only,
+            folder: None,
         }
     }
+
+    /// The run with what the read of its seat's session folder found.
+    #[must_use]
+    pub(crate) fn with_folder(
+        mut self,
+        folder: Option<nika_kernel::ai::harness::HarnessFolderRead>,
+    ) -> Self {
+        self.folder = folder;
+        self
+    }
+}
+
+/// A delivery under `save:` that holds a fifth image (spec 02 §Harness images): a save names at
+/// most four files, the ones every check judged (the path, then `-2` to `-4`), so the task
+/// fails `NIKA-AGENT-007` before any write, whoever delivered it (the session, whose client
+/// counts no images, or a session folder) and whatever the images' types. The one place this
+/// law is judged.
+fn refuse_a_fifth_image(
+    received: &[ReceivedImage],
+    partial_output: impl FnOnce() -> String,
+) -> Result<(), VerbAgentError> {
+    if received.len() <= nika_types::access::MAX_HARNESS_IMAGES {
+        return Ok(());
+    }
+    Err(VerbAgentError::ImageDelivery {
+        reason: format!(
+            "its session delivered {} images, more than the four a save writes (the path, then \
+             `-2` to `-4`); nothing was written",
+            received.len()
+        ),
+        partial_output: partial_output(),
+        spend: Box::default(),
+    })
+}
+
+/// Each image's type, read from its bytes, against the type the save path's extension names
+/// (spec 02 §Harness images · `NIKA-INFER-006`): an image of another type, or of none, refuses
+/// the delivery before any write. A path whose extension names no type judges none.
+fn refuse_another_type(
+    save: &str,
+    received: &[ReceivedImage],
+    partial_output: impl FnOnce() -> String,
+) -> Result<(), VerbAgentError> {
+    let Some(named) = nika_types::access::saved_image_mime(save) else {
+        return Ok(());
+    };
+    let Some((index, image)) =
+        (received.iter().enumerate()).find(|(_, image)| image.mime_type != Some(named))
+    else {
+        return Ok(());
+    };
+    Err(VerbAgentError::ImageType {
+        path: nika_types::access::harness_image_path(save, index),
+        named,
+        found: image.mime_type,
+        partial_output: partial_output(),
+        spend: Box::default(),
+    })
 }
 
 /// Every received image's path is judged against the declared `permits.fs.write` before the
@@ -151,8 +210,9 @@ where
     ///
     /// # Errors
     ///
-    /// `NIKA-AGENT-007` when `save:` is declared and no image bytes were received; a harness
-    /// refusal, before any write, when more than four were (a save names at most four files);
+    /// `NIKA-AGENT-007` when `save:` is declared and no image bytes were received, or, before
+    /// any write, when more than four were (a save names at most four files); `NIKA-INFER-006`,
+    /// before any write, when an image's type is not the one the save path's extension names;
     /// the boundary's own `NIKA-SEC-004` when a path is outside `permits.fs.write`; the write's
     /// own code when the file cannot be written.
     pub(crate) async fn deliver_images(
@@ -166,29 +226,20 @@ where
             mut output,
             received,
             reported_only,
+            folder,
         } = run;
         let message = message(&output.output);
-        if request.save.is_some() && received.len() > nika_types::access::MAX_HARNESS_IMAGES {
-            // A save names at most four files, the ones every check judged (the path, then
-            // `-2` to `-4`): a fifth image fails the task before any write, whoever delivered
-            // it (a lent backend no ACP client bounded included).
-            return Err(VerbAgentError::Harness {
-                source: nika_kernel::ai::harness::HarnessError::Refused {
-                    reason: format!(
-                        "the session delivered {} images, more than the four images a save \
-                         writes (the path, then `-2` to `-4`); nothing was written",
-                        received.len()
-                    ),
-                },
-                spend: Box::default(),
-            });
-        }
-        if request.save.is_some() && received.is_empty() {
-            return Err(VerbAgentError::NoImage {
-                reported: reported_only,
-                partial_output: whole_text(&output, &message),
-                spend: Box::default(),
-            });
+        if let Some(save) = &request.save {
+            refuse_a_fifth_image(&received, || whole_text(&output, &message))?;
+            if received.is_empty() {
+                return Err(VerbAgentError::NoImage {
+                    reported: reported_only,
+                    folder: folder.map(|read| read.state.why().to_owned()),
+                    partial_output: whole_text(&output, &message),
+                    spend: Box::default(),
+                });
+            }
+            refuse_another_type(save, &received, || whole_text(&output, &message))?;
         }
         let paths: Vec<String> = (request.save.iter())
             .flat_map(|save| {
@@ -300,7 +351,7 @@ mod tests {
             tool_call_id: "ig-1".to_owned(),
             bytes: png.into(),
             sha256: String::new(),
-            mime_type: "image/png".to_owned(),
+            mime_type: Some("image/png"),
         };
         assert_eq!(image.dimensions(), (Some(1254), Some(941)));
         let jpeg = ReceivedImage {

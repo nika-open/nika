@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::process::Stdio;
 
 use nika_kernel::ai::harness::{AgentBackendDyn, HarnessError, HarnessEventStream, HarnessRequest};
+use nika_types::access::ProfileBinding;
 use tokio::io::AsyncReadExt;
 
 use crate::authoring::acp::{Deadline, Door, OneShot, Opened};
@@ -276,6 +277,12 @@ pub struct HarnessAdapter {
     /// Kept crate-private: registry rows own this evidence; local-dev
     /// declarations remain honest without inventing a vendor dialect.
     pub(crate) command_shape_probe: Option<CommandShapeProbe>,
+    /// Where the application keeps the images of one session, below the home its process runs
+    /// with (`/`-separated plain components; the session's id is the next one): a task that
+    /// declares `images:` reads it after its turns (spec 02 §Harness images ·
+    /// `crate::session_folder`). Kept crate-private: only a registry row names one, measured,
+    /// and only for a folder that holds the files of one session.
+    pub(crate) session_image_folder: Option<&'static str>,
 }
 
 impl HarnessAdapter {
@@ -309,6 +316,7 @@ impl HarnessAdapter {
             version_args: vec!["--version".to_owned()],
             probe_via_handshake: false,
             command_shape_probe: None,
+            session_image_folder: None,
         })
     }
 
@@ -394,6 +402,14 @@ impl HarnessAdapter {
         });
         self
     }
+
+    /// Name the folder, below the application's home, that holds one folder per session, each
+    /// named by the session's id (see [`Self::session_image_folder`]).
+    #[must_use]
+    pub(crate) fn with_session_image_folder(mut self, below_home: &'static str) -> Self {
+        self.session_image_folder = Some(below_home);
+        self
+    }
 }
 
 /// A spawned, session-ready harness — `AgentBackend` over the
@@ -409,6 +425,9 @@ pub struct SpawnedHarness {
     hosts: crate::hosts::Hosts,
     /// What this seat's first good proof established, shared by its clones (NIK-385).
     proven: Proven,
+    /// The home the adapter runs with, set by a test that reads its session folder from a
+    /// home of its own; `None` keeps the composed environment's `HOME`.
+    home: Option<std::path::PathBuf>,
 }
 
 /// The environment a proven profile runs with, as `(name, value)` pairs.
@@ -583,7 +602,17 @@ impl SpawnedHarness {
             completion: None,
             hosts: crate::hosts::Hosts::from_env(),
             proven: Proven::default(),
+            home: None,
         }
+    }
+
+    /// The same seat under its own home: its adapter runs with `HOME` set to `home`, and its
+    /// session folder is read there.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_home(mut self, home: &std::path::Path) -> Self {
+        self.home = Some(home.to_path_buf());
+        self
     }
 
     /// The same seat under an explicit host switch: a test that starts its own stub under a
@@ -665,7 +694,26 @@ impl SpawnedHarness {
             env.insert(name.to_owned(), value.to_owned());
         }
         env.extend(profile_env.iter().cloned());
+        if let Some(home) = &self.home {
+            env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        }
         env
+    }
+
+    /// Where this row's application keeps a session's images, under the `HOME` its process is
+    /// given, when the row names such a folder and that environment holds a home.
+    fn session_folder(
+        &self,
+        profile_env: &[(String, String)],
+    ) -> Option<crate::session_folder::SessionFolder> {
+        let below_home = self.adapter.session_image_folder?;
+        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let home = self.session_env(&parent, profile_env).remove("HOME")?;
+        Some(crate::session_folder::SessionFolder {
+            seat: self.adapter.id.clone(),
+            home: std::path::PathBuf::from(home),
+            below_home,
+        })
     }
 
     /// Spawn the adapter child — piped stdio · composed env ·
@@ -682,6 +730,7 @@ impl SpawnedHarness {
         &self,
         cwd: &std::path::Path,
         profile_env: &[(String, String)],
+        named: Option<&NamedProfile>,
     ) -> Result<tokio::process::Child, HarnessError> {
         let parent: BTreeMap<String, String> = std::env::vars().collect();
         let env = self.session_env(&parent, profile_env);
@@ -701,6 +750,13 @@ impl SpawnedHarness {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .current_dir(cwd);
+        // A named profile runs for the whole process (spec 01 §run): its launch option and the
+        // name follow the session argv as two arguments of their own, after a judge that
+        // admits only a kebab-case name ([`Self::named_profile`]), so a name is never read as
+        // an option of its own.
+        if let Some(named) = named {
+            cmd.arg(named.option).arg(&named.name);
+        }
         #[cfg(unix)]
         cmd.process_group(0);
         cmd.spawn().map_err(|e| HarnessError::Unavailable {
@@ -929,6 +985,62 @@ impl SpawnedHarness {
             crate::client::StartJudge::launched(self.adapter.id.clone())
         }
     }
+
+    /// The named profile `request` asks for, judged before any process of this seat starts,
+    /// probes included (spec 01 §run · a named profile, the application's own). The seat's
+    /// measured binding applies the name as a launch option, so the process runs it from its
+    /// first frame ([`ProfileBinding`]). A name that is not kebab-case, a one-shot completion
+    /// profile (its launch is the audited one) or a seat with no binding refuses here: the
+    /// application's default never runs in its place. No profile asked, nothing launched.
+    pub(crate) fn named_profile(
+        &self,
+        request: &HarnessRequest,
+    ) -> Result<Option<NamedProfile>, HarnessError> {
+        let Some(name) = request.requested_profile.as_deref() else {
+            return Ok(None);
+        };
+        let seat = &self.adapter.id;
+        if !nika_types::access::is_profile_name(name) {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "`run.access.profile` must name a profile in lowercase kebab-case that \
+                     starts with a letter; the seat `{seat}` was not started"
+                ),
+            });
+        }
+        if self.completion.is_some() {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "a one-shot completion on the seat `{seat}` runs its own audited launch, so \
+                     `run.access.profile: {name}` cannot be applied to it; run the task as \
+                     `agent:` (the seat was not started)"
+                ),
+            });
+        }
+        let Some(binding) = ProfileBinding::for_seat(seat) else {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "the seat `{seat}` runs no named profile, so `run.access.profile: {name}` \
+                     cannot be honored; a named profile runs on {} (the seat was not started)",
+                    ProfileBinding::seats().join(" · ")
+                ),
+            });
+        };
+        Ok(Some(NamedProfile {
+            option: binding.launch_option,
+            name: name.to_owned(),
+        }))
+    }
+}
+
+/// A named profile admitted for one launch: the seat's own launch option and the name that
+/// follows it ([`SpawnedHarness::named_profile`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedProfile {
+    /// The launch option of the application's ACP server (`--agent`).
+    pub(crate) option: &'static str,
+    /// The profile name, kebab-case, verbatim.
+    pub(crate) name: String,
 }
 
 /// A call whose deadline passed before its adapter started: nothing was spawned.
@@ -954,6 +1066,7 @@ impl SpawnedHarness {
         if spent() {
             return Err(deadline_passed());
         }
+        let named = self.named_profile(&request)?;
         let (start, profile_env) = self
             .prove_against(self.config_stamp(), call.as_ref())
             .await?;
@@ -962,13 +1075,19 @@ impl SpawnedHarness {
         }
         let generic = std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS);
         let idle = (call.as_ref()).map_or(generic, |(deadline, _)| deadline.allowance());
-        let mut child = self.spawn_child(&request.cwd, &profile_env)?;
+        let mut child = self.spawn_child(&request.cwd, &profile_env, named.as_ref())?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
         // The child rides INSIDE the stream: dropping the stream, once the session completed or
         // at any point before, ends the child and its whole group — the cancel-safety
         // contract.
         let (completion, marks) = (self.completion, call.map(|(_, marks)| marks));
         let meta = self.session_meta();
+        let folder = self.session_folder(&profile_env);
+        let start = start.map(|start| {
+            start
+                .with_session_folder(folder)
+                .with_named_profile(named.map(|named| (named.option, named.name)))
+        });
         let session = crate::client::drive_profile(
             stdout, stdin, request, idle, completion, marks, meta, start,
         );
@@ -1078,7 +1197,7 @@ impl SpawnedHarness {
         timeout: std::time::Duration,
     ) -> Result<crate::SessionOffer, HarnessError> {
         let (start, profile_env) = self.prove().await?;
-        let mut child = self.spawn_child(cwd, &profile_env)?;
+        let mut child = self.spawn_child(cwd, &profile_env, None)?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
         // Held until the offer is read or this future is dropped: the group goes with it.
         let _session = SessionGroup::of(child);
@@ -1551,7 +1670,8 @@ else:
         let adapter =
             HarnessAdapter::new("ghost", "/nonexistent/ghost-bin-2026").expect("id is fine");
         let spawned = SpawnedHarness::new(adapter);
-        let err = (spawned.spawn_child(&std::env::temp_dir(), &[])).expect_err("no such binary");
+        let err =
+            (spawned.spawn_child(&std::env::temp_dir(), &[], None)).expect_err("no such binary");
         let HarnessError::Unavailable { reason } = &err else {
             panic!("an absent binary is Unavailable, got {err:?}");
         };
@@ -1770,7 +1890,20 @@ mod deadline_tests;
 #[cfg(unix)]
 mod session_group_tests;
 
+/// The Antigravity row's session folder, read after the turns of a task that declares `images:`.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_folder_tests;
+/// The Antigravity row's image requests, and the image read from its folder that names one.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_request_tests;
 /// The Antigravity row started as a process: its sessions know the row they run.
 #[cfg(test)]
 #[cfg(unix)]
 mod antigravity_seat_tests;
+/// A named profile on a real process: the Antigravity row's `--agent` launch, and every
+/// refusal before any process of the seat starts.
+#[cfg(test)]
+#[cfg(unix)]
+mod named_profile_tests;

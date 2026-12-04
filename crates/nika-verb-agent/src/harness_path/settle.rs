@@ -23,6 +23,9 @@
 //!   closes ([`HarnessEvent::SessionClosing`]) goes the same way when the task is settled at
 //!   its terminal beat instead (a task without `schema:`, a repair turn), and counts as no
 //!   sign of a prompted turn;
+//! - what the read of the seat's session folder found, and each image it took, are kept as
+//!   during the turn: the folder is read once the last turn ended, before the session closes
+//!   (spec 02 §Harness images), so a task settled at its turn's end meets them here;
 //! - anything else the session sends is passed over;
 //! - a stop the runtime asks before the terminal beat still holds: the task returns no value
 //!   and fails with the turn's stopped failure, whose `partial_output` is the settled turn's
@@ -91,6 +94,12 @@ impl Session<'_> {
                     observer.on_event(&refused_call_witness(method, true));
                 }
                 Some(Ok(HarnessEvent::Notice { notice })) => observer.on_event(&noticed(notice)),
+                Some(Ok(HarnessEvent::ImageFolderRead { read })) => {
+                    self.folder_read(*read, observer)?;
+                }
+                Some(Ok(HarnessEvent::ImageObserved { image })) => {
+                    self.image(*image, observer).await?;
+                }
                 Some(Ok(HarnessEvent::Completed { outcome })) => {
                     self.spent.turn(&outcome, self.input);
                     break;

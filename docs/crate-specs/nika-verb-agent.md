@@ -441,6 +441,15 @@ decision joins the row; it is `None` for a decision no ask carried an id for
 This field was added to a public variant: a caller that builds
 `PermissionJudged` names it.
 
+Each `HarnessEvent::ImageRequestObserved` reaches the observer as
+`AgentEvent::HarnessImageRequestObserved { request }`, the kernel
+`HarnessImageRequest` unmasked, right after its call's row: evidence of what
+the seat said it asked its image tool, never part of the task's value, a
+permission or a frame of its own (the runtime buffers it with its row). It is
+not an image beat (`is_harness_image`): the runtime reads it apart, as an effect
+that vetoes the automatic replay of a failed attempt (`nika-runtime` §Seat
+tool-call rows). This variant was added to a public, `#[non_exhaustive]` enum.
+
 `AgentEvent::HarnessToolCallsNotRecorded { count }` is in the same public enum
 but the verb never sends it. It is a consumer's marker: the runtime's
 `BufferingObserver` writes it in place of the calls past its bound, where the
@@ -471,9 +480,11 @@ remains unavailable until its separate pre-execution no-tools requirement is
 attested.
 
 The current Codex ACP wire repeats nonempty base64 in both content and rawOutput,
-with an additional optional savedPath/uri. `nika-harness` admits up to four images,
-16 tracked operations, and 8 MiB **total encoded** payload per delegated turn
-(at most 6 MiB decoded). Its 18 MiB per-line transport bound allows the two
+with an additional optional savedPath/uri. `nika-harness` admits 16 tracked
+operations and 8 MiB **total encoded** payload per delegated turn (at most 6 MiB
+decoded). It counts no images: the verb refuses a delivery of a fifth image to a
+save (`NIKA-AGENT-007`, before any write, on every seat), and without `save:` every
+received image is the task's. Its 18 MiB per-line transport bound allows the two
 copies and JSON metadata. Journal/trace bounds remain 1 MiB. Overflow refuses
 without truncation. PNG requires matching ACP content, valid base64 and a
 nonzero PNG header; this is not full pixel decoding. Path-only reports have no

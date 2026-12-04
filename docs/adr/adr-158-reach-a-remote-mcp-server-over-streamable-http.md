@@ -52,10 +52,8 @@ Five facts of the engine shape the answer.
 - **ADR-157 prepared this record.** It defined the `mcp` presentation of a connection and left the
   remote transport, its session and its discovery here (§7). Its rule against a stdio server beside
   a `file` credential states that it will not apply to a remote server (§11).
-- **A remote tool is unpriced.** The cost cap bounds models and paid media, not MCP calls. The run
-  already reads a `cost_usd` field off a tool result's structured value
-  (`crates/nika-verb-invoke/src/mcp.rs:201-215`), and for an MCP tool that value is the server's
-  `structuredContent`, copied verbatim (`dispatch.rs:316-333`).
+- **An MCP call's price comes from the catalog.** The cost cap reads an MCP call's catalog price,
+  never a figure the server reports, and refuses an unpriced call under a cap.
 
 Two facts of the protocol matter.
 
@@ -107,8 +105,8 @@ connection authenticates the server, it is private data by default.**
 - **`command`, `args` and `network`** are refused on a `url` entry. `network` is already refused
   there (`client.rs:292`): a remote server has no child to confine.
 - **The transport owns some headers.** A connection bound to a server may not set `Accept`,
-  `Content-Type`, `MCP-Protocol-Version`, `Mcp-Session-Id`, `Last-Event-ID`, `Mcp-Method`,
-  `Mcp-Name` or any `Mcp-Param-*` in its `headers:`. ADR-157's kept headers apply as well.
+  `Content-Type`, `MCP-Protocol-Version` or `Mcp-Session-Id` in its `headers:`
+  (`NIKA-MCP-007`). ADR-157's kept headers apply as well.
 - **The format stays 1.** The field is additive, and an older engine refuses every `url` entry
   anyway.
 - **An entry without `connection`** reaches an unauthenticated server. Every rule below applies,
@@ -138,9 +136,10 @@ connection authenticates the server, it is private data by default.**
   - When `initialize` returns `Mcp-Session-Id`, the client checks that it holds 1 to 1024 visible
     ASCII characters, or refuses the server. It sends the id on every later request.
   - The id is never written to an event, the trace or an error.
-  - A 404 to a request that carried the id means the session expired. The client opens a new
-    one once (`initialize`, `tools/list`, pin verification), then sends that request once more. A
-    second 404 is `NIKA-MCP-001`.
+  - A 404 to a request that carried the id means the session expired. That request is never
+    sent again: it fails with `NIKA-MCP-002`, not transient, since it may have been received. The
+    next call opens a new session, which is a connect (`initialize`, `tools/list`, pin
+    verification) before any call on it.
   - When the plane is dropped, the client sends `DELETE` with the id, at most once and for at
     most 2 s. A 405 is fine.
 - **What the client never does.**
@@ -158,7 +157,7 @@ connection authenticates the server, it is private data by default.**
   - One event holds at most 8 MiB, the stdio line ceiling (`crates/nika-mcp/src/lib.rs:97`).
   - Other messages before the awaited reply count against the same 8 MiB budget as on stdio.
 - **Pagination.** `tools/list` follows `nextCursor` for up to 64 pages, on both transports. A
-  repeated cursor is refused. Today's client reads only the first page.
+  repeated cursor is refused, for stdio servers too.
 - **Redirects.**
   - No redirect is followed. A pin binds one URL, and a POST must reach that URL.
   - A 3xx is `NIKA-MCP-001` at initialize and `NIKA-MCP-002` on a call.
@@ -214,8 +213,8 @@ connection authenticates the server, it is private data by default.**
   through the operator's resolver. Its receipt names the connection, its store and the header,
   never the value.
 - **A refused credential.**
-  - A 401 or 403 is refused with a typed error (code TBD) that names the connection and its
-    header.
+  - A 401 or 403, at initialize or on a call, is `NIKA-MCP-001`, never transient. It names the
+    connection and its header, and the challenge's scheme, bounded.
   - The client does not follow a `WWW-Authenticate` challenge, because this record performs no
     OAuth flow. The error says the server asked for an authorization the engine does not perform,
     and it prints no URL taken from the challenge.
@@ -320,16 +319,16 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
 
 This record prices nothing. It fixes what a priced call can rely on.
 
-- **One call.** One logical call is one `tools/call` request id. A resend after a session reopen
-  (§2) is the same call.
+- **One call.** One logical call is one `tools/call` request id, sent once: a call is never
+  resent, not even after a session expires (§2).
 - **The facts of each call.** The plane reports the server, the tool, whether the POST was
   written, and whether a result came back. A cost hold needs exactly those facts, as the paid-media
   hold does at dispatch (`crates/nika-runtime/src/dispatch.rs:1392`,
   `crates/nika-runtime/src/admit.rs:693-704`).
 - **No price from the transport.** The remote transport reads no price and adds no
   price-bearing field to a result.
-- **The server's own `cost_usd`.** It already reaches the run's ledger when it sits in
-  `structuredContent`. Whether it keeps doing so is the pricing record's decision.
+- **The server's own `cost_usd`.** It never reaches the run's ledger: an MCP call costs its
+  catalog price, as the MCP pricing record decides.
 
 ### 11. Codes
 
@@ -519,8 +518,8 @@ New or amended, as the spec change (S1) records them:
 
 ## Notes
 
-- **Status.** Proposed on 3 December 2026. The language part (the registry field's rules, the
-  check findings, the codes and the trifecta leg) is a normative nika-spec change with
-  conformance cases. It merges with the engine change.
+- **Status.** Proposed on 4 December 2026. The language part (the registry field's rules, the
+  approval and pin law, the codes and the trifecta legs) is a normative nika-spec change, merged
+  before the engine change; the engine's tests own its check-side cases.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a
   hosted or managed service.

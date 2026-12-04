@@ -213,7 +213,7 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 | Total LOC (src) | 2,862 |
 | Files | 16 |
 | Tests | ~200 (inline) |
-| Mutation score | **measured 2026-12-04** · 1262/1294 viable caught (1401 mutants, 107 unviable) · 32 survivors, each an equivalent or a non-terminating mutant listed in the Gate-5 exemption budget below |
+| Mutation score | **measured 2026-12-04** · 1275/1307 viable caught over the 1416 mutants run locally (109 unviable) · the 1417th, `exec.rs:420:19 += → -=`, left out locally and caught by the nightly (1276/1308 with it) · 32 survivors, each an equivalent or a non-terminating mutant listed in the Gate-5 exemption budget below |
 | Clippy warnings | 0 |
 | Doc warnings | 0 |
 | Unwraps in src | 0 (test-only) |
@@ -225,32 +225,38 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 
 ### Gate-5 exemption budget (survivors ≤ 32 · two classes no lib-test can fail)
 
-Current measurement (2026-12-04 · cargo-mutants 27.0.0): **1262/1294 viable
-caught** · 1401 mutants, 107 unviable · 32 survivors. The survivors are
-measured on the 13 files this change touched (`cargo mutants -p nika-types
---timeout 10 -f <file> … -- --lib`: 987 mutants, 902 caught, 30 survivors,
-55 unviable), plus the nightly's results for the untouched files (2
-survivors). A cross-check run on the 22 untouched files read the same: 414
-mutants, 360 caught, the same 2 survivors, 52 unviable. One mutant was left out of the local run, `exec.rs:420:19 += →
--=` (`find -L ../x` then pushes start paths without bound, a memory hazard on
-a workstation); it keeps the nightly's verdict, caught. The viable count is
-the nightly's 1206 plus the 88 viable mutants of code added after it ran
-(`access/image_bytes.rs` and `net.rs` `is_kept_connection_header`). The next
-full nightly confirms the crate-wide figure.
+Current measurement (2026-12-04 · cargo-mutants 27.0.0): the crate holds 1401
+mutants. 1400 were run locally: **1261/1293 viable caught**, 107 unviable, 32
+survivors. The one left out is `exec.rs:420:19 += → -=`: under `find -L ../x`
+it pushes start paths without bound, a memory hazard on a workstation. The
+nightly reported it caught, so with its verdict the crate reads 1262/1294.
+The 1400 ran in two parts, each `cargo mutants -p nika-types --timeout 10
+-f <file> … -- --lib`: the 13 files this change touched (986 mutants: 901
+caught, 30 survivors, 55 unviable) and the 22 others (414 mutants: 360
+caught, 52 unviable, and the same 2 survivors the nightly read). The viable
+count matches the nightly's 1206 plus the 88 viable mutants of code added
+after it ran (`access/image_bytes.rs` and `net.rs`
+`is_kept_connection_header`). The next full nightly confirms the crate-wide
+figure.
+Then #2034 added the `run.access` profile (`access/profile.rs` and the profile
+in `access/selection.rs`); the same invocation on `access/profile.rs`,
+`access/selection.rs` and `access.rs` read 99 mutants, 81 caught, 18 unviable
+and no survivor, so the crate holds 1417 mutants (1275/1307 caught locally,
+1276/1308 with the nightly's verdict) and the budget stays 32.
 
-The admission run (2026-06-10) read 213/219 with 6 survivors. The 2026-12-04 nightly read
-1149/1206 with 57 survivors against that budget of 6: the exec floor, the
-access cards, the media sniffer, the regex dialect and the cost evidence had
-grown without a test that tells 31 of those mutants apart. Those 31 are now
-killed, by value-level tests named for the behaviour they pin (the `find`
-option skips and expression start, `rm`'s `--recursive` abbreviations, `.`
-and empty path segments, the PNG first chunk, the JPEG first scan and empty
-segment, the edit distance behind the type-name hint, the cache-read bound of
-a known estimate, the `Display` of `HarnessTransport` and `SeatReadiness`,
-and others). Two of them were budgeted as equivalent until then: the
-`civil_from_days` `z - 146_096` pair is unreachable through `Timestamp`'s
-range, but the private function is pinned directly, and its table now holds
-0000-02-29 (`z = -1`), where both mutants answer 0000-03-00.
+The admission run (2026-06-10) read 213/219 with 6 survivors. The 2026-12-04
+nightly read 1149/1206 with 57 survivors against that budget of 6: the exec
+floor, the access cards, the media sniffer, the regex dialect and the cost
+evidence had grown without a test that tells 31 of those mutants apart. Those
+31 are now killed, by value-level tests named for the behaviour they pin (the
+`find` option skips and expression start, `rm`'s `--recursive` abbreviations,
+`.` and empty path segments, the PNG first chunk, the JPEG first scan and
+empty segment, the edit distance behind the type-name hint, the cache-read
+bound of a known estimate, the `Display` of `HarnessTransport` and
+`SeatReadiness`, and others). Two of them were budgeted as equivalent until
+then: the `civil_from_days` `z - 146_096` pair is unreachable through
+`Timestamp`'s range, but the private function is pinned directly, and its
+table now holds 0000-02-29 (`z = -1`), where both mutants answer 0000-03-00.
 
 The survivors below fall in two classes no lib-test can fail. The budget
 documents them and NOTHING else: a survivor outside this list is a real test
@@ -317,6 +323,7 @@ survivor set against.
 | 2026-04-16 | Phase B.0 unblock | Spec written retroactively to satisfy Gate 1 + hygiene vector 6 |
 | 2026-09-28 | B7 | Additive `UnpricedReason::UsageRejected` (`usage_rejected`, E17-F4): complete usage refused under a USD tariff was reported as `missing_catalog_price` |
 | 2026-12-04 | Gate 5 | The 2026-12-04 nightly read 57 survivors against a budget of 6: 31 killed by value-level lib-tests; the other 26, with the 6 non-terminating mutants of the newer `access/image_bytes.rs`, make the 32 survivors (equivalent or non-terminating) listed by name in the §8 exemption budget |
+| 2026-12-04 | Gate 5 | #2034's `run.access` profile measured (`access/profile.rs`, `access/selection.rs`, `access.rs`): 99 mutants, 81 caught, 18 unviable, no survivor; the budget stays 32. A test without `serde` now pins `SelectionEvidence::with_profile` |
 | Phase D (planned) | Foundation v0.81 | Rename → `nika-core`, extract schema-ast types, P0 ratchets |
 
 🦋

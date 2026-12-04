@@ -920,6 +920,7 @@ pub type nika_harness::offer::SessionOffer::Output = T
 pub const nika_harness::offer::MAX_OFFERED_VALUES: usize
 pub const nika_harness::offer::MAX_OFFERED_VALUE_BYTES: usize
 pub fn nika_harness::offer::bounded(listed: alloc::vec::Vec<alloc::string::String>) -> (alloc::vec::Vec<alloc::string::String>, usize)
+pub fn nika_harness::offer::cut_on_char_boundary(text: &mut alloc::string::String, max: usize)
 pub async fn nika_harness::offer::session_offer(seat: &str, profile: nika_harness::offer::OfferProfile, model: core::option::Option<&str>, timeout: core::time::Duration) -> core::result::Result<nika_harness::offer::SessionOffer, nika_kernel_ai::harness::HarnessError>
 pub mod nika_harness::probe
 #[non_exhaustive] pub enum nika_harness::probe::LoginCheck

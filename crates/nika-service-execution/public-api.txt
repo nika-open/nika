@@ -262,6 +262,7 @@ pub use nika_service_execution::offer::ModelOffer
 pub use nika_service_execution::offer::OfferProfile
 pub use nika_service_execution::offer::ServiceTierOffer
 pub use nika_service_execution::offer::SessionOffer
+pub use nika_service_execution::offer::cut_on_char_boundary
 #[non_exhaustive] pub struct nika_service_execution::offer::OfferTarget
 pub nika_service_execution::offer::OfferTarget::model: alloc::string::String
 pub nika_service_execution::offer::OfferTarget::profile: nika_harness::offer::OfferProfile

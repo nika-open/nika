@@ -228,6 +228,19 @@ pub fn bounded(listed: Vec<String>) -> (Vec<String>, usize) {
     (kept, omitted)
 }
 
+/// Cut `text` to at most `max` bytes on a character boundary: a character the bound would
+/// split is dropped whole, never halved. Shorter text is left as it is.
+pub fn cut_on_char_boundary(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+}
+
 /// Read what the route `seat` offers under `profile` for `model`, on a fresh
 /// session that receives no prompt and is ended before this returns.
 ///

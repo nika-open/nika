@@ -38,6 +38,13 @@
 //! denied unless the registry opts in, environment scrubbed, and never a
 //! silent unconfined fallback.
 //!
+//! A server the registry names by a URL is a remote one ([`remote`] ·
+//! ADR-158): reached over the Streamable HTTP transport at revision
+//! 2025-11-25 only, through `nika-http`'s one client (the SSRF floor, no
+//! redirect followed), its entry judged before any request. `nika mcp
+//! approve` reads and pins a remote server with no connection; the run does
+//! not call one yet.
+//!
 //! [`conversation`] serves a session's own tools (`nika/author-tools@1`) to the
 //! ACP agent that leads its conversation: one loopback server per
 //! conversation, its bearer minted for it alone, relaying each call to the
@@ -52,9 +59,11 @@ pub mod pin;
 mod prompts;
 mod protocol;
 mod reading;
+pub mod remote;
 mod repair;
 pub mod sandbox;
 pub mod session;
+mod sse;
 mod tools;
 
 pub use http::HttpServer;

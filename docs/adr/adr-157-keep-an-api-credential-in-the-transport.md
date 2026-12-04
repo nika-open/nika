@@ -10,7 +10,7 @@ affects_crates: ["nika-vocab", "nika-schema", "nika-check", "nika-cap", "nika-bu
 affects_layers: []
 supersedes: []
 superseded_by: []
-related: ["ADR-092", "ADR-095"]
+related: ["ADR-092", "ADR-095", "ADR-158"]
 requires: []
 enables: []
 amends: []

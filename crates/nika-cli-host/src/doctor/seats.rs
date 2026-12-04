@@ -32,7 +32,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use nika_display::render::is_format_char;
 use nika_error::NikaErrorCode as _;
 use nika_error::{NikaCode, codes};
 use nika_harness::offer::{public_reason, token, tokens};
@@ -41,6 +40,7 @@ use nika_harness::{
     session_offer,
 };
 use nika_kernel::ai::harness::HarnessError;
+use nika_kernel::ai::text as received;
 use nika_types::access::{ServiceTier, shown_release};
 use serde::Serialize;
 
@@ -251,23 +251,17 @@ fn reason(raw: &str) -> String {
     shown(&public_reason(raw))
 }
 
-/// Text as it reaches the terminal or the JSON. Each control character (C0,
-/// DEL and C1: an escape sequence, a carriage return, a CSI) and each Unicode
-/// format character (the bidirectional overrides, the zero-width characters,
-/// the tags: [`is_format_char`], the table `nika-display` escapes with)
-/// becomes U+FFFD, so an adapter can neither move the cursor, forge a row nor
-/// reorder what the reader sees. serde escapes only C0 in a JSON string, so
-/// the JSON carries no adapter text but tokens and reasons cleaned here.
+/// Text as it reaches the terminal or the JSON: the kernel's one fold for
+/// received names ([`received::shown`]). Each control character (C0, DEL and C1:
+/// an escape sequence, a carriage return, a CSI) and each invisible character
+/// (the bidirectional overrides, the zero-width characters, the tags, a set
+/// that holds every one `nika-display` escapes) becomes U+FFFD, so an adapter
+/// can neither move the cursor, forge a row nor reorder what the reader sees.
+/// serde escapes only C0 in a JSON string, so the JSON carries no adapter
+/// text but tokens and reasons cleaned here. `nika mcp approve` prints a
+/// server's tool names through the same fold.
 fn shown(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() || is_format_char(c) {
-                '\u{fffd}'
-            } else {
-                c
-            }
-        })
-        .collect()
+    received::shown(text)
 }
 
 /// The model the session holds when nothing is selected, when it states one

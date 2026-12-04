@@ -1025,8 +1025,10 @@ fn quoted_question(message: &str) -> Option<String> {
 /// words unseen (the zero-width characters) or carry hidden text (the tags).
 /// The run's fold of received words (`nika_kernel::ai::text::invisible`)
 /// drops every one of them, so a notice line the run recorded prints here; a
-/// test on each side pins the same sample list. `nika doctor --seats` cleans
-/// what an adapter wrote with this same table.
+/// test on each side pins the same sample list. `nika doctor --seats` and
+/// `nika mcp approve` clean what they print with that kernel fold
+/// (`nika_kernel::ai::text::shown`), whose set holds every character of this
+/// table and the variation selectors besides.
 #[must_use]
 pub fn is_format_char(c: char) -> bool {
     matches!(

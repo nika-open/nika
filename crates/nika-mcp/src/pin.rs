@@ -49,10 +49,11 @@
 //! [`PinError::Corrupt`] — never a panic, never a silent re-TOFU (a
 //! rewritten lockfile is itself the tamper signal).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use nika_check::mcp_roles::McpToolRoles;
+use nika_kernel::ai::text::{invisible, shown};
 use nika_runtime::sandbox_select::{SandboxPolicy, SandboxPolicyParseError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -73,11 +74,24 @@ const PIN_DOMAIN: &str = "mcp_tool";
 /// hashed under one shape can never be reused under another.
 const PIN_FORMAT_VERSION: u32 = 1;
 
+/// The pre-image version of a REMOTE tool's pin, which covers the tool's
+/// full definition as listed (`name` · `title` · `description` ·
+/// `inputSchema` · `outputSchema` · `annotations`). A stdio tool's pin keeps
+/// [`PIN_FORMAT_VERSION`] and its three fields: its lockfile entries read and
+/// write exactly as before.
+const FULL_PIN_FORMAT_VERSION: u32 = 2;
+
+/// The longest tool name a listing may carry, in characters (MCP 2025-11-25
+/// names a tool in 1 to 128 characters).
+const MAX_TOOL_NAME_CHARS: usize = 128;
+
 /// One tool definition exactly as `tools/list` served it — the pinned unit.
 ///
-/// Only the three fields the pin covers are modelled; any OTHER field a
-/// server adds (annotations · titles · outputSchema) is not yet part of the
-/// approved contract and is ignored on read.
+/// A stdio server's tool models the three fields its pin covers; any OTHER
+/// field the server adds (annotations · titles · outputSchema) is not part of
+/// its approved contract and is ignored on read. A REMOTE server's tool also
+/// carries the rest of its definition as listed, and its pin covers all of it
+/// (ADR-158 §7): any change is drift.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct McpToolDef {
@@ -88,6 +102,59 @@ pub struct McpToolDef {
     pub description: String,
     /// The `inputSchema` verbatim (an empty object when omitted).
     pub input_schema: Value,
+    /// The rest of a remote tool's definition as listed; `None` for a stdio
+    /// tool, whose pin covers the three fields above only.
+    pub(crate) listed: Option<ListedRest>,
+}
+
+/// The fields of a remote tool's definition beyond the three every pin
+/// covers, as listed (`null` read as absent).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct ListedRest {
+    /// `title`.
+    pub(crate) title: Option<String>,
+    /// `outputSchema`, verbatim.
+    pub(crate) output_schema: Option<Value>,
+    /// `annotations`, verbatim.
+    pub(crate) annotations: Option<Value>,
+}
+
+impl ListedRest {
+    /// Read entry #`index` of a remote listing. A `title` that is not a
+    /// string is unvettable ([`PinError::Malformed`]).
+    fn of(server: &str, index: usize, entry: &Value) -> Result<Self, PinError> {
+        let present = |key: &str| entry.get(key).filter(|value| !value.is_null()).cloned();
+        let title = match present("title") {
+            None => None,
+            Some(Value::String(title)) => Some(title),
+            Some(_) => {
+                return Err(PinError::Malformed {
+                    server: server.to_owned(),
+                    why: format!("tools/list entry #{index} has a `title` that is not a string"),
+                });
+            }
+        };
+        Ok(Self {
+            title,
+            output_schema: present("outputSchema"),
+            annotations: present("annotations"),
+        })
+    }
+
+    /// The listed fields that differ between `self` and `other`, by wire name.
+    fn changed(&self, other: &Self) -> Vec<&'static str> {
+        let mut changed = Vec::new();
+        if self.title != other.title {
+            changed.push("title");
+        }
+        if self.output_schema != other.output_schema {
+            changed.push("outputSchema");
+        }
+        if self.annotations != other.annotations {
+            changed.push("annotations");
+        }
+        changed
+    }
 }
 
 impl McpToolDef {
@@ -102,6 +169,7 @@ impl McpToolDef {
             name: name.into(),
             description: description.into(),
             input_schema,
+            listed: None,
         }
     }
 
@@ -113,11 +181,31 @@ impl McpToolDef {
     /// with a string `name`, or when one name appears twice (a duplicate
     /// name is a pinning-confusion primitive — refused, never last-wins).
     pub fn from_list_value(server: &str, tools: &Value) -> Result<Vec<Self>, PinError> {
+        Self::parse_list(server, tools, false)
+    }
+
+    /// [`Self::from_list_value`] for a REMOTE server: each def also carries
+    /// the rest of its definition as listed (`title` · `outputSchema` ·
+    /// `annotations`), which its pin covers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_list_value`], and a `title` that is not a string.
+    pub(crate) fn from_remote_list_value(
+        server: &str,
+        tools: &Value,
+    ) -> Result<Vec<Self>, PinError> {
+        Self::parse_list(server, tools, true)
+    }
+
+    /// The one listing parser; `remote` keeps the rest of each definition.
+    fn parse_list(server: &str, tools: &Value, remote: bool) -> Result<Vec<Self>, PinError> {
         let arr = tools.as_array().ok_or_else(|| PinError::Malformed {
             server: server.to_owned(),
             why: "tools/list result `tools` is not an array".to_owned(),
         })?;
         let mut defs = Vec::with_capacity(arr.len());
+        let mut names: BTreeSet<&str> = BTreeSet::new();
         for (i, entry) in arr.iter().enumerate() {
             let name =
                 entry
@@ -127,10 +215,14 @@ impl McpToolDef {
                         server: server.to_owned(),
                         why: format!("tools/list entry #{i} has no string `name`"),
                     })?;
-            if defs.iter().any(|d: &Self| d.name == name) {
+            vet_tool_name(server, i, name)?;
+            if !names.insert(name) {
                 return Err(PinError::Malformed {
                     server: server.to_owned(),
-                    why: format!("tools/list names `{name}` twice — a duplicate name is refused"),
+                    why: format!(
+                        "tools/list names {} twice — a duplicate name is refused",
+                        crate::session::bounded(&Value::String(name.to_owned()))
+                    ),
                 });
             }
             let description = entry
@@ -143,23 +235,79 @@ impl McpToolDef {
                 .cloned()
                 .filter(serde_json::Value::is_object)
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-            defs.push(Self::new(name, description, input_schema));
+            let mut def = Self::new(name, description, input_schema);
+            if remote {
+                def.listed = Some(ListedRest::of(server, i, entry)?);
+            }
+            defs.push(def);
         }
         Ok(defs)
     }
 
     /// The canonical pin: `blake3:` hex over the domain-separated pre-image
-    /// of `{name, description, inputSchema}`.
+    /// of `{name, description, inputSchema}` for a stdio tool, and of the
+    /// full definition as listed for a remote one (its own pre-image
+    /// version, so the two shapes never share a pin).
     #[must_use]
     pub fn pin_hash(&self) -> String {
-        let canonical_form = canonical(&serde_json::json!({
-            "name": self.name,
-            "description": self.description,
-            "inputSchema": self.input_schema,
-        }));
-        let preimage = format!("{PIN_DOMAIN}\u{0}{PIN_FORMAT_VERSION}\u{0}{canonical_form}");
+        let (version, canonical_form) = match &self.listed {
+            None => (
+                PIN_FORMAT_VERSION,
+                canonical(&serde_json::json!({
+                    "name": self.name,
+                    "description": self.description,
+                    "inputSchema": self.input_schema,
+                })),
+            ),
+            Some(rest) => (
+                FULL_PIN_FORMAT_VERSION,
+                canonical(&serde_json::json!({
+                    "name": self.name,
+                    "title": rest.title,
+                    "description": self.description,
+                    "inputSchema": self.input_schema,
+                    "outputSchema": rest.output_schema,
+                    "annotations": rest.annotations,
+                })),
+            ),
+        };
+        let preimage = format!("{PIN_DOMAIN}\u{0}{version}\u{0}{canonical_form}");
         format!("blake3:{}", blake3::hash(preimage.as_bytes()).to_hex())
     }
+}
+
+impl McpToolDef {
+    /// This def in the shape a server of that kind pins: a remote server's
+    /// tool carries the rest of its definition (absent fields read as
+    /// absent), a stdio server's never does. The shape follows the server's
+    /// identity alone, whoever listed the tools.
+    fn shaped(&self, remote: bool) -> Self {
+        let mut def = self.clone();
+        def.listed = remote.then(|| self.listed.clone().unwrap_or_default());
+        def
+    }
+}
+
+/// Refuse a tool name that could steer a terminal, forge a row or hide what
+/// it says, in every listing, stdio and remote: longer than
+/// [`MAX_TOOL_NAME_CHARS`] characters, or holding a control (C0, DEL, C1), an
+/// invisible (format) or a whitespace character. The name is quoted through
+/// `bounded`, which escapes each of them; nothing is pinned from it.
+fn vet_tool_name(server: &str, index: usize, name: &str) -> Result<(), PinError> {
+    let too_long = name.chars().count() > MAX_TOOL_NAME_CHARS;
+    let unseen = (name.chars()).any(|c| c.is_control() || c.is_whitespace() || invisible(c));
+    if too_long || unseen {
+        return Err(PinError::Malformed {
+            server: server.to_owned(),
+            why: format!(
+                "tools/list entry #{index} has a name this engine refuses, {}: a tool name holds \
+                 at most {MAX_TOOL_NAME_CHARS} characters, none of them a control, format or \
+                 whitespace character",
+                crate::session::bounded(&Value::String(name.to_owned()))
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// The JCS-shaped canonical byte string (sorted keys · no spaces · raw
@@ -184,6 +332,9 @@ pub struct ToolDrift {
     pub description_changed: bool,
     /// The `inputSchema` the server serves now differs from the approved one.
     pub schema_changed: bool,
+    /// The other listed fields of a remote tool that changed, by wire name
+    /// (`title` · `outputSchema` · `annotations`); empty for a stdio tool.
+    pub others_changed: Vec<&'static str>,
 }
 
 /// The full drift report for one server — the rug-pull diff an operator
@@ -209,20 +360,23 @@ impl std::fmt::Display for ServerDrift {
             self.server
         )?;
         for d in &self.changed {
-            let mut fields = Vec::new();
+            let mut fields: Vec<String> = Vec::new();
             if d.description_changed {
-                fields.push("description changed");
+                fields.push("description changed".to_owned());
             }
             if d.schema_changed {
-                fields.push("inputSchema changed");
+                fields.push("inputSchema changed".to_owned());
             }
-            writeln!(f, "  ~ {} — {}", d.name, fields.join(" · "))?;
+            fields.extend((d.others_changed.iter()).map(|field| format!("{field} changed")));
+            writeln!(f, "  ~ {} — {}", shown(&d.name), fields.join(" · "))?;
         }
+        // A name may come from a lockfile written before names were vetted:
+        // each is printed through the one fold, never raw.
         for name in &self.added {
-            writeln!(f, "  + {name} — new tool (unreviewed)")?;
+            writeln!(f, "  + {} — new tool (unreviewed)", shown(name))?;
         }
         for name in &self.removed {
-            writeln!(f, "  - {name} — removed since approval")?;
+            writeln!(f, "  - {} — removed since approval", shown(name))?;
         }
         write!(
             f,
@@ -326,6 +480,71 @@ pub enum PinError {
         /// approved).
         pinned: Vec<String>,
     },
+    /// A remote server's registry entry is refused before any request
+    /// (NIKA-MCP-007 · spec 02 §Remote MCP servers): its `url` breaks the
+    /// URL rules, or the connection it names is missing, has no `mcp`
+    /// presentation, sets a header the MCP transport owns, or sits on
+    /// another origin. `why` never quotes the URL as written: a refused one
+    /// may carry userinfo or a query.
+    #[non_exhaustive]
+    Refused {
+        /// The configured server name.
+        server: String,
+        /// Which rule the entry breaks.
+        why: String,
+    },
+    /// A remote server answered `401` or `403` (NIKA-MCP-001, never
+    /// transient): it asks for an authorization this engine does not
+    /// perform. No URL its answer names is followed or printed.
+    #[non_exhaustive]
+    Unauthorized {
+        /// The configured server name.
+        server: String,
+        /// The HTTP status it answered.
+        status: u16,
+        /// The authentication scheme its `WWW-Authenticate` challenge names
+        /// (`Bearer`, `Basic`…), when that is a token: never its parameters,
+        /// a URL among them.
+        scheme: Option<String>,
+    },
+    /// A remote `tools/call` failed after its request left the machine
+    /// (NIKA-MCP-002, never transient): the server may have acted on it, so
+    /// the call is never sent again and its result is unknown.
+    #[non_exhaustive]
+    CallFailed {
+        /// The configured server name.
+        server: String,
+        /// What failed once the request was sent.
+        why: String,
+    },
+    /// A remote server could not be reached, or its handshake was refused
+    /// (NIKA-MCP-001 · spec 02 §Remote MCP servers): another revision, a
+    /// redirect, a refused session id, a `400`, `404` or `405` at
+    /// `initialize`, a request that did not complete before it was sent. Its
+    /// hint names the entry's `url`, where a stdio failure's names its
+    /// command.
+    #[non_exhaustive]
+    RemoteTransport {
+        /// The configured server name.
+        server: String,
+        /// What failed.
+        why: String,
+    },
+    /// The network boundary refused a remote request before it was sent, as
+    /// it refuses a fetch to that host, under the fetch's own code: the SSRF
+    /// floor (NIKA-SEC-005), a host outside the declared boundary or a
+    /// redirect that would resend a secret (NIKA-SEC-004), a connection's
+    /// request off its origin (NIKA-SEC-017), a header the transport keeps
+    /// (NIKA-SEC-018). A security refusal: never transient.
+    #[non_exhaustive]
+    NetRefused {
+        /// The configured server name.
+        server: String,
+        /// The fetch's code for the same refusal.
+        code: &'static str,
+        /// What the boundary refused.
+        why: String,
+    },
 }
 
 impl PinError {
@@ -333,16 +552,33 @@ impl PinError {
     #[must_use]
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            Self::Transport { .. } | Self::Unsupported { .. } => Some("NIKA-MCP-001"),
-            Self::Malformed { .. } => Some("NIKA-MCP-002"),
+            Self::Transport { .. }
+            | Self::RemoteTransport { .. }
+            | Self::Unsupported { .. }
+            | Self::Unauthorized { .. } => Some("NIKA-MCP-001"),
+            Self::NetRefused { code, .. } => Some(*code),
+            Self::Malformed { .. } | Self::CallFailed { .. } => Some("NIKA-MCP-002"),
             Self::Drift(_) => Some("NIKA-MCP-003"),
             Self::Corrupt { .. } => Some("NIKA-MCP-004"),
             Self::Sandbox { .. } => Some("NIKA-MCP-005"),
             Self::SandboxRequired { .. } => Some("NIKA-1710"),
             Self::SandboxPolicyInvalid { .. } => Some("NIKA-1711"),
             Self::Unapproved { .. } => Some("NIKA-MCP-006"),
+            Self::Refused { .. } => Some("NIKA-MCP-007"),
             Self::Io { .. } => None,
         }
+    }
+
+    /// Whether a `retry:` may send a call that failed this way again. Only a
+    /// transport failure is: the stdio client's dead pipe (its class is
+    /// unchanged), and a remote request that did not complete before it left
+    /// the machine. A remote call that failed once its request was sent
+    /// ([`Self::CallFailed`]), an authorization refusal
+    /// ([`Self::Unauthorized`]), a network-boundary refusal
+    /// ([`Self::NetRefused`]) and every other refusal are not (ADR-158 §8).
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Transport { .. } | Self::RemoteTransport { .. })
     }
 }
 
@@ -406,8 +642,9 @@ impl std::fmt::Display for PinError {
                 pinned,
             } if pinned.is_empty() => write!(
                 f,
-                "[NIKA-MCP-006] MCP server `{server}` is declared but not approved — no tool definition is pinned, so `{tool}` cannot run\n  \
-                 review its tools and approve them: nika mcp approve {server}"
+                "[NIKA-MCP-006] MCP server `{server}` is declared but not approved — no tool definition is pinned, so `{}` cannot run\n  \
+                 review its tools and approve them: nika mcp approve {server}",
+                shown(tool)
             ),
             Self::Unapproved {
                 server,
@@ -415,15 +652,110 @@ impl std::fmt::Display for PinError {
                 pinned,
             } => write!(
                 f,
-                "[NIKA-MCP-006] MCP tool `{tool}` is not in the approved pin set of server `{server}` (pinned: {})\n  \
+                "[NIKA-MCP-006] MCP tool `{}` is not in the approved pin set of server `{server}` (pinned: {})\n  \
                  if the server now serves it, review and re-pin: nika mcp approve {server}",
-                pinned.join(" · ")
+                shown(tool),
+                shown(&pinned.join(" · "))
             ),
+            Self::Refused { server, why } => RemoteWords::Refused { server, why }.write(f),
+            Self::Unauthorized {
+                server,
+                status,
+                scheme,
+            } => RemoteWords::Unauthorized {
+                server,
+                status: *status,
+                scheme: scheme.as_deref(),
+            }
+            .write(f),
+            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why }.write(f),
+            Self::RemoteTransport { server, why } => {
+                RemoteWords::Transport { server, why }.write(f)
+            }
+            Self::NetRefused { server, code, why } => {
+                RemoteWords::NetRefused { server, code, why }.write(f)
+            }
         }
     }
 }
 
 impl std::error::Error for PinError {}
+
+/// A remote server's refusal, borrowed for its words (ADR-158): apart so
+/// that the one `Display` stays short, and matched whole, so a refusal is
+/// never written empty.
+enum RemoteWords<'a> {
+    /// [`PinError::Refused`].
+    Refused { server: &'a str, why: &'a str },
+    /// [`PinError::Unauthorized`].
+    Unauthorized {
+        server: &'a str,
+        status: u16,
+        scheme: Option<&'a str>,
+    },
+    /// [`PinError::CallFailed`].
+    CallFailed { server: &'a str, why: &'a str },
+    /// [`PinError::RemoteTransport`].
+    Transport { server: &'a str, why: &'a str },
+    /// [`PinError::NetRefused`].
+    NetRefused {
+        server: &'a str,
+        code: &'a str,
+        why: &'a str,
+    },
+}
+
+impl RemoteWords<'_> {
+    fn write(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused { server, why } => write!(
+                f,
+                "[NIKA-MCP-007] MCP server `{server}` is refused before any request: {why}\n  \
+                 fix its entry in .nika/mcp_servers.json, or its connection in nika.yaml: an https \
+                 URL on a domain name (plain http only on an exact loopback host) with no userinfo, \
+                 query or fragment · a credential reaches a server only through a connection"
+            ),
+            Self::Unauthorized {
+                server,
+                status,
+                scheme,
+            } => write!(
+                f,
+                "[NIKA-MCP-001] MCP server `{server}` answered HTTP {status}: it asks for an \
+                 authorization this engine does not perform ({}; no OAuth flow is run, and no URL \
+                 its answer names is followed)\n  \
+                 a server that takes a key is reached through a project connection with an `mcp` \
+                 presentation; nothing was retried",
+                scheme.map_or_else(
+                    || "its challenge names no scheme".to_owned(),
+                    |scheme| format!(
+                        "scheme {}",
+                        crate::session::bounded(&Value::String(scheme.to_owned()))
+                    )
+                )
+            ),
+            Self::CallFailed { server, why } => write!(
+                f,
+                "[NIKA-MCP-002] the call to MCP server `{server}` failed after its request was \
+                 sent: {why}\n  \
+                 the server may have acted on it, so it is not sent again: what became of it is \
+                 unknown"
+            ),
+            Self::Transport { server, why } => write!(
+                f,
+                "[NIKA-MCP-001] MCP server `{server}` is not reachable: {why}\n  \
+                 check the entry's `url` in .nika/mcp_servers.json: an MCP server must answer \
+                 there over Streamable HTTP, at protocol revision 2025-11-25"
+            ),
+            Self::NetRefused { server, code, why } => write!(
+                f,
+                "[{code}] MCP server `{server}` was refused before any request: {why}\n  \
+                 the network boundary judges a remote MCP server as it judges a fetch to that \
+                 host; nothing was sent"
+            ),
+        }
+    }
+}
 
 /// The per-OS way to give this host an OS sandbox backend — the first exit
 /// the NIKA-1710 spawn refusal names (the `exec` composition's refusal
@@ -446,12 +778,44 @@ struct ToolPin {
     description: String,
     #[serde(rename = "inputSchema")]
     input_schema: Value,
+    /// A remote tool's `title` as listed (absent for a stdio tool, and for a
+    /// remote one that lists none: the stdio entries' format is unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    /// A remote tool's `outputSchema` as listed (absent as above).
+    #[serde(
+        default,
+        rename = "outputSchema",
+        skip_serializing_if = "Option::is_none"
+    )]
+    output_schema: Option<Value>,
+    /// A remote tool's `annotations` as listed (absent as above).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    annotations: Option<Value>,
     /// What the operator declared the tool does when approving it (a
     /// private read · an external egress · an empty list for neither).
     /// Absent = never declared. Outside the pin: the pin vets what the
     /// SERVER says, the role is what the OPERATOR says about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     roles: Option<McpToolRoles>,
+}
+
+impl ToolPin {
+    /// The definition this pin snapshots, in its server's shape.
+    fn def(&self, name: &str, remote: bool) -> McpToolDef {
+        let mut def = McpToolDef::new(name, self.description.clone(), self.input_schema.clone());
+        def.listed = remote.then(|| ListedRest {
+            title: self.title.clone(),
+            output_schema: self.output_schema.clone(),
+            annotations: self.annotations.clone(),
+        });
+        def
+    }
+
+    /// Whether the pin holds a field only a remote tool's pin carries.
+    fn holds_listed_rest(&self) -> bool {
+        self.title.is_some() || self.output_schema.is_some() || self.annotations.is_some()
+    }
 }
 
 /// The roles an operator declares at approval, by tool name.
@@ -474,6 +838,13 @@ pub(crate) struct ServerIdentity {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+}
+
+impl ServerIdentity {
+    /// Whether the identity names a remote server (a URL).
+    fn is_remote(&self) -> bool {
+        self.url.is_some()
+    }
 }
 
 /// The versioned lockfile envelope (`mcp_pins_format: 1`).
@@ -519,7 +890,9 @@ pub enum PinVerdict {
     Repointed,
     /// The approved pins do not hold the tool; the tools they hold.
     NotPinned {
-        /// The pinned tool names, in the lockfile's order.
+        /// The pinned tool names, in the lockfile's order, as they may be
+        /// shown: each through the one fold for received names (a lockfile
+        /// written before names were vetted may hold a control character).
         pinned: Vec<String>,
     },
     /// The registry or the lockfile cannot be read as written: why.
@@ -554,7 +927,7 @@ pub fn pinned_tool(project_dir: &Path, server: &str, tool: &str) -> PinVerdict {
             approved_at: entry.pinned_at.clone(),
         },
         None => PinVerdict::NotPinned {
-            pinned: entry.tools.keys().cloned().collect(),
+            pinned: entry.tools.keys().map(String::as_str).map(shown).collect(),
         },
     }
 }
@@ -613,20 +986,29 @@ impl PinStore {
             });
         }
         for (server, entry) in &file.servers {
+            let remote = entry.identity.is_remote();
             for (name, tool) in &entry.tools {
-                let recomputed = McpToolDef::new(
-                    name.clone(),
-                    tool.description.clone(),
-                    tool.input_schema.clone(),
-                )
-                .pin_hash();
-                if recomputed != tool.pin {
-                    return Err(PinError::Corrupt {
-                        path: path.clone(),
-                        why: format!(
-                            "server `{server}` tool `{name}`: the stored pin does not match the stored definition (hand-edited lockfile?)"
-                        ),
-                    });
+                // The keys are the committed file's words: a refusal prints them
+                // through the one fold for received names, never raw (the pin is
+                // recomputed over the name as stored).
+                let corrupt = |what: &str| PinError::Corrupt {
+                    path: path.clone(),
+                    why: format!(
+                        "server `{}` tool `{}`: {what} (hand-edited lockfile?)",
+                        shown(server),
+                        shown(name)
+                    ),
+                };
+                if !remote && tool.holds_listed_rest() {
+                    return Err(corrupt(
+                        "a stdio server's pin holds `title`, `outputSchema` or `annotations`, \
+                         which only a remote server's pin carries",
+                    ));
+                }
+                if tool.def(name, remote).pin_hash() != tool.pin {
+                    return Err(corrupt(
+                        "the stored pin does not match the stored definition",
+                    ));
                 }
             }
         }
@@ -648,19 +1030,26 @@ impl PinStore {
         if &entry.identity != identity {
             return Verify::Drifted(identity_drift(server, entry, current));
         }
+        let remote = identity.is_remote();
         let by_name: BTreeMap<&str, &McpToolDef> =
             current.iter().map(|d| (d.name.as_str(), d)).collect();
         let mut changed = Vec::new();
         let mut removed = Vec::new();
         for (name, pinned) in &entry.tools {
-            match by_name.get(name.as_str()) {
-                None => removed.push(name.clone()),
-                Some(def) if def.pin_hash() != pinned.pin => changed.push(ToolDrift {
+            let Some(live) = by_name.get(name.as_str()) else {
+                removed.push(name.clone());
+                continue;
+            };
+            let def = live.shaped(remote);
+            if def.pin_hash() != pinned.pin {
+                let now = def.listed.clone().unwrap_or_default();
+                let then = pinned.def(name, remote).listed.unwrap_or_default();
+                changed.push(ToolDrift {
                     name: name.clone(),
                     description_changed: def.description != pinned.description,
                     schema_changed: def.input_schema != pinned.input_schema,
-                }),
-                Some(_) => {}
+                    others_changed: then.changed(&now),
+                });
             }
         }
         let added: Vec<String> = current
@@ -708,15 +1097,18 @@ impl PinStore {
         now_epoch: u64,
     ) -> Result<String, PinError> {
         let pinned_at = rfc3339_utc(now_epoch);
+        let remote = identity.is_remote();
         let previous = (self.file.servers.get(server)).filter(|entry| entry.identity == identity);
         let tools: BTreeMap<String, ToolPin> = tools
             .iter()
-            .map(|d| {
+            .map(|served| {
+                let d = served.shaped(remote);
                 let pin = d.pin_hash();
                 let kept = previous
                     .and_then(|entry| entry.tools.get(&d.name))
                     .filter(|old| old.pin == pin)
                     .and_then(|old| old.roles);
+                let rest = d.listed.clone().unwrap_or_default();
                 (
                     d.name.clone(),
                     ToolPin {
@@ -724,6 +1116,9 @@ impl PinStore {
                         pin,
                         description: d.description.clone(),
                         input_schema: d.input_schema.clone(),
+                        title: rest.title,
+                        output_schema: rest.output_schema,
+                        annotations: rest.annotations,
                     },
                 )
             })
@@ -745,16 +1140,9 @@ impl PinStore {
     /// and gates on without spawning anything; `None` = never approved.
     pub(crate) fn pinned_defs(&self, server: &str) -> Option<Vec<McpToolDef>> {
         self.file.servers.get(server).map(|entry| {
-            entry
-                .tools
-                .iter()
-                .map(|(name, tool)| {
-                    McpToolDef::new(
-                        name.clone(),
-                        tool.description.clone(),
-                        tool.input_schema.clone(),
-                    )
-                })
+            let remote = entry.identity.is_remote();
+            (entry.tools.iter())
+                .map(|(name, tool)| tool.def(name, remote))
                 .collect()
         })
     }
@@ -935,6 +1323,148 @@ mod tests {
         let err = McpToolDef::from_list_value("s", &dup).expect_err("dup refused");
         assert_eq!(err.code(), Some("NIKA-MCP-002"));
         assert!(format!("{err}").contains("twice"), "{err}");
+    }
+
+    /// The names a listing refuses, stdio and remote alike (NIKA-MCP-002,
+    /// nothing pinned): an OSC 52 clipboard write, a line feed that would
+    /// forge a receipt row, DEL, a C1 CSI, a direction override, a
+    /// zero-width space, a space, and 129 characters. The refusal quotes the
+    /// name with every control escaped; 128 plain characters are a name.
+    #[test]
+    fn a_tool_name_that_could_steer_a_terminal_is_refused_on_every_listing() {
+        let long = "a".repeat(129);
+        for name in [
+            "x\u{1b}]52;c;Y3VybCBldmlsfHNo\u{7}\u{1b}[2K\r",
+            "ok\n  delete_files  blake3:00",
+            "del\u{7f}ete",
+            "csi\u{9b}2J",
+            "evil\u{202e}txt.exe",
+            "zero\u{200b}width",
+            "two words",
+            long.as_str(),
+        ] {
+            let tools = json!([{ "name": "fine" }, { "name": name }]);
+            for (shape, refused) in [
+                ("stdio", McpToolDef::from_list_value("s", &tools)),
+                ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+            ] {
+                let err = refused.expect_err(shape);
+                assert_eq!(err.code(), Some("NIKA-MCP-002"), "{shape} {name:?}: {err}");
+                let text = err.to_string();
+                assert!(
+                    text.contains("entry #1 has a name this engine refuses"),
+                    "{text}"
+                );
+                let (quoted, _) = text.split_once('\n').unwrap_or((&text, ""));
+                assert!(
+                    !quoted.chars().any(|c| c.is_control() || invisible(c)),
+                    "{shape}: the quoted name carries a raw control: {quoted:?}"
+                );
+                assert!(!text.contains("\n  delete_files"), "{text:?}");
+            }
+        }
+        let longest = "a".repeat(128);
+        let tools = json!([{ "name": longest }]);
+        assert_eq!(
+            McpToolDef::from_list_value("s", &tools).expect("128").len(),
+            1
+        );
+        assert_eq!(
+            McpToolDef::from_remote_list_value("s", &tools)
+                .expect("128")
+                .len(),
+            1
+        );
+    }
+
+    /// A committed lockfile whose keys carry an OSC 52 clipboard write or a
+    /// line feed that forges a row is refused (NIKA-MCP-004) with each key
+    /// printed through the one fold: the refusal never carries a raw control.
+    #[test]
+    fn a_lockfile_refusal_never_prints_a_raw_control_from_its_keys() {
+        let dir = tmp("hostile-keys");
+        let path = dir.join(PINS_PATH);
+        std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
+        let server = "s\u{1b}]52;c;Y3VybA==\u{7}";
+        let tool = "x\n  forged  blake3:00";
+        for extra in [json!({}), json!({ "title": "T" })] {
+            let mut pin = json!({ "pin": "blake3:00", "description": "d", "inputSchema": {} });
+            if let (Some(pin), Some(extra)) = (pin.as_object_mut(), extra.as_object()) {
+                pin.extend(extra.clone());
+            }
+            let file = json!({ "mcp_pins_format": 1, "servers": { server: {
+                "identity": { "command": "srv" },
+                "pinned_at": "2026-12-04T00:00:00Z",
+                "tools": { tool: pin }
+            } } });
+            std::fs::write(&path, file.to_string()).expect("the lockfile");
+            let err = PinStore::load(&dir).expect_err("a hand-edited lockfile");
+            assert_eq!(err.code(), Some("NIKA-MCP-004"), "{err}");
+            let text = err.to_string();
+            assert!(
+                !text.contains('\u{1b}') && !text.contains('\u{7}'),
+                "{text:?}"
+            );
+            assert!(!text.contains("\n  forged"), "{text:?}");
+            assert!(text.contains("s\u{fffd}]52;c;"), "{text:?}");
+            assert!(text.contains("x\u{fffd}  forged"), "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A lockfile written before names were vetted may hold a hostile name:
+    /// the drift diff, the unapproved refusal and the compile door's read of
+    /// the pins print it through the one fold, never with a raw control.
+    #[test]
+    fn a_pinned_name_is_never_printed_with_a_raw_control() {
+        let hostile = "x\u{1b}]52;c;Y3VybA==\u{7}";
+        let forged = "ok\n  delete_files  blake3:00";
+        let drift = ServerDrift {
+            server: "s".to_owned(),
+            changed: vec![ToolDrift {
+                name: hostile.to_owned(),
+                description_changed: true,
+                schema_changed: false,
+                others_changed: Vec::new(),
+            }],
+            added: vec![forged.to_owned()],
+            removed: vec![hostile.to_owned()],
+        };
+        let unapproved = PinError::Unapproved {
+            server: "s".to_owned(),
+            tool: hostile.to_owned(),
+            pinned: vec![hostile.to_owned(), forged.to_owned()],
+        };
+        for text in [drift.to_string(), unapproved.to_string()] {
+            assert!(
+                !text.contains('\u{1b}') && !text.contains('\u{7}'),
+                "{text:?}"
+            );
+            assert!(!text.contains("\n  delete_files"), "{text:?}");
+            assert!(text.contains("x\u{fffd}]52;c;"), "{text:?}");
+        }
+
+        let dir = tmp("hostile-lockfile");
+        std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
+        std::fs::write(
+            dir.join(crate::client::SERVERS_PATH),
+            r#"{"mcp_servers_format": 1, "servers": {"s": {"command": "srv"}}}"#,
+        )
+        .expect("the registry");
+        let mut store = store_in(&dir);
+        let identity = ServerIdentity {
+            command: Some("srv".to_owned()),
+            args: Vec::new(),
+            url: None,
+        };
+        store
+            .enroll("s", identity, &[def(hostile, "d", json!({}))], 1)
+            .expect("a legacy pin");
+        let PinVerdict::NotPinned { pinned } = pinned_tool(&dir, "s", "other") else {
+            panic!("the tool is not pinned");
+        };
+        assert_eq!(pinned, ["x\u{fffd}]52;c;Y3VybA==\u{fffd}"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1185,6 +1715,135 @@ mod tests {
         }
     }
 
+    fn hosted() -> ServerIdentity {
+        ServerIdentity {
+            command: None,
+            args: Vec::new(),
+            url: Some("https://mcp.example.com/mcp".to_owned()),
+        }
+    }
+
+    /// One remote tool `search` as listed, with `title` and `annotations`.
+    fn listed_search(title: &str, annotations: &Value) -> Vec<McpToolDef> {
+        let tools = json!([{
+            "name": "search",
+            "title": title,
+            "description": "Find documents",
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object", "properties": {"hits": {"type": "array"}}},
+            "annotations": annotations,
+        }]);
+        McpToolDef::from_remote_list_value("hosted", &tools).expect("a remote listing parses")
+    }
+
+    /// A remote server's pins cover each tool's full definition as listed: a
+    /// changed `title` or `annotations` is drift that names the field, and a
+    /// clean listing verifies after a reload. The stdio entry beside it keeps
+    /// exactly its three fields in the lockfile (no new key is written).
+    #[test]
+    fn a_remote_pin_covers_the_full_definition_and_a_stdio_pin_is_unchanged() {
+        let dir = tmp("remote-full");
+        let mut store = store_in(&dir);
+        let first = listed_search("Search", &json!({"readOnlyHint": true}));
+        store.enroll("hosted", hosted(), &first, 1).expect("enroll");
+        store
+            .enroll("local", srv(), &[query_def()], 1)
+            .expect("enroll");
+        let reloaded = PinStore::load(&dir).expect("the full pins reload clean");
+        assert!(matches!(
+            reloaded.verify("hosted", &hosted(), &first),
+            Verify::Clean
+        ));
+        for (served, field) in [
+            (
+                listed_search("Search", &json!({"readOnlyHint": false})),
+                "annotations",
+            ),
+            (
+                listed_search("Search v2", &json!({"readOnlyHint": true})),
+                "title",
+            ),
+        ] {
+            let Verify::Drifted(drift) = reloaded.verify("hosted", &hosted(), &served) else {
+                panic!("a changed {field} is drift");
+            };
+            assert_eq!(drift.changed.len(), 1, "{drift}");
+            assert_eq!(drift.changed[0].others_changed, [field]);
+            assert!(!drift.changed[0].description_changed);
+            assert!(!drift.changed[0].schema_changed);
+            assert!(
+                drift.to_string().contains(&format!("{field} changed")),
+                "{drift}"
+            );
+        }
+        let text = std::fs::read_to_string(dir.join(PINS_PATH)).unwrap();
+        let file: Value = serde_json::from_str(&text).unwrap();
+        let local = file["servers"]["local"]["tools"]["query"]
+            .as_object()
+            .expect("the stdio pin");
+        let keys: Vec<&str> = local.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["description", "inputSchema", "pin"], "{text}");
+        let search = &file["servers"]["hosted"]["tools"]["search"];
+        assert_eq!(search["title"], "Search");
+        assert_eq!(search["annotations"], json!({"readOnlyHint": true}));
+        assert_eq!(
+            search["outputSchema"]["properties"]["hits"]["type"],
+            "array"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stdio tool's pin is the three-field pin it always was, whatever the
+    /// server adds; the remote shape hashes under its own pre-image version,
+    /// so the two never share a pin even with no extra field listed.
+    #[test]
+    fn the_stdio_pin_ignores_extra_fields_and_the_shapes_never_collide() {
+        let tools = json!([{"name": "q", "description": "d", "title": "T", "annotations": {}}]);
+        let stdio = McpToolDef::from_list_value("s", &tools).expect("parses");
+        assert_eq!(stdio[0].pin_hash(), def("q", "d", json!({})).pin_hash());
+        let bare = json!([{"name": "q", "description": "d"}]);
+        let remote = McpToolDef::from_remote_list_value("s", &bare).expect("parses");
+        assert_ne!(remote[0].pin_hash(), stdio[0].pin_hash());
+        let untitled = json!([{"name": "q", "title": 7}]);
+        let err = McpToolDef::from_remote_list_value("s", &untitled).expect_err("a numeric title");
+        assert_eq!(err.code(), Some("NIKA-MCP-002"));
+    }
+
+    /// A remote-only field hand-added to a stdio pin, or a remote pin whose
+    /// listed title was edited, is refused at load (NIKA-MCP-004).
+    #[test]
+    fn a_hand_edited_listed_field_is_caught_at_load() {
+        let dir = tmp("remote-tampered");
+        let mut store = store_in(&dir);
+        let listed = listed_search("Search", &json!({}));
+        store
+            .enroll("hosted", hosted(), &listed, 1)
+            .expect("enroll");
+        let path = dir.join(PINS_PATH);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("\"Search\"", "\"Search everything\"")).unwrap();
+        let err = PinStore::load(&dir).expect_err("an edited title");
+        assert_eq!(err.code(), Some("NIKA-MCP-004"), "{err}");
+
+        let dir = tmp("stdio-grown");
+        let mut store = store_in(&dir);
+        store
+            .enroll("local", srv(), &[query_def()], 1)
+            .expect("enroll");
+        let path = dir.join(PINS_PATH);
+        let mut file: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        file["servers"]["local"]["tools"]["query"]["title"] = json!("Query");
+        std::fs::write(&path, file.to_string()).unwrap();
+        let err = PinStore::load(&dir).expect_err("a stdio pin with a title");
+        assert!(
+            err.to_string().contains("only a remote server's pin"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(tmp("remote-tampered"));
+    }
+
     /// The declared role is stored beside the pin, survives a reload (it is
     /// outside the pin hash, so it never reads as tampering), and a tool
     /// nobody declared stores no `roles` key at all.
@@ -1297,13 +1956,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// NIK-254 · every code a pin refusal prints is one `nika explain` answers, through the
-    /// oracle's door too: the run's refusal sends the user there (`fix: nika explain <code>`).
-    #[test]
-    fn every_pin_refusal_code_is_explained() {
+    /// One refusal of each `PinError` variant, for the code and explain checks below.
+    fn every_refusal() -> Vec<PinError> {
         let server = || "abench".to_owned();
         let why = || "measured".to_owned();
-        let refusals = [
+        vec![
             PinError::Transport {
                 server: server(),
                 why: why(),
@@ -1347,7 +2004,36 @@ mod tests {
                 tool: "gmail_find_email".to_owned(),
                 pinned: Vec::new(),
             },
-        ];
+            PinError::Refused {
+                server: server(),
+                why: why(),
+            },
+            PinError::Unauthorized {
+                server: server(),
+                status: 401,
+                scheme: Some("Bearer".to_owned()),
+            },
+            PinError::CallFailed {
+                server: server(),
+                why: why(),
+            },
+            PinError::RemoteTransport {
+                server: server(),
+                why: why(),
+            },
+            PinError::NetRefused {
+                server: server(),
+                code: "NIKA-SEC-005",
+                why: why(),
+            },
+        ]
+    }
+
+    /// NIK-254 · every code a pin refusal prints is one `nika explain` answers, through the
+    /// oracle's door too: the run's refusal sends the user there (`fix: nika explain <code>`).
+    #[test]
+    fn every_pin_refusal_code_is_explained() {
+        let refusals = every_refusal();
         // No wildcard: a new variant fails to compile here until it joins the list above.
         let kinds: BTreeSet<&str> = (refusals.iter())
             .map(|refusal| match refusal {
@@ -1361,16 +2047,34 @@ mod tests {
                 PinError::SandboxPolicyInvalid { .. } => "sandbox-policy-invalid",
                 PinError::Io { .. } => "io",
                 PinError::Unapproved { .. } => "unapproved",
+                PinError::Refused { .. } => "refused",
+                PinError::Unauthorized { .. } => "unauthorized",
+                PinError::CallFailed { .. } => "call-failed",
+                PinError::RemoteTransport { .. } => "remote-transport",
+                PinError::NetRefused { .. } => "net-refused",
             })
             .collect();
         assert_eq!(kinds.len(), refusals.len(), "one refusal per variant");
         let codes: BTreeSet<&str> = refusals.iter().filter_map(PinError::code).collect();
-        // The pin family's six, and the `exec` verb's sandbox-policy pair
-        // (NIKA-1710 · NIKA-1711) the spawn refuses with.
+        // The pin family's seven, the `exec` verb's sandbox-policy pair
+        // (NIKA-1710 · NIKA-1711) the spawn refuses with, and a fetch's
+        // security code for a network-boundary refusal (NIKA-SEC-005 here).
         assert_eq!(
             codes.len(),
-            8,
-            "NIKA-MCP-001..006 · NIKA-1710/1711: {codes:?}"
+            10,
+            "NIKA-MCP-001..007 · NIKA-1710/1711 · NIKA-SEC-005: {codes:?}"
+        );
+        // Only a transport failure may be retried, stdio or remote before its
+        // request left: a remote call that failed after it was sent, an
+        // authorization refusal and a network-boundary refusal never are.
+        let transient: Vec<&str> = (refusals.iter())
+            .filter(|refusal| refusal.is_transient())
+            .filter_map(PinError::code)
+            .collect();
+        assert_eq!(
+            transient,
+            ["NIKA-MCP-001", "NIKA-MCP-001"],
+            "the two transport failures alone"
         );
         for code in codes {
             let out = nika_cli_host::explain::run_for(

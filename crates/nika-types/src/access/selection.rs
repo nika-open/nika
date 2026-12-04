@@ -412,6 +412,28 @@ mod tests {
         assert_eq!(AccessFallback::parse("api"), None);
     }
 
+    /// The fallback's wire form is the word the file writes, and it reads
+    /// back to the same fallback.
+    #[test]
+    fn the_fallback_wire_form_is_the_file_word_and_reads_back() {
+        assert_eq!(AccessFallback::None.as_str(), "none");
+        assert_eq!(
+            AccessFallback::parse(AccessFallback::None.as_str()),
+            Some(AccessFallback::None)
+        );
+    }
+
+    /// A route alone or a protocol alone constrains the path; neither, the
+    /// resolution stays today's.
+    #[test]
+    fn a_route_alone_or_a_protocol_alone_selects_the_path() {
+        let route_only = AccessRequirement::new().with_via(Some("codex".into()));
+        assert!(route_only.selects_path());
+        let protocol_only = AccessRequirement::new().with_protocol(Some(AccessProtocol::Api));
+        assert!(protocol_only.selects_path());
+        assert!(!AccessRequirement::new().selects_path());
+    }
+
     #[test]
     fn the_requirement_keeps_a_stable_identity_without_its_fallback() {
         let req = AccessRequirement::new()

@@ -70,6 +70,14 @@ mod tests {
         );
     }
 
+    /// The directory is cut after its last `/`: a dotfile inside a directory
+    /// keeps its whole name, and a save at the root keeps its leading `/`.
+    #[test]
+    fn the_numbered_sibling_cuts_the_directory_after_its_last_slash() {
+        assert_eq!(harness_image_path("out/.hidden", 1), "out/.hidden-2");
+        assert_eq!(harness_image_path("/banner.png", 1), "/banner-2.png");
+    }
+
     #[test]
     fn a_save_names_one_path_per_image_the_client_can_deliver() {
         assert_eq!(

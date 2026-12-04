@@ -410,6 +410,32 @@ mod tests {
         assert!(!spend_with_meter(|u, n| u.cache_creation_tokens = n, Some(0)).has_signal());
     }
 
+    /// Attaching why each billed tool call is unpriced keeps the reasons in
+    /// call order and every field the spend already carried; the reasons
+    /// alone are a signal.
+    #[test]
+    fn attaching_the_unpriced_reasons_keeps_every_other_field() {
+        let spend = SpendOnFailure::new(
+            TokenUsage::new(3, 4),
+            Some(0.25),
+            Some("openai/gpt-4o".into()),
+        )
+        .with_tools_unpriced(alloc::vec![
+            UnpricedReason::SubscriptionQuota,
+            UnpricedReason::LocalTool,
+        ]);
+        assert_eq!(
+            spend.tools_unpriced,
+            [UnpricedReason::SubscriptionQuota, UnpricedReason::LocalTool]
+        );
+        assert_eq!(spend.usage, TokenUsage::new(3, 4));
+        assert_eq!(spend.tools_cost_usd, Some(0.25));
+        assert_eq!(spend.model_resolved.as_deref(), Some("openai/gpt-4o"));
+        let reasons_only =
+            SpendOnFailure::default().with_tools_unpriced(alloc::vec![UnpricedReason::LocalTool]);
+        assert!(reasons_only.has_signal());
+    }
+
     #[test]
     fn unpriced_reason_wire_strings_are_snake_case_and_distinct() {
         assert_eq!(UnpricedReason::LocalModel.as_str(), "local_model");

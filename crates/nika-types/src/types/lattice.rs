@@ -560,6 +560,19 @@ mod tests {
         assert!(assignable(&prim(Primitive::String), &NikaType::Unknown, &n));
     }
 
+    /// The `Unknown` test reads the types as written, before any name
+    /// resolves, as the spec's mirror does (`type_core.py` returns `a == b`
+    /// first): a name bound to `Unknown` is still a name, below and above
+    /// `Unknown` in neither direction.
+    #[test]
+    fn a_name_bound_to_unknown_is_not_unknown_in_the_order() {
+        let mut n = env();
+        n.insert("Blob".to_owned(), NikaType::Unknown);
+        let blob = NikaType::Ref("Blob".to_owned());
+        assert!(!subtype(&blob, &NikaType::Unknown, &n));
+        assert!(!subtype(&NikaType::Unknown, &blob, &n));
+    }
+
     #[test]
     fn consistency_is_symmetric_and_never_launders() {
         let n = env();

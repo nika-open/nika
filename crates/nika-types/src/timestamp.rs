@@ -423,17 +423,21 @@ mod tests {
     #[test]
     fn civil_from_days_known_dates() {
         // Pin Hinnant's algorithm against a table of known (days-since-epoch →
-        // Y-M-D) values spanning leap days, year/month boundaries, and the
-        // pre-1970 negative branch — exercises the era/yoe/mp/`mp<10` paths so
-        // an intermediate arithmetic mutation diverges on at least one row.
+        // Y-M-D) values spanning leap days, year/month boundaries, pre-1970
+        // days and the negative era (`z < 0`, before 0000-03-01) — exercises
+        // the era/yoe/mp/`mp<10` paths so an intermediate arithmetic mutation
+        // diverges on at least one row.
         let cases: &[(i64, (i64, u8, u8))] = &[
             (0, (1970, 1, 1)),       // epoch
-            (-1, (1969, 12, 31)),    // day before epoch (negative branch)
+            (-1, (1969, 12, 31)),    // day before epoch (negative days, z > 0)
             (59, (1970, 3, 1)),      // just past Feb in a non-leap year
             (11_016, (2000, 2, 29)), // leap day 2000
             (19_723, (2024, 1, 1)),  // year boundary
             (20_089, (2025, 1, 1)),  // next year boundary
             (20_560, (2026, 4, 17)), // a mid-year date (mp >= 10 path)
+            (-719_468, (0, 3, 1)),   // 0000-03-01: z = 0, the era boundary
+            (-719_469, (0, 2, 29)),  // z = -1, the negative era: year 0 is leap
+            (-719_835, (-1, 2, 28)), // a year earlier, a common year
         ];
         for &(days, expected) in cases {
             assert_eq!(civil_from_days(days), expected, "civil_from_days({days})");

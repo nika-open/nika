@@ -673,6 +673,89 @@ mod tests {
         }
     }
 
+    fn deletes(base: &str, target: &str) -> ArgvFloorRefusal {
+        ArgvFloorRefusal::RecursiveDelete {
+            base: base.into(),
+            target: target.into(),
+        }
+    }
+
+    /// `find`'s leading options are skipped, never read as start paths:
+    /// GNU `-D` takes a list of debug options as its operand, `-O<level>`
+    /// stands alone. The `-D` sits at index 1 and the `-O` at index 0,
+    /// where each skip's exact width decides the verdict.
+    #[test]
+    fn find_skips_its_debug_and_optimisation_options_before_the_start_paths() {
+        assert_eq!(
+            recursive_delete_refusal("find", &["-L", "-D", "tree", "/x", "-delete"]),
+            Some(deletes("find", "/x"))
+        );
+        assert_eq!(
+            recursive_delete_refusal("find", &["-L", "-D", "/x", "build", "-delete"]),
+            None,
+            "the operand of -D is a debug option list, never a start path"
+        );
+        assert_eq!(
+            recursive_delete_refusal("find", &["-O3", "/x", "-delete"]),
+            Some(deletes("find", "/x"))
+        );
+    }
+
+    /// The start paths end where the expression begins: at a word that
+    /// opens with `-`, at `(` or at `!`. A path inside the expression
+    /// (`-newer /etc/passwd`) is no start path, and find itself rejects a
+    /// path after `(` or `!` before it deletes anything.
+    #[test]
+    fn find_reads_its_expression_from_the_first_dash_word_paren_or_bang() {
+        for args in [
+            &["build", "-newer", "/etc/passwd", "-delete"][..],
+            &[".", "(", "/etc", ")", "-delete"],
+            &[".", "!", "/etc", "-delete"],
+        ] {
+            assert_eq!(recursive_delete_refusal("find", args), None, "{args:?}");
+        }
+        assert_eq!(
+            recursive_delete_refusal("find", &["/srv", "(", "-name", "x", ")", "-delete"]),
+            Some(deletes("find", "/srv"))
+        );
+    }
+
+    /// GNU `rm` takes an unambiguous prefix of `--recursive` (`--r`,
+    /// `--rec`). A long word that only starts with `r` is no option of
+    /// `rm` (`--rf` is a common slip for `-rf`), and rm refuses it before
+    /// it deletes anything.
+    #[test]
+    fn rm_reads_a_long_option_as_recursive_only_when_it_abbreviates_recursive() {
+        assert_eq!(
+            recursive_delete_refusal("rm", &["--r", "/x"]),
+            Some(deletes("rm", "/x"))
+        );
+        for slip in ["--rf", "--recursively"] {
+            assert_eq!(
+                recursive_delete_refusal("rm", &[slip, "/x"]),
+                None,
+                "{slip}"
+            );
+        }
+    }
+
+    /// `.` and empty segments do not descend, so `./..` climbs out of the
+    /// working directory exactly like `..`.
+    #[test]
+    fn a_dot_or_empty_segment_never_hides_a_climb_out_of_the_working_directory() {
+        for target in ["./..", "build/./../..", "build//../.."] {
+            assert_eq!(
+                recursive_delete_refusal("rm", &["-rf", target]),
+                Some(deletes("rm", target)),
+                "{target}"
+            );
+        }
+        assert_eq!(
+            recursive_delete_refusal("find", &["./..", "-delete"]),
+            Some(deletes("find", "./.."))
+        );
+    }
+
     #[test]
     fn recursive_delete_reason_names_the_target() {
         let refusal = recursive_delete_refusal("rm", &["-rf", "/x"]).expect("refused");
@@ -787,6 +870,28 @@ mod tests {
         // resumes after them, so the eval flag is still caught.
         assert!(refused("python3", &["-X", "faulthandler", "-c", "x"]));
         assert!(refused("node", &["--require", "ts-node", "-e", "x"]));
+    }
+
+    /// A value flag consumes its operand wherever it sits, so the walk
+    /// still reaches the eval flag or the script after it; a value flag
+    /// with no operand left names no script.
+    #[test]
+    fn the_eval_walk_skips_a_value_flag_operand_wherever_the_flag_sits() {
+        assert_eq!(
+            argv_floor_refusal("python3", &["-v", "-X", "dev", "-c", "x"]),
+            Some(ArgvFloorRefusal::InterpreterEval {
+                base: "python3".into(),
+            })
+        );
+        assert_eq!(
+            interpreter_script_operand("python3", &["-u", "-W", "ignore", "app.py"]),
+            Some("app.py")
+        );
+        assert_eq!(
+            interpreter_script_operand("perl", &["-w", "-I", "lib", "tool.pl"]),
+            Some("tool.pl")
+        );
+        assert_eq!(interpreter_script_operand("python3", &["-X"]), None);
     }
 
     #[test]

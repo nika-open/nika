@@ -258,8 +258,11 @@ fn check_action(
                 }
             }
             check_images_save(id, a, permits, consts, out);
+            check_vision_reads(id, &a.vision, Reader::Seat, permits, consts, out);
         }
-        RawAction::Infer(a) => check_vision_reads(id, a, permits, consts, out),
+        RawAction::Infer(a) => {
+            check_vision_reads(id, &a.vision, Reader::Provider, permits, consts, out);
+        }
         // The message never formats the action: it carries prompts, arguments and secret
         // references.
         #[allow(
@@ -320,14 +323,15 @@ fn check_images_save(
     }
 }
 
-/// The `source: file` paths of an `infer:` task's `vision:` list, in order (spec 02 §Vision
-/// inputs): each one a file the engine reads and sends to the provider. A `source: url` is not
-/// an fs effect (the provider fetches it), and a source form this build does not know is never
-/// read (the run refuses it unwired before any read), so neither is yielded.
+/// The `source: file` paths of a task's `vision:` list, in order (spec 02 §Vision inputs ·
+/// §Reference images): each one a file the engine reads and sends, to the provider for an
+/// `infer:`, to the seat's application for an `agent:`. A `source: url` is not an fs effect,
+/// and a source form this build does not know is never read (the run refuses it unwired
+/// before any read), so neither is yielded.
 pub(super) fn vision_files(
-    a: &nika_schema::raw::RawInferAction,
+    vision: &[nika_schema::source::Spanned<nika_schema::raw::VisionInput>],
 ) -> impl Iterator<Item = &nika_schema::source::Spanned<String>> {
-    a.vision.iter().filter_map(|item| match &item.value {
+    vision.iter().filter_map(|item| match &item.value {
         nika_schema::raw::VisionInput::File { path } => Some(path),
         _ => None,
     })
@@ -342,26 +346,48 @@ pub(super) fn vision_files(
 /// `NIKA-AUTH-006` by the caller).
 fn check_vision_reads(
     id: &str,
-    a: &nika_schema::raw::RawInferAction,
+    vision: &[nika_schema::source::Spanned<nika_schema::raw::VisionInput>],
+    reader: Reader,
     permits: &Permits,
     consts: &ConstStrings,
     out: &mut Escapes<'_>,
 ) {
     let mut rendered = false;
-    for path in vision_files(a) {
+    for path in vision_files(vision) {
         match judgeable_str(consts, &path.value) {
             Some(path) if !permits.allows_path(&path, false) => {
                 let opener = Opener::Engine { descends: false };
-                out.push(fs_escape(
-                    id, "vision", &path, "fs.read", permits, false, opener,
-                ));
+                let escape = fs_escape(id, "vision", &path, "fs.read", permits, false, opener);
+                out.push(reader.told(escape));
             }
             Some(_) => {}
             None => rendered = true,
         }
     }
     if rendered && grants_no_path(permits, false) {
-        out.push(computed_path_escape(id, "vision", "fs.read"));
+        out.push(reader.told(computed_path_escape(id, "vision", "fs.read")));
+    }
+}
+
+/// Who receives a `vision:` file's bytes: the provider of an `infer:`, or the application on
+/// an `agent:`'s seat (spec 02 §Reference images), which its refusal names.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// An `infer:`'s provider.
+    Provider,
+    /// An `agent:`'s seat.
+    Seat,
+}
+
+impl Reader {
+    /// The escape as this reader's refusal: an agent's says where the bytes go.
+    fn told(self, mut escape: CapabilityEscape) -> CapabilityEscape {
+        if matches!(self, Self::Seat) {
+            escape
+                .detail
+                .push_str(" · an agent's `vision:` image reaches the seat's application");
+        }
+        escape
     }
 }
 

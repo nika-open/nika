@@ -200,24 +200,10 @@ fn invalid(detail: impl Into<String>) -> VerbInferError {
     }
 }
 
-/// The media type an image's leading bytes declare (PNG, JPEG, GIF, WebP), if any.
+/// The media type an image's leading bytes declare (PNG, JPEG, GIF, WebP), if any: the one
+/// sniffer every image path shares ([`nika_types::media`]).
 fn image_signature(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Some("image/png");
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some("image/jpeg");
-    }
-    if bytes.starts_with(b"GIF8") {
-        return Some("image/gif");
-    }
-    if bytes.len() >= 12
-        && bytes.starts_with(b"RIFF")
-        && bytes.get(8..12) == Some(b"WEBP".as_slice())
-    {
-        return Some("image/webp");
-    }
-    None
+    nika_types::media::ImageType::sniff(bytes).map(nika_types::media::ImageType::mime)
 }
 
 /// Magic-byte first, extension fallback, `image/png` last.

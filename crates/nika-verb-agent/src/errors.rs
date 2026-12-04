@@ -251,6 +251,16 @@ pub enum VerbAgentError {
         detail: String,
     },
 
+    /// The route cannot carry the task's `vision:` (spec 02 §Reference images): the engine's
+    /// own loop has no session to send images to. Spec code `NIKA-INFER-006`; internal
+    /// number NIKA-465, as for any request refused before the loop starts.
+    #[error("the route cannot carry `vision:`: {detail}")]
+    #[diagnostic(code(nika::verb::agent_vision_route))]
+    VisionRoute {
+        /// Why the route cannot carry it, and what to do instead.
+        detail: String,
+    },
+
     /// The tool-definition source failed (NIKA-466 · wraps kernel 234).
     #[error("agent tool definitions unavailable: {source}")]
     #[diagnostic(code(nika::verb::agent_tool_defs))]
@@ -433,7 +443,7 @@ impl VerbAgentError {
             | Self::NoImage { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => *spend = incurred,
-            Self::InvalidParam { .. } | Self::ToolDefs { .. } => {}
+            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => {}
         }
         self
     }
@@ -462,7 +472,7 @@ impl VerbAgentError {
             | Self::NoImage { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => spend.has_signal().then_some(spend),
-            Self::InvalidParam { .. } | Self::ToolDefs { .. } => None,
+            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => None,
         }
     }
 
@@ -609,7 +619,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStopped { .. }
             | Self::HarnessStoppedBeforeTurn { .. } => NIKA_463,
             Self::SchemaValidation { .. } => NIKA_464,
-            Self::InvalidParam { .. } => NIKA_465,
+            Self::InvalidParam { .. } | Self::VisionRoute { .. } => NIKA_465,
             Self::ToolDefs { .. } => NIKA_466,
             Self::Stalled { .. } => NIKA_467,
             Self::SecurityBoundary { .. } => NIKA_468,
@@ -658,6 +668,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStoppedBeforeTurn { .. }
             | Self::Harness { .. } => "NIKA-INFER-001".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
+            Self::VisionRoute { .. } => "NIKA-INFER-006".to_owned(),
             Self::SecurityBoundary { code, .. } | Self::ImageWrite { code, .. } => code.clone(),
             Self::InvalidParam { .. }
             | Self::ToolDefs { .. }
@@ -684,6 +695,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::WhitelistViolation { .. }
             | Self::SchemaValidation { .. }
             | Self::InvalidParam { .. }
+            | Self::VisionRoute { .. }
             | Self::Stalled { .. }
             | Self::SecurityBoundary { .. }
             | Self::UsageUnmetered { .. }
@@ -748,6 +760,12 @@ mod tests {
                 VerbAgentError::InvalidParam {
                     param: "prompt",
                     detail: "empty".to_owned(),
+                },
+                465,
+            ),
+            (
+                VerbAgentError::VisionRoute {
+                    detail: "the engine's own loop".to_owned(),
                 },
                 465,
             ),

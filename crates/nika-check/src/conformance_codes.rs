@@ -78,12 +78,14 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
     }));
     // F-P3 · the run: declaration contradicted by the body — the
     // dedicated NIKA-PARSE-028 mint (NEP-0010 · the 87f764a pack).
-    codes.extend(
-        report
-            .run_decl_findings
-            .iter()
-            .map(|_| SpecCode::new("PARSE", 28, SpecCategory::ValidationError)),
-    );
+    // An agent `vision:` the declared route cannot carry (spec 02
+    // §Reference images) → NIKA-INFER-006 on the same lane.
+    codes.extend(report.run_decl_findings.iter().map(|f| match f.code {
+        super::run_decl::VISION_ROUTE_CODE => {
+            SpecCode::new("INFER", 6, SpecCategory::ValidationError)
+        }
+        _ => SpecCode::new("PARSE", 28, SpecCategory::ValidationError),
+    }));
     // F-P15 · the write-write law (NEP-0014 law 1) — the security
     // class: an effect overlap the boundary never sanctioned.
     codes.extend(

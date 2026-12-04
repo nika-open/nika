@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8408
+  classified_files: 8420
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5149
+    authored: 5161
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: d9a3653f437a35b6f0bca6da8a4d1da19c3dadd16ec618b9570d011f3dd2c355
+  sha256: 04229af9a8eda79539c725efc8324488dc06acc6ae1f0f2b5ef0e50c954f5466
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: 06bfed2e076ce06073faf55e2ff30211ba47d24d1e99669bcd0af16bdad30d66
+  aggregate_sha256: 6e41a5e17534b2b34bbb010d4d4fa305c6e37c1fe8425078ec5e9bb5406cd082
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 0754ead141b2f8f550ef86361af647ef12d631678d48d6c0eb25cab45fecef5f
+  aggregate_sha256: cc4c4d49bf23f9977abf9b0a65270cc4c8ebfad01fc6827c3e069e8433942ff7
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,13 +151,13 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2586
-  aggregate_sha256: 60873abdf06604b907b5057a07c44ba2ef292e46267bc967cb839c5666d75e9a
+  match_count: 2594
+  aggregate_sha256: cbbdf3bf311550d1df8d9464bdceb6c0c5e5796cf52f17d26e6c176244f1f4c3
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
-  match_count: 905
-  aggregate_sha256: eeaec0856f45dac370ebe67c8e097cb41273e8b7e84a35000d6787fbcb991785
+  match_count: 907
+  aggregate_sha256: bf33e54d842638760db8971793b0fa85e779e3a5728a3b92efa93f45dba34e22
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 2c0608991514c4251f74e5524e25bf0eee1be393466c6d5dc6a273709b76d6dd
+  aggregate_sha256: af20b92a3d750b47df2e88c66e8b59b61c21210f0d03cc2cf87f548fde834ae0
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: c4e305811a08ce21c3c2daaf5ca4c6ff3bb16eb9c971b391ce547628783a67bc
+  aggregate_sha256: ee68f9f2e28a4e12de2919f31df4c0617633cf7c382c0df4ab62333580345f8e
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 5
-  aggregate_sha256: 223aaf3aa08733c1f87503acb22a95063fb45fb86983aa903729012bdc8f1023
+  match_count: 7
+  aggregate_sha256: 46bae853b4585a83a2bf43c0ec3d6591eb31098acf753ed29370fa9754b42c49
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

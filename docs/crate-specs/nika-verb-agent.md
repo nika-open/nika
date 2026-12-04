@@ -412,6 +412,22 @@ rides the same bridge with `HarnessAskFacts::network` / `widens` set, which the 
 reads before the kind, so no grant answers it: it pauses, or takes the operator's bound
 answer, witnessed with gate `network · <target>` or `sandbox · <widening>`.
 
+## Reference images sent to a seat (spec 02 §Reference images)
+
+The runtime reads and judges an agent's `vision:` files and hands the verb their bytes
+and records on `AgentInput.vision` (`AgentVisionImage`); the verb never opens a file. The
+harness path sends them, in list order after the prompt's text, with the first
+`session/prompt` of the session only: a schema repair prompt carries none, and a `retry:`
+attempt opens its own session and sends them again. The client refuses a seat whose
+`initialize` does not advertise image prompts before `session/new` (`NIKA-INFER-001`).
+Each image's `agent_vision_sent` frame is written when `HarnessEvent::SessionConfined`
+arrives, which is before the first prompt, as spec 17 says; a stop asked in that window,
+or a prompt write that fails, closes the session with no prompt and leaves frames for
+images that were not sent. The engine's own loop has no session to send images to: it
+refuses a non-empty `vision` before any model call with `VerbAgentError::VisionRoute`
+(spec code `NIKA-INFER-006`, internal NIKA-465), the code the runtime refuses that route
+with first.
+
 ## The tool calls a seat reports
 
 Each `HarnessEvent::ToolCallObserved` the client sends reaches the observer as
@@ -463,7 +479,8 @@ without truncation. PNG requires matching ACP content, valid base64 and a
 nonzero PNG header; this is not full pixel decoding. Path-only reports have no
 invented MIME, bytes or digest and perform no storage. Conflicts, failures,
 incomplete operations or unsettled image turns refuse; activity blocks automatic
-retry. Input vision remains outside the text-only harness request contract.
+retry. Input images (`vision:`) ride the first prompt only: see §Reference images
+sent to a seat below.
 
 `AgentEvent::harness_image` and `AgentEvent::is_harness_image` let the runtime
 read an image beat and veto a replay without re-matching variants.

@@ -291,7 +291,9 @@ fn consent_rung(out: &mut String, report: &CheckReport, t: Theme) {
 /// RUN rung (F-P3) · only when the envelope declares `run:` — an absent
 /// block is the undeclared status quo and stays SILENT (the existing
 /// corpus renders unchanged). The rows are the declaration
-/// contradictions, code first (one voice with `--json` findings[]).
+/// contradictions, code first (one voice with `--json` findings[]): the
+/// entropy law, and an agent's `vision:` on a declared route that cannot
+/// carry it (spec 02 §Reference images).
 fn run_rung(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
     if wf.run.is_some() {
         section_list(
@@ -306,7 +308,8 @@ fn run_rung(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) 
             // to `date`. Its own header names the remaining hole: an agent
             // glob whitelist that ADMITS `nika:uuid` without naming it is
             // the undecidable-glob class and stays silent.
-            "no named entropy source under entropy: none · agent globs unjudged",
+            "no named entropy source under entropy: none · agent globs unjudged · an \
+             agent's vision: on a route that carries it",
             report
                 .run_decl_findings
                 .iter()

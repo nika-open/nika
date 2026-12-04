@@ -402,8 +402,9 @@ fn collect_action(c: &mut Collector, id: &str, action: &RawAction) {
                 c.tools.insert(tool.value.clone());
             }
             collect_images_save(c, id, a);
+            collect_vision_reads(c, id, &a.vision);
         }
-        RawAction::Infer(a) => collect_vision_reads(c, id, a),
+        RawAction::Infer(a) => collect_vision_reads(c, id, &a.vision),
         // The message never formats the action: it carries prompts, arguments and secret
         // references.
         #[allow(
@@ -642,11 +643,16 @@ fn collect_secondary_reads(c: &mut Collector, id: &str, a: &nika_schema::raw::Ra
     }
 }
 
-/// `infer.vision:` files (spec 02 §Vision inputs): each judgeable path is a read the boundary
-/// grants, judged by the escape scan through the same seam, so the printed block re-checks
-/// clean. A `source: url` needs no grant: the provider fetches it.
-fn collect_vision_reads(c: &mut Collector, id: &str, a: &nika_schema::raw::RawInferAction) {
-    for path in super::permits_fit::vision_files(a) {
+/// `vision:` files of an `infer:` or an `agent:` (spec 02 §Vision inputs · §Reference images):
+/// each judgeable path is a read the boundary grants, judged by the escape scan through the
+/// same seam, so the printed block re-checks clean. A `source: url` needs no grant: no file is
+/// read for it.
+fn collect_vision_reads(
+    c: &mut Collector,
+    id: &str,
+    vision: &[nika_schema::Spanned<nika_schema::raw::VisionInput>],
+) {
+    for path in super::permits_fit::vision_files(vision) {
         let path = super::permits_fit::judgeable_str(&c.consts, &path.value);
         collect_read(c, id, path);
     }

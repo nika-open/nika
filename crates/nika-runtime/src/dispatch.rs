@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::Runtime;
 use crate::errors::RuntimeError;
 
+mod agent_vision;
 pub(crate) mod commit;
 mod exec_io;
 mod masked;
@@ -1088,7 +1089,7 @@ where
         if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
             input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
         }
-        let vision = match vision::render(&action.vision, scope) {
+        let vision = match vision::render(&action.vision, scope, "infer · ?") {
             Ok(rendered) => rendered,
             Err(refused) => return *refused,
         };
@@ -1198,7 +1199,8 @@ where
             Ok(access) => access,
             Err(refused) => return *refused,
         };
-        if let Some(refused) = self.pre_send_refusal(&lane_model, "agent", ctx) {
+        let refused = self.pre_send(&mut input, action, scope, &lane_model, ctx);
+        if let Some(refused) = refused.await {
             return refused;
         }
         let seat = self.seat_for(&lane_model).map(str::to_owned);

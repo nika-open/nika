@@ -15,9 +15,18 @@
 //! `task_started` never beats. What IS known mid-flight: the static
 //! wave plan (the scheduler's truth · injected before driving), the
 //! terminal frames as they land, and the workflow's own verb/model
-//! declarations. The current wave = the first with an unsettled member;
-//! its unsettled members are the in-flight set (wave members dispatch
-//! together — the elapsed clock opens with the wave).
+//! declarations. The current wave = the first with an unsettled member
+//! (wave members dispatch together — the elapsed clock opens with the
+//! wave). Its members' frames arrive in plan order, so the beat names
+//! the one dispatched first among those the stream still waits for: a
+//! later one may be done already, its settle held behind the first
+//! (#2010), and the beat never claims it. A `nika:prompt` member is never
+//! named: it answers at once or, with nothing to bind, parks the run at
+//! the end of its wave without a frame while its siblings run. Known
+//! limits (`nika_display`'s live clock says the same): a task whose
+//! `on_error.recover` is parked, one held behind it, or an `agent:` task
+//! stopped at its harness gate settles no frame either, so the beat can
+//! name it while a sibling runs.
 
 // The heartbeat IS a stderr surface (the same sanctioned exemption the
 // run module carries): liveness cannot be deferred to a `VerbOutput`.
@@ -51,6 +60,8 @@ pub(super) struct RunPulse {
     /// Terminal frames folded live (the one mid-run signal the single-
     /// sink fold law delivers — each settle arrives when it happens).
     settled: BTreeSet<String>,
+    /// The tasks that invoke `nika:prompt` ([`prompt_tasks`]): never beaten.
+    prompts: BTreeSet<String>,
     /// When the CURRENT wave opened (members dispatch together; a
     /// member settling leaves the others' clock untouched).
     wave_opened: Instant,
@@ -59,9 +70,12 @@ pub(super) struct RunPulse {
 }
 
 impl RunPulse {
-    /// The beat lines for this instant: every unsettled member of the
-    /// current wave in flight past the 1s floor (a sub-second overlap
-    /// with a tick is noise, not a hang).
+    /// The beat line for this instant: the current wave's first unsettled
+    /// member that is not a prompt, in flight past the 1s floor (a
+    /// sub-second overlap with a tick is noise, not a hang). Frames arrive
+    /// in plan order, so that one is the member dispatched first among
+    /// those the stream waits for; a later member may already be done and
+    /// waiting behind it (#2010).
     fn beats(&self) -> Vec<String> {
         let secs = self.wave_opened.elapsed().as_secs();
         if secs < 1 {
@@ -71,8 +85,9 @@ impl RunPulse {
             return Vec::new();
         };
         wave.iter()
-            .filter(|id| !self.settled.contains(*id))
+            .find(|id| !self.settled.contains(*id) && !self.prompts.contains(*id))
             .map(|id| heartbeat_line(id, secs, self.labels.get(id).map(String::as_str)))
+            .into_iter()
             .collect()
     }
 
@@ -98,11 +113,13 @@ impl RunPulse {
 pub(super) fn shared(
     plan: Vec<Vec<String>>,
     labels: BTreeMap<String, String>,
+    prompts: BTreeSet<String>,
 ) -> Arc<Mutex<RunPulse>> {
     Arc::new(Mutex::new(RunPulse {
         plan,
         labels,
         settled: BTreeSet::new(),
+        prompts,
         wave_opened: Instant::now(),
         wave: 0,
     }))
@@ -145,6 +162,22 @@ pub(super) fn task_labels(wf: &RawWorkflow, default_model: &str) -> BTreeMap<Str
             };
             (task.id.value.clone(), label)
         })
+        .collect()
+}
+
+/// The tasks that invoke `nika:prompt` (the tool the runtime's prompt
+/// pause recognizes), derived statically like [`task_labels`]. Neither the
+/// beat nor the live view's clock ever names one running: a prompt answers
+/// at once or, with nothing to bind, parks the run at the end of its wave
+/// without a frame of its own while its siblings run (#2010).
+pub(super) fn prompt_tasks(wf: &RawWorkflow) -> BTreeSet<String> {
+    wf.tasks
+        .iter()
+        .filter(|t| match &t.value.action {
+            RawAction::Invoke(a) => a.tool().is_some_and(|tool| tool.value == "nika:prompt"),
+            _ => false,
+        })
+        .map(|t| t.value.id.value.clone())
         .collect()
 }
 
@@ -307,19 +340,19 @@ mod tests {
         assert_eq!(labels["build"], "exec");
     }
 
-    /// The pulse walks the plan: wave 1's unsettled members beat; a
+    /// The pulse walks the plan: wave 1's first unsettled member beats; a
     /// settle that CLOSES the wave opens the next (fresh clock); the
     /// exhausted plan beats nothing. Every terminal kind settles; an
     /// inert sink folds nothing.
     #[test]
-    fn pulse_beats_the_current_waves_unsettled_members() {
+    fn pulse_beats_the_head_of_the_current_wave() {
         let plan = vec![
             vec!["nap".to_owned(), "twin".to_owned()],
             vec!["after".to_owned()],
         ];
         let labels: BTreeMap<String, String> =
             [("after".to_owned(), "infer · mock/echo".to_owned())].into();
-        let pulse = shared(plan, labels);
+        let pulse = shared(plan, labels, BTreeSet::new());
         let mut sink = HeartbeatSink::new(Some(Arc::clone(&pulse)));
 
         // Age the wave clock past the 1s floor without sleeping.
@@ -327,18 +360,15 @@ mod tests {
         let beats = pulse.lock().expect("unpoisoned").beats();
         assert_eq!(
             beats,
-            vec![
-                "still running · nap · 11s".to_owned(),
-                "still running · twin · 11s".to_owned(),
-            ],
-            "wave 1 in flight — both members beat"
+            vec!["still running · nap · 11s".to_owned()],
+            "wave 1 in flight: `nap` was dispatched first, so its frames come first \
+             (`twin` may be done, waiting behind it · #2010)"
         );
 
-        // One sibling settles — the wave stays open, the other beats on.
+        // A settle arriving out of plan order still settles its member.
         sink.emit(demo::bare_event(EventKind::TaskCompleted, 5).with_field(task("twin")));
         let beats = pulse.lock().expect("unpoisoned").beats();
-        assert_eq!(beats.len(), 1, "the settled sibling went quiet");
-        assert!(beats[0].contains("nap"), "{beats:?}");
+        assert_eq!(beats, vec!["still running · nap · 11s".to_owned()]);
 
         // The wave closes — the next opens with a FRESH clock (under
         // the floor → quiet), then ages into its own beat.
@@ -362,5 +392,39 @@ mod tests {
         // The inert handle folds nothing (the non-Plain lanes' shape).
         let mut inert = HeartbeatSink::new(None);
         inert.emit(demo::bare_event(EventKind::TaskCompleted, 8).with_field(task("ghost")));
+    }
+
+    /// A `nika:prompt` member is never the beat (#2010): with nothing to
+    /// bind it parks the run at the end of its wave without a frame, while
+    /// its sibling runs, so the sibling is the one the stream waits for.
+    /// Left alone in its wave, the prompt is still never named.
+    #[test]
+    fn pulse_never_beats_a_prompt() {
+        let yaml = "nika: t\ntasks:\n  confirm:\n    invoke: { tool: \"nika:prompt\", args: { message: \"go?\" } }\n  research:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://example.com\" } }\n";
+        let wf = nika_schema::parse(
+            yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        let prompts = prompt_tasks(&wf);
+        assert_eq!(prompts, BTreeSet::from(["confirm".to_owned()]));
+        let plan = vec![vec!["confirm".to_owned(), "research".to_owned()]];
+        let pulse = shared(plan, task_labels(&wf, ""), prompts);
+        let mut sink = HeartbeatSink::new(Some(Arc::clone(&pulse)));
+
+        pulse.lock().expect("unpoisoned").wave_opened = aged(11);
+        let beats = pulse.lock().expect("unpoisoned").beats();
+        assert_eq!(
+            beats,
+            vec!["still running · research · 11s · invoke · nika:fetch".to_owned()],
+            "the prompt dispatched first is skipped: its sibling is the one running"
+        );
+
+        sink.emit(demo::bare_event(EventKind::TaskCompleted, 5).with_field(task("research")));
+        assert!(
+            pulse.lock().expect("unpoisoned").beats().is_empty(),
+            "a prompt alone in its wave is parked, never running"
+        );
     }
 }

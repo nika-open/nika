@@ -40,6 +40,8 @@ mod harness_seat_stop;
 mod harness_tool_calls;
 #[cfg(feature = "access-harness")]
 mod harness_turn_outcome;
+#[cfg(feature = "access-harness")]
+mod harness_vision;
 mod opaque_bytes;
 mod returns_contract;
 mod route_identity_trace;

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use nika_kernel::io::fs::{FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::io::fs::{BoundedRead, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 
 use crate::permits::{FsAccess, FsBoundary};
 use crate::{Args, BuiltinFailure, BuiltinOutcome, req_str, strict_bool, strict_u64};
@@ -23,13 +23,34 @@ mod remove_tests;
 #[cfg(test)]
 mod write_tests;
 
+/// The engine-internal argument of the binary `nika:read` the runtime makes for an agent's
+/// `vision:` file (spec 02 §Reference images): the most bytes the read takes. The read is then
+/// the backend's contained one ([`FsReadDyn::read_contained`]): a symbolic link at any component
+/// is `NIKA-FILE-001`; only a regular file is read; and a file past the limit answers
+/// `{ over: true, len }` without its bytes, never cut. Any other failure, a root that cannot be
+/// held included, keeps `nika:read`'s own codes. The argument is not in the stdlib's documented
+/// surface, but it is reachable from a tool call, and it only narrows a binary read: it never
+/// widens one.
+pub const CONTAINED_READ_ARG: &str = "contained_max_bytes";
+
 /// `nika:read` — text (default) or binary. Returns the file content.
 pub(crate) async fn read<F: FsReadDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
     // READ-001 is exclusively NotFound: first-run recovery filters on it.
     const ARG: &str = "NIKA-INVOKE-002";
     const C3: &str = "NIKA-BUILTIN-READ-003";
     let path = req_str(args, "path", ARG)?;
-    if strict_bool(args, "binary", false, ARG)? {
+    let contained = strict_u64(args, CONTAINED_READ_ARG, ARG)?;
+    let binary = strict_bool(args, "binary", false, ARG)?;
+    if let Some(limit) = contained {
+        if !binary {
+            return Err(BuiltinFailure::new(
+                ARG,
+                format!("`{CONTAINED_READ_ARG}` reads bytes: it needs `binary: true`"),
+            ));
+        }
+        return read_contained(fs, path, limit).await;
+    }
+    if binary {
         // Opaque bytes flow tool→tool — we surface them base64-tagged so
         // they round-trip through the string `content` channel without
         // pretending to be text (spec 04 value-rendering).
@@ -51,6 +72,31 @@ pub(crate) async fn read<F: FsReadDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
                 other => read_failure(other, path),
             })?;
         Ok(serde_json::Value::String(text))
+    }
+}
+
+/// The contained binary read ([`CONTAINED_READ_ARG`]): `{ bytes_base64, len }` for the whole
+/// file, `{ over: true, len }` without bytes past `limit`. A link on the way is `NIKA-FILE-001`;
+/// any other failure, a root that cannot be held included, keeps `nika:read`'s own codes.
+async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> BuiltinOutcome {
+    const LINKED: &str = "NIKA-FILE-001";
+    match fs.read_contained(Path::new(path), limit).await {
+        Ok(BoundedRead::Whole(bytes)) => Ok(serde_json::json!({
+            "bytes_base64": crate::data::base64_encode(&bytes), "len": bytes.len()
+        })),
+        Ok(BoundedRead::Over { len }) => Ok(serde_json::json!({ "over": true, "len": len })),
+        Ok(_) => Err(BuiltinFailure::new(
+            "NIKA-BUILTIN-READ-002",
+            format!("`{path}`: the backend answered a bounded read this engine cannot read"),
+        )),
+        Err(FsError::SymlinkRefused { path: link }) => Err(BuiltinFailure::new(
+            LINKED,
+            format!(
+                "`{link}` is a symbolic link on the way to `{path}`: the file is read through \
+                 real directories only, never through a link"
+            ),
+        )),
+        Err(other) => Err(read_failure(other, path)),
     }
 }
 

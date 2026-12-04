@@ -185,7 +185,7 @@ pub const MAX_TURNS_CEILING: u32 = 1000;
 const MAX_TOOL_NAME_LEN: usize = 256;
 
 use io::TurnBudget;
-pub use io::{AgentImages, AgentInput, AgentOutput, AgentValue, SeatReport};
+pub use io::{AgentImages, AgentInput, AgentOutput, AgentValue, AgentVisionImage, SeatReport};
 
 /// The multi-turn agentic loop — the `agent` verb executor.
 pub struct AgentVerb<P, T, D> {
@@ -436,6 +436,7 @@ where
             };
         }
         refuse_native_images(&input)?;
+        refuse_native_vision(&input)?;
         // arm_run failures (and an undeclarable effort) precede any billed call.
         selection::native_level(input.requirement.as_ref())?;
         let (whitelist, defs, model, budget) = self.arm_run(&input).await?;
@@ -1713,6 +1714,23 @@ fn refuse_native_images(input: &AgentInput) -> Result<(), VerbAgentError> {
     })
 }
 
+/// `vision:` rides a seat only (spec 02 §Reference images): the engine's own loop has no
+/// session to send the images to, so it refuses before any call. The runtime refuses this
+/// route first, with `NIKA-INFER-006`, before it reads any file; this guard keeps a caller of
+/// the verb from losing the images silently, under the same spec code.
+fn refuse_native_vision(input: &AgentInput) -> Result<(), VerbAgentError> {
+    if input.vision.is_empty() {
+        return Ok(());
+    }
+    Err(VerbAgentError::VisionRoute {
+        detail: "`vision:` sends images with the first prompt of an agent application's \
+                 session, and this task runs the engine's own loop, which has no session to \
+                 send them to. Declare `run.access.protocol: acp` with a seat, or drop \
+                 `vision:` (nothing was sent)"
+            .to_owned(),
+    })
+}
+
 /// Is this a tool name the model may safely SEE (NIKA-450 parity)?
 ///
 /// A def name from a compromised `tools/list` could carry control chars
@@ -1751,6 +1769,8 @@ mod tests_selection;
 #[cfg(test)]
 #[cfg(feature = "access-harness")]
 mod tests_harness_images;
+#[cfg(test)]
+mod tests_vision;
 
 #[cfg(test)]
 #[cfg(feature = "access-harness")]

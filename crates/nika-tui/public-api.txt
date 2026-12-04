@@ -1838,6 +1838,7 @@ pub fn nika_tui::terminal::probe(term: core::option::Option<&str>) -> core::resu
 pub fn nika_tui::terminal::restore_everything() -> core::io::error::Result<()>
 pub fn nika_tui::terminal::set_alternate_screen(on: bool) -> core::io::error::Result<()>
 pub fn nika_tui::terminal::set_title(title: &str) -> core::io::error::Result<()>
+pub fn nika_tui::terminal::window_rows() -> core::option::Option<u16>
 pub type nika_tui::terminal::Screen = ratatui_core::terminal::Terminal<ratatui_crossterm::CrosstermBackend<std::io::stdio::Stdout>>
 pub mod nika_tui::visual
 pub mod nika_tui::visual::icon

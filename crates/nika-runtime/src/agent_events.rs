@@ -364,6 +364,15 @@ pub(crate) fn emit_paused_decisions(
     seat_notices(&ran.agent_events, ran.attempts(), counted)
 }
 
+/// A reference image a seat was sent (spec 17 §Agent vision records): the record as the
+/// runtime wrote it, its path masked by the sink like any field.
+fn vision_sent(vision_image: &str) -> (EventKind, Vec<(&'static str, FieldValue)>) {
+    (
+        EventKind::AgentVisionSent,
+        vec![("vision_image", s(vision_image))],
+    )
+}
+
 /// Map ONE agent decision onto its canonical kind + specific fields
 /// (`None` for loop lifecycle — `RunStarted` · `TurnStarted` ·
 /// `Finished` are bracketed by the task frames; `#[non_exhaustive]`: a
@@ -381,6 +390,7 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
             EventKind::AgentToolCallObserved,
             vec![("harness_tool_call", s(&call.observation().to_string()))],
         )),
+        AgentEvent::VisionSent { vision_image } => Some(vision_sent(vision_image)),
         AgentEvent::ToolsSelected {
             turn,
             offered,

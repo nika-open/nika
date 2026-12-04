@@ -17,6 +17,7 @@
 //! effect: the provider fetches it.
 
 use base64::Engine as _;
+use nika_builtin::file::CONTAINED_READ_ARG;
 use nika_error::traits::NikaErrorCode;
 use nika_kernel::tool_executor::ToolExecuteDyn;
 use nika_schema::Spanned;
@@ -33,6 +34,8 @@ use crate::record::TaskErrorRecord;
 /// The builtin that reads a vision file, and the code its boundary refuses with.
 const READ: &str = "nika:read";
 const OUTSIDE: &str = "NIKA-SEC-004";
+/// A symbolic link on the way to a seat's file.
+const LINKED: &str = "NIKA-FILE-001";
 /// The read's own canonical codes (stdlib `nika:read`): no file at the path, and any other
 /// read failure.
 const NOT_FOUND: &str = "NIKA-BUILTIN-READ-001";
@@ -47,10 +50,11 @@ pub(super) enum Rendered {
 }
 
 /// Render every `vision:` entry through the one `${{ }}` seam. Nothing is read here: the
-/// lane decides first whether the task runs at all.
+/// lane decides first whether the task runs at all. `note` names the task's lane.
 pub(super) fn render(
     items: &[Spanned<VisionInput>],
     scope: &Scope<'_>,
+    note: &str,
 ) -> Result<Vec<Rendered>, Box<Dispatched>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
@@ -59,17 +63,13 @@ pub(super) fn render(
             VisionInput::Url { url } => (&url.value, false),
             other => {
                 return Err(Box::new(Dispatched::unwired(
-                    "infer · ?",
+                    note,
                     format!("vision source form not wired yet: {other:?}"),
                 )));
             }
         };
-        let value = expr::render(template, scope).map_err(|err| {
-            Box::new(Dispatched::template_err(
-                "infer · ?",
-                &RuntimeError::from(err),
-            ))
-        })?;
+        let value = expr::render(template, scope)
+            .map_err(|err| Box::new(Dispatched::template_err(note, &RuntimeError::from(err))))?;
         out.push(if file {
             Rendered::File(value)
         } else {
@@ -103,8 +103,28 @@ where
         Ok(parts)
     }
 
-    /// One file through `nika:read` (`binary: true`) on the runtime's own invoke verb.
-    async fn read_vision_file(&self, path: &str, note: &str) -> Result<Vec<u8>, Box<Dispatched>> {
+    /// One file through `nika:read` (`binary: true`) on the runtime's own invoke verb: its
+    /// bytes, or the task's refusal.
+    pub(super) async fn read_vision_file(
+        &self,
+        path: &str,
+        note: &str,
+    ) -> Result<Vec<u8>, Box<Dispatched>> {
+        let read = self.invoke_read(path, note, None).await?;
+        decoded(&read, path, note)
+    }
+
+    /// One binary `nika:read` of `path` on the runtime's own invoke verb, and what it returned.
+    /// `seat_limit` makes it an agent seat's contained read (`dispatch/agent_vision.rs`): at
+    /// most that many bytes, through real directories only, and a refusal that names where the
+    /// image would have gone. Outside `permits.fs.read` is `NIKA-SEC-004`, a link on the way
+    /// `NIKA-FILE-001`, and any other failure keeps the read's own code.
+    pub(super) async fn invoke_read(
+        &self,
+        path: &str,
+        note: &str,
+        seat_limit: Option<u64>,
+    ) -> Result<serde_json::Value, Box<Dispatched>> {
         if path.trim().is_empty() {
             return Err(unreadable(
                 note,
@@ -115,52 +135,77 @@ where
         }
         let mut call = InvokeInput::new(READ);
         call.args = serde_json::json!({ "path": path, "binary": true });
-        let read = match self.invoke.run(call).await {
-            Ok(read) => read,
+        if let (Some(limit), Some(args)) = (seat_limit, call.args.as_object_mut()) {
+            args.insert(CONTAINED_READ_ARG.to_owned(), limit.into());
+        }
+        let seat = seat_limit.is_some();
+        match self.invoke.run(call).await {
+            Ok(read) => read.structured.ok_or_else(|| {
+                unreadable(
+                    note,
+                    READ_FAILED.to_owned(),
+                    &format!("`{path}`: `{READ}` returned nothing"),
+                    false,
+                )
+            }),
             Err(err) if err.spec_code() == OUTSIDE => {
-                return Err(Box::new(Dispatched::security_err(
+                let reaches = if seat {
+                    ", and an agent's `vision:` image reaches the seat's application"
+                } else {
+                    ""
+                };
+                Err(Box::new(Dispatched::security_err(
                     note,
                     format!(
-                        "a `vision:` file is a read inside permits.fs.read: {}",
+                        "a `vision:` file is a read inside permits.fs.read{reaches}: {}",
                         refusal(&err)
                     ),
-                )));
+                )))
             }
+            Err(err) if seat && err.spec_code() == LINKED => Err(unreadable(
+                note,
+                LINKED.to_owned(),
+                &format!("{} (nothing was sent)", refusal(&err)),
+                false,
+            )),
             // The read's own failure, under its own code: the voice `nika:read` itself
             // fails with (`on_codes:` names it), never an engine-internal number.
-            Err(err) => {
-                return Err(unreadable(
-                    note,
-                    err.spec_code(),
-                    &format!("`{path}`: {}", refusal(&err)),
-                    err.is_transient(),
-                ));
-            }
-        };
-        let encoded = read
-            .structured
-            .as_ref()
-            .and_then(|value| value.get("bytes_base64"))
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                unreadable(
-                    note,
-                    READ_FAILED.to_owned(),
-                    &format!("`{path}`: `{READ}` returned no bytes"),
-                    false,
-                )
-            })?;
-        base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|err| {
-                unreadable(
-                    note,
-                    READ_FAILED.to_owned(),
-                    &format!("`{path}`: {err}"),
-                    false,
-                )
-            })
+            Err(err) => Err(unreadable(
+                note,
+                err.spec_code(),
+                &format!("`{path}`: {}", refusal(&err)),
+                err.is_transient(),
+            )),
+        }
     }
+}
+
+/// The bytes a binary `nika:read` returned for `path`, decoded.
+pub(super) fn decoded(
+    read: &serde_json::Value,
+    path: &str,
+    note: &str,
+) -> Result<Vec<u8>, Box<Dispatched>> {
+    let encoded = (read.get("bytes_base64"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            unreadable(
+                note,
+                READ_FAILED.to_owned(),
+                &format!("`{path}`: `{READ}` returned no bytes"),
+                false,
+            )
+        })?;
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|err| {
+            unreadable(
+                note,
+                READ_FAILED.to_owned(),
+                &format!("`{path}`: {err}"),
+                false,
+            )
+        })
 }
 
 /// The reason the builtin reported, without its code prefix (`<code> · `): the boundary's

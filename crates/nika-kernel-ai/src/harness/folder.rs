@@ -241,9 +241,9 @@ pub struct HarnessFolderImage {
     pub entry: String,
     /// The file's modification time, in whole milliseconds since the Unix epoch.
     pub mtime_ms: u64,
-    /// The id of the attempt's image request when it made exactly one. `None` until the request
-    /// linking lands: no route reports its image requests yet, so nothing sets it, and the
-    /// observation writes `null`.
+    /// The id of the session's image request when it made exactly one
+    /// ([`super::HarnessEvent::ImageRequestObserved`]); `None` when it made none or several,
+    /// and the observation then writes `null`.
     pub request_tool_call_id: Option<String>,
 }
 

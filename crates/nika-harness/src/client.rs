@@ -121,6 +121,10 @@ where
     let mut start = start;
     let session_folder = start.as_mut().and_then(StartJudge::take_session_folder);
     tokio::spawn(async move {
+        // A one-shot completion reads no tool call, so it keeps no prompt either.
+        let seat = start.as_ref().map(StartJudge::adapter);
+        let image_requests =
+            image_requests::ImageRequests::new(seat.filter(|_| completion.is_none()));
         let mut driver = Driver {
             reader: BufReader::new(reader),
             writer,
@@ -145,6 +149,7 @@ where
             title_call: None,
             close_offered: false,
             tool_calls: tool_calls::ToolCalls::default(),
+            image_requests,
             session_folder,
             folder: None,
         };
@@ -222,6 +227,9 @@ struct Driver<R, W> {
     close_offered: bool,
     /// The tool calls the harness reports on the agent path (`tool_calls.rs`).
     tool_calls: tool_calls::ToolCalls,
+    /// Those of the calls the route's recognizer reads as image requests, and the prompts
+    /// sent on the session (`image_requests.rs`).
+    image_requests: image_requests::ImageRequests,
     /// Where the row's application keeps a session's images, when the spawner named such a
     /// folder (`folder.rs`).
     session_folder: Option<crate::session_folder::SessionFolder>,
@@ -292,6 +300,7 @@ where
             return Err(stop::before_the_prompt());
         }
         self.list_folder().await;
+        self.image_requests.sent(&text);
         self.send_request(
             ID_PROMPT,
             wire::METHOD_SESSION_PROMPT,
@@ -357,6 +366,7 @@ where
         if stop::is_asked(request) {
             return Ok(ended);
         }
+        self.image_requests.sent(&prompt);
         let params = prompt::params(session_id, &prompt, &[]);
         self.send_request(ID_FOLLOW_UP, wire::METHOD_SESSION_PROMPT, &params)
             .await?;
@@ -501,6 +511,7 @@ where
             self.agent_report(&update.update);
             self.agent_notice(&update.update).await;
             let ended = self.tool_calls.observe(&update.update);
+            self.note_image_update(&update.update, &ended);
             self.send_tool_calls(ended).await;
         }
         if let Some(text) = wire::agent_chunk_text(&update.update) {
@@ -545,6 +556,7 @@ where
         let (kind, locations, command, url) = wire::ask_facts(&ask.tool_call);
         // The call the ask is about is marked asked; the reply lane carries its id.
         let pushed_out = self.tool_calls.asked(&ask.tool_call);
+        self.note_image_request(&ask.tool_call, &pushed_out);
         self.send_tool_calls(pushed_out).await;
         let about = tool_calls::id_of(&ask.tool_call).map(str::to_owned);
         // NIK-266: network access, a wider harness sandbox or one of the harness's own MCP tool
@@ -1036,6 +1048,9 @@ mod turn;
 /// The seat's session folder, read after the turns of a task that declares `images:`
 /// (`crate::session_folder`).
 mod folder;
+/// The calls among them that made an image, as the route's recognizer reads them, each sent
+/// right after its call (`HarnessImageRequest`).
+mod image_requests;
 /// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
 mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).

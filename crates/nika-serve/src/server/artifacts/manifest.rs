@@ -171,6 +171,7 @@ impl<'e> TaskFacts<'e> {
             | EventKind::AgentBudgetCheckpoint
             | EventKind::AgentImageObserved
             | EventKind::AgentImageFolderRead
+            | EventKind::AgentImageRequestObserved
             | EventKind::AgentToolCallObserved
             | EventKind::AgentSessionOpened
             | EventKind::AgentVisionSent => self.tasks.entry(task).or_default().agent = true,

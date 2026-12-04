@@ -109,6 +109,12 @@ fn pinned_plan() -> ExecutionAccessPlan {
 /// The failed task's record and the attempts its terminal frame reports, after one run of the
 /// workflow on `backend`.
 async fn run_on(backend: Arc<dyn DynAgentBackend>) -> (TaskErrorRecord, Value) {
+    let (error, attempts, _) = run_traced(backend).await;
+    (error, attempts)
+}
+
+/// [`run_on`], with the run's events.
+async fn run_traced(backend: Arc<dyn DynAgentBackend>) -> (TaskErrorRecord, Value, Vec<Event>) {
     let wf = workflow();
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
@@ -150,7 +156,8 @@ async fn run_on(backend: Arc<dyn DynAgentBackend>) -> (TaskErrorRecord, Value) {
         .and_then(|e| e.str_field("outcome"))
         .expect("the terminal frame's outcome");
     let outcome: Value = serde_json::from_str(terminal).expect("JSON");
-    (error, outcome["payload"]["attempts"].clone())
+    let attempts = outcome["payload"]["attempts"].clone();
+    (error, attempts, sink.into_events())
 }
 
 /// A real program whose identity probe never answers: the probe deadline passes, the task is
@@ -393,5 +400,80 @@ async fn on_codes_naming_infer_001_retries_a_declared_seat_failure() {
         assert_eq!(error.code, "NIKA-INFER-001", "declared {declared}");
         assert!(!error.transient, "declared {declared}: {}", error.message);
         assert_eq!(asked, 2, "declared {declared}: both attempts ran");
+    }
+}
+
+/// A codex seat whose turn reports its image call's row, with `request` that call's image
+/// request, then loses its session (a transport failure, transient); no image ever arrives.
+struct LostAfterACall {
+    request: bool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl DynAgentBackend for LostAfterACall {
+    fn run_agent_boxed(
+        &self,
+        _request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        use nika_kernel::ai::harness::{
+            HarnessEvent, HarnessImageRequest, HarnessToolCall, ImageRequestRecognizer,
+        };
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut call = HarnessToolCall::new("ig_1");
+        call.set_title("Image generation");
+        call.set_status("completed");
+        let codex = ImageRequestRecognizer::CodexImageGeneration;
+        let mut request = HarnessImageRequest::new(&call, codex);
+        request.set_prompt("a red paper boat, flat illustration", std::iter::empty());
+        let mut events: Vec<Result<HarnessEvent, HarnessError>> =
+            vec![Ok(HarnessEvent::ToolCallObserved {
+                call: Box::new(call),
+            })];
+        if self.request {
+            events.push(Ok(HarnessEvent::ImageRequestObserved {
+                request: Box::new(request),
+            }));
+        }
+        events.push(Err(HarnessError::Session {
+            reason: "the adapter's pipe closed mid-turn".to_owned(),
+        }));
+        Box::pin(
+            async move { Ok(Box::pin(futures_util::stream::iter(events)) as HarnessEventStream) },
+        )
+    }
+}
+
+/// An image request is an effect: its image tool may have billed or drawn. One request with no
+/// image, then a transport failure a plain `retry:` replays, gives exactly one attempt; the
+/// failure keeps its own code and the request its record. The same turn without the request
+/// is replayed to the declared bound, so the request alone makes the difference.
+#[tokio::test]
+async fn an_image_request_then_a_lost_session_is_never_replayed() {
+    for (request, attempts) in [(true, 1), (false, 3)] {
+        let seat = Arc::new(LostAfterACall {
+            request,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let backend = Arc::clone(&seat) as Arc<dyn DynAgentBackend>;
+        let (error, reported, events) = run_traced(backend).await;
+        let asked = seat.asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(asked, attempts, "request {request}: sessions opened");
+        assert_eq!(
+            reported,
+            json!(attempts),
+            "request {request}: attempts reported"
+        );
+        assert_eq!(error.code, "NIKA-INFER-001", "request {request}");
+        assert!(error.transient, "request {request}: {}", error.message);
+        let records: Vec<(Option<&str>, Option<i64>)> = (events.iter())
+            .filter(|e| e.kind == EventKind::AgentImageRequestObserved)
+            .map(|e| (e.str_field("task"), e.int_field("attempt")))
+            .collect();
+        let expected: Vec<(Option<&str>, Option<i64>)> = if request {
+            vec![(Some("ask"), Some(1))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(records, expected, "request {request}: the request's record");
     }
 }

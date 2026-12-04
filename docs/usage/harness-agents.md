@@ -1193,6 +1193,35 @@ was refused `RESOURCE_EXHAUSTED (HTTP 429)`. That quota resets at the
 boundary of the five-hour window. A draw Antigravity refuses fails the task
 with Antigravity's own message, and nothing is written.
 
+### What a seat says it asked its image tool
+
+When a seat draws, the text its image tool received is not the task's
+prompt: Codex's image service rewrites it, and Antigravity's agent writes a
+brief for its image subagent. Nika records the text the seat reports for
+such a call in the trace only, as one `agent_image_request_observed` frame
+right after the call's row ([Reading the trace](#reading-the-trace)). It is
+the seat's own report, never proof of what the image model received, and it
+never enters the task's value (`.output`), so no later task's prompt
+receives it. Only two calls are read so, each on its own seat: on `codex`,
+the call titled `Image generation` (its `revisedPrompt`, read from
+codex-acp's source and not yet measured); on `antigravity`, the call whose
+raw input names `TypeName: "image-generator"` (its `Prompt`, measured on
+1.5.22). Every other call keeps its row alone, with the sizes of its raw
+input and output and never their content. An image read from Antigravity's
+folder names the request in `request_tool_call_id` when the attempt made
+exactly one: it is the attempt's only request, which is not proof of which
+call wrote the file. With none or several the field is `null`.
+
+The recorded text is the seat's own, and it can hold anything the seat read.
+Only the run's resolved secrets and its bound connections' credentials are
+masked in it, and only as written: an encoded copy, or a credential the run
+never resolved, stays in view. Review a trace before you share it.
+
+A recorded image request counts as an effect, as an image does: the image
+tool may already have drawn or billed. Once one is in the attempt's trace,
+no `retry:` replays the task, `on_codes:` included, even when no image
+arrived; the task fails with its own code and the request's frame stays.
+
 ## Reading the trace
 
 Each harness `agent:` task journals the frames below when it settles, after
@@ -1281,8 +1310,31 @@ never by the `task_retrying` frames before it:
   that file among the run's artifacts with the received digest. An image
   read from Antigravity's session folder has `source: seat_session_folder`,
   no `tool_call_id`, `file_verified: true`, the `seat`, the file's name in
-  the folder (`folder_entry`, each run secret in it masked) and its time
-  (`file_mtime_ms`);
+  the folder (`folder_entry`, each run secret in it masked), its time
+  (`file_mtime_ms`) and `request_tool_call_id`, the id of the attempt's
+  image request when it made exactly one, else `null`;
+- one `agent_image_request_observed` right after the row of each call the
+  seat's own recognizer reads as an image request ([What a seat says it
+  asked its image tool](#what-a-seat-says-it-asked-its-image-tool)). Its
+  `harness_image_request` holds the call's id (its row's), the `recognizer`
+  (`codex.image_generation` or `antigravity.image_subagent`), the
+  `prompt_role` (`revised_prompt` or `subagent_brief`), the `prompt` the
+  seat reported (empty when it reported none), its size as sent
+  (`prompt_bytes`, `null` when none), `prompt_cut`, `in_sent_prompt` and the
+  call's last `status`. The text is kept up to 32 KiB as received, its `…`
+  included, with `prompt_cut: true` when the bound cut it. An attempt records
+  at most 256 KiB of request text: past it, a request keeps its size and
+  `prompt` holds `…` alone, cut. The text is never put on one line, cut
+  again or digested;
+  each run secret in it is masked whatever its length, also across line
+  feeds, and the head of one the bound cut from 4 bytes. `prompt_bytes` is
+  the size as sent, so a masked record still shows the length of the text
+  behind its masks. `in_sent_prompt` is `true` when the whole text, as the
+  seat sent it, is not empty and appears unchanged in a prompt Nika sent on
+  that session (the task's, or its `schema:` repair), judged before the
+  bound and the mask. A call with no row (past the task's
+  256 rows, or open when a pause stopped the read) has no request. A record
+  the run's sink cannot read is written as `***`;
 - on the Antigravity seat, for a task that declares `images:`, one
   `agent_image_folder_read` per attempt whose session opened, before its
   images:
@@ -1294,7 +1346,9 @@ never by the `task_retrying` frames before it:
   the others). It never holds a path, the session's id or the home, and
   each run secret in an entry's name is masked. The seat's own answer can
   still name the folder's absolute path, home included, in the task's
-  output;
+  output, and a seat's image request records whatever text the seat wrote,
+  masked only for the run's resolved secrets and bound credentials as
+  written: review a trace before you share it;
 - its terminal frame, or the `workflow_paused` frame when the run paused on
   it, with `seat_notice_count` and `seat_notices` when the seat sent notices
   ([Notices a seat sends](#notices-a-seat-sends)).

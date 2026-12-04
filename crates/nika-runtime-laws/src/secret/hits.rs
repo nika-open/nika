@@ -92,7 +92,7 @@ pub(super) struct Needle {
     /// The secret JSON-escaped (`serde_json`'s escaping).
     pub(super) escaped: String,
     /// `raw` without the byte `\n`, and `escaped` without it nor the escape `\n`.
-    unbroken: [String; 2],
+    pub(super) unbroken: [String; 2],
 }
 
 impl Needle {
@@ -118,9 +118,25 @@ pub(super) fn mask<'t, 'n>(
     needles: impl IntoIterator<Item = &'n Needle>,
     shortest: usize,
 ) -> Cow<'t, str> {
+    let hits = find(text, needles, shortest);
+    if hits.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(masked(text, hits))
+    }
+}
+
+/// Every hit of every needle in `text` (the module's rule), as ranges of its bytes, before any
+/// is masked: what [`mask`] masks, for a text whose rule adds hits of its own before the union
+/// is masked once (a seat's image request, `image_requests`).
+pub(super) fn find<'n>(
+    text: &str,
+    needles: impl IntoIterator<Item = &'n Needle>,
+    shortest: usize,
+) -> Vec<Range<usize>> {
     let holds_feed = text.as_bytes().contains(&LINE_FEED);
     let holds_escape = text.contains("\\n");
-    let mut views: [Option<Unbroken<'t>>; 2] = [None, None];
+    let mut views: [Option<Unbroken<'_>>; 2] = [None, None];
     let mut hits = Vec::new();
     for needle in needles {
         let (raw, escaped) = (&needle.raw, &needle.escaped);
@@ -154,17 +170,13 @@ pub(super) fn mask<'t, 'n>(
             hits.extend(found.iter().map(|hit| view.original(hit)));
         }
     }
-    if hits.is_empty() {
-        Cow::Borrowed(text)
-    } else {
-        Cow::Owned(masked(text, hits))
-    }
+    hits
 }
 
 /// A text without its line feeds, and where they stood.
-struct Unbroken<'t> {
+pub(super) struct Unbroken<'t> {
     /// The text, each line feed taken out.
-    text: Cow<'t, str>,
+    pub(super) text: Cow<'t, str>,
     /// For each line feed taken out, in order: where the text without them goes on after it,
     /// and how many bytes were taken out up to it, it included.
     cuts: Vec<(usize, usize)>,
@@ -173,7 +185,7 @@ struct Unbroken<'t> {
 impl<'t> Unbroken<'t> {
     /// `text` without the byte `\n`; with `escaped`, without the escape `\n` either, an escape
     /// pair otherwise kept whole (`\\n` is an escaped backslash, then `n`).
-    fn of(text: &'t str, escaped: bool) -> Self {
+    pub(super) fn of(text: &'t str, escaped: bool) -> Self {
         let bytes = text.as_bytes();
         let (mut kept, mut cuts) = (String::new(), Vec::new());
         let (mut at, mut copied, mut taken) = (0, 0, 0);
@@ -213,7 +225,7 @@ impl<'t> Unbroken<'t> {
 
     /// The original bytes of `hit`, a range of the text without line feeds: from its first
     /// byte to its last, the line feeds between them included.
-    fn original(&self, hit: &Range<usize>) -> Range<usize> {
+    pub(super) fn original(&self, hit: &Range<usize>) -> Range<usize> {
         let at = |offset: usize| {
             let cuts = self.cuts.partition_point(|&(after, _)| after <= offset);
             let taken = (cuts.checked_sub(1)).and_then(|cut| self.cuts.get(cut));

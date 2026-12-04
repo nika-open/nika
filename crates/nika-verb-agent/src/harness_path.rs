@@ -257,6 +257,9 @@ impl Session<'_> {
                 Some(Ok(HarnessEvent::ToolCallObserved { call })) => {
                     observer.on_event(&AgentEvent::HarnessToolCallObserved { call });
                 }
+                Some(Ok(HarnessEvent::ImageRequestObserved { request })) => {
+                    observer.on_event(&AgentEvent::HarnessImageRequestObserved { request });
+                }
                 Some(Ok(HarnessEvent::ImageObserved { image })) => {
                     self.spent.prompted();
                     self.image(*image, observer).await?;

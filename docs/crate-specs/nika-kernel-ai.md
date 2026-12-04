@@ -65,9 +65,10 @@ client read from a seat's session folder has a local key instead, which starts
 with NUL and is never written out; the client ignores a peer tool-call id that
 holds a control character, so no call can claim that key. Such an image has
 `HarnessImage.folder` (`HarnessFolderImage`): the route, the entry's name under
-its bound, its modification time, and `request_tool_call_id`, which stays `None`
-until the request linking lands. Its observation has `source:
-seat_session_folder`, `tool_call_id: null` and no reported path.
+its bound, its modification time, and `request_tool_call_id`, the id of the
+session's image request when it made exactly one
+(`HarnessEvent::ImageRequestObserved`), else `None`. Its observation has
+`source: seat_session_folder`, `tool_call_id: null` and no reported path.
 
 `HarnessRequest.declared_images` (`DeclaredImages::{Value, Save}`) says what a
 task that declares `images:` does with the images its session delivers. A route
@@ -85,6 +86,18 @@ stale, image and not-examined counts, and at most 16 `FolderSkip`s with their
 `FolderSkipReason`, `skipped_more` counting the others. It is sent once per
 session of such a task, before any image of the folder. Neither event is a
 permission decision.
+
+`HarnessEvent::ImageRequestObserved { request }` carries a `HarnessImageRequest`
+(`nika/harness-image-request-observation@1`): a reported call that made an
+image, as the recognizer of the session's route reads it, sent right after that
+call's `ToolCallObserved`. It holds the call's id, its status, the text the seat
+reported for it under a 32 KiB receive bound (its `…` included), the text's size
+as sent, and whether that text, not empty, appears as is in a prompt the client
+sent. Past an attempt's 256 KiB of request text (`MAX_ATTEMPT_PROMPT_BYTES`),
+`withhold_prompt` keeps its size and judgement and records `…` alone, cut. It is
+the seat's own report, never the prompt its image model received, and its text
+is received text, unmasked: a consumer masks the run's secrets before it records
+it and never puts it in a task's value.
 
 `HarnessImage::storage()` (and the observation's `storage` key) names what
 happened to received bytes: `none` (path-only), `stored` (`stored_blob`),

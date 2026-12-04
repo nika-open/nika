@@ -270,6 +270,8 @@ pub nika_verb_agent::observe::AgentEvent::HarnessImageFolderRead
 pub nika_verb_agent::observe::AgentEvent::HarnessImageFolderRead::read: alloc::boxed::Box<nika_kernel_ai::harness::folder::HarnessFolderRead>
 pub nika_verb_agent::observe::AgentEvent::HarnessImageObserved
 pub nika_verb_agent::observe::AgentEvent::HarnessImageObserved::image: nika_kernel_ai::harness::HarnessImage
+pub nika_verb_agent::observe::AgentEvent::HarnessImageRequestObserved
+pub nika_verb_agent::observe::AgentEvent::HarnessImageRequestObserved::request: alloc::boxed::Box<nika_kernel_ai::harness::image_request::HarnessImageRequest>
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved::path: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::HarnessImageSaved::tool_call_id: alloc::string::String
@@ -609,6 +611,8 @@ pub nika_verb_agent::AgentEvent::HarnessImageFolderRead
 pub nika_verb_agent::AgentEvent::HarnessImageFolderRead::read: alloc::boxed::Box<nika_kernel_ai::harness::folder::HarnessFolderRead>
 pub nika_verb_agent::AgentEvent::HarnessImageObserved
 pub nika_verb_agent::AgentEvent::HarnessImageObserved::image: nika_kernel_ai::harness::HarnessImage
+pub nika_verb_agent::AgentEvent::HarnessImageRequestObserved
+pub nika_verb_agent::AgentEvent::HarnessImageRequestObserved::request: alloc::boxed::Box<nika_kernel_ai::harness::image_request::HarnessImageRequest>
 pub nika_verb_agent::AgentEvent::HarnessImageSaved
 pub nika_verb_agent::AgentEvent::HarnessImageSaved::path: alloc::string::String
 pub nika_verb_agent::AgentEvent::HarnessImageSaved::tool_call_id: alloc::string::String

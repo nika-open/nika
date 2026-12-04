@@ -12,7 +12,8 @@
 //! - lists the folder and notes the time just before the first prompt;
 //! - once its last turn ended, and before the session is closed, reads the folder when every
 //!   turn ran, then sends what the read found ([`HarnessEvent::ImageFolderRead`]) and one
-//!   [`HarnessEvent::ImageObserved`] per image it took, in that order; a turn that did not run
+//!   [`HarnessEvent::ImageObserved`] per image it took, in that order, each naming the session's
+//!   image request when it made exactly one (`image_requests.rs`); a turn that did not run
 //!   (failed, stopped, or ended otherwise than `end_turn`) reads nothing and sends the frame
 //!   `turn_not_run`, and its own failure stays the task's.
 //!
@@ -126,7 +127,13 @@ where
             return;
         };
         self.send_folder_read(read).await;
-        for image in images {
+        // Every call of the session was sent by now (each turn's end sends the calls still
+        // open): an image names the request when the session made exactly one.
+        let request = self.image_requests.only().map(str::to_owned);
+        for mut image in images {
+            if let Some(folder) = image.folder.as_mut() {
+                folder.request_tool_call_id.clone_from(&request);
+            }
             let _ = self
                 .event_tx
                 .send(Ok(HarnessEvent::ImageObserved {

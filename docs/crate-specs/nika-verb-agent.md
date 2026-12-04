@@ -441,6 +441,15 @@ decision joins the row; it is `None` for a decision no ask carried an id for
 This field was added to a public variant: a caller that builds
 `PermissionJudged` names it.
 
+Each `HarnessEvent::ImageRequestObserved` reaches the observer as
+`AgentEvent::HarnessImageRequestObserved { request }`, the kernel
+`HarnessImageRequest` unmasked, right after its call's row: evidence of what
+the seat said it asked its image tool, never part of the task's value, a
+permission or a frame of its own (the runtime buffers it with its row). It is
+not an image beat (`is_harness_image`): the runtime reads it apart, as an effect
+that vetoes the automatic replay of a failed attempt (`nika-runtime` §Seat
+tool-call rows). This variant was added to a public, `#[non_exhaustive]` enum.
+
 `AgentEvent::HarnessToolCallsNotRecorded { count }` is in the same public enum
 but the verb never sends it. It is a consumer's marker: the runtime's
 `BufferingObserver` writes it in place of the calls past its bound, where the

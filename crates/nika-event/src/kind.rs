@@ -121,6 +121,13 @@ pub enum EventKind {
     /// skipped entries with their reasons); never a path, a session id or a home (spec 17
     /// §Harness image folder reads).
     AgentImageFolderRead,
+    /// One call a harness seat reported that its route's recognizer reads as an image request,
+    /// written right after that call's `AgentToolCallObserved` row (`harness_image_request`:
+    /// the recognizer, the role and the masked text the seat reported for it, its size, whether
+    /// it was cut and whether it appears in a prompt the engine sent). The seat's report, never
+    /// the prompt its image model received, and never in a task's value (spec 17 §Harness image
+    /// requests).
+    AgentImageRequestObserved,
     /// One tool call a harness seat reported, asked or not (`harness_tool_call`: kind, masked
     /// title, last status, paths, raw sizes); or the task's last such row, counting the calls
     /// past its bound (`harness_tool_calls_not_recorded`). The adapter's report, never a
@@ -275,6 +282,7 @@ impl EventKind {
             Self::AgentBudgetCheckpoint => "agent_budget_checkpoint",
             Self::AgentImageObserved => "agent_image_observed",
             Self::AgentImageFolderRead => "agent_image_folder_read",
+            Self::AgentImageRequestObserved => "agent_image_request_observed",
             Self::AgentToolCallObserved => "agent_tool_call_observed",
             Self::AgentSessionOpened => "agent_session_opened",
             Self::AgentVisionSent => "agent_vision_sent",
@@ -375,6 +383,7 @@ impl EventKind {
             | Self::AgentBudgetCheckpoint
             | Self::AgentImageObserved
             | Self::AgentImageFolderRead
+            | Self::AgentImageRequestObserved
             | Self::AgentToolCallObserved
             | Self::AgentSessionOpened
             | Self::AgentVisionSent => EventClass::Agent,
@@ -452,6 +461,7 @@ mod tests {
         EventKind::AgentBudgetCheckpoint,
         EventKind::AgentImageObserved,
         EventKind::AgentImageFolderRead,
+        EventKind::AgentImageRequestObserved,
         EventKind::AgentToolCallObserved,
         EventKind::AgentSessionOpened,
         EventKind::AgentVisionSent,
@@ -500,6 +510,7 @@ mod tests {
                 | EventKind::AgentBudgetCheckpoint
                 | EventKind::AgentImageObserved
                 | EventKind::AgentImageFolderRead
+                | EventKind::AgentImageRequestObserved
                 | EventKind::AgentToolCallObserved
                 | EventKind::AgentSessionOpened
                 | EventKind::AgentVisionSent
@@ -515,7 +526,7 @@ mod tests {
                 | EventKind::QuarantineRecorded => {}
             }
         }
-        assert_eq!(ALL.len(), 39, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 40, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -622,6 +633,7 @@ mod tests {
             EventKind::AgentBudgetCheckpoint,
             EventKind::AgentImageObserved,
             EventKind::AgentImageFolderRead,
+            EventKind::AgentImageRequestObserved,
             EventKind::AgentToolCallObserved,
             EventKind::AgentSessionOpened,
             EventKind::AgentVisionSent,

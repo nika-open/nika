@@ -7,8 +7,10 @@
 //! Each is a received name, already under the kernel's receive bound of 255 bytes, and is
 //! masked by the id rule of a seat's tool call (`tool_calls`): every occurrence of a run secret,
 //! as written or JSON-escaped, line feeds between its bytes included, becomes `***`, whatever
-//! the secret's length, with no fold and no head rule. The record or observation around it is
-//! then scrubbed as any other field.
+//! the secret's length, with no fold and no head rule. So are an image observation's
+//! `tool_call_id` and `request_tool_call_id`, the ids it joins its call's row and its image
+//! request by (spec 17 §Harness image requests). The record or observation around them is then
+//! scrubbed as any other field.
 //!
 //! A folder read's record the sink cannot read as a JSON object is withheld whole; an image
 //! observation it cannot read is scrubbed as before this rule.
@@ -42,15 +44,24 @@ impl RedactingSink<'_> {
     }
 
     /// `harness_image` with the entry it was read from, for an image taken from a session
-    /// folder, masked by the id rule, then scrubbed as its field.
+    /// folder, and the ids it joins by (`tool_call_id`, the call that carried it, and
+    /// `request_tool_call_id`, the image request it names) masked by the id rule, then scrubbed
+    /// as its field: each id is masked as the row's and the request's are (spec 17 §Harness
+    /// image requests · the join), so they still match.
     pub(super) fn image_observation<'t>(&self, text: &'t str) -> Cow<'t, str> {
         let Ok(Value::Object(mut observation)) = serde_json::from_str::<Value>(text) else {
             return self.scrub("harness_image", text);
         };
-        let Some(Value::String(entry)) = observation.get_mut("folder_entry") else {
+        let mut named = false;
+        for key in ["folder_entry", "tool_call_id", "request_tool_call_id"] {
+            if let Some(Value::String(name)) = observation.get_mut(key) {
+                self.id_rule(name);
+                named = true;
+            }
+        }
+        if !named {
             return self.scrub("harness_image", text);
-        };
-        self.id_rule(entry);
+        }
         self.rewritten(text, &Value::Object(observation), "harness_image")
     }
 

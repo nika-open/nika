@@ -282,6 +282,7 @@ pub nika_event::kind::EventKind::AgentBudgetCheckpoint
 pub nika_event::kind::EventKind::AgentComposeChecked
 pub nika_event::kind::EventKind::AgentImageFolderRead
 pub nika_event::kind::EventKind::AgentImageObserved
+pub nika_event::kind::EventKind::AgentImageRequestObserved
 pub nika_event::kind::EventKind::AgentNudge
 pub nika_event::kind::EventKind::AgentSessionOpened
 pub nika_event::kind::EventKind::AgentStalled
@@ -520,6 +521,7 @@ pub nika_event::prelude::EventKind::AgentBudgetCheckpoint
 pub nika_event::prelude::EventKind::AgentComposeChecked
 pub nika_event::prelude::EventKind::AgentImageFolderRead
 pub nika_event::prelude::EventKind::AgentImageObserved
+pub nika_event::prelude::EventKind::AgentImageRequestObserved
 pub nika_event::prelude::EventKind::AgentNudge
 pub nika_event::prelude::EventKind::AgentSessionOpened
 pub nika_event::prelude::EventKind::AgentStalled
@@ -1762,6 +1764,7 @@ pub nika_event::EventKind::AgentBudgetCheckpoint
 pub nika_event::EventKind::AgentComposeChecked
 pub nika_event::EventKind::AgentImageFolderRead
 pub nika_event::EventKind::AgentImageObserved
+pub nika_event::EventKind::AgentImageRequestObserved
 pub nika_event::EventKind::AgentNudge
 pub nika_event::EventKind::AgentSessionOpened
 pub nika_event::EventKind::AgentStalled

@@ -174,6 +174,7 @@ kinds 1:1 (INV-024 — the adapter is the ONE emission site). Per AgentOps
 | `AgentBudgetCheckpoint` | `agent_budget_checkpoint` | per-turn spend snapshot — the curve is observable mid-run, not just at the end |
 | `AgentImageObserved` | `agent_image_observed` | one received harness image as bounded metadata (`harness_image`) — never inline bytes, permission evidence or a verified peer file |
 | `AgentImageFolderRead` | `agent_image_folder_read` | what the read of a harness seat's session folder found, once per attempt and before its images (`harness_image_folder`: state, counts, the first 16 skipped entries) — never a path, a session id or a home |
+| `AgentImageRequestObserved` | `agent_image_request_observed` | one call a harness seat reported that its route's recognizer reads as an image request, right after that call's row (`harness_image_request`: the masked text the seat reported, its size, whether the bound cut it, whether it appears in a sent prompt) — the seat's own report, never the prompt its image model received, never in a task's value |
 | `AgentToolCallObserved` | `agent_tool_call_observed` | one tool call a harness seat reported, asked or not (`harness_tool_call`), or the task's count of reported calls past its bound (`harness_tool_calls_not_recorded`) — the adapter's own report, never a decision or proof that every call was reported |
 | `AgentSessionOpened` | `agent_session_opened` | the session an attempt of an `agent:` task opened with an agent application, written when the application answers the opening with its id and before the first prompt (`harness_session`: exactly `schema` and `session_id`) — never a decision or proof of what the session did |
 
@@ -251,3 +252,19 @@ refused before its session opened writes none. It is neither terminal nor a
 failure. The serde/slug mapping, ALL census and class partition include it. The
 runtime's agent observer adapter owns emission; spec 17 §Harness sessions
 defines the record.
+
+## Harness image request cohort
+
+`AgentImageRequestObserved` / `agent_image_request_observed` adds a fifth
+diagnostic Agent-class kind: one frame per reported call that the recognizer of
+the seat's route reads as an image request (`codex.image_generation`,
+`antigravity.image_subagent`), written right after that call's
+`agent_tool_call_observed` row and only when the row is recorded. Its
+`harness_image_request` holds the text the seat reported for the call, bounded
+to 32 KiB as received (its `…` included, 256 KiB of request text per attempt)
+and masked by the run's sink, its size as sent, and whether it appears in a
+prompt the engine sent. It is evidence, never the prompt an image model
+received, and never part of a task's value. It is neither terminal nor a
+failure. The serde/slug mapping, ALL census and class partition include it. The
+runtime's agent observer adapter owns emission; spec 17 defines the record, its
+bound, its masking and its join.

@@ -106,6 +106,7 @@ where
             title_call: None,
             close_offered: false,
             tool_calls: super::tool_calls::ToolCalls::default(),
+            image_requests: super::image_requests::ImageRequests::default(),
             session_folder: None,
             folder: None,
         };

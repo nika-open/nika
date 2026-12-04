@@ -1823,6 +1823,10 @@ mod session_group_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod antigravity_folder_tests;
+/// The Antigravity row's image requests, and the image read from its folder that names one.
+#[cfg(test)]
+#[cfg(unix)]
+mod antigravity_request_tests;
 /// The Antigravity row started as a process: its sessions know the row they run.
 #[cfg(test)]
 #[cfg(unix)]

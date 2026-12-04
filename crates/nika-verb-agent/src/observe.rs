@@ -175,6 +175,16 @@ pub enum AgentEvent {
         /// The call, its texts bounded by the harness client.
         call: Box<nika_kernel::ai::harness::HarnessToolCall>,
     },
+    /// A reported call the seat's route recognizes as one that made an image, sent right after
+    /// that call's [`Self::HarnessToolCallObserved`] row (spec 17 §Harness image requests · the
+    /// `agent_image_request_observed` frame): the text the seat reported for it, its own report
+    /// and never the prompt its image model received. Evidence for the trace only: it never
+    /// enters the task's value. Its texts are received text and unmasked: whatever records them
+    /// masks the run's secrets in them first.
+    HarnessImageRequestObserved {
+        /// The request, its text bounded by the kernel.
+        request: Box<nika_kernel::ai::harness::HarnessImageRequest>,
+    },
     /// How many more tool calls the seat reported than a consumer records: its bound left them
     /// out (the runtime's buffer, one per task or per `for_each` item, writes it where the first
     /// one would have been). The verb never sends it.

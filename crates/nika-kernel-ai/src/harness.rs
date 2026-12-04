@@ -44,6 +44,8 @@ pub use folder::{
     FolderReadState, FolderSkip, FolderSkipReason, HarnessFolderImage, HarnessFolderRead,
 };
 
+mod image_request;
+pub use image_request::{HarnessImageRequest, ImageRequestRecognizer};
 mod session;
 pub use session::HarnessSession;
 
@@ -534,6 +536,17 @@ pub enum HarnessEvent {
     ToolCallObserved {
         /// The call, folded from its creation and its updates.
         call: Box<HarnessToolCall>,
+    },
+    /// A reported call that made an image, as the recognizer of the session's route reads it
+    /// (spec 17 §Harness image requests), sent right after that call's
+    /// [`Self::ToolCallObserved`]: the text the seat reported for it, and whether it appears as
+    /// is in a prompt the client sent on the session. The seat's own report, never the prompt
+    /// its image model received. Its texts are received text, unmasked: a consumer masks the
+    /// run's secrets in them before it records them, and never puts the text in a task's value.
+    /// Only the turn path of an agent session on a route with a recognizer sends it.
+    ImageRequestObserved {
+        /// The request, its text bounded by the kernel.
+        request: Box<HarnessImageRequest>,
     },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy

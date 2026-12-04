@@ -15,7 +15,7 @@
 //! ORDER (the display contract folds on order, not wall time).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use nika_event::EventKind;
 use nika_types::resource::Value as FieldValue;
@@ -33,6 +33,10 @@ pub(crate) struct BufferingObserver {
     calls: AtomicUsize,
     /// Where the count of the calls left out stands in `events`, once one was.
     left_out_at: AtomicUsize,
+    /// Whether a seat reported an image request, recorded or left out with its row: its image
+    /// tool may have billed or drawn, so no attempt is replayed after it (spec 17 §Harness image
+    /// requests).
+    image_requested: AtomicBool,
 }
 
 /// The most tool calls a task records (`agent_tool_call_observed`, one row each, in arrival
@@ -70,13 +74,18 @@ impl BufferingObserver {
 
     /// A newly retryable connection fault must not restart an agent's tools.
     /// Until effect-aware replay is proven, any completed tool vetoes replay,
-    /// including `on_codes`; poisoned evidence fails closed too.
+    /// including `on_codes`; poisoned evidence fails closed too. A reported
+    /// image operation, or an image request with no image after it, vetoes
+    /// the replay of any failure, which keeps its own code and words.
     pub(crate) fn block_connection_replay(
         &self,
         error: &mut nika_verb_agent::VerbAgentError,
     ) -> bool {
         let image = |events: &[AgentEvent]| events.iter().any(AgentEvent::is_harness_image);
-        if self.events.lock().map_or(true, |events| image(&events)) {
+        // An image request is an effect as an image is, even with no image after it.
+        if self.image_requested.load(Ordering::Relaxed)
+            || self.events.lock().map_or(true, |events| image(&events))
+        {
             return true; // an explicit retry code must not replay a reported image operation
         }
         let nika_verb_agent::VerbAgentError::Inference { source, .. } = error else {
@@ -142,9 +151,23 @@ impl AgentObserver for BufferingObserver {
                 }
                 self.calls.fetch_add(1, Ordering::Relaxed);
             }
+            // A call's image request comes right after its row: a call whose row the bound
+            // left out has no request either (spec 17 §Harness image requests). Recorded or
+            // not, the request vetoes a replay.
+            if let AgentEvent::HarnessImageRequestObserved { request } = event {
+                self.image_requested.store(true, Ordering::Relaxed);
+                if !follows_its_row(events.last(), request.tool_call_id()) {
+                    return;
+                }
+            }
             AgentEvent::record_into(&mut events, event); // a storage answer settles in place
         }
     }
+}
+
+/// Whether `last`, the event recorded just before a request, is the row of the call `id`.
+fn follows_its_row(last: Option<&AgentEvent>, id: &str) -> bool {
+    matches!(last, Some(AgentEvent::HarnessToolCallObserved { call }) if call.tool_call_id() == id)
 }
 
 impl BufferingObserver {
@@ -318,25 +341,34 @@ fn put_stamped(
 
 /// The task's tool calls past [`TOOL_CALLS_RECORDED`], across every buffer its events came
 /// from (a `for_each` item has its own): how many, and the first one's provenance, which the
-/// row that counts them carries.
+/// row that counts them carries. A call's image request follows its row and is left out with
+/// it, uncounted: a call with no row has no request (spec 17 §Harness image requests).
 #[derive(Default)]
 struct LeftOut<'e> {
     recorded: usize,
     first: Option<(u64, &'e StampedAgentEvent)>,
+    /// The id of the call whose row came last, when that row is recorded.
+    last_row: Option<&'e str>,
 }
 
 impl<'e> LeftOut<'e> {
-    /// Whether `stamped` is a call this task does not record, counted here.
+    /// Whether `stamped` is a call this task does not record, counted here, or the image
+    /// request of a call whose row it does not record.
     fn leaves_out(&mut self, stamped: &'e StampedAgentEvent) -> bool {
         let count = match &stamped.event {
-            AgentEvent::HarnessToolCallObserved { .. } if self.recorded < TOOL_CALLS_RECORDED => {
+            AgentEvent::HarnessToolCallObserved { call } if self.recorded < TOOL_CALLS_RECORDED => {
                 self.recorded += 1;
+                self.last_row = Some(call.tool_call_id());
                 return false;
             }
             AgentEvent::HarnessToolCallObserved { .. } => 1,
             AgentEvent::HarnessToolCallsNotRecorded { count } => *count,
+            AgentEvent::HarnessImageRequestObserved { request } => {
+                return self.last_row != Some(request.tool_call_id());
+            }
             _ => return false,
         };
+        self.last_row = None;
         let first = self.first.get_or_insert((0, stamped));
         first.0 = first.0.saturating_add(count);
         true
@@ -385,7 +417,8 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         AgentEvent::HarnessImageObserved { .. }
         | AgentEvent::HarnessImageFolderRead { .. }
         | AgentEvent::HarnessToolCallObserved { .. }
-        | AgentEvent::HarnessSessionOpened { .. } => harness_fields(event),
+        | AgentEvent::HarnessSessionOpened { .. }
+        | AgentEvent::HarnessImageRequestObserved { .. } => harness_fields(event),
         AgentEvent::VisionSent { vision_image } => Some(vision_sent(vision_image)),
         AgentEvent::ToolsSelected {
             turn,
@@ -479,7 +512,9 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
 /// read of its session folder found (spec 17 §Harness image folder reads: its entries are
 /// received names, which the sink masks by the id rule); a call as the seat reported it (the
 /// sink folds, masks and cuts its texts); the session it opened (spec 17 §Harness sessions: its
-/// id is received text, which the sink masks by the id rule).
+/// id is received text, which the sink masks by the id rule); the text it reported for a call
+/// that made an image (spec 17 §Harness image requests: the sink masks it, never folds or cuts
+/// it again).
 #[allow(clippy::type_complexity)] // one private call site · the tuple IS the contract
 fn harness_fields(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldValue)>)> {
     let (kind, field, record) = match event {
@@ -502,6 +537,11 @@ fn harness_fields(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, F
             EventKind::AgentSessionOpened,
             "harness_session",
             session.record(),
+        ),
+        AgentEvent::HarnessImageRequestObserved { request } => (
+            EventKind::AgentImageRequestObserved,
+            "harness_image_request",
+            request.record(),
         ),
         _ => return None,
     };
@@ -681,6 +721,70 @@ mod tests {
         );
     }
 
+    /// Spec 17 §Harness image requests · a request's frame carries its record whole under
+    /// `harness_image_request`, one compact JSON text, and nothing else of its own; emitted, it
+    /// comes right after its call's row, with the same task and attempt and the same call id.
+    #[test]
+    fn an_image_request_rides_its_own_frame_after_its_row() {
+        use nika_kernel::ai::harness::{HarnessImageRequest, ImageRequestRecognizer};
+        let AgentEvent::HarnessToolCallObserved { call: row } = call(7) else {
+            panic!("a row");
+        };
+        let recognizer = ImageRequestRecognizer::AntigravityImageSubagent;
+        let mut request = HarnessImageRequest::new(&row, recognizer);
+        request.set_prompt("a red paper boat", ["draw a red paper boat"]);
+        let event = AgentEvent::HarnessImageRequestObserved {
+            request: Box::new(request.clone()),
+        };
+        let (kind, fields) = fields_of(&event).expect("a frame");
+        assert_eq!(kind, EventKind::AgentImageRequestObserved);
+        let [("harness_image_request", FieldValue::String(text))] = fields.as_slice() else {
+            panic!("one field: {fields:?}");
+        };
+        assert_eq!(text, &request.record().to_string(), "the compact record");
+        let record: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(
+            (
+                record["tool_call_id"].clone(),
+                record["in_sent_prompt"].clone()
+            ),
+            (serde_json::json!("call-7"), serde_json::json!(true))
+        );
+
+        let row = AgentEvent::HarnessToolCallObserved { call: row };
+        let stamped = [row, event].map(|event| StampedAgentEvent {
+            attempt: 2,
+            iteration: None,
+            event,
+        });
+        let mut sink = crate::VecSink::new();
+        emit_agent_events(
+            "seat",
+            &stamped,
+            &mut crate::DeterministicStamper::new(),
+            &mut sink,
+        );
+        let frames = sink.into_events();
+        let kinds: Vec<EventKind> = frames.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                EventKind::AgentToolCallObserved,
+                EventKind::AgentImageRequestObserved
+            ]
+        );
+        for frame in &frames {
+            assert_eq!(
+                (frame.str_field("task"), frame.int_field("attempt")),
+                (Some("seat"), Some(2))
+            );
+        }
+        assert_eq!(
+            frames[1].str_field("harness_image_request"),
+            Some(text.as_str())
+        );
+    }
+
     #[test]
     fn a_store_answer_settles_its_receipt_and_a_missing_one_stays_unconfirmed() {
         let mut image = nika_kernel::ai::harness::HarnessImage::new("image-1");
@@ -800,6 +904,35 @@ mod tests {
         );
     }
 
+    /// Spec 17 §Harness image requests · an image request is an effect: with no image after it,
+    /// recorded right after its row or left out with a row past the bound, it vetoes the replay
+    /// of a failure that would otherwise be retried, and leaves the failure's words as they are.
+    /// A row alone vetoes nothing.
+    #[test]
+    fn an_image_request_vetoes_replay_recorded_or_left_out() {
+        let recorded = BufferingObserver::new();
+        recorded.on_event(&call(1));
+        recorded.on_event(&request_of(1));
+        let left_out = BufferingObserver::new();
+        for n in 0..=TOOL_CALLS_RECORDED {
+            left_out.on_event(&call(n));
+        }
+        left_out.on_event(&request_of(TOOL_CALLS_RECORDED));
+        for (case, buffer) in [("recorded", recorded), ("left out", left_out)] {
+            let mut error = observed_connection();
+            let before = error.to_string();
+            assert!(buffer.block_connection_replay(&mut error), "{case}");
+            assert_eq!(
+                error.to_string(),
+                before,
+                "{case}: the failure keeps its words"
+            );
+        }
+        let rows_only = BufferingObserver::new();
+        rows_only.on_event(&call(1));
+        assert!(!rows_only.block_connection_replay(&mut observed_connection()));
+    }
+
     /// A reported call, as the verb hands it to the buffer.
     fn call(n: usize) -> AgentEvent {
         let mut call = nika_kernel::ai::harness::HarnessToolCall::new(&format!("call-{n}"));
@@ -879,6 +1012,112 @@ mod tests {
             "item 1's 56th call is the last kept"
         );
     }
+
+    /// The image request of `call(n)`, as the verb hands it to the buffer right after its row.
+    fn request_of(n: usize) -> AgentEvent {
+        use nika_kernel::ai::harness::{HarnessImageRequest, ImageRequestRecognizer};
+        let AgentEvent::HarnessToolCallObserved { call: row } = call(n) else {
+            panic!("a row");
+        };
+        let recognizer = ImageRequestRecognizer::CodexImageGeneration;
+        let mut request = HarnessImageRequest::new(&row, recognizer);
+        request.set_prompt("a red paper boat", std::iter::empty());
+        AgentEvent::HarnessImageRequestObserved {
+            request: Box::new(request),
+        }
+    }
+
+    /// The ids of the requests among `events`, in order.
+    fn request_ids(events: &[AgentEvent]) -> Vec<String> {
+        (events.iter())
+            .filter_map(|event| match event {
+                AgentEvent::HarnessImageRequestObserved { request } => {
+                    Some(request.tool_call_id().to_owned())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A request is kept only right after its call's row: past the bound the row is counted and
+    /// its request dropped, uncounted; a request after another call's row, or after any other
+    /// event, has no row and is dropped too.
+    #[test]
+    fn the_buffer_keeps_a_request_only_right_after_its_row() {
+        let buffer = BufferingObserver::new();
+        for n in 0..=TOOL_CALLS_RECORDED {
+            buffer.on_event(&call(n));
+            buffer.on_event(&request_of(n));
+        }
+        let events = buffer.into_events();
+        let ids = request_ids(&events);
+        assert_eq!(ids.len(), TOOL_CALLS_RECORDED);
+        assert_eq!(ids.last().map(String::as_str), Some("call-255"));
+        assert_eq!(
+            events.last(),
+            Some(&AgentEvent::HarnessToolCallsNotRecorded { count: 1 }),
+            "the row left out is counted, its request is not"
+        );
+
+        let buffer = BufferingObserver::new();
+        buffer.on_event(&call(1));
+        buffer.on_event(&request_of(2));
+        buffer.on_event(&call(3));
+        buffer.on_event(&AgentEvent::GateAnswerSpent);
+        buffer.on_event(&request_of(3));
+        assert_eq!(request_ids(&buffer.into_events()), Vec::<String>::new());
+    }
+
+    /// Across a task's item buffers, each request follows its row into the trace; a row past
+    /// the task's bound takes its request with it, and the count of the rows left out counts
+    /// rows only.
+    #[test]
+    fn the_emission_leaves_out_the_request_of_a_row_past_the_bound() {
+        let item = |iteration: u32| {
+            (0..200)
+                .flat_map(|n| [call(n), request_of(n)])
+                .map(move |event| StampedAgentEvent {
+                    attempt: 1,
+                    iteration: Some(iteration),
+                    event,
+                })
+        };
+        let events: Vec<_> = item(0).chain(item(1)).collect();
+        let mut sink = crate::VecSink::new();
+        emit_agent_events(
+            "fan",
+            &events,
+            &mut crate::DeterministicStamper::new(),
+            &mut sink,
+        );
+        let frames = sink.into_events();
+        assert_eq!(frames.len(), 2 * TOOL_CALLS_RECORDED + 1);
+        let id = |frame: &nika_event::Event, field: &str| -> serde_json::Value {
+            let text = frame.str_field(field).expect("a record");
+            let record: serde_json::Value = serde_json::from_str(text).expect("JSON");
+            record["tool_call_id"].clone()
+        };
+        for pair in frames[..2 * TOOL_CALLS_RECORDED].chunks(2) {
+            let [row, request] = pair else {
+                panic!("a row and its request");
+            };
+            assert_eq!(
+                (row.kind, request.kind),
+                (
+                    EventKind::AgentToolCallObserved,
+                    EventKind::AgentImageRequestObserved
+                )
+            );
+            assert_eq!(
+                id(row, "harness_tool_call"),
+                id(request, "harness_image_request")
+            );
+            assert_eq!(row.int_field("iteration"), request.int_field("iteration"));
+        }
+        let last = frames.last().expect("the count row");
+        assert_eq!(last.int_field("harness_tool_calls_not_recorded"), Some(144));
+    }
+
     /// Two items of a `for_each` task whose seats both name their call `call_0`: each ask's
     /// decision and each call's row carry the task, the attempt and the item, so the pairs join
     /// by (attempt, iteration, id) and never across items.

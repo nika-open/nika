@@ -66,9 +66,9 @@ fn capture_answered_outputs(
     report: &nika_check::CheckReport,
     skills: std::collections::BTreeMap<String, String>,
     answer: &[String],
-    inputs: super::run::inputs::ValidatedInputs,
-    facts: nika_runtime::RunFacts,
+    (inputs, facts): (super::run::inputs::ValidatedInputs, nika_runtime::RunFacts),
     theme: Theme,
+    withheld: &nika_runtime::connections::WithheldStores,
 ) -> Result<(u8, std::collections::BTreeMap<String, Value>), u8> {
     let answers = nika_dap::resume::parse_answers(answer, wf).map_err(|message| {
         eprintln!("nika test: environment: {message}");
@@ -90,11 +90,13 @@ fn capture_answered_outputs(
             return Err(exit::ENV);
         }
     }
-    super::run::capture_mock_outputs_with_answers(wf, report, skills, answers, inputs, facts, theme)
-        .map_err(|message| {
-            eprintln!("nika test: environment: {message}");
-            exit::ENV
-        })
+    super::run::capture_mock_outputs_with_answers(
+        wf, report, skills, answers, inputs, facts, theme, withheld,
+    )
+    .map_err(|message| {
+        eprintln!("nika test: environment: {message}");
+        exit::ENV
+    })
 }
 
 /// The golden test with explicit answers for blocking `nika:prompt` tasks.
@@ -239,8 +241,17 @@ pub fn run_case_at(
         Ok(inputs) => inputs,
         Err(code) => return code,
     };
-    let captured =
-        capture_answered_outputs(&wf, &report, resolved.texts, answer, inputs, facts, theme);
+    // ADR-157 · the stores a run withholds, from the workflow's folder and the working directory.
+    let withheld = nika_cli_host::oracle::withheld_stores(crate::verbs::workflow_base(file));
+    let captured = capture_answered_outputs(
+        &wf,
+        &report,
+        resolved.texts,
+        answer,
+        (inputs, facts),
+        theme,
+        &withheld,
+    );
     let (code, outputs) = match captured {
         Ok(pair) => pair,
         Err(code) => return code,

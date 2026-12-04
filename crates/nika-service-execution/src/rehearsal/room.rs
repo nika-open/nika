@@ -302,7 +302,12 @@ impl ServiceExecutionDriver {
             Arc::new(NonInteractive::default()),
             Arc::new(NoWorkflow::default()),
         )
-        .with_fs_boundary(fs_boundary_of_permits(permits));
+        // ADR-157 · the driver's withheld stores reach the room's builtins as every door's.
+        .with_fs_boundary(
+            fs_boundary_of_permits(permits)
+                .withholding(self.withheld.files(), self.withheld.environ())
+                .keeping(self.withheld.projects()),
+        );
         let gate = Arc::new(Gate {
             inner: Arc::new(plane),
             tally: Arc::clone(&tally),
@@ -322,6 +327,7 @@ impl ServiceExecutionDriver {
         )
         .with_secret_resolver(Arc::new(DeniedSecrets(Arc::clone(&tally))))
         .with_child_runner(Arc::new(DeniedChild(tally)))
+        .with_withheld(self.withheld.clone())
         .with_access_plan(plan);
         let runtime = match values {
             Some(values) => runtime.with_value_bound(values),

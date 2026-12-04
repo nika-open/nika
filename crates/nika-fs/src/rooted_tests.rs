@@ -223,6 +223,7 @@ async fn a_contained_read_and_a_nested_new_write_stay_in_the_room() {
 #[tokio::test]
 async fn the_contained_read_is_the_rooms_walk_under_both_bounds() {
     use nika_kernel::fs::BoundedRead;
+    use std::os::unix::fs::MetadataExt as _;
     let room = Room::with_limits(&[("data/a.png", "0123456789")], RoomLimits::new(8, 8));
     let path = Path::new("./data/a.png");
     assert_eq!(
@@ -246,6 +247,11 @@ async fn the_contained_read_is_the_rooms_walk_under_both_bounds() {
         matches!(&linked, Err(FsError::SymlinkRefused { .. })),
         "{linked:?}"
     );
+    // The identified read names the file the walk opened, so a judged reader can compare it.
+    let meta = std::fs::metadata(room.host("data/a.png")).unwrap();
+    let (read, identity) = room.fs.read_contained_identified(path, 10).await.unwrap();
+    assert_eq!(read, whole);
+    assert_eq!(identity, Some((meta.dev(), meta.ino())));
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ pub fn nika_secret::NoSecrets::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> c
 impl core::marker::Copy for nika_secret::NoSecrets
 impl nika_secret::WorkflowSecretResolver for nika_secret::NoSecrets
 pub fn nika_secret::NoSecrets::resolve(&self, name: &str, _reference: &nika_vocab::secret::SecretRef) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
+pub fn nika_secret::NoSecrets::resolve_withholding(&self, name: &str, reference: &nika_vocab::secret::SecretRef, withheld: &dyn core::ops::function::Fn((u64, u64)) -> bool) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
 impl<D> owo_colors::OwoColorize for nika_secret::NoSecrets
 impl<T, U> core::convert::Into<U> for nika_secret::NoSecrets where U: core::convert::From<T>
 pub fn nika_secret::NoSecrets::into(self) -> U
@@ -80,7 +81,9 @@ pub fn nika_secret::SecretResolveError::as_any(&self) -> &(dyn core::any::Any + 
 pub const nika_secret::REDACTED: &str
 pub trait nika_secret::WorkflowSecretResolver: core::marker::Send + core::marker::Sync
 pub fn nika_secret::WorkflowSecretResolver::resolve(&self, name: &str, reference: &nika_vocab::secret::SecretRef) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
+pub fn nika_secret::WorkflowSecretResolver::resolve_withholding(&self, name: &str, reference: &nika_vocab::secret::SecretRef, withheld: &dyn core::ops::function::Fn((u64, u64)) -> bool) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
 impl nika_secret::WorkflowSecretResolver for nika_secret::NoSecrets
 pub fn nika_secret::NoSecrets::resolve(&self, name: &str, _reference: &nika_vocab::secret::SecretRef) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
+pub fn nika_secret::NoSecrets::resolve_withholding(&self, name: &str, reference: &nika_vocab::secret::SecretRef, withheld: &dyn core::ops::function::Fn((u64, u64)) -> bool) -> core::result::Result<alloc::string::String, nika_secret::SecretResolveError>
 pub fn nika_secret::resolve_secrets<R: nika_secret::WorkflowSecretResolver + ?core::marker::Sized>(resolver: &R, declared: &[(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<nika_vocab::secret::SecretRef>)]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_secret::source_is_runtime_resolvable(source: nika_vocab::secret::SecretSource) -> bool

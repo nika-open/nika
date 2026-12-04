@@ -337,6 +337,20 @@ pub fn check_project(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
     read_file: &mut (dyn FnMut(&str) -> Result<Vec<u8>, ProjectFileRead> + '_),
 ) -> (RawWorkflow, CheckReport) {
+    check_project_connected(wf, root, read, read_file, &crate::ConnectionMap::not_read())
+}
+
+/// [`check_project`] under the project's connections (ADR-157): `connections` is what the one
+/// shared discovery found for this workflow, so check and run judge the same map. With an empty
+/// map, every connection fetch is refused (`NIKA-BUILTIN-FETCH-002`), never guessed.
+#[must_use]
+pub fn check_project_connected(
+    wf: &RawWorkflow,
+    root: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    read_file: &mut (dyn FnMut(&str) -> Result<Vec<u8>, ProjectFileRead> + '_),
+    connections: &crate::ConnectionMap,
+) -> (RawWorkflow, CheckReport) {
     let mut files = ChildFiles {
         folder: composition::folder_of(root),
         read: read_file,
@@ -344,7 +358,12 @@ pub fn check_project(
         findings: Vec::new(),
     };
     let composed = files.compose(wf, ".");
-    let mut report = check_with(&composed.workflow, root, read, Some(&mut files));
+    let mut report = check_with(
+        &composed.workflow,
+        root,
+        read,
+        (Some(&mut files), connections),
+    );
     report.project_files = (composed.findings.into_iter())
         .map(ProjectFileFinding::from)
         .chain(files.findings)
@@ -359,7 +378,7 @@ pub(crate) fn check_with(
     wf: &RawWorkflow,
     root: &str,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
-    files: Option<&mut ChildFiles<'_, '_>>,
+    (files, connections): (Option<&mut ChildFiles<'_, '_>>, &crate::ConnectionMap),
 ) -> CheckReport {
     // The walk first: every lane of the check then judges the calls it
     // resolved (the trifecta reads a child that brings untrusted content in
@@ -368,7 +387,29 @@ pub(crate) fn check_with(
     // The roles the operator declared on the MCP pins, read before the
     // lanes: the trifecta arms its legs from them.
     let roles = crate::mcp_roles::read_declared(wf, read);
-    let mut report = crate::check_calls(wf, resolved.calls, roles);
+    let mut report = crate::check_connected(wf, resolved.calls, roles, connections);
+    // A child that calls a connection is not wired yet: refused here as the run refuses it.
+    (report.connections.connection_findings).extend(
+        resolved
+            .connection_children
+            .iter()
+            .map(|child| crate::connections::child_refusal(child)),
+    );
+    // A child holds no connection's store either: its secrets are judged against the root's map.
+    for (child, secrets) in &resolved.child_secrets {
+        (report.connections.connection_findings).extend(crate::connections::secret_reaches(
+            connections,
+            secrets,
+            child,
+        ));
+    }
+    for (child, names) in &resolved.child_env {
+        (report.connections.connection_findings).extend(crate::connections::env_reaches(
+            connections,
+            names,
+            child,
+        ));
+    }
     report.composition = resolved.findings;
     // The composition COST half (spec 14 · the 2026-07-29 finding): every
     // resolvable child's ceiling folds into the parent's envelope — a

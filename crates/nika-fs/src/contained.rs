@@ -38,11 +38,22 @@ use crate::owned_dir::{open_dir, open_regular_file};
 /// Read at most `limit` bytes of the regular file `path` names, walked from the root `anchor`
 /// (module docs; an empty anchor is the working directory). Blocking: a backend runs it off its
 /// async workers.
+#[cfg(test)]
 pub(crate) fn read_contained_at(
     anchor: &Path,
     path: &Path,
     limit: u64,
 ) -> Result<BoundedRead, FsError> {
+    read_contained_identified_at(anchor, path, limit).map(|(read, _)| read)
+}
+
+/// The contained read of `path` below `anchor` (module docs), with the identity of the file it opened, read from the open handle
+/// ([`crate::handle_identity`]): its device and inode, or the procfs device.
+pub(crate) fn read_contained_identified_at(
+    anchor: &Path,
+    path: &Path,
+    limit: u64,
+) -> Result<Identified, FsError> {
     let anchor = if anchor.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -55,7 +66,7 @@ pub(crate) fn read_contained_at(
     let real = std::fs::canonicalize(anchor).map_err(unheld)?;
     let root = OwnedDir::open(&real).map_err(unheld)?;
     if let Some(relative) = inside(anchor, &real, path) {
-        return read_below(&root, &relative, Path::new(""), limit);
+        return read_below_identified(&root, &relative, Path::new(""), limit);
     }
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -64,8 +75,11 @@ pub(crate) fn read_contained_at(
     };
     let top = Path::new("/");
     let fs_root = OwnedDir::open(top).map_err(|error| FsError::from_io(&error, top))?;
-    read_below(&fs_root, &past_aliases(&absolute), top, limit)
+    read_below_identified(&fs_root, &past_aliases(&absolute), top, limit)
 }
+
+/// A contained read and the identity of the file it opened.
+pub(crate) type Identified = (BoundedRead, Option<(u64, u64)>);
 
 /// `path` below the root, when it names a path inside it (module docs): a relative path whose
 /// `..` never climbs above the root, or an absolute one below the root as given or as resolved.
@@ -106,12 +120,23 @@ fn past_aliases(absolute: &Path) -> PathBuf {
 /// Walk `relative` below `base` through held descriptors and read its final regular file (module
 /// docs). `from` spells where the walk starts, for the path an error names. A `..` at the walk's
 /// start stays there, as `/..` is `/`; a path inside a root never climbs that far ([`inside`]).
+#[cfg(test)]
 pub(crate) fn read_below(
     base: &OwnedDir,
     relative: &Path,
     from: &Path,
     limit: u64,
 ) -> Result<BoundedRead, FsError> {
+    read_below_identified(base, relative, from, limit).map(|(read, _)| read)
+}
+
+/// The walk of `relative` below `base` (module docs), with the identity of the file it opened.
+fn read_below_identified(
+    base: &OwnedDir,
+    relative: &Path,
+    from: &Path,
+    limit: u64,
+) -> Result<Identified, FsError> {
     let start = base
         .as_file()
         .try_clone()
@@ -153,19 +178,22 @@ pub(crate) fn read_below(
 }
 
 /// Open the final name as a regular file without following it or waiting for a FIFO peer, then
-/// read it under `limit` ([`bounded`]).
+/// read it under `limit` ([`bounded`]), with the identity of the open handle.
 fn read_file(
     parent: &File,
     name: &OsStr,
     walked: &Path,
     limit: u64,
-) -> Result<BoundedRead, FsError> {
+) -> Result<Identified, FsError> {
     let mut file =
         open_regular_file(parent, name).map_err(|e| refusal(parent, name, walked, &e))?;
+    let identity =
+        crate::handle_identity(&file).map_err(|error| FsError::from_io(&error, walked))?;
     let size = (file.metadata())
         .map_err(|error| FsError::from_io(&error, walked))?
         .len();
-    bounded(&mut file, size, limit).map_err(|error| FsError::from_io(&error, walked))
+    let read = bounded(&mut file, size, limit).map_err(|error| FsError::from_io(&error, walked))?;
+    Ok((read, identity))
 }
 
 /// A refused open: a symbolic link at `name` is [`FsError::SymlinkRefused`] naming the path

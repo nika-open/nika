@@ -21,6 +21,11 @@ pub(crate) struct ValueBags<'a> {
     pub(crate) inputs: &'a BTreeMap<String, Value>,
     pub(crate) consts: &'a BTreeMap<String, Value>,
     pub(crate) secrets: &'a BTreeMap<String, Value>,
+    /// The project connections' credentials this run resolved, by connection name (ADR-157):
+    /// never a namespace, only the guards' ([`Scope::guarded`]).
+    pub(crate) credentials: &'a BTreeMap<String, Value>,
+    /// The tasks each connection is bound for, as the report listed them.
+    pub(crate) credential_tasks: &'a BTreeMap<String, String>,
     /// The facts of the run (spec 04 §`run`); `None` where no run bound them.
     pub(crate) run: Option<&'a Value>,
     /// The room's bound; `None` outside a room.
@@ -34,6 +39,8 @@ impl<'a> ValueBags<'a> {
             inputs: scope.inputs(),
             consts: scope.consts(),
             secrets: scope.secrets(),
+            credentials: scope.credentials(),
+            credential_tasks: scope.credential_tasks(),
             run: scope.run(),
             bound: scope.value_bound(),
         }
@@ -44,5 +51,11 @@ impl<'a> ValueBags<'a> {
         Scope::workflow_with_value_authorities(records, self.inputs, self.consts, self.secrets)
             .with_run(self.run)
             .with_value_bound(self.bound)
+            .with_credentials(self.credentials, self.credential_tasks)
+    }
+
+    /// Every value these bags must never let out: the secrets and the credentials.
+    pub(crate) fn guarded(&self) -> BTreeMap<String, Value> {
+        nika_dataflow::expr::guarded(self.secrets, self.credentials)
     }
 }

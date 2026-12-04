@@ -91,6 +91,9 @@ pub struct InvokeInput {
     /// redirects (`nika:fetch`, `nika:notify`) keeps them from following a request to another
     /// origin.
     pub secrets: RequestSecrets,
+    /// The project connection the call names (ADR-157), bound by the run: the builtin resolves
+    /// its path under the connection's base URL and the transport attaches its credential.
+    pub connection: Option<nika_kernel::http::CallConnection>,
 }
 
 impl InvokeInput {
@@ -104,6 +107,7 @@ impl InvokeInput {
             stopped: None,
             timeout: None,
             secrets: RequestSecrets::default(),
+            connection: None,
         }
     }
 
@@ -312,7 +316,9 @@ where
         if let Some(deadline) = input.timeout {
             call = call.with_deadline(deadline);
         }
-        call = call.with_secrets(input.secrets);
+        call = call
+            .with_secrets(input.secrets)
+            .with_connection(input.connection);
 
         // An `mcp:` name rides the installed plane (offloaded · the plane
         // is sync); everything else — and every name without a plane —

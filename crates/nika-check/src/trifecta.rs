@@ -122,6 +122,22 @@ pub fn scan_trifecta_declared(
     calls: &[ComposedCall],
     roles: &McpRoleMap,
 ) -> nika_cap::TrifectaVerdict {
+    let none = std::collections::BTreeSet::new();
+    scan_trifecta_with_readers(wf, edges, topo_waves, calls, roles, &none)
+}
+
+/// [`scan_trifecta_declared`] with the tasks whose project connection reads private data
+/// ([`crate::ConnectionLane::connection_readers`]): each arms leg ①, as a tool declared
+/// `private-read` does (ADR-157 · spec 10 §connections).
+#[must_use]
+pub fn scan_trifecta_with_readers(
+    wf: &RawWorkflow,
+    edges: &[Edge],
+    topo_waves: &[Vec<usize>],
+    calls: &[ComposedCall],
+    roles: &McpRoleMap,
+    readers: &std::collections::BTreeSet<String>,
+) -> nika_cap::TrifectaVerdict {
     let Some(permits) = wf.permits.as_ref() else {
         return nika_cap::TrifectaVerdict::default();
     };
@@ -144,7 +160,10 @@ pub fn scan_trifecta_declared(
                 super::content_flow::classify(&task.action, &mcp_trusted).0
                     || call.is_some_and(|c| c.ingress.is_some()),
             )
-            .with_declared_roles(declared.private_read, declared.egress)
+            .with_declared_roles(
+                declared.private_read || readers.contains(&task.id.value),
+                declared.egress,
+            )
             .with_answer_stood_in(gate && !crate::analyzer::gates::answer_stands_alone(task));
             match text_gate(&task.action).filter(|_| gate) {
                 Some(text) => subject.with_answer_tested_by(answered_by(wf, &task.id.value, &text)),

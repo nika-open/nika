@@ -72,6 +72,10 @@ pub struct HttpRequest {
     /// header that carries one is dropped, and a hop that would resend one in its URL or body is
     /// refused. Empty by default.
     pub secrets: RequestSecrets,
+    /// A project connection's credential ([`RequestCredential`]), which the transport adds
+    /// itself, per hop, to a request on its origin only, and which refuses a hop to any other
+    /// origin. It never sits in [`Self::headers`]. `None` for every other request.
+    pub credential: Option<RequestCredential>,
 }
 
 /// The run's resolved secrets, in the forms a value takes once rendered into a tool call (the
@@ -128,6 +132,16 @@ impl RequestSecrets {
         self.holds(bytes, URL_SECRET_MIN)
     }
 
+    /// Whether `host` (a host a server named, which the URL parser lowercased) holds any of the
+    /// secrets, compared without regard to case: such a host is withheld from every message.
+    #[must_use]
+    pub fn found_in_host(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        (self.0.iter())
+            .filter(|secret| !secret.is_empty())
+            .any(|secret| host.contains(&secret.to_ascii_lowercase()))
+    }
+
     /// Each secret of at least `min` bytes, looked for in three views of `bytes`: as written,
     /// percent-decoded with `+` read as a space (a form body), and percent-decoded with `+` kept (a
     /// URL, where `a+b%20c` spells `a+b c`).
@@ -144,6 +158,16 @@ impl RequestSecrets {
             .iter()
             .filter(|secret| secret.len() >= min)
             .any(|secret| views.iter().any(|view| view.contains(secret.as_ref())))
+    }
+}
+
+/// How an error names a host: as written, or « another origin » when it was withheld (empty).
+#[must_use]
+pub fn named_host(host: &str) -> std::borrow::Cow<'_, str> {
+    if host.is_empty() {
+        std::borrow::Cow::Borrowed("another origin")
+    } else {
+        std::borrow::Cow::Owned(format!("`{host}`"))
     }
 }
 
@@ -203,6 +227,131 @@ impl std::fmt::Debug for RequestSecrets {
     }
 }
 
+/// A credential the transport adds to the requests of one origin, for a project connection
+/// (ADR-157): the origin it is bound to, the header it rides and the value that header carries
+/// (the scheme already applied, `Bearer <credential>`).
+///
+/// It is a field of its own and never a header of [`HttpRequest::headers`]: a header map is
+/// printed and carried from layer to layer, and its rules are written for header names known in
+/// advance, while a connection's header name is chosen by its operator. `Debug` prints the origin
+/// and the header name, never the value.
+#[derive(Clone)]
+pub struct RequestCredential {
+    origin: String,
+    header: String,
+    value: crate::infra::secret::Secret,
+}
+
+impl RequestCredential {
+    /// A credential bound to `origin`, the ASCII serialization of a URL origin
+    /// (`https://api.example.com`, the default port omitted), sent in `header` as `value`.
+    #[must_use]
+    pub fn new(
+        origin: impl Into<String>,
+        header: impl Into<String>,
+        value: crate::infra::secret::Secret,
+    ) -> Self {
+        Self {
+            origin: origin.into(),
+            header: header.into(),
+            value,
+        }
+    }
+
+    /// The origin the credential is bound to.
+    #[must_use]
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// The header it rides.
+    #[must_use]
+    pub fn header(&self) -> &str {
+        &self.header
+    }
+
+    /// The header's value, for the transport that sends it.
+    #[must_use]
+    pub const fn value(&self) -> &crate::infra::secret::Secret {
+        &self.value
+    }
+}
+
+/// What `nika:fetch` needs to call one project connection (ADR-157): its base URL (the WHATWG
+/// serialization the path resolves under), the credential the transport attaches, the
+/// connection's literal headers, and whether an echo of the credential fails the task. The run
+/// builds it from the connection the call names; `Debug` never prints the credential.
+#[derive(Clone, Debug)]
+pub struct CallConnection {
+    base_url: String,
+    credential: RequestCredential,
+    raw: crate::infra::secret::Secret,
+    headers: BTreeMap<String, String>,
+    echo_fails: bool,
+}
+
+impl CallConnection {
+    /// A connection call under `base_url`, sending `credential` (whose value is `raw` with the
+    /// connection's scheme applied), with the connection's literal `headers`; `echo_fails` when
+    /// the connection declares `on_echo: fail`.
+    #[must_use]
+    pub fn new(
+        base_url: impl Into<String>,
+        (credential, raw): (RequestCredential, crate::infra::secret::Secret),
+        headers: BTreeMap<String, String>,
+        echo_fails: bool,
+    ) -> Self {
+        Self {
+            base_url: base_url.into(),
+            credential,
+            raw,
+            headers,
+            echo_fails,
+        }
+    }
+
+    /// The credential as the store holds it, without the scheme: what a response's echo of it is
+    /// looked for as.
+    #[must_use]
+    pub const fn raw(&self) -> &crate::infra::secret::Secret {
+        &self.raw
+    }
+
+    /// The base URL a path resolves under.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// The credential the transport attaches.
+    #[must_use]
+    pub const fn credential(&self) -> &RequestCredential {
+        &self.credential
+    }
+
+    /// The connection's literal headers.
+    #[must_use]
+    pub const fn headers(&self) -> &BTreeMap<String, String> {
+        &self.headers
+    }
+
+    /// Whether a response that carries the credential back fails the task.
+    #[must_use]
+    pub const fn echo_fails(&self) -> bool {
+        self.echo_fails
+    }
+}
+
+impl std::fmt::Debug for RequestCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestCredential")
+            .field("origin", &self.origin)
+            .field("header", &self.header)
+            .field("value", &"***")
+            .finish()
+    }
+}
+
 impl HttpRequest {
     /// Create a GET request for the given URL.
     #[must_use]
@@ -215,6 +364,7 @@ impl HttpRequest {
             timeout: None,
             follow_redirects: true,
             secrets: RequestSecrets::default(),
+            credential: None,
         }
     }
 
@@ -229,6 +379,7 @@ impl HttpRequest {
             timeout: None,
             follow_redirects: true,
             secrets: RequestSecrets::default(),
+            credential: None,
         }
     }
 }
@@ -383,6 +534,7 @@ impl std::fmt::Debug for HttpRequest {
             .field("timeout", &self.timeout)
             .field("follow_redirects", &self.follow_redirects)
             .field("secrets", &self.secrets)
+            .field("credential", &self.credential)
             .finish()
     }
 }
@@ -452,6 +604,25 @@ pub enum HttpError {
         host: String,
     },
 
+    /// A request that carries a project connection's credential would reach another origin, by
+    /// its own URL or by a redirect: refused before any contact. Names the host, never the
+    /// credential.
+    #[error("a connection's request may not leave its origin: it would reach {}", named_host(.host))]
+    ConnectionLeftOrigin {
+        /// The other origin's host; empty when it holds one of the run's secrets (a host a
+        /// redirect names is the server's choice, so it is withheld rather than printed).
+        host: String,
+    },
+
+    /// A request that carries a project connection's credential sets a header the transport keeps
+    /// for itself (`Host`, `Forwarded`, the `X-Forwarded` family, `X-Real-IP`, `True-Client-IP`,
+    /// a hop-by-hop header): refused before it is sent.
+    #[error("a connection's request may not set `{header}`: the transport keeps it for itself")]
+    ConnectionKeptHeader {
+        /// The header as the request named it.
+        header: String,
+    },
+
     /// Response body too large.
     #[error("HTTP response too large: {size} bytes (max {max})")]
     TooLarge {
@@ -471,9 +642,13 @@ pub enum HttpError {
     /// A redirect to another origin would resend one of the run's secrets in its URL, or in the
     /// body a 307 or 308 keeps: the hop is refused before any contact. Names the host, never the
     /// secret.
-    #[error("redirect to another origin refused: `{host}` would receive a secret in {carrier}")]
+    #[error(
+        "redirect to another origin refused: {} would receive a secret in {carrier}",
+        named_host(.host)
+    )]
     RedirectWouldCarrySecret {
-        /// The host the redirect pointed to.
+        /// The host the redirect pointed to; empty when it holds one of the run's secrets (the
+        /// server chose it, so it is withheld rather than printed).
         host: String,
         /// Where the secret sat: `the URL` or `the request body`.
         carrier: &'static str,

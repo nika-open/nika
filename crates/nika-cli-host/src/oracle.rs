@@ -495,7 +495,11 @@ pub fn judge(
     let grade = nika_check::risk_grade(report);
     // A harness seat's permission bridge judges its asks against permits.exec and
     // permits.fs: on a run that seats one, those grants are never drift (NIK-266).
-    let seated = harness_agents(wf, report, &plan);
+    let seated = nika_runtime::harness_agents(wf, report, &plan);
+    // A seat reads files on its own: a file credential beside it is refused (ADR-157 · A4).
+    if let Some(detail) = nika_runtime::seated_file_credential(wf, report, &plan) {
+        layers.blockers.push(format!("NIKA-AUTH-012 · {detail}"));
+    }
     let bridged = nika_dap::drift::declares_harness_access(wf) || !seated.is_empty();
     // A grant a child call holds is never dead (NIK-273): the composed report lists them.
     let drift = nika_dap::drift::scan_composed(wf, bridged, &report.composed_calls);
@@ -514,37 +518,6 @@ pub fn judge(
         children,
         seated: seats.seated,
     }
-}
-
-/// The `agent:` tasks a harness seat serves, each with that seat, in file order (NIK-266):
-/// the plan's seat for the task's model, else the seat `run.access.via` declares. A task
-/// with a `tools:` whitelist is native-only — a harness refuses it (its `schema:` is
-/// validated by Nika on the seat's final message).
-fn harness_agents(
-    wf: &RawWorkflow,
-    report: &CheckReport,
-    plan: &ExecutionAccessPlan,
-) -> Vec<(String, String)> {
-    let declared = (wf.run.as_ref())
-        .and_then(|run| run.value.access.as_ref())
-        .and_then(|access| access.via.as_deref())
-        .filter(|via| nika_types::access::HarnessRuntime::lookup(via).is_some());
-    (wf.tasks.iter())
-        .filter_map(|task| {
-            let nika_schema::raw::RawAction::Agent(agent) = &task.value.action else {
-                return None;
-            };
-            if !agent.tools.is_empty() {
-                return None;
-            }
-            let id = &task.value.id.value;
-            let model = (report.requirements.models.iter())
-                .find(|req| req.tasks.contains(id))
-                .map_or("", |req| req.model.as_str());
-            let seat = plan.seat_for(model).or(declared)?;
-            Some((id.clone(), seat.to_owned()))
-        })
-        .collect()
 }
 
 /// One `harness` hint per seated `agent:` task: the measured boundary of its seat (the mode
@@ -583,11 +556,43 @@ const PROJECT_FILE_LIMIT: u64 = nika_schema::PROJECT_FILE_CAP as u64 + 1;
 /// The project-file reader of a workflow whose folder is `base` (spec 02 §Project files): a
 /// project-relative path read under the folder's real path through held descriptors, no
 /// symbolic link at any component below it, at most one byte past the cap.
+///
+/// The project's connection credential stores are withheld by FILE IDENTITY (ADR-157): a file
+/// that is one, however it is reached, is refused (`NIKA-AUTH-012`) and never read.
 pub fn project_file_reader(
     base: &Path,
 ) -> impl FnMut(&str) -> Result<Vec<u8>, ProjectFileRead> + use<> {
     let mut read = nika_fs::contained_reader(base, PROJECT_FILE_LIMIT);
-    move |relative: &str| read(relative).map_err(project_file_read)
+    let withheld = withheld_stores(base);
+    let base = base.to_path_buf();
+    move |relative: &str| {
+        if let Some(why) = withheld_read(&withheld, &base.join(relative)) {
+            return Err(why);
+        }
+        read(relative).map_err(project_file_read)
+    }
+}
+
+/// The credential stores withheld from every read the check makes at compose time (ADR-157): every
+/// project file up from `base` (the workflow's folder) and from the working directory.
+#[must_use]
+pub fn withheld_stores(base: &Path) -> nika_runtime::connections::WithheldStores {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    nika_runtime::connections::WithheldStores::around(&[base, &cwd])
+}
+
+/// Why `stores` withhold `path` from a compose-time read (ADR-157), if they do: any path while a
+/// project file above cannot be read or does not parse (the stores are unknown, and the refusal
+/// names that file), else a credential store reached by file identity.
+#[must_use]
+pub fn withheld_read(
+    stores: &nika_runtime::connections::WithheldStores,
+    path: &Path,
+) -> Option<ProjectFileRead> {
+    if let Some((file, _)) = stores.unread() {
+        return Some(ProjectFileRead::stores_unknown(file.display().to_string()));
+    }
+    stores.holds(path).then_some(ProjectFileRead::Withheld)
 }
 
 /// The compose step's name for a refused read.
@@ -656,8 +661,15 @@ pub fn audit_source(
     let (wf, mut report, composition, files) = match (read, skills_base) {
         (Some(read), Some(base)) => {
             let mut read_file = project_file_reader(base);
-            let (composed, report) =
-                nika_check::check_project(&wf, logical_path, read, &mut read_file);
+            // The project's connections (ADR-157), from the one discovery check and run call.
+            let connections = nika_runtime::connections::discover_for(base);
+            let (composed, report) = nika_check::check_project_connected(
+                &wf,
+                logical_path,
+                read,
+                &mut read_file,
+                &connections,
+            );
             (composed, report, true, true)
         }
         (Some(read), None) => {
@@ -672,12 +684,18 @@ pub fn audit_source(
     report.workflow_semantic =
         nika_runtime::proof::ir::semantic_ir_hash(&wf).map(|h| h.as_hex().to_owned());
     let (skills, skills_judged) = match skills_base {
-        Some(base) => (
-            nika_schema::resolve_skills(&wf, &mut |p| {
-                std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string())
-            }),
-            true,
-        ),
+        Some(base) => {
+            // A credential store is withheld from the skills too, by file identity (ADR-157).
+            let withheld = withheld_stores(base);
+            (
+                nika_schema::resolve_skills_withholding(
+                    &wf,
+                    &mut |p| std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string()),
+                    &mut |p| withheld_read(&withheld, &base.join(p)),
+                ),
+                true,
+            )
+        }
         None => (ResolvedSkills::default(), false),
     };
     let verdict = judge(
@@ -1276,6 +1294,151 @@ mod tests {
             .expect("effective mock lane");
         assert!(model.tasks.iter().any(|task| task == "explicit"));
         assert!(model.tasks.iter().any(|task| task == "needs_model"));
+    }
+
+    /// ADR-157 · a harness seat reads files on its own: a workflow that seats an `agent:` on a
+    /// harness beside a connection whose credential is a file is not run-ready (`NIKA-AUTH-012`
+    /// blocker, the run refuses it at admission); with an env credential there is no such
+    /// blocker.
+    #[test]
+    fn a_harness_seat_beside_a_file_credential_blocks_run_ready() {
+        let source = "nika: w\nmodel: openai/gpt-4.1\nrun:\n  access: { via: codex, protocol: acp, fallback: none }\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ntasks:\n  issues:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { connection: api, path: \"/issues\", mode: raw }\n  think:\n    agent:\n      prompt: \"plan the week\"\n";
+        for (credential, blocked) in [
+            ("{ source: file, path: \"keys/api\" }", true),
+            ("{ source: env, key: API_TOKEN }", false),
+        ] {
+            let dir = tempfile::tempdir().expect("dir");
+            std::fs::write(
+                dir.path().join("nika.yaml"),
+                format!(
+                    "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: {credential}\n    http: {{ header: \"X-Api-Token\" }}\n"
+                ),
+            )
+            .expect("project");
+            let base = dir.path().to_path_buf();
+            let mut read =
+                |p: &str| std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string());
+            let audit = audit_source(
+                source,
+                "w.nika",
+                Some(&mut read),
+                Some(dir.path()),
+                AuditOptions::default(),
+            )
+            .expect("parses");
+            let blockers = &audit.verdict.layers.blockers;
+            assert_eq!(
+                blockers
+                    .iter()
+                    .any(|line| line.starts_with("NIKA-AUTH-012")),
+                blocked,
+                "{credential}: {blockers:?}"
+            );
+        }
+    }
+
+    /// ADR-157 · a file the check reads at compose time (a prompt `{ file: }`, a skill) is judged
+    /// by FILE IDENTITY against the project's credential stores: a hard link to the credential
+    /// file under a broad grant, which no spelling comparison catches, is refused with
+    /// `NIKA-AUTH-012` and never reaches the model's prompt.
+    #[cfg(unix)]
+    #[test]
+    fn a_compose_time_read_of_a_credential_file_is_refused_by_identity() {
+        let dir = tempfile::tempdir().expect("dir");
+        let base = std::fs::canonicalize(dir.path()).expect("canonical");
+        std::fs::create_dir_all(base.join("keys")).expect("keys");
+        std::fs::create_dir_all(base.join("docs")).expect("docs");
+        std::fs::write(base.join("keys/api"), "OPERATOR-FILE-KEY-0123456789").expect("key");
+        std::fs::hard_link(base.join("keys/api"), base.join("docs/copy")).expect("hard link");
+        std::fs::write(
+            base.join("nika.yaml"),
+            "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-Api-Token\" }\n",
+        )
+        .expect("project");
+        for source in [
+            "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  leak:\n    infer:\n      prompt: { file: docs/copy }\n      max_tokens: 50\n",
+            "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  leak:\n    agent:\n      prompt: \"use the skill\"\n      skills: [\"docs/copy\"]\n      max_turns: 1\n",
+        ] {
+            let root = base.clone();
+            let mut read =
+                |p: &str| std::fs::read_to_string(root.join(p)).map_err(|e| e.to_string());
+            let audit = audit_source(
+                source,
+                "w.nika",
+                Some(&mut read),
+                Some(&base),
+                AuditOptions::default(),
+            )
+            .expect("parses");
+            let said = format!(
+                "{:?} {:?}",
+                audit.report.project_files, audit.skills.findings
+            );
+            let codes: Vec<String> = audit
+                .report
+                .project_files
+                .iter()
+                .filter_map(|f| f.code.clone())
+                .chain(audit.skills.findings.iter().map(|f| f.code.to_owned()))
+                .collect();
+            assert_eq!(codes, ["NIKA-AUTH-012"], "{source}\n{said}");
+            assert!(
+                !format!("{:?}", audit.wf).contains("OPERATOR-FILE-KEY"),
+                "the key was composed"
+            );
+        }
+    }
+
+    /// A project file above the workflow that does not parse leaves the stores unknown: a
+    /// compose-time read is refused (`NIKA-AUTH-012`), and the refusal names that project file,
+    /// not a credential store.
+    #[test]
+    fn a_compose_time_read_under_an_unreadable_project_file_names_it() {
+        let dir = tempfile::tempdir().expect("dir");
+        let base = std::fs::canonicalize(dir.path()).expect("canonical");
+        std::fs::create_dir_all(base.join("w/docs")).expect("docs");
+        std::fs::write(base.join("w/docs/a.md"), "notes").expect("doc");
+        std::fs::write(base.join("nika.yaml"), "connections: [ not a project").expect("broken");
+        let mut read = project_file_reader(&base.join("w"));
+        let refused = read("docs/a.md");
+        let expected = base.join("nika.yaml").display().to_string();
+        assert_eq!(refused, Err(ProjectFileRead::stores_unknown(expected)));
+        let source = "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  t:\n    infer:\n      prompt: { file: docs/a.md }\n      max_tokens: 5\n";
+        let wf = nika_schema::parse(
+            source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let composed = nika_schema::compose_project_files(&wf, ".", &mut read);
+        let said = format!("{:?}", composed.findings);
+        assert!(
+            said.contains("NIKA-AUTH-012")
+                && said.contains("nika.yaml")
+                && said.contains("cannot be read or does not parse")
+                && !said.contains("credential store of"),
+            "{said}"
+        );
+        let stores = withheld_stores(&base.join("w"));
+        let agent = "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  t:\n    agent:\n      prompt: \"use the skill\"\n      skills: [\"docs/a.md\"]\n      max_turns: 1\n";
+        let wf = nika_schema::parse(
+            agent,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let skills = nika_schema::resolve_skills_withholding(
+            &wf,
+            &mut |p| std::fs::read_to_string(base.join("w").join(p)).map_err(|e| e.to_string()),
+            &mut |p| withheld_read(&stores, &base.join("w").join(p)),
+        );
+        let said = format!("{:?}", skills.findings);
+        assert!(
+            said.contains("NIKA-AUTH-012")
+                && said.contains("nika.yaml")
+                && said.contains("cannot be read or does not parse"),
+            "{said}"
+        );
     }
 
     /// A model override never repairs an invalid access pin. Without the

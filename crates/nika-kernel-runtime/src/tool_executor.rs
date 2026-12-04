@@ -12,7 +12,7 @@
 
 use std::num::NonZeroU32;
 
-use nika_kernel_core::io::http::RequestSecrets;
+use nika_kernel_core::io::http::{CallConnection, RequestSecrets};
 use serde::{Deserialize, Serialize};
 
 /// The immutable execution-bound instant supplied to tool evaluators.
@@ -92,6 +92,9 @@ pub struct ToolCall {
     /// The run's resolved secrets ([`RequestSecrets`]); use [`Self::with_secrets`]. A builtin
     /// whose transport follows redirects (`nika:fetch`, `nika:notify`) puts them on its requests.
     secrets: RequestSecrets,
+    /// The project connection the call names ([`CallConnection`]), bound by the run; use
+    /// [`Self::with_connection`]. `None` for every call that names none.
+    connection: Option<CallConnection>,
 }
 
 impl ToolCall {
@@ -105,6 +108,7 @@ impl ToolCall {
             run_start: None,
             deadline: None,
             secrets: RequestSecrets::default(),
+            connection: None,
         }
     }
 
@@ -145,6 +149,19 @@ impl ToolCall {
     #[must_use]
     pub const fn secrets(&self) -> &RequestSecrets {
         &self.secrets
+    }
+
+    /// Bind the project connection the call names.
+    #[must_use]
+    pub fn with_connection(mut self, connection: Option<CallConnection>) -> Self {
+        self.connection = connection;
+        self
+    }
+
+    /// The project connection the call names, when the run bound one.
+    #[must_use]
+    pub const fn connection(&self) -> Option<&CallConnection> {
+        self.connection.as_ref()
     }
 }
 

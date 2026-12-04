@@ -615,6 +615,7 @@ fn the_project_schema_mirrors_the_parser() {
         keys(&schema["properties"]["arm"]["items"]),
         sorted(super::parse::ARM_ENTRY_KEYS)
     );
+
     assert_eq!(
         schema["additionalProperties"], false,
         "the grammar is closed"
@@ -761,4 +762,64 @@ fn an_unreadable_ancestor_is_unreachable_not_a_refusal() {
     assert_eq!(refusal.path(), Some(project.as_path()));
     std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o644)).expect("restore");
     let _ = std::fs::remove_dir_all(&room);
+}
+
+/// A project file is read as a bounded regular file (ADR-157): a FIFO under the name is refused at
+/// once, never waited on, and a file over the bound is refused, at discovery as in the union.
+#[cfg(unix)]
+#[test]
+fn a_project_file_is_a_bounded_regular_file_never_a_fifo() {
+    let dir = std::env::temp_dir().join(format!("nika-project-read-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("w")).expect("dir");
+    let file = dir.join(super::FILE_NAME);
+    #[allow(clippy::disallowed_types)] // test fixture: the system's mkfifo makes the FIFO
+    let made = std::process::Command::new("mkfifo").arg(&file).status();
+    if made.is_ok_and(|status| status.success()) {
+        let started = std::time::Instant::now();
+        let read = super::read_project_file(&file);
+        assert!(read.is_err(), "a FIFO is not a project file");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "never waited on"
+        );
+        assert!(super::discover_reachable(&dir.join("w")).is_err());
+        std::fs::remove_file(&file).expect("remove");
+    }
+    std::fs::write(
+        &file,
+        vec![b'#'; usize::try_from(super::PROJECT_FILE_BOUND).expect("bound") + 8],
+    )
+    .expect("big");
+    let read = super::read_project_file(&file);
+    assert!(read.is_err_and(|e| e.to_string().contains("more than")));
+    assert!(
+        super::discover_reachable(&dir.join("w")).is_err(),
+        "discovery refuses it too"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A project-file name in any letter case, Unicode included (KELVIN SIGN folds to `k` on APFS),
+/// is a project-file name; a longer name, a dotless `ı` or a zero-width space is not.
+#[test]
+fn a_project_file_name_is_judged_in_any_letter_case() {
+    for name in [
+        "nika.yaml",
+        "NIKA.YAML",
+        "Nika.Yaml",
+        "ni\u{212A}a.yaml",
+        "NI\u{212A}A.YAML",
+    ] {
+        assert!(super::is_project_file_name(name), "{name:?}");
+    }
+    for name in [
+        "nika.yaml.bak",
+        "nika.yml",
+        "n\u{131}ka.yaml",
+        "ni\u{200B}ka.yaml",
+        "nika",
+    ] {
+        assert!(!super::is_project_file_name(name), "{name:?}");
+    }
 }

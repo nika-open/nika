@@ -52,6 +52,14 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
     // The data-as-code sink (NEP-0006) → NIKA-SEC-008.
     let sink_code = SpecCode::new("SEC", 8, SpecCategory::SecurityError);
     codes.extend(report.sink_findings.iter().map(|_| sink_code));
+    // Project connections (ADR-157): each finding carries its own code.
+    codes.extend(
+        report
+            .connections
+            .connection_findings
+            .iter()
+            .map(|f| crate::connections::spec_code(f.code)),
+    );
     extend_law_codes(report, &mut codes);
     codes.extend(report.unknown_tools.iter().map(|t| {
         if t.tool.starts_with("mcp:") {

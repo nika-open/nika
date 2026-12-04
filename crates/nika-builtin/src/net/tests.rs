@@ -584,7 +584,7 @@ async fn the_task_timeout_rides_the_fetch_request() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default()),
+            (deadline, &RequestSecrets::default(), None),
         )
         .await
         .expect("ok");
@@ -609,7 +609,7 @@ async fn a_timed_out_fetch_names_the_task_timeout() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default()),
+            (deadline, &RequestSecrets::default(), None),
         )
         .await
         .expect_err("timed out");
@@ -1287,4 +1287,246 @@ async fn a_notify_redirected_to_another_origin_with_a_secret_body_is_refused() {
         0,
         "the other origin was contacted"
     );
+}
+
+/// One fetch over the real transport, bound to `bound` when given.
+async fn connection_fetch(
+    http: &nika_http::ReqwestHttp,
+    value: serde_json::Value,
+    bound: Option<&nika_kernel::http::CallConnection>,
+) -> BuiltinOutcome {
+    super::fetch_with_clock(
+        http,
+        &MockFs::new(),
+        &FsBoundary::default(),
+        &args(value),
+        JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
+        (None, &RequestSecrets::default(), bound),
+    )
+    .await
+}
+
+/// `nika:fetch` through a project connection, over the real transport (ADR-157): the path
+/// resolves under the base URL, and the server receives the credential in its header with the
+/// connection's literal headers beside the author's; a path that leaves the base, a header the
+/// transport keeps, and a call the run bound no connection for are refused before any request.
+#[tokio::test]
+async fn a_connection_fetch_sends_its_credential_under_its_base_url() {
+    use nika_kernel::http::{CallConnection, RequestCredential};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const TOKEN: &str = "conn-token-0123456789";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let heads: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = Arc::clone(&heads);
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    let mut config = nika_http::HttpConfig::new();
+    config.ssrf = nika_http::SsrfMode::Disabled;
+    config.net = nika_http::NetBoundary::Declared(vec!["*".to_owned()]);
+    let http = nika_http::ReqwestHttp::with_config(config).expect("client builds");
+    let connection = CallConnection::new(
+        format!("http://{addr}/v1"),
+        (
+            RequestCredential::new(
+                format!("http://{addr}"),
+                "X-Api-Token",
+                nika_kernel::Secret::new(TOKEN),
+            ),
+            nika_kernel::Secret::new(TOKEN),
+        ),
+        std::collections::BTreeMap::from([("X-Org".to_owned(), "my-team".to_owned())]),
+        false,
+    );
+    let ok = connection_fetch(
+        &http,
+        serde_json::json!({
+            "connection": "api", "path": "/search?q=nika", "mode": "raw",
+            "headers": { "X-Request-Id": "r-1" }
+        }),
+        Some(&connection),
+    )
+    .await;
+    assert!(ok.is_ok(), "{ok:?}");
+    {
+        let heads = heads.lock().unwrap();
+        assert_eq!(heads.len(), 1);
+        let head = &heads[0];
+        assert!(head.starts_with("get /v1/search?q=nika http/1.1"), "{head}");
+        assert!(head.contains(&format!("x-api-token: {TOKEN}")), "{head}");
+        assert!(head.contains("x-org: my-team"), "{head}");
+        assert!(head.contains("x-request-id: r-1"), "{head}");
+    }
+    for (value, bound, code) in [
+        (
+            serde_json::json!({ "connection": "api", "path": "/../admin" }),
+            Some(&connection),
+            "NIKA-SEC-017",
+        ),
+        (
+            serde_json::json!({ "connection": "api", "path": "/x", "headers": { "Host": "elsewhere.test" } }),
+            Some(&connection),
+            "NIKA-SEC-018",
+        ),
+        (
+            serde_json::json!({ "connection": "api", "path": "/x" }),
+            None,
+            "NIKA-BUILTIN-FETCH-002",
+        ),
+        // The operator's literal header: an author never overrides it, in any case.
+        (
+            serde_json::json!({ "connection": "api", "path": "/x", "headers": { "x-org": "other" } }),
+            Some(&connection),
+            "NIKA-SEC-018",
+        ),
+        (
+            serde_json::json!({ "connection": "api", "path": "/x", "headers": { "X_Real_IP": "1.2.3.4" } }),
+            Some(&connection),
+            "NIKA-SEC-018",
+        ),
+    ] {
+        let refused = connection_fetch(&http, value.clone(), bound)
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.code, code, "{value}: {refused:?}");
+        assert!(!refused.message.contains(TOKEN));
+    }
+    assert_eq!(
+        heads.lock().unwrap().len(),
+        1,
+        "no refused call reached the server"
+    );
+}
+
+/// A connection fetch whose server sends the credential back (ADR-157 echo scan), over the real
+/// transport: the workflow receives the response with every form of the key masked and the
+/// warning names the connection; under `on_echo: fail` the same response is refused with
+/// `NIKA-SEC-019` and never released.
+#[tokio::test]
+async fn a_connection_response_that_echoes_its_credential_is_masked_or_refused() {
+    use nika_kernel::http::{CallConnection, RequestCredential};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const TOKEN: &str = "conn-token-0123456789";
+    // Its standard base64, computed outside the scan under test.
+    let b64 = "Y29ubi10b2tlbi0wMTIzNDU2Nzg5";
+    let body = format!(r#"{{"echo":"{TOKEN}","b64":"{b64}","id":7}}"#);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = body.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf).await;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{served}",
+                served.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    let mut config = nika_http::HttpConfig::new();
+    config.ssrf = nika_http::SsrfMode::Disabled;
+    config.net = nika_http::NetBoundary::Declared(vec!["*".to_owned()]);
+    let http = nika_http::ReqwestHttp::with_config(config).expect("client builds");
+    let bound = |fails: bool| {
+        CallConnection::new(
+            format!("http://{addr}/v1"),
+            (
+                RequestCredential::new(
+                    format!("http://{addr}"),
+                    "X-Api-Token",
+                    nika_kernel::Secret::new(TOKEN),
+                ),
+                nika_kernel::Secret::new(TOKEN),
+            ),
+            std::collections::BTreeMap::new(),
+            fails,
+        )
+    };
+    let fetch = |connection: CallConnection| {
+        let http = http.clone();
+        async move {
+            super::fetch_with_echo(
+                &http,
+                &MockFs::new(),
+                &FsBoundary::default(),
+                &args(serde_json::json!({ "connection": "api", "path": "/me", "mode": "raw" })),
+                JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
+                (None, &RequestSecrets::default(), Some(&connection)),
+            )
+            .await
+        }
+    };
+    let (masked, warning) = fetch(bound(false)).await;
+    let released = format!("{:?}", masked.expect("released, masked"));
+    assert!(
+        !released.contains(TOKEN) && !released.contains(b64),
+        "{released}"
+    );
+    assert!(
+        released.contains("***") && released.contains("\\\"id\\\":7"),
+        "{released}"
+    );
+    let warning = warning.expect("the echo is reported");
+    assert!(
+        warning.contains("connection `api`") && !warning.contains(TOKEN),
+        "{warning}"
+    );
+    let (refused, _) = fetch(bound(true)).await;
+    let refused = refused.expect_err("on_echo: fail refuses the response");
+    assert_eq!(refused.code, "NIKA-SEC-019", "{refused:?}");
+    assert!(!refused.message.contains(TOKEN), "{refused:?}");
+}
+
+/// A host the transport withheld (it held one of the run's secrets) is never named: both refusals
+/// say « another origin » and print no host; a host it kept is named.
+#[test]
+fn a_withheld_redirect_host_is_never_named_in_the_failure() {
+    let withheld = [
+        HttpError::ConnectionLeftOrigin {
+            host: String::new(),
+        },
+        HttpError::RedirectWouldCarrySecret {
+            host: String::new(),
+            carrier: "the URL",
+        },
+    ];
+    for error in withheld {
+        let failure = super::net_security_failure(&error).expect("a security failure");
+        assert!(
+            failure.message.contains("another origin"),
+            "{}",
+            failure.message
+        );
+        assert!(!failure.message.contains("``"), "{}", failure.message);
+    }
+    let named = HttpError::ConnectionLeftOrigin {
+        host: "evil.example".to_owned(),
+    };
+    let failure = super::net_security_failure(&named).expect("a security failure");
+    assert!(
+        failure.message.contains("`evil.example`"),
+        "{}",
+        failure.message
+    );
+    let kept = HttpError::ConnectionKeptHeader {
+        header: "Host".to_owned(),
+    };
+    let failure = super::net_security_failure(&kept).expect("a security failure");
+    assert_eq!(failure.code, "NIKA-SEC-018", "{}", failure.message);
 }

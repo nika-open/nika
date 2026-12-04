@@ -3,6 +3,9 @@ pub mod nika_dataflow::expr
 #[non_exhaustive] pub struct nika_dataflow::expr::Scope<'a>
 impl<'a> nika_dataflow::expr::Scope<'a>
 pub const fn nika_dataflow::expr::Scope<'a>::consts(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub const fn nika_dataflow::expr::Scope<'a>::credential_tasks(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub const fn nika_dataflow::expr::Scope<'a>::credentials(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn nika_dataflow::expr::Scope<'a>::guarded(&self) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::index(&self) -> core::option::Option<usize>
 pub const fn nika_dataflow::expr::Scope<'a>::inputs(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::item(&self) -> core::option::Option<&'a serde_json::value::Value>
@@ -12,6 +15,7 @@ pub fn nika_dataflow::expr::Scope<'a>::resolve_expr(&self, reference: &str) -> c
 pub const fn nika_dataflow::expr::Scope<'a>::run(&self) -> core::option::Option<&'a serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::secrets(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::value_bound(&self) -> core::option::Option<&'a nika_dataflow::ValueBound>
+pub fn nika_dataflow::expr::Scope<'a>::with_credentials(self, credentials: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, tasks: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
 pub fn nika_dataflow::expr::Scope<'a>::with_groups(self, groups: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<alloc::string::String>>) -> Self
 pub const fn nika_dataflow::expr::Scope<'a>::with_namespace(&self) -> core::option::Option<&'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>
 pub fn nika_dataflow::expr::Scope<'a>::with_run(self, run: core::option::Option<&'a serde_json::value::Value>) -> Self
@@ -93,7 +97,9 @@ pub fn nika_dataflow::expr::Shown::__clone_box(&self, _: dyn_clone::sealed::Priv
 impl<T> nika_error::traits::AsAny for nika_dataflow::expr::Shown where T: 'static
 pub fn nika_dataflow::expr::Shown::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_dataflow::expr::eval_when(expr: &str, scope: &nika_dataflow::expr::Scope<'_>) -> core::result::Result<bool, nika_dataflow::DataflowError>
+pub fn nika_dataflow::expr::guarded(secrets: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, credentials: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_dataflow::expr::render(text: &str, scope: &nika_dataflow::expr::Scope<'_>) -> core::result::Result<alloc::string::String, nika_dataflow::DataflowError>
+pub fn nika_dataflow::expr::render_encoded(text: &str, scope: &nika_dataflow::expr::Scope<'_>, encode: &dyn core::ops::function::Fn(&str) -> alloc::string::String) -> core::result::Result<alloc::string::String, nika_dataflow::DataflowError>
 pub fn nika_dataflow::expr::render_json(value: &serde_json::value::Value, scope: &nika_dataflow::expr::Scope<'_>) -> core::result::Result<serde_json::value::Value, nika_dataflow::DataflowError>
 pub fn nika_dataflow::expr::shown(text: &str, scope: &nika_dataflow::expr::Scope<'_>, bounds: (usize, usize), secret: &dyn core::ops::function::Fn(&str) -> bool) -> nika_dataflow::expr::Shown
 pub mod nika_dataflow::jq
@@ -643,6 +649,9 @@ impl<T> serde_core::de::DeserializeOwned for nika_dataflow::record::TerminalCaus
 #[non_exhaustive] pub struct nika_dataflow::Scope<'a>
 impl<'a> nika_dataflow::expr::Scope<'a>
 pub const fn nika_dataflow::expr::Scope<'a>::consts(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub const fn nika_dataflow::expr::Scope<'a>::credential_tasks(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub const fn nika_dataflow::expr::Scope<'a>::credentials(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn nika_dataflow::expr::Scope<'a>::guarded(&self) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::index(&self) -> core::option::Option<usize>
 pub const fn nika_dataflow::expr::Scope<'a>::inputs(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::item(&self) -> core::option::Option<&'a serde_json::value::Value>
@@ -652,6 +661,7 @@ pub fn nika_dataflow::expr::Scope<'a>::resolve_expr(&self, reference: &str) -> c
 pub const fn nika_dataflow::expr::Scope<'a>::run(&self) -> core::option::Option<&'a serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::secrets(&self) -> &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub const fn nika_dataflow::expr::Scope<'a>::value_bound(&self) -> core::option::Option<&'a nika_dataflow::ValueBound>
+pub fn nika_dataflow::expr::Scope<'a>::with_credentials(self, credentials: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, tasks: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
 pub fn nika_dataflow::expr::Scope<'a>::with_groups(self, groups: &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<alloc::string::String>>) -> Self
 pub const fn nika_dataflow::expr::Scope<'a>::with_namespace(&self) -> core::option::Option<&'a alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>>
 pub fn nika_dataflow::expr::Scope<'a>::with_run(self, run: core::option::Option<&'a serde_json::value::Value>) -> Self

@@ -96,6 +96,13 @@ impl Drop for Scratch {
     }
 }
 
+/// The credential stores an observed project withholds from a room (ADR-157), with the project
+/// folder its inputs are spelled from.
+pub(super) struct Withheld<'a> {
+    pub(super) project: &'a Path,
+    pub(super) stores: nika_runtime::connections::WithheldStores,
+}
+
 /// The originals of `project`, read through a rooted backend whose ledger is past every writing
 /// phase (no write can reach them), each read capped at the copy bound.
 pub(super) async fn originals(project: &Path) -> Result<RootedFs, Refused> {
@@ -122,7 +129,7 @@ pub(super) async fn originals(project: &Path) -> Result<RootedFs, Refused> {
 /// folder, which the room refused as no regular file, so nothing was rehearsed). A folder is made
 /// in the room even when it holds nothing: an empty one is a day the workflow must survive.
 pub(super) async fn copy_in(
-    originals: &RootedFs,
+    (originals, withheld): (&RootedFs, &Withheld<'_>),
     room: &RootedFs,
     (inputs, write_only): (&[(String, String)], &[String]),
 ) -> Result<Vec<CopyReceipt>, Refused> {
@@ -152,7 +159,8 @@ pub(super) async fn copy_in(
             } else {
                 format!("./{file}")
             };
-            receipts.push(copy_file(originals, room, (&shown, &file), &mut total).await?);
+            receipts
+                .push(copy_file((originals, withheld), room, (&shown, &file), &mut total).await?);
         }
     }
     Ok(receipts)
@@ -226,7 +234,7 @@ pub(crate) fn spelled(paths: Vec<std::path::PathBuf>) -> Vec<String> {
 /// Copy the regular file `at` into `room`, whole and within the bound `total` keeps, read back
 /// from the room: its receipt under the name `named`.
 async fn copy_file(
-    originals: &RootedFs,
+    (originals, withheld): (&RootedFs, &Withheld<'_>),
     room: &RootedFs,
     (named, at): (&str, &str),
     total: &mut u64,
@@ -234,6 +242,21 @@ async fn copy_file(
     let path = Path::new(at);
     let refused =
         |why: &str| Refused::new(Refusal::CopyIn, format!("the observed input {named} {why}"));
+    // ADR-157 · a project file above the observed project that could not be read leaves its
+    // stores unknown: nothing is copied while it stands.
+    if let Some((file, why)) = withheld.stores.unread() {
+        return Err(refused(&format!(
+            "cannot be copied while the project file `{}` above it cannot be read ({why})",
+            file.display()
+        )));
+    }
+    // ADR-157 · a project connection's credential file is never copied into a room, so its
+    // text is never held in a receipt: judged by path and by file identity.
+    if withheld.stores.holds(&withheld.project.join(at)) {
+        return Err(refused(
+            "is the credential file of a project connection, which no rehearsal copies",
+        ));
+    }
     let found = (originals.metadata(path).await).map_err(|error| refused(&unreadable(&error)))?;
     if !found.is_file {
         return Err(refused("is not a regular file"));

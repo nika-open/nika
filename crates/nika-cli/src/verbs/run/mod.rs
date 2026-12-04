@@ -718,6 +718,7 @@ pub(crate) fn capture_mock_outputs(
         },
         nika_runtime::RunFacts::default(),
         theme,
+        &nika_runtime::connections::WithheldStores::default(),
     )
 }
 
@@ -731,13 +732,18 @@ pub(crate) fn capture_mock_outputs_with_answers(
     inputs: inputs::ValidatedInputs,
     facts: nika_runtime::RunFacts,
     theme: Theme,
+    withheld: &nika_runtime::connections::WithheldStores,
 ) -> Result<(u8, BTreeMap<String, Value>), String> {
     let mock_wf = force_mock_models(wf);
     let mut mock_report = nika_check::check(&mock_wf);
     crate::verbs::stamp_judged_semantic(&mock_wf, &mut mock_report);
-    let caps = capabilities_of(&mock_wf);
+    // ADR-157 · the project's credential stores stay withheld from a golden run as from a run.
+    let mut caps = capabilities_of(&mock_wf);
+    caps.fs =
+        (caps.fs.withholding(withheld.files(), withheld.environ())).keeping(withheld.projects());
     let runtime = simulated_runtime("mock/echo", caps, mock_wf.run.as_ref().map(|s| &s.value))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .with_withheld(withheld.clone());
     // #1400 — a case binds its inputs through the same door `run --var`
     // uses, so a golden test and a run read one value the same way.
     let runtime = runtime

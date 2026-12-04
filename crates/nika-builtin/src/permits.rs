@@ -45,6 +45,117 @@ pub(crate) const SEC_DENIED: &str = "NIKA-SEC-004";
 /// `permits.net.http` declassifies the floor for that host only · #395).
 pub(crate) const SEC_SSRF: &str = "NIKA-SEC-005";
 
+/// A connection request leaves its connection: its path, or a redirect (ADR-157 · spec 05).
+pub(crate) const SEC_LEAVES: &str = "NIKA-SEC-017";
+
+/// A connection fetch sets a header the transport keeps for itself (ADR-157 · spec 05).
+pub(crate) const SEC_KEPT_HEADER: &str = "NIKA-SEC-018";
+/// A workflow reaches a project connection's credential store itself (ADR-157 · spec 10).
+pub(crate) const AUTH_STORE: &str = "NIKA-AUTH-012";
+
+/// A file no workflow reads or writes: a project connection's credential file, known by its
+/// canonical path and, on unix, by its device and inode, so a link, a `..` spelling or another
+/// working directory reaches the same verdict (ADR-157).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithheldFile {
+    path: PathBuf,
+    identity: Option<(u64, u64)>,
+}
+
+impl WithheldFile {
+    /// The file at `path`: canonical when it exists, else its canonical directory and its name
+    /// (a file not written yet stays withheld, so no workflow creates it either).
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        let path = canonical_or_parent(path).unwrap_or_else(|| path.to_path_buf());
+        let identity = file_identity(&path);
+        Self { path, identity }
+    }
+
+    /// The file's device and inode, when the volume gives one.
+    #[must_use]
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        self.identity
+    }
+
+    /// The file's canonical path (or its canonical directory and its name, when it is missing).
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether `path`, read as the filesystem reads it (links followed, a missing tail kept
+    /// under its canonical directory), is this file.
+    #[must_use]
+    pub fn is_reached_by(&self, path: &Path) -> bool {
+        let effective = canonical_or_parent(path);
+        self.is(effective.as_deref().unwrap_or(path))
+    }
+
+    /// Whether `effective` (a canonical path) is this file.
+    fn is(&self, effective: &Path) -> bool {
+        effective == self.path
+            || (self.identity.is_some() && file_identity(effective) == self.identity)
+    }
+}
+
+/// `path` canonical when it exists, else its canonical directory joined to its name. An
+/// identity of an operator's credential file or of a candidate path: no content is read.
+fn canonical_or_parent(path: &Path) -> Option<PathBuf> {
+    let direct = std::fs::canonicalize(path).ok(); // seam-bypass-ok: path identity only
+    direct.or_else(|| {
+        let parent = std::fs::canonicalize(path.parent()?).ok()?; // seam-bypass-ok: path identity only
+        Some(parent.join(path.file_name()?))
+    })
+}
+
+/// A device and inode as an identity. A volume that reports inode 0 gives none: its files are
+/// compared by canonical path only, so two unrelated files on it are never one.
+fn identity_of(dev: u64, ino: u64) -> Option<(u64, u64)> {
+    (ino != 0).then_some((dev, ino))
+}
+
+/// The device and inode of the file at `path` (unix), the identity a link cannot fake.
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).ok()?; // seam-bypass-ok: file identity, no content
+        identity_of(meta.dev(), meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Whether `path` names a process's environment (`/proc/<pid>/environ`), where an env
+/// credential lives: as written, or once links are followed (`/proc/self` is one).
+#[must_use]
+pub fn is_process_environment(path: &Path) -> bool {
+    let real = std::fs::canonicalize(path); // seam-bypass-ok: path identity only
+    is_environ(path) || real.is_ok_and(|real| is_environ(&real))
+}
+
+/// Whether `dev` is the device an opened identity reports for a handle on procfs (Linux, judged
+/// by the handle's filesystem type, every mount alike).
+#[must_use]
+pub fn is_proc_device(dev: u64) -> bool {
+    dev == nika_kernel::fs::PROCFS_DEVICE
+}
+
+/// Linux serves one environment at several paths (`/proc/<pid>/environ`,
+/// `/proc/<pid>/task/<tid>/environ`, `/proc/thread-self/environ`): any path under `/proc/` whose
+/// last component is `environ` is one.
+fn is_environ(path: &Path) -> bool {
+    let mut parts = path.components();
+    matches!(parts.next(), Some(Component::RootDir))
+        && matches!(parts.next(), Some(Component::Normal(proc)) if proc == "proc")
+        && matches!(path.components().next_back(), Some(Component::Normal(last)) if last == "environ")
+        && path.components().count() > 3
+}
+
 /// Which direction of `permits.fs` an op needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FsAccess {
@@ -76,6 +187,16 @@ pub struct FsBoundary {
     declared: bool,
     read: Vec<String>,
     write: Vec<String>,
+    /// The project connections' credential files, refused to every read and write whatever
+    /// the globs say (ADR-157 · NIKA-AUTH-012).
+    withheld: std::sync::Arc<[WithheldFile]>,
+    /// A connection reads its credential from the environment: `/proc/<pid>/environ` is
+    /// refused too.
+    withhold_environ: bool,
+    /// The project files that declare connections, refused to every write whatever the globs
+    /// say (ADR-157): a run that rewrote one could drop a connection, or hand its credential to
+    /// a workflow, for every later run.
+    kept: std::sync::Arc<[WithheldFile]>,
 }
 
 impl FsBoundary {
@@ -95,7 +216,157 @@ impl FsBoundary {
             declared: true,
             read,
             write,
+            ..Self::default()
         }
+    }
+
+    /// This boundary, refusing every read and write of `files` and, when `environ`, of a
+    /// process's environment: the project connections' credential stores (ADR-157), withheld
+    /// whatever the globs say and whether or not a boundary is declared.
+    #[must_use]
+    pub fn withholding(mut self, files: Vec<WithheldFile>, environ: bool) -> Self {
+        self.withheld = files.into();
+        self.withhold_environ = environ;
+        self
+    }
+
+    /// This boundary, refusing every write of the project files in `files`, the ones that declare
+    /// the project's connections (ADR-157), whatever the globs say.
+    #[must_use]
+    pub fn keeping(mut self, files: Vec<WithheldFile>) -> Self {
+        self.kept = files.into();
+        self
+    }
+
+    /// `Err` (`NIKA-AUTH-012`) when `identity`, read from a handle a backend OPENED for `path`,
+    /// is a withheld credential file: the name was judged clean, the open landed on the store.
+    pub(crate) fn refuse_opened(
+        &self,
+        path: &Path,
+        identity: Option<(u64, u64)>,
+    ) -> Result<(), BuiltinFailure> {
+        // A file on procfs is a process's view: while the environment is withheld, none is read,
+        // whatever name led to it (a parent folder swapped to `/proc/self` after the name check).
+        if self.withhold_environ && identity.is_some_and(|(dev, _)| is_proc_device(dev)) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{}` opened a file of procfs, where a process's environment lives, while a \
+                     project connection reads its credential from the environment · a workflow \
+                     never reads it",
+                    path.display()
+                ),
+            ));
+        }
+        let opened = identity.filter(|id| self.withheld.iter().any(|f| f.identity == Some(*id)));
+        match opened {
+            None => Ok(()),
+            Some(_) => Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{}` opened the credential file of a project connection (judged on the open \
+                     file, after a name on its way changed) · a workflow never reads it",
+                    path.display()
+                ),
+            )),
+        }
+    }
+
+    /// `Err` (`NIKA-AUTH-012`) when a backend opened `path` but could not say which file it
+    /// opened while this boundary withholds a credential store: the read cannot be judged on its
+    /// open file, so it fails closed. The host and room backends say, except on a volume that
+    /// reports inode 0, which tells no file identity.
+    pub(crate) fn refuse_unidentified(
+        &self,
+        path: &Path,
+        identity: Option<(u64, u64)>,
+    ) -> Result<(), BuiltinFailure> {
+        if identity.is_some() || !self.withholds() {
+            return Ok(());
+        }
+        Err(BuiltinFailure::new(
+            AUTH_STORE,
+            format!(
+                "`{}` cannot be judged on its open file while a project connection's credential \
+                 is withheld · this volume does not report which file was opened",
+                path.display()
+            ),
+        ))
+    }
+
+    /// Whether this boundary withholds a credential store (a file or a process's environment),
+    /// declared or not.
+    pub(crate) fn withholds(&self) -> bool {
+        !self.withheld.is_empty() || self.withhold_environ
+    }
+
+    /// `Err` (`NIKA-AUTH-012`) when `path` resolves to a withheld credential store.
+    async fn refuse_withheld<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        if !self.withholds() {
+            return Ok(());
+        }
+        let effective = resolve_effective(fs, Path::new(path)).await;
+        if self.withheld.iter().any(|file| file.is(&effective)) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` is the credential file of a project connection · a workflow never \
+                     reads or writes it; the connection sends the credential itself"
+                ),
+            ));
+        }
+        if self.withhold_environ && (is_environ(&effective) || is_environ(Path::new(path))) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` is a process environment, where a project connection's credential \
+                     lives · a workflow never reads it"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `Err` (`NIKA-AUTH-012`) when a write to `path` resolves to a project file that declares a
+    /// connection (by its canonical path or its device and inode, so a link or another spelling
+    /// reaches the same verdict), or names a project file at all, existing or not, in any letter
+    /// case, while any is kept.
+    async fn refuse_kept<F: FsReadDyn>(&self, fs: &F, path: &str) -> Result<(), BuiltinFailure> {
+        if self.kept.is_empty() {
+            return Ok(());
+        }
+        let effective = resolve_effective(fs, Path::new(path)).await;
+        if self.kept.iter().any(|file| file.is(&effective)) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` is a project file that declares the project's connections · a \
+                     workflow never writes it; the operator edits it"
+                ),
+            ));
+        }
+        // A new project file would govern the next run of a workflow below it: none is created
+        // or written while the project's connections are kept, in any letter case (Unicode
+        // included). A volume that also ignores code points or strips a trailing dot is a
+        // limit the ADR states.
+        let named = |candidate: &Path| {
+            (candidate.file_name().and_then(|name| name.to_str()))
+                .is_some_and(nika_vocab::project::is_project_file_name)
+        };
+        if named(Path::new(path)) || named(&effective) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` is named as a project file, and the project declares connections · \
+                     a workflow never writes or creates one; the operator does"
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Whether a boundary is in force (a `permits:` block was declared).
@@ -160,6 +431,11 @@ impl FsBoundary {
         access: FsAccess,
         witness: bool,
     ) -> Result<(), BuiltinFailure> {
+        // A credential store is withheld whatever the globs say, declared or not (ADR-157).
+        self.refuse_withheld(fs, path).await?;
+        if matches!(access, FsAccess::Write) {
+            self.refuse_kept(fs, path).await?;
+        }
         if !self.declared {
             return Ok(()); // no boundary in force · no decision to witness
         }
@@ -1206,3 +1482,7 @@ mod fs_boundary_differential {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "permits/withheld_tests.rs"]
+mod withheld_tests;

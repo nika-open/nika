@@ -175,6 +175,10 @@ sink masks the head it leaves from 4 bytes, and a shorter head may stay in view.
 be steered by: a run of control and whitespace characters becomes one space,
 invisible characters (`text::invisible`: soft hyphen, zero-width and direction
 characters, variation selectors, tags and the other format characters the run's
-display refuses to print) are removed, and the ends are trimmed.
+display refuses to print) are removed, and the ends are trimmed. `text::invisible` is exactly
+the union of general category `Cf` and `Default_Ignorable_Code_Point` at Unicode 16.0.0, from
+the engine's own tables (25 ranges, 4,206 code points). `text::refused_in_a_name` is the set an
+MCP tool name may not hold: `Cc`, `White_Space`, `Cf` and `Default_Ignorable_Code_Point`, each
+at Unicode 16.0.0 (29 ranges, 4,290 code points), never the Rust toolchain's own tables.
 `text::blank` says a text would show nothing. Provider error messages, the ACP
 wire and harness notices use it.

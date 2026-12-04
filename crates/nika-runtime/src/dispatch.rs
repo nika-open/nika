@@ -352,8 +352,10 @@ impl Dispatched {
     }
 
     /// Count the calls inside a failed leaf whose spend is outside every
-    /// figure (an agent's paid media tools · C-D3), one reason per call, and
-    /// name the first on the frame when the leaf's own spend is priced.
+    /// figure (an agent's paid media tools and its `mcp:` calls that read
+    /// local or unpriced · C-D3), one reason per call, and name one on the
+    /// frame beside the leaf's own: the first a USD cap meters, whatever the
+    /// order of the calls ([`UnpricedReason::named`]).
     fn with_unpriced_inner_calls(
         mut self,
         spend: Option<&nika_types::cost::SpendOnFailure>,
@@ -361,7 +363,12 @@ impl Dispatched {
         let reasons = spend.map_or(&[][..], |spend| &spend.tools_unpriced[..]);
         if let Err(failed) = &mut self.result {
             failed.unpriced_inner_calls = u32::try_from(reasons.len()).unwrap_or(u32::MAX);
-            failed.cost_unpriced = failed.cost_unpriced.or(reasons.first().copied());
+            failed.cost_unpriced = UnpricedReason::named(
+                failed
+                    .cost_unpriced
+                    .into_iter()
+                    .chain(reasons.iter().copied()),
+            );
         }
         self
     }
@@ -675,7 +682,10 @@ where
     /// journaled: a dispatch dropped before it returns still debits every
     /// request it sent, once (B7 · E17-F1); a returned one carries its own.
     /// Its tool receipts follow the same law: dropped first, it debits the
-    /// known cost of every tool success it received, read or not, once.
+    /// known cost of every tool call it received, read or not, once: a
+    /// billed media builtin's own figure
+    /// ([`nika_verb_invoke::reported_spend`]) or the part a failed call had
+    /// already billed.
     pub(crate) async fn dispatch(
         &self,
         action: &RawAction,
@@ -884,18 +894,26 @@ where
         {
             return denial;
         }
-        // The call's project connection, then its media hold, taken last: nothing returns
-        // between the hold and the call ([`bound_and_held`]).
-        let (connection, hold) =
-            match bound_and_held(&self.connections, &note, (&tool, &args), (ctx, scope)) {
-                Ok(bound) => bound,
-                Err(refused) => return *refused,
-            };
+        // The call's project connection, then the cost cap before the request ([`Self::cost_hold`]
+        // · NIKA-1704, nothing sent), its hold taken last: nothing returns between the hold and the
+        // call ([`bound_and_held`]). The call is read once: the commit counts this reading.
+        let reading = self.invoke.mcp_reading(&tool);
+        let outcome = bound_and_held(
+            &self.connections,
+            &note,
+            (&tool, &args),
+            (ctx, scope),
+            || Self::cost_hold(&tool, &args, reading.as_ref(), ctx),
+        );
+        let (connection, hold) = match outcome {
+            Ok(bound) => bound,
+            Err(refused) => return *refused,
+        };
         let input = invoke_input(tool, args, (ctx, scope), connection);
         // F-P6 · the gated firing lane (PREVIEW → tamper seam → COMMIT
         // gate → run · `dispatch/commit.rs` owns the binding).
         let dispatched = self
-            .run_invoke_gated(note, input, ctx.run_start, contract)
+            .run_invoke_gated(note, input, reading, ctx.run_start, contract)
             .await;
         // The call returned: its outcome carries what it cost, debited by the
         // attempt loop with no await in between, so the floor it held is
@@ -904,6 +922,28 @@ where
             hold.settle(dispatched.billed_unread());
         }
         dispatched
+    }
+
+    /// Under a cap, the words that refuse one tool call before its request,
+    /// or the floor it holds until it returns. Spec 02 §The cost of an MCP
+    /// call refuses an `mcp:` call the plane reads unpriced (`reading`, the
+    /// call's one reading, `None` for any other tool): the run door
+    /// refused a literal one already, so this judges a call the door did not
+    /// see (a child run's, an embedder's). Then C-D3 judges every paid media
+    /// call on its rendered arguments, against what the cap leaves now (the
+    /// spend and the floors of the paid media calls still in flight), and the
+    /// admitted call holds its own floor. What only the run decides is judged
+    /// for the first time, a literal call again.
+    fn cost_hold<'a>(
+        tool: &str,
+        args: &Value,
+        reading: Option<&nika_verb_invoke::McpReading>,
+        ctx: &DispatchCtx<'a>,
+    ) -> Result<Option<crate::ledger::MediaHold<'a>>, String> {
+        if let Some(why) = crate::admit::mcp_dispatch_refusal(tool, reading, ctx.child_budget) {
+            return Err(why);
+        }
+        crate::admit::media_dispatch_hold(tool, args, ctx)
     }
 
     /// ADR-095 Layer 6 — derive the OS jail from the declared boundary. F-O8
@@ -1366,16 +1406,16 @@ pub(crate) fn system_with_skills(system: Option<String>, docs: &[nika_schema::Sk
 }
 
 /// The call's project connection (ADR-157: a credential that did not resolve fails the task
-/// before its request, `NIKA-VAR-001`), then its media hold. C-D3 · under a cap, every paid media
-/// call is judged on its rendered arguments before its request (NIKA-1704), against what the cap
-/// leaves now (the spend and the floors of the paid media calls still in flight), and holds its
-/// own floor until it returns. Taken last: nothing returns between the hold and the call. What
-/// only the run decides is judged for the first time, a literal call again.
+/// before its request, `NIKA-VAR-001`), then its cost hold, which `hold` takes (the runtime's
+/// cost cap: an unpriced MCP call under a cap is refused, and every paid media call is judged on
+/// its rendered arguments and holds its own floor until it returns · NIKA-1704). Taken last:
+/// nothing returns between the hold and the call.
 fn bound_and_held<'a>(
     connections: &connections::ConnectionMap,
     note: &str,
     (tool, args): (&str, &serde_json::Value),
     (ctx, scope): (&DispatchCtx<'a>, &Scope<'_>),
+    hold: impl FnOnce() -> Result<Option<crate::ledger::MediaHold<'a>>, String>,
 ) -> Result<
     (
         Option<nika_kernel::http::CallConnection>,
@@ -1391,7 +1431,7 @@ fn bound_and_held<'a>(
         (scope.credentials(), scope.credential_tasks()),
     )
     .map_err(|why| Box::new(Dispatched::unresolved_credential(note, why)))?;
-    let hold = crate::admit::media_dispatch_hold(tool, args, ctx).map_err(|why| {
+    let hold = hold().map_err(|why| {
         Box::new(Dispatched::comp_refusal(note, "NIKA-1704", why).with_retry_forbidden(true))
     })?;
     Ok((connection, hold))

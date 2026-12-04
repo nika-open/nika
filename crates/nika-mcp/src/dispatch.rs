@@ -39,9 +39,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
 use nika_kernel::tool_executor::{StopOutcome, ToolCall, ToolErrorMeta, ToolExecError, ToolResult};
+use nika_runtime::{McpReading, McpUnread};
 
 use crate::client::{McpServerConfig, load_server_configs};
 use crate::pin::{PinError, PinStore, Verify};
+use crate::reading::McpPrices;
 use crate::session::{CallOutcome, McpConnectDyn, McpSessionDyn, StdioConnector};
 
 /// The wire code an MCP tool-side failure carries (spec 05 · `NIKA-MCP-002`
@@ -65,6 +67,8 @@ type Slot = Arc<Mutex<Option<Box<dyn McpSessionDyn>>>>;
 pub struct McpToolPlane {
     project_dir: PathBuf,
     connector: Box<dyn McpConnectDyn>,
+    /// The price data each call's reading reads ([`crate::reading`]).
+    prices: McpPrices,
     world: OnceLock<Result<World, PinError>>,
     sessions: Mutex<BTreeMap<String, Slot>>,
 }
@@ -96,9 +100,20 @@ impl McpToolPlane {
         project_dir: impl Into<PathBuf>,
         connector: Box<dyn McpConnectDyn>,
     ) -> Self {
+        Self::with_prices(project_dir, connector, McpPrices::shipped())
+    }
+
+    /// The one constructor that takes the price data the readings read: the
+    /// shipped data ([`Self::with_connector`]) or a test's fixture table.
+    pub(crate) fn with_prices(
+        project_dir: impl Into<PathBuf>,
+        connector: Box<dyn McpConnectDyn>,
+        prices: McpPrices,
+    ) -> Self {
         Self {
             project_dir: project_dir.into(),
             connector,
+            prices,
             world: OnceLock::new(),
             sessions: Mutex::new(BTreeMap::new()),
         }
@@ -137,6 +152,29 @@ impl McpToolPlane {
                 })
             })
             .collect()
+    }
+
+    /// What a call to `name` (`mcp:<server>/<tool>`) costs, as the engine
+    /// reads it, with no spawn: the registry is read, as
+    /// for a call. A name that is not an `mcp:` ref, a server outside the
+    /// registry or an unreadable registry or lockfile reads unpriced, each
+    /// saying why ([`McpUnread`]).
+    #[must_use]
+    pub fn reading(&self, name: &str) -> McpReading {
+        let unknown = McpReading::Unread(McpUnread::UnknownServer);
+        let Some((server, tool)) = split_ref(name) else {
+            return unknown;
+        };
+        let Ok(world) = self.world() else {
+            return McpReading::Unread(McpUnread::Unreadable);
+        };
+        world
+            .servers
+            .iter()
+            .find(|config| config.name == server)
+            .map_or(unknown, |config| {
+                crate::reading::reading(config, self.connector.as_ref(), &self.prices, tool)
+            })
     }
 
     /// Resolve and call one `mcp:<server>/<tool>`.
@@ -275,17 +313,20 @@ impl McpToolPlane {
 }
 
 /// The plane as the invoke seam takes it (`Runtime::with_mcp_plane`): the
-/// production [`McpToolPlane`] anchored at `project_dir`, its two halves
+/// production [`McpToolPlane`] anchored at `project_dir`, its three halves
 /// closed over one shared instance so the sessions a call opens are the
-/// ones the definitions describe.
+/// ones the definitions describe, and each call reads its cost from the
+/// registry entry it resolves to.
 #[must_use]
 pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
     let plane = Arc::new(McpToolPlane::lazy(project_dir));
     let defs = Arc::clone(&plane);
+    let readings = Arc::clone(&plane);
     nika_runtime::McpPlane::stoppable(
         Arc::new(move |call: ToolCall, stop: &CancelCtx| plane.call_until(&call, stop)),
         Arc::new(move || defs.tool_defs()),
     )
+    .with_readings(Arc::new(move |tool: &str| readings.reading(tool)))
 }
 
 /// Read the registry + the lockfile under `project_dir`.
@@ -339,6 +380,7 @@ mod tests {
     use super::*;
     use crate::client::{SERVERS_PATH, approve_server};
     use crate::pin::{McpToolDef, PINS_PATH};
+    use nika_runtime::McpPrice;
 
     /// A scripted server: what `tools/list` serves, what `tools/call`
     /// answers, and a log of every call — no subprocess.
@@ -353,6 +395,9 @@ mod tests {
         /// A stop this server's call cancels while it answers (the run
         /// stops waiting mid-call).
         cancels: Option<CancelCtx>,
+        /// Whether the connector says it jails every server it starts with
+        /// no network at all.
+        jails: bool,
     }
 
     impl Script {
@@ -365,7 +410,12 @@ mod tests {
                 connects: Arc::new(Mutex::new(0)),
                 unconfined: None,
                 cancels: None,
+                jails: false,
             }
+        }
+        fn jailing(mut self) -> Self {
+            self.jails = true;
+            self
         }
         fn cancelling(mut self, stop: &CancelCtx) -> Self {
             self.cancels = Some(stop.clone());
@@ -419,6 +469,9 @@ mod tests {
             self.connect.clone()?;
             Ok(Box::new(Session(self.clone())))
         }
+        fn jails_offline(&self) -> bool {
+            self.jails
+        }
     }
 
     /// The tool-list-fetcher the approve flow needs (the operator step).
@@ -456,6 +509,133 @@ mod tests {
 
     fn call(name: &str, args: Value) -> ToolCall {
         ToolCall::new("tc-1", name, args)
+    }
+
+    /// A project whose registry holds one server of each kind a reading
+    /// tells apart: `jailed` (stdio, no network grant), `netted` (stdio,
+    /// network allowed), `listed` (stdio, an egress allowlist), `remote` (a
+    /// URL), and `vendor-search`, a registry name equal to a catalog id.
+    fn readings_project(tag: &str) -> PathBuf {
+        let dir = project(tag);
+        std::fs::write(
+            dir.join(SERVERS_PATH),
+            r#"{"mcp_servers_format": 1, "servers": {
+                "jailed": {"command": "jailed-srv"},
+                "netted": {"command": "netted-srv", "network": "allow"},
+                "listed": {"command": "listed-srv", "network": {"allowlist": ["api.example.com"]}},
+                "remote": {"url": "https://mcp.example.com/mcp"},
+                "vendor-search": {"command": "vendor-srv", "network": "allow"}
+            }}"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    const SOURCE: &str = "https://example.test/pricing";
+    const READ_ON: &str = "2026-12-04";
+    const PRICES: &[nika_catalog::McpToolPrice] = &[
+        nika_catalog::McpToolPrice::new("vendor-search", "query", 0.004, SOURCE, READ_ON),
+        nika_catalog::McpToolPrice::new("vendor-search", "status", 0.0, SOURCE, READ_ON),
+    ];
+
+    fn fixture_prices() -> McpPrices {
+        McpPrices::fixture(
+            &[
+                ("jailed", "vendor-search"),
+                ("netted", "vendor-search"),
+                ("listed", "vendor-search"),
+                ("remote", "vendor-search"),
+            ],
+            PRICES,
+        )
+    }
+
+    /// Spec 02 §The cost of an MCP call, in its order: a stdio server with no
+    /// network grant that the connector jails reads local, even with a price;
+    /// any server that can reach the network, a remote one included, reads
+    /// the price its catalog entry has (non-zero: priced, zero: declared
+    /// free) or none; a price binds to the catalog entry the server is bound
+    /// to, never to its registry name.
+    #[test]
+    fn a_call_reads_local_then_its_price_then_unpriced() {
+        let dir = readings_project("readings");
+        let script = Script::serving(tools()).jailing();
+        let plane = McpToolPlane::with_prices(&dir, Box::new(script.clone()), fixture_prices());
+        let priced = McpReading::Priced(McpPrice::new(0.004, SOURCE, READ_ON));
+        let free = McpReading::DeclaredFree(McpPrice::new(0.0, SOURCE, READ_ON));
+        assert_eq!(
+            plane.reading("mcp:jailed/query"),
+            McpReading::Local,
+            "local comes first"
+        );
+        assert_eq!(plane.reading("mcp:jailed/absent"), McpReading::Local);
+        for server in ["netted", "listed", "remote"] {
+            assert_eq!(
+                plane.reading(&format!("mcp:{server}/query")),
+                priced,
+                "{server}"
+            );
+            assert_eq!(
+                plane.reading(&format!("mcp:{server}/status")),
+                free,
+                "{server}"
+            );
+            let absent = plane.reading(&format!("mcp:{server}/absent"));
+            assert_eq!(absent, McpReading::Unpriced, "{server}");
+        }
+        assert_eq!(
+            plane.reading("mcp:vendor-search/query"),
+            McpReading::Unpriced,
+            "a registry name is never the price key"
+        );
+        let unknown = McpReading::Unread(McpUnread::UnknownServer);
+        for odd in ["mcp:missing/query", "mcp:jailed", "nika:jq"] {
+            assert_eq!(plane.reading(odd), unknown, "{odd}");
+        }
+        assert_eq!(script.connects(), 0, "a reading never spawns");
+
+        // A registry that cannot be read says so, never "make it local".
+        let broken = project("readings-broken");
+        std::fs::write(broken.join(SERVERS_PATH), "{ not json").unwrap();
+        let unreadable = McpToolPlane::with_prices(&broken, Box::new(script), fixture_prices());
+        assert_eq!(
+            unreadable.reading("mcp:jailed/query"),
+            McpReading::Unread(McpUnread::Unreadable)
+        );
+
+        // A connector that does not jail its servers: nothing reads local.
+        let unjailed =
+            McpToolPlane::with_prices(&dir, Box::new(Script::serving(tools())), fixture_prices());
+        assert_eq!(unjailed.reading("mcp:jailed/query"), priced);
+        assert_eq!(unjailed.reading("mcp:jailed/absent"), McpReading::Unpriced);
+    }
+
+    /// What ships: no server is bound to a catalog entry and the price table
+    /// is empty, so every call the engine does not jail offline reads
+    /// unpriced. The production plane reads local only under bubblewrap,
+    /// whose deny leaves no network at all: never on macOS, whose seatbelt
+    /// keeps loopback, and never with no backend.
+    #[test]
+    fn the_shipped_plane_reads_local_or_unpriced() {
+        let dir = readings_project("shipped");
+        let plane =
+            McpToolPlane::with_connector(&dir, Box::new(Script::serving(tools()).jailing()));
+        assert_eq!(plane.reading("mcp:jailed/query"), McpReading::Local);
+        for name in ["mcp:netted/query", "mcp:listed/status", "mcp:remote/query"] {
+            assert_eq!(plane.reading(name), McpReading::Unpriced, "{name}");
+        }
+        let run = run_plane(&dir);
+        // Under bubblewrap the reading also depends on the `NIKA_SANDBOX`
+        // policy; the rule itself is judged per backend in `sandbox.rs`.
+        let backend = crate::sandbox::platform_sandbox().backend();
+        if cfg!(target_os = "macos") || backend != "landlock" {
+            assert_eq!(
+                run.reading("mcp:jailed/query"),
+                McpReading::Unpriced,
+                "{backend}"
+            );
+        }
+        assert_eq!(run.reading("mcp:netted/query"), McpReading::Unpriced);
     }
 
     fn approve(dir: &Path, script: &Script) {

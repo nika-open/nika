@@ -22,7 +22,7 @@
 
 use nika_error::codes::{
     NIKA_460, NIKA_461, NIKA_462, NIKA_463, NIKA_464, NIKA_465, NIKA_466, NIKA_467, NIKA_468,
-    NIKA_469, NIKA_470, NIKA_471, NIKA_1806, NikaCode,
+    NIKA_469, NIKA_470, NIKA_471, NIKA_473, NIKA_1806, NikaCode,
 };
 use nika_error::traits::NikaErrorCode;
 use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
@@ -313,6 +313,28 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
+    /// Under a cost cap, the model asked for an `mcp:` call that reads unpriced
+    /// (NIKA-473 · wire `NIKA-AGENT-008` · spec 02 §The cost of an MCP call): the
+    /// cap cannot bound it, so the loop fails before any call of that turn is
+    /// sent. A `budget_error`, as an exhausted turn or token budget is, never fed
+    /// back to the model; the last assistant text rides `partial_output`.
+    #[error(
+        "agent's call to `{tool}` was refused before its request: it reads unpriced (the \
+         engine neither runs its server local, jailed with no network grant, nor holds a \
+         price for it), so the cost cap cannot bound it — narrow the agent's tools: to mcp: \
+         tools the engine prices, has declared free or runs local, run with no cap, or \
+         recover the partial output through on_error:"
+    )]
+    #[diagnostic(code(nika::verb::agent_mcp_cost_cap))]
+    McpCostCapped {
+        /// The refused `mcp:` tool.
+        tool: String,
+        /// The last assistant text (the spec's `partial_output`).
+        partial_output: String,
+        /// The spend the loop had already incurred.
+        spend: Box<SpendOnFailure>,
+    },
+
     /// The task declares `images: { save: }` and its harness session delivered no image
     /// bytes (NIKA-471 · wire `NIKA-AGENT-007` · spec 02 §Harness images): none was
     /// generated, or the harness only REPORTED a saved path, which is never opened. The
@@ -415,6 +437,7 @@ impl VerbAgentError {
             | Self::Inference { spend, .. }
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
+            | Self::McpCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -443,6 +466,7 @@ impl VerbAgentError {
             | Self::Inference { spend, .. }
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
+            | Self::McpCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -478,7 +502,9 @@ impl VerbAgentError {
                 }
                 Some(details)
             }
-            Self::MaxTurns { partial_output, .. } | Self::MaxTokens { partial_output, .. }
+            Self::MaxTurns { partial_output, .. }
+            | Self::MaxTokens { partial_output, .. }
+            | Self::McpCostCapped { partial_output, .. }
                 if !partial_output.is_empty() =>
             {
                 Some(serde_json::json!({ "partial_output": partial_output }))
@@ -585,6 +611,7 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTokens { .. } => NIKA_461,
             Self::FinalCut { .. } => NIKA_470,
             Self::NoImage { .. } => NIKA_471,
+            Self::McpCostCapped { .. } => NIKA_473,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
             Self::Inference { .. }
@@ -632,6 +659,7 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTokens { .. } => "NIKA-AGENT-002".to_owned(),
             Self::FinalCut { .. } => "NIKA-AGENT-006".to_owned(),
             Self::NoImage { .. } => "NIKA-AGENT-007".to_owned(),
+            Self::McpCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
             Self::Inference { .. }
@@ -662,6 +690,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStopped { .. }
             | Self::HarnessStoppedBeforeTurn { .. }
             | Self::NoImage { .. }
+            | Self::McpCostCapped { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }
             | Self::SchemaValidation { .. }
@@ -806,6 +835,36 @@ mod tests {
             VerbAgentError::details_of(&err),
             Some(serde_json::json!({"partial_output": "I saved it to ~/.codex/generated_images"}))
         );
+    }
+
+    /// Spec 02 §The cost of an MCP call: an unpriced `mcp:` call a cap refused is
+    /// `NIKA-AGENT-008` on the wire (473 inside), a verdict, its message naming the
+    /// tool and the remedy, the last assistant text at `partial_output`.
+    #[test]
+    fn an_unpriced_mcp_call_under_a_cap_is_agent_008_with_its_partial_output() {
+        let err = VerbAgentError::McpCostCapped {
+            tool: "mcp:remote/search".to_owned(),
+            partial_output: "Let me look that up.".to_owned(),
+            spend: Box::default(),
+        };
+        assert_eq!(err.nika_code(), NIKA_473);
+        assert_eq!(err.spec_code(), "NIKA-AGENT-008");
+        assert!(!err.is_transient(), "the same call meets the same cap");
+        let message = err.to_string();
+        assert!(message.contains("`mcp:remote/search`"), "{message}");
+        assert!(message.contains("reads unpriced"), "{message}");
+        assert!(message.contains("narrow the agent's tools:"), "{message}");
+        assert!(message.contains("on_error:"), "{message}");
+        assert_eq!(
+            VerbAgentError::details_of(&err),
+            Some(serde_json::json!({"partial_output": "Let me look that up."}))
+        );
+        let spent = SpendOnFailure::new(
+            nika_types::token_usage::TokenUsage::new(40, 12),
+            None,
+            Some("mock/agent".to_owned()),
+        );
+        assert_eq!(err.with_spend(spent.clone()).spend(), Some(&spent));
     }
 
     #[test]

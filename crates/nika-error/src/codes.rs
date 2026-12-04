@@ -246,6 +246,9 @@ fn verb_help(num: u16) -> &'static str {
         471 => {
             "The task declares `images: { save: }` and its agent session delivered no image bytes (none generated, or only a path the application reported, which is never opened). Ask for an image in the prompt, or drop `save:` and read `.output.images` when none is expected."
         }
+        473 => {
+            "Under a cost cap the agent asked for an `mcp:` call that reads unpriced: the engine neither runs its server local (jailed with no network grant) nor holds a price for it, so the cap cannot bound it and nothing was sent. Narrow the agent's `tools:` to `mcp:` tools the engine prices, has declared free or runs local (a stdio entry with no `network` grant), run with no cap, or recover the partial output from error.details.partial_output through `on_error:`."
+        }
         _ => "Verb execution failed. Check the task definition against the spec for this verb.",
     }
 }

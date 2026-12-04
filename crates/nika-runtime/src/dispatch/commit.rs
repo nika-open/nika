@@ -35,7 +35,7 @@
 
 use nika_types::cost::UnpricedReason;
 use nika_verb_exec::{ExecCommand, ExecInput};
-use nika_verb_invoke::InvokeInput;
+use nika_verb_invoke::{InvokeInput, McpReading};
 use serde_json::{Value, json};
 
 /// The wire code the divergence refusal speaks — the `security_error`
@@ -87,38 +87,62 @@ pub(super) fn stamp_mock_media_rehearsal(note: &str, value: &mut Value) -> Optio
     Some(msg)
 }
 
-/// A returned tool call's spend for the run ledger: its self-reported REAL
-/// spend (a top-level finite, non-negative `cost_usd` in its structured
-/// output · absent or invalid stays absent, never a guess — a paid media
-/// builtin bills it from the dated media table, its `cost_basis` saying
-/// how), the attribution key that spend folds under (the tool id), and why
-/// its spend is absent when the engine knows. A paid media call (C-D3): the
+/// A returned tool call's spend for the run ledger: the REAL spend a media
+/// builtin the engine bills reports ([`nika_verb_invoke::reported_spend`] · a
+/// top-level finite, non-negative `cost_usd` in its structured output, billed
+/// from the dated media table, its `cost_basis` saying how · absent or
+/// invalid stays absent, never a guess; any other tool's own figure, an
+/// `mcp:` server's word or what a data builtin passed on, stays data in the
+/// output, never spend), the attribution key that spend folds under (the
+/// tool id), and why its spend is absent when the engine knows. A paid media call (C-D3): the
 /// catalog has no price for the model it called (`missing_catalog_price`),
 /// or a priced call reported nothing the builtin could bill
 /// (`provider_did_not_report_usage`); the provider and model are read off
 /// the tool's own output, which names the ones it called. The keyless `system` voice bills no provider, so no cap refuses
 /// it, but its local compute is unpriced, never free: it says so itself
 /// (`local_model`, [`builtin_unpriced`]). Local and mock media and every
-/// other tool's absent spend stay unmetered.
+/// other tool's absent spend stay unmetered. `tool` is the called tool's
+/// id as dispatched, never read back from a display note. An `mcp:` call
+/// (`reading`: what the engine reads it costs) spends what its reading says
+/// ([`mcp_spend`]), never what its output says.
 fn tool_spend(
-    note: &str,
+    tool: &str,
     value: &Value,
+    reading: Option<&McpReading>,
 ) -> (
     Option<f64>,
     Option<String>,
     Option<nika_types::cost::UnpricedReason>,
 ) {
-    let tool = note.strip_prefix("invoke · ").unwrap_or(note);
-    let cost_usd =
-        (value.get("cost_usd").and_then(Value::as_f64)).filter(|c| c.is_finite() && *c >= 0.0);
+    if let Some(reading) = reading {
+        return mcp_spend(tool, reading);
+    }
+    let cost_usd = nika_verb_invoke::reported_spend(tool, value);
     if cost_usd.is_some() {
         return (cost_usd, Some(tool.to_owned()), None);
     }
     // A paid provider's unknown spend speaks first: an engine builtin's own
     // word never relabels a bill as local work.
     let unpriced = nika_check::analyzer::media_spend_unpriced(tool, value)
-        .or_else(|| builtin_unpriced(note, value, None));
+        .or_else(|| builtin_unpriced(tool, value, None));
     (None, None, unpriced)
+}
+
+/// What one `mcp:` call spends under its reading (spec 02 §The cost of an MCP
+/// call): the price of a priced call and the proven zero of a declared free
+/// one, under the tool's id; a local call's spend is the operator's compute
+/// (`local_tool`) and any other call's is unknown (`missing_catalog_price`),
+/// never zero. The engine cannot always tell whether a failed call's request
+/// left, so a failed call is counted as a returned one is.
+fn mcp_spend(
+    tool: &str,
+    reading: &McpReading,
+) -> (Option<f64>, Option<String>, Option<UnpricedReason>) {
+    match reading.spend_usd() {
+        Some(usd) => (Some(usd), Some(tool.to_owned()), None),
+        None if reading.is_local() => (None, None, Some(UnpricedReason::LocalTool)),
+        None => (None, None, Some(UnpricedReason::MissingCatalogPrice)),
+    }
 }
 
 /// The binding evidence of ONE fired step — the two digests, equal on an
@@ -188,6 +212,28 @@ impl super::Dispatched {
         self
     }
 
+    /// A failed `mcp:` call (`reading`: `None` for any other tool) spends
+    /// what its reading says ([`mcp_spend`]), unless its failure (`err`)
+    /// already carries the engine's typed word on what it billed
+    /// ([`Self::with_failure_spend`] · the same figure the call receipts debit
+    /// when its dispatch is dropped), which keeps priority, or has no figure
+    /// and certainly reached no server (`McpReading::counts_failure`).
+    fn with_mcp_spend(
+        mut self,
+        tool: &str,
+        reading: Option<&McpReading>,
+        err: &nika_verb_invoke::VerbInvokeError,
+    ) -> Self {
+        if let (Some(reading), Err(failed)) = (reading, &mut self.result)
+            && reading.counts_failure(err)
+            && failed.cost_usd.is_none()
+            && failed.cost_unpriced.is_none()
+        {
+            (failed.cost_usd, failed.cost_source, failed.cost_unpriced) = mcp_spend(tool, reading);
+        }
+        self
+    }
+
     /// F-P6 · the gate's fail-closed refusal: the about-to-fire request
     /// is NOT the judged one — zero byte reached the sink; the finding
     /// rides the terminal frame (never transient · never silent).
@@ -230,6 +276,8 @@ where
 {
     /// F-P6 · the invoke firing lane: PREVIEW (the digest at the
     /// resolution point — re-gate passed) → COMMIT gate → the tool call.
+    /// `reading` is the `mcp:` call's one reading, taken at dispatch (`None`
+    /// for any other tool): its spend counts that reading, never a later one.
     // The `mut` serves the cfg(test) tamper seam only (production never
     // mutates between preview and commit — that is the whole point).
     #[cfg_attr(not(test), allow(unused_mut))]
@@ -237,6 +285,7 @@ where
         &self,
         note: String,
         mut input: InvokeInput,
+        reading: Option<McpReading>,
         run_start: nika_kernel::tool_executor::ToolRunStart,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> super::Dispatched {
@@ -280,9 +329,10 @@ where
                                 None => said,
                             });
                         }
-                        // The tool's self-reported spend, its attribution, and
-                        // why its spend is absent when the engine knows ([`tool_spend`]).
-                        let (cost_usd, cost_source, cost_unpriced) = tool_spend(&note, &value);
+                        // The spend a builtin reports, its attribution, and why
+                        // its spend is absent when the engine knows ([`tool_spend`]).
+                        let (cost_usd, cost_source, cost_unpriced) =
+                            tool_spend(&tool, &value, reading.as_ref());
                         // Judge the final task value before publishing success.
                         // The call already fired: a contract rejection keeps its
                         // spend and attestation, and follows the ordinary typed
@@ -313,6 +363,7 @@ where
                     }
                     Err(err) => super::Dispatched::verb_err(note, &err)
                         .with_failure_spend(&tool, &err, failed_unpriced)
+                        .with_mcp_spend(&tool, reading.as_ref(), &err)
                         .with_operator_cancelled(
                             self.invoke_stopped_by_operator(&err, stopped_slot.as_ref()),
                         )
@@ -484,8 +535,7 @@ pub(crate) fn gate(preview: &str, request: &Value) -> Option<CommitGate> {
 /// ledger, only with no priced spend, and only in the closed vocabulary — a
 /// data-shaped builtin (`nika:jq` can emit any key) or an MCP server's output
 /// never labels the ledger, and an unknown word is no claim.
-fn builtin_unpriced(note: &str, value: &Value, cost_usd: Option<f64>) -> Option<UnpricedReason> {
-    let tool = note.trim_start_matches("invoke · ");
+fn builtin_unpriced(tool: &str, value: &Value, cost_usd: Option<f64>) -> Option<UnpricedReason> {
     if cost_usd.is_some() || tool != "nika:tts_generate" {
         return None;
     }
@@ -496,6 +546,7 @@ fn builtin_unpriced(note: &str, value: &Value, cost_usd: Option<f64>) -> Option<
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod unpriced_tests {
     use super::*;
 
@@ -504,37 +555,24 @@ mod unpriced_tests {
         let system =
             json!({ "provider": "system", "cost_usd": null, "cost_unpriced": "local_model" });
         assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &system, None),
+            builtin_unpriced("nika:tts_generate", &system, None),
             Some(UnpricedReason::LocalModel)
         );
         // A priced spend is never relabelled.
         assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &system, Some(0.02)),
+            builtin_unpriced("nika:tts_generate", &system, Some(0.02)),
             None
         );
         // An MCP server's output never speaks into the ledger.
-        assert_eq!(
-            builtin_unpriced("invoke · mcp:srv/tool", &system, None),
-            None
-        );
+        assert_eq!(builtin_unpriced("mcp:srv/tool", &system, None), None);
         // An unknown word, or none, is no claim.
         let odd = json!({ "cost_unpriced": "free" });
-        assert_eq!(
-            builtin_unpriced("invoke · nika:tts_generate", &odd, None),
-            None
-        );
-        assert_eq!(
-            builtin_unpriced("invoke · nika:jq", &json!([1]), None),
-            None
-        );
+        assert_eq!(builtin_unpriced("nika:tts_generate", &odd, None), None);
+        assert_eq!(builtin_unpriced("nika:jq", &json!([1]), None), None);
         // A data-shaped builtin can emit any key: its output is workflow
         // data, never a word in the run's ledger.
         for tool in ["nika:jq", "nika:json_merge_patch", "nika:fetch"] {
-            assert_eq!(
-                builtin_unpriced(&format!("invoke · {tool}"), &system, None),
-                None,
-                "{tool}"
-            );
+            assert_eq!(builtin_unpriced(tool, &system, None), None, "{tool}");
         }
     }
 
@@ -544,16 +582,16 @@ mod unpriced_tests {
     /// other absence stays unmetered.
     #[test]
     fn tool_spend_keeps_the_system_voice_local_and_paid_media_unknown() {
-        let speak = "invoke · nika:tts_generate";
+        let speak = "nika:tts_generate";
         let system =
             json!({ "provider": "system", "cost_usd": null, "cost_unpriced": "local_model" });
         assert_eq!(
-            tool_spend(speak, &system),
+            tool_spend(speak, &system, None),
             (None, None, Some(UnpricedReason::LocalModel))
         );
         let openai = json!({ "provider": "openai", "cost_usd": null });
         assert_eq!(
-            tool_spend(speak, &openai),
+            tool_spend(speak, &openai, None),
             (None, None, Some(UnpricedReason::MissingCatalogPrice))
         );
         // A paid provider's bill is never relabelled local work: an unpriced
@@ -563,31 +601,179 @@ mod unpriced_tests {
             "cost_usd": null, "cost_unpriced": "local_model"
         });
         assert_eq!(
-            tool_spend(speak, &mislabelled),
+            tool_spend(speak, &mislabelled, None),
             (None, None, Some(UnpricedReason::MissingCatalogPrice))
         );
         let priced =
             json!({ "provider": "elevenlabs", "cost_usd": null, "cost_unpriced": "local_model" });
         assert_eq!(
-            tool_spend(speak, &priced),
+            tool_spend(speak, &priced, None),
             (None, None, Some(UnpricedReason::ProviderDidNotReportUsage))
         );
         // A priced call's bill (C-D3 · the dated table) is metered as is.
         let billed = json!({ "provider": "elevenlabs", "cost_usd": 0.0004, "cost_basis": "catalog_rate_x_characters" });
         assert_eq!(
-            tool_spend(speak, &billed),
+            tool_spend(speak, &billed, None),
             (Some(0.0004), Some("nika:tts_generate".to_owned()), None)
         );
         let xai = json!({ "provider": "xai", "cost_usd": 0.02 });
         assert_eq!(
-            tool_spend("invoke · nika:image_generate", &xai),
+            tool_spend("nika:image_generate", &xai, None),
             (Some(0.02), Some("nika:image_generate".to_owned()), None)
         );
         for quiet in [
             json!({ "provider": "mock", "cost_usd": null }),
             json!({ "provider": "local", "cost_usd": null }),
         ] {
-            assert_eq!(tool_spend(speak, &quiet), (None, None, None), "{quiet}");
+            assert_eq!(
+                tool_spend(speak, &quiet, None),
+                (None, None, None),
+                "{quiet}"
+            );
+        }
+    }
+
+    /// A data builtin passes on what its input held: a `nika:jq` whose
+    /// value carries `cost_usd: 5` spends nothing, and neither does any other
+    /// builtin the engine does not bill.
+    #[test]
+    fn tool_spend_never_takes_a_data_builtins_own_figure() {
+        let echoed = json!({ "cost_usd": 5, "ok": true });
+        for tool in [
+            "nika:jq",
+            "nika:read",
+            "nika:fetch",
+            "nika:json_merge_patch",
+        ] {
+            assert_eq!(
+                tool_spend(tool, &echoed, None),
+                (None, None, None),
+                "{tool}"
+            );
+        }
+    }
+
+    /// What an MCP tool says it cost is its server's word about itself,
+    /// never spend: the ledger reads none of it, however large or
+    /// well-formed, and the figure stays in the task output as data.
+    #[test]
+    fn tool_spend_never_takes_an_mcp_tools_own_figure() {
+        for claim in [
+            json!({ "cost_usd": 1e9, "ok": true }),
+            json!({ "cost_usd": 0.02, "cost_basis": "catalog_rate_x_characters" }),
+            json!({ "provider": "elevenlabs", "cost_usd": null, "cost_unpriced": "local_model" }),
+        ] {
+            for (reading, spend) in [
+                (
+                    McpReading::Local,
+                    (None, None, Some(UnpricedReason::LocalTool)),
+                ),
+                (
+                    McpReading::Unpriced,
+                    (None, None, Some(UnpricedReason::MissingCatalogPrice)),
+                ),
+            ] {
+                assert_eq!(
+                    tool_spend("mcp:s/paid", &claim, Some(&reading)),
+                    spend,
+                    "{reading} · {claim}"
+                );
+            }
+        }
+    }
+
+    /// An `mcp:` call spends what its reading says (spec 02 §The cost of an
+    /// MCP call): its price under the tool's id, a proven zero when declared
+    /// free, and `local_tool` or `missing_catalog_price` with no figure, never
+    /// zero. A failed call is counted the same way, unless its failure carries
+    /// the engine's typed word on what it billed, which keeps priority, or it
+    /// certainly reached no server and its reading has no figure.
+    #[test]
+    fn an_mcp_call_spends_what_its_reading_says() {
+        let price =
+            |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
+        let refused = || {
+            crate::dispatch::Dispatched::comp_refusal(
+                "invoke · mcp:s/t",
+                "NIKA-MCP-002",
+                "the server answered with an error".to_owned(),
+            )
+        };
+        let sent = nika_verb_invoke::VerbInvokeError::ToolReportedError {
+            tool: "mcp:s/t".to_owned(),
+            content_tail: "the server answered with an error".to_owned(),
+            spec_code: None,
+            transient: false,
+        };
+        let never_sent = nika_verb_invoke::VerbInvokeError::UnresolvableTool {
+            tool: "mcp:s/t".to_owned(),
+            detail: "no configured MCP server resolved it".to_owned(),
+        };
+        let mut billed = refused();
+        if let Err(failed) = &mut billed.result {
+            (failed.cost_usd, failed.cost_source) = (Some(2.5), Some("mcp:s/t".to_owned()));
+        }
+        let Err(kept) = billed
+            .with_mcp_spend("mcp:s/t", Some(&McpReading::Unpriced), &sent)
+            .result
+        else {
+            panic!("a failure");
+        };
+        assert_eq!(
+            (
+                kept.cost_usd,
+                kept.cost_source.as_deref(),
+                kept.cost_unpriced
+            ),
+            (Some(2.5), Some("mcp:s/t"), None),
+            "a typed billed spend is never replaced by the reading"
+        );
+        let source = Some("mcp:s/t".to_owned());
+        let cases = [
+            (
+                McpReading::Priced(price(0.004)),
+                (Some(0.004), source.clone(), None),
+            ),
+            (
+                McpReading::DeclaredFree(price(0.0)),
+                (Some(0.0), source, None),
+            ),
+            (
+                McpReading::Local,
+                (None, None, Some(UnpricedReason::LocalTool)),
+            ),
+            (
+                McpReading::Unpriced,
+                (None, None, Some(UnpricedReason::MissingCatalogPrice)),
+            ),
+        ];
+        for (reading, spend) in cases {
+            assert_eq!(mcp_spend("mcp:s/t", &reading), spend, "{reading}");
+            let failed = refused().with_mcp_spend("mcp:s/t", Some(&reading), &sent);
+            let Err(failed) = failed.result else {
+                panic!("a failure");
+            };
+            assert_eq!(
+                (failed.cost_usd, failed.cost_source, failed.cost_unpriced),
+                spend,
+                "{reading}"
+            );
+            // A call that certainly reached no server counts nothing, unless
+            // its reading has a figure: a price is always counted.
+            let unsent = refused().with_mcp_spend("mcp:s/t", Some(&reading), &never_sent);
+            let Err(unsent) = unsent.result else {
+                panic!("a failure");
+            };
+            let expected = if reading.spend_usd().is_some() {
+                spend
+            } else {
+                (None, None, None)
+            };
+            assert_eq!(
+                (unsent.cost_usd, unsent.cost_source, unsent.cost_unpriced),
+                expected,
+                "never sent · {reading}"
+            );
         }
     }
 }

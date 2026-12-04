@@ -28,8 +28,10 @@
 //! dropped before it returns (a `fail_fast` sibling · a `timeout:`)
 //! debits every provider request it sent through the dispatch journal
 //! (B7), unanswered ones unpriced, and the known cost of every tool
-//! success it received through its receipts (`UnreturnedSpend`), read or
-//! not. Remaining unmetered class: `on_finally` cleanups (best-effort
+//! call it received through its receipts (`UnreturnedSpend`), read or
+//! not: a billed media builtin's own figure, or the part a failed call
+//! had already billed; any other tool's own figure is data, never spend.
+//! Remaining unmetered class: `on_finally` cleanups (best-effort
 //! lane · outcome dropped by design).
 //!
 //! Paid media (C-D3) is judged before its request against what the cap
@@ -340,8 +342,10 @@ impl RunLedger {
 /// A dispatch's tool receipts while it runs (the dispatch journal's twin
 /// for tool spend). Dropped armed, because the dispatch was dropped before
 /// it returned (a `fail_fast` sibling · a `timeout:`), it debits the known
-/// cost of every tool success the dispatch received, once. A returned
-/// dispatch carries that spend in its own outcome and disarms it.
+/// cost of every tool call the dispatch received, once: a billed media
+/// builtin's own figure ([`nika_verb_invoke::reported_spend`]) or the part
+/// a failed call had already billed. A returned dispatch carries that
+/// spend in its own outcome and disarms it.
 pub(crate) struct UnreturnedSpend<'l> {
     armed: Option<(
         &'l RunLedger,

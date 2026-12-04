@@ -403,6 +403,19 @@ struct DoctorArgs {
     /// branch on `summary.fail` instead of parsing glyphs).
     #[arg(long)]
     json: bool,
+    /// Read what each detected, signed-in agent seat offers (its models, the
+    /// efforts and service tiers of its current model) on one session per seat,
+    /// ended before any prompt · name a seat to read only that one · with
+    /// `--json`, the `nika/seat-offers@1` document. Opens sessions: slower
+    /// than the offline doctor, and the application may keep the empty session.
+    #[arg(
+        long,
+        value_name = "SEAT",
+        num_args = 0..=1,
+        default_missing_value = "",
+        conflicts_with_all = ["ping", "verbose"]
+    )]
+    seats: Option<String>,
     /// Unfold every advisory note (an unwired agent · an unconfigured
     /// provider · the config-less default) — the calm default folds
     /// them into ONE line (B-8b · a healthy machine reads calm).
@@ -609,6 +622,9 @@ pub(crate) fn parse_budget_usd(raw: &str) -> Result<f64, String> {
 /// notes (B-8b · the human lane defaults to calm).
 fn doctor_verb(args: &DoctorArgs, theme: Theme) -> u8 {
     warn_about_home(!args.json && !std::io::stderr().is_terminal());
+    if let Some(seat) = args.seats.as_deref() {
+        return emit(&seats_verb(seat, args.json, theme));
+    }
     let out = verbs::doctor::run_with(
         args.ping,
         args.json,
@@ -617,6 +633,21 @@ fn doctor_verb(args: &DoctorArgs, theme: Theme) -> u8 {
         resident_finding(),
     );
     emit(&out)
+}
+
+/// `doctor --seats [SEAT]`: a bare `--seats` (the empty value) reads every
+/// detected, signed-in seat, a name reads that seat alone.
+#[cfg(feature = "access-harness")]
+fn seats_verb(seat: &str, json: bool, theme: Theme) -> VerbOutput {
+    let only = (!seat.is_empty()).then_some(seat);
+    verbs::doctor::seats::run(only, json, theme)
+}
+
+/// A build without agent seats refuses `--seats` (exit 3, with `--json` the
+/// `nika/seat-offers@1` refusal object), never the offline doctor in its place.
+#[cfg(not(feature = "access-harness"))]
+fn seats_verb(_seat: &str, json: bool, _theme: Theme) -> VerbOutput {
+    verbs::doctor::seats_unavailable(json)
 }
 
 /// One emission seam for the front door and the typed command routes.
@@ -1291,6 +1322,37 @@ mod tests {
             vec!["nika", "try", "01-hello", "--max-cost-usd", "0.05"],
         ] {
             assert!(Cli::try_parse_from(&argv).is_ok(), "{argv:?} must parse");
+        }
+    }
+
+    #[test]
+    fn doctor_seats_takes_an_optional_seat_and_refuses_the_flags_it_does_not_read() {
+        for (argv, seat) in [
+            (vec!["nika", "doctor", "--seats"], ""),
+            (vec!["nika", "doctor", "--seats", "--json"], ""),
+            (
+                vec!["nika", "doctor", "--seats", "codex", "--json"],
+                "codex",
+            ),
+        ] {
+            let cli = Cli::try_parse_from(&argv).expect("parses");
+            let seats = match cli.command {
+                Some(Command::Doctor(doctor)) => doctor.seats,
+                _ => None,
+            };
+            assert_eq!(seats.as_deref(), Some(seat), "{argv:?}");
+        }
+        for argv in [
+            vec!["nika", "doctor", "--seats", "--ping"],
+            vec!["nika", "doctor", "--seats", "codex", "--verbose"],
+            vec!["nika", "doctor", "--ping", "--seats"],
+        ] {
+            let refused = Cli::try_parse_from(&argv).err().map(|error| error.kind());
+            assert_eq!(
+                refused,
+                Some(clap::error::ErrorKind::ArgumentConflict),
+                "{argv:?} must refuse at parse time"
+            );
         }
     }
 

@@ -3,8 +3,10 @@ pub mod nika_verb_invoke::mcp
 pub struct nika_verb_invoke::mcp::McpPlane
 impl nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::new(call: alloc::sync::Arc<nika_verb_invoke::mcp::McpCallFn>, defs: alloc::sync::Arc<nika_verb_invoke::mcp::McpDefsFn>) -> Self
+pub fn nika_verb_invoke::mcp::McpPlane::reading(&self, tool: &str) -> nika_verb_invoke::McpReading
 pub fn nika_verb_invoke::mcp::McpPlane::stoppable(call: alloc::sync::Arc<nika_verb_invoke::mcp::McpStoppableCallFn>, defs: alloc::sync::Arc<nika_verb_invoke::mcp::McpDefsFn>) -> Self
 pub fn nika_verb_invoke::mcp::McpPlane::tool_defs(&self) -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
+pub fn nika_verb_invoke::mcp::McpPlane::with_readings(self, readings: alloc::sync::Arc<nika_verb_invoke::mcp::McpReadingsFn>) -> Self
 impl core::clone::Clone for nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::clone(&self) -> nika_verb_invoke::mcp::McpPlane
 impl core::fmt::Debug for nika_verb_invoke::mcp::McpPlane
@@ -74,7 +76,98 @@ impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::StoppedCallSlot whe
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub type nika_verb_invoke::mcp::McpCallFn = (dyn core::ops::function::Fn(nika_kernel_runtime::tool_executor::ToolCall) -> core::result::Result<nika_kernel_runtime::tool_executor::ToolResult, nika_kernel_runtime::tool_executor::ToolExecError> + core::marker::Send + core::marker::Sync)
 pub type nika_verb_invoke::mcp::McpDefsFn = (dyn core::ops::function::Fn() -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef> + core::marker::Send + core::marker::Sync)
+pub type nika_verb_invoke::mcp::McpReadingsFn = (dyn core::ops::function::Fn(&str) -> nika_verb_invoke::McpReading + core::marker::Send + core::marker::Sync)
 pub type nika_verb_invoke::mcp::McpStoppableCallFn = (dyn core::ops::function::Fn(nika_kernel_runtime::tool_executor::ToolCall, &nika_types::cancel::CancelCtx) -> core::result::Result<nika_kernel_runtime::tool_executor::ToolResult, nika_kernel_runtime::tool_executor::ToolExecError> + core::marker::Send + core::marker::Sync)
+#[non_exhaustive] pub enum nika_verb_invoke::McpReading
+pub nika_verb_invoke::McpReading::DeclaredFree(nika_verb_invoke::McpPrice)
+pub nika_verb_invoke::McpReading::Local
+pub nika_verb_invoke::McpReading::Priced(nika_verb_invoke::McpPrice)
+pub nika_verb_invoke::McpReading::Unpriced
+pub nika_verb_invoke::McpReading::Unread(nika_verb_invoke::McpUnread)
+impl nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::as_str(&self) -> &'static str
+pub fn nika_verb_invoke::McpReading::counts_failure(&self, failure: &nika_verb_invoke::VerbInvokeError) -> bool
+pub fn nika_verb_invoke::McpReading::is_local(&self) -> bool
+pub fn nika_verb_invoke::McpReading::of_price(price: core::option::Option<nika_verb_invoke::McpPrice>) -> Self
+pub fn nika_verb_invoke::McpReading::refused_under_a_cap(&self) -> bool
+pub fn nika_verb_invoke::McpReading::spend_usd(&self) -> core::option::Option<f64>
+impl core::clone::Clone for nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::clone(&self) -> nika_verb_invoke::McpReading
+impl core::cmp::PartialEq for nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::eq(&self, other: &nika_verb_invoke::McpReading) -> bool
+impl core::fmt::Debug for nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_invoke::McpReading
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::McpReading
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::McpReading where U: core::convert::From<T>
+pub fn nika_verb_invoke::McpReading::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::McpReading where U: core::convert::Into<T>
+pub type nika_verb_invoke::McpReading::Error = core::convert::Infallible
+pub fn nika_verb_invoke::McpReading::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::McpReading where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::McpReading::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::McpReading::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::McpReading where T: core::clone::Clone
+pub type nika_verb_invoke::McpReading::Owned = T
+pub fn nika_verb_invoke::McpReading::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::McpReading::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_verb_invoke::McpReading where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_verb_invoke::McpReading::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_verb_invoke::McpReading where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::McpReading::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::McpReading where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpReading::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::McpReading where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpReading::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::McpReading where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::McpReading::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::McpReading
+pub fn nika_verb_invoke::McpReading::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::McpReading where T: 'static
+pub fn nika_verb_invoke::McpReading::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_verb_invoke::McpUnread
+pub nika_verb_invoke::McpUnread::NoPlane
+pub nika_verb_invoke::McpUnread::NoReadings
+pub nika_verb_invoke::McpUnread::UnknownServer
+pub nika_verb_invoke::McpUnread::Unreadable
+impl core::clone::Clone for nika_verb_invoke::McpUnread
+pub fn nika_verb_invoke::McpUnread::clone(&self) -> nika_verb_invoke::McpUnread
+impl core::cmp::Eq for nika_verb_invoke::McpUnread
+impl core::cmp::PartialEq for nika_verb_invoke::McpUnread
+pub fn nika_verb_invoke::McpUnread::eq(&self, other: &nika_verb_invoke::McpUnread) -> bool
+impl core::fmt::Debug for nika_verb_invoke::McpUnread
+pub fn nika_verb_invoke::McpUnread::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_verb_invoke::McpUnread
+impl core::marker::StructuralPartialEq for nika_verb_invoke::McpUnread
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::McpUnread
+impl<Q, K> hashbrown::Equivalent<K> for nika_verb_invoke::McpUnread where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_invoke::McpUnread::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::McpUnread where U: core::convert::From<T>
+pub fn nika_verb_invoke::McpUnread::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::McpUnread where U: core::convert::Into<T>
+pub type nika_verb_invoke::McpUnread::Error = core::convert::Infallible
+pub fn nika_verb_invoke::McpUnread::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::McpUnread where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::McpUnread::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::McpUnread::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::McpUnread where T: core::clone::Clone
+pub type nika_verb_invoke::McpUnread::Owned = T
+pub fn nika_verb_invoke::McpUnread::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::McpUnread::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::McpUnread where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::McpUnread::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::McpUnread where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpUnread::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::McpUnread where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpUnread::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::McpUnread where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::McpUnread::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::McpUnread
+pub fn nika_verb_invoke::McpUnread::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::McpUnread where T: 'static
+pub fn nika_verb_invoke::McpUnread::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_verb_invoke::VerbInvokeError
 pub nika_verb_invoke::VerbInvokeError::Dispatch
 pub nika_verb_invoke::VerbInvokeError::Dispatch::source: nika_kernel_runtime::tool_executor::ToolExecError
@@ -93,6 +186,7 @@ pub nika_verb_invoke::VerbInvokeError::UnresolvableTool::tool: alloc::string::St
 impl nika_verb_invoke::VerbInvokeError
 pub fn nika_verb_invoke::VerbInvokeError::details(&self) -> core::option::Option<&nika_kernel_runtime::tool_executor::ToolErrorDetails>
 pub fn nika_verb_invoke::VerbInvokeError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<&nika_kernel_runtime::tool_executor::ToolErrorDetails>
+pub fn nika_verb_invoke::VerbInvokeError::never_sent(&self) -> bool
 impl core::error::Error for nika_verb_invoke::VerbInvokeError
 pub fn nika_verb_invoke::VerbInvokeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for nika_verb_invoke::VerbInvokeError
@@ -217,6 +311,7 @@ pub async fn nika_verb_invoke::InvokeVerb<T>::run_at(&self, input: nika_verb_inv
 impl<T> nika_verb_invoke::InvokeVerb<T>
 pub fn nika_verb_invoke::InvokeVerb<T>::install_mcp_plane(&self, plane: nika_verb_invoke::mcp::McpPlane) -> bool
 pub fn nika_verb_invoke::InvokeVerb<T>::install_run_stop(&self, stop: nika_types::cancel::CancelCtx) -> bool
+pub fn nika_verb_invoke::InvokeVerb<T>::mcp_reading(&self, tool: &str) -> core::option::Option<nika_verb_invoke::McpReading>
 pub fn nika_verb_invoke::InvokeVerb<T>::mcp_tool_defs(&self) -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
 pub fn nika_verb_invoke::InvokeVerb<T>::new(executor: alloc::sync::Arc<T>) -> Self
 impl<T: core::fmt::Debug> core::fmt::Debug for nika_verb_invoke::InvokeVerb<T>
@@ -243,8 +338,10 @@ pub fn nika_verb_invoke::InvokeVerb<T>::as_any(&self) -> &(dyn core::any::Any + 
 pub struct nika_verb_invoke::McpPlane
 impl nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::new(call: alloc::sync::Arc<nika_verb_invoke::mcp::McpCallFn>, defs: alloc::sync::Arc<nika_verb_invoke::mcp::McpDefsFn>) -> Self
+pub fn nika_verb_invoke::mcp::McpPlane::reading(&self, tool: &str) -> nika_verb_invoke::McpReading
 pub fn nika_verb_invoke::mcp::McpPlane::stoppable(call: alloc::sync::Arc<nika_verb_invoke::mcp::McpStoppableCallFn>, defs: alloc::sync::Arc<nika_verb_invoke::mcp::McpDefsFn>) -> Self
 pub fn nika_verb_invoke::mcp::McpPlane::tool_defs(&self) -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
+pub fn nika_verb_invoke::mcp::McpPlane::with_readings(self, readings: alloc::sync::Arc<nika_verb_invoke::mcp::McpReadingsFn>) -> Self
 impl core::clone::Clone for nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::clone(&self) -> nika_verb_invoke::mcp::McpPlane
 impl core::fmt::Debug for nika_verb_invoke::mcp::McpPlane
@@ -274,6 +371,44 @@ impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpPlane where T: 'static
 pub fn nika_verb_invoke::mcp::McpPlane::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_invoke::McpPrice
+pub nika_verb_invoke::McpPrice::as_of: alloc::string::String
+pub nika_verb_invoke::McpPrice::source: alloc::string::String
+pub nika_verb_invoke::McpPrice::usd_per_call: f64
+impl nika_verb_invoke::McpPrice
+pub fn nika_verb_invoke::McpPrice::new(usd_per_call: f64, source: impl core::convert::Into<alloc::string::String>, as_of: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_verb_invoke::McpPrice
+pub fn nika_verb_invoke::McpPrice::clone(&self) -> nika_verb_invoke::McpPrice
+impl core::cmp::PartialEq for nika_verb_invoke::McpPrice
+pub fn nika_verb_invoke::McpPrice::eq(&self, other: &nika_verb_invoke::McpPrice) -> bool
+impl core::fmt::Debug for nika_verb_invoke::McpPrice
+pub fn nika_verb_invoke::McpPrice::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_invoke::McpPrice
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::McpPrice
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::McpPrice where U: core::convert::From<T>
+pub fn nika_verb_invoke::McpPrice::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::McpPrice where U: core::convert::Into<T>
+pub type nika_verb_invoke::McpPrice::Error = core::convert::Infallible
+pub fn nika_verb_invoke::McpPrice::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::McpPrice where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::McpPrice::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::McpPrice::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::McpPrice where T: core::clone::Clone
+pub type nika_verb_invoke::McpPrice::Owned = T
+pub fn nika_verb_invoke::McpPrice::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::McpPrice::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::McpPrice where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::McpPrice::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::McpPrice where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpPrice::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::McpPrice where T: ?core::marker::Sized
+pub fn nika_verb_invoke::McpPrice::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::McpPrice where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::McpPrice::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::McpPrice
+pub fn nika_verb_invoke::McpPrice::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::McpPrice where T: 'static
+pub fn nika_verb_invoke::McpPrice::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_verb_invoke::StoppedCallSlot(_)
 impl nika_verb_invoke::mcp::StoppedCallSlot
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::child(&self) -> Self
@@ -312,3 +447,4 @@ impl<T> core::convert::From<T> for nika_verb_invoke::mcp::StoppedCallSlot
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::StoppedCallSlot where T: 'static
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_verb_invoke::reported_spend(tool: &str, value: &serde_json::value::Value) -> core::option::Option<f64>

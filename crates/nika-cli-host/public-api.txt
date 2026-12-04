@@ -821,6 +821,8 @@ pub fn nika_cli_host::context_redaction::redact(text: &str) -> (alloc::string::S
 pub mod nika_cli_host::doctor
 pub use nika_cli_host::doctor::Finding
 pub use nika_cli_host::doctor::Level
+pub mod nika_cli_host::doctor::seats
+pub fn nika_cli_host::doctor::seats::run(only: core::option::Option<&str>, json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli_host::doctor::diagnose(probe: &nika_cli_host::probe::Probe) -> alloc::vec::Vec<nika_display::front_door::doctor::Finding>
 pub fn nika_cli_host::doctor::exit_code(findings: &[nika_display::front_door::doctor::Finding]) -> u8
 pub fn nika_cli_host::doctor::redact_userinfo(url: &str) -> alloc::string::String
@@ -828,6 +830,7 @@ pub fn nika_cli_host::doctor::render(findings: &[nika_display::front_door::docto
 pub fn nika_cli_host::doctor::render_json(findings: &[nika_display::front_door::doctor::Finding], state: nika_cli_host::probe::AdoptionState, receipts: &[nika_cli_host::probe::HostCapabilityReceipt], census: &nika_providers::census::AccessCensus) -> alloc::string::String
 pub fn nika_cli_host::doctor::run(ping: bool, json: bool, verbose: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli_host::doctor::run_with(ping: bool, json: bool, verbose: bool, theme: nika_display::theme::Theme, extra: alloc::vec::Vec<nika_display::front_door::doctor::Finding>) -> nika_cli_host::output::VerbOutput
+pub fn nika_cli_host::doctor::seats_unavailable(json: bool) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli_host::door
 pub enum nika_cli_host::door::DoorId
 pub nika_cli_host::door::DoorId::Create

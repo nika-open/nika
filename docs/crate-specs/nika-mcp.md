@@ -195,6 +195,19 @@ naming its remedy in the text. A spawn the sandbox policy refuses carries
 the exec verb's own codes, `NIKA-1710` (no backend) and `NIKA-1711` (a
 mistyped knob). A stopped call fails the spec's `NIKA-CANCEL-001`.
 
+The plane reads what each call costs, with no spawn (`McpToolPlane::reading`
+· spec 02 §The cost of an MCP call · 2026-12-04). A stdio entry with no
+`network` grant, spawned by a connector whose jail leaves it no network at
+all (`McpConnectDyn::jails_offline`), reads local: the backend must be the
+engine's own selection (one injected through `StdioConnector::with_sandbox`
+is never trusted, whatever it calls itself) and in the allow-list
+`sandbox::OFFLINE_JAIL_BACKENDS`, today bubblewrap (`--unshare-all`) only,
+since the macOS seatbelt keeps loopback under its deny. Any other server reads its price from the catalog table
+(`nika_catalog::MCP_TOOL_PRICES`, keyed by the catalog entry a server is
+bound to), which ships empty with no registry binding yet, so it reads
+unpriced. A bad ref or an unknown server reads unread (unknown server), an
+unreadable registry or lockfile unread (unreadable).
+
 ---
 
 ## 5. The 12 gates (readiness map)

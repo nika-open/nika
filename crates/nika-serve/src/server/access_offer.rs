@@ -39,12 +39,13 @@ use nika_error::NikaErrorCode as _;
 use nika_kernel::ai::harness::HarnessError;
 use nika_service_execution::offer::{
     self, EffortOffer, ModelOffer, OfferProfile, OfferTarget, ServiceTierOffer, SessionOffer,
+    public_reason, token, tokens,
 };
 use serde::Serialize;
 use tokio::sync::{Mutex, Semaphore};
 
 use super::AppState;
-use super::error::{ApiError, ResponseBody, bound_message};
+use super::error::{ApiError, ResponseBody};
 use super::route::json_response;
 
 /// The route's prefix; what follows is a served name, `/` separators literal.
@@ -73,10 +74,6 @@ pub(super) const FRESH: Duration = Duration::from_secs(60);
 /// How long a failed reading is served again: a broken adapter is not asked
 /// on every request, and a transient failure does not hide the route for long.
 pub(super) const RETRY: Duration = Duration::from_secs(15);
-
-/// The longest token an answer carries (a model id, an effort, an option id,
-/// an adapter name or release), in bytes.
-const MAX_TOKEN_BYTES: usize = 160;
 
 pub(super) type Reading = Pin<Box<dyn Future<Output = Result<SessionOffer, HarnessError>> + Send>>;
 
@@ -257,39 +254,9 @@ impl Kept {
     }
 }
 
-/// A reason as a client may read it: the engine's sentence without any path in it. The shared
-/// bound drops a bare path; a harness names commands and directories between quotes, so a
-/// token that is a path once its opening quote or bracket is set aside is dropped here first.
-fn public_reason(raw: &str) -> String {
-    let kept: Vec<&str> = raw
-        .split_whitespace()
-        .filter(|word| {
-            let bare = word.trim_start_matches(['`', '"', '\'', '(', '[', '<']);
-            !(bare.starts_with('/')
-                || bare.starts_with("~/")
-                || bare.starts_with("./")
-                || bare.starts_with("../")
-                || bare.contains(":\\"))
-        })
-        .collect();
-    bound_message(&kept.join(" "))
-}
-
-/// A value an adapter listed, carried only as a short graphic-ASCII token.
-fn token(value: &str) -> Option<String> {
-    (!value.is_empty()
-        && value.len() <= MAX_TOKEN_BYTES
-        && value.bytes().all(|byte| byte.is_ascii_graphic()))
-    .then(|| value.to_owned())
-}
-
-/// The tokens of `values`, in order, and how many were not carried on top of
-/// those the reading already left out.
-fn tokens(values: &[String], already: usize) -> (Vec<String>, usize) {
-    let kept: Vec<String> = values.iter().filter_map(|value| token(value)).collect();
-    let omitted = already + (values.len() - kept.len());
-    (kept, omitted)
-}
+// A reason is the engine's sentence without any path in it, and a listed value is carried only
+// as a short graphic-ASCII token: `public_reason`, `token` and `tokens` are the harness's own
+// (`nika_harness::offer`), the same judgment `nika doctor --seats` prints an offer through.
 
 /// The offer document (`nika/access-offer@1`).
 #[derive(Debug, Serialize)]

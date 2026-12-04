@@ -314,7 +314,7 @@ const ROUTES: [&str; 3] = ["/v1/cost-reviews", "/v2/cost-reviews", "/v1/jobs"];
 
 /// The one public-message bound (job records use it too): path-like tokens
 /// are dropped, except an exact route literal once trailing punctuation is
-/// trimmed; at most 240 bytes.
+/// trimmed; at most 240 bytes, cut on a character boundary.
 pub(crate) fn bound_message(raw: &str) -> String {
     let mut out = String::new();
     for token in raw.split_whitespace() {
@@ -327,7 +327,7 @@ pub(crate) fn bound_message(raw: &str) -> String {
         }
         out.push_str(token);
         if out.len() >= 240 {
-            out.truncate(240);
+            nika_service_execution::offer::cut_on_char_boundary(&mut out, 240);
             break;
         }
     }
@@ -360,5 +360,17 @@ mod bound_tests {
             assert_eq!(bound_message(&format!("at {near} now")), "at now", "{near}");
         }
         assert_eq!(bound_message(r"at C:\Users\x now"), "at now");
+    }
+
+    /// A reason is cut on a character boundary: a character across byte 240 is dropped whole.
+    #[test]
+    fn a_reason_is_cut_on_a_character_boundary() {
+        // 239 ASCII bytes, then `€` (3 bytes) spans bytes 239 to 241.
+        let raw = format!("{}€ tail", "a".repeat(239));
+        assert_eq!(bound_message(&raw), "a".repeat(239));
+        let wide = "€".repeat(200);
+        let cut = bound_message(&wide);
+        assert!(cut.len() <= 240, "{}", cut.len());
+        assert_eq!(cut, "€".repeat(80));
     }
 }

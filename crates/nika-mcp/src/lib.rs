@@ -51,6 +51,7 @@ mod learn;
 pub mod pin;
 mod prompts;
 mod protocol;
+mod reading;
 mod repair;
 pub mod sandbox;
 pub mod session;

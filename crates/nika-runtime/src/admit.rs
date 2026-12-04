@@ -16,6 +16,10 @@ use nika_schema::types::VarDecl;
 use serde_json::Value;
 
 use crate::errors::RuntimeError;
+
+// Spec 02 §The cost of an MCP call: the cap's refusal of an unpriced `mcp:` call.
+mod mcp_cost;
+pub(crate) use mcp_cost::{mcp_dispatch_refusal, unpriced_mcp_cap_refusal};
 // The pre-effect model resolver lives beside the static analysis it builds on.
 pub use nika_check::analyzer::effective_workflow;
 pub use nika_check::analyzer::resolve_model_expr;

@@ -222,6 +222,15 @@ pub trait McpConnectDyn: Send + Sync {
     /// [`PinError::Transport`] · [`PinError::Sandbox`] ·
     /// [`PinError::Unsupported`] — the spawn-side refusals.
     fn connect(&self, config: &McpServerConfig) -> Result<Box<dyn McpSessionDyn>, PinError>;
+
+    /// Whether every server this connector starts under a network deny runs
+    /// in a jail the engine enforces that leaves it no network at all,
+    /// loopback included (never the `NIKA_SANDBOX=off` waiver on a host with
+    /// no backend). A connector that does not say so is not trusted to: no
+    /// call it serves reads local.
+    fn jails_offline(&self) -> bool {
+        false
+    }
 }
 
 /// The production connector: every server spawns CONFINED by the platform
@@ -236,6 +245,12 @@ pub struct StdioConnector {
     /// The `NIKA_SANDBOX` policy, read once here (the exec composition's
     /// parser) and judged at every spawn; a mistyped value refuses them all.
     policy: Result<SandboxPolicy, SandboxPolicyParseError>,
+    /// Whether `sandbox` is the engine's own selection
+    /// ([`crate::sandbox::platform_sandbox`]): only then may its name claim a
+    /// jail with no network at all ([`McpConnectDyn::jails_offline`]). A
+    /// backend injected through [`Self::with_sandbox`] clears it, whatever it
+    /// calls itself.
+    engine_selected: bool,
     project_dir: PathBuf,
     timeout: Duration,
     call_timeout: Duration,
@@ -249,6 +264,7 @@ impl StdioConnector {
         Self {
             sandbox: crate::sandbox::platform_sandbox(),
             policy: nika_runtime::sandbox_select::sandbox_policy_from_env(),
+            engine_selected: true,
             project_dir: project_dir.into(),
             timeout: DEFAULT_TIMEOUT,
             call_timeout: DEFAULT_CALL_TIMEOUT,
@@ -256,10 +272,22 @@ impl StdioConnector {
     }
 
     /// Override the confinement backend (tests · a wiring layer carrying
-    /// its own `CommandSandbox`).
+    /// its own `CommandSandbox`). The engine did not select it, so no server
+    /// this connector starts reads local (spec 02 §The cost of an MCP call),
+    /// whatever the backend calls itself.
     #[must_use]
     pub fn with_sandbox(mut self, sandbox: Arc<dyn CommandSandbox>) -> Self {
         self.sandbox = sandbox;
+        self.engine_selected = false;
+        self
+    }
+
+    /// Stand `sandbox` in for the engine's own selection, so an in-crate test
+    /// judges what a selected backend's name may claim.
+    #[cfg(test)]
+    pub(crate) fn with_selected_sandbox(mut self, sandbox: Arc<dyn CommandSandbox>) -> Self {
+        self.sandbox = sandbox;
+        self.engine_selected = true;
         self
     }
 
@@ -305,6 +333,18 @@ impl StdioConnector {
 }
 
 impl McpConnectDyn for StdioConnector {
+    /// Only a backend the engine selected itself and holds on its offline
+    /// list (`landlock`, whose bubblewrap jail unshares every namespace)
+    /// leaves a denied server no network at all: the seatbelt keeps
+    /// loopback, the `noop` one starts a server only under the waiver,
+    /// unconfined, and an injected backend is not trusted to, whatever it
+    /// calls itself. A mistyped policy starts none.
+    fn jails_offline(&self) -> bool {
+        self.engine_selected
+            && crate::sandbox::OFFLINE_JAIL_BACKENDS.contains(&self.sandbox.backend())
+            && self.policy.is_ok()
+    }
+
     fn connect(&self, config: &McpServerConfig) -> Result<Box<dyn McpSessionDyn>, PinError> {
         let policy = self
             .policy

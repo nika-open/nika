@@ -237,11 +237,12 @@ pub struct AgentOutput {
     /// (#1518): fresh prompt + output per call, cache reads weighing zero
     /// — `usage` carries the billed split.
     pub total_tokens: u64,
-    /// Real spend reported by the loop's TOOLS (a tool whose structured
-    /// output carries a top-level numeric `cost_usd` — the image builtin
-    /// on tick-billed providers · future paid tools). `None` when no tool
-    /// reported spend — never a fake zero. The LLM turns' own cost is
-    /// folded by dispatch from [`Self::inference_calls`].
+    /// Real spend from the loop's TOOLS: a billed media builtin's own
+    /// figure (read by [`nika_verb_invoke::reported_spend`]) plus the priced
+    /// part a failed call had already billed. Any other tool's `cost_usd`
+    /// is data, never spend. `None` when no tool spent — never a fake zero.
+    /// The LLM turns' own cost is folded by dispatch from
+    /// [`Self::inference_calls`].
     pub tools_cost_usd: Option<f64>,
     /// Why each tool call that billed without reporting spend is outside
     /// [`Self::tools_cost_usd`] (C-D3 · a paid media call the catalog cannot

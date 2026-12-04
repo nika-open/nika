@@ -886,6 +886,20 @@ where
         last_text: &str,
         control: (&AgentInput, Option<ToolRunStart>, &MediaAllowance),
     ) -> Result<(String, ToolSpend), VerbAgentError> {
+        // Spec 02 §The cost of an MCP call · under a cap, an `mcp:` call that
+        // reads unpriced fails the loop before any call of this turn is sent
+        // (NIKA-AGENT-008), never fed back to the model.
+        let names = tool_uses.iter().map(|u| u.name.as_str());
+        if let Some(tool) = control
+            .2
+            .unpriced_mcp_call(names, |name| self.invoke.mcp_reading(name))
+        {
+            return Err(VerbAgentError::McpCostCapped {
+                tool: tool.to_owned(),
+                partial_output: last_text.to_owned(),
+                spend: Box::default(), // decorated at the return seam
+            });
+        }
         let batch = self
             .run_batch(observer, turn, tool_uses, router, guard, control)
             .await?;
@@ -1061,7 +1075,7 @@ where
                 .await?;
             Ok(
                 Resolved::new(block, u.name, u.args, spent.cost_usd, None, gate)
-                    .with_failed_unpriced(spent.failed_unpriced),
+                    .with_unpriced(spent.unpriced),
             )
         }
     }
@@ -1172,6 +1186,7 @@ where
             }
         };
         let unpriced = nika_check::analyzer::media_spend_unpriced(name, &args);
+        let reading = allowance.reading_of(name);
         let mut call = InvokeInput::new(name);
         call.stopped = Some(receipts.clone());
         call.args = args;
@@ -1183,7 +1198,7 @@ where
             Some(run_start) => self.invoke.run_at(call, run_start).await,
             None => self.invoke.run(call).await,
         };
-        let spent = CallSpend::of(&invoked, unpriced);
+        let spent = CallSpend::read(&invoked, unpriced, reading.as_ref());
         allowance.settle(held, spent.cost_usd, spent.unread);
         match invoked {
             Ok(output) => Ok((
@@ -1243,17 +1258,65 @@ where
 }
 
 /// What one dispatched tool call spent, read from its outcome (C-D3): the
-/// real USD it reported (a success's `cost_usd`, or the priced part of what
-/// a failed call had already billed), why the rest of what a failed call
-/// billed is unknown, and whether the call billed without a figure.
+/// real USD it reported (a billed media builtin's own `cost_usd`, or the
+/// priced part of what a failed call had already billed), why the rest of
+/// what a failed call billed is unknown, and whether the call billed
+/// without a figure. An `mcp:` call spends what its reading says instead
+/// ([`CallSpend::read`]).
 #[derive(Debug, Clone, Copy, Default)]
 struct CallSpend {
     cost_usd: Option<f64>,
-    failed_unpriced: Option<nika_types::cost::UnpricedReason>,
+    unpriced: Option<nika_types::cost::UnpricedReason>,
     unread: bool,
 }
 
 impl CallSpend {
+    /// `invoked`'s spend ([`Self::of`]), or, for an `mcp:` call (`reading`:
+    /// `None` for any other tool), what its reading says ([`Self::of_mcp`]),
+    /// unless its failure carries the engine's typed word on what it billed,
+    /// which keeps priority, or has no figure and certainly reached no server
+    /// ([`nika_verb_invoke::McpReading::counts_failure`]), as on the runtime's
+    /// invoke path.
+    fn read(
+        invoked: &Result<nika_verb_invoke::InvokeOutput, VerbInvokeError>,
+        unpriced: Option<nika_types::cost::UnpricedReason>,
+        reading: Option<&nika_verb_invoke::McpReading>,
+    ) -> Self {
+        let spent = Self::of(invoked, unpriced);
+        let counted = |read: &nika_verb_invoke::McpReading| {
+            invoked
+                .as_ref()
+                .err()
+                .is_none_or(|err| read.counts_failure(err))
+        };
+        match reading {
+            Some(read) if counted(read) && spent.cost_usd.is_none() && spent.unpriced.is_none() => {
+                Self::of_mcp(read)
+            }
+            _ => spent,
+        }
+    }
+
+    /// An `mcp:` call's spend under its reading (spec 02 §The cost of an MCP
+    /// call), whatever its outcome, as the runtime's invoke path counts it: a
+    /// priced call's price, a declared free one's proven zero, and why a local
+    /// (`local_tool`) or unpriced (`missing_catalog_price`) call's spend is
+    /// outside every figure. What the server reports never counts.
+    fn of_mcp(reading: &nika_verb_invoke::McpReading) -> Self {
+        use nika_types::cost::UnpricedReason;
+        let cost_usd = reading.spend_usd();
+        let unpriced = match (cost_usd, reading.is_local()) {
+            (Some(_), _) => None,
+            (None, true) => Some(UnpricedReason::LocalTool),
+            (None, false) => Some(UnpricedReason::MissingCatalogPrice),
+        };
+        Self {
+            cost_usd,
+            unpriced,
+            unread: false,
+        }
+    }
+
     /// `invoked`'s spend; `unpriced` is why a paid media call's unknown spend
     /// is unknown (its catalog price is missing, or it reported no usage),
     /// `None` for a call that bills no provider.
@@ -1263,17 +1326,16 @@ impl CallSpend {
     ) -> Self {
         let finite = |cost: &f64| cost.is_finite() && *cost >= 0.0;
         match invoked {
-            // The honest-spend channel (the same filter the runtime's invoke
-            // path applies): a top-level finite non-negative `cost_usd` in the
-            // tool's structured output is REAL spend.
+            // The honest-spend channel (the rule the runtime's invoke path
+            // applies): the top-level finite non-negative `cost_usd` of a
+            // media builtin the engine bills is REAL spend; any other tool's
+            // own figure, an `mcp:` tool's or a data builtin's, never is.
             Ok(output) => {
                 let cost_usd = (output.structured.as_ref())
-                    .and_then(|v| v.get("cost_usd"))
-                    .and_then(serde_json::Value::as_f64)
-                    .filter(finite);
+                    .and_then(|v| nika_verb_invoke::reported_spend(&output.tool, v));
                 Self {
                     cost_usd,
-                    failed_unpriced: None,
+                    unpriced: None,
                     unread: cost_usd.is_none() && unpriced.is_some(),
                 }
             }
@@ -1287,7 +1349,7 @@ impl CallSpend {
                             nika_kernel::runtime::tool_executor::SpentBeforeFailure::priced_usd,
                         )
                         .filter(finite),
-                    failed_unpriced: unread.then(|| {
+                    unpriced: unread.then(|| {
                         unpriced
                             .unwrap_or(nika_types::cost::UnpricedReason::ProviderDidNotReportUsage)
                     }),

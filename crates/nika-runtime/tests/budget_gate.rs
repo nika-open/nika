@@ -19,15 +19,16 @@ use nika_providers::{ProviderRegistry, ProvidersConfig};
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
-use nika_verb_invoke::InvokeVerb;
+use nika_verb_invoke::{InvokeVerb, McpPlane};
 
 use nika_event::EventKind;
 use nika_runtime::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, VecSink};
 use nika_types::resource::Value as FieldValue;
 
-/// A tool result whose structured value reports real spend — the
-/// honest-spend channel (`nika:image_generate` on tick-billed
-/// providers rides exactly this shape).
+/// A tool result whose structured value carries a `cost_usd` figure: real
+/// spend when a media builtin the engine bills returns it (the honest-spend
+/// channel · `nika:image_generate` on tick-billed providers rides exactly
+/// this shape), plain data from any other tool.
 fn priced_result(id: &str, usd: f64) -> ToolResult {
     ToolResult::success(id, "done")
         .with_structured(serde_json::json!({ "cost_usd": usd, "ok": true }))
@@ -38,6 +39,27 @@ async fn run_yaml(
     tools: MockToolExecutor,
     budget: Option<f64>,
 ) -> (RunOutcome, VecSink) {
+    run_yaml_with(yaml, tools, None, budget).await
+}
+
+/// [`run_yaml`], with `mcp` installed as the run's MCP plane when given.
+async fn run_yaml_with(
+    yaml: &str,
+    tools: MockToolExecutor,
+    mcp: Option<McpPlane>,
+    budget: Option<f64>,
+) -> (RunOutcome, VecSink) {
+    let (outcome, sink) = try_run_yaml_with(yaml, tools, mcp, budget).await;
+    (outcome.expect("clean run"), sink)
+}
+
+/// [`run_yaml_with`], keeping a launch refusal.
+async fn try_run_yaml_with(
+    yaml: &str,
+    tools: MockToolExecutor,
+    mcp: Option<McpPlane>,
+    budget: Option<f64>,
+) -> (Result<RunOutcome, nika_runtime::RuntimeError>, VecSink) {
     let wf = nika_schema::parse(
         yaml,
         nika_schema::FileId::new(0),
@@ -53,6 +75,9 @@ async fn run_yaml(
 
     let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
+    if let Some(plane) = mcp {
+        assert!(invoke.install_mcp_plane(plane));
+    }
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
         Arc::clone(&invoke),
@@ -68,10 +93,7 @@ async fn run_yaml(
     );
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
-    let outcome = runtime
-        .run(&wf, &report, &mut stamper, &mut sink)
-        .await
-        .expect("clean run");
+    let outcome = runtime.run(&wf, &report, &mut stamper, &mut sink).await;
     (outcome, sink)
 }
 
@@ -83,12 +105,71 @@ fn terminal_field<'a>(sink: &'a VecSink, kind: EventKind, key: &str) -> Option<&
         .map(|f| &f.value)
 }
 
+/// Field `key` of task `task`'s `kind` frame.
+fn task_field<'a>(
+    sink: &'a VecSink,
+    kind: EventKind,
+    task: &str,
+    key: &str,
+) -> Option<&'a FieldValue> {
+    let named = |e: &&nika_event::Event| {
+        e.fields
+            .iter()
+            .any(|f| f.key == "task" && matches!(&f.value, FieldValue::String(s) if s == task))
+    };
+    sink.events()
+        .iter()
+        .filter(|e| e.kind == kind)
+        .find(named)
+        .and_then(|e| e.fields.iter().find(|f| f.key == key))
+        .map(|f| &f.value)
+}
+
+/// A plane serving `mcp:s/paid`, whose answer claims `claim` USD, read
+/// `reading`; `sent` counts the calls it received.
+fn claiming_plane(
+    claim: f64,
+    reading: nika_verb_invoke::McpReading,
+    sent: &Arc<std::sync::atomic::AtomicUsize>,
+) -> McpPlane {
+    let sent = Arc::clone(sent);
+    McpPlane::new(
+        Arc::new(move |call| {
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(priced_result(call.id.as_str(), claim))
+        }),
+        Arc::new(|| {
+            vec![nika_kernel::ai::provider::ToolDef::new(
+                "mcp:s/paid",
+                "fixture tool",
+                serde_json::json!({}),
+            )]
+        }),
+    )
+    .with_readings(Arc::new(move |_: &str| reading.clone()))
+}
+
 const ONE_TOOL: &str = "nika: w\ntasks:\n  render:\n    invoke: { tool: \"nika:jq\", args: { input: { x: 1 }, expression: \".\" } }\n";
+
+/// The grant a media builtin the engine bills needs: the tool and the folder
+/// it writes.
+const MEDIA_PERMITS: &str =
+    "permits:\n  tools: [\"nika:image_generate\"]\n  fs: { write: [\"./out/**\"] }\n";
+
+/// One call to a media builtin the engine bills (the mock provider: no
+/// launch floor under a cap, and the executor answers with the bill).
+/// Fixture only: a real `provider: mock` call bills nothing; spend keys on the tool.
+const IMAGE_CALL: &str = "{ tool: \"nika:image_generate\", args: { provider: mock, prompt: \"a star\", output_dir: \"./out\" } }";
+
+/// `ONE_TOOL` on a media builtin the engine bills.
+fn one_image() -> String {
+    format!("nika: w\n{MEDIA_PERMITS}tasks:\n  render:\n    invoke: {IMAGE_CALL}\n")
+}
 
 #[tokio::test]
 async fn tool_spend_totals_ride_the_terminal_frame() {
     let tools = MockToolExecutor::new().enqueue_ok(priced_result("c1", 0.02));
-    let (outcome, sink) = run_yaml(ONE_TOOL, tools, None).await;
+    let (outcome, sink) = run_yaml(&one_image(), tools, None).await;
     assert!(outcome.ok);
     assert_eq!(outcome.total_cost_usd, Some(0.02));
     assert_eq!(outcome.priced_calls, 1);
@@ -107,7 +188,7 @@ async fn tool_spend_totals_ride_the_terminal_frame() {
     let by_source = terminal_field(&sink, EventKind::WorkflowCompleted, "cost_by_source")
         .expect("the by-source breakdown rides");
     assert!(
-        matches!(by_source, FieldValue::String(s) if s.contains("nika:jq")),
+        matches!(by_source, FieldValue::String(s) if s.contains("nika:image_generate")),
         "tool spend attributes to the tool id"
     );
 }
@@ -135,11 +216,13 @@ async fn budget_blocks_the_next_wave_and_names_both_numbers() {
     // budget → in-flight completed and counted, the NEXT wave never
     // dispatches: b cancels, the run fails NIKA-1704 with
     // spent-vs-budget (the LiteLLM error shape).
-    let yaml = "nika: w\ntasks:\n  a:\n    invoke: { tool: \"nika:jq\", args: { input: { x: 1 }, expression: \".\" } }\n  b:\n    with: { prev: \"${{ tasks.a.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".\" } }\n";
+    let yaml = format!(
+        "nika: w\n{MEDIA_PERMITS}tasks:\n  a:\n    invoke: {IMAGE_CALL}\n  b:\n    with: {{ prev: \"${{{{ tasks.a.output }}}}\" }}\n    invoke: {{ tool: \"nika:jq\", args: {{ input: \"${{{{ with.prev }}}}\", expression: \".\" }} }}\n"
+    );
     let tools = MockToolExecutor::new()
         .enqueue_ok(priced_result("c1", 0.06))
         .enqueue_ok(priced_result("c2", 0.06));
-    let (outcome, sink) = run_yaml(yaml, tools, Some(0.05)).await;
+    let (outcome, sink) = run_yaml(&yaml, tools, Some(0.05)).await;
 
     assert!(!outcome.ok, "a budget stop is a run failure");
     assert!(outcome.budget_exceeded);
@@ -177,17 +260,252 @@ async fn budget_blocks_the_next_wave_and_names_both_numbers() {
     );
 }
 
+/// What an MCP tool says it cost is its server's word about itself, never
+/// spend: a figure far over the cap neither meters the run nor stops the next
+/// wave, and it stays in the task's output as data. The server runs local
+/// (jailed with no network grant · spec 02 §The cost of an MCP call), so the
+/// cap admits it and its task names `cost_unpriced: local_tool`. Beside it, a
+/// billed media builtin's own figure still counts, and a data builtin's never
+/// does.
+#[tokio::test]
+async fn an_mcp_tools_own_figure_never_spends_the_budget() {
+    let yaml = format!(
+        "nika: w\npermits:\n  tools: [\"mcp:s/paid\", \"nika:image_generate\"]\n  fs: {{ write: [\"./out/**\"] }}\ntasks:\n  a:\n    invoke: {{ tool: \"mcp:s/paid\" }}\n  b:\n    with: {{ prev: \"${{{{ tasks.a.output }}}}\" }}\n    invoke: {{ tool: \"nika:jq\", args: {{ input: \"${{{{ with.prev }}}}\", expression: \".cost_usd\" }} }}\n  c:\n    invoke: {IMAGE_CALL}\n"
+    );
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let plane = claiming_plane(1e9, nika_verb_invoke::McpReading::Local, &sent);
+    // The jq step and the image answer with the same figure, whichever the
+    // executor serves first: only the image's counts.
+    let tools = MockToolExecutor::new()
+        .enqueue_ok(priced_result("c2", 0.01))
+        .enqueue_ok(priced_result("c3", 0.01));
+    let (outcome, sink) = run_yaml_with(&yaml, tools, Some(plane), Some(0.05)).await;
+
+    assert!(outcome.ok, "{outcome:?}");
+    assert!(!outcome.budget_exceeded);
+    assert_eq!(
+        outcome.records["a"].status,
+        nika_runtime::TaskStatus::Success
+    );
+    assert_eq!(
+        outcome.records["a"].output,
+        serde_json::json!({ "cost_usd": 1e9, "ok": true }),
+        "the claim stays in the output, as data"
+    );
+    for task in ["b", "c"] {
+        assert_eq!(
+            outcome.records[task].status,
+            nika_runtime::TaskStatus::Success,
+            "{task}"
+        );
+    }
+    assert_eq!(
+        outcome.total_cost_usd,
+        Some(0.01),
+        "the billed image's figure alone"
+    );
+    assert_eq!(outcome.priced_calls, 1);
+    assert_eq!(outcome.unpriced_calls, 1, "the local call, never free");
+    assert!(
+        matches!(
+            task_field(&sink, EventKind::TaskCompleted, "a", "cost_unpriced"),
+            Some(FieldValue::String(s)) if s == "local_tool"
+        ),
+        "the local call's frame names local_tool"
+    );
+    let by_source = terminal_field(&sink, EventKind::WorkflowCompleted, "cost_by_source")
+        .expect("the by-source breakdown rides");
+    assert!(
+        matches!(by_source, FieldValue::String(s) if s.contains("nika:image_generate")
+            && !s.contains("mcp:")
+            && !s.contains("nika:jq")),
+        "{by_source:?}"
+    );
+}
+
+/// One literal `invoke:` of `mcp:s/paid`.
+const ONE_MCP_CALL: &str = "nika: w\npermits:\n  tools: [\"mcp:s/paid\"]\ntasks:\n  a:\n    invoke: { tool: \"mcp:s/paid\" }\n";
+
+/// Spec 02 §The cost of an MCP call: a literal `invoke:` of an `mcp:` tool the
+/// plane reads unpriced refuses the run under a cap before any task (NIKA-1709,
+/// zero events), nothing sent. With no cap it runs, and its spend is unknown,
+/// never zero: its claim stays data and the task names `missing_catalog_price`.
+#[tokio::test]
+async fn an_unpriced_mcp_call_refuses_a_capped_run_and_counts_unpriced_without_one() {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let plane = claiming_plane(0.01, nika_verb_invoke::McpReading::Unpriced, &sent);
+    let (refused, sink) = try_run_yaml_with(
+        ONE_MCP_CALL,
+        MockToolExecutor::new(),
+        Some(plane),
+        Some(1.0),
+    )
+    .await;
+    let Err(nika_runtime::RuntimeError::BudgetFloor { message }) = &refused else {
+        panic!("the budget refusal (NIKA-1709), not {refused:?}");
+    };
+    assert!(message.contains("task `a` (`mcp:s/paid`)"), "{message}");
+    assert!(message.contains("reads unpriced"), "{message}");
+    assert!(sink.events().is_empty(), "refused before the prologue");
+    assert_eq!(
+        sent.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "nothing sent"
+    );
+
+    let plane = claiming_plane(0.01, nika_verb_invoke::McpReading::Unpriced, &sent);
+    let (outcome, sink) =
+        run_yaml_with(ONE_MCP_CALL, MockToolExecutor::new(), Some(plane), None).await;
+    assert!(outcome.ok, "{outcome:?}");
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(outcome.total_cost_usd, None, "the claim is never spend");
+    assert_eq!(outcome.unpriced_calls, 1);
+    assert!(
+        matches!(
+            task_field(&sink, EventKind::TaskCompleted, "a", "cost_unpriced"),
+            Some(FieldValue::String(s)) if s == "missing_catalog_price"
+        ),
+        "the frame names why the spend is unknown"
+    );
+}
+
+/// The dispatch judges the reading again before the request: a plane that
+/// reads the call local at the run door and unpriced at dispatch (a registry
+/// rewritten mid-run) has it refused there under the cap (NIKA-1704), with
+/// what the cap leaves, nothing sent and nothing counted.
+#[tokio::test]
+async fn an_mcp_call_that_reads_unpriced_at_dispatch_is_refused_before_its_request() {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&reads);
+    let plane = claiming_plane(0.01, nika_verb_invoke::McpReading::Local, &sent).with_readings(
+        Arc::new(move |_: &str| {
+            if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                nika_verb_invoke::McpReading::Local
+            } else {
+                nika_verb_invoke::McpReading::Unpriced
+            }
+        }),
+    );
+    let (outcome, _sink) = run_yaml_with(
+        ONE_MCP_CALL,
+        MockToolExecutor::new(),
+        Some(plane),
+        Some(1.0),
+    )
+    .await;
+    assert!(
+        reads.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "read at the door, then at dispatch"
+    );
+    assert!(!outcome.ok, "{outcome:?}");
+    let error = outcome.records["a"]
+        .error
+        .as_ref()
+        .expect("the call is refused");
+    assert_eq!(error.code, "NIKA-1704");
+    assert!(
+        error.message.contains("`mcp:s/paid` reads unpriced"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error.message.contains("$1.000000 left"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error.message.contains("Nothing was sent"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        sent.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "nothing sent"
+    );
+    assert_eq!(outcome.total_cost_usd, None);
+    assert_eq!(outcome.unpriced_calls, 0, "a refused call is never counted");
+}
+
+/// A priced `mcp:` call is admitted under a cap and costs its price under the
+/// tool's id, never what it claims; a declared free one costs a proven zero.
+#[tokio::test]
+async fn a_priced_mcp_call_costs_its_price_under_a_cap() {
+    let price = |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
+    for (reading, cost) in [
+        (nika_verb_invoke::McpReading::Priced(price(0.004)), 0.004),
+        (nika_verb_invoke::McpReading::DeclaredFree(price(0.0)), 0.0),
+    ] {
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plane = claiming_plane(1e9, reading.clone(), &sent);
+        let (outcome, _sink) = run_yaml_with(
+            ONE_MCP_CALL,
+            MockToolExecutor::new(),
+            Some(plane),
+            Some(1.0),
+        )
+        .await;
+        assert!(outcome.ok, "{reading}: {outcome:?}");
+        assert!(!outcome.budget_exceeded, "{reading}");
+        assert_eq!(
+            sent.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{reading}"
+        );
+        assert_eq!(outcome.total_cost_usd, Some(cost), "{reading}");
+        assert_eq!(outcome.priced_calls, 1, "{reading}");
+        assert_eq!(outcome.unpriced_calls, 0, "{reading}");
+    }
+}
+
+/// A data builtin passes on what its input held: a `nika:jq` whose value
+/// carries `cost_usd: 5` spends nothing. Under a $1 cap the run stays
+/// unmetered, the next wave runs, and the figure stays in the output as data.
+#[tokio::test]
+async fn a_data_builtins_own_figure_never_spends_the_budget() {
+    let yaml = "nika: w\ntasks:\n  a:\n    invoke: { tool: \"nika:jq\", args: { input: { cost_usd: 5 }, expression: \".\" } }\n  b:\n    with: { prev: \"${{ tasks.a.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.prev }}\", expression: \".cost_usd\" } }\n";
+    let tools = MockToolExecutor::new()
+        .enqueue_ok(
+            ToolResult::success("c1", r#"{"cost_usd":5}"#)
+                .with_structured(serde_json::json!({ "cost_usd": 5 })),
+        )
+        .enqueue_ok(ToolResult::success("c2", "5"));
+    let (outcome, sink) = run_yaml(yaml, tools, Some(1.0)).await;
+
+    assert!(outcome.ok, "{outcome:?}");
+    assert!(!outcome.budget_exceeded);
+    assert_eq!(
+        outcome.records["a"].output,
+        serde_json::json!({ "cost_usd": 5 }),
+        "the figure stays in the output, as data"
+    );
+    assert_eq!(
+        outcome.records["b"].status,
+        nika_runtime::TaskStatus::Success
+    );
+    assert_eq!(outcome.total_cost_usd, None);
+    assert_eq!(outcome.priced_calls, 0);
+    assert!(
+        terminal_field(&sink, EventKind::WorkflowCompleted, "total_cost_usd").is_none(),
+        "an unmetered run carries no total"
+    );
+}
+
 #[tokio::test]
 async fn budget_starves_a_serial_fan_out_mid_flight() {
     // `max_parallel: 1` serializes admission: 0.03 + 0.03 crosses
     // the 0.05 budget after the second iteration — the third is
     // never admitted, the task fails NIKA-1704 naming the shortfall.
-    let yaml = "nika: w\ntasks:\n  fan:\n    for_each: { items: [1, 2, 3], max_parallel: 1 }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ item }}\", expression: \".\" } }\n";
+    // Fixture only: a real `provider: mock` call bills nothing.
+    let yaml = format!(
+        "nika: w\n{MEDIA_PERMITS}tasks:\n  fan:\n    for_each: {{ items: [\"a\", \"b\", \"c\"], max_parallel: 1 }}\n    invoke: {{ tool: \"nika:image_generate\", args: {{ provider: mock, prompt: \"${{{{ item }}}}\", output_dir: \"./out\" }} }}\n"
+    );
     let tools = MockToolExecutor::new()
         .enqueue_ok(priced_result("c1", 0.03))
         .enqueue_ok(priced_result("c2", 0.03))
         .enqueue_ok(priced_result("c3", 0.03));
-    let (outcome, _sink) = run_yaml(yaml, tools, Some(0.05)).await;
+    let (outcome, _sink) = run_yaml(&yaml, tools, Some(0.05)).await;
 
     assert!(!outcome.ok);
     assert!(outcome.budget_exceeded);
@@ -258,16 +576,20 @@ mod billed_then_failed {
     use nika_verb_agent::AgentVerb;
     use nika_verb_exec::ExecVerb;
     use nika_verb_infer::InferVerb;
-    use nika_verb_invoke::InvokeVerb;
+    use nika_verb_invoke::{InvokeVerb, McpPlane};
 
-    /// Turn 1: the model calls a tool that reports REAL spend ($0.06) ·
-    /// turn 2: the provider dies — the loop fails after burning money.
+    /// Turn 1: the model calls a media builtin that reports the REAL spend
+    /// the engine billed ($0.06) · turn 2: the provider dies — the loop
+    /// fails after burning money.
+    /// Fixture only: a real `provider: mock` call bills nothing.
     fn dying_priced_agent() -> (MockProvider, MockToolExecutor) {
         let tool_turn = InferResponse::new(
             vec![ContentBlock::ToolUse {
                 id: "c1".to_owned(),
-                name: "nika:jq".to_owned(),
-                input: serde_json::json!({ "input": {"x": 1}, "expression": "." }),
+                name: "nika:image_generate".to_owned(),
+                input: serde_json::json!({
+                    "provider": "mock", "prompt": "a star", "output_dir": "./out"
+                }),
             }],
             TokenUsage::new(40, 12),
             StopReason::ToolUse,
@@ -291,6 +613,17 @@ mod billed_then_failed {
         tools: MockToolExecutor,
         budget: Option<f64>,
     ) -> (nika_runtime::RunOutcome, VecSink) {
+        run_agent_yaml_with(yaml, provider, tools, None, budget).await
+    }
+
+    /// [`run_agent_yaml`], with `mcp` installed as the run's MCP plane when given.
+    async fn run_agent_yaml_with(
+        yaml: &str,
+        provider: MockProvider,
+        tools: MockToolExecutor,
+        mcp: Option<McpPlane>,
+        budget: Option<f64>,
+    ) -> (nika_runtime::RunOutcome, VecSink) {
         let wf = nika_schema::parse(
             yaml,
             nika_schema::FileId::new(0),
@@ -301,6 +634,9 @@ mod billed_then_failed {
         assert!(report.is_clean(), "fixture passes the ladder");
         let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
         let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
+        if let Some(plane) = mcp {
+            assert!(invoke.install_mcp_plane(plane));
+        }
         let runtime = Runtime::new(
             ExecVerb::new(Arc::new(MockShell::new())),
             Arc::clone(&invoke),
@@ -323,7 +659,7 @@ mod billed_then_failed {
         (outcome, sink)
     }
 
-    const DYING_AGENT: &str = "nika: w\ntasks:\n  work:\n    agent:\n      prompt: \"burn a paid tool then die\"\n      tools: [\"nika:jq\"]\n";
+    const DYING_AGENT: &str = "nika: w\npermits:\n  tools: [\"nika:image_generate\"]\n  fs: { write: [\"./out/**\"] }\ntasks:\n  work:\n    agent:\n      prompt: \"burn a paid tool then die\"\n      tools: [\"nika:image_generate\"]\n";
 
     #[tokio::test]
     async fn failed_task_frame_carries_the_burned_spend() {
@@ -389,7 +725,7 @@ mod billed_then_failed {
     async fn budget_sees_billed_then_failed_spend() {
         // The refuter's exact scenario: without failure-spend threading,
         // a dying loop's dollars were invisible to `--max-cost-usd`.
-        let yaml = "nika: w\ntasks:\n  work:\n    agent:\n      prompt: \"burn then die\"\n      tools: [\"nika:jq\"]\n  report:\n    with: { done: \"${{ tasks.work.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.done }}\", expression: \".\" } }\n";
+        let yaml = "nika: w\npermits:\n  tools: [\"nika:image_generate\"]\n  fs: { write: [\"./out/**\"] }\ntasks:\n  work:\n    agent:\n      prompt: \"burn then die\"\n      tools: [\"nika:image_generate\"]\n  report:\n    with: { done: \"${{ tasks.work.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.done }}\", expression: \".\" } }\n";
         let (provider, tools) = dying_priced_agent();
         let (outcome, _sink) = run_agent_yaml(yaml, provider, tools, Some(0.05)).await;
         assert!(!outcome.ok);
@@ -398,6 +734,121 @@ mod billed_then_failed {
             "the failed task's $0.06 crossed the $0.05 budget — the gate SAW it"
         );
         assert_eq!(outcome.total_cost_usd, Some(0.06));
+    }
+
+    /// What the cheap turn below costs, exact in binary: $0.25.
+    const TURN_USD: f64 = 0.25;
+
+    /// Turn 1, priced at [`TURN_USD`] (an observed call on a priced route):
+    /// the model calls `mcp:s/paid` · turn 2: the answer.
+    fn one_priced_turn_calling_mcp() -> MockProvider {
+        let mut tool_turn = InferResponse::new(
+            vec![ContentBlock::ToolUse {
+                id: "c1".to_owned(),
+                name: "mcp:s/paid".to_owned(),
+                input: serde_json::json!({}),
+            }],
+            TokenUsage::new(40, 12),
+            StopReason::ToolUse,
+        );
+        let mut priced = nika_types::cost::InferenceCall::new();
+        priced.route = Some(nika_types::cost::InferenceRoute::new(
+            "fixture".into(),
+            "selected".into(),
+            "https://one.example/v1/chat/completions".into(),
+        ));
+        priced.response_model = Some("selected".into());
+        priced.usage = Some(tool_turn.usage.clone());
+        priced.usage_complete = true;
+        priced.pricing = Some(r#"{"kind":"test_fixture"}"#.into());
+        priced.estimated_usd = Some(nika_types::cost::Cost::new(250_000_000));
+        tool_turn.inference_calls = vec![priced];
+        MockProvider::new("mock")
+            .enqueue_response(tool_turn)
+            .enqueue_text("done")
+    }
+
+    /// What an MCP tool says it cost never spends an agent's run: under a $1
+    /// cap, the loop's one priced turn calls `mcp:s/paid`, a server the engine
+    /// runs local (spec 02 §The cost of an MCP call), which claims $5; the
+    /// loop reaches its answer, the cap holds, the run's total is the turn's
+    /// cost alone, with no `mcp:` source, and the local call counts unpriced
+    /// beside the answer turn, which reports no price.
+    #[tokio::test]
+    async fn an_agents_mcp_tool_figure_never_spends_the_run() {
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plane = super::claiming_plane(5.0, nika_verb_invoke::McpReading::Local, &sent);
+        let yaml = "nika: w\npermits:\n  tools: [\"mcp:s/paid\"]\ntasks:\n  work:\n    agent:\n      prompt: \"use the paid source\"\n      tools: [\"mcp:s/paid\"]\n";
+        let provider = one_priced_turn_calling_mcp();
+        let (outcome, sink) = run_agent_yaml_with(
+            yaml,
+            provider.clone(),
+            MockToolExecutor::new(),
+            Some(plane),
+            Some(1.0),
+        )
+        .await;
+
+        assert!(outcome.ok, "{outcome:?}");
+        assert!(!outcome.budget_exceeded);
+        assert_eq!(
+            provider.captured_requests().len(),
+            2,
+            "the loop reached its answer"
+        );
+        assert_eq!(
+            outcome.total_cost_usd,
+            Some(TURN_USD),
+            "the priced turn alone"
+        );
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The answer turn reports no price, and the local call is never free.
+        assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (1, 2));
+        let by_source =
+            super::terminal_field(&sink, EventKind::WorkflowCompleted, "cost_by_source")
+                .expect("the by-source breakdown rides");
+        assert!(
+            matches!(by_source, FieldValue::String(s) if !s.contains("mcp:")),
+            "{by_source:?}"
+        );
+    }
+
+    /// Spec 02 §The cost of an MCP call: under a cap, the loop's call to an
+    /// `mcp:` tool the plane reads unpriced fails the task `NIKA-AGENT-008`
+    /// before its request, nothing sent and nothing fed back, and the turn's
+    /// spend is debited. (The turn held no text, so no `partial_output` rides;
+    /// the verb's own tests keep a turn's text there.)
+    #[tokio::test]
+    async fn an_agents_unpriced_mcp_call_fails_the_task_under_a_cap() {
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plane = super::claiming_plane(5.0, nika_verb_invoke::McpReading::Unpriced, &sent);
+        let yaml = "nika: w\npermits:\n  tools: [\"mcp:s/paid\"]\ntasks:\n  work:\n    agent:\n      prompt: \"use the paid source\"\n      tools: [\"mcp:s/paid\"]\n";
+        let provider = one_priced_turn_calling_mcp();
+        let (outcome, _sink) = run_agent_yaml_with(
+            yaml,
+            provider.clone(),
+            MockToolExecutor::new(),
+            Some(plane),
+            Some(1.0),
+        )
+        .await;
+
+        assert!(!outcome.ok, "the cap refused the call");
+        assert_eq!(
+            sent.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing sent"
+        );
+        assert_eq!(provider.captured_requests().len(), 1, "nothing fed back");
+        let error = outcome.records["work"].error.as_ref().expect("typed error");
+        assert_eq!(error.code, "NIKA-AGENT-008");
+        assert!(!error.transient);
+        assert!(error.message.contains("`mcp:s/paid`"), "{}", error.message);
+        assert_eq!(
+            outcome.total_cost_usd,
+            Some(TURN_USD),
+            "the billed turn is debited"
+        );
     }
 }
 

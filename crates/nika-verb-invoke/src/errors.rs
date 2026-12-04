@@ -14,7 +14,7 @@
 
 use nika_error::codes::{self, NikaCode};
 use nika_error::traits::{AsAny, NikaErrorCode};
-use nika_kernel::tool_executor::{ToolErrorDetails, ToolErrorMeta, ToolExecError};
+use nika_kernel::tool_executor::{StopOutcome, ToolErrorDetails, ToolErrorMeta, ToolExecError};
 
 /// How much of a tool's error content the error carries.
 const CONTENT_TAIL_CAP: usize = 1024;
@@ -140,6 +140,22 @@ impl VerbInvokeError {
             Self::ToolReportedDetailed { meta, .. } => meta.details.as_ref(),
             _ => None,
         }
+    }
+
+    /// Whether this failed call certainly reached no tool: its id did not
+    /// resolve ([`Self::UnresolvableTool`] · an `mcp:` server the registry
+    /// does not name), or the run stopped it before it was sent (its typed
+    /// stopped call says `not_sent`). An `mcp:` call's reading counts nothing
+    /// for such a call. A refusal a tool reports only by its code (an
+    /// unapproved tool, a pin that drifted, an unreadable registry) is not
+    /// told apart here.
+    #[must_use]
+    pub fn never_sent(&self) -> bool {
+        matches!(self, Self::UnresolvableTool { .. })
+            || self
+                .details()
+                .and_then(|details| details.stopped_call.as_deref())
+                .is_some_and(|call| call.outcome == StopOutcome::NotSent)
     }
 
     /// [`Self::details`] through the engine's verb-agnostic seam: the runtime
@@ -346,6 +362,45 @@ mod tests {
         );
         assert_eq!(uncoded.spec_code(), "NIKA-451");
         assert!(!uncoded.is_transient());
+    }
+
+    /// A call certainly reached no tool when its id did not resolve or the
+    /// run stopped it before it was sent; a call stopped once sent, a coded
+    /// refusal and a dispatch failure may have, as far as the engine knows.
+    #[test]
+    fn a_never_sent_call_is_an_unresolved_or_unsent_one() {
+        use nika_kernel::tool_executor::{ToolCall, ToolResult};
+        let stopped = |outcome| {
+            let result = ToolResult::stopped(
+                &ToolCall::new("c-1", "mcp:s/t", serde_json::json!({})),
+                outcome,
+            );
+            let meta = result.error_meta.expect("a stopped call is coded");
+            VerbInvokeError::tool_reported_meta("mcp:s/t", &result.content, meta)
+        };
+        let unresolved = VerbInvokeError::UnresolvableTool {
+            tool: "mcp:ghost/t".to_owned(),
+            detail: "no configured MCP server resolved it".to_owned(),
+        };
+        assert!(unresolved.never_sent());
+        assert!(stopped(StopOutcome::NotSent).never_sent());
+        assert!(!stopped(StopOutcome::Unknown).never_sent());
+        let unapproved = VerbInvokeError::tool_reported_coded(
+            "mcp:s/t",
+            "not approved",
+            Some("NIKA-MCP-003".to_owned()),
+            false,
+        );
+        assert!(
+            !unapproved.never_sent(),
+            "a coded refusal is not told apart"
+        );
+        let dispatch = VerbInvokeError::Dispatch {
+            source: ToolExecError::NotAvailable {
+                reason: "down".to_owned(),
+            },
+        };
+        assert!(!dispatch.never_sent());
     }
 
     /// Only an invoke error that carries details answers `details_of`: every

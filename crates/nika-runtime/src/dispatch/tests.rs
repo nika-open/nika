@@ -112,16 +112,25 @@ async fn agent_model_input_template_resolves_before_the_provider() {
 
 #[test]
 fn invoke_meters_a_top_level_cost_usd_from_structured_output() {
-    // The honest-spend channel: a tool reporting real spend as a
-    // top-level numeric `cost_usd` is metered; junk shapes never are.
+    // The honest-spend channel: a media builtin the engine bills reports
+    // real spend as a top-level numeric `cost_usd`, and it is metered; junk
+    // shapes never are, and neither is what an `mcp:` tool reports about
+    // itself or what a data builtin passes on.
     // (Rides with the #824 parity proofs since the D1-era extraction —
     // the inline `mod tests` block it came from collided with this
     // sibling file's declaration at the #884 merge.)
-    let extract = |v: serde_json::Value| {
-        v.get("cost_usd")
-            .and_then(serde_json::Value::as_f64)
-            .filter(|c| c.is_finite() && *c >= 0.0)
-    };
+    let extract =
+        |v: serde_json::Value| nika_verb_invoke::reported_spend("nika:image_generate", &v);
+    assert_eq!(
+        nika_verb_invoke::reported_spend("mcp:s/paid", &serde_json::json!({ "cost_usd": 0.02 })),
+        None,
+        "an MCP tool's own figure is never spend"
+    );
+    assert_eq!(
+        nika_verb_invoke::reported_spend("nika:jq", &serde_json::json!({ "cost_usd": 5 })),
+        None,
+        "a data builtin's figure is never spend"
+    );
     assert_eq!(
         extract(serde_json::json!({ "cost_usd": 0.02, "images": [] })),
         Some(0.02)
@@ -144,6 +153,27 @@ fn invoke_meters_a_top_level_cost_usd_from_structured_output() {
         None,
         "non-finite refused"
     );
+}
+
+/// The builtins whose own figure is spend are exactly the catalog's paid
+/// media builtins, the ones the engine bills from its dated media table, and
+/// no other builtin's figure is. A paid media builtin added to the catalog
+/// fails this test until it also joins `BILLED_MEDIA_TOOLS` in
+/// `nika-verb-invoke` and the expected pair at the end.
+#[test]
+fn only_the_catalogs_paid_media_builtins_report_spend() {
+    let figure = serde_json::json!({ "cost_usd": 1.0 });
+    let mut counted = Vec::new();
+    for builtin in nika_catalog::all_builtins() {
+        let tool = format!("nika:{}", builtin.name);
+        let paid = nika_catalog::builtin_media_provider(&tool, Some("openai"), None).is_some();
+        let spends = nika_verb_invoke::reported_spend(&tool, &figure).is_some();
+        assert_eq!(spends, paid, "{tool}");
+        if spends {
+            counted.push(tool);
+        }
+    }
+    assert_eq!(counted, ["nika:image_generate", "nika:tts_generate"]);
 }
 
 /// #1135 · the filed 0.111.0 capture was text-only

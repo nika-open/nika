@@ -306,6 +306,7 @@ fn spend_that_cannot_be_bounded_is_unknown_and_never_zero() {
         ("provider_did_not_report_usage", true),
         ("mock_provider", false),
         ("local_model", false),
+        ("local_tool", false),
     ] {
         let journal = [
             scheduled("first"),
@@ -335,4 +336,28 @@ fn spend_that_cannot_be_bounded_is_unknown_and_never_zero() {
     let mock = parse(MOCK);
     let spend = interrupted_spend(&mock, &BTreeMap::new(), &[scheduled("ask")]);
     assert_eq!((spend.usd, spend.unknown), (0.0, false));
+}
+
+/// The reasons an attempt's spend skips are exactly those a USD cap does not
+/// meter ([`nika_types::cost::UnpricedReason::usd_metered`]), so the frame's
+/// named reason and this reading agree.
+#[test]
+fn the_unmetered_reasons_are_the_ones_a_usd_cap_does_not_meter() {
+    use nika_types::cost::UnpricedReason;
+    for reason in [
+        UnpricedReason::LocalModel,
+        UnpricedReason::MockProvider,
+        UnpricedReason::MissingCatalogPrice,
+        UnpricedReason::ProviderDidNotReportUsage,
+        UnpricedReason::SubscriptionQuota,
+        UnpricedReason::UsageRejected,
+        UnpricedReason::LocalTool,
+    ] {
+        assert_eq!(
+            UNMETERED.contains(&reason.as_str()),
+            !reason.usd_metered(),
+            "{}",
+            reason.as_str()
+        );
+    }
 }

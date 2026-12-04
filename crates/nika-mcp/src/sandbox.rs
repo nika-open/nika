@@ -136,7 +136,27 @@ impl McpServerConfig {
         spec.net = self.network.clone();
         spec
     }
+
+    /// Whether this server runs over stdio with no network grant: its
+    /// registry `network` arm is absent ([`NetPolicy::Deny`]). Spawned by a
+    /// connector that jails it offline, such a server is the engine's
+    /// **local** one (spec 02 §The cost of an MCP call); a server that can
+    /// reach the network, an allowlist included, never is.
+    pub(crate) fn stdio_without_network(&self) -> bool {
+        self.command.is_some() && self.url.is_none() && matches!(self.network, NetPolicy::Deny)
+    }
 }
+
+/// The confinement backends whose network deny leaves a server no network
+/// at all, loopback included: bubblewrap's `--unshare-all` (the `landlock`
+/// backend) drops the network namespace. The seatbelt is not one: its deny
+/// keeps `localhost:*` reachable, so a server it confines could reach the
+/// network through a local proxy or tunnel, and on macOS no server reads
+/// local until a seatbelt mode with no loopback exists for MCP servers. A
+/// backend not named here never jails offline, and neither does one injected
+/// through `StdioConnector::with_sandbox`, whatever it calls itself: only the
+/// engine's own selection is trusted to.
+pub(crate) const OFFLINE_JAIL_BACKENDS: &[&str] = &["landlock"];
 
 /// Anchor the boundary at an ABSOLUTE, canonical project path — the sandbox
 /// launchers speak absolute subpaths only (their grant validation is
@@ -278,6 +298,58 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
         fn backend(&self) -> &'static str {
             "refusing"
         }
+    }
+
+    /// A backend that only names itself: what a connector reads off it.
+    struct Named(&'static str);
+
+    impl CommandSandbox for Named {
+        fn confine(
+            &self,
+            _spec: &SandboxSpec,
+            command: ShellCommand,
+        ) -> Result<ShellCommand, CommandSandboxError> {
+            Ok(command)
+        }
+
+        fn backend(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    /// Only a backend the engine selected whose network deny leaves no
+    /// network at all jails a server offline (spec 02: a server that can
+    /// reach the network is never local): bubblewrap (`landlock`), never the
+    /// seatbelt, which keeps loopback, nor `noop` or a backend the engine
+    /// does not know. An injected backend is never trusted, whatever it calls
+    /// itself, and a mistyped policy, which starts no server, jails none.
+    #[test]
+    fn only_a_selected_backend_with_no_network_at_all_jails_offline() {
+        let dir = tmp("offline-jail");
+        for (backend, offline) in [
+            ("landlock", true),
+            ("seatbelt", false),
+            ("noop", false),
+            ("recording", false),
+            ("unsupported", false),
+        ] {
+            let selected = StdioConnector::new(dir.clone())
+                .with_selected_sandbox(Arc::new(Named(backend)))
+                .with_sandbox_policy(SandboxPolicy::Auto);
+            assert_eq!(selected.jails_offline(), offline, "{backend}");
+            let injected = StdioConnector::new(dir.clone())
+                .with_sandbox(Arc::new(Named(backend)))
+                .with_sandbox_policy(SandboxPolicy::Auto);
+            assert!(!injected.jails_offline(), "injected {backend}");
+        }
+        let mistyped = StdioConnector::new(dir.clone())
+            .with_selected_sandbox(Arc::new(Named("landlock")))
+            .with_policy_read(parse_policy_env(Some("requrie")));
+        assert!(
+            !mistyped.jails_offline(),
+            "a mistyped policy starts nothing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The derivation matrix (the mission's spec-derivation test): deny is

@@ -150,7 +150,7 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
-pub use nika_verb_invoke::McpPlane;
+pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpUnread};
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
@@ -1072,6 +1072,15 @@ where
             ),
             self.access_plan.is_none() && self.harness_seat_id.is_some(),
         )?;
+        // Spec 02 §The cost of an MCP call: under a cap, a literal `mcp:` call the
+        // plane reads unpriced refuses the run here too, before the prologue.
+        if let Some(err) =
+            admit::unpriced_mcp_cap_refusal(wf, self.config.max_cost_usd, &settled, &|tool| {
+                self.invoke.mcp_reading(tool)
+            })
+        {
+            return Err(err);
+        }
         let EnvelopeValues {
             inputs,
             consts,

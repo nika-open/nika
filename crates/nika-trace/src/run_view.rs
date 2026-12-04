@@ -1067,6 +1067,10 @@ impl RunFacts {
                     "the usage it reported contradicted the admitted request (spent, never free)",
                     "l'usage déclaré contredisait la requête admise (dépensé, jamais gratuit)",
                 ),
+                "local_tool" => say(
+                    "an MCP server run locally is unpriced, never free",
+                    "un serveur MCP lancé localement n'est pas tarifé, jamais gratuit",
+                ),
                 other => other,
             })
             .collect();

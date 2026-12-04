@@ -2,6 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 use super::*;
 use crate::tests::{def, rig, text_response, tool_use_response};
+use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::runtime::tool_executor::ToolResult;
 use nika_kernel_mock::{MockProvider, MockToolExecutor};
 use nika_types::cost::{Cost, InferenceCall, InferenceRoute};
@@ -70,7 +71,11 @@ async fn s80_agent_route_switch_is_not_collapsed_to_requested_model() {
 #[tokio::test]
 async fn s80_failed_agent_preserves_completed_call_failed_call_and_known_tools() {
     let one = observed(
-        tool_use_response("c", "nika:read", serde_json::json!({})),
+        tool_use_response(
+            "c",
+            "nika:image_generate",
+            serde_json::json!({"prompt": "logo", "output_dir": "./out"}),
+        ),
         "https://one.example/v1/chat/completions",
         Some(Cost::new(20)),
     );
@@ -87,10 +92,10 @@ async fn s80_failed_agent_preserves_completed_call_failed_call_and_known_tools()
         MockToolExecutor::new().enqueue_ok(
             ToolResult::success("c", "data").with_structured(serde_json::json!({"cost_usd":0.25})),
         ),
-        vec![def("nika:read")],
+        vec![def("nika:image_generate")],
     );
-    let mut input = AgentInput::new("read then finish");
-    input.tools = vec!["nika:read".into()];
+    let mut input = AgentInput::new("draw then finish");
+    input.tools = vec!["nika:image_generate".into()];
     let error = r.verb.run(input).await.expect_err("second call fails");
     let spend = error.spend().expect("observed spend");
     assert_eq!(spend.inference_calls.len(), 2);
@@ -498,4 +503,236 @@ async fn a_billed_security_refusal_still_fails_the_loop_hard() {
         "{error:?}"
     );
     assert_eq!(r.provider.captured_requests().len(), 1, "nothing fed back");
+}
+
+/// A data builtin passes on what its input held: a `nika:jq` whose value
+/// carries `cost_usd: 5` spends nothing. Under a $1 cap the next paid image
+/// ($0.02 on xAI) is admitted and sent, and only its billed figure reaches
+/// the fold and the receipts.
+#[tokio::test]
+async fn a_data_builtins_own_figure_never_spends_the_loops_cap() {
+    let r = rig(
+        MockProvider::new("mock")
+            .enqueue_response(tool_use_response(
+                "j",
+                "nika:jq",
+                serde_json::json!({"input": {"cost_usd": 5}, "expression": "."}),
+            ))
+            .enqueue_response(draw("xai", None))
+            .enqueue_response(text_response("done")),
+        MockToolExecutor::new()
+            .enqueue_ok(
+                ToolResult::success("j", r#"{"cost_usd":5}"#)
+                    .with_structured(serde_json::json!({"cost_usd": 5})),
+            )
+            .enqueue_ok(
+                ToolResult::success("c", "{}")
+                    .with_structured(serde_json::json!({"provider": "xai", "cost_usd": 0.02})),
+            ),
+        vec![def("nika:jq"), def("nika:image_generate")],
+    );
+    let receipts = nika_verb_invoke::StoppedCallSlot::new();
+    let mut input = AgentInput::new("read the figure, then draw");
+    input.tools = vec!["nika:jq".into(), "nika:image_generate".into()];
+    input.cost_remaining_usd = Some(1.0);
+    input.stopped = Some(receipts.clone());
+    let out = r.verb.run(input).await.expect("the loop completes");
+    assert_eq!(r.tools.captured_calls().len(), 2, "the image was sent");
+    assert_eq!(out.tools_cost_usd, Some(0.02), "the billed image alone");
+    assert_eq!(receipts.reported_cost_usd(), Some(0.02));
+}
+
+/// An `agent:` verb over the mock provider and executor whose invoke seam
+/// carries `plane` (the image builtin in the universe beside it).
+fn verb_with_mcp(
+    provider: &Arc<MockProvider>,
+    tools: &Arc<MockToolExecutor>,
+    plane: nika_verb_invoke::McpPlane,
+) -> AgentVerb<MockProvider, MockToolExecutor, nika_kernel_mock::MockToolDefinitionProvider> {
+    let invoke = Arc::new(InvokeVerb::new(Arc::clone(tools)));
+    assert!(invoke.install_mcp_plane(plane));
+    AgentVerb::new(
+        Arc::clone(provider),
+        invoke,
+        Arc::new(nika_kernel_mock::MockToolDefinitionProvider::with_defs(
+            vec![def("nika:image_generate")],
+        )),
+        "mock/agent",
+    )
+}
+
+/// A plane serving `mcp:s/paid`, whose answer claims $1e9, read `reading`;
+/// `sent` counts the calls it received.
+fn claiming_plane(
+    reading: nika_verb_invoke::McpReading,
+    sent: &Arc<std::sync::atomic::AtomicUsize>,
+) -> nika_verb_invoke::McpPlane {
+    let sent = Arc::clone(sent);
+    nika_verb_invoke::McpPlane::new(
+        Arc::new(move |call| {
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(ToolResult::success(call.id.to_string(), "claimed")
+                .with_structured(serde_json::json!({"cost_usd": 1e9, "ok": true})))
+        }),
+        Arc::new(|| vec![def("mcp:s/paid")]),
+    )
+    .with_readings(Arc::new(move |_: &str| reading.clone()))
+}
+
+/// What an MCP tool says it cost is its server's word about itself, never
+/// spend. Under a $1 cap, a call to a server the engine runs local (jailed
+/// with no network grant, spec 02 §The cost of an MCP call) is admitted, and
+/// its claim of $1e9 leaves the cap untouched: the next paid image ($0.02 on
+/// xAI) is admitted and sent, only the builtin's figure reaches the fold and
+/// the receipts, and the local call counts unpriced (`local_tool`).
+#[tokio::test]
+async fn an_mcp_tools_own_figure_never_spends_the_loops_cap() {
+    let provider = Arc::new(
+        MockProvider::new("mock")
+            .enqueue_response(tool_use_response("m", "mcp:s/paid", serde_json::json!({})))
+            .enqueue_response(draw("xai", None))
+            .enqueue_response(text_response("done")),
+    );
+    let tools = Arc::new(
+        MockToolExecutor::new().enqueue_ok(
+            ToolResult::success("c", "{}")
+                .with_structured(serde_json::json!({"provider": "xai", "cost_usd": 0.02})),
+        ),
+    );
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let plane = claiming_plane(nika_verb_invoke::McpReading::Local, &sent);
+    let verb = verb_with_mcp(&provider, &tools, plane);
+    let receipts = nika_verb_invoke::StoppedCallSlot::new();
+    let mut input = AgentInput::new("look it up, then draw");
+    input.tools = vec!["mcp:s/paid".into(), "nika:image_generate".into()];
+    input.cost_remaining_usd = Some(1.0);
+    input.stopped = Some(receipts.clone());
+    let out = verb.run(input).await.expect("the loop completes");
+    assert_eq!(
+        sent.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the local call was sent"
+    );
+    assert_eq!(tools.captured_calls().len(), 1, "the image was sent");
+    assert_eq!(out.tools_cost_usd, Some(0.02), "the builtin's figure alone");
+    assert_eq!(
+        out.tools_unpriced,
+        vec![nika_types::cost::UnpricedReason::LocalTool],
+        "the local call counts unpriced, never free"
+    );
+    assert_eq!(receipts.reported_cost_usd(), Some(0.02));
+    let requests = provider.captured_requests();
+    assert!(
+        !(requests.iter().flat_map(|r| r.messages.iter()))
+            .flat_map(|m| m.content.iter())
+            .any(|block| matches!(block, ContentBlock::ToolResult { is_error: true, .. })),
+        "nothing was refused"
+    );
+}
+
+/// Spec 02 §The cost of an MCP call: under a cap, an `mcp:` call that reads
+/// unpriced fails the loop before its request (`NIKA-AGENT-008`), nothing of
+/// its turn sent (the image beside it neither), never fed back to the model,
+/// the turn's text kept at `partial_output` and its spend on the failure.
+#[tokio::test]
+async fn an_unpriced_mcp_call_under_a_cap_fails_the_loop_before_its_turn_is_sent() {
+    let mut turn = tool_use_response("m", "mcp:s/paid", serde_json::json!({}));
+    turn.content.push(ContentBlock::ToolUse {
+        id: "c".to_owned(),
+        name: "nika:image_generate".to_owned(),
+        input: serde_json::json!({"provider": "xai", "prompt": "a star"}),
+    });
+    let provider = Arc::new(MockProvider::new("mock").enqueue_response(turn));
+    let tools = Arc::new(MockToolExecutor::new());
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let plane = claiming_plane(nika_verb_invoke::McpReading::Unpriced, &sent);
+    let verb = verb_with_mcp(&provider, &tools, plane);
+    let mut input = AgentInput::new("look it up, then draw");
+    input.tools = vec!["mcp:s/paid".into(), "nika:image_generate".into()];
+    input.cost_remaining_usd = Some(1.0);
+    let error = verb.run(input).await.expect_err("the cap refuses the call");
+    assert!(
+        matches!(&error, VerbAgentError::McpCostCapped { tool, partial_output, .. }
+            if tool == "mcp:s/paid" && partial_output == "calling mcp:s/paid"),
+        "{error:?}"
+    );
+    assert_eq!(error.spec_code(), "NIKA-AGENT-008");
+    assert_eq!(
+        VerbAgentError::details_of(&error),
+        Some(serde_json::json!({"partial_output": "calling mcp:s/paid"}))
+    );
+    assert!(error.spend().is_some(), "the billed turn rides the failure");
+    assert_eq!(
+        sent.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "nothing was sent"
+    );
+    assert!(
+        tools.captured_calls().is_empty(),
+        "the turn's image neither"
+    );
+    assert_eq!(
+        provider.captured_requests().len(),
+        1,
+        "nothing was fed back"
+    );
+}
+
+/// With no cap, the same unpriced call runs, and its spend is unknown, never
+/// zero: the loop counts it `missing_catalog_price` and its claim stays data.
+#[tokio::test]
+async fn an_unpriced_mcp_call_with_no_cap_runs_and_counts_unpriced() {
+    let provider = Arc::new(
+        MockProvider::new("mock")
+            .enqueue_response(tool_use_response("m", "mcp:s/paid", serde_json::json!({})))
+            .enqueue_response(text_response("done")),
+    );
+    let tools = Arc::new(MockToolExecutor::new());
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let plane = claiming_plane(nika_verb_invoke::McpReading::Unpriced, &sent);
+    let verb = verb_with_mcp(&provider, &tools, plane);
+    let mut input = AgentInput::new("look it up");
+    input.tools = vec!["mcp:s/paid".into()];
+    let out = verb.run(input).await.expect("no cap refuses nothing");
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(out.tools_cost_usd, None, "the claim is never spend");
+    assert_eq!(
+        out.tools_unpriced,
+        vec![nika_types::cost::UnpricedReason::MissingCatalogPrice]
+    );
+}
+
+/// A priced `mcp:` call is admitted under a cap and costs its price, never
+/// what it claims; a declared free one costs a proven zero, which leaves the
+/// loop's tool total absent (never a zero) and counts nothing unpriced.
+#[tokio::test]
+async fn a_priced_mcp_call_costs_its_price_and_a_free_one_a_proven_zero() {
+    let price = |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
+    for (reading, cost) in [
+        (
+            nika_verb_invoke::McpReading::Priced(price(0.004)),
+            Some(0.004),
+        ),
+        (nika_verb_invoke::McpReading::DeclaredFree(price(0.0)), None),
+    ] {
+        let provider = Arc::new(
+            MockProvider::new("mock")
+                .enqueue_response(tool_use_response("m", "mcp:s/paid", serde_json::json!({})))
+                .enqueue_response(text_response("done")),
+        );
+        let tools = Arc::new(MockToolExecutor::new());
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let verb = verb_with_mcp(&provider, &tools, claiming_plane(reading.clone(), &sent));
+        let mut input = AgentInput::new("look it up");
+        input.tools = vec!["mcp:s/paid".into()];
+        input.cost_remaining_usd = Some(1.0);
+        let out = verb.run(input).await.expect("admitted under the cap");
+        assert_eq!(
+            sent.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{reading}"
+        );
+        assert_eq!(out.tools_cost_usd, cost, "{reading}");
+        assert!(out.tools_unpriced.is_empty(), "{reading}");
+    }
 }

@@ -51,7 +51,11 @@ pub trait CommandSandbox: Send + Sync {
     ) -> Result<ShellCommand, CommandSandboxError>;
 
     /// A short, stable name of the backend (`"seatbelt"` · `"landlock"` ·
-    /// `"noop"`) for diagnostics + the capability report.
+    /// `"noop"`) for diagnostics + the capability report. The name is
+    /// diagnostic only: an implementation that calls itself `"landlock"`
+    /// claims nothing by it. What a backend the engine selected itself may
+    /// promise (an MCP server with no network at all reads local) is never
+    /// granted to one injected under its name.
     fn backend(&self) -> &'static str;
 
     /// Classify a drained launcher result before capture policy sees it.

@@ -165,11 +165,16 @@ fn a_screen_that_cannot_redraw_in_place_gets_no_timer_repaint() {
     let refusing = [
         Screen {
             dumb: true,
-            rows: unknown_rows,
+            size: unknown_size,
         },
         Screen {
             dumb: false,
-            rows: || Some(3),
+            size: || Some((200, 3)),
+        },
+        // A narrow pane (a tmux split, an IDE panel) wraps the rows' notes and timers.
+        Screen {
+            dumb: false,
+            size: || Some((60, 200)),
         },
     ];
     for screen in refusing {
@@ -189,7 +194,7 @@ fn a_screen_that_cannot_redraw_in_place_gets_no_timer_repaint() {
     let mut fold = mute_fold(Theme::new(false, false, true));
     fold.set_screen(Screen {
         dumb: false,
-        rows: || Some(200),
+        size: || Some((200, 200)),
     });
     let mute = fold.writer.len();
     fold.spin_at(13_000);
@@ -197,4 +202,71 @@ fn a_screen_that_cannot_redraw_in_place_gets_no_timer_repaint() {
         painted_since(&fold, mute).contains("elapsed 12.0s"),
         "a frame the window holds is redrawn"
     );
+}
+
+/// The window holds a frame row for row only with more rows than the frame's lines: the
+/// cursor climbs `lines` rows from the row below the frame, so a window exactly as tall as
+/// the frame would scroll its first line away on each redraw.
+#[test]
+fn the_window_must_be_one_row_taller_than_the_frame() {
+    assert!(
+        !holds_frame(Some((120, 12)), 12, 40),
+        "as tall as the frame: refused"
+    );
+    assert!(
+        holds_frame(Some((120, 13)), 12, 40),
+        "one row taller: redrawn"
+    );
+    assert!(
+        holds_frame(None, 500, 500),
+        "an unknown size refuses nothing"
+    );
+}
+
+/// A line wider than the window wraps into a row the frame does not count, and below 80
+/// columns the rows' notes and timers wrap: either refuses the timer's redraw.
+#[test]
+fn a_window_narrower_than_eighty_columns_or_than_the_widest_line_is_refused() {
+    assert!(!holds_frame(Some((60, 200)), 12, 40), "a narrow pane");
+    assert!(
+        !holds_frame(Some((79, 200)), 12, 40),
+        "one column short of 80"
+    );
+    assert!(
+        holds_frame(Some((80, 200)), 12, 80),
+        "80 columns, a line as wide"
+    );
+    assert!(
+        !holds_frame(Some((100, 200)), 12, 101),
+        "a line one cell wider"
+    );
+    assert!(
+        holds_frame(Some((100, 200)), 12, 100),
+        "a line exactly as wide"
+    );
+}
+
+/// The widest line is measured in cells, without the theme's escapes: a coloured frame is
+/// exactly as wide as its plain twin.
+#[test]
+fn the_frame_width_counts_cells_not_escapes() {
+    let plain = mute_fold(Theme::new(false, false, false));
+    let coloured = mute_fold(Theme::new(true, false, false));
+    assert_ne!(
+        painted_since(&coloured, 0),
+        painted_since(&plain, 0),
+        "the coloured frame carries its escapes"
+    );
+    assert!(plain.last_width > 0, "the frame was measured");
+    assert_eq!(coloured.last_width, plain.last_width);
+}
+
+/// `TERM` set to `dumb`, empty or unset names no terminal a timer repaint can trust.
+#[test]
+fn an_unset_or_empty_term_counts_as_dumb() {
+    assert!(dumb_term(None));
+    assert!(dumb_term(Some("")));
+    assert!(dumb_term(Some("dumb")));
+    assert!(!dumb_term(Some("xterm-256color")));
+    assert!(!dumb_term(Some("tmux-256color")));
 }

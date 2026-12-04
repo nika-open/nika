@@ -1383,7 +1383,8 @@ fn shared_fold(
 /// (#2010), all display-only: the prompts it never draws running, whether
 /// the run's stamps keep a time base of their own ([`stamps_own_time`]:
 /// the clock then stays off), and the screen facts timer repaints obey
-/// (`TERM=dumb` · the window's height, read per beat).
+/// (`TERM` dumb, empty or unset · the window's columns and rows, read per
+/// beat).
 fn live_view_facts(
     fold: &mut FoldSink<std::io::Stdout>,
     wf: &RawWorkflow,
@@ -1392,8 +1393,8 @@ fn live_view_facts(
     fold.set_prompt_tasks(prompts);
     fold.set_live_clock(!stamps_own_time(wf));
     fold.set_screen(sink::Screen {
-        dumb: crate::verbs::session::term_name().as_deref() == Some("dumb"),
-        rows: nika_tui::terminal::window_rows,
+        dumb: sink::dumb_term(crate::verbs::session::term_name().as_deref()),
+        size: nika_tui::terminal::window_size,
     });
 }
 

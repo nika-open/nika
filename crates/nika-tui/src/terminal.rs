@@ -75,17 +75,56 @@ fn printable(text: &str) -> String {
     text.chars().filter(|ch| !ch.is_control()).collect()
 }
 
-/// The terminal window's height in rows: a reading, nothing switched on. `None` when it cannot
-/// be read (no terminal behind the process, a platform crossterm does not ask) or reads zero (a
-/// pseudo-terminal nobody sized). The live `nika run` view asks it before each timer redraw: a
-/// frame taller than the window cannot be redrawn in place, and every redraw would push its
-/// overflow into the scrollback.
+/// The terminal window's size as `(columns, rows)`: a reading, nothing switched on. `None` when
+/// it cannot be read (no terminal behind the process, a platform crossterm does not ask) or
+/// either side reads zero (a pseudo-terminal nobody sized). The live `nika run` view asks it
+/// before each timer redraw: a frame taller than the window, or with a line wider than it,
+/// takes more rows than it counts and cannot be redrawn in place.
 #[must_use]
-pub fn window_rows() -> Option<u16> {
+pub fn window_size() -> Option<(u16, u16)> {
     crossterm::terminal::window_size()
         .ok()
-        .map(|size| size.rows)
-        .filter(|rows| *rows > 0)
+        .map(|size| (size.columns, size.rows))
+        .filter(|(columns, rows)| *columns > 0 && *rows > 0)
+}
+
+/// The columns a painted line takes on screen: its text without escape sequences (CSI such
+/// as the colour of a role, OSC such as a hyperlink, and any other two-byte escape), measured
+/// in terminal cells, a wide glyph counting two. Pure: it reads only the text.
+#[must_use]
+pub fn painted_width(line: &str) -> usize {
+    let mut width = 0;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\x1b' {
+            width += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            continue;
+        }
+        match chars.next() {
+            // CSI: parameters and intermediates up to one final byte in `@`..=`~`.
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            // OSC: up to BEL or the string terminator `ESC \`.
+            Some(']') => {
+                while let Some(c) = chars.next() {
+                    if c == '\x07' {
+                        break;
+                    }
+                    if c == '\x1b' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    width
 }
 
 /// The inline viewport height the shell asks for at entry: the live area
@@ -363,6 +402,29 @@ pub fn install_panic_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_painted_line_measures_its_cells_not_its_bytes() {
+        assert_eq!(painted_width(""), 0);
+        assert_eq!(painted_width("  ⠋ slow  running"), 17);
+        // A role's colour and its reset take no cell.
+        assert_eq!(
+            painted_width("  \x1b[2m· \x1b[0mslow \x1b[33;1mslow\x1b[0m"),
+            13
+        );
+        // A hyperlink's target is not shown, its label is; BEL and `ESC \` both end it.
+        assert_eq!(
+            painted_width("\x1b]8;;https://nika.sh\x07docs\x1b]8;;\x07"),
+            4
+        );
+        assert_eq!(
+            painted_width("\x1b]8;;https://nika.sh\x1b\\docs\x1b]8;;\x1b\\"),
+            4
+        );
+        // A wide glyph takes two cells; a control character none.
+        assert_eq!(painted_width("任务 ok"), 7);
+        assert_eq!(painted_width("a\tb"), 2);
+    }
 
     #[test]
     fn restore_with_nothing_enabled_touches_nothing_but_the_cursor() {

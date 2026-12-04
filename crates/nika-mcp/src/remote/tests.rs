@@ -1,0 +1,789 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The remote client against scripted loopback servers (no real network),
+//! through the production HTTP configuration: the SSRF floor enforced, the
+//! exact `127.0.0.1` declared (the loopback declassification), no redirect.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use nika_http::{NetBoundary, ReqwestHttp};
+use nika_kernel::CancelCtx;
+use nika_kernel::tool_executor::{StopOutcome, ToolCall};
+use serde_json::{Value, json};
+
+use super::test_server::{
+    Part, Reply, Seen, TestServer, accepted, handshake, initialize_result, json_reply, rpc_result,
+    status,
+};
+use super::{RemoteMcpClient, RemoteSession, http_config, vet_entry, vet_url};
+use crate::client::{McpServerConfig, SERVERS_PATH, approve_server, connect_verified};
+use crate::dispatch::McpToolPlane;
+use crate::pin::{PINS_PATH, PinError};
+use crate::session::{CallOutcome, McpSessionDyn};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// The production configuration, its boundary the loopback host alone.
+fn http() -> ReqwestHttp {
+    let net = NetBoundary::Declared(vec!["127.0.0.1".to_owned()]);
+    ReqwestHttp::with_config(http_config(net)).expect("the client builds")
+}
+
+/// A session with `server`'s `/mcp`, at the given call deadline.
+fn open_with(server: &TestServer, call_timeout: Duration) -> Result<RemoteSession, PinError> {
+    let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL is admitted");
+    RemoteSession::open("scripted", &url, None, http(), WAIT, call_timeout)
+}
+
+fn open(server: &TestServer) -> RemoteSession {
+    open_with(server, WAIT).expect("the handshake")
+}
+
+/// The handshake, then `answer` for every other request.
+fn serving(
+    session: Option<&'static str>,
+    answer: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
+) -> TestServer {
+    TestServer::start(move |seen| handshake(seen, session).unwrap_or_else(|| answer(seen)))
+}
+
+/// A `tools/call` result with one text block.
+fn text_result(seen: &Seen, text: &str) -> Value {
+    rpc_result(
+        seen,
+        json!({ "content": [{ "type": "text", "text": text }] }),
+    )
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nika-mcp-remote-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    dir
+}
+
+/// `initialize` asks 2025-11-25 with no capability and no session header;
+/// every later request carries the revision and the session id the server
+/// gave; the listing is read from a JSON answer; dropping the session ends
+/// the server's session once (`DELETE` with its id); no GET is ever sent.
+#[test]
+fn the_handshake_speaks_2025_11_25_and_the_session_id_rides_every_later_request() {
+    let server = serving(Some("sess-0123"), |seen| match seen.rpc_method() {
+        Some("tools/list") => json_reply(
+            200,
+            &rpc_result(
+                seen,
+                json!({ "tools": [{ "name": "search", "title": "Search", "description": "Find" }] }),
+            ),
+        ),
+        _ => status(500, &[]),
+    });
+    let mut session = open(&server);
+    let tools = session.tools_list().expect("the listing");
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "search");
+    assert_eq!(tools[0].description, "Find");
+    drop(session);
+
+    let seen = server.seen();
+    let posts: Vec<&Seen> = seen.iter().filter(|s| s.method == "POST").collect();
+    let methods: Vec<Option<&str>> = posts.iter().map(|s| s.rpc_method()).collect();
+    assert_eq!(
+        methods,
+        [
+            Some("initialize"),
+            Some("notifications/initialized"),
+            Some("tools/list")
+        ]
+    );
+    let init = posts[0];
+    assert_eq!(init.path, "/mcp");
+    assert_eq!(init.body["params"]["protocolVersion"], "2025-11-25");
+    assert_eq!(init.body["params"]["capabilities"], json!({}));
+    assert_eq!(
+        init.header("accept"),
+        Some("application/json, text/event-stream")
+    );
+    assert_eq!(init.header("content-type"), Some("application/json"));
+    assert_eq!(init.header("mcp-protocol-version"), None);
+    assert_eq!(init.header("mcp-session-id"), None);
+    for later in &posts[1..] {
+        assert_eq!(
+            later.header("mcp-protocol-version"),
+            Some("2025-11-25"),
+            "{later:?}"
+        );
+        assert_eq!(
+            later.header("mcp-session-id"),
+            Some("sess-0123"),
+            "{later:?}"
+        );
+    }
+    let deletes: Vec<&Seen> = seen.iter().filter(|s| s.method == "DELETE").collect();
+    assert_eq!(deletes.len(), 1, "the session is ended once");
+    assert_eq!(deletes[0].header("mcp-session-id"), Some("sess-0123"));
+    assert!(seen.iter().all(|s| s.method != "GET"), "no GET stream");
+}
+
+/// A server that answers another revision is refused at `initialize`
+/// (NIKA-MCP-001) naming the revision asked and the one answered, and
+/// nothing follows; one that refuses `initialize` with `400` names the
+/// revisions it lists; one that answers `404` is named as the legacy
+/// transport this client never probes for.
+#[test]
+fn another_revision_is_refused_naming_both() {
+    let server = TestServer::start(|seen| match seen.rpc_method() {
+        Some("initialize") => json_reply(200, &rpc_result(seen, initialize_result("2025-06-18"))),
+        _ => accepted(),
+    });
+    let err = open_with(&server, WAIT).err().expect("another revision");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    let text = err.to_string();
+    assert!(text.contains("\"2025-06-18\""), "{text}");
+    assert!(text.contains("asked for 2025-11-25"), "{text}");
+    let methods: Vec<String> = (server.seen().iter())
+        .filter_map(|s| s.rpc_method().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        methods,
+        ["initialize"],
+        "nothing follows a refused handshake"
+    );
+
+    let sessionless = TestServer::start(|seen| {
+        json_reply(
+            400,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": seen.body["id"].clone(),
+                "error": {
+                    "code": -32602,
+                    "message": "Unsupported protocol version",
+                    "data": { "supported": ["2026-07-28"], "requested": "2025-11-25" }
+                }
+            }),
+        )
+    });
+    let err = open_with(&sessionless, WAIT).err().expect("a 400");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.to_string().contains("\"2026-07-28\""), "{err}");
+
+    let legacy = TestServer::start(|_| status(404, &[]));
+    let err = open_with(&legacy, WAIT).err().expect("a 404");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.to_string().contains("deprecated HTTP+SSE"), "{err}");
+}
+
+/// A call answered on an SSE stream is read past a priming event, a comment
+/// and a notification (dropped unread); the call carries its name and
+/// arguments.
+#[test]
+fn an_sse_answer_is_read_past_priming_comments_and_notifications() {
+    let server = serving(None, |seen| Reply::Stream {
+        parts: vec![
+            Part::Raw("id: 0\ndata:\n\n".to_owned()),
+            Part::Raw(": keep-alive\n\n".to_owned()),
+            Part::Event(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": { "progress": 1 }
+            })),
+            Part::Event(rpc_result(
+                seen,
+                json!({
+                    "content": [{ "type": "text", "text": "done" }],
+                    "structuredContent": { "hits": 2 }
+                }),
+            )),
+        ],
+    });
+    let mut session = open(&server);
+    let outcome = session
+        .tools_call("search", &json!({ "q": "nika" }))
+        .expect("the SSE answer");
+    assert_eq!(
+        outcome,
+        CallOutcome::new("done", Some(json!({ "hits": 2 })), false)
+    );
+    let calls = server.rpc("tools/call");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].body["params"],
+        json!({ "name": "search", "arguments": { "q": "nika" } })
+    );
+}
+
+/// A JSON answer is read too; an `isError` result and a JSON-RPC error are
+/// the tool's own failures (outcomes the model reads), not transport ones.
+#[test]
+fn a_json_answer_and_a_tool_error_are_outcomes() {
+    let server = serving(None, |seen| {
+        let tool = seen.body["params"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        match tool.as_str() {
+            "fine" => json_reply(200, &text_result(seen, "ok")),
+            "broken" => json_reply(
+                200,
+                &rpc_result(
+                    seen,
+                    json!({ "content": [{ "type": "text", "text": "boom" }], "isError": true }),
+                ),
+            ),
+            _ => json_reply(
+                200,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": seen.body["id"].clone(),
+                    "error": { "code": -32602, "message": "unknown tool" }
+                }),
+            ),
+        }
+    });
+    let mut session = open(&server);
+    let fine = session.tools_call("fine", &json!({})).expect("fine");
+    assert_eq!(fine, CallOutcome::new("ok", None, false));
+    let broken = session.tools_call("broken", &json!({})).expect("broken");
+    assert_eq!(broken, CallOutcome::new("boom", None, true));
+    let unknown = session
+        .tools_call("nope", &json!({}))
+        .expect("an RPC error");
+    assert!(unknown.is_error);
+    assert!(
+        unknown.content.contains("unknown tool"),
+        "{}",
+        unknown.content
+    );
+}
+
+/// A server's `ping` on the stream is answered with an empty result; any
+/// other request it sends (sampling here) gets `-32601`; both answers are
+/// POSTs carrying the revision, and the call then completes.
+#[test]
+fn a_ping_is_answered_and_another_server_request_gets_method_not_found() {
+    let server = serving(None, |seen| Reply::Stream {
+        parts: vec![
+            Part::Event(json!({ "jsonrpc": "2.0", "id": "p-1", "method": "ping" })),
+            Part::AwaitAnswer(json!("p-1")),
+            Part::Event(json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "sampling/createMessage",
+                "params": {}
+            })),
+            Part::AwaitAnswer(json!(7)),
+            Part::Event(text_result(seen, "after")),
+        ],
+    });
+    let mut session = open(&server);
+    let outcome = session
+        .tools_call("work", &json!({}))
+        .expect("the call ends");
+    assert_eq!(outcome, CallOutcome::new("after", None, false));
+    let answers = server.answers();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert_eq!(answers[0].body["id"], "p-1");
+    assert_eq!(answers[0].body["result"], json!({}));
+    assert_eq!(answers[1].body["id"], 7);
+    assert_eq!(answers[1].body["error"]["code"], -32601);
+    assert!(answers[1].body.get("result").is_none());
+    for answer in &answers {
+        assert_eq!(answer.header("mcp-protocol-version"), Some("2025-11-25"));
+    }
+}
+
+/// Eight server requests are answered; the ninth fails the call
+/// (NIKA-MCP-002, never transient) and the server is told to cancel it.
+#[test]
+fn the_ninth_server_request_fails_the_call() {
+    let server = serving(None, |_| {
+        let mut parts = Vec::new();
+        for n in 1..=9u64 {
+            parts.push(Part::Event(
+                json!({ "jsonrpc": "2.0", "id": 100 + n, "method": "roots/list" }),
+            ));
+            if n <= 8 {
+                parts.push(Part::AwaitAnswer(json!(100 + n)));
+            }
+        }
+        parts.push(Part::Pause(Duration::from_secs(2)));
+        Reply::Stream { parts }
+    });
+    let mut session = open(&server);
+    let err = session
+        .tools_call("chatty", &json!({}))
+        .expect_err("the ninth request");
+    assert_eq!(err.code(), Some("NIKA-MCP-002"), "{err}");
+    assert!(!err.is_transient());
+    assert!(err.to_string().contains("more than 8 requests"), "{err}");
+    let answers = server.answers();
+    assert_eq!(answers.len(), 8);
+    assert!(answers.iter().all(|a| a.body["error"]["code"] == -32601));
+    let cancels = server.rpc("notifications/cancelled");
+    assert_eq!(cancels.len(), 1);
+    assert_eq!(cancels[0].body["params"]["requestId"], 2, "the call's id");
+}
+
+/// No redirect is followed: at `initialize` a `307` is NIKA-MCP-001 naming
+/// the same-origin path to write in `url`; on a call a `302` to another
+/// server is NIKA-MCP-002, never transient, and that server is never
+/// reached.
+#[test]
+fn a_redirect_is_refused_at_initialize_and_on_a_call() {
+    let server = TestServer::start(|_| status(307, &[("Location", "/elsewhere")]));
+    let err = open_with(&server, WAIT)
+        .err()
+        .expect("a redirect at initialize");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    let text = err.to_string();
+    assert!(text.contains("no redirect is followed"), "{text}");
+    assert!(text.contains("\"/elsewhere\""), "{text}");
+    assert!(
+        server.seen().iter().all(|s| s.path == "/mcp"),
+        "never followed"
+    );
+
+    let elsewhere = TestServer::start(|_| status(200, &[]));
+    let target = elsewhere.url("/mcp");
+    let server = serving(None, move |_| status(302, &[("Location", target.as_str())]));
+    let mut session = open(&server);
+    let err = session
+        .tools_call("moved", &json!({}))
+        .expect_err("a redirect on a call");
+    assert_eq!(err.code(), Some("NIKA-MCP-002"));
+    assert!(!err.is_transient());
+    assert!(err.to_string().contains("another origin"), "{err}");
+    assert!(
+        elsewhere.seen().is_empty(),
+        "the other server is never reached"
+    );
+}
+
+/// A call whose stream closes before its response, or that the server
+/// answers `500`, failed after its request was sent: NIKA-MCP-002, never
+/// transient, its result unknown.
+#[test]
+fn a_failure_after_send_is_mcp_002_and_not_transient() {
+    let server = serving(None, |seen| match seen.body["params"]["name"].as_str() {
+        Some("cut") => Reply::Stream {
+            parts: vec![Part::Event(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/message",
+                "params": { "level": "info", "data": "working" }
+            }))],
+        },
+        _ => status(500, &[]),
+    });
+    let mut session = open(&server);
+    for (tool, why) in [
+        ("cut", "the stream closed before the response"),
+        ("crash", "HTTP 500"),
+    ] {
+        let err = session.tools_call(tool, &json!({})).expect_err(tool);
+        assert!(matches!(err, PinError::CallFailed { .. }), "{tool}: {err}");
+        assert_eq!(err.code(), Some("NIKA-MCP-002"));
+        assert!(!err.is_transient(), "{tool}");
+        let text = err.to_string();
+        assert!(text.contains(why), "{tool}: {text}");
+        assert!(text.contains("what became of it is unknown"), "{text}");
+    }
+}
+
+/// A `404` to a call that carried the session id: the server ended the
+/// session. The call is NIKA-MCP-002, never transient (it may have been
+/// received), and the id is never written; nothing more is sent on that
+/// session, and it is not ended again (no `DELETE`).
+#[test]
+fn a_404_on_a_call_ends_the_session_without_naming_its_id() {
+    let server = serving(Some("sess-secret-404"), |_| status(404, &[]));
+    let mut session = open(&server);
+    let err = session
+        .tools_call("gone", &json!({}))
+        .expect_err("the session ended");
+    assert_eq!(err.code(), Some("NIKA-MCP-002"));
+    assert!(!err.is_transient());
+    assert!(err.to_string().contains("ended this session"), "{err}");
+    assert!(!err.to_string().contains("sess-secret-404"), "{err}");
+    let again = session
+        .tools_call("gone", &json!({}))
+        .expect_err("nothing more is sent");
+    assert!(again.to_string().contains("ended this session"), "{again}");
+    drop(session);
+    assert_eq!(
+        server.rpc("tools/call").len(),
+        1,
+        "the second was never sent"
+    );
+    assert!(server.seen().iter().all(|s| s.method != "DELETE"));
+}
+
+/// A session id that is not 1 to 1024 visible ASCII characters is refused
+/// at `initialize`, never quoted.
+#[test]
+fn a_session_id_outside_visible_ascii_is_refused_unquoted() {
+    let server = serving(Some("has space"), |_| status(500, &[]));
+    let err = open_with(&server, WAIT)
+        .err()
+        .expect("a refused session id");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.to_string().contains("visible ASCII"), "{err}");
+    assert!(!err.to_string().contains("has space"), "{err}");
+}
+
+/// A `401` at `initialize` and a `403` on a call are NIKA-MCP-001 and never
+/// transient; the URL a `WWW-Authenticate` challenge names is neither
+/// followed nor printed.
+#[test]
+fn an_authorization_refusal_is_mcp_001_and_never_transient() {
+    let metadata = TestServer::start(|_| status(200, &[]));
+    let challenge = format!(
+        "Bearer resource_metadata=\"{}\"",
+        metadata.url("/.well-known/oauth-protected-resource")
+    );
+    let server =
+        TestServer::start(move |_| status(401, &[("WWW-Authenticate", challenge.as_str())]));
+    let err = open_with(&server, WAIT).err().expect("a 401");
+    assert!(
+        matches!(err, PinError::Unauthorized { status: 401, .. }),
+        "{err}"
+    );
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(!err.is_transient());
+    assert!(!err.to_string().contains("well-known"), "{err}");
+    assert!(
+        metadata.seen().is_empty(),
+        "the challenge's URL is never reached"
+    );
+
+    let server = serving(None, |_| status(403, &[]));
+    let mut session = open(&server);
+    let err = session
+        .tools_call("guarded", &json!({}))
+        .expect_err("a 403");
+    assert!(
+        matches!(err, PinError::Unauthorized { status: 403, .. }),
+        "{err}"
+    );
+    assert!(!err.is_transient());
+}
+
+/// A call stopped in flight is a stopped outcome (sent, result unknown), the
+/// server is told to cancel it, and the session answers the next call; a
+/// call stopped before it began is never sent. A call that times out is
+/// NIKA-MCP-002, cancelled at the server.
+#[test]
+fn a_stopped_call_and_a_timed_out_call_are_cancelled_at_the_server() {
+    let server = serving(None, |seen| match seen.body["params"]["name"].as_str() {
+        Some("slow") => Reply::Stream {
+            parts: vec![
+                Part::Pause(Duration::from_secs(5)),
+                Part::Event(text_result(seen, "late")),
+            ],
+        },
+        _ => json_reply(200, &text_result(seen, "next")),
+    });
+    let mut session = open_with(&server, Duration::from_secs(1)).expect("the handshake");
+    let stop = CancelCtx::new();
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            stop.cancel();
+        });
+        session.tools_call_until("slow", &json!({}), &stop)
+    });
+    // The 1 s call deadline may win the race on a slow machine: both cancel.
+    match outcome {
+        Ok(outcome) => assert_eq!(outcome.stopped, Some(StopOutcome::Unknown)),
+        Err(err) => assert_eq!(err.code(), Some("NIKA-MCP-002"), "{err}"),
+    }
+    let cancels = server.rpc("notifications/cancelled");
+    assert_eq!(cancels.len(), 1);
+    assert_eq!(cancels[0].body["params"]["requestId"], 2);
+
+    let timed_out = session
+        .tools_call("slow", &json!({}))
+        .expect_err("the deadline");
+    assert_eq!(timed_out.code(), Some("NIKA-MCP-002"));
+    assert!(
+        timed_out.to_string().contains("no reply within 1s"),
+        "{timed_out}"
+    );
+    assert_eq!(server.rpc("notifications/cancelled").len(), 2);
+
+    let stopped = CancelCtx::new();
+    stopped.cancel();
+    let unsent = session
+        .tools_call_until("slow", &json!({}), &stopped)
+        .expect("an outcome");
+    assert_eq!(unsent.stopped, Some(StopOutcome::NotSent));
+    let next = session
+        .tools_call("next", &json!({}))
+        .expect("the next call");
+    assert_eq!(next, CallOutcome::new("next", None, false));
+    assert_eq!(
+        server.rpc("tools/call").len(),
+        3,
+        "the unsent call never left"
+    );
+}
+
+/// The remote listing follows `nextCursor`, sending the cursor it was
+/// given, and keeps each tool's full definition; a cursor given twice is
+/// refused (NIKA-MCP-002), never truncated.
+#[test]
+fn a_remote_listing_pages_and_refuses_a_repeated_cursor() {
+    let server = serving(None, |seen| {
+        let page = match seen.body["params"].get("cursor").and_then(Value::as_str) {
+            None => json!({ "tools": [{ "name": "alpha" }], "nextCursor": "c-2" }),
+            Some(_) => json!({
+                "tools": [{ "name": "beta", "annotations": { "readOnlyHint": true } }]
+            }),
+        };
+        json_reply(200, &rpc_result(seen, page))
+    });
+    let mut session = open(&server);
+    let tools = session.tools_list().expect("two pages");
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "beta"]);
+    let lists = server.rpc("tools/list");
+    assert_eq!(lists[0].body["params"], json!({}));
+    assert_eq!(lists[1].body["params"], json!({ "cursor": "c-2" }));
+
+    let looping = serving(None, |seen| {
+        json_reply(
+            200,
+            &rpc_result(seen, json!({ "tools": [], "nextCursor": "same" })),
+        )
+    });
+    let mut session = open(&looping);
+    let err = session.tools_list().expect_err("a paging loop");
+    assert_eq!(err.code(), Some("NIKA-MCP-002"));
+    assert!(err.to_string().contains("repeats the cursor"), "{err}");
+    assert_eq!(looping.rpc("tools/list").len(), 2);
+}
+
+/// Every URL rule refuses with NIKA-MCP-007 before any request, naming the
+/// rule and never the URL's secret parts; the admitted forms pass.
+#[test]
+fn every_url_rule_is_mcp_007_before_any_request() {
+    for (url, rule) in [
+        ("not a url", "not an absolute URL"),
+        ("ftp://mcp.example.com/mcp", "not https"),
+        ("http://mcp.example.com/mcp", "plain http"),
+        ("https://user:hunter2@mcp.example.com/mcp", "userinfo"),
+        ("https://mcp.example.com/mcp?key=hunter2", "query"),
+        ("https://mcp.example.com/mcp#hunter2", "fragment"),
+        ("https://10.0.0.7/mcp", "IP literal"),
+        ("https://[fd00::1]/mcp", "IP literal"),
+        ("https://3232235777/mcp", "IP literal"),
+        ("https://evil.localhost/mcp", "`.localhost` name"),
+    ] {
+        let err = vet_url("hosted", url).expect_err(url);
+        assert_eq!(err.code(), Some("NIKA-MCP-007"), "{url}: {err}");
+        let text = err.to_string();
+        assert!(text.contains(rule), "{url}: {text}");
+        assert!(!text.contains("hunter2"), "{url}: {text}");
+    }
+    for url in [
+        "https://mcp.example.com/mcp",
+        "https://MCP.Example.com",
+        "https://127.0.0.1/mcp",
+        "http://127.0.0.1:8080/mcp",
+        "http://localhost/mcp",
+        "http://[::1]:9000/mcp",
+    ] {
+        assert!(vet_url("hosted", url).is_ok(), "{url}");
+    }
+}
+
+/// A project whose `nika.yaml` declares the connections the cases name.
+fn project() -> PathBuf {
+    let dir = tmp("connections");
+    std::fs::write(
+        dir.join("nika.yaml"),
+        r#"nika: remote-test
+connections:
+  api:
+    base_url: "https://mcp.example.com/v1"
+    credential: { source: env, key: NIKA_REMOTE_TEST_TOKEN }
+    mcp: { header: "Authorization", scheme: "Bearer" }
+  rest-only:
+    base_url: "https://mcp.example.com"
+    credential: { source: env, key: NIKA_REMOTE_TEST_TOKEN }
+    http: { header: "X-Api-Token" }
+  owns-a-header:
+    base_url: "https://mcp.example.com"
+    credential: { source: env, key: NIKA_REMOTE_TEST_TOKEN }
+    mcp: { header: "Authorization" }
+    headers: { Mcp_Session_Id: "fixed" }
+"#,
+    )
+    .expect("the project file");
+    dir
+}
+
+/// Each connection rule refuses with NIKA-MCP-007 before any request: an
+/// undeclared connection, one with no `mcp` presentation, one that sets a
+/// transport header (`_` read as `-`), one on another origin. A bound entry
+/// that passes them is refused honestly (its credential is not sent yet);
+/// the base path need not be kept, and a default port is the same origin.
+#[test]
+fn every_connection_rule_is_mcp_007_before_any_request() {
+    let dir = project();
+    let connections = nika_runtime::connections::discover_for(&dir);
+    let entry =
+        |url: &str, name: &str| McpServerConfig::remote("hosted", url).with_connection(name);
+    for (config, rule) in [
+        (
+            entry("https://mcp.example.com/mcp", "missing"),
+            "does not declare it",
+        ),
+        (
+            entry("https://mcp.example.com/mcp", "rest-only"),
+            "no `mcp` presentation",
+        ),
+        (
+            entry("https://mcp.example.com/mcp", "owns-a-header"),
+            "`Mcp_Session_Id`",
+        ),
+        (
+            entry("https://other.example.com/mcp", "api"),
+            "is not the origin",
+        ),
+    ] {
+        let err = vet_entry(&config, &connections).expect_err(rule);
+        assert_eq!(err.code(), Some("NIKA-MCP-007"), "{rule}: {err}");
+        assert!(err.to_string().contains(rule), "{rule}: {err}");
+        let err = RemoteMcpClient::for_project(&config, &dir)
+            .err()
+            .expect(rule);
+        assert_eq!(err.code(), Some("NIKA-MCP-007"), "{rule}: {err}");
+    }
+    let bound = entry("https://MCP.example.com:443/mcp", "api");
+    assert!(vet_entry(&bound, &connections).is_ok());
+    let err = RemoteMcpClient::for_project(&bound, &dir)
+        .err()
+        .expect("bound");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    assert!(err.to_string().contains("connection `api`"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `nika mcp approve` over HTTP: the client reads the listing from the
+/// loopback server, the pins land under the URL in normal form (the
+/// identity holds nothing else) with each tool's full definition, and the
+/// receipt names the endpoint. The run still refuses the server: neither the
+/// connect path nor the plane sends it anything.
+#[test]
+fn approve_writes_a_pin_whose_identity_is_the_url() {
+    let server = serving(Some("sess-approve"), |seen| {
+        json_reply(
+            200,
+            &rpc_result(
+                seen,
+                json!({ "tools": [{
+                    "name": "search",
+                    "title": "Search",
+                    "description": "Find documents",
+                    "inputSchema": { "type": "object" },
+                    "annotations": { "readOnlyHint": true },
+                    "_meta": { "vendor/trace": "varies" }
+                }] }),
+            ),
+        )
+    });
+    let dir = tmp("approve");
+    let written = server.url("/mcp").replace("http://", "HTTP://");
+    let config = McpServerConfig::remote("hosted", written.as_str());
+    let client = RemoteMcpClient::for_project(&config, &dir).expect("an anonymous loopback entry");
+    let report = approve_server(&config, &client, &dir, 1_700_000_000).expect("approved");
+    assert_eq!(report.pins.len(), 1);
+    let normal = server.url("/mcp");
+    assert_eq!(
+        report.confinement.as_deref(),
+        Some(format!("remote {normal} · no credential").as_str())
+    );
+    let text = std::fs::read_to_string(dir.join(PINS_PATH)).expect("the lockfile");
+    let file: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(
+        file["servers"]["hosted"]["identity"],
+        json!({ "url": normal })
+    );
+    let pin = &file["servers"]["hosted"]["tools"]["search"];
+    assert_eq!(pin["title"], "Search");
+    assert_eq!(pin["annotations"], json!({ "readOnlyHint": true }));
+    assert!(
+        pin.get("_meta").is_none(),
+        "`_meta` is never pinned: {text}"
+    );
+    assert_eq!(server.rpc("tools/list").len(), 1);
+    assert_eq!(
+        server
+            .seen()
+            .iter()
+            .filter(|s| s.method == "DELETE")
+            .count(),
+        1,
+        "the approve session is ended"
+    );
+
+    let before = server.seen().len();
+    let err = connect_verified(&config, &client, &dir, 1).expect_err("the run's connect");
+    assert_eq!(err.code(), Some("NIKA-MCP-001"));
+    std::fs::create_dir_all(dir.join(".nika")).expect("state dir");
+    std::fs::write(
+        dir.join(SERVERS_PATH),
+        json!({ "mcp_servers_format": 1, "servers": { "hosted": { "url": written } } }).to_string(),
+    )
+    .expect("the registry");
+    let plane = McpToolPlane::lazy(&dir);
+    let out = plane
+        .call(&ToolCall::new("tc-1", "mcp:hosted/search", json!({})))
+        .expect("a refusal is a tool result");
+    assert!(out.is_error);
+    assert!(out.content.contains("not wired yet"), "{}", out.content);
+    assert_eq!(
+        server.seen().len(),
+        before,
+        "the run sent the server nothing"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Interop: the client reads the engine's own Streamable HTTP server (JSON
+/// answers, no session id) and lists its tools.
+#[test]
+fn the_engine_s_own_http_server_is_read() {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().expect("its address");
+    let closed = AtomicBool::new(false);
+    let listed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            crate::http::serve_bounded(
+                || crate::http::accept(&listener),
+                None,
+                &crate::protocol::dispatch,
+                &closed,
+                crate::http::Limits::SERVE,
+            );
+        });
+        let listed = vet_url("nika", &format!("http://{addr}/mcp")).and_then(|url| {
+            RemoteSession::open("nika", &url, None, http(), WAIT, WAIT)?.tools_list()
+        });
+        closed.store(true, Ordering::Release);
+        let _ = TcpStream::connect(addr);
+        listed
+    });
+    let tools = listed.expect("the engine's own server is read");
+    assert!(
+        tools.iter().any(|tool| tool.name == "nika_check"),
+        "{:?}",
+        tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()
+    );
+}

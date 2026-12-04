@@ -364,10 +364,26 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
 /// The MCP pin family `nika-mcp` mints (`PinError` · `pin.rs`) and the canon table does not
 /// carry yet (NIK-254): what failed, then the remedy the refusal itself prints. 003 to 005 wear
 /// the category the spec registry reserves for them; 006 has no registry row yet and wears the
-/// security category of the pin refusals beside it. The rung goes once the canon carries these
-/// rows: its tripwire test fails then.
+/// security category of the pin refusals beside it. 007 (a refused remote server entry,
+/// ADR-158) is a canon row from the spec revision that adds remote servers on: it is answered
+/// here until the engine's `SPEC_PIN` reaches that revision. The rung goes once the canon
+/// carries these rows: its tripwire tests fail then.
 fn mcp_pin_help(code: &str) -> Option<String> {
     let (category, meaning, fix) = match code {
+        "NIKA-MCP-007" => (
+            "security_error",
+            "a remote MCP server's entry in `.nika/mcp_servers.json` is refused before any \
+             request: its `url` is not https (plain http only on an exact loopback host), its \
+             host is an IP literal other than an exact loopback one, or it carries userinfo, a \
+             query or a fragment; or the connection it names is not declared by the project \
+             file, declares no `mcp` presentation, sets a header the MCP transport owns in its \
+             `headers:` (`Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept`, `Content-Type`), \
+             or sits on another origin than the URL",
+            "write an https URL on a domain name with no userinfo, query or fragment; a \
+             credential reaches a server only through a project connection with an `mcp` \
+             presentation on the URL's origin; then review the server's tools: `nika mcp \
+             approve <server>`",
+        ),
         "NIKA-MCP-003" => (
             "security_error",
             "the tools a pinned MCP server serves drifted from the definitions approved in \
@@ -1617,6 +1633,12 @@ mod tests {
             ("NIKA-MCP-005", "NIKA-MCP-005", "sandbox"),
             ("NIKA-MCP-006", "NIKA-MCP-006", "nika mcp approve"),
             ("MCP-006", "NIKA-MCP-006", "nika mcp approve"),
+            (
+                "NIKA-MCP-007",
+                "NIKA-MCP-007",
+                "an https URL on a domain name",
+            ),
+            ("MCP-007", "NIKA-MCP-007", "`mcp` presentation"),
         ] {
             for door in [Door::Cli, Door::Oracle] {
                 let out = super::run_for(wire, Theme::new(false, false, false), door);
@@ -1640,6 +1662,12 @@ mod tests {
                 "{code} is a canon row now: delete `mcp_pin_help`"
             );
         }
+        // NIKA-MCP-007 reaches the canon first, with the spec revision that adds remote MCP
+        // servers: its arm goes then, the others stay until their rows land.
+        assert!(
+            rows.iter().all(|row| row.code != "NIKA-MCP-007"),
+            "NIKA-MCP-007 is a canon row now: delete its arm in `mcp_pin_help`"
+        );
     }
 
     /// #1608 · the checklist names the causes the refusal itself names on the pointed line:

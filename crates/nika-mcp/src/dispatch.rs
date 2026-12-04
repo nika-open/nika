@@ -267,14 +267,16 @@ impl McpToolPlane {
             }),
             Err(err) => {
                 // The pipe died mid-call: drop it so the next call
-                // reconnects and re-verifies; the failure itself may be
+                // reconnects and re-verifies; a transport failure may be
                 // retried (`retry:` · transient), unless the run had stopped
                 // the call, which was sent, so what became of it is unknown.
+                // A remote call that failed once its request left is never
+                // transient ([`PinError::is_transient`] · ADR-158 §8).
                 *guard = None;
                 if stop.is_cancelled() {
                     return Ok(ToolResult::stopped(call, StopOutcome::Unknown));
                 }
-                Ok(refusal(&id, &err, true))
+                Ok(refusal(&id, &err, err.is_transient()))
             }
         }
     }
@@ -974,6 +976,31 @@ mod tests {
         let meta = out.error_meta.expect("coded");
         assert_eq!(meta.spec_code.as_deref(), Some("NIKA-MCP-002"));
         assert!(!meta.transient);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A call that failed after its request was sent (a remote server's
+    /// dropped stream) is NIKA-MCP-002 and never transient, so a `retry:`
+    /// does not send it again; a dead stdio pipe stays retryable (below).
+    #[test]
+    fn a_call_that_failed_after_it_was_sent_is_never_transient() {
+        let dir = project("sent-failure");
+        let script = Script::serving(tools()).answering(Err(PinError::CallFailed {
+            server: "owned".to_owned(),
+            why: "the stream closed before the response".to_owned(),
+        }));
+        approve(&dir, &script);
+        let plane = McpToolPlane::with_connector(&dir, Box::new(script.clone()));
+        let out = plane.call(&call("mcp:owned/ping", json!({}))).unwrap();
+        assert!(out.is_error);
+        let meta = out.error_meta.expect("coded");
+        assert_eq!(meta.spec_code.as_deref(), Some("NIKA-MCP-002"));
+        assert!(!meta.transient, "a sent call is never sent again");
+        assert!(
+            out.content.contains("what became of it is unknown"),
+            "{}",
+            out.content
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

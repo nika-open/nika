@@ -210,6 +210,27 @@ unreadable registry or lockfile unread (unreadable).
 
 ---
 
+## 6bis. Remote servers (ADR-158 · first step)
+
+- **`remote`** · a registry entry may name a server by `url`. Before any request it is checked
+  (`NIKA-MCP-007`): `https`, or plain `http` on an exact loopback host; no other IP literal, no
+  userinfo, query or fragment; a named `connection` must exist in the project, declare an `mcp`
+  presentation, share the URL's origin and set none of the headers the MCP transport owns.
+- **`remote::session` · `remote::wire`** · the Streamable HTTP client at protocol revision
+  2025-11-25 only (any other answer, the legacy HTTP+SSE transport, a redirect, a 401 or 403 at
+  initialize is `NIKA-MCP-001`). One session owns one I/O thread with a current-thread runtime
+  and the nika-http client (SSRF floor, no redirects, no protocol retries), and runs one request
+  at a time. A reply is JSON or an SSE stream (`sse`, bounded). A server `ping` is answered,
+  every other server request gets `-32601`, at most 8 per call. A failure after a request has
+  left is `NIKA-MCP-002` and never transient. The session id goes only to the URL that issued
+  it; the session sends `DELETE` once when dropped.
+- **Pins** · `nika mcp approve` reads a server's `tools/list` over HTTP, paged by `nextCursor`
+  (stdio too: at most 64 pages, a repeated cursor refused). A remote server's identity is its
+  URL in normal form, and its tools pin their full definition (name, title, description, input
+  and output schemas, annotations); a stdio server's pins and lockfile entries are unchanged.
+- **Not yet** · a run still refuses a remote server; the run's network boundary, the credential
+  of a connection-bound server and the echo scan of its definitions come in later steps.
+
 ## 5. The 12 gates (readiness map)
 
 | Gate | Status |

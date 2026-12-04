@@ -182,24 +182,34 @@ use nika_mcp::client::{
     load_server_configs,
 };
 use nika_mcp::pin::{McpToolRoles, PINS_PATH, PinError, RoleDeclarations};
+use nika_mcp::remote::RemoteMcpClient;
 
 use super::VerbOutput;
 
 /// `nika mcp approve <server>` — re-pin after human review, production client,
-/// recording the roles the operator declares for the tools they reviewed.
+/// recording the roles the operator declares for the tools they reviewed. A
+/// remote (`url`) entry is read over Streamable HTTP, its entry judged first
+/// against the project's connections (NIKA-MCP-007 before any request).
 #[must_use]
 pub fn approve(server: &str, declared: &RoleDeclarations) -> VerbOutput {
     let dir = Path::new(".");
-    match resolve_config(server, dir) {
-        Ok(config) => approve_with(
-            &config,
-            &StdioMcpClient::new(&config),
-            dir,
-            declared,
-            now_epoch(),
-        ),
-        Err(out) => out,
+    let config = match resolve_config(server, dir) {
+        Ok(config) => config,
+        Err(out) => return out,
+    };
+    if config.url.is_some() {
+        return match RemoteMcpClient::for_project(&config, dir) {
+            Ok(client) => approve_with(&config, &client, dir, declared, now_epoch()),
+            Err(err) => pin_error_output(&err),
+        };
     }
+    approve_with(
+        &config,
+        &StdioMcpClient::new(&config),
+        dir,
+        declared,
+        now_epoch(),
+    )
 }
 
 /// One receipt cell: what `nika check` will read for the tool.

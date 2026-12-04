@@ -47,8 +47,9 @@ use crate::client::McpServerConfig;
 use crate::pin::{McpToolDef, PinError};
 
 /// The protocol revision this client requests (newest broadly-deployed —
-/// the server's own negotiation echoes a supported choice).
-const CLIENT_PROTOCOL_VERSION: &str = "2025-11-25";
+/// the server's own negotiation echoes a supported choice). A remote server
+/// must answer exactly this one ([`crate::remote`] · ADR-158 §2).
+pub(crate) const CLIENT_PROTOCOL_VERSION: &str = "2025-11-25";
 
 /// The default per-reply ceiling for the handshake and `tools/list` — an
 /// unresponsive server must never hang an operator command forever
@@ -65,7 +66,11 @@ const STDERR_TAIL_BYTES: usize = 4096;
 
 /// How long a reply wait that can be stopped stays idle before it looks at
 /// its stop again: a std channel cannot wake on the token's flag.
-const STOP_POLL: Duration = Duration::from_millis(50);
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(50);
+
+/// The most `tools/list` pages one listing follows (ADR-158 §8), on both
+/// transports: a server that pages past it is refused, never truncated.
+pub(crate) const MAX_TOOL_PAGES: usize = 64;
 
 /// How many stopped calls a session remembers, so that their late replies
 /// are dropped without counting against a later wait's byte budget.
@@ -726,14 +731,18 @@ impl StdioSession {
 
 impl McpSessionDyn for StdioSession {
     fn tools_list(&mut self) -> Result<Vec<McpToolDef>, PinError> {
-        let result = self
-            .request("tools/list", &json!({}), self.timeout, None)
-            .map_err(|why| self.explain_death(self.unanswered(why)))?
-            .map_err(|error| self.transport(format!("the server refused `tools/list`: {error}")))?;
-        McpToolDef::from_list_value(
-            &self.server,
-            &result.get("tools").cloned().unwrap_or(Value::Null),
-        )
+        let server = self.server.clone();
+        let tools = paged_tools_list(&server, |cursor| {
+            let params = list_params(cursor);
+            let timeout = self.timeout;
+            let reply = self
+                .request("tools/list", &params, timeout, None)
+                .map_err(|why| self.explain_death(self.unanswered(why)))?;
+            reply.map_err(|error| {
+                self.transport(format!("the server refused `tools/list`: {error}"))
+            })
+        })?;
+        McpToolDef::from_list_value(&server, &tools)
     }
 
     fn tools_call(&mut self, tool: &str, arguments: &Value) -> Result<CallOutcome, PinError> {
@@ -754,6 +763,71 @@ impl McpSessionDyn for StdioSession {
     }
 }
 
+/// The params of one `tools/list` page: none for the first, the server's
+/// own `nextCursor` for each next one.
+pub(crate) fn list_params(cursor: Option<&str>) -> Value {
+    cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }))
+}
+
+/// One whole `tools/list`, following `nextCursor` (MCP pagination) on either
+/// transport: `page` asks for one page (its cursor, `None` first) and answers
+/// that page's RESULT; the answer is every page's `tools`, in order, as one
+/// array the caller vets in its transport's shape (so a name served on two
+/// pages is the duplicate it is). A cursor the server already gave is a
+/// paging loop, and a listing past [`MAX_TOOL_PAGES`] is unbounded: both are
+/// refused, never truncated.
+///
+/// # Errors
+///
+/// What `page` answers · [`PinError::Malformed`] for a page with no `tools`
+/// array, a `nextCursor` that is not a string, a repeated cursor or too many
+/// pages.
+pub(crate) fn paged_tools_list(
+    server: &str,
+    mut page: impl FnMut(Option<&str>) -> Result<Value, PinError>,
+) -> Result<Value, PinError> {
+    let malformed = |why: String| PinError::Malformed {
+        server: server.to_owned(),
+        why,
+    };
+    let mut tools: Vec<Value> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_TOOL_PAGES {
+        let result = page(cursor.as_deref())?;
+        let Some(page_tools) = result.get("tools").and_then(Value::as_array) else {
+            return Err(malformed(
+                "tools/list result `tools` is not an array".to_owned(),
+            ));
+        };
+        tools.extend(page_tools.iter().cloned());
+        // TODO(E4a): design D19 names NIKA-MCP-001 for a paging refusal; the
+        // listing's other shape refusals are MCP-002 (Malformed), kept here.
+        match result.get("nextCursor") {
+            None | Some(Value::Null) => return Ok(Value::Array(tools)),
+            Some(Value::String(next)) => {
+                if !seen.insert(next.clone()) {
+                    return Err(malformed(format!(
+                        "tools/list repeats the cursor {} — a paging loop is refused",
+                        bounded(&Value::String(next.clone()))
+                    )));
+                }
+                cursor = Some(next.clone());
+            }
+            Some(other) => {
+                return Err(malformed(format!(
+                    "tools/list `nextCursor` is not a string: {}",
+                    bounded(other)
+                )));
+            }
+        }
+    }
+    Err(malformed(format!(
+        "tools/list pages past {MAX_TOOL_PAGES} pages — an unbounded listing is refused, never \
+         truncated"
+    )))
+}
+
 /// Spawn the child + the two drain threads — through the sandbox policy and
 /// the OS sandbox FIRST (fail-closed): with no backend only the `off`
 /// waiver starts a server ([`PinError::SandboxRequired`] otherwise, before
@@ -772,12 +846,13 @@ fn spawn(
         server: config.name.clone(),
         why,
     };
-    if let Some(url) = &config.url {
+    if config.url.is_some() {
         return Err(PinError::Unsupported {
             server: config.name.clone(),
-            why: format!(
-                "remote MCP transport ({url}) is not wired yet — only stdio (command/args) servers can be reached today"
-            ),
+            why: "it is a remote server: `nika mcp approve` reads and pins it, but the run's \
+                  remote MCP transport is not wired yet — only stdio (command/args) servers can \
+                  be reached today"
+                .to_owned(),
         });
     }
     let command = config
@@ -940,7 +1015,7 @@ fn pump_lines(stdout: impl Read, tx: &mpsc::Sender<Line>) {
 
 /// A server-chosen value quoted into a message: JSON-encoded and bounded, so
 /// it can neither pose as our own words nor flood the model's context.
-fn bounded(value: &Value) -> String {
+pub(crate) fn bounded(value: &Value) -> String {
     let text = value.to_string();
     if text.chars().count() > 64 {
         format!("{}…", text.chars().take(64).collect::<String>())
@@ -1402,6 +1477,111 @@ exec sleep 30
             refused.to_string().contains("cannot write to the server"),
             "{refused}"
         );
+        drop(session);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A page of `tools/list`: the named tools, and the next cursor if any.
+    fn page(names: &[&str], next: Option<&str>) -> Value {
+        let tools: Vec<Value> = names
+            .iter()
+            .map(|name| json!({"name": name, "description": format!("{name} tool")}))
+            .collect();
+        match next {
+            Some(cursor) => json!({"tools": tools, "nextCursor": cursor}),
+            None => json!({"tools": tools}),
+        }
+    }
+
+    /// The listing follows `nextCursor` across pages, sending each cursor
+    /// the server gave, and vets the pages' tools as one list.
+    #[test]
+    fn a_listing_follows_the_next_cursor_across_pages() {
+        let mut asked: Vec<Option<String>> = Vec::new();
+        let listed = paged_tools_list("paged", |cursor| {
+            asked.push(cursor.map(str::to_owned));
+            Ok(match cursor {
+                None => page(&["alpha"], Some("c-2")),
+                Some("c-2") => page(&["beta", "gamma"], None),
+                Some(other) => panic!("an unknown cursor {other}"),
+            })
+        })
+        .expect("two pages");
+        let tools = McpToolDef::from_list_value("paged", &listed).expect("one list");
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["alpha", "beta", "gamma"]);
+        assert_eq!(asked, [None, Some("c-2".to_owned())]);
+        assert_eq!(list_params(None), json!({}));
+        assert_eq!(list_params(Some("c-2")), json!({"cursor": "c-2"}));
+    }
+
+    /// A cursor the server already gave is a loop, a listing past the page
+    /// bound is unbounded, a cursor that is not a string is unvettable, and a
+    /// name served on two pages is a duplicate: each is refused (MCP-002),
+    /// never truncated to what came first.
+    #[test]
+    fn a_listing_that_loops_or_never_ends_is_refused() {
+        let looped = paged_tools_list("loop", |cursor| {
+            Ok(match cursor {
+                None => page(&["a"], Some("c-1")),
+                Some(_) => page(&["b"], Some("c-1")),
+            })
+        })
+        .expect_err("a repeated cursor");
+        assert_eq!(looped.code(), Some("NIKA-MCP-002"));
+        assert!(
+            looped.to_string().contains("repeats the cursor"),
+            "{looped}"
+        );
+
+        let mut pages = 0usize;
+        let endless = paged_tools_list("endless", |_| {
+            pages += 1;
+            Ok(page(&[], Some(&format!("c-{pages}"))))
+        })
+        .expect_err("an endless listing");
+        assert_eq!(pages, MAX_TOOL_PAGES, "it stops at the bound");
+        assert!(endless.to_string().contains("pages past 64"), "{endless}");
+
+        let numeric = paged_tools_list("numeric", |_| Ok(json!({"tools": [], "nextCursor": 7})))
+            .expect_err("a numeric cursor");
+        assert!(numeric.to_string().contains("not a string"), "{numeric}");
+
+        let listed = paged_tools_list("twice", |cursor| {
+            Ok(match cursor {
+                None => page(&["same"], Some("c-2")),
+                Some(_) => page(&["same"], None),
+            })
+        })
+        .expect("two pages");
+        let twice = McpToolDef::from_list_value("twice", &listed).expect_err("a duplicate");
+        assert!(twice.to_string().contains("twice"), "{twice}");
+    }
+
+    /// The stdio client pages too: the scripted server answers the first
+    /// `tools/list` with a cursor, records the second request, and the
+    /// session returns both pages' tools.
+    #[cfg(unix)]
+    #[test]
+    fn a_stdio_listing_follows_the_next_cursor() {
+        let dir = tmp("paged");
+        let config = scripted(
+            &dir,
+            r#"read -r _first
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"alpha"}],"nextCursor":"c-2"}}'
+read -r second
+printf '%s\n' "$second" > "$1/second-list.txt"
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"beta"}]}}'
+exec sleep 30
+"#,
+        );
+        let mut session = open(&config, &dir, Duration::from_secs(10));
+        let tools = session.tools_list().expect("two pages");
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["alpha", "beta"]);
+        let second = recorded(&dir.join("second-list.txt"));
+        assert_eq!(second["method"], "tools/list");
+        assert_eq!(second["params"], json!({"cursor": "c-2"}));
         drop(session);
         let _ = std::fs::remove_dir_all(dir);
     }

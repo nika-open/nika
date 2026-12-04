@@ -4,11 +4,67 @@
 //! What a project's connections refuse, as pure data and rules (ADR-157): a finding, a binding, an
 //! offer, and the store rules that need no workflow (a secret, an env passthrough, an fs grant, an
 //! exec jail over `/proc`). The check composes them with the rules that read the workflow itself.
+//! The entry rules of a remote MCP server bound to a connection live here too (ADR-158 §1): the
+//! check and the run judge the same entry.
 
 use super::ConnectionMap;
 
 /// The code of a reach to a connection's credential store.
 pub const STORE_CODE: &str = "NIKA-AUTH-012";
+
+/// The code of a remote MCP server's registry entry refused before any request, a connection
+/// that cannot authenticate it included (ADR-158 §1).
+pub const MCP_ENTRY_CODE: &str = "NIKA-MCP-007";
+
+/// The headers the MCP transport sets on every request, lowercase: a connection bound to a
+/// remote MCP server may not set them in its `headers:` (ADR-158 §1).
+pub const MCP_TRANSPORT_HEADERS: &[&str] = &[
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "accept",
+    "content-type",
+];
+
+/// Whether `name` is a header the MCP transport sets itself: compared without its surrounding
+/// spaces and in any case, `_` read as `-`.
+#[must_use]
+pub fn is_mcp_transport_header(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase().replace('_', "-");
+    MCP_TRANSPORT_HEADERS.contains(&name.as_str())
+}
+
+/// Why the connection `name` cannot authenticate the remote MCP server whose `url` is `url`, or
+/// `None` when it can (ADR-158 §1): it declares an `mcp` presentation, sets none of the headers
+/// the MCP transport sets ([`MCP_TRANSPORT_HEADERS`]), and its origin is the URL's. The check and
+/// the run apply these same rules (`NIKA-MCP-007`); finding the connection in its project file is
+/// the caller's.
+#[must_use]
+pub fn mcp_binding_refusal(
+    name: &str,
+    connection: &super::Connection,
+    url: &url::Url,
+) -> Option<String> {
+    if connection.mcp.is_none() {
+        return Some(format!(
+            "connection `{name}` declares no `mcp` presentation (`mcp: {{ header: …, scheme: … }}`), \
+             so it cannot authenticate an MCP server"
+        ));
+    }
+    if let Some(header) = (connection.headers.keys()).find(|header| is_mcp_transport_header(header))
+    {
+        return Some(format!(
+            "connection `{name}` sets `{header}` in its `headers:`, a header the MCP transport \
+             sets itself"
+        ));
+    }
+    let origin = url.origin().ascii_serialization();
+    (origin != connection.origin()).then(|| {
+        format!(
+            "its origin {origin} is not the origin {} of connection `{name}`",
+            connection.origin()
+        )
+    })
+}
 
 /// One refusal of a connection fetch.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -27,12 +83,16 @@ pub struct ConnectionFinding {
     pub fix: String,
 }
 
-/// Where one connection fetch sends a credential: what the human reads before the run.
+/// Where one connection fetch, or one call to a remote MCP server bound to a connection, sends a
+/// credential: what the human reads before the run.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ConnectionBinding {
     /// The task.
     pub task: String,
+    /// The remote MCP server the credential authenticates (ADR-158), `None` for a fetch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The connection's name.
     pub connection: String,
     /// Where the credential is read from (`env API_TOKEN` · `file keys/api`), never its value.
@@ -96,7 +156,8 @@ impl ConnectionFinding {
 
 impl ConnectionBinding {
     /// The binding of `task`'s fetch to the connection `name`, declared in `project_file`, its
-    /// credential riding `header`.
+    /// credential riding `header`. A call to a remote MCP server names it with
+    /// [`Self::on_server`].
     #[must_use]
     pub fn of(
         task: &str,
@@ -106,6 +167,7 @@ impl ConnectionBinding {
     ) -> Self {
         Self {
             task: task.to_owned(),
+            server: None,
             connection: name.to_owned(),
             credential: connection.credential.describe(),
             store: connection.credential.clone(),
@@ -115,14 +177,26 @@ impl ConnectionBinding {
         }
     }
 
+    /// The same binding, for a call to the remote MCP server `server` (ADR-158 §9).
+    #[must_use]
+    pub fn on_server(mut self, server: &str) -> Self {
+        self.server = Some(server.to_owned());
+        self
+    }
+
     /// The binding line: `secret api (env API_TOKEN, ./nika.yaml) → https://api.example.com
-    /// (X-Api-Token)`.
+    /// (X-Api-Token)`, and for a remote MCP server, its name after it: `secret api (env
+    /// API_TOKEN, ./nika.yaml) → https://mcp.example.com (Authorization) · mcp:search`.
     #[must_use]
     pub fn line(&self) -> String {
-        format!(
+        let line = format!(
             "secret {} ({}, {}) → {} ({})",
             self.connection, self.credential, self.project_file, self.origin, self.header
-        )
+        );
+        match &self.server {
+            Some(server) => format!("{line} · mcp:{server}"),
+            None => line,
+        }
     }
 }
 

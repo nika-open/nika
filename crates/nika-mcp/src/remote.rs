@@ -61,16 +61,6 @@ use crate::session::{DEFAULT_CALL_TIMEOUT, DEFAULT_TIMEOUT, McpConnectDyn, McpSe
 
 use session::{Bounds, RemoteSession};
 
-/// The headers the MCP transport sets on every request, which a connection
-/// bound to a server may not set in its `headers:` (spec 02 · names compared
-/// in any case, `_` read as `-`).
-const TRANSPORT_HEADERS: &[&str] = &[
-    "mcp-session-id",
-    "mcp-protocol-version",
-    "accept",
-    "content-type",
-];
-
 /// The idle-read guard of a remote request is the call's deadline (ADR-158
 /// §8): a tool may compute in silence as long as a call may last. Each
 /// request's own deadline (15 s for a handshake or listing reply, 120 s for
@@ -190,7 +180,9 @@ pub(crate) fn vet_entry(
 }
 
 /// The connection rules of a bound entry: declared by the project file, an
-/// `mcp` presentation, none of the transport's headers, the URL's origin.
+/// `mcp` presentation, none of the transport's headers, the URL's origin
+/// (the last three shared with the check:
+/// `nika_vocab::project::mcp_binding_refusal`).
 fn vet_connection(
     server: &str,
     url: &url::Url,
@@ -216,32 +208,12 @@ fn vet_connection(
             "it names connection `{name}`, and {place}"
         )));
     };
-    if connection.mcp.is_none() {
-        return Err(refused(format!(
-            "connection `{name}` declares no `mcp` presentation (`mcp: {{ header: …, scheme: … }}`), \
-             so it cannot authenticate an MCP server"
-        )));
-    }
-    if let Some(header) = (connection.headers.keys()).find(|header| is_transport_header(header)) {
-        return Err(refused(format!(
-            "connection `{name}` sets `{header}` in its `headers:`, a header the MCP transport \
-             sets itself"
-        )));
-    }
-    let origin = url.origin().ascii_serialization();
-    if origin != connection.origin() {
-        return Err(refused(format!(
-            "its origin {origin} is not the origin {} of connection `{name}`",
-            connection.origin()
-        )));
+    // The entry rules the check applies too: an `mcp` presentation, none of the transport's
+    // headers, the URL's origin.
+    if let Some(why) = nika_schema::types::project::mcp_binding_refusal(name, connection, url) {
+        return Err(refused(why));
     }
     Ok(())
-}
-
-/// Whether `name` is a header the MCP transport sets itself.
-fn is_transport_header(name: &str) -> bool {
-    let name = name.trim().to_ascii_lowercase().replace('_', "-");
-    TRANSPORT_HEADERS.contains(&name.as_str())
 }
 
 /// A remote entry bound to a connection is refused honestly

@@ -919,11 +919,13 @@ pub nika_vocab::project::ConnectionBinding::credential: alloc::string::String
 pub nika_vocab::project::ConnectionBinding::header: alloc::string::String
 pub nika_vocab::project::ConnectionBinding::origin: alloc::string::String
 pub nika_vocab::project::ConnectionBinding::project_file: alloc::string::String
+pub nika_vocab::project::ConnectionBinding::server: core::option::Option<alloc::string::String>
 pub nika_vocab::project::ConnectionBinding::store: nika_vocab::project::ConnectionCredential
 pub nika_vocab::project::ConnectionBinding::task: alloc::string::String
 impl nika_vocab::project::ConnectionBinding
 pub fn nika_vocab::project::ConnectionBinding::line(&self) -> alloc::string::String
 pub fn nika_vocab::project::ConnectionBinding::of(task: &str, (name, connection): (&str, &nika_vocab::project::Connection), project_file: &str, header: alloc::string::String) -> Self
+pub fn nika_vocab::project::ConnectionBinding::on_server(self, server: &str) -> Self
 impl core::clone::Clone for nika_vocab::project::ConnectionBinding
 pub fn nika_vocab::project::ConnectionBinding::clone(&self) -> nika_vocab::project::ConnectionBinding
 impl core::cmp::Eq for nika_vocab::project::ConnectionBinding
@@ -1312,6 +1314,8 @@ pub fn nika_vocab::project::TracesPolicy::from(t: T) -> T
 pub const nika_vocab::project::FILE_NAME: &str
 pub const nika_vocab::project::FILE_NAMES: &[&str]
 pub const nika_vocab::project::KEPT_HEADERS: &[&str]
+pub const nika_vocab::project::MCP_ENTRY_CODE: &str
+pub const nika_vocab::project::MCP_TRANSPORT_HEADERS: &[&str]
 pub const nika_vocab::project::PROJECT_FILE_BOUND: u64
 pub const nika_vocab::project::PROJECT_SCHEMA_JSON: &str
 pub const nika_vocab::project::STARTER: &str
@@ -1327,9 +1331,11 @@ pub fn nika_vocab::project::folded_grants(permits: &nika_cap::permits::Permits, 
 pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::is_kebab_id(s: &str) -> bool
 pub fn nika_vocab::project::is_kept_header(name: &str) -> bool
+pub fn nika_vocab::project::is_mcp_transport_header(name: &str) -> bool
 pub fn nika_vocab::project::is_project_document(yaml: &str) -> bool
 pub fn nika_vocab::project::is_project_file_name(name: &str) -> bool
 pub fn nika_vocab::project::is_retired_version_tag(s: &str) -> bool
+pub fn nika_vocab::project::mcp_binding_refusal(name: &str, connection: &nika_vocab::project::Connection, url: &url::Url) -> core::option::Option<alloc::string::String>
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>

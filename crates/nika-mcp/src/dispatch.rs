@@ -155,7 +155,7 @@ impl McpToolPlane {
     }
 
     /// What a call to `name` (`mcp:<server>/<tool>`) costs, as the engine
-    /// reads it ([`crate::reading`]), with no spawn: the registry is read, as
+    /// reads it, with no spawn: the registry is read, as
     /// for a call. A name that is not an `mcp:` ref, a server outside the
     /// registry or an unreadable registry or lockfile reads unpriced, each
     /// saying why ([`McpUnread`]).

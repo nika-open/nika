@@ -333,12 +333,12 @@ impl StdioConnector {
 }
 
 impl McpConnectDyn for StdioConnector {
-    /// Only a backend the engine selected itself and named in
-    /// [`crate::sandbox::OFFLINE_JAIL_BACKENDS`] leaves a denied server no
-    /// network at all: the seatbelt keeps loopback, the `noop` one starts a
-    /// server only under the waiver, unconfined, and an injected backend is
-    /// not trusted to, whatever it calls itself. A mistyped policy starts
-    /// none.
+    /// Only a backend the engine selected itself and holds on its offline
+    /// list (`landlock`, whose bubblewrap jail unshares every namespace)
+    /// leaves a denied server no network at all: the seatbelt keeps
+    /// loopback, the `noop` one starts a server only under the waiver,
+    /// unconfined, and an injected backend is not trusted to, whatever it
+    /// calls itself. A mistyped policy starts none.
     fn jails_offline(&self) -> bool {
         self.engine_selected
             && crate::sandbox::OFFLINE_JAIL_BACKENDS.contains(&self.sandbox.backend())

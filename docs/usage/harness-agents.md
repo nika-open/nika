@@ -1082,6 +1082,60 @@ never routed here: the Gemini CLI seat and the API keep that name.
   image from the session's own folder ([Images on the Antigravity
   seat](#images-on-the-antigravity-seat)).
 
+### Running a named agent on the Antigravity seat
+
+An Antigravity custom agent can replace the default agent for a run.
+`run.access.profile` names it:
+
+```yaml
+run:
+  access:
+    via: antigravity
+    protocol: acp
+    profile: draw
+```
+
+Nika starts Antigravity's ACP server as `agy acp --agent draw`, before the
+session opens. When Antigravity finds a definition whose `name:` is `draw`,
+the whole session runs that agent; when it finds none, it runs its default
+agent (see below). A lean agent saves most of the default agent's tokens:
+measured on 1.5.23, one short prompt took about 600 input tokens under a
+custom agent and about 23,000 under the default one.
+
+- The name is lowercase kebab-case that starts with a letter (`draw`,
+  `image-brief`), a literal, and nothing else. `nika check` refuses any other
+  shape, and a name never reaches the command line as an option of its own.
+- With `protocol` omitted, a profile selects `acp`. Beside `protocol: api` it
+  is refused at check.
+- An `infer:` task cannot run beside a profile: its one-shot runs no named
+  profile, so the run is refused before its first task. Put those steps in a
+  child workflow that declares no profile, or make them `agent:` tasks.
+- Only the Antigravity seat runs a named profile. On any other route
+  (`codex`, `claude-code`, an API provider), the run is refused before its
+  first task with `NIKA-1800`, naming `run.access.profile` and the name. The
+  route's default agent never runs in its place.
+- The agent's definition is Antigravity's own, and Nika never writes one.
+  Antigravity reads it from the project's `.agents/agents/<file>.md` or
+  `.agents/agents/<folder>/agent.md`. **It matches the `name:` in the file's
+  header, not the file name.**
+- **Antigravity does not refuse a name it does not know** (measured on 1.5.23
+  and 1.5.24). When no definition carries that `name:`, even in a project
+  with no definition at all, the session opens with no error and runs the
+  default agent. Nika cannot see that: the session reports no agent. If
+  in doubt, check the run's input-token count. A turn under the default agent
+  counts about 23,000 input tokens for a one-line prompt.
+- A profile is configuration, never a permission and never a safety
+  boundary. `permits:` and each task's `tools:` bound the session exactly as
+  they bound the default agent. A custom agent with fewer tools does not
+  narrow what Nika allows, and a misspelled name runs the default agent with
+  all its tools.
+- The record keeps the name asked and the name sent, under `profile` in the
+  task's `access_selection`: `requested` and `transmitted` hold the name,
+  `option` holds `--agent`, and `configured` stays `null`. The record says the
+  profile was requested, never that it was applied.
+- The profile is part of the task's identity: a resume under another
+  profile, or without one, runs the task again.
+
 ### A turn Antigravity does not run
 
 Antigravity does not report a turn it could not run. Measured on 1.5.22, an

@@ -309,7 +309,13 @@ fn a_misplaced_or_misspelled_service_tier_key_is_refused_in_both_modes() {
 fn the_empty_access_block_teaches_every_key_it_takes() {
     let (code, text) = refused(&run_block("  access: {}\n"));
     assert_eq!(code, "NIKA-PARSE-019");
-    for key in ["`via:`", "`protocol:`", "`fallback:`", "`service_tier:`"] {
+    for key in [
+        "`via:`",
+        "`protocol:`",
+        "`fallback:`",
+        "`service_tier:`",
+        "`profile:`",
+    ] {
         assert!(text.contains(key), "{key}: {text}");
     }
 }
@@ -328,4 +334,147 @@ fn the_determinism_law_still_judges_beside_a_service_tier() {
         seeded.access.and_then(|access| access.service_tier),
         Some(ServiceTier::Standard)
     );
+}
+
+#[test]
+fn the_rich_fixture_names_no_profile() {
+    let access = decl(RICH).access.expect("an access block");
+    assert_eq!(access.profile, None);
+}
+
+/// A named profile parses verbatim beside an `acp` route, and alone (spec
+/// conformance `066` · `070`): the requirement keeps the author's words, and
+/// a profile alone selects `acp` without writing the protocol.
+#[test]
+fn a_named_profile_parses_verbatim_beside_acp_and_alone() {
+    let parsed = decl(&run_block(
+        "  access: { via: antigravity, protocol: acp, profile: draw }\n",
+    ));
+    assert_eq!(
+        parsed.access,
+        Some(
+            RunAccess::new(
+                Some("antigravity".to_owned()),
+                Some(AccessProtocol::Acp),
+                None
+            )
+            .with_profile(Some("draw".to_owned()))
+        )
+    );
+    let req = parsed.access_requirement().expect("declared");
+    assert_eq!(
+        req.to_json(),
+        serde_json::json!({"via":"antigravity","protocol":"acp","profile":"draw"})
+    );
+    let alone = decl(&run_block("  access: { profile: image-brief-2 }\n"));
+    assert_eq!(
+        alone.access,
+        Some(RunAccess::default().with_profile(Some("image-brief-2".to_owned())))
+    );
+    let req = alone.access_requirement().expect("declared");
+    assert_eq!(req.protocol, None, "the author wrote no protocol");
+    assert_eq!(req.effective_protocol(), Some(AccessProtocol::Acp));
+    assert_eq!(req.identity(), "profile=image-brief-2");
+    let quoted = decl(&run_block(
+        "  access: { via: antigravity, profile: \"draw\" }\n",
+    ));
+    assert_eq!(
+        quoted.access.and_then(|access| access.profile).as_deref(),
+        Some("draw")
+    );
+}
+
+/// The name is kebab-case that starts with a letter, a literal, and never
+/// beside `protocol: api` (spec conformance `067`–`069` · `073`–`075`): each
+/// refusal names the failed field.
+#[test]
+fn a_malformed_or_misplaced_profile_is_refused_with_the_failed_field() {
+    let cases = [
+        (
+            "  access: { via: openai, protocol: api, profile: draw }\n",
+            "`acp`",
+        ),
+        (
+            "  access: { via: antigravity, profile: Draw Agent }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: Draw }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: draw_agent }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"--help\" }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"-draw\" }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"2d\" }\n",
+            "kebab-case",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"draw\\n\" }\n",
+            "verbatim",
+        ),
+        (
+            "  access: { via: antigravity, profile: true }\n",
+            "YAML boolean",
+        ),
+        (
+            "  access: { via: antigravity, profile: 7 }\n",
+            "YAML number",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"\" }\n",
+            "non-empty",
+        ),
+        (
+            "  access: { via: antigravity, profile: null }\n",
+            "got null",
+        ),
+        (
+            "  access: { via: antigravity, profile: \"${{ inputs.who }}\" }\n",
+            "literal value",
+        ),
+        (
+            "  access: { via: antigravity, profile: [draw] }\n",
+            "run.access.profile",
+        ),
+    ];
+    for (body, needle) in cases {
+        let (code, text) = refused(&run_block(body));
+        assert_eq!(code, "NIKA-PARSE-019", "{body}: {text}");
+        assert!(text.contains(needle), "{body}: {text}");
+        assert!(text.contains("run.access.profile"), "{body}: {text}");
+    }
+}
+
+/// The key belongs to `run.access` and nowhere else (spec conformance `071` ·
+/// `072`): under `run:` or misspelled inside `access:` it is an unknown key in
+/// both parse modes, and on a task in the strict mode the conformance gate
+/// reads.
+#[test]
+fn a_profile_key_outside_run_access_is_refused() {
+    for mode in [ParseMode::Strict, ParseMode::Lenient] {
+        for (body, key) in [
+            ("  profile: draw\n", "profile"),
+            ("  access: { via: antigravity, agent: draw }\n", "agent"),
+        ] {
+            let err = parse(&run_block(body), FileId::new(0), mode).expect_err(key);
+            assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-005", "{body}");
+            assert!(err.to_string().contains(key), "{body}: {err}");
+        }
+    }
+    let task = format!(
+        "{BASE}tasks:\n  draw:\n    profile: draw\n    agent:\n      prompt: \"draw a fox\"\n"
+    );
+    let err = parse(&task, FileId::new(0), ParseMode::Strict).expect_err("a task key");
+    assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-005", "{err}");
+    assert!(err.to_string().contains("profile"), "{err}");
 }

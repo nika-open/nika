@@ -69,10 +69,19 @@ pub fn declared_acp_seat(requirement: Option<&AccessRequirement>) -> Result<&str
     let Some(seat) = requirement.via.as_deref() else {
         return Err("the workflow declares no `run.access.via`: it names no route to ask");
     };
-    if requirement.protocol != Some(AccessProtocol::Acp) {
+    if requirement.effective_protocol() != Some(AccessProtocol::Acp) {
         return Err(
             "the workflow does not declare `run.access.protocol: acp`: only an ACP route has \
              sessions to ask",
+        );
+    }
+    if requirement.profile.is_some() {
+        // The sessions asked here open under the route's default profile, and a profile can
+        // change what is offered (spec 01 §run judges the model after it): their reading would
+        // not be the offer the run meets.
+        return Err(
+            "the workflow declares `run.access.profile`: this door opens sessions under the \
+             route's default profile, whose offer is not the one the run meets",
         );
     }
     Ok(seat)
@@ -187,6 +196,14 @@ mod tests {
         assert!(
             declared_acp_seat(Some(&unstated)).is_err(),
             "a seat without the protocol is not an ACP selection"
+        );
+        let mut profiled = AccessRequirement::new().with_profile(Some("brief".to_owned()));
+        profiled.via = Some("antigravity".to_owned());
+        assert!(
+            declared_acp_seat(Some(&profiled))
+                .expect_err("its sessions would run the default profile")
+                .contains("`run.access.profile`"),
+            "a declared profile is never read under the default one"
         );
     }
 

@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::process::Stdio;
 
 use nika_kernel::ai::harness::{AgentBackendDyn, HarnessError, HarnessEventStream, HarnessRequest};
+use nika_types::access::ProfileBinding;
 use tokio::io::AsyncReadExt;
 
 use crate::authoring::acp::{Deadline, Door, OneShot, Opened};
@@ -729,6 +730,7 @@ impl SpawnedHarness {
         &self,
         cwd: &std::path::Path,
         profile_env: &[(String, String)],
+        named: Option<&NamedProfile>,
     ) -> Result<tokio::process::Child, HarnessError> {
         let parent: BTreeMap<String, String> = std::env::vars().collect();
         let env = self.session_env(&parent, profile_env);
@@ -748,6 +750,13 @@ impl SpawnedHarness {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .current_dir(cwd);
+        // A named profile runs for the whole process (spec 01 §run): its launch option and the
+        // name follow the session argv as two arguments of their own, after a judge that
+        // admits only a kebab-case name ([`Self::named_profile`]), so a name is never read as
+        // an option of its own.
+        if let Some(named) = named {
+            cmd.arg(named.option).arg(&named.name);
+        }
         #[cfg(unix)]
         cmd.process_group(0);
         cmd.spawn().map_err(|e| HarnessError::Unavailable {
@@ -976,6 +985,62 @@ impl SpawnedHarness {
             crate::client::StartJudge::launched(self.adapter.id.clone())
         }
     }
+
+    /// The named profile `request` asks for, judged before any process of this seat starts,
+    /// probes included (spec 01 §run · a named profile, the application's own). The seat's
+    /// measured binding applies the name as a launch option, so the process runs it from its
+    /// first frame ([`ProfileBinding`]). A name that is not kebab-case, a one-shot completion
+    /// profile (its launch is the audited one) or a seat with no binding refuses here: the
+    /// application's default never runs in its place. No profile asked, nothing launched.
+    pub(crate) fn named_profile(
+        &self,
+        request: &HarnessRequest,
+    ) -> Result<Option<NamedProfile>, HarnessError> {
+        let Some(name) = request.requested_profile.as_deref() else {
+            return Ok(None);
+        };
+        let seat = &self.adapter.id;
+        if !nika_types::access::is_profile_name(name) {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "`run.access.profile` must name a profile in lowercase kebab-case that \
+                     starts with a letter; the seat `{seat}` was not started"
+                ),
+            });
+        }
+        if self.completion.is_some() {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "a one-shot completion on the seat `{seat}` runs its own audited launch, so \
+                     `run.access.profile: {name}` cannot be applied to it; run the task as \
+                     `agent:` (the seat was not started)"
+                ),
+            });
+        }
+        let Some(binding) = ProfileBinding::for_seat(seat) else {
+            return Err(HarnessError::Selection {
+                reason: format!(
+                    "the seat `{seat}` runs no named profile, so `run.access.profile: {name}` \
+                     cannot be honored; a named profile runs on {} (the seat was not started)",
+                    ProfileBinding::seats().join(" · ")
+                ),
+            });
+        };
+        Ok(Some(NamedProfile {
+            option: binding.launch_option,
+            name: name.to_owned(),
+        }))
+    }
+}
+
+/// A named profile admitted for one launch: the seat's own launch option and the name that
+/// follows it ([`SpawnedHarness::named_profile`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedProfile {
+    /// The launch option of the application's ACP server (`--agent`).
+    pub(crate) option: &'static str,
+    /// The profile name, kebab-case, verbatim.
+    pub(crate) name: String,
 }
 
 /// A call whose deadline passed before its adapter started: nothing was spawned.
@@ -1001,6 +1066,7 @@ impl SpawnedHarness {
         if spent() {
             return Err(deadline_passed());
         }
+        let named = self.named_profile(&request)?;
         let (start, profile_env) = self
             .prove_against(self.config_stamp(), call.as_ref())
             .await?;
@@ -1009,7 +1075,7 @@ impl SpawnedHarness {
         }
         let generic = std::time::Duration::from_secs(crate::IDLE_TIMEOUT_SECS);
         let idle = (call.as_ref()).map_or(generic, |(deadline, _)| deadline.allowance());
-        let mut child = self.spawn_child(&request.cwd, &profile_env)?;
+        let mut child = self.spawn_child(&request.cwd, &profile_env, named.as_ref())?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
         // The child rides INSIDE the stream: dropping the stream, once the session completed or
         // at any point before, ends the child and its whole group — the cancel-safety
@@ -1017,7 +1083,11 @@ impl SpawnedHarness {
         let (completion, marks) = (self.completion, call.map(|(_, marks)| marks));
         let meta = self.session_meta();
         let folder = self.session_folder(&profile_env);
-        let start = start.map(|start| start.with_session_folder(folder));
+        let start = start.map(|start| {
+            start
+                .with_session_folder(folder)
+                .with_named_profile(named.map(|named| (named.option, named.name)))
+        });
         let session = crate::client::drive_profile(
             stdout, stdin, request, idle, completion, marks, meta, start,
         );
@@ -1127,7 +1197,7 @@ impl SpawnedHarness {
         timeout: std::time::Duration,
     ) -> Result<crate::SessionOffer, HarnessError> {
         let (start, profile_env) = self.prove().await?;
-        let mut child = self.spawn_child(cwd, &profile_env)?;
+        let mut child = self.spawn_child(cwd, &profile_env, None)?;
         let (stdout, stdin) = take_session_pipes(&mut child)?;
         // Held until the offer is read or this future is dropped: the group goes with it.
         let _session = SessionGroup::of(child);
@@ -1600,7 +1670,8 @@ else:
         let adapter =
             HarnessAdapter::new("ghost", "/nonexistent/ghost-bin-2026").expect("id is fine");
         let spawned = SpawnedHarness::new(adapter);
-        let err = (spawned.spawn_child(&std::env::temp_dir(), &[])).expect_err("no such binary");
+        let err =
+            (spawned.spawn_child(&std::env::temp_dir(), &[], None)).expect_err("no such binary");
         let HarnessError::Unavailable { reason } = &err else {
             panic!("an absent binary is Unavailable, got {err:?}");
         };
@@ -1831,3 +1902,8 @@ mod antigravity_request_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod antigravity_seat_tests;
+/// A named profile on a real process: the Antigravity row's `--agent` launch, and every
+/// refusal before any process of the seat starts.
+#[cfg(test)]
+#[cfg(unix)]
+mod named_profile_tests;

@@ -566,6 +566,162 @@ mod seats {
         assert_eq!(plan.seat.as_deref(), Some("claude-code"));
         assert_eq!(plan.pin.as_deref(), Some("claude-code"));
     }
+
+    fn antigravity(profile: &str) -> AccessRequirement {
+        AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_protocol(Some(AccessProtocol::Acp))
+            .with_fallback(Some(AccessFallback::None))
+            .with_profile(Some(profile.into()))
+    }
+
+    /// A named profile on the Antigravity seat is admitted: its launch runs one. The name
+    /// joins the resume identity, so a resume under another profile re-runs the task.
+    #[test]
+    fn a_named_profile_rides_the_antigravity_seat_and_joins_the_resume_identity() {
+        let probes = vec![harness_probe("antigravity", &["antigravity"], true, true)];
+        let needs = [agent("gemini/gemini-3-pro")];
+        let plan = plan(&needs, &probes, None, &antigravity("brief"));
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        assert_eq!(plan.seat.as_deref(), Some("antigravity"));
+        let lane = plan.lane("gemini/gemini-3-pro").expect("admitted");
+        assert_eq!(lane.plan.chosen, AccessClass::Harness);
+        assert_eq!(
+            lane.plan.requirement.as_deref(),
+            Some(&antigravity("brief"))
+        );
+        assert_eq!(
+            plan.resume_pin().as_deref(),
+            Some("run.access[via=antigravity;protocol=acp;profile=brief]")
+        );
+    }
+
+    /// With `protocol` omitted a profile selects `acp`: it rides the seat a route names, and
+    /// the requirement the lane carries keeps the author's words, the protocol unwritten.
+    #[test]
+    fn a_named_profile_with_no_protocol_selects_acp() {
+        let probes = vec![
+            api_probe("gemini", true),
+            harness_probe("antigravity", &["antigravity"], true, true),
+        ];
+        let req = AccessRequirement::new()
+            .with_via(Some("antigravity".into()))
+            .with_profile(Some("brief".into()));
+        let plan = plan(&[agent("gemini/gemini-3-pro")], &probes, None, &req);
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        assert_eq!(plan.seat.as_deref(), Some("antigravity"));
+        let lane = plan.lane("gemini/gemini-3-pro").expect("admitted");
+        assert_eq!(lane.plan.chosen, AccessClass::Harness);
+        assert_eq!(
+            lane.plan.requirement.as_deref().and_then(|r| r.protocol),
+            None,
+            "the author wrote no protocol"
+        );
+    }
+
+    /// A route that runs no named profile refuses before task 1 (NIKA-1800), naming the
+    /// field and the name, judged on the file alone: neither the seat that defines the name
+    /// nor the route's own default stands in (spec conformance `034`).
+    #[test]
+    fn a_named_profile_on_a_route_that_runs_none_refuses_before_task_1() {
+        let probes = vec![
+            harness_probe("codex", &["openai"], true, true),
+            harness_probe("antigravity", &["antigravity"], true, true),
+        ];
+        let req = codex_route().with_profile(Some("brief".into()));
+        let plan = plan(&[agent("openai/gpt-5.5")], &probes, None, &req);
+        let (code, message) = refusal(&plan);
+        assert_eq!(code, "1800");
+        assert_eq!(
+            message,
+            "the route `codex` runs no named profile, so `run.access.profile: brief` cannot be \
+             honored — a named profile runs on antigravity over `acp`; remove the key to run \
+             the route's default (nothing ran)"
+        );
+        assert_eq!(plan.seat, None);
+        // An API provider named as the route refuses the same way.
+        let api = AccessRequirement::new()
+            .with_via(Some("openai".into()))
+            .with_profile(Some("brief".into()));
+        let (code, message) = refusal(&plan_for_api(&api));
+        assert_eq!(code, "1800");
+        assert!(
+            message.contains("the route `openai` runs no named profile")
+                && message.contains("run.access.profile: brief"),
+            "{message}"
+        );
+    }
+
+    fn plan_for_api(req: &AccessRequirement) -> ExecutionAccessPlan {
+        plan(
+            &[agent("openai/gpt-5.5")],
+            &[api_probe("openai", true)],
+            None,
+            req,
+        )
+    }
+
+    /// An `infer:` task beside a profile is refused at admission, on the seat that runs one:
+    /// its one-shot runs no named profile, and the refusal never waits for dispatch.
+    #[test]
+    fn an_infer_task_beside_a_profile_refuses_before_task_1() {
+        let probes = vec![harness_probe("antigravity", &["antigravity"], true, true)];
+        let needs = [agent("gemini/gemini-3-pro"), infer("gemini/gemini-3-pro")];
+        let plan = plan(&needs, &probes, None, &antigravity("brief"));
+        let (code, message) = refusal(&plan);
+        assert_eq!(code, "1800");
+        assert_eq!(
+            message,
+            "`run.access.profile: brief` runs for an agent session, and an `infer:` task's \
+             one-shot runs no named profile — make those tasks `agent:`, or move them to a \
+             child workflow that declares no profile (nothing ran)"
+        );
+        assert_eq!(plan.seat, None);
+    }
+
+    /// An operator pin meets a profile declared alone: a seat pin that runs no named profile
+    /// refuses on the plan (NIKA-1800), and a pin that `acp` does not admit is refused as a
+    /// contradiction of the file (NIKA-1801) whose witness names the profile.
+    #[test]
+    fn an_operator_pin_meets_a_profile_declared_alone() {
+        let probes = vec![
+            api_probe("openai", true),
+            harness_probe("codex", &["openai"], true, true),
+        ];
+        let req = AccessRequirement::new().with_profile(Some("brief".into()));
+        let needs = [agent("openai/gpt-5.5")];
+        let (code, message) = refusal(&plan(&needs, &probes, Some("codex"), &req));
+        assert_eq!(code, "1800");
+        assert!(
+            message.contains("the route `codex` runs no named profile")
+                && message.contains("run.access.profile: brief"),
+            "{message}"
+        );
+        let (code, message) = refusal(&plan(&needs, &probes, Some("openai"), &req));
+        assert_eq!(code, "1801");
+        assert!(
+            message.contains("`--access openai` reaches api")
+                && message.contains("`run.access.profile: brief` (which selects `acp`)")
+                && message.contains("nothing ran"),
+            "{message}"
+        );
+    }
+
+    /// A profile declared alone selects `acp`, so the seat the resolver chooses must run a
+    /// named profile: a codex seat refuses on the plan, never running its default.
+    #[test]
+    fn a_profile_alone_refuses_on_a_seat_that_runs_none() {
+        let probes = vec![harness_probe("codex", &["openai"], true, true)];
+        let req = AccessRequirement::new().with_profile(Some("brief".into()));
+        let plan = plan(&[agent("openai/gpt-5.5")], &probes, None, &req);
+        let (code, message) = refusal(&plan);
+        assert_eq!(code, "1800");
+        assert!(
+            message.contains("the route `codex` runs no named profile")
+                && message.contains("run.access.profile: brief"),
+            "{message}"
+        );
+    }
 }
 
 fn api_route(via: &str) -> AccessRequirement {

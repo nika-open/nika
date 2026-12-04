@@ -24,10 +24,17 @@
 //!   measured binding and a direct CLI one-shot each refuse before task 1.
 //!   Whether the session offers the tier for the selected model is the live
 //!   session's judgment, before its first prompt.
+//! - A declared profile selects `acp` when no protocol is declared, and rides
+//!   only a seat with a measured way to run a named profile
+//!   ([`ProfileBinding`]): any other route refuses before task 1, judged on
+//!   the file alone where it names the route, and on the resolved plan
+//!   otherwise. An `infer:` task beside a profile refuses too: its one-shot
+//!   runs no named profile. Whether the application defines the name is the
+//!   seat's own fact at launch.
 
 use nika_types::access::{
-    AccessClass, AccessPlan, AccessProtocol, AccessRequirement, HarnessRuntime, ServiceTier,
-    ServiceTierBinding,
+    AccessClass, AccessPlan, AccessProtocol, AccessRequirement, HarnessRuntime, ProfileBinding,
+    ServiceTier, ServiceTierBinding,
 };
 
 use super::{ExecutionAccessPlan, LaneVerdict, ModelNeed, resolve_execution_plan_for};
@@ -53,7 +60,11 @@ pub fn resolve_execution_plan_declared(
     let Some(req) = requirement else {
         return resolve_execution_plan_for(needs, probes, pin, verbs);
     };
-    let route = match route_for(req, pin, probes) {
+    let route = profile_beside_infer(req, needs, verbs).map_or_else(
+        || route_for(req, pin, probes),
+        |message| Err(PinRefusal::NoPath { message }),
+    );
+    let route = match route {
         Ok(route) => route,
         Err(refusal) => {
             return ExecutionAccessPlan::new(
@@ -179,7 +190,7 @@ fn lane_or_refusal(
 /// The route token a requirement names on its own: its `via`, else the
 /// class its declared protocol admits.
 pub(super) fn route_of(req: &AccessRequirement) -> Option<&str> {
-    req.via.as_deref().or(match req.protocol {
+    req.via.as_deref().or(match req.effective_protocol() {
         Some(AccessProtocol::Acp) => Some(AccessClass::Harness.as_str()),
         Some(AccessProtocol::Api) => Some(AccessClass::Api.as_str()),
         // `#[non_exhaustive]` · an unknown protocol selects no route.
@@ -196,6 +207,16 @@ fn route_for(
     probes: &[ProviderProbe],
 ) -> Result<Option<String>, PinRefusal> {
     if let Some(via) = req.via.as_deref() {
+        // A route the file names that runs no named profile refuses on the file alone,
+        // whatever this machine offers: its default never runs in the profile's place.
+        if let Some(profile) = req.profile.as_deref()
+            && !CLASS_WORDS.contains(&via)
+            && ProfileBinding::for_seat(via).is_none()
+        {
+            return Err(PinRefusal::NoPath {
+                message: unbound_profile(via, profile),
+            });
+        }
         if CLASS_WORDS.contains(&via) {
             return Err(PinRefusal::UnknownToken {
                 message: format!(
@@ -208,14 +229,15 @@ fn route_for(
         }
         // A route the declared protocol can never reach is the file's own
         // contradiction, judged before (and whatever) this machine offers.
-        if let (Some(protocol), Some(class)) = (req.protocol, static_class(via))
+        if let (Some(protocol), Some(class)) = (req.effective_protocol(), static_class(via))
             && !protocol.admits(class)
         {
             return Err(PinRefusal::NoPath {
                 message: format!(
-                    "the workflow declares `run.access.via: {via}`, reached as {}, and \
-                     `run.access.protocol: {protocol}` does not admit it — {} (nothing ran)",
+                    "the workflow declares `run.access.via: {via}`, reached as {}, and {} does \
+                     not admit it — {} (nothing ran)",
                     class.as_str(),
+                    protocol_words(req, protocol),
                     protocol_teaching(protocol)
                 ),
             });
@@ -231,7 +253,7 @@ fn route_for(
             _ => Ok(Some(via.to_owned())),
         };
     }
-    let Some(protocol) = req.protocol else {
+    let Some(protocol) = req.effective_protocol() else {
         return Ok(pin.map(str::to_owned));
     };
     match pin {
@@ -239,10 +261,11 @@ fn route_for(
             Some(class) if protocol.admits(class) => Ok(Some(flag.to_owned())),
             class => Err(PinRefusal::PinUnsatisfied {
                 message: format!(
-                    "`--access {flag}` reaches {} and the workflow's `run.access.protocol: \
-                     {protocol}` does not admit it — an explicit selection is never silently \
-                     replaced; drop the flag or change the file (nothing ran)",
-                    class.map_or("an unknown path", AccessClass::as_str)
+                    "`--access {flag}` reaches {} and the workflow's {} does not admit it — an \
+                     explicit selection is never silently replaced; drop the flag or change \
+                     the file (nothing ran)",
+                    class.map_or("an unknown path", AccessClass::as_str),
+                    protocol_words(req, protocol)
                 ),
             }),
         },
@@ -276,10 +299,10 @@ fn attribute(req: &AccessRequirement, pin: Option<&str>, refusal: PinRefusal) ->
     if pin.is_some() {
         return refusal;
     }
-    let origin = match (&req.via, req.protocol) {
+    let origin = match (&req.via, req.effective_protocol()) {
         (Some(via), _) => format!("the workflow declares `run.access.via: {via}`"),
         (None, Some(protocol)) => {
-            format!("the workflow declares `run.access.protocol: {protocol}`")
+            format!("the workflow declares {}", protocol_words(req, protocol))
         }
         (None, None) => return refusal,
     };
@@ -312,14 +335,15 @@ fn role_refusal(
     needs: &[ModelNeed],
     verbs: VerbNeeds,
 ) -> Option<String> {
-    if let Some(protocol) = req.protocol {
+    if let Some(protocol) = req.effective_protocol() {
         for (model, lane) in plan.admitted() {
             if !protocol.admits(lane.plan.chosen) {
                 return Some(format!(
-                    "`{model}` resolves to `{}` ({}) and the workflow's `run.access.protocol: \
-                     {protocol}` does not admit it — {} (nothing ran)",
+                    "`{model}` resolves to `{}` ({}) and the workflow's {} does not admit it — \
+                     {} (nothing ran)",
                     lane.plan.access,
                     lane.plan.chosen.as_str(),
+                    protocol_words(req, protocol),
                     protocol_teaching(protocol)
                 ));
             }
@@ -329,21 +353,28 @@ fn role_refusal(
             && !protocol.admits(class)
         {
             return Some(format!(
-                "the route `{route}` is reached as {} and the workflow's \
-                 `run.access.protocol: {protocol}` does not admit it — {} (nothing ran)",
+                "the route `{route}` is reached as {} and the workflow's {} does not admit it \
+                 — {} (nothing ran)",
                 class.as_str(),
+                protocol_words(req, protocol),
                 protocol_teaching(protocol)
             ));
         }
     }
+    if let Some(profile) = req.profile.as_deref()
+        && let Some(witness) = profile_refusal(plan, profile)
+    {
+        return Some(witness);
+    }
     let infer = verbs.infer || needs.iter().any(|n| n.infer);
     if infer && let Some(seat) = plan.seat.as_deref() {
-        if req.protocol == Some(AccessProtocol::Acp) {
+        if req.effective_protocol() == Some(AccessProtocol::Acp) {
             if let Err(witness) = acp_one_shot(seat) {
                 return Some(format!(
-                    "`infer:` tasks cannot ride `{seat}` under `run.access.protocol: acp`: \
-                     {witness} — a direct CLI never satisfies `acp`; run these tasks as \
-                     `agent:` on this route, or declare an API route (nothing ran)"
+                    "`infer:` tasks cannot ride `{seat}` under {}: {witness} — a direct CLI \
+                     never satisfies `acp`; run these tasks as `agent:` on this route, or \
+                     declare an API route (nothing ran)",
+                    protocol_words(req, AccessProtocol::Acp)
                 ));
             }
         } else if let Some(effort) = req.effort.as_deref() {
@@ -356,7 +387,7 @@ fn role_refusal(
         }
     }
     if let Some(tier) = req.service_tier {
-        let direct_infer = infer && req.protocol != Some(AccessProtocol::Acp);
+        let direct_infer = infer && req.effective_protocol() != Some(AccessProtocol::Acp);
         if let Some(witness) = tier_refusal(plan, tier, direct_infer) {
             return Some(witness);
         }
@@ -405,6 +436,67 @@ fn tier_refusal(
         ));
     }
     None
+}
+
+/// A profile beside an `infer:` task, refused on the file alone, before any route is resolved:
+/// an `infer:` one-shot runs no named profile (the spawner refuses one too), and the refusal
+/// stays at the run level whatever seat a route resolves to, never moving to dispatch.
+fn profile_beside_infer(
+    req: &AccessRequirement,
+    needs: &[ModelNeed],
+    verbs: VerbNeeds,
+) -> Option<String> {
+    let profile = req.profile.as_deref()?;
+    (verbs.infer || needs.iter().any(|n| n.infer)).then(|| {
+        format!(
+            "`run.access.profile: {profile}` runs for an agent session, and an `infer:` task's \
+             one-shot runs no named profile — make those tasks `agent:`, or move them to a \
+             child workflow that declares no profile (nothing ran)"
+        )
+    })
+}
+
+/// The named-profile law over the resolved plan: a profile rides only a seat with a measured
+/// way to run one ([`ProfileBinding`]). A provider lane runs no application, and a seat with
+/// no binding would run its default in the profile's place; each refuses here.
+fn profile_refusal(plan: &ExecutionAccessPlan, profile: &str) -> Option<String> {
+    plan.admitted().find_map(|(model, lane)| {
+        let route = lane.plan.access.as_str();
+        if !matches!(lane.plan.chosen, AccessClass::Harness) {
+            return Some(format!(
+                "`{model}` resolves to `{route}` ({}), which runs no agent application, so \
+                 `run.access.profile: {profile}` cannot be honored — a named profile runs on {} \
+                 over `acp` (nothing ran)",
+                lane.plan.chosen.as_str(),
+                ProfileBinding::seats().join(" · ")
+            ));
+        }
+        ProfileBinding::for_seat(route)
+            .is_none()
+            .then(|| unbound_profile(route, profile))
+    })
+}
+
+/// The refusal of a named profile on a route with no measured way to run one, naming the
+/// field, the name and the routes that run one.
+fn unbound_profile(route: &str, profile: &str) -> String {
+    format!(
+        "the route `{route}` runs no named profile, so `run.access.profile: {profile}` cannot be \
+         honored — a named profile runs on {} over `acp`; remove the key to run the route's \
+         default (nothing ran)",
+        ProfileBinding::seats().join(" · ")
+    )
+}
+
+/// How the file holds the run to `protocol`, in its own words: the declared key, or the
+/// profile that selects `acp` when no protocol is declared.
+fn protocol_words(req: &AccessRequirement, protocol: AccessProtocol) -> String {
+    match (req.protocol, req.profile.as_deref()) {
+        (None, Some(profile)) => {
+            format!("`run.access.profile: {profile}` (which selects `{protocol}`)")
+        }
+        _ => format!("`run.access.protocol: {protocol}`"),
+    }
 }
 
 fn protocol_teaching(protocol: AccessProtocol) -> &'static str {

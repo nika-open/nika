@@ -55,6 +55,7 @@
 //!     protocol: acp       # acp | api
 //!     fallback: none      # the only value: an explicit selection is exact
 //!     service_tier: fast  # standard | fast: the language's words, not a route's
+//!     profile: draw       # a profile the application itself defines · acp only
 //!   reasoning:
 //!     effort: high        # the route's NATIVE value, verbatim
 //! ```
@@ -157,6 +158,10 @@ pub struct RunAccess {
     /// `service_tier:` — `standard` | `fast` (absent keeps the route's own
     /// default tier, which is not `standard`).
     pub service_tier: Option<ServiceTier>,
+    /// `profile:` — a named profile the agent application itself defines,
+    /// verbatim (kebab-case, shape-checked at parse; absent runs the
+    /// application's default profile).
+    pub profile: Option<String>,
 }
 
 impl RunAccess {
@@ -174,6 +179,7 @@ impl RunAccess {
             protocol,
             fallback,
             service_tier: None,
+            profile: None,
         }
     }
 
@@ -181,6 +187,13 @@ impl RunAccess {
     #[must_use]
     pub const fn with_service_tier(mut self, service_tier: Option<ServiceTier>) -> Self {
         self.service_tier = service_tier;
+        self
+    }
+
+    /// Attach the authored `profile:`.
+    #[must_use]
+    pub fn with_profile(mut self, profile: Option<String>) -> Self {
+        self.profile = profile;
         self
     }
 }
@@ -264,6 +277,7 @@ impl RunDecl {
                 .with_protocol(access.protocol)
                 .with_fallback(access.fallback)
                 .with_service_tier(access.service_tier)
+                .with_profile(access.profile)
                 .with_effort(self.reasoning.as_ref().and_then(|r| r.effort.clone())),
         )
     }
@@ -505,6 +519,50 @@ mod tests {
             .expect("declared");
         assert!(!alone.selects_path(), "a tier alone keeps today's route");
         assert_eq!(alone.identity(), "service_tier=standard");
+    }
+
+    /// A declared profile reaches the requirement verbatim; alone it selects
+    /// `acp` for resolution while the requirement keeps the author's words.
+    #[test]
+    fn a_declared_profile_is_projected_and_an_omitted_one_is_not() {
+        let omitted = RunDecl::default()
+            .with_access(Some(RunAccess::new(
+                Some("antigravity".to_owned()),
+                None,
+                None,
+            )))
+            .access_requirement()
+            .expect("declared");
+        assert_eq!(omitted.profile, None);
+        assert_eq!(omitted.identity(), "via=antigravity");
+        let named = RunDecl::default()
+            .with_access(Some(
+                RunAccess::new(
+                    Some("antigravity".to_owned()),
+                    Some(AccessProtocol::Acp),
+                    None,
+                )
+                .with_profile(Some("draw".to_owned())),
+            ))
+            .access_requirement()
+            .expect("declared");
+        assert_eq!(named.profile.as_deref(), Some("draw"));
+        assert_eq!(
+            named.identity(),
+            "via=antigravity;protocol=acp;profile=draw"
+        );
+        let alone = RunDecl::default()
+            .with_access(Some(
+                RunAccess::default().with_profile(Some("draw".to_owned())),
+            ))
+            .access_requirement()
+            .expect("declared");
+        assert_eq!(
+            alone.protocol, None,
+            "the requirement keeps the author's words"
+        );
+        assert_eq!(alone.effective_protocol(), Some(AccessProtocol::Acp));
+        assert!(alone.selects_path(), "a profile alone selects acp");
     }
 
     #[test]

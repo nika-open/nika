@@ -62,7 +62,15 @@ Two derived facts the engine computes and no author writes:
   each is judged by `permits.fs.read` before it is opened, and at run each
   read's decision writes one `permit_checked` frame
   ([17](./17-trace.md#the-permit-witness-normative--required--nep-0007)); a
-  secret in one of its entries is the `agent` sink's.
+  secret in one of its entries is the `agent` sink's. The images an
+  `agent:` task's `images:` takes from its seat's session folder
+  ([02 §Harness images](./02-verbs.md#harness-images--images-normative))
+  are the session's output, not a read of the task: no `fs.read` grant
+  admits or refuses them, the read writes no `permit_checked` frame, and
+  only their `save:` is an effect, an `fs` write. The read's confinement is
+  its boundary: a session id of one plain path component, no symbolic link
+  followed, no subfolder entered, no file whose link count is not 1, and
+  only the files new to the turn.
 - **The workflow's needed boundary** — the union of its tasks' required
   effects, as a `permits:` block (`nika check --infer-permits` prints
   it; the round-trip law holds: the inferred block re-checks clean).

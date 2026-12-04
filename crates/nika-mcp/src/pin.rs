@@ -53,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use nika_check::mcp_roles::McpToolRoles;
-use nika_kernel::ai::text::{invisible, shown};
+use nika_kernel::ai::text::{refused_in_a_name, shown};
 use nika_runtime::sandbox_select::{SandboxPolicy, SandboxPolicyParseError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,8 +81,8 @@ const PIN_FORMAT_VERSION: u32 = 1;
 /// write exactly as before.
 const FULL_PIN_FORMAT_VERSION: u32 = 2;
 
-/// The longest tool name a listing may carry, in characters (MCP 2025-11-25
-/// names a tool in 1 to 128 characters).
+/// The longest tool name a listing may carry, in code points (Unicode scalar
+/// values: MCP 2025-11-25 names a tool in 1 to 128 characters).
 const MAX_TOOL_NAME_CHARS: usize = 128;
 
 /// One tool definition exactly as `tools/list` served it — the pinned unit.
@@ -288,21 +288,24 @@ impl McpToolDef {
     }
 }
 
-/// Refuse a tool name that could steer a terminal, forge a row or hide what
-/// it says, in every listing, stdio and remote: longer than
-/// [`MAX_TOOL_NAME_CHARS`] characters, or holding a control (C0, DEL, C1), an
-/// invisible (format) or a whitespace character. The name is quoted through
-/// `bounded`, which escapes each of them; nothing is pinned from it.
+/// Refuse a tool name the spec's name set refuses, in every listing, stdio and
+/// remote, and nothing more: an empty name, a name longer than
+/// [`MAX_TOOL_NAME_CHARS`] code points (Unicode scalar values), or one
+/// holding a code point of `Cc`, `White_Space`, `Cf` or
+/// `Default_Ignorable_Code_Point` at Unicode 16.0 ([`refused_in_a_name`],
+/// pinned to that version, never the toolchain's own tables). The name is
+/// quoted through `bounded`, which escapes each of them; nothing is pinned
+/// from it.
 fn vet_tool_name(server: &str, index: usize, name: &str) -> Result<(), PinError> {
     let too_long = name.chars().count() > MAX_TOOL_NAME_CHARS;
-    let unseen = (name.chars()).any(|c| c.is_control() || c.is_whitespace() || invisible(c));
-    if too_long || unseen {
+    let refused = name.chars().any(refused_in_a_name);
+    if name.is_empty() || too_long || refused {
         return Err(PinError::Malformed {
             server: server.to_owned(),
             why: format!(
                 "tools/list entry #{index} has a name this engine refuses, {}: a tool name holds \
-                 at most {MAX_TOOL_NAME_CHARS} characters, none of them a control, format or \
-                 whitespace character",
+                 1 to {MAX_TOOL_NAME_CHARS} code points, none of them a control, whitespace, \
+                 format or default-ignorable character (Unicode 16.0)",
                 crate::session::bounded(&Value::String(name.to_owned()))
             ),
         });
@@ -1246,6 +1249,7 @@ pub(crate) fn rfc3339_utc(epoch: u64) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
+    use nika_kernel::ai::text::invisible;
     use serde_json::json;
 
     use super::*;
@@ -1375,6 +1379,76 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// The spec's name set, exactly: an empty name and a name holding U+2065
+    /// (unassigned, yet `Default_Ignorable_Code_Point`) or a Hangul filler are
+    /// refused (NIKA-MCP-002) on every listing; a name with an ordinary
+    /// non-ASCII letter, or with a sign outside the set, is a name.
+    #[test]
+    fn a_tool_name_is_judged_by_exactly_the_spec_set() {
+        for name in [
+            "",
+            "re\u{2065}ad",
+            "\u{3164}",
+            "tag\u{e0080}",
+            "nel\u{85}x",
+            "no\u{a0}break",
+            "wide\u{3000}space",
+        ] {
+            let tools = json!([{ "name": name }]);
+            for (shape, refused) in [
+                ("stdio", McpToolDef::from_list_value("s", &tools)),
+                ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+            ] {
+                let err = refused.expect_err(shape);
+                assert_eq!(err.code(), Some("NIKA-MCP-002"), "{shape} {name:?}: {err}");
+                assert!(
+                    err.to_string()
+                        .contains("entry #0 has a name this engine refuses"),
+                    "{shape} {name:?}: {err}"
+                );
+            }
+        }
+        for name in [
+            "café",
+            "résumé_docs",
+            "Ω-search",
+            "東京.lookup",
+            "search~v2",
+        ] {
+            let tools = json!([{ "name": name }]);
+            let stdio = McpToolDef::from_list_value("s", &tools).expect(name);
+            let remote = McpToolDef::from_remote_list_value("s", &tools).expect(name);
+            assert_eq!(stdio[0].name, name);
+            assert_eq!(remote[0].name, name);
+        }
+    }
+
+    /// The length bound counts code points (Unicode scalar values), never
+    /// bytes or UTF-16 units: 128 three-byte CJK letters or 128 emoji outside
+    /// the BMP are a name, 129 letters are not.
+    #[test]
+    fn the_tool_name_bound_counts_code_points() {
+        let accepted = ["\u{6771}".repeat(128), "\u{1f600}".repeat(128)];
+        for name in &accepted {
+            let tools = json!([{ "name": name }]);
+            for (shape, listed) in [
+                ("stdio", McpToolDef::from_list_value("s", &tools)),
+                ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+            ] {
+                let listed = listed.expect(shape);
+                assert_eq!(listed[0].name.chars().count(), 128, "{shape}");
+            }
+        }
+        let tools = json!([{ "name": "\u{6771}".repeat(129) }]);
+        for (shape, refused) in [
+            ("stdio", McpToolDef::from_list_value("s", &tools)),
+            ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+        ] {
+            let err = refused.expect_err(shape);
+            assert_eq!(err.code(), Some("NIKA-MCP-002"), "{shape}: {err}");
+        }
     }
 
     /// A committed lockfile whose keys carry an OSC 52 clipboard write or a

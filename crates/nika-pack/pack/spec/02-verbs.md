@@ -512,12 +512,18 @@ an entry that is not an object with a string `name`, or a name
 listed twice, on one page or across pages. The bounds are the
 engine's.
 
-A tool's name is shown to the operator and kept in the pins, so a
-name holding a control character (Unicode category Cc), a format
-character (category Cf) or a `White_Space` character, or longer than
-the engine's bound, is refused the same way (`NIKA-MCP-002`), for
-every server, and nothing is pinned. The engine's bound is at least
-128 characters, so a name MCP allows is never refused for its length.
+A tool's name is shown to the operator and kept in the pins. A name
+is a string of Unicode scalar values; anything else is not a string
+`name`. An empty name, a name holding a control character (general
+category Cc), a `White_Space` character, a format character (general
+category Cf) or a `Default_Ignorable_Code_Point`, each property taken
+at Unicode 16.0, or a name longer than the engine's bound, is refused
+the same way (`NIKA-MCP-002`), for every server, and nothing is
+pinned. An engine refuses a name for its characters or its length on
+exactly this set, no more; a name listed twice and a name that echoes
+a credential are other refusals. The bound counts code points
+(Unicode scalar values) and is at least 128, so a name MCP allows is
+never refused for its length.
 A server already approved that lists such a name fails to connect
 until it renames the tool.
 

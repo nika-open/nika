@@ -1026,9 +1026,12 @@ fn quoted_question(message: &str) -> Option<String> {
 /// The run's fold of received words (`nika_kernel::ai::text::invisible`)
 /// drops every one of them, so a notice line the run recorded prints here; a
 /// test on each side pins the same sample list. `nika doctor --seats` and
-/// `nika mcp approve` clean what they print with that kernel fold
-/// (`nika_kernel::ai::text::shown`), whose set holds every character of this
-/// table and the variation selectors besides.
+/// `nika mcp approve` clean what they print with the kernel's `shown`, which
+/// masks every control character and every character of
+/// `nika_kernel::ai::text::invisible`; that set is exactly the format and
+/// default-ignorable characters of Unicode 16.0.0: every character of this
+/// table, and the variation selectors, Hangul fillers, Khmer inherent vowels
+/// and reserved default-ignorable code points besides.
 #[must_use]
 pub fn is_format_char(c: char) -> bool {
     matches!(

@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::def::ListedRest;
-use super::{McpToolDef, PINS_FORMAT, PINS_PATH, PinError, ServerDrift, ToolDrift};
+use super::{
+    McpToolDef, PINS_FORMAT, PINS_PATH, PinError, RoleDeclarations, ServerDrift, ToolDrift,
+};
 
 /// One pinned tool entry — the pin AND the approved snapshot (the snapshot
 /// is what makes the drift diff name the changed field).
@@ -63,9 +65,6 @@ impl ToolPin {
         self.title.is_some() || self.output_schema.is_some() || self.annotations.is_some()
     }
 }
-
-/// The roles an operator declares at approval, by tool name.
-pub type RoleDeclarations = BTreeMap<String, McpToolRoles>;
 
 /// One server's lockfile entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]

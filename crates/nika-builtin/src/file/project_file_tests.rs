@@ -29,14 +29,21 @@ use crate::{Args, FsBoundary, WithheldFile};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// A volume that opens a name ending in dots as the name without them, and keeps the name as
-/// written in a canonical path: every operation reaches the host disk under the name it opens.
+/// A volume that opens a name ending in dots as the name without them, and [`TWIN`] as the
+/// project file of its folder, and keeps the name as written in a canonical path: every
+/// operation reaches the host disk under the name it opens.
 struct TrailingDots;
 
-/// `path` as [`TrailingDots`] opens it: its last name without trailing dots.
+/// A name no name rule refuses, that [`TrailingDots`] opens as `nika.yaml`: any other name a
+/// volume may open as the project file.
+const TWIN: &str = "twin";
+
+/// `path` as [`TrailingDots`] opens it: its last name without trailing dots, and [`TWIN`] as
+/// `nika.yaml`.
 fn opened(path: &Path) -> PathBuf {
     let name = path.file_name().and_then(|name| name.to_str());
     match name.map(|name| name.trim_end_matches('.')) {
+        Some(TWIN) => path.with_file_name("nika.yaml"),
         Some(folded) if !folded.is_empty() => path.with_file_name(folded),
         _ => path.to_path_buf(),
     }
@@ -340,6 +347,90 @@ async fn a_kept_file_is_not_created_under_another_name() {
     let written = super::write(&JudgedFs::new(&TrailingDots, &open), &args(call)).await;
     assert!(written.is_ok(), "{written:?}");
     assert_eq!(scratch.names(".nika"), ["STATE.JSON"]);
+}
+
+/// A name no name rule refuses, that the volume opens as the project file of its folder, is
+/// judged on the file the write created: the project file so created is removed, in every
+/// project.
+#[tokio::test]
+async fn a_project_file_created_under_another_name_is_removed() {
+    for connections in [true, false] {
+        let scratch = Scratch::new();
+        let fence = boundary(&scratch, connections);
+        let call = json!({ "path": scratch.at(&format!("sub/{TWIN}")), "content": "x" });
+        let refused = super::write(&JudgedFs::new(&TrailingDots, &fence), &args(call)).await;
+        assert!(
+            matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+                && failure.message.contains("created the same file as")
+                && failure.message.contains("sub/nika.yaml")
+                && failure.message.contains("the created file was removed")),
+            "connections {connections}: {refused:?}"
+        );
+        assert_eq!(
+            scratch.names("sub"),
+            Vec::<String>::new(),
+            "nothing is left"
+        );
+    }
+}
+
+/// A file named as an MCP file outside a `.nika` folder is an ordinary file's, in every project.
+#[tokio::test]
+async fn an_mcp_file_name_outside_its_folder_is_written() {
+    for connections in [true, false] {
+        let scratch = Scratch::new();
+        let fence = boundary(&scratch, connections);
+        let call = json!({ "path": scratch.at("sub/mcp_pins.json"), "content": "{}" });
+        let written = super::write(&JudgedFs::new(&TokioFs, &fence), &args(call)).await;
+        assert!(written.is_ok(), "connections {connections}: {written:?}");
+        assert_eq!(scratch.bytes("sub/mcp_pins.json"), b"{}");
+    }
+}
+
+/// A long s (U+017F) in an MCP file name is read as `s`, as APFS opens it: refused by its name
+/// before the write, in every project, and nothing is created.
+#[tokio::test]
+async fn a_long_s_in_an_mcp_file_name_is_read_as_s() {
+    for connections in [true, false] {
+        let scratch = Scratch::new();
+        scratch.dir(".nika");
+        let fence = boundary(&scratch, connections);
+        for name in [".nika/mcp_pin\u{17F}.json", ".nika/mcp_\u{17F}ervers.json"] {
+            let call = json!({ "path": scratch.at(name), "content": "{}" });
+            let refused = super::write(&JudgedFs::new(&TokioFs, &fence), &args(call)).await;
+            assert!(
+                matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+                    && failure.message.contains("is named as `.nika/mcp_")),
+                "{name:?} (connections {connections}): {refused:?}"
+            );
+        }
+        assert_eq!(
+            scratch.names(".nika"),
+            Vec::<String>::new(),
+            "nothing is created"
+        );
+    }
+}
+
+/// An MCP file of a `.nika` folder keeps its bytes under another name of the same file (a hard
+/// link), in every project: refused before the write.
+#[tokio::test]
+async fn an_mcp_file_keeps_its_bytes_under_another_name() {
+    let scratch = Scratch::new();
+    scratch.dir(".nika");
+    scratch.put(".nika/mcp_pins.json", b"{\"pins\":{}}");
+    let linked = std::fs::hard_link(scratch.at(".nika/mcp_pins.json"), scratch.at(".nika/alias")); // seam-bypass-ok: test scratch.
+    linked.expect("HARNESS_INVALID: a second name of the MCP file");
+    let fence = FsBoundary::unbounded();
+    let call = json!({ "path": scratch.at(".nika/alias"), "content": "{}" });
+    let refused = super::write(&JudgedFs::new(&TokioFs, &fence), &args(call)).await;
+    assert!(
+        matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+            && failure.message.contains("opens the same file as")
+            && failure.message.contains(".nika/mcp_pins.json")),
+        "{refused:?}"
+    );
+    assert_eq!(scratch.bytes(".nika/mcp_pins.json"), b"{\"pins\":{}}");
 }
 
 /// A folder reached through a link is judged in its canonical path: a credential file the

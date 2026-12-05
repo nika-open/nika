@@ -78,10 +78,13 @@ pub const FILE_NAMES: &[&str] = &[FILE_NAME];
 /// Whether `name` is a project-file name, in any letter case, Unicode included: a
 /// case-insensitive volume opens `NIKA.YAML` as `nika.yaml`, and macOS's APFS also opens
 /// `ni\u{212A}a.yaml` (KELVIN SIGN) as `nika.yaml`. Compared by Unicode lowercase, which maps
-/// U+212A to `k`.
+/// U+212A to `k`, with U+017F (LATIN SMALL LETTER LONG S) read as `s`, as APFS opens it.
 #[must_use]
 pub fn is_project_file_name(name: &str) -> bool {
-    let folded: String = name.chars().flat_map(char::to_lowercase).collect();
+    let folded: String = (name.chars())
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == '\u{17F}' { 's' } else { c })
+        .collect();
     FILE_NAMES.iter().any(|file| *file == folded)
 }
 

@@ -468,13 +468,13 @@ credential. Each is closed, and the spec says the same:
   in every project: a file named `nika.yaml`, or `.nika/mcp_servers.json` or
   `.nika/mcp_pins.json`, in any letter case and with trailing dots and spaces left out, is
   refused by its name before any write. The write lands in its folder's canonical path, and a
-  file that is, by device and inode, the project file of that folder or, while the project
-  declares connections, a file withheld from writing or a connection's credential file is
-  refused before the write; a file such a write created is removed while its path still opens
-  it. The non-blocking open of a project file uses the flag value of
-  the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets the code
-  names; on any other target the file's type is still judged before and after the open, but a
-  FIFO swapped in between would block the open there.
+  file that is, by device and inode, the project file of that folder, an MCP file of a `.nika`
+  folder or, while the project declares connections, a file withheld from writing or a
+  connection's credential file is refused before the write; a file such a write created is
+  removed while its path still opens it. The non-blocking open of a project file uses the flag
+  value of the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets
+  the code names; on any other target the file's type is still judged before and after the
+  open, but a FIFO swapped in between would block the open there.
 
 ## Consequences
 

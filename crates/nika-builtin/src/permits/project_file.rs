@@ -78,10 +78,10 @@ impl FsBoundary {
         fs: &F,
         path: &Path,
     ) -> Result<Landing, BuiltinFailure> {
-        self.refuse_named(path)?;
+        self.refuse_named((path, path))?;
         let target = canonical_landing(fs, path).await;
         if target != path {
-            self.refuse_named(&target)?;
+            self.refuse_named((&target, path))?;
         }
         let identity = match fs.metadata(&target).await {
             Ok(meta) => meta
@@ -152,12 +152,13 @@ impl FsBoundary {
         ))
     }
 
-    /// `Err` (`NIKA-AUTH-012`) when `path` is named, its trailing dots and spaces left out (some
-    /// volumes open such a name as the name without them) and in any letter case: as a project
-    /// file; as one of a project's MCP files in its `.nika` folder, in every project; or as a
-    /// file this boundary keeps, by its folder and name.
-    fn refuse_named(&self, path: &Path) -> Result<(), BuiltinFailure> {
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    /// `Err` (`NIKA-AUTH-012`) when `judged` is named, its trailing dots and spaces left out
+    /// (some volumes open such a name as the name without them) and in any letter case: as a
+    /// project file; as one of a project's MCP files in its `.nika` folder, in every project; or
+    /// as a file this boundary keeps, by its folder and name. The refusal names `shown`, the path
+    /// as the caller wrote it.
+    fn refuse_named(&self, (judged, shown): (&Path, &Path)) -> Result<(), BuiltinFailure> {
+        let Some(name) = judged.file_name().and_then(|name| name.to_str()) else {
             return Ok(());
         };
         if is_project_file_name(name.trim_end_matches(TRAILING)) {
@@ -166,11 +167,11 @@ impl FsBoundary {
                 format!(
                     "`{}` is a project file (`{name}`) · a workflow never writes or creates one; \
                      the operator does",
-                    path.display()
+                    shown.display()
                 ),
             ));
         }
-        let Some(tail) = folded_tail(path) else {
+        let Some(tail) = folded_tail(judged) else {
             return Ok(());
         };
         let state = (MCP_STATE_FILES.iter())
@@ -189,16 +190,17 @@ impl FsBoundary {
             format!(
                 "`{}` is named as `{}`, which a workflow never writes or creates under any name · \
                  the operator does",
-                path.display(),
+                shown.display(),
                 file.display()
             ),
         ))
     }
 
-    /// The file no workflow writes that `identity` is: the project file of `target`'s folder
-    /// (named in `path`'s folder, as the caller wrote it), a kept file or a withheld credential
-    /// file. Each is read through `fs` at the time of the call, so a file that came to exist
-    /// after the boundary was built is judged too.
+    /// The file no workflow writes that `identity` is: the project file of `target`'s folder or,
+    /// when that folder is a `.nika` folder, one of its MCP files, in every project (named in
+    /// `path`'s folder, as the caller wrote it); a kept file; or a withheld credential file. Each
+    /// is read through `fs` at the time of the call, so a file that came to exist after the
+    /// boundary was built is judged too.
     async fn protected_as<F: FsMetaDyn>(
         &self,
         fs: &F,
@@ -207,7 +209,13 @@ impl FsBoundary {
     ) -> Option<Protected> {
         let identity = identity?;
         if let (Some(at), Some(own)) = (target.parent(), path.parent()) {
-            for name in FILE_NAMES {
+            let state = (at.file_name().and_then(|folder| folder.to_str()))
+                .is_some_and(|folder| fold(folder) == STATE_FOLDER);
+            let states = (MCP_STATE_FILES.iter())
+                .filter(|_| state)
+                .filter_map(|file| Path::new(file).file_name());
+            let names = (FILE_NAMES.iter().map(OsStr::new)).chain(states);
+            for name in names {
                 if identity_at(fs, &at.join(name)).await == Some(identity) {
                     return Some(Protected::File(own.join(name)));
                 }
@@ -230,14 +238,21 @@ impl FsBoundary {
 /// The characters some volumes leave out at the end of a name.
 const TRAILING: [char; 2] = ['.', ' '];
 
-/// A path's folder name and file name, each with its trailing dots and spaces left out and in
-/// Unicode lowercase: the two names a volume opens the file by in its folder.
+/// The folder a project's MCP files live in, folded.
+const STATE_FOLDER: &str = ".nika";
+
+/// `name` as a volume may open it: its trailing dots and spaces left out, in Unicode lowercase,
+/// and U+017F (LATIN SMALL LETTER LONG S) read as `s`, as APFS opens it.
+fn fold(name: &str) -> String {
+    (name.trim_end_matches(TRAILING).chars())
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == '\u{17F}' { 's' } else { c })
+        .collect()
+}
+
+/// A path's folder name and file name, each folded ([`fold`]): the two names a volume opens the
+/// file by in its folder.
 fn folded_tail(path: &Path) -> Option<(String, String)> {
-    let fold = |name: &str| -> String {
-        (name.trim_end_matches(TRAILING).chars())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let name = path.file_name()?.to_str()?;
     let folder = path.parent()?.file_name()?.to_str()?;
     Some((fold(folder), fold(name)))

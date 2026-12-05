@@ -462,9 +462,36 @@ fn client_probes_in(home: Option<&Path>, work: &Path) -> Vec<ClientProbe> {
                 crate::detect::Reading::Yaml => hermes_probe(path),
                 crate::detect::Reading::Writer => writer_probe(sight, path),
             };
+            let probe = plugin_served(sight.target, path, home, work, probe);
             (sight.standing || probe.present).then_some(probe)
         })
         .collect()
+}
+
+/// A host whose nika plugin serves the oracle reads as wired, at the file
+/// where the plugin declares it. The reading is `wire`'s
+/// ([`crate::wire::plugin::serves`]), so `doctor` does not send a person
+/// to `nika wire` for a host `nika wire detected` leaves alone. An entry
+/// in the host's own file keeps its own reading, current or stale.
+fn plugin_served(
+    target: crate::wire::WireTarget,
+    host: &Path,
+    home: Option<&Path>,
+    work: &Path,
+    probe: ClientProbe,
+) -> ClientProbe {
+    if probe.current || probe.stale {
+        return probe;
+    }
+    match crate::wire::plugin::serves(target, host, home, work) {
+        Some(declared) => ClientProbe {
+            path: declared.display().to_string(),
+            present: true,
+            current: true,
+            ..probe
+        },
+        None => probe,
+    }
 }
 
 /// The known kit landings (`update-mirrors.sh` in nika-plugins climbs the
@@ -566,7 +593,7 @@ fn claude_installed_version(plugins_dir: &Path) -> Option<String> {
 
 /// Codex's install rung: the per-version cache keeps one dir per kit
 /// version — the highest semver dirname is what the next session loads.
-fn codex_cache_version(cache_dir: &Path) -> Option<String> {
+pub(crate) fn codex_cache_version(cache_dir: &Path) -> Option<String> {
     let entries = std::fs::read_dir(cache_dir).ok()?;
     entries
         .filter_map(|e| {

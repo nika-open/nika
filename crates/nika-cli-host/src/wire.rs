@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::output::VerbOutput;
 
+pub(crate) mod plugin;
 mod settled;
 use settled::{Settled, landing};
 
@@ -322,13 +323,24 @@ fn detected_targets_in(home: &Path, dir: &Path) -> Vec<WireTarget> {
 
 /// What `detected` would do to each host it sees, nothing written: each
 /// host as [`judged`], so an entry that already works is current as it
-/// stands and the run leaves it alone.
+/// stands and the run leaves it alone. A host whose nika plugin already
+/// serves the oracle ([`plugin::serves`]) is current too, at the file
+/// where the plugin declares it: nobody named that host, and a second
+/// declaration of the same server is not what the machine asked for. The
+/// path is settled first, so a config `wire` refuses to follow is still
+/// refused.
 fn plan_detected(targets: &[WireTarget], home: Option<&Path>, dir: &str) -> Vec<WireAction> {
+    let project = Path::new(dir);
     targets
         .iter()
         .map(|one| {
-            settled_path(*one, home, Path::new(dir))
-                .and_then(|(path, _)| judged(*one, &path))
+            settled_path(*one, home, project)
+                .and_then(
+                    |(path, _)| match plugin::serves(*one, &path, home, project) {
+                        Some(declared) => Ok(WireAction::Current(plugin::current(*one, &declared))),
+                        None => judged(*one, &path),
+                    },
+                )
                 .unwrap_or_else(WireAction::Skipped)
         })
         .collect()
@@ -732,15 +744,26 @@ fn nearest_real(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(".")
 }
 
+/// Wire one host a person named (or one `detected` planned to write). A
+/// host whose nika plugin already serves the oracle is still written,
+/// since the person asked for the entry, and the verdict says so
+/// ([`plugin::hint`]). The plugin is looked for before the write: once
+/// the entry is there, the host's own file is what answers.
 fn wire_one(
     target: WireTarget,
     home: Option<&Path>,
     dir: &str,
     dry_run: bool,
 ) -> Result<WireAction, String> {
-    let (path, lands) = settled_path(target, home, Path::new(dir))?;
+    let project = Path::new(dir);
+    let (path, lands) = settled_path(target, home, project)?;
+    let served = plugin::serves(target, &path, home, project);
     let _held = Settled::hold(&path, lands);
-    wire_at(target, &path, dry_run)
+    let action = wire_at(target, &path, dry_run)?;
+    Ok(match served {
+        Some(declared) => with_hint(action, &plugin::hint(&declared)),
+        None => action,
+    })
 }
 
 /// The writer half of a wiring: patch the config at `path` the way
@@ -869,23 +892,35 @@ fn entry_argv(target: WireTarget, path: &Path) -> Option<(String, Vec<String>)> 
         WireTarget::Hermes | WireTarget::All | WireTarget::Detected => return None,
     };
     let root: Value = serde_json::from_str(&body).ok()?;
-    let entry = root.get(table)?.get("nika")?;
-    let strings = |value: &Value| -> Option<Vec<String>> {
-        value
-            .as_array()?
-            .iter()
-            .map(|arg| arg.as_str().map(str::to_owned))
-            .collect()
-    };
     if target == WireTarget::Opencode {
         // OpenCode keeps the whole argv in `command`: its head is the
         // command, its tail the args.
-        let mut argv = strings(entry.get("command")?)?.into_iter();
+        let entry = root.get(table)?.get("nika")?;
+        let mut argv = json_strings(entry.get("command")?)?.into_iter();
         let command = argv.next()?;
         return Some((command, argv.collect()));
     }
+    json_argv(&root, table)
+}
+
+/// The `nika` entry of `root`'s `table`, in the shape most hosts keep: a
+/// `command` string and an `args` array. `None` when there is no entry or
+/// it is not a command line. The installed plugin's own declaration is
+/// read through this too ([`plugin::serves`]).
+fn json_argv(root: &Value, table: &str) -> Option<(String, Vec<String>)> {
+    let entry = root.get(table)?.get("nika")?;
     let command = entry.get("command")?.as_str()?.to_owned();
-    Some((command, strings(entry.get("args")?)?))
+    Some((command, json_strings(entry.get("args")?)?))
+}
+
+/// A JSON array of strings and nothing else. An element that is not a
+/// string is never dropped to make the rest look like ours.
+fn json_strings(value: &Value) -> Option<Vec<String>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|arg| arg.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// LM Studio documents `~/.lmstudio/mcp.json` (blog v0.3.17 · macOS+Linux ·
@@ -1572,6 +1607,9 @@ mod tests;
 
 #[cfg(test)]
 mod empty_tests;
+
+#[cfg(test)]
+mod plugin_tests;
 
 #[cfg(test)]
 #[cfg(unix)]

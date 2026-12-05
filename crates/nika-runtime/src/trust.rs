@@ -92,11 +92,9 @@ pub(crate) fn check_report(
     // `check()` resolves none): it may bring anything in, so it counts as
     // unresolved (NIK-273 · fail-closed), as an unreadable child does.
     let (calls, unresolved) = judged_calls(wf, &report.composed_calls);
-    // The MCP tool roles ride the report the same way, so an honest report's
-    // lanes equal these. A declared role mostly ADDS legs, but on a remote
-    // server bound to a connection it also decides leg ①, so a role this gate
-    // takes from the report can remove a leg the connection's default arms:
-    // the run trusts the report's roles here, as it trusts its reaches.
+    // The MCP tool roles ride the report the same way. On a server bound to a
+    // connection a declared role decides leg ① and can REMOVE it: this gate
+    // trusts the report's roles, as it trusts its reaches.
     let trifecta = match nika_check::analyze(wf) {
         Ok(a) => nika_check::trifecta::scan_trifecta_with_readers(
             wf,

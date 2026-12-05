@@ -72,8 +72,10 @@ impl Permits {
     /// Whether the tool id `tool` matches the declared `tools:` globs.
     ///
     /// Glob semantics follow the agent-whitelist rules (spec `02-verbs.md`
-    /// §tool whitelist) — exact match, or a `*` suffix matching any tail
-    /// (`mcp:browser/*` · `nika:*`).
+    /// §tool whitelist glob semantics), read by [`glob_matches`]: an exact
+    /// id, a trailing `*` that stops at `/` and at the namespace colon
+    /// (`mcp:browser/*` · `nika:*`), or a trailing `**` that crosses both
+    /// (`nika:**` · `**`).
     #[must_use]
     pub fn allows_tool(&self, tool: &str) -> bool {
         match &self.tools {
@@ -199,11 +201,19 @@ impl<'de> Deserialize<'de> for ExecPermit {
 /// which is why this one may reason about tool-id shape.
 const TOOL_SEGMENT_SEPARATORS: [char; 2] = [':', '/'];
 
-/// Glob match for tool ids — exact match, or a single trailing `*` that
-/// stops at a SEGMENT BOUNDARY. Mirrors the agent `tools:` whitelist
-/// semantics (spec `02-verbs.md` §tool whitelist). Public since v0.105.x
-/// (NEP-0002 v2.0's whitelist classification needs the ONE matcher — a
-/// second spelling of the same rule would drift).
+/// Glob match for tool ids, the `permits.tools` reading of spec `02-verbs.md` §tool whitelist
+/// glob semantics. Public since v0.105.x (NEP-0002 v2.0's whitelist classification needs the ONE
+/// matcher — a second spelling of the same rule would drift).
+///
+/// - An entry with no trailing star admits exactly itself.
+/// - `*` alone admits every tool id, and so does `**` alone.
+/// - A trailing `*` matches any characters except `/` and the namespace colon: `nika:*` admits
+///   `nika:read`, never `nika:connectome/recall`, and `mcp:*` admits no MCP tool.
+/// - A trailing `**` crosses both: `nika:**` admits `nika:connectome/recall`.
+///
+/// Either star must also end on a name boundary: the prefix ends on `:`, `/` or a `.` the author
+/// wrote (the dotted family `mcp:files/files.*`), or the tail is empty, or (for `**`) the tail
+/// starts on a separator.
 ///
 /// ⚠️ **The `*` used to be a bare `starts_with`, and that was a hole.** A
 /// grant reads as a family (`mcp:browser*` — "the browser server"), so a
@@ -214,25 +224,33 @@ const TOOL_SEGMENT_SEPARATORS: [char; 2] = [':', '/'];
 /// mcp:brow*     admitted  mcp:browser-evil     ← and it need not even be close
 /// ```
 ///
-/// The tail must now end the value or land on a separator, so the grant
-/// can only widen INTO the thing it named, never SIDEWAYS into a
-/// neighbour that merely shares a prefix. Every documented and corpus
-/// idiom is untouched — they all put the `*` after a separator already
-/// (`nika:*` · `mcp:browser/*`).
+/// With the name boundary above, a grant can only widen INTO the thing it
+/// named, never SIDEWAYS into a neighbour that merely shares a prefix.
 #[must_use]
 pub fn glob_matches(glob: &str, value: &str) -> bool {
-    let Some(prefix) = glob.strip_suffix('*') else {
-        return glob == value;
+    let (prefix, deep) = match glob.strip_suffix("**") {
+        Some(prefix) => (prefix, true),
+        None => match glob.strip_suffix('*') {
+            Some(prefix) => (prefix, false),
+            None => return glob == value,
+        },
     };
+    // `*` or `**` alone is the deliberate "everything" grant.
+    if prefix.is_empty() {
+        return true;
+    }
     let Some(rest) = value.strip_prefix(prefix) else {
         return false;
     };
-    // `*` alone is the deliberate "everything" grant, and a prefix that
-    // already ends on a separator has named its boundary explicitly.
-    // A prefix that ends on a `.` the author wrote names the dotted family
-    // (`mcp:files/files.*` admits `files.read`): the tail widens into that name.
+    // A single `*` stops at `/` and at the namespace colon (02).
+    if !deep && rest.contains(TOOL_SEGMENT_SEPARATORS) {
+        return false;
+    }
+    // A prefix that already ends on a separator has named its boundary
+    // explicitly. A prefix that ends on a `.` the author wrote names the
+    // dotted family (`mcp:files/files.*` admits `files.read`): the tail
+    // widens into that name.
     rest.is_empty()
-        || prefix.is_empty()
         || prefix.ends_with(TOOL_SEGMENT_SEPARATORS)
         || prefix.ends_with('.')
         || rest.starts_with(TOOL_SEGMENT_SEPARATORS)
@@ -322,9 +340,35 @@ mod tests {
             "nor may its tools"
         );
 
-        // The SAME name, however, still widens — that is what was meant.
+        // The SAME name, however, still widens — that is what was meant —
+        // up to the `/`, which a single `*` never crosses; `**` does.
         assert!(glob_matches("mcp:browser*", "mcp:browser"));
-        assert!(glob_matches("mcp:browser*", "mcp:browser/navigate"));
+        assert!(!glob_matches("mcp:browser*", "mcp:browser/navigate"));
+        assert!(glob_matches("mcp:browser**", "mcp:browser/navigate"));
+        assert!(!glob_matches("mcp:browser**", "mcp:browser-evil/navigate"));
+    }
+
+    /// 02 §tool whitelist glob semantics, per form: `*` matches any characters except `/` and
+    /// never crosses the namespace colon, `**` crosses both.
+    #[test]
+    fn a_star_stops_at_a_slash_and_two_stars_cross_it() {
+        assert!(glob_matches("nika:*", "nika:read"));
+        assert!(!glob_matches("nika:*", "nika:connectome/recall"));
+        assert!(glob_matches("nika:connectome/*", "nika:connectome/recall"));
+        assert!(glob_matches("**", "nika:connectome/recall"));
+        assert!(glob_matches("nika:**", "nika:connectome/recall"));
+        assert!(!glob_matches("nika:**", "mcp:files/read"));
+        assert!(glob_matches("mcp:files/*", "mcp:files/files.read"));
+        assert!(!glob_matches("mcp:*", "mcp:files/read"));
+        assert!(glob_matches("mcp:**", "mcp:files/read"));
+        assert!(
+            !glob_matches("nika*", "nika:read"),
+            "nor the namespace colon"
+        );
+        let mut p = Permits::new();
+        p.tools = Some(vec!["nika:*".into()]);
+        assert!(p.allows_tool("nika:read"));
+        assert!(!p.allows_tool("nika:connectome/recall"));
     }
 
     /// Every idiom the spec teaches and the corpus writes puts the `*`

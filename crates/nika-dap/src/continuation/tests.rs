@@ -99,8 +99,8 @@ fn a_journal_of_this_workflow_and_engine_continues() {
 }
 
 /// A journal whose terminal frame settled a run refused because a guarded file changed
-/// (`NIKA-1713`) does not continue; a run refused before any task ran, or failed otherwise, still
-/// folds.
+/// (`NIKA-1713`) does not continue; one of another workflow is refused as that first; a run
+/// refused before any task ran, or failed otherwise, still folds.
 #[test]
 fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
     let terminal = |cause: &str, code: &str| {
@@ -133,6 +133,21 @@ fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
              start a new run"
         ),
         other => panic!("a refused run does not continue: {other:?}"),
+    }
+    let foreign = journal(
+        dir.path(),
+        &[
+            boot("compose-brief", BRIEF, ENGINE),
+            terminal("refused", "NIKA-1713"),
+        ],
+    );
+    let label = foreign.display().to_string();
+    let ask = ResumeAsk::new(&foreign, &label, &wf, HELLO, ENGINE);
+    match judged(&ask, &foreign).0 {
+        Err(ResumeRefusal::Refused(message)) => {
+            assert!(message.contains("compose-brief"), "{message}");
+        }
+        other => panic!("another workflow refuses as that: {other:?}"),
     }
     for (cause, code) in [("refused", "NIKA-1708"), ("task_failed", "NIKA-EXEC-001")] {
         let other = tempfile::tempdir().expect("dir");

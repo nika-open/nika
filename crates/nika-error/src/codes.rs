@@ -444,7 +444,7 @@ fn run_code_help(num: u16) -> &'static str {
             "A value the rehearsal run built crossed its room's bound: a rehearsal vouches for nothing a run builds past what its room holds. The task that built it failed where it was built, and the room reports a data bound; the same workflow run outside a room has no such bound. Shrink the value this task builds, or run the workflow outside a rehearsal room, where no bound applies."
         }
         1713 => {
-            "A run fails when its project file (`nika.yaml`) or an MCP state file (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) changed while it ran, or can no longer be read. The error names each file and how it changed. A run refused this way, a paused one included, does not resume. Review the change, then run again."
+            "A run fails when its project file (`nika.yaml`) or an MCP state file (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) changed while it ran, or can no longer be read. The error names each file and how it changed. A run whose terminal frame settled NIKA-1713 does not resume. Review the change, then run again."
         }
         _ => "Runtime error. Re-run `nika check`, then `nika explain` the exact code.",
     }

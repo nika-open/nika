@@ -8,10 +8,12 @@
 //! root and beside each project file found, and the project file and the MCP state files at the
 //! top of each folder a `permits.fs.write` grant binds. It reads them again at its terminal, once
 //! its MCP sessions have ended: a file created, removed, rewritten, replaced or given another hard
-//! link in between, or one that can no longer be read, fails the run (`NIKA-1713`). A seal hashes
-//! up to 16 MiB of a file. Within that, a new modification time alone is no change, and neither
-//! is the same bytes saved again under the name. A larger file is also judged by its size and by
-//! when its status last changed (a write, a new modification time, new permissions).
+//! link in between, or one read at the start that can no longer be read, fails the run
+//! (`NIKA-1713`). A name whose content could be read neither time (a link that names nothing)
+//! changes only when its own node does: another node, kind, size or status change time. A seal
+//! hashes up to 16 MiB of a file. Within that, a new modification time alone is no change, and
+//! neither is the same bytes saved again under the name. A larger file is also judged by its size
+//! and by when its status last changed (a write, a new modification time, new permissions).
 
 use std::collections::BTreeSet;
 use std::fs::{File, FileType, Metadata};
@@ -295,7 +297,8 @@ pub(crate) enum FileChange {
     Replaced,
     /// The file has more names than it had.
     Linked,
-    /// The file, or the file its link names, could not be read at the run's end.
+    /// The file, or the file its link names, read at the run's start, could not be read at its
+    /// end.
     Unread,
 }
 
@@ -373,6 +376,9 @@ struct Shape {
     size: u64,
     /// Where a symbolic link points, as written in it.
     target: Option<PathBuf>,
+    /// When the node's own status last changed, seconds and nanoseconds: compared only when
+    /// the content could be read neither time.
+    changed_at: (i64, i64),
     /// What reading through the name gives, or why it gives nothing.
     content: Result<Content, ErrorKind>,
 }
@@ -387,24 +393,27 @@ impl Shape {
             names,
             size: meta.len(),
             target: meta.is_symlink().then(|| link_target(path)).flatten(),
+            changed_at: status_changed(meta),
             content: Content::read(path),
         }
     }
 
     /// How this shape became `now`, or `None` when nothing a run may not change changed: another
-    /// kind of node, or a link that points elsewhere, is a replacement; a file or a link whose
-    /// content cannot be read now is a change, whatever its first read gave; another node, or
-    /// another file read through the name, is a replacement unless it holds the same bytes under
-    /// as many names (the same content saved again); a new name for the node is a link; another
-    /// size, other bytes, or for a file over [`READ_BOUND`] another status change time, a rewrite.
-    /// A name the file lost is no change of the guarded name.
+    /// kind of node, or a link that points elsewhere, is a replacement; content read at the start
+    /// that cannot be read now is a change; content read neither time changes with its node only
+    /// ([`Self::node_moved`]); another node, or another file read through the name, is a
+    /// replacement unless it holds the same bytes under as many names (the same content saved
+    /// again); a new name for the node is a link; another size, other bytes, or for a file over
+    /// [`READ_BOUND`] another status change time, a rewrite. A name the file lost is no change of
+    /// the guarded name.
     fn change_to(&self, now: &Self) -> Option<FileChange> {
         if self.kind != now.kind || self.target != now.target {
             return Some(FileChange::Replaced);
         }
-        let holds_bytes = now.kind.is_file() || now.kind.is_symlink();
-        if holds_bytes && now.content.is_err() {
-            return Some(FileChange::Unread);
+        match (&self.content, &now.content) {
+            (Ok(_), Err(_)) => return Some(FileChange::Unread),
+            (Err(_), Err(_)) => return self.node_moved(now),
+            _ => {}
         }
         let read_elsewhere = matches!(
             (&self.content, &now.content),
@@ -423,6 +432,17 @@ impl Shape {
             return Some(FileChange::Linked);
         }
         (self.size != now.size || self.content != now.content).then_some(FileChange::Rewritten)
+    }
+
+    /// Between two reads that could read the content neither time (a link that names nothing, a
+    /// file no one may read), how the node itself moved, its kind already the same: another node
+    /// is a replacement, another size or status change time a rewrite.
+    fn node_moved(&self, now: &Self) -> Option<FileChange> {
+        if self.identity != now.identity {
+            return Some(FileChange::Replaced);
+        }
+        (self.size != now.size || self.changed_at != now.changed_at)
+            .then_some(FileChange::Rewritten)
     }
 }
 
@@ -821,9 +841,10 @@ mod tests {
         assert_eq!(changes, [FileChange::Rewritten]);
     }
 
-    /// A file whose content cannot be read at the run's end is a change, whatever its first read
-    /// gave, and so is a name that can no longer be looked at; a name that could not be looked
-    /// at either time did not change.
+    /// A file read at the start whose content cannot be read at the run's end is a change, and
+    /// so is a name that can no longer be looked at. Content read neither time changes only with
+    /// its node: another node, size or status change time. A name that could not be looked at
+    /// either time did not change.
     #[test]
     fn a_file_that_cannot_be_read_at_the_end_is_a_change() {
         let dir = Dir::new("unread");
@@ -834,13 +855,49 @@ mod tests {
         };
         let mut unread = read.clone();
         unread.content = Err(ErrorKind::PermissionDenied);
+        let moved = |change: fn(&mut Shape)| {
+            let mut now = unread.clone();
+            change(&mut now);
+            FileSeal::Present(now)
+        };
+        let (other_node, other_size, other_time) = (
+            moved(|shape| shape.identity = Some((0, u64::MAX))),
+            moved(|shape| shape.size += 1),
+            moved(|shape| shape.changed_at.1 += 1),
+        );
         let (read, unread) = (FileSeal::Present(read), FileSeal::Present(unread));
         let unlooked = FileSeal::Unreadable(ErrorKind::PermissionDenied);
         assert_eq!(read.change_to(&read), None);
         assert_eq!(read.change_to(&unread), Some(FileChange::Unread));
-        assert_eq!(unread.change_to(&unread), Some(FileChange::Unread));
         assert_eq!(read.change_to(&unlooked), Some(FileChange::Unread));
+        assert_eq!(unread.change_to(&unread), None, "nothing moved");
+        assert_eq!(unread.change_to(&other_node), Some(FileChange::Replaced));
+        assert_eq!(unread.change_to(&other_size), Some(FileChange::Rewritten));
+        assert_eq!(unread.change_to(&other_time), Some(FileChange::Rewritten));
         assert_eq!(unlooked.change_to(&unlooked), None);
+    }
+
+    /// A link that names nothing under a guarded name, left as it was, is no change; the same
+    /// link put there again over it is a replacement.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_changes_only_when_its_node_does() {
+        let dir = Dir::new("dangling");
+        std::fs::create_dir_all(dir.0.join(".nika")).expect(".nika");
+        let pins = dir.0.join(".nika/mcp_pins.json");
+        let missing = dir.0.join("missing.json");
+        std::os::unix::fs::symlink(&missing, &pins).expect("a dangling link");
+        let sealed = GuardedFiles::default()
+            .with_files([pins.clone()])
+            .seal(&dir.0);
+        assert_eq!(sealed.breaches(), Vec::new(), "nothing moved");
+        let again = dir.0.join(".nika/again");
+        std::os::unix::fs::symlink(&missing, &again).expect("the same link again");
+        std::fs::rename(&again, &pins).expect("put over the name");
+        let changes: Vec<FileChange> = (sealed.breaches().into_iter())
+            .map(|breach| breach.change)
+            .collect();
+        assert_eq!(changes, [FileChange::Replaced]);
     }
 
     /// A FIFO at `path`, made by the system's `mkfifo`.

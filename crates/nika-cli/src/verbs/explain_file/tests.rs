@@ -718,6 +718,60 @@ fn a_keyless_unverified_failure_routes_to_recheck_never_resume() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A run whose terminal frame settled `failed` · `refused` with NIKA-1713 (a guarded file
+/// changed while it ran) does not resume: the rail names the run's verdict and offers a new
+/// run, never `--resume`, though the trace carries resume keys.
+#[test]
+fn a_run_refused_for_a_changed_guarded_file_offers_a_new_run_never_resume() {
+    let dir = temp_store("explain-rail-refused");
+    let path = tmp("rail-refused", FC);
+    let p = path.to_str().expect("utf8");
+    let sha = crate::verbs::run::sha256_hex(FC.as_bytes());
+    let fetch = fx::ev(
+        EventKind::TaskCompleted,
+        2_010,
+        &[
+            ("task", Value::string("fetch")),
+            ("duration_ms", Value::Int(20)),
+            ("def_hash", Value::string("d".repeat(64))),
+            ("input_hash", Value::string("i".repeat(64))),
+            ("output", Value::string("\"ok\"")),
+        ],
+    );
+    let detail = "NIKA-1713 · a project file or an MCP state file changed while the run ran: \
+                  `nika.yaml` was created · review the change, then run again";
+    let terminal = fx::ev(
+        EventKind::WorkflowFailed,
+        2_050,
+        &[
+            ("workflow", Value::string("fc-fix")),
+            ("cause", Value::string("refused")),
+            ("error_code", Value::string("NIKA-1713")),
+            ("error_message", Value::string(detail)),
+            ("detail", Value::string(detail)),
+        ],
+    );
+    stage_trace(
+        &dir,
+        "2026-07-08T02-00-00Z-0002.ndjson",
+        &fx::run_body("fc-fix", Some(&sha), 2_000, &[fetch], Some(terminal)),
+        Duration::from_secs(30),
+    );
+    let out = run_with_traces(p, false, false, &dir);
+    assert_eq!(out.code, exit::OK, "{}", out.text);
+    assert!(out.text.contains("last run failed"), "{}", out.text);
+    assert!(out.text.contains("`nika.yaml` was created"), "{}", out.text);
+    assert!(
+        out.text.contains(&format!("start    nika run {p}"))
+            && out.text.contains("start a new run"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("--resume"), "{}", out.text);
+    std::fs::remove_file(&path).ok();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_clean_latest_run_keeps_the_naked_cta_and_no_rail() {
     let dir = temp_store("explain-rail-clean");

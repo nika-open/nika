@@ -559,6 +559,14 @@ fn row_wall(row: &TaskRow, view: &RunView, live: Option<u64>) -> Option<String> 
     }
 }
 
+/// The row's display note as printed: [`raw_display_note`] with its control and format
+/// characters written as code points (#2058). A note is run text: an exec note names its
+/// program from the rendered command. The storyboard measures its note column on this output,
+/// so the columns stay aligned.
+fn display_note(row: &TaskRow, view: &RunView) -> String {
+    escape_controls(&raw_display_note(row, view)).into_owned()
+}
+
 /// The row's DISPLAY note — the skip-reason vocabulary over the raw
 /// fold note. Three never-ran classes speak distinctly: a rehydrated
 /// row says `cache hit (resume)`, a closed `when:` gate says `when:
@@ -567,7 +575,7 @@ fn row_wall(row: &TaskRow, view: &RunView, live: Option<u64>) -> Option<String> 
 /// task — with several, ancestry is ambiguous from the stream alone,
 /// so the honest generic `upstream failed` stays). Every other note
 /// renders verbatim (the runtime's vocabulary is already teaching).
-fn display_note(row: &TaskRow, view: &RunView) -> String {
+fn raw_display_note(row: &TaskRow, view: &RunView) -> String {
     if row.cached {
         return "cache hit (resume)".to_owned();
     }
@@ -1086,6 +1094,26 @@ pub fn escape_controls(text: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Owned(out)
+}
+
+/// The first `max` characters of text [`escape_controls`] wrote, with an escape `\u{..}` kept
+/// whole or not at all: a cut after its `\`, its `\u`, its `{` or one of its digits drops what
+/// was kept of it (#2058). Text of `max` characters or fewer comes back whole.
+#[must_use]
+pub fn clip_escaped(escaped: &str, max: usize) -> &str {
+    let Some((end, _)) = escaped.char_indices().nth(max) else {
+        return escaped;
+    };
+    let kept = &escaped[..end];
+    match kept.rfind('\\') {
+        Some(open)
+            if "\\u{".starts_with(&kept[open..])
+                || (kept[open..].starts_with("\\u{") && !kept[open..].contains('}')) =>
+        {
+            &kept[..open]
+        }
+        _ => kept,
+    }
 }
 
 // `&Theme` (not by-value) to match the `frame`/`verdict_frame` borrow that

@@ -562,14 +562,17 @@ New or amended, as the spec change (S1) records them:
   server with no `connection`: `nika mcp approve` reads and pins it, and a run calls it under the
   workflow's `permits.net.http`, judged at check (`NIKA-SEC-004`, `--infer-permits`, the
   trifecta's egress leg) and on every request of the run, within the sizes of §8.
-- **Implemented at check for a connection-bound server.** The check judges its entry (the URL
-  rules and the connection rules of §1, `NIKA-MCP-007`), the exact grant of its host (§6,
-  `NIKA-AUTH-012`), the private-read leg its tools arm (§6), the binding line and JOURNEY (§9),
-  and the rule beside a `file` credential stops counting a remote server, at check and at run.
-  A run still refuses a connection-bound server (`NIKA-MCP-001`) until its credential is sent
-  (§4, §5).
-- **Deferred to the next change.** The TRIFECTA row names the declared role or the connection
-  default that armed leg ① (§9) once the run sends the credential; until then the private-read
-  leg is armed with no such name.
+- **Implemented for a connection-bound server.** The check judges its entry (the URL rules and
+  the connection rules of §1, `NIKA-MCP-007`), the exact grant of its host (§6,
+  `NIKA-AUTH-012`), the private-read leg its tools arm (§6), the binding line, JOURNEY and the
+  TRIFECTA row's source of leg ① (§9), and the rule beside a `file` credential stops counting a
+  remote server, at check and at run. A run sends the credential the check bound on every
+  request (§4), an unresolved one failing the call before any request (`NIKA-VAR-001`), and
+  scans every text the server sends (§5). `nika mcp approve` names the binding before any
+  request, asks on a terminal or needs `--yes`, and only then resolves the credential (§7).
+- **Beside it.** A child workflow binds no connection yet, so one that reaches a bound server is
+  refused at check (`NIKA-AUTH-012`). The MCP registry and pins are withheld from every write
+  beside a project file that declares a connection, at check and at run: rewriting them could
+  unbind a server or declare its tools inert.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a
   hosted or managed service.

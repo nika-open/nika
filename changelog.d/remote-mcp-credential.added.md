@@ -1,0 +1,26 @@
+- **A run calls a remote MCP server bound to a connection.** A registry entry
+  that names a project connection beside its `url` now gets the connection's
+  credential on every request of its session, the `mcp` presentation's
+  header and scheme applied. The transport attaches it on a hop to the
+  connection's origin only, beside the connection's literal headers. A run
+  sends only the credential its check bound to that server, and one that
+  does not resolve fails the call before any request (`NIKA-VAR-001`),
+  naming the connection and its store. A `401` or `403` names the
+  connection, its header and the challenge's scheme; no challenge is
+  followed. Every text the server sends is scanned for the credential
+  before the engine reads it: an echo in its `initialize` answer or its
+  tool definitions refuses the server whatever `on_echo` says
+  (`NIKA-SEC-019`), at approve and at every connect; an echo in a call's
+  answer becomes `***` with a warning, or fails the call under
+  `on_echo: fail` (`NIKA-SEC-019`). The session id becomes `***` in any
+  text the server sends. `nika mcp approve` names the binding before any
+  request (the connection, its store, its origin and its header, never the
+  value), asks on a terminal or needs `--yes`, and only then reads the
+  credential; its receipt reads `remote <url> · connection api (env
+  API_TOKEN) · Authorization`. TRIFECTA names what armed its private-read
+  leg: a connection's default or a role declared at approve. A child
+  workflow that reaches a server bound to a connection is refused at check
+  (`NIKA-AUTH-012`), and a `permits.fs.write` grant over the project's
+  `.nika/mcp_servers.json` or `.nika/mcp_pins.json`, beside a project file
+  that declares a connection, is refused at check and withheld at run. The
+  `mcp-connection` hint is retired.

@@ -18,6 +18,4 @@
   that may admit any `mcp:` tool (`**`, `*:**`), and every server of a
   registry the run would refuse. A run that seats an `agent:` on a harness
   is refused when it binds a connection whose credential is a file, a
-  connection bound to a remote MCP server included (`NIKA-AUTH-012`). A run
-  still refuses a server bound to a connection until its credential is
-  sent, and the `mcp-connection` hint still says so.
+  connection bound to a remote MCP server included (`NIKA-AUTH-012`).

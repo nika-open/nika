@@ -188,7 +188,9 @@ pub fn parse(tool: &str) -> Result<ToolRef<'_>, ToolRefDefect> {
         ToolNamespace::Nika => Ok(ToolRef::new(namespace, path, None, None)),
         ToolNamespace::Mcp => match path.split_once('/') {
             Some((server, name)) if !server.is_empty() && !name.is_empty() => {
-                if !is_mcp_tool_name(name) {
+                // A tool part that carries a template is the expression rule's to judge
+                // (`NIKA-VAR-005`), never this one's.
+                if !name.contains("${") && !is_mcp_tool_name(name) {
                     return Err(ToolRefDefect::McpToolName);
                 }
                 Ok(ToolRef::new(namespace, path, Some(server), Some(name)))
@@ -362,5 +364,16 @@ mod tests {
             assert!(!d.teaching().is_empty());
             assert!(seen.insert(d.teaching()), "`{d:?}` repeats a sentence");
         }
+    }
+
+    /// A tool part that carries a template is left to the expression rule
+    /// (`NIKA-VAR-005`): the name rule judges written names only.
+    #[test]
+    fn a_templated_tool_part_is_not_judged_by_the_name_rule() {
+        assert!(parse("mcp:server/${ const.tool }").is_ok());
+        assert_eq!(
+            parse("mcp:server/café").map(|_| ()),
+            Err(ToolRefDefect::McpToolName)
+        );
     }
 }

@@ -405,3 +405,46 @@ fn an_agent_reads_private_until_every_tool_it_admits_declares_a_role() {
     assert_eq!(reach, [("a".to_owned(), true)]);
     assert!(declared.is_empty(), "{declared:?}");
 }
+
+/// ADR-157 §11 stops counting a remote server: no local jail binds the project folder where a
+/// file credential sits. A stdio server still counts, so does a glob in the server part, which
+/// may reach a stdio server, and so does every server when the registry cannot be read.
+#[test]
+fn the_file_credential_rule_counts_only_what_may_be_a_stdio_server() {
+    let project = "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n";
+    let beside = |source: &str, registry: &str| -> Vec<String> {
+        let report = check_composed_connected(
+            &parsed(source),
+            "wf.nika",
+            &mut reader(registry, "{}"),
+            &map_of(project),
+        );
+        (report.connections.connection_findings.iter())
+            .filter(|f| f.code == "NIKA-AUTH-012")
+            .map(|f| f.detail.clone())
+            .collect()
+    };
+    let detail = |server: &str| {
+        format!(
+            "the task `t` starts the MCP server `{server}`, whose jail binds the whole project \
+             folder, and the connection `files` reads its credential from a file there (file \
+             keys/api)"
+        )
+    };
+    let remote = calling("mcp:docs/read", "\"mcp.example.com\"");
+    assert_eq!(beside(&remote, REGISTRY), Vec::<String>::new());
+    assert_eq!(
+        beside(
+            &calling("mcp:spawned/echo", "\"mcp.example.com\""),
+            REGISTRY
+        ),
+        [detail("spawned")]
+    );
+    assert_eq!(
+        beside(&remote, "not json"),
+        [detail("docs")],
+        "an unreadable registry names no remote server"
+    );
+    let globbed = "nika: g\nmodel: mock/echo\npermits:\n  tools: [\"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:*\"]\n";
+    assert_eq!(beside(globbed, REGISTRY), [detail("*")]);
+}

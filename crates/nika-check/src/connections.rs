@@ -382,9 +382,13 @@ pub struct ConnectionLane {
 /// operator's home, any letter case (it fails closed on a case-sensitive volume), and the
 /// credential at its canonical path too. The run judges by file identity again. Each finding
 /// names the site it judged.
-fn store_reaches(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding> {
+fn store_reaches(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: &[McpReach],
+) -> Vec<ConnectionFinding> {
     let mut out = secret_reaches(map, &wf.secrets, "");
-    out.extend(mcp_beside_file(wf, map));
+    out.extend(mcp_beside_file(wf, map, reaches));
     let Some(permits) = wf.permits.as_ref().map(|p| &p.value) else {
         return out;
     };
@@ -401,9 +405,10 @@ fn store_reaches(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding
     out
 }
 
-/// Each `(task, server)` where a task names a stdio MCP server: an `invoke:` of an
-/// `mcp:<server>/<tool>`, or an `agent:` tool entry under `mcp:` (a glob included). A server
-/// runs in a jail that binds the whole project folder, read and write.
+/// Each `(task, server)` where a task names an MCP server: an `invoke:` of an
+/// `mcp:<server>/<tool>`, or an `agent:` tool entry under `mcp:` (a glob included, its server
+/// part as written). A stdio server runs in a jail that binds the whole project folder, read and
+/// write; telling a remote server apart takes the registry, which the caller reads.
 #[must_use]
 pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
     let server = |tool: &str| {
@@ -436,19 +441,26 @@ pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
     out
 }
 
-/// ADR-157 · a stdio MCP server runs in a jail that binds the whole project folder, read and
+/// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, read and
 /// write, and a `file` credential always sits in that folder: a workflow that starts one while
-/// the project declares a file credential, bound by this workflow or not, is refused. The engine
-/// reaches only stdio servers today, so every `mcp:` tool counts; a remote (http) server, once
-/// the engine reaches one, runs in no local jail with the project bound.
-fn mcp_beside_file(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding> {
+/// the project declares a file credential, bound by this workflow or not, is refused. A remote
+/// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
+/// `reaches`) does not count. A server part that holds a glob may reach a stdio server and still
+/// counts, and so does every server when the registry was not read (no reach at all).
+fn mcp_beside_file(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: &[McpReach],
+) -> Vec<ConnectionFinding> {
     use nika_vocab::project::ConnectionCredential as Store;
     let file = (map.connections().iter())
         .find_map(|(name, c)| matches!(&c.credential, Store::File { .. }).then_some((name, c)));
     let Some((name, connection)) = file else {
         return Vec::new();
     };
+    let remote: BTreeSet<&str> = reaches.iter().map(|reach| reach.server.as_str()).collect();
     (mcp_server_sites(wf).into_iter())
+        .filter(|(_, server)| server.contains('*') || !remote.contains(server.as_str()))
         .map(|(task, server)| ConnectionFinding::at_task(task.clone(), BINDING_CODE, format!(
                 "the task `{task}` starts the MCP server `{server}`, whose jail binds the whole \
                  project folder, and the connection `{name}` reads its credential from a file \
@@ -473,7 +485,7 @@ pub(crate) fn lane(
     let (mcp_refusals, mcp_bindings) = mcp::scan(map, &reaches, permitted_hosts(wf).as_ref());
     refusals.extend(mcp_refusals);
     bindings.extend(mcp_bindings);
-    refusals.extend(store_reaches(wf, map));
+    refusals.extend(store_reaches(wf, map, &reaches));
     let mut readers = private_readers(wf, map);
     readers.extend(mcp::private_readers(map, &reaches));
     ConnectionLane {

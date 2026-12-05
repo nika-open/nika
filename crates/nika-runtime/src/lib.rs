@@ -1224,7 +1224,15 @@ where
         #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
         let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
         connections::refuse_jail_reach(wf, &self.withheld, &jail_root, home.as_deref())?;
-        connections::refuse_mcp_beside_file(wf, &self.withheld)?;
+        // A remote MCP server runs in no local jail. The plane that reads the registry tells one
+        // apart through its reading; a server it cannot read as remote counts, failing closed.
+        let remote = |server: &str| {
+            matches!(
+                self.invoke.mcp_reading(&format!("mcp:{server}/*")),
+                Some(McpReading::UnpricedRemote)
+            )
+        };
+        connections::refuse_mcp_beside_file(wf, &self.withheld, &remote)?;
         let secrets = connections::resolve_secrets_withholding(
             self.secrets.as_ref(),
             &wf.secrets,

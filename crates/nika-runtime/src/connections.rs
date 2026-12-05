@@ -508,18 +508,22 @@ fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
     file == bound || file.starts_with(&format!("{bound}/"))
 }
 
-/// ADR-157 · a stdio MCP server runs in a jail that binds the whole project folder, where a
+/// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, where a
 /// `file` credential sits: a run that would start one while a credential file is withheld is
-/// refused before any server starts (`NIKA-AUTH-012`). The engine reaches only stdio servers
-/// today, so every `mcp:` tool counts.
+/// refused before any server starts (`NIKA-AUTH-012`). A remote server runs in no local jail
+/// (ADR-158 §6): a server `remote` names as one does not count. A server part that holds a glob
+/// may reach a stdio server and still counts.
 pub(crate) fn refuse_mcp_beside_file(
     wf: &nika_schema::raw::RawWorkflow,
     stores: &WithheldStores,
+    remote: &dyn Fn(&str) -> bool,
 ) -> Result<(), crate::RuntimeError> {
     if stores.files.is_empty() {
         return Ok(());
     }
-    let Some((task, server)) = nika_check::mcp_server_sites(wf).into_iter().next() else {
+    let Some((task, server)) = (nika_check::mcp_server_sites(wf).into_iter())
+        .find(|(_, server)| server.contains('*') || !remote(server))
+    else {
         return Ok(());
     };
     Err(crate::RuntimeError::CredentialStoreReached {
@@ -699,13 +703,30 @@ mod tests {
             ))
         };
         let file = project("{ source: file, path: \"keys/api\" }");
-        let refused = super::refuse_mcp_beside_file(&wf, &file);
+        let stdio = |_: &str| false;
+        let refused = super::refuse_mcp_beside_file(&wf, &file, &stdio);
         assert!(
             format!("{refused:?}").contains("MCP server `files`"),
             "{refused:?}"
         );
         let env = project("{ source: env, key: T }");
-        assert!(super::refuse_mcp_beside_file(&wf, &env).is_ok());
+        assert!(super::refuse_mcp_beside_file(&wf, &env, &stdio).is_ok());
+        // A remote server runs in no local jail: it does not count (ADR-158 §6).
+        let remote = |server: &str| server == "files";
+        assert!(super::refuse_mcp_beside_file(&wf, &file, &remote).is_ok());
+        // A glob in the server part may reach a stdio server: it still counts.
+        let globbed = nika_schema::parse(
+            "nika: w\npermits:\n  tools: [\"mcp:files/read\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:*\"]\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let every = |_: &str| true;
+        let refused = super::refuse_mcp_beside_file(&globbed, &file, &every);
+        assert!(
+            format!("{refused:?}").contains("MCP server `*`"),
+            "{refused:?}"
+        );
     }
 
     /// An `exec:` jail binds the literal prefix of each fs grant as a subtree: a grant the

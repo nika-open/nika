@@ -23,6 +23,7 @@
 use std::time::Duration;
 
 use nika_kernel::ai::harness::HarnessError;
+use nika_kernel::ai::text as received;
 use nika_types::access::ServiceTier;
 
 use crate::authoring::acp::Completion;
@@ -259,10 +260,12 @@ pub fn tokens(values: &[String], already: usize) -> (Vec<String>, usize) {
 /// in it, at most [`MAX_REASON_BYTES`] bytes. A harness names commands and
 /// directories between quotes, so a word that is a path once its opening
 /// quote or bracket is set aside is dropped, as is a bare one. The words
-/// are joined by single spaces, so no line break or tab survives; any other
-/// character is kept, so a surface that prints the reason to a terminal or
-/// into a document cleans its controls itself. The cut never splits a
-/// character.
+/// are joined by single spaces, so no line break or tab survives. Each other
+/// control character (DEL, C1: a CSI) and each invisible one (a direction
+/// override, a zero-width character, a tag) becomes U+FFFD, through the
+/// kernel's one fold for received words ([`received::shown`]): JSON escapes
+/// only C0, so a document that carries the reason, and a terminal that
+/// prints it, receive none of them raw. The cut never splits a character.
 #[must_use]
 pub fn public_reason(raw: &str) -> String {
     let mut out = String::new();
@@ -279,7 +282,7 @@ pub fn public_reason(raw: &str) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(word);
+        out.push_str(&received::shown(word));
         if out.len() >= MAX_REASON_BYTES {
             cut_on_char_boundary(&mut out, MAX_REASON_BYTES);
             break;
@@ -429,6 +432,26 @@ mod tests {
         let reason = public_reason(&wide);
         assert!(reason.len() <= MAX_REASON_BYTES, "{}", reason.len());
         assert!(reason.chars().all(|c| c == '€'));
+    }
+
+    #[test]
+    fn a_public_reason_carries_no_control_or_invisible_character_raw() {
+        // A CSI (U+009B), DEL, a right-to-left override and a zero-width
+        // space, as an adapter's own error text may hold them.
+        let reason = public_reason("seat\u{9b}2J failed\u{7f} at \u{202e}evil\u{200b}x now");
+        assert_eq!(
+            reason,
+            "seat\u{fffd}2J failed\u{fffd} at \u{fffd}evil\u{fffd}x now"
+        );
+        // The fold is the one `nika doctor --seats` applies after, so the two
+        // readings say the same words.
+        assert_eq!(received::shown(&reason), reason);
+        // Each replacement is wider than what it replaces, and the bound still
+        // holds on a character boundary.
+        let wide = public_reason(&"\u{7f}".repeat(4 * MAX_REASON_BYTES));
+        assert!(wide.len() <= MAX_REASON_BYTES, "{}", wide.len());
+        assert!(wide.chars().all(|c| c == '\u{fffd}'));
+        assert_eq!(wide.len() % '\u{fffd}'.len_utf8(), 0);
     }
 
     #[test]

@@ -53,8 +53,12 @@ jobs:
             # Self-heal: a derailed train can tag EARLY (before the curated
             # fold reaches main), open this PR, then re-tag with the fold —
             # leaving a stale duplicate PR nobody asked for (the #538 class).
-            # When the guard fires, close any leftover.
-            if gh pr view "${BR}" --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            # When the guard fires, close any leftover. The state is read
+            # into a variable: in a pipe, `grep -q` leaves at its first
+            # match and `gh` can end on the closed pipe, which pipefail
+            # reads as "not open".
+            pr_state="$(gh pr view "${BR}" --json state --jq .state 2>/dev/null || true)"
+            if [ "${pr_state}" = "OPEN" ]; then
               gh pr close "${BR}" --comment "Superseded: main already carries the curated [${VER}] section (the idempotence guard fired on a later run). Auto-closed by the workflow."
               echo "closed the stale ${BR} PR"
             fi

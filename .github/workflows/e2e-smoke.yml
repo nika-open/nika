@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           out="$(nika --version 2>&1)"
           printf 'output: %s\n' "$out"
-          if printf '%s' "$out" | grep -qF "$VERSION"; then
+          if grep -qF "$VERSION" <<<"$out"; then
             printf '[PASS] --version contains %s\n' "$VERSION"
           else
             printf '::error::[FAIL] --version output does not contain version %s\n' "$VERSION"
@@ -271,7 +271,7 @@ jobs:
             response="$(printf '%b' "$request" | nika lsp 2>/dev/null | head -c 4096 || true)"
           fi
 
-          if printf '%s' "$response" | grep -q '"capabilities"'; then
+          if grep -q '"capabilities"' <<<"$response"; then
             printf '[PASS] LSP initialize response contains "capabilities"\n'
           else
             # Fallback: at minimum nika lsp should start and accept EOF cleanly.

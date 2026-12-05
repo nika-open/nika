@@ -1351,6 +1351,7 @@ pub const nika_vocab::project::FILE_NAME: &str
 pub const nika_vocab::project::FILE_NAMES: &[&str]
 pub const nika_vocab::project::KEPT_HEADERS: &[&str]
 pub const nika_vocab::project::MCP_ENTRY_CODE: &str
+pub const nika_vocab::project::MCP_STATE_FILES: &[&str]
 pub const nika_vocab::project::MCP_TRANSPORT_HEADERS: &[&str]
 pub const nika_vocab::project::PROJECT_FILE_BOUND: u64
 pub const nika_vocab::project::PROJECT_SCHEMA_JSON: &str

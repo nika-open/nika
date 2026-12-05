@@ -530,6 +530,21 @@ pub(crate) fn names_a_connection(wf: &RawWorkflow) -> bool {
     connection_fetches(wf).next().is_some()
 }
 
+/// The refusal of a child workflow that reaches the remote MCP server `server`, bound to the
+/// connection `connection` (ADR-158): a child binds no connection yet, so it fails closed at
+/// check, as a child's connection fetch does (`NIKA-AUTH-012`).
+pub(crate) fn child_mcp_refusal(child: &str, server: &str, connection: &str) -> ConnectionFinding {
+    ConnectionFinding::at_site(
+        child.to_owned(),
+        BINDING_CODE,
+        format!(
+            "the child workflow `{child}` reaches MCP server `{server}`, which is bound to \
+             connection `{connection}`, and a child's connections are not bound yet"
+        ),
+        "call the server from the parent workflow, and pass the child what it needs".to_owned(),
+    )
+}
+
 /// The refusal of a child workflow that calls a project connection: a child is judged without
 /// its parent's connections (not wired yet), so it fails closed at check as at run.
 pub(crate) fn child_refusal(child: &str) -> ConnectionFinding {

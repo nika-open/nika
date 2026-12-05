@@ -183,6 +183,10 @@ pub(super) struct Resolved {
     /// Each child workflow the walk read, with its own `permits.env` passthrough (judged against
     /// the root project's connections the same way).
     pub(super) child_env: Vec<(String, Vec<String>)>,
+    /// Each child workflow the walk read that reaches a remote MCP server bound to a project
+    /// connection, with each `(server, connection)` it reaches: a child binds no connection yet,
+    /// so the check refuses it (ADR-158).
+    pub(super) bound_mcp_children: Vec<(String, Vec<(String, String)>)>,
 }
 
 /// The RESOLVED half — walks the call graph through the injected reader.
@@ -255,13 +259,31 @@ pub(super) fn scan_resolved_with(
         .map(|(id, _)| id.clone())
         .collect();
     let calls = super::composed_call::resolve(wf, root, &mut walker);
+    let bound_mcp_children = bound_mcp_children(&mut walker);
     Resolved {
         findings: out,
         calls,
         connection_children,
         child_secrets,
         child_env,
+        bound_mcp_children,
     }
+}
+
+/// Each child workflow the walk read whose tasks reach a remote MCP server bound to a project
+/// connection, with each `(server, connection)` it reaches, read from the registry through the
+/// walk's own reader.
+fn bound_mcp_children(walker: &mut GraphWalker<'_>) -> Vec<(String, Vec<(String, String)>)> {
+    let GraphWalker { read, parsed, .. } = walker;
+    (parsed.iter())
+        .filter_map(|(id, child)| {
+            let bound: Vec<(String, String)> = (crate::remote_mcp::calls(child, &mut **read))
+                .iter()
+                .filter_map(crate::remote_mcp::RemoteCall::bound)
+                .collect();
+            (!bound.is_empty()).then(|| (id.clone(), bound))
+        })
+        .collect()
 }
 
 /// [`scan_resolved_with`] without project files: the composition tests' seam.

@@ -545,3 +545,77 @@ fn a_glob_server_part_counts_beside_a_file_credential() {
         );
     }
 }
+
+/// A child workflow binds no connection yet: one that reaches a remote MCP server bound to a
+/// connection is refused at check (`NIKA-AUTH-012`), as a child's connection fetch is; a child
+/// that reaches a server bound to none is not.
+#[test]
+fn a_child_reaching_a_bound_server_is_refused() {
+    let parent = "nika: parent\npermits:\n  tools: [\"mcp:search/query\", \"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  call:\n    invoke: { workflow: \"./child.nika\" }\n";
+    let child = |tool: &str| {
+        format!(
+            "nika: child\npermits:\n  tools: [\"{tool}\"]\n  net: {{ http: [\"mcp.example.com\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"{tool}\" }}\n"
+        )
+    };
+    let judged_child = |tool: &str| {
+        let text = child(tool);
+        check_composed_connected(
+            &parsed(parent),
+            "parent.nika",
+            &mut |path: &str| {
+                if path.ends_with("child.nika") {
+                    Ok(text.clone())
+                } else if path == ".nika/mcp_servers.json" {
+                    Ok(REGISTRY.to_owned())
+                } else {
+                    Err(format!("absent: {path}"))
+                }
+            },
+            &map_of(PROJECT),
+        )
+    };
+    let bound = judged_child("mcp:search/query");
+    let refused: Vec<&str> = (bound.connections.connection_findings.iter())
+        .filter(|f| f.code == "NIKA-AUTH-012")
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains(
+            "reaches MCP server `search`, which is bound to connection `api`, and a child's \
+             connections are not bound yet"
+        ),
+        "{}",
+        refused[0]
+    );
+    let anonymous = judged_child("mcp:docs/read");
+    assert!(
+        !(anonymous.connections.connection_findings.iter())
+            .any(|f| f.detail.contains("child's connections")),
+        "{:?}",
+        anonymous.connections.connection_findings
+    );
+}
+
+/// The MCP registry and pins decide how the check reads a remote server beside the project's
+/// connections: a `permits.fs.write` grant that covers them is refused (`NIKA-AUTH-012`), as
+/// one over the project file is, since a run that rewrote them could unbind a server from its
+/// connection or declare its tools inert and disarm the private-read leg.
+#[test]
+fn a_write_grant_over_the_mcp_state_files_is_refused() {
+    let source = "nika: w\npermits:\n  fs: { write: [\".nika/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke: { tool: \"nika:write\", args: { path: \".nika/notes.txt\", content: \"x\" } }\n";
+    let report = judged(source, "{}", &map_of(PROJECT));
+    let refused: Vec<&str> = (report.connections.connection_findings.iter())
+        .filter(|f| f.code == "NIKA-AUTH-012")
+        .map(|f| f.detail.as_str())
+        .collect();
+    for state in [".nika/mcp_servers.json", ".nika/mcp_pins.json"] {
+        assert!(
+            refused.iter().any(|detail| detail.starts_with(&format!(
+                "permits.fs.write covers `{state}`, which decides how the check reads the \
+                 project's MCP servers"
+            ))),
+            "{state}: {refused:?}"
+        );
+    }
+}

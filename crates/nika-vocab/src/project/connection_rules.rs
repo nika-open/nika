@@ -503,11 +503,18 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
     out
 }
 
+/// The project's MCP state files, beside the governing project file: the registry and the pins
+/// that decide how the check reads a remote server's tools (ADR-158 §6).
+pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins.json"];
+
 /// The `permits.fs.write` grants that cover a project file declaring connections, the governing
 /// one or one above it, as a file builtin writes or as an `exec:` jail binds (ADR-157): a run
 /// that rewrote it could drop a connection, or grant a workflow its credential, for every later
-/// run. Spelled as the store rule reads a credential file (relative to the governing project's
-/// folder, absolute, `~/`, any letter case). One finding per file covered.
+/// run. The governing project's MCP registry and pins count too ([`MCP_STATE_FILES`]): a run that
+/// rewrote them could unbind a server from its connection or declare its tools inert, and
+/// disarm the private-read leg for every later check (ADR-158 §6). Spelled as the store rule
+/// reads a credential file (relative to the governing project's folder, absolute, `~/`, any
+/// letter case). One finding per file covered.
 #[must_use]
 pub fn project_write_reaches(
     permits: &nika_cap::Permits,
@@ -530,6 +537,9 @@ pub fn project_write_reaches(
     let mut files = Vec::new();
     if !map.connections().is_empty() {
         files.push((governing, credential_paths(map, &name(governing))));
+        for state in MCP_STATE_FILES {
+            files.push((*state, credential_paths(map, state)));
+        }
     }
     for parent in map.parent_projects() {
         let mut spellings = vec![nika_cap::lexically_normalize(parent)];
@@ -555,10 +565,18 @@ pub fn project_write_reaches(
             out.push(ConnectionFinding::at_site(
                 "permits.fs.write".to_owned(),
                 STORE_CODE,
-                format!(
-                    "permits.fs.write covers `{file}`, a project file that declares the \
-                     project's connections, which no workflow writes"
-                ),
+                if MCP_STATE_FILES.contains(&file) {
+                    format!(
+                        "permits.fs.write covers `{file}`, which decides how the check reads the \
+                         project's MCP servers beside its connections, and which no workflow \
+                         writes"
+                    )
+                } else {
+                    format!(
+                        "permits.fs.write covers `{file}`, a project file that declares the \
+                         project's connections, which no workflow writes"
+                    )
+                },
                 format!("narrow permits.fs.write to paths that leave out `{file}` and its folder"),
             ));
         }

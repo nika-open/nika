@@ -172,6 +172,14 @@ fn reaches_mcp(wf: &RawWorkflow) -> bool {
     })
 }
 
+impl RemoteCall {
+    /// The `(server, connection)` this call reaches, when its server is bound to a connection.
+    pub(crate) fn bound(&self) -> Option<(String, String)> {
+        let connection = self.connection.clone()?;
+        Some((self.server.clone(), connection))
+    }
+}
+
 /// The escapes of `calls` against `wf`'s declared boundary, each judged as a
 /// literal fetch to its host is: the SSRF floor first (an exact loopback host
 /// declared in `permits.net.http` clears it, any other floor target cannot be

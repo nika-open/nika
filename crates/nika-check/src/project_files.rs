@@ -399,6 +399,12 @@ pub(crate) fn check_with(
             .iter()
             .map(|child| crate::connections::child_refusal(child)),
     );
+    // Nor does a child reach a remote MCP server bound to a connection: refused the same way.
+    for (child, bound) in &resolved.bound_mcp_children {
+        (report.connections.connection_findings).extend(bound.iter().map(
+            |(server, connection)| crate::connections::child_mcp_refusal(child, server, connection),
+        ));
+    }
     // A child holds no connection's store either: its secrets are judged against the root's map.
     for (child, secrets) in &resolved.child_secrets {
         (report.connections.connection_findings).extend(crate::connections::secret_reaches(

@@ -350,6 +350,11 @@ impl WithheldStores {
             stores
                 .projects
                 .push(nika_builtin::WithheldFile::of(Path::new(file)));
+            // The MCP registry and pins beside it: a run that rewrote them could unbind a server
+            // from its connection or declare its tools inert for every later check (ADR-158 §6).
+            for state in nika_vocab::project::MCP_STATE_FILES {
+                (stores.projects).push(nika_builtin::WithheldFile::of(&project_dir.join(state)));
+            }
         }
         for name in map.names() {
             match map.get(name).map(|connection| &connection.credential) {
@@ -984,6 +989,32 @@ mod tests {
         let map = super::discover_for(&dir.join("mid/proj/w"));
         let top = dir.join("nika.yaml").display().to_string();
         assert_eq!(map.parent_projects(), [top]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The MCP registry and pins beside a project file that declares a connection are withheld
+    /// from every write, as the project file is, whether they exist yet or not (ADR-158 §6).
+    #[test]
+    fn the_mcp_state_files_are_withheld_beside_the_project_file() {
+        let dir = std::env::temp_dir().join(format!("nika-mcp-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".nika")).expect("dirs");
+        let dir = std::fs::canonicalize(&dir).expect("canonical");
+        std::fs::write(dir.join(".nika/mcp_pins.json"), "{}").expect("pins");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        let map = ConnectionMap::from_project(
+            dir.join("nika.yaml").display().to_string(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let projects = super::WithheldStores::of(&map).projects();
+        for state in [".nika/mcp_pins.json", ".nika/mcp_servers.json"] {
+            assert!(
+                projects
+                    .iter()
+                    .any(|file| file.is_reached_by(&dir.join(state))),
+                "{state}: {projects:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

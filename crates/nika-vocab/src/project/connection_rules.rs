@@ -580,17 +580,7 @@ pub fn project_write_reaches(
     }
     for parent in map.parent_projects() {
         let folder = std::path::Path::new(parent).parent();
-        // From the governing project's folder, `../` once per folder the parent sits above it.
-        let up = match (base.is_absolute(), folder) {
-            (true, Some(folder)) => {
-                let depth = base
-                    .components()
-                    .count()
-                    .saturating_sub(folder.components().count());
-                Some("../".repeat(depth))
-            }
-            _ => None,
-        };
+        let up = folder.and_then(|folder| climb(base, folder));
         let mut spellings = vec![nika_cap::lexically_normalize(parent)];
         spellings.extend(up.as_ref().map(|up| format!("{up}{}", name(parent))));
         files.push((parent.clone(), spellings, false));
@@ -631,6 +621,21 @@ pub fn project_write_reaches(
         }
     }
     out
+}
+
+/// From the absolute folder `base`, the `../` that reaches `folder` above it, once per folder, or
+/// `None` when `folder` does not hold `base` once both are lexically normalized.
+fn climb(base: &std::path::Path, folder: &std::path::Path) -> Option<String> {
+    if !base.is_absolute() {
+        return None;
+    }
+    let base = nika_cap::lexically_normalize(&base.display().to_string());
+    let folder = nika_cap::lexically_normalize(&folder.display().to_string());
+    let (base, folder) = (std::path::Path::new(&base), std::path::Path::new(&folder));
+    base.starts_with(folder).then(|| {
+        let depth = (base.components().count()).saturating_sub(folder.components().count());
+        "../".repeat(depth)
+    })
 }
 
 /// While a connection reads its credential from the environment, an `exec:` whose jail would bind

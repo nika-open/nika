@@ -728,8 +728,8 @@ fn a_parent_project_file_is_kept_under_a_governing_one_that_declares_none() {
 
 /// A write grant over the project's MCP files (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`)
 /// is refused as one over the project file is, in any spelling the operator's machine reads, and
-/// so is one over the MCP files beside a project file above that declares a connection. A grant
-/// beside them passes.
+/// so is one over the MCP files beside a project file above that declares a connection, one or
+/// two folders up. A grant beside them passes.
 #[test]
 fn a_write_grant_over_the_mcp_files_is_refused_in_any_spelling() {
     let workflow = |grant: &str| {
@@ -781,6 +781,20 @@ fn a_write_grant_over_the_mcp_files_is_refused_in_any_spelling() {
         ("../.nika/mcp_servers.json", &above[..1]),
         ("/home/op/proj/.nika/mcp_pins.json", &above[1..]),
         ("out/**", &[][..]),
+    ] {
+        assert_eq!(covered(&judged(&workflow(grant), &map)), refused, "{grant}");
+    }
+    // Two folders below the parent, `../../` reaches it, and `../` names another folder.
+    let map = ConnectionMap::from_project("/home/op/proj/a/b/nika.yaml", &nested)
+        .with_operator(
+            Some("/home/op".to_owned()),
+            std::collections::BTreeMap::new(),
+        )
+        .with_parent_projects(vec!["/home/op/proj/nika.yaml".to_owned()]);
+    for (grant, refused) in [
+        ("../../.nika", &above[..]),
+        ("../../.nika/mcp_pins.json", &above[1..]),
+        ("../.nika", &[][..]),
     ] {
         assert_eq!(covered(&judged(&workflow(grant), &map)), refused, "{grant}");
     }

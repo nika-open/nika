@@ -10,16 +10,23 @@
 //! records each binding for the report. Every other lane judges the request through
 //! [`lower`]: a copy of the workflow in which each usable connection fetch carries the `url` it
 //! resolves to, so the host, the path and the flow are read as for any fetch.
+//!
+//! A remote MCP server bound to a connection is judged here too ([`mcp`]): its entry, its host's
+//! grant, its binding and the private-read leg its tools arm (ADR-158).
+
+mod mcp;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_vocab::project::{Connection, is_kept_header};
+use nika_vocab::project::{Connection, MCP_ENTRY_CODE, is_kept_header};
 pub use nika_vocab::project::{
     ConnectionBinding, ConnectionFinding, ConnectionMap, ConnectionOffer,
 };
 pub(crate) use nika_vocab::project::{Secrets, env_reaches, secret_reaches};
 use nika_vocab::project::{grant_reaches, proc_grant_reaches, project_write_reaches};
+
+pub use mcp::McpReach;
 
 /// A connection argument `nika:fetch` cannot use (stdlib §`nika:fetch` · the arguments).
 pub(crate) const ARGUMENT_CODE: &str = "NIKA-BUILTIN-FETCH-002";
@@ -159,6 +166,20 @@ fn same_header(a: &str, b: &str) -> bool {
         .eq_ignore_ascii_case(&b.replace('_', "-"))
 }
 
+/// The hosts `permits.net.http` names exactly, in the form [`host_key`] compares; `None` with no
+/// `permits:` block. The bare `*` and a glob name none: they do not bind a credential.
+fn permitted_hosts(wf: &RawWorkflow) -> Option<BTreeSet<String>> {
+    wf.permits.as_ref().map(|permits| {
+        permits
+            .value
+            .net
+            .iter()
+            .flat_map(|net| net.http.iter())
+            .filter_map(|entry| permit_host(entry))
+            .collect()
+    })
+}
+
 /// Every refusal of a connection fetch, and the binding of each one that can be used.
 #[must_use]
 pub(crate) fn scan(
@@ -167,15 +188,7 @@ pub(crate) fn scan(
 ) -> (Vec<ConnectionFinding>, Vec<ConnectionBinding>) {
     let mut findings = Vec::new();
     let mut bindings = Vec::new();
-    let permitted: Option<BTreeSet<String>> = wf.permits.as_ref().map(|permits| {
-        permits
-            .value
-            .net
-            .iter()
-            .flat_map(|net| net.http.iter())
-            .filter_map(|entry| permit_host(entry))
-            .collect()
-    });
+    let permitted = permitted_hosts(wf);
     for (task, args) in connection_fetches(wf) {
         let (name, connection, path) = match usable(map, task, args) {
             Ok(found) => found,
@@ -333,8 +346,9 @@ pub(crate) fn private_readers(wf: &RawWorkflow, map: &ConnectionMap) -> BTreeSet
         .collect()
 }
 
-/// What the connection lane hands the report: its refusals, its bindings, and the tasks whose
-/// fetch reads private data (the trifecta's leg ①, which the run's admission re-judges).
+/// What the connection lane hands the report: its refusals, its bindings, the tasks whose fetch
+/// or remote MCP tool reads private data (the trifecta's leg ①, which the run's admission
+/// re-judges), and the remote MCP servers the tasks reach.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ConnectionLane {
@@ -344,7 +358,8 @@ pub struct ConnectionLane {
     /// Where each usable connection fetch sends a credential.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connection_bindings: Vec<ConnectionBinding>,
-    /// The tasks whose connection reads private data.
+    /// The tasks whose connection reads private data: a connection fetch, or a call to a remote
+    /// MCP server bound to a connection whose tool has no declared role.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub connection_readers: BTreeSet<String>,
     /// The fetches a connection would serve: each `nika:fetch` that sends a secret in a header to
@@ -352,6 +367,10 @@ pub struct ConnectionLane {
     /// declared. A secret leak carried by such a fetch's response offers the connection first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connection_offers: Vec<ConnectionOffer>,
+    /// Each remote MCP server a task reaches, as the registry the composed check read names it
+    /// (ADR-158 §9): the input the lane judged a bound one from, and what JOURNEY shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp_reaches: Vec<McpReach>,
 }
 
 /// The workflow's own authority reaching a connection's credential store (ADR-157 · AUTH-012):
@@ -363,9 +382,13 @@ pub struct ConnectionLane {
 /// operator's home, any letter case (it fails closed on a case-sensitive volume), and the
 /// credential at its canonical path too. The run judges by file identity again. Each finding
 /// names the site it judged.
-fn store_reaches(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding> {
+fn store_reaches(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: &[McpReach],
+) -> Vec<ConnectionFinding> {
     let mut out = secret_reaches(map, &wf.secrets, "");
-    out.extend(mcp_beside_file(wf, map));
+    out.extend(mcp_beside_file(wf, map, reaches));
     let Some(permits) = wf.permits.as_ref().map(|p| &p.value) else {
         return out;
     };
@@ -382,54 +405,70 @@ fn store_reaches(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding
     out
 }
 
-/// Each `(task, server)` where a task names a stdio MCP server: an `invoke:` of an
-/// `mcp:<server>/<tool>`, or an `agent:` tool entry under `mcp:` (a glob included). A server
-/// runs in a jail that binds the whole project folder, read and write.
+/// Each `(task, server)` where a task may start an MCP server: an `invoke:` of an
+/// `mcp:<server>/<tool>`, an `agent:` tool entry under `mcp:` (a glob included, its server part
+/// as written), and an `agent:` tool entry that may admit an `mcp:` tool without naming one
+/// (`**`, `*:**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
+/// project folder, read and write; telling a remote server apart takes the registry, which the
+/// caller reads. Check and run share this one scan.
 #[must_use]
 pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
-    let server = |tool: &str| {
-        let rest = tool.strip_prefix("mcp:")?;
-        Some(
-            rest.split_once('/')
-                .map_or(rest, |(server, _)| server)
-                .to_owned(),
-        )
-    };
     let mut out = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let tools: Vec<&str> = match &task.value.action {
-            nika_schema::raw::RawAction::Invoke(a) => {
-                a.tool().map(|t| t.value.as_str()).into_iter().collect()
-            }
-            nika_schema::raw::RawAction::Agent(a) => {
-                a.tools.iter().map(|t| t.value.as_str()).collect()
-            }
-            _ => Vec::new(),
+        let (tools, agent): (Vec<&str>, bool) = match &task.value.action {
+            RawAction::Invoke(a) => (
+                a.tool().map(|t| t.value.as_str()).into_iter().collect(),
+                false,
+            ),
+            RawAction::Agent(a) => (a.tools.iter().map(|t| t.value.as_str()).collect(), true),
+            _ => (Vec::new(), false),
         };
         out.extend(
-            tools
-                .into_iter()
-                .filter_map(server)
+            (tools.into_iter())
+                .filter_map(|tool| site_server(tool, agent))
                 .map(|s| (id.to_owned(), s)),
         );
     }
     out
 }
 
-/// ADR-157 · a stdio MCP server runs in a jail that binds the whole project folder, read and
+/// The server part of one tool entry that may start an MCP server: the part of an
+/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an `agent:` entry outside
+/// `mcp:` that the runtime's whitelist matcher says may still admit an `mcp:` tool.
+fn site_server(tool: &str, agent: bool) -> Option<String> {
+    if let Some(rest) = tool.strip_prefix("mcp:") {
+        return Some(
+            rest.split_once('/')
+                .map_or(rest, |(server, _)| server)
+                .to_owned(),
+        );
+    }
+    (agent && nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:"))
+        .then(|| "*".to_owned())
+}
+
+/// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, read and
 /// write, and a `file` credential always sits in that folder: a workflow that starts one while
-/// the project declares a file credential, bound by this workflow or not, is refused. The engine
-/// reaches only stdio servers today, so every `mcp:` tool counts; a remote (http) server, once
-/// the engine reaches one, runs in no local jail with the project bound.
-fn mcp_beside_file(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFinding> {
+/// the project declares a file credential, bound by this workflow or not, is refused. A remote
+/// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
+/// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`, and
+/// the `*` of an agent entry such as `**` or `*:**`) may reach a stdio server and still counts,
+/// and so does every server when the registry was not read (no reach at all).
+fn mcp_beside_file(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: &[McpReach],
+) -> Vec<ConnectionFinding> {
     use nika_vocab::project::ConnectionCredential as Store;
     let file = (map.connections().iter())
         .find_map(|(name, c)| matches!(&c.credential, Store::File { .. }).then_some((name, c)));
     let Some((name, connection)) = file else {
         return Vec::new();
     };
+    let remote: BTreeSet<&str> = reaches.iter().map(|reach| reach.server.as_str()).collect();
     (mcp_server_sites(wf).into_iter())
+        .filter(|(_, server)| server.contains('*') || !remote.contains(server.as_str()))
         .map(|(task, server)| ConnectionFinding::at_task(task.clone(), BINDING_CODE, format!(
                 "the task `{task}` starts the MCP server `{server}`, whose jail binds the whole \
                  project folder, and the connection `{name}` reads its credential from a file \
@@ -442,16 +481,27 @@ fn mcp_beside_file(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFindi
         .collect()
 }
 
-/// The connection lane over `wf`.
+/// The connection lane over `wf`, and over the remote MCP servers its tasks reach (`reaches`,
+/// read from the registry by the composed check).
 #[must_use]
-pub(crate) fn lane(wf: &RawWorkflow, map: &ConnectionMap) -> ConnectionLane {
-    let (mut refusals, bindings) = scan(wf, map);
-    refusals.extend(store_reaches(wf, map));
+pub(crate) fn lane(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: Vec<McpReach>,
+) -> ConnectionLane {
+    let (mut refusals, mut bindings) = scan(wf, map);
+    let (mcp_refusals, mcp_bindings) = mcp::scan(map, &reaches, permitted_hosts(wf).as_ref());
+    refusals.extend(mcp_refusals);
+    bindings.extend(mcp_bindings);
+    refusals.extend(store_reaches(wf, map, &reaches));
+    let mut readers = private_readers(wf, map);
+    readers.extend(mcp::private_readers(map, &reaches));
     ConnectionLane {
         connection_findings: refusals,
         connection_bindings: bindings,
-        connection_readers: private_readers(wf, map),
+        connection_readers: readers,
         connection_offers: offers(wf, map),
+        mcp_reaches: reaches,
     }
 }
 
@@ -470,6 +520,7 @@ pub(crate) fn spec_code(code: &str) -> nika_schema::error::spec_code::SpecCode {
         KEPT_HEADER_CODE => SpecCode::new("SEC", 18, SpecCategory::SecurityError),
         BINDING_CODE => SpecCode::new("AUTH", 12, SpecCategory::SecurityError),
         PROJECT_CODE => SpecCode::new("PARSE", 29, SpecCategory::ValidationError),
+        MCP_ENTRY_CODE => SpecCode::new("MCP", 7, SpecCategory::SecurityError),
         _ => SpecCode::new("SEC", 17, SpecCategory::SecurityError),
     }
 }

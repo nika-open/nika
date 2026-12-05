@@ -387,7 +387,11 @@ pub(crate) fn check_with(
     // The roles the operator declared on the MCP pins, read before the
     // lanes: the trifecta arms its legs from them.
     let roles = crate::mcp_roles::read_declared(wf, read);
-    let mut report = crate::check_connected(wf, resolved.calls, roles, connections);
+    // The remote MCP servers the tasks reach, read before the lanes too: the connection lane
+    // judges a server bound to a connection, and the trifecta arms its private-read leg.
+    let remote = crate::remote_mcp::calls(wf, read);
+    let reaches = crate::remote_mcp::reaches(wf, &remote, read);
+    let mut report = crate::check_connected(wf, resolved.calls, roles, (connections, reaches));
     // A child that calls a connection is not wired yet: refused here as the run refuses it.
     (report.connections.connection_findings).extend(
         resolved
@@ -434,7 +438,6 @@ pub(crate) fn check_with(
     report.hints.extend(tools::scan_mcp_against_pins(wf, read));
     // A remote MCP server's host is a `net.http` effect of every call that reaches it (ADR-158
     // §6), judged as a literal fetch to that host is.
-    let remote = crate::remote_mcp::calls(wf, read);
     (report.capability_escapes).extend(crate::remote_mcp::escapes(wf, &remote));
     // Beside it, advice that never blocks: a server bound to a connection, which a run refuses.
     report

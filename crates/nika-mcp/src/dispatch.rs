@@ -263,6 +263,20 @@ impl McpToolPlane {
             })
     }
 
+    /// How the registry entry `server` reaches its server: a `url` is
+    /// remote, a `command` is stdio. `None` for a name the registry does not
+    /// hold, or an unreadable registry.
+    #[must_use]
+    pub fn transport(&self, server: &str) -> Option<nika_runtime::McpTransport> {
+        let world = self.world().as_ref().ok()?;
+        let config = world.servers.iter().find(|config| config.name == server)?;
+        Some(if config.url.is_some() {
+            nika_runtime::McpTransport::Remote
+        } else {
+            nika_runtime::McpTransport::Stdio
+        })
+    }
+
     /// Resolve and call one `mcp:<server>/<tool>`.
     ///
     /// # Errors
@@ -482,6 +496,7 @@ pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
     let plane = Arc::new(McpToolPlane::lazy(project_dir));
     let defs = Arc::clone(&plane);
     let readings = Arc::clone(&plane);
+    let transports = Arc::clone(&plane);
     let bind = Arc::clone(&plane);
     let end = Arc::clone(&plane);
     nika_runtime::McpPlane::stoppable(
@@ -489,6 +504,7 @@ pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
         Arc::new(move || defs.tool_defs()),
     )
     .with_readings(Arc::new(move |tool: &str| readings.reading(tool)))
+    .with_transports(Arc::new(move |server: &str| transports.transport(server)))
     .with_run_hooks(
         Arc::new(move |scope: McpRunScope| bind.bind_run(scope)),
         Arc::new(move || end.closing()),
@@ -737,6 +753,35 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    /// A registry entry's transport is what its entry names, whatever its
+    /// price reads: a `url` is remote, a `command` is stdio, and a name the
+    /// registry does not hold has none. The file-credential rule (ADR-157
+    /// §11) reads this, so a priced remote server still runs in no jail.
+    #[test]
+    fn a_servers_transport_comes_from_its_registry_entry() {
+        use nika_runtime::McpTransport;
+        let dir = readings_project("transports");
+        let script = Script::serving(tools()).jailing();
+        let plane = McpToolPlane::with_prices(&dir, Box::new(script), fixture_prices());
+        assert_eq!(plane.transport("remote"), Some(McpTransport::Remote));
+        assert!(
+            matches!(plane.reading("mcp:remote/query"), McpReading::Priced(_)),
+            "the remote server is priced here, and still remote"
+        );
+        for server in ["jailed", "netted", "listed", "vendor-search"] {
+            assert_eq!(
+                plane.transport(server),
+                Some(McpTransport::Stdio),
+                "{server}"
+            );
+        }
+        assert_eq!(plane.transport("ghost"), None);
+        let run = run_plane(&dir);
+        assert_eq!(run.transport("remote"), Some(McpTransport::Remote));
+        assert_eq!(run.transport("jailed"), Some(McpTransport::Stdio));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     const SOURCE: &str = "https://example.test/pricing";

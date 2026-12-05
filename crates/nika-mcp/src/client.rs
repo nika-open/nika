@@ -307,35 +307,26 @@ fn validate_entry(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), Pi
         path: path.to_path_buf(),
         why,
     };
-    let valid_name = !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && (name.as_bytes()[0].is_ascii_lowercase() || name.as_bytes()[0].is_ascii_digit());
-    if !valid_name {
+    if !nika_schema::types::project::is_mcp_server_id(name) {
         return Err(corrupt(format!(
             "server name `{}` is not a valid mcp: id ([a-z0-9][a-z0-9-]*)",
             shown(name)
         )));
     }
-    match (&entry.command, &entry.url) {
-        (Some(_), Some(_)) => Err(corrupt(format!(
-            "server `{name}` declares both `command` and `url` — exactly one transport per entry"
-        ))),
-        (None, None) => Err(corrupt(format!(
-            "server `{name}` declares neither `command` nor `url` — nothing to connect to"
-        ))),
-        (None, Some(_)) if !entry.args.is_empty() => Err(corrupt(format!(
-            "server `{name}` sets `args` without `command` (a url entry takes no argv)"
-        ))),
-        (None, Some(_)) if entry.network.is_some() => Err(corrupt(format!(
-            "server `{name}` sets `network` without `command` (the sandbox arms a spawned stdio server — a url entry has no child to confine)"
-        ))),
-        (Some(_), None) if entry.connection.is_some() => Err(corrupt(format!(
-            "server `{name}` sets `connection` on a `command` entry (a connection authenticates a remote `url` server — a spawned stdio server takes no credential from the transport)"
-        ))),
-        _ => Ok(()),
-    }
+    // The one transport rule, which the check reads the registry with too.
+    let set: Vec<&str> = [
+        ("command", entry.command.is_some()),
+        ("url", entry.url.is_some()),
+        ("args", !entry.args.is_empty()),
+        ("network", entry.network.is_some()),
+        ("connection", entry.connection.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(field, set)| set.then_some(field))
+    .collect();
+    nika_schema::types::project::mcp_entry_kind(name, &set)
+        .map(|_| ())
+        .map_err(corrupt)
 }
 
 /// The client seam — a configured server's tool surface, fetched live.

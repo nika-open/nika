@@ -159,8 +159,6 @@ mod requirements;
 mod retry_safety;
 mod risk;
 mod run_decl;
-mod schema_lint;
-mod schema_typing;
 mod secrets;
 mod skipped_read;
 pub mod slots;
@@ -168,15 +166,19 @@ mod tools;
 pub mod trifecta;
 mod walk;
 
+// The schema lanes descended to the analyzer at the 25k wall (ADR-154); their findings keep
+// their paths here.
+use nika_check_analyzer::{authored_schema, schema_typing};
 use nika_schema::error::SpecCode;
 use nika_schema::raw::RawWorkflow;
 
 pub use analysis::{DagAnalysis, TaskBlast, WriteConflict};
+pub use authored_schema::SchemaLintFinding;
 pub use certificate::{Bound, CertTerm, RunCertificate};
 pub use composed_call::{CallFlow, ComposedCall};
 pub use composition::CompositionFinding;
 pub use connections::{
-    ConnectionBinding, ConnectionFinding, ConnectionLane, ConnectionMap, ConnectionOffer,
+    ConnectionBinding, ConnectionFinding, ConnectionLane, ConnectionMap, ConnectionOffer, McpReach,
     mcp_server_sites,
 };
 pub use consent::ConsentFinding;
@@ -209,7 +211,6 @@ pub use requirements::{ModelRequirement, Requirements, SecretRequirement};
 pub use retry_safety::RetrySafetyFinding;
 pub use risk::{RiskGrade, risk_grade, wildcard_grants};
 pub use run_decl::RunDeclFinding;
-pub use schema_lint::SchemaLintFinding;
 pub use schema_typing::{SchemaTypeFinding, UnverifiableOutputRef};
 pub use secrets::{SecretEgress, SecretLeak, secret_route_leaks};
 pub use slots::{MARKER_OPEN, SlotFinding};
@@ -770,21 +771,22 @@ pub fn check(wf: &RawWorkflow) -> CheckReport {
         wf,
         Vec::new(),
         mcp_roles::McpRoleMap::new(),
-        &ConnectionMap::not_read(),
+        (&ConnectionMap::not_read(), Vec::new()),
     )
 }
 
 /// [`check`] over the child calls a composed check resolved (NIK-273), the MCP tool roles it
-/// read from the pin lockfile, and the project's connections (ADR-157). Every lane but the
-/// connection lane judges the workflow with each usable connection fetch lowered to the `url` it
-/// resolves to ([`connections::lower`]).
+/// read from the pin lockfile, the project's connections (ADR-157) and the remote MCP servers the
+/// tasks reach, read from the registry (ADR-158). Every lane but the connection lane judges the
+/// workflow with each usable connection fetch lowered to the `url` it resolves to
+/// ([`connections::lower`]).
 pub(crate) fn check_connected(
     wf: &RawWorkflow,
     composed_calls: Vec<ComposedCall>,
     roles: mcp_roles::McpRoleMap,
-    map: &ConnectionMap,
+    (map, reaches): (&ConnectionMap, Vec<McpReach>),
 ) -> CheckReport {
-    let connections = connections::lane(wf, map);
+    let connections = connections::lane(wf, map, reaches);
     let lowered = connections::lower(wf, map);
     let legs = connections::DeclaredLegs { roles, connections };
     judge(lowered.as_ref().unwrap_or(wf), composed_calls, legs)
@@ -855,7 +857,7 @@ fn judge(
         unknown_tools: tools::scan_unknown_tools(wf),
         unknown_args: tools::scan_unknown_args(wf),
         missing_args: tools::scan_missing_args(wf),
-        schema_lints: schema_lint::scan_schemas(wf),
+        schema_lints: authored_schema::scan_schemas(wf),
         // #1066 — an unfilled scaffold is not yet a workflow.
         slot_findings: slots::scan(wf),
         // gate reachability shares the IFC gating: a valid wave order or
@@ -934,12 +936,25 @@ pub fn check_composed(
     check_composed_connected(wf, root, read, &ConnectionMap::not_read())
 }
 
-/// The connection lane over `wf` under `map` (ADR-157): what a report of
-/// [`check_project_connected`] carries in [`CheckReport::connections`]. The run's admission
-/// re-derives it under the map the run was given, and refuses a report that judged another.
+/// The connection lane over `wf` under `map` (ADR-157), for a workflow that reaches no remote MCP
+/// server: [`connection_lane_reaching`] with no reach.
 #[must_use]
 pub fn connection_lane(wf: &RawWorkflow, map: &ConnectionMap) -> ConnectionLane {
-    connections::lane(wf, map)
+    connections::lane(wf, map, Vec::new())
+}
+
+/// The connection lane over `wf` under `map` (ADR-157), and over the remote MCP servers its tasks
+/// reach (`reaches`, ADR-158): what a report of [`check_project_connected`] carries in
+/// [`CheckReport::connections`], its reaches in [`ConnectionLane::mcp_reaches`]. The run's
+/// admission re-derives it from those reaches under the map the run was given, and refuses a
+/// report that judged another map.
+#[must_use]
+pub fn connection_lane_reaching(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: &[McpReach],
+) -> ConnectionLane {
+    connections::lane(wf, map, reaches.to_vec())
 }
 
 /// `wf` with each usable connection fetch lowered to the `url` it resolves to: the workflow every

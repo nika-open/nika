@@ -4604,6 +4604,7 @@ dependencies = [
  "nika-schema",
  "nika-types",
  "nika-vocab",
+ "serde",
  "serde_json",
  "url",
 ]

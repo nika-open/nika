@@ -325,7 +325,7 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
 
 - **The binding line** gains the server: `secret api (env API_TOKEN, ./nika.yaml) →
   https://mcp.example.com (Authorization) · mcp:search`. It extends `ConnectionBinding`
-  (`crates/nika-check/src/connections.rs:224-263`), and JOURNEY carries the same line.
+  (`crates/nika-vocab/src/project/connection_rules.rs`), and JOURNEY carries the same line.
 - **JOURNEY** names each remote server a task reaches, its endpoint, and either its binding or
   "no credential".
 - **COST** keeps a remote call "unpriced" until the pricing record lands.
@@ -480,10 +480,15 @@ New or amended, as the spec change (S1) records them:
 - `crates/nika-verb-invoke/src/mcp.rs` (`StoppedCallSlot::reported_cost_usd`, `McpRunScope`,
   `McpPlane::with_run_hooks`) and `crates/nika-verb-invoke/src/lib.rs` (`InvokeVerb::run`,
   `InvokeVerb::end_mcp_run`) · the reported cost, the run's hooks and the MCP route.
-- `crates/nika-check/src/connections.rs:224-263,774-800`, `crates/nika-check/src/tools.rs`
-  (`scan_mcp_against_registry`, `parse_configured_servers`), `crates/nika-check/src/remote_mcp.rs`
-  and `crates/nika-check/src/mcp_roles.rs` (the module doc, `read_declared`) · the binding line,
-  the server sites, the registry reader, a remote server's host and the roles.
+- `crates/nika-vocab/src/project/connection_rules.rs` (`ConnectionBinding`, `mcp_entry_kind`,
+  `mcp_entry_url`, `mcp_binding_refusal`) · the binding line and the entry rules the check and the
+  run share.
+- `crates/nika-check/src/connections.rs` (`mcp_server_sites`, `lane`),
+  `crates/nika-check/src/connections/mcp.rs` (`McpReach`, `scan`, `private_readers`),
+  `crates/nika-check/src/tools.rs` (`scan_mcp_against_registry`, `parse_configured_servers`),
+  `crates/nika-check/src/remote_mcp.rs` and `crates/nika-check/src/mcp_roles.rs` (the module doc,
+  `read_declared`) · the server sites, a bound server's judgment, the registry reader, a remote
+  server's host and the roles.
 - `crates/nika-cap/src/trifecta.rs:97-102,192` · the declared legs.
 - `crates/nika-cli/src/verbs/run/mod.rs:621` · where the run installs the plane.
 - `deny.toml:80-122,140-143` · the tokio and reqwest wrappers.
@@ -556,8 +561,15 @@ New or amended, as the spec change (S1) records them:
 - **Implemented for a server with no connection.** §2, §3, §6, §7 and §8 hold for a remote
   server with no `connection`: `nika mcp approve` reads and pins it, and a run calls it under the
   workflow's `permits.net.http`, judged at check (`NIKA-SEC-004`, `--infer-permits`, the
-  trifecta's egress leg) and on every request of the run, within the sizes of §8. A
-  connection-bound server (§4, §5, and the connection rules of §6) is still refused
-  (`NIKA-MCP-001`) until its credential is sent.
+  trifecta's egress leg) and on every request of the run, within the sizes of §8.
+- **Implemented at check for a connection-bound server.** The check judges its entry (the URL
+  rules and the connection rules of §1, `NIKA-MCP-007`), the exact grant of its host (§6,
+  `NIKA-AUTH-012`), the private-read leg its tools arm (§6), the binding line and JOURNEY (§9),
+  and the rule beside a `file` credential stops counting a remote server, at check and at run.
+  A run still refuses a connection-bound server (`NIKA-MCP-001`) until its credential is sent
+  (§4, §5).
+- **Deferred to the next change.** The TRIFECTA row names the declared role or the connection
+  default that armed leg ① (§9) once the run sends the credential; until then the private-read
+  leg is armed with no such name.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a
   hosted or managed service.

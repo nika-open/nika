@@ -4,8 +4,9 @@
 //! `connections:` — the declaration's shape laws and the four-step path resolution (ADR-157).
 
 use super::{
-    Connection, ConnectionCredential, ConnectionPathError, EchoPolicy, Presentation,
-    ProjectErrorKind, is_kept_header, parse,
+    Connection, ConnectionBinding, ConnectionCredential, ConnectionPathError, EchoPolicy,
+    McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
+    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, mcp_entry_url, parse,
 };
 
 const FULL: &str = r#"
@@ -392,4 +393,154 @@ fn a_credential_file_linked_out_of_the_project_is_refused_when_found() {
     std::fs::write(project.join("nika.yaml"), yaml("keys/inside")).expect("project");
     assert!(crate::project::discover_for_folder(&project).is_ok());
     std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+/// The entry rules of a connection bound to a remote MCP server (ADR-158 §1), each refusal with
+/// its own words: no `mcp` presentation, a header the MCP transport sets, another origin. A
+/// connection that keeps all three authenticates the server, whatever the URL's path.
+#[test]
+fn a_connection_authenticates_an_mcp_server_only_at_its_own_origin() {
+    let url = |text: &str| url::Url::parse(text).expect("a URL");
+    let at = url("https://api.example.com/mcp");
+    assert_eq!(mcp_binding_refusal("api", &api(), &at), None);
+    assert_eq!(
+        mcp_binding_refusal("api", &api(), &url("https://API.example.com:443/other/mcp")),
+        None,
+        "the origin after normalisation, any path"
+    );
+    assert_eq!(
+        mcp_binding_refusal("api", &api(), &url("https://mcp.example.com/mcp")).as_deref(),
+        Some(
+            "its origin https://mcp.example.com is not the origin https://api.example.com of \
+             connection `api`"
+        )
+    );
+    assert_eq!(
+        mcp_binding_refusal("public-api", &connection(FULL, "public-api"), &at).as_deref(),
+        Some(
+            "connection `public-api` declares no `mcp` presentation (`mcp: { header: …, scheme: \
+             … }`), so it cannot authenticate an MCP server"
+        )
+    );
+    let accept = connection(
+        "nika: p\nconnections:\n  x:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: K }\n    mcp: { header: Authorization }\n    headers: { Accept: \"text/plain\" }\n",
+        "x",
+    );
+    assert_eq!(
+        mcp_binding_refusal("x", &accept, &at).as_deref(),
+        Some(
+            "connection `x` sets `Accept` in its `headers:`, a header the MCP transport sets itself"
+        )
+    );
+}
+
+/// The headers the MCP transport sets are matched in any case, `_` read as `-`; any other
+/// header is the connection's to set.
+#[test]
+fn the_mcp_transport_headers_match_in_any_spelling() {
+    for name in [
+        "Mcp-Session-Id",
+        "MCP_PROTOCOL_VERSION",
+        " accept ",
+        "Content_Type",
+    ] {
+        assert!(is_mcp_transport_header(name), "{name}");
+    }
+    for name in ["X-Org", "Authorization", "Accept-Language", "Mcp-Session"] {
+        assert!(!is_mcp_transport_header(name), "{name}");
+    }
+}
+
+/// A binding to a remote MCP server names it after the line a fetch's binding reads.
+#[test]
+fn the_binding_line_names_the_mcp_server() {
+    let fetch = ConnectionBinding::of(
+        "t",
+        ("api", &api()),
+        "./nika.yaml",
+        "X-Api-Token".to_owned(),
+    );
+    assert_eq!(fetch.server, None);
+    assert_eq!(
+        fetch.line(),
+        "secret api (env API_TOKEN, ./nika.yaml) → https://api.example.com (X-Api-Token)"
+    );
+    let mcp = ConnectionBinding::of(
+        "t",
+        ("api", &api()),
+        "./nika.yaml",
+        "Authorization".to_owned(),
+    )
+    .on_server("search");
+    assert_eq!(mcp.server.as_deref(), Some("search"));
+    assert_eq!(
+        mcp.line(),
+        "secret api (env API_TOKEN, ./nika.yaml) → https://api.example.com (Authorization) · \
+         mcp:search"
+    );
+}
+
+/// The one transport rule of an MCP registry entry, which the run's loader and the check share:
+/// exactly one of `command` and `url`, `args` and `network` beside `command` only, `connection`
+/// beside `url` only; a server id is `[a-z0-9][a-z0-9-]*`.
+#[test]
+fn an_mcp_entry_declares_exactly_one_transport() {
+    assert_eq!(
+        mcp_entry_kind("srv", &["command", "args", "network"]),
+        Ok(McpEntryKind::Stdio)
+    );
+    assert_eq!(
+        mcp_entry_kind("hosted", &["url", "connection"]),
+        Ok(McpEntryKind::Remote)
+    );
+    for (set, rule) in [
+        (&["command", "url"][..], "declares both `command` and `url`"),
+        (&[][..], "declares neither `command` nor `url`"),
+        (&["url", "args"][..], "sets `args` without `command`"),
+        (&["url", "network"][..], "sets `network` without `command`"),
+        (
+            &["command", "connection"][..],
+            "sets `connection` on a `command` entry",
+        ),
+    ] {
+        let refused = mcp_entry_kind("x", set).expect_err(rule);
+        assert!(
+            refused.starts_with(&format!("server `x` {rule}")),
+            "{refused}"
+        );
+    }
+    for id in ["srv", "0day", "my-server"] {
+        assert!(is_mcp_server_id(id), "{id}");
+    }
+    for id in ["", "-srv", "Srv", "doc*", "a_b", "é"] {
+        assert!(!is_mcp_server_id(id), "{id}");
+    }
+}
+
+/// The URL rule of a remote MCP server's entry, which the run and the check share: an https URL
+/// on a domain name, plain http only on an exact loopback host, no userinfo, query or fragment;
+/// a refusal never quotes the URL as written.
+#[test]
+fn a_remote_mcp_url_obeys_the_url_rules() {
+    for ok in [
+        "https://mcp.example.com/mcp",
+        "http://127.0.0.1:8931/mcp",
+        "http://localhost/mcp",
+    ] {
+        assert!(mcp_entry_url(ok).is_ok(), "{ok}");
+    }
+    for (raw, rule) in [
+        ("mcp.example.com/mcp", "is not an absolute URL"),
+        ("ftp://mcp.example.com/", "is not https"),
+        ("https://u:hunter2@mcp.example.com/", "carries userinfo"),
+        ("https://mcp.example.com/?key=hunter2", "carries a query"),
+        ("https://mcp.example.com/#hunter2", "carries a fragment"),
+        ("https://10.0.0.7/mcp", "is an IP literal"),
+        ("https://api.localhost/mcp", "is a `.localhost` name"),
+        ("http://mcp.example.com/mcp", "is plain http"),
+    ] {
+        let refused = mcp_entry_url(raw).expect_err(raw);
+        assert!(refused.contains(rule), "{raw}: {refused}");
+        assert!(!refused.contains("hunter2"), "{raw}: {refused}");
+    }
 }

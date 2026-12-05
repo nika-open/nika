@@ -268,6 +268,10 @@ pub struct AgentOutput {
     /// What a delegated seat said about its turn beyond the value; `None` on outputs that no
     /// seat built.
     pub seat: Option<SeatReport>,
+    /// The `mcp:` tools the whitelist admits that no model was offered, by reference: their
+    /// names are outside the MCP tool-name set, so no workflow can name them (spec 02 §MCP
+    /// approval and pins). Empty when none was left out.
+    pub tools_not_offered: Vec<String>,
 }
 
 /// What a delegated seat said about its turn beyond the value: how the turn ended, the
@@ -335,7 +339,15 @@ impl AgentOutput {
             model_reported_source: None,
             selection: None,
             seat: None,
+            tools_not_offered: Vec::new(),
         }
+    }
+
+    /// Attach the `mcp:` tools the whitelist admitted that no model was offered.
+    #[must_use]
+    pub fn with_tools_not_offered(mut self, tools: Vec<String>) -> Self {
+        self.tools_not_offered = tools;
+        self
     }
 
     /// Attach per-dispatch observations without changing aggregate token meters.

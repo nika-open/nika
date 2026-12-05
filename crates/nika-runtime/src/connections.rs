@@ -1078,10 +1078,14 @@ mod tests {
         let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
         std::fs::write(dir.join("nika.yaml"), project).expect("parent project file");
         let stores = super::WithheldStores::around(&[root.as_path()]);
-        assert_eq!(
-            stores.projects().len(),
-            1,
-            "the parent project file is kept"
+        // The parent project file, and the project's two MCP files beside it.
+        let kept: Vec<String> = (stores.projects().iter())
+            .map(|file| file.path().display().to_string())
+            .collect();
+        assert_eq!(kept.len(), 3, "the parent project file is kept: {kept:?}");
+        assert!(
+            kept.iter().any(|path| path.ends_with("/nika.yaml")),
+            "{kept:?}"
         );
         let workflow = |access: &str, grant: &str| {
             let yaml = format!(

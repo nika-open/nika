@@ -886,7 +886,12 @@ async fn a_run_lends_its_plane_each_bound_servers_call_and_masks_the_credential(
         MockClock::new(),
         RuntimeConfig::default(),
     )
-    .with_connections(map);
+    .with_connections(map)
+    .with_secret_resolver(Arc::new(MapSecrets(
+        [("connection:search".to_owned(), KEY.to_owned())]
+            .into_iter()
+            .collect(),
+    )));
     let outcome = runtime
         .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
         .await

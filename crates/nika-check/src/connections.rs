@@ -416,7 +416,7 @@ fn store_reaches(
 /// Each `(task, server)` where a task may start an MCP server: an `invoke:` of an
 /// `mcp:<server>/<tool>`, an `agent:` tool entry under `mcp:` (a glob included, its server part
 /// as written), and an `agent:` tool entry that may admit an `mcp:` tool without naming one
-/// (`**`, `*:**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
+/// (`**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
 /// project folder, read and write; telling a remote server apart takes the registry, which the
 /// caller reads. Check and run share this one scan.
 #[must_use]
@@ -461,7 +461,7 @@ fn site_server(tool: &str, agent: bool) -> Option<String> {
 /// the project declares a file credential, bound by this workflow or not, is refused. A remote
 /// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
 /// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`, and
-/// the `*` of an agent entry such as `**` or `*:**`) may reach a stdio server and still counts,
+/// the `*` of an agent entry such as `**`) may reach a stdio server and still counts,
 /// and so does every server when the registry was not read (no reach at all).
 fn mcp_beside_file(
     wf: &RawWorkflow,

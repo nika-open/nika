@@ -15,7 +15,7 @@
   false`; a declared role wins, the empty list included. The rule that
   refuses a stdio MCP server beside a file credential no longer counts a
   remote server, at check and at run; it now counts an `agent:` tool entry
-  that may admit any `mcp:` tool (`**`, `*:**`), and every server of a
+  that may admit any `mcp:` tool (`**`), and every server of a
   registry the run would refuse. A run that seats an `agent:` on a harness
   is refused when it binds a connection whose credential is a file, a
   connection bound to a remote MCP server included (`NIKA-AUTH-012`).

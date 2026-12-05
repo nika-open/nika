@@ -834,8 +834,7 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
-        // An entry outside `mcp:` that may still admit an `mcp:` tool counts the same way (`*:**`
-        // is refused at parse: an agent whitelist holds only the v1 namespaces).
+        // An entry outside `mcp:` that may still admit an `mcp:` tool (`**`) counts the same way.
         let wide = nika_schema::parse(
             "nika: w\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"**\"]\n",
             nika_schema::FileId::new(0),

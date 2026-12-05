@@ -555,7 +555,7 @@ fn a_stdio_mcp_server_beside_a_file_credential_is_refused() {
 }
 
 /// Corpus `agent-glob-beside-file-credential-refused` (spec 10 §connections): an `agent:` tool
-/// entry that may admit an `mcp:` tool without naming one (`**`, `*:**`) may start a stdio server
+/// entry that may admit an `mcp:` tool without naming one (`**`) may start a stdio server
 /// beside the `file` credential of `files`, so it is refused at check (`NIKA-AUTH-012`).
 #[test]
 fn an_agent_glob_beside_a_file_credential_is_refused() {

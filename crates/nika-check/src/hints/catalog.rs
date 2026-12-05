@@ -189,6 +189,19 @@ const ROWS: &[(&str, &str)] = &[
          `tasks.X.output` for the value",
     ),
     (
+        "agent-profile",
+        "`run.access.profile` on the Antigravity seat names no agent definition in the \
+         project: no `.agents/agents/<file>.md` or `.agents/agents/<folder>/agent.md` has that \
+         `name:` in its header. Nika starts `agy acp --agent <name>`, and Antigravity does not \
+         refuse a name it does not define: the session runs its default agent, with no error \
+         and nothing on the session that says so. The one sign is the input-token count (about \
+         23,000 a turn against about 600 under a lean custom agent, measured on Antigravity CLI \
+         1.5.23). The check reads the project only: each definition's `name:` header line, no \
+         symbolic link, at most 256 definitions. It does not look in the Antigravity home \
+         folder, so the hint can name a profile that does run. Add the definition, or fix the \
+         name. Advisory (`is_clean` ignores it), and the run is unchanged",
+    ),
+    (
         "harness",
         "an `agent:` task the access plan seats on a harness (`run.access` · `--access` · a \
          discovered seat) runs the harness's OWN tools. Nika holds the session in the measured \

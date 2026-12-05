@@ -401,15 +401,34 @@ fn store_reaches(
         return out;
     };
     out.extend(env_reaches(map, permits.env_passthrough(), ""));
-    if wf
-        .tasks
+    out.extend(fs_grant_reaches(map, (permits, runs_exec(wf)), ""));
+    out
+}
+
+/// Whether `wf` runs an `exec:` task: what arms the `/proc` rule of [`fs_grant_reaches`].
+pub(crate) fn runs_exec(wf: &RawWorkflow) -> bool {
+    wf.tasks
         .iter()
         .any(|task| matches!(task.value.action, RawAction::Exec(_)))
-    {
-        out.extend(proc_grant_reaches(permits, map));
+}
+
+/// The `permits.fs` grants of a workflow (`child` empty) or of the child workflow `child`, judged
+/// against the root project's connections by one rule set (ADR-157 · AUTH-012): a grant over a
+/// connection's credential file, a write grant over a project file that declares connections or
+/// over the project's MCP files, and, when the workflow runs an `exec:` (`runs_exec`), a grant
+/// whose jail would bind `/proc` while a connection reads the environment. A child's finding
+/// names it at its site (`permits.fs.write of <child>`).
+pub(crate) fn fs_grant_reaches(
+    map: &ConnectionMap,
+    (permits, runs_exec): (&nika_cap::Permits, bool),
+    child: &str,
+) -> Vec<ConnectionFinding> {
+    let mut out = Vec::new();
+    if runs_exec {
+        out.extend(proc_grant_reaches(permits, map, child));
     }
-    out.extend(grant_reaches(permits, map));
-    out.extend(project_write_reaches(permits, map));
+    out.extend(grant_reaches(permits, map, child));
+    out.extend(project_write_reaches(permits, map, child));
     out
 }
 

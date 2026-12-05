@@ -408,6 +408,16 @@ pub type Secrets = Vec<(
     nika_source::Spanned<crate::secret::SecretRef>,
 )>;
 
+/// The site a store rule names: `site` for the workflow judged, ``<site> of <child>`` for the
+/// child `child` when not empty.
+fn child_site(site: &str, child: &str) -> String {
+    if child.is_empty() {
+        site.to_owned()
+    } else {
+        format!("{site} of {child}")
+    }
+}
+
 /// The `secrets` entries (of the workflow, or of the child `child` when not empty) that name a
 /// connection's credential store: one finding per secret, at `secrets.<name>`.
 #[must_use]
@@ -431,11 +441,7 @@ pub fn secret_reaches(
         let Some((name, connection)) = reached else {
             continue;
         };
-        let site = if child.is_empty() {
-            format!("secrets.{}", secret.value)
-        } else {
-            format!("secrets.{} of {child}", secret.value)
-        };
+        let site = child_site(&format!("secrets.{}", secret.value), child);
         out.push(ConnectionFinding::at_site(
             site.clone(),
             STORE_CODE,
@@ -466,11 +472,7 @@ pub fn env_reaches(map: &ConnectionMap, names: &[String], child: &str) -> Vec<Co
         let Some((name, _)) = reached else {
             continue;
         };
-        let site = if child.is_empty() {
-            "permits.env".to_owned()
-        } else {
-            format!("permits.env of {child}")
-        };
+        let site = child_site("permits.env", child);
         out.push(ConnectionFinding::at_site(
             site.clone(),
             STORE_CODE,
@@ -487,13 +489,18 @@ pub fn env_reaches(map: &ConnectionMap, names: &[String], child: &str) -> Vec<Co
     out
 }
 
-/// The `permits.fs.read` and `permits.fs.write` grants that cover a connection's credential file
-/// (a write would swap the operator's credential for the author's), read as the operator's
-/// machine reads them: a relative path from the project's directory, `~/` against the operator's
-/// home, any letter case (it fails closed on a case-sensitive volume), and the credential at its
-/// canonical path and its macOS `/private` alias too. One finding per grant site.
+/// The `permits.fs.read` and `permits.fs.write` grants (of the workflow, or of the child `child`
+/// when not empty) that cover a connection's credential file (a write would swap the operator's
+/// credential for the author's), read as the operator's machine reads them: a relative path from
+/// the project's directory, `~/` against the operator's home, any letter case (it fails closed on
+/// a case-sensitive volume), and the credential at its canonical path and its macOS `/private`
+/// alias too. One finding per grant site.
 #[must_use]
-pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<ConnectionFinding> {
+pub fn grant_reaches(
+    permits: &nika_cap::Permits,
+    map: &ConnectionMap,
+    child: &str,
+) -> Vec<ConnectionFinding> {
     let mut out = Vec::new();
     let permits = &folded_grants(permits, map.home());
     for (name, connection) in map.connections() {
@@ -507,7 +514,7 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
             files.push(canonical.clone());
         }
         let files: Vec<String> = files.iter().map(|file| file.to_lowercase()).collect();
-        for (write, site) in [(false, "permits.fs.read"), (true, "permits.fs.write")] {
+        for (write, access) in [(false, "permits.fs.read"), (true, "permits.fs.write")] {
             let covered = files.iter().any(|file| {
                 permits.allows_path(file, write)
                     || if write {
@@ -517,8 +524,9 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
                     }
             });
             if covered {
+                let site = child_site(access, child);
                 out.push(ConnectionFinding::at_site(
-                    site.to_owned(),
+                    site.clone(),
                     STORE_CODE,
                     format!(
                         "{site} covers `{path}`, the credential file of the connection \
@@ -540,16 +548,18 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
 /// (ADR-158 §6).
 pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins.json"];
 
-/// The `permits.fs.write` grants that cover a project file declaring connections, the governing
-/// one or one above it, as a file builtin writes or as an `exec:` jail binds: each is refused
-/// (ADR-157). A write grant over the MCP files ([`MCP_STATE_FILES`]) beside each such project
-/// file is refused too, as one over the project file is (ADR-158 §6). Spelled as the store rule
-/// reads a credential file (relative to the governing project's folder, absolute, `~/`, any
-/// letter case). One finding per file covered.
+/// The `permits.fs.write` grants (of the workflow, or of the child `child` when not empty) that
+/// cover a project file declaring connections, the governing one or one above it, as a file
+/// builtin writes or as an `exec:` jail binds: each is refused (ADR-157). A write grant over the
+/// MCP files ([`MCP_STATE_FILES`]) beside each such project file is refused too, as one over the
+/// project file is (ADR-158 §6). Spelled as the store rule reads a credential file (relative to
+/// the governing project's folder, absolute, `~/`, any letter case). One finding per file
+/// covered.
 #[must_use]
 pub fn project_write_reaches(
     permits: &nika_cap::Permits,
     map: &ConnectionMap,
+    child: &str,
 ) -> Vec<ConnectionFinding> {
     let Some(governing) = map.project_file() else {
         return Vec::new();
@@ -594,6 +604,7 @@ pub fn project_write_reaches(
             files.push((beside, spellings, true));
         }
     }
+    let site = child_site("permits.fs.write", child);
     let mut out = Vec::new();
     for (file, spellings, mcp) in files {
         let covered = (spellings.iter())
@@ -603,20 +614,20 @@ pub fn project_write_reaches(
             });
         if covered {
             out.push(ConnectionFinding::at_site(
-                "permits.fs.write".to_owned(),
+                site.clone(),
                 STORE_CODE,
                 if mcp {
                     format!(
-                        "permits.fs.write covers `{file}`, one of the project's MCP files, \
-                         which no workflow writes, as the project file"
+                        "{site} covers `{file}`, one of the project's MCP files, which no \
+                         workflow writes, as the project file"
                     )
                 } else {
                     format!(
-                        "permits.fs.write covers `{file}`, a project file that declares the \
-                         project's connections, which no workflow writes"
+                        "{site} covers `{file}`, a project file that declares the project's \
+                         connections, which no workflow writes"
                     )
                 },
-                format!("narrow permits.fs.write to paths that leave out `{file}` and its folder"),
+                format!("narrow {site} to paths that leave out `{file}` and its folder"),
             ));
         }
     }
@@ -640,12 +651,13 @@ fn climb(base: &std::path::Path, folder: &std::path::Path) -> Option<String> {
 
 /// While a connection reads its credential from the environment, an `exec:` whose jail would bind
 /// `/proc`, an ancestor of it or a folder under it could read the engine's environment through
-/// `/proc/<ppid>/environ`: one finding per such grant (ADR-157 · AUTH-012). The caller asks only
-/// when the workflow runs an `exec:`.
+/// `/proc/<ppid>/environ`: one finding per such grant (of the workflow, or of the child `child`
+/// when not empty) (ADR-157 · AUTH-012). The caller asks only when that workflow runs an `exec:`.
 #[must_use]
 pub fn proc_grant_reaches(
     permits: &nika_cap::Permits,
     map: &ConnectionMap,
+    child: &str,
 ) -> Vec<ConnectionFinding> {
     use super::ConnectionCredential as Store;
     let env = (map.connections().iter())
@@ -657,7 +669,7 @@ pub fn proc_grant_reaches(
     let grants = (fs.read.iter().map(|g| ("permits.fs.read", g)))
         .chain(fs.write.iter().map(|g| ("permits.fs.write", g)));
     let mut out = Vec::new();
-    for (site, grant) in grants {
+    for (access, grant) in grants {
         let expanded = match map.home() {
             Some(home) => nika_cap::expand_home_grant(grant, home),
             None => grant.clone(),
@@ -669,8 +681,9 @@ pub fn proc_grant_reaches(
         if !prefix.starts_with('/') || !nika_cap::binds_proc(&prefix) {
             continue;
         }
+        let site = child_site(access, child);
         out.push(ConnectionFinding::at_site(
-            site.to_owned(),
+            site.clone(),
             STORE_CODE,
             format!(
                 "the jail of an `exec:` would bind `{prefix}` for `{grant}`, where Linux serves \

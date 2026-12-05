@@ -917,3 +917,161 @@ fn each_map_less_surface_says_why_in_its_own_words() {
         );
     }
 }
+
+/// A parent workflow under `permits` that calls the child workflow at `target`.
+fn parent_of(permits: &str, target: &str) -> String {
+    format!("nika: parent\n{permits}tasks:\n  call:\n    invoke: {{ workflow: \"{target}\" }}\n")
+}
+
+/// The composed check of `parent` (as `parent.nika`) under `map`, whose reader serves `child` at
+/// every path that ends with `child.nika` and refuses any other.
+fn judged_with_child(parent: &str, child: &str, map: &ConnectionMap) -> CheckReport {
+    let wf = parse(parent, FileId::new(0), ParseMode::Strict).expect("the parent parses");
+    check_composed_connected(
+        &wf,
+        "parent.nika",
+        &mut |path| {
+            if path.ends_with("child.nika") {
+                Ok(child.to_owned())
+            } else {
+                Err("absent".to_owned())
+            }
+        },
+        map,
+    )
+}
+
+/// The store findings (`NIKA-AUTH-012`) of a report's connection lane.
+fn store_findings(report: &CheckReport) -> Vec<&nika_check::ConnectionFinding> {
+    (report.connections.connection_findings.iter())
+        .filter(|f| f.code == "NIKA-AUTH-012")
+        .collect()
+}
+
+/// A child workflow's `permits.fs.write` grant is judged against the root project's connections
+/// as the root's own grant is: one over the project file that declares them or over the
+/// project's MCP files is refused (`NIKA-AUTH-012`) at the child's site, in any spelling the
+/// operator's machine reads, one finding per file covered. A child in a subfolder is judged the
+/// same way, since its relative grants resolve from the same folder as the root's. A grant beside
+/// those files passes, and the parent judged without its child is not refused.
+#[test]
+fn a_child_fs_write_grant_over_the_project_or_mcp_files_is_refused() {
+    let project = nika_vocab::project::parse(PROJECT).expect("the project parses");
+    let map = ConnectionMap::from_project("/home/op/proj/nika.yaml", &project).with_operator(
+        Some("/home/op".to_owned()),
+        std::collections::BTreeMap::new(),
+    );
+    let child = |grant: &str| {
+        format!(
+            "nika: child\npermits:\n  fs: {{ write: [\"{grant}\"] }}\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:write\"\n      args: {{ path: \"out/a.md\", content: \"a\" }}\n"
+        )
+    };
+    let permits = "permits:\n  fs: { write: [\"out/**\"] }\n  tools: [\"nika:write\"]\n";
+    // Each store finding of a report: the site it sits at, and the file its detail names.
+    let refused = |report: &CheckReport| -> Vec<(Option<String>, String)> {
+        (store_findings(report).into_iter())
+            .map(|f| {
+                let named = (f.detail.split_once(" covers `"))
+                    .and_then(|(_, rest)| rest.split_once('`'))
+                    .map(|(file, _)| file.to_owned())
+                    .unwrap_or_default();
+                (f.site.clone(), named)
+            })
+            .collect()
+    };
+    let project_file = "/home/op/proj/nika.yaml";
+    let (servers, pins) = (".nika/mcp_servers.json", ".nika/mcp_pins.json");
+    for (target, grant, files) in [
+        ("./child.nika", "nika.yaml", &[project_file][..]),
+        ("./child.nika", "NIKA.YAML", &[project_file][..]),
+        ("./child.nika", "**", &[project_file, servers, pins][..]),
+        ("./child.nika", ".nika/mcp_pins.json", &[pins][..]),
+        ("./child.nika", ".nika", &[servers, pins][..]),
+        ("./sub/child.nika", "nika.yaml", &[project_file][..]),
+        ("./child.nika", "out/**", &[][..]),
+        ("./child.nika", "*.md", &[][..]),
+    ] {
+        let report = judged_with_child(&parent_of(permits, target), &child(grant), &map);
+        let site = format!("permits.fs.write of {}", target.trim_start_matches("./"));
+        let expected: Vec<(Option<String>, String)> = (files.iter())
+            .map(|file| (Some(site.clone()), (*file).to_owned()))
+            .collect();
+        assert_eq!(refused(&report), expected, "{target} {grant}");
+        assert_eq!(
+            codes(&report).contains(&"NIKA-AUTH-012".to_owned()),
+            !files.is_empty(),
+            "{target} {grant}: {:?}",
+            report.findings
+        );
+    }
+    let alone = judged(&parent_of(permits, "./child.nika"), &map);
+    assert!(refused(&alone).is_empty(), "{:?}", alone.findings);
+}
+
+/// A child workflow's `permits.fs.read` grant over a connection's credential file is refused
+/// (`NIKA-AUTH-012`) at the child's site, as the root's own grant is, and its fix names both
+/// remedies. A grant off the credential's folder passes.
+#[test]
+fn a_child_fs_read_grant_over_a_file_credential_is_refused() {
+    let child = |grant: &str| {
+        format!(
+            "nika: child\npermits:\n  fs: {{ read: [\"{grant}\"] }}\n  tools: [\"nika:read\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:read\"\n      args: {{ path: \"docs/notes.md\" }}\n"
+        )
+    };
+    let parent = parent_of(
+        "permits:\n  fs: { read: [\"docs/**\"] }\n  tools: [\"nika:read\"]\n",
+        "./child.nika",
+    );
+    let report = judged_with_child(&parent, &child("**"), &scoped());
+    let stores = store_findings(&report);
+    assert_eq!(stores.len(), 1, "{stores:?}");
+    assert_eq!(
+        (stores[0].task.as_deref(), stores[0].site.as_deref()),
+        (None, Some("permits.fs.read of child.nika"))
+    );
+    assert!(
+        stores[0].detail.starts_with(
+            "permits.fs.read of child.nika covers `keys/files`, the credential file of the \
+             connection `files`"
+        ),
+        "{}",
+        stores[0].detail
+    );
+    assert!(stores[0].fix.contains("source: env"), "{}", stores[0].fix);
+    assert!(
+        codes(&report).contains(&"NIKA-AUTH-012".to_owned()),
+        "{:?}",
+        report.findings
+    );
+    let report = judged_with_child(&parent, &child("docs/**"), &scoped());
+    assert!(store_findings(&report).is_empty(), "{:?}", report.findings);
+}
+
+/// While a connection reads its credential from the environment, a child workflow that runs an
+/// `exec:` under a grant whose jail would bind `/proc` is refused (`NIKA-AUTH-012`) at the child's
+/// site, as the root is. The same grant in a child that runs no `exec:` passes.
+#[test]
+fn a_child_exec_reading_proc_is_refused_beside_an_env_credential() {
+    let parent = parent_of(
+        "permits:\n  exec: [\"cat\"]\n  tools: [\"nika:read\"]\n",
+        "./child.nika",
+    );
+    let exec = "nika: child\npermits:\n  exec: [\"cat\"]\n  fs: { read: [\"/proc/**\"] }\ntasks:\n  t:\n    exec: { command: [\"cat\", \"/proc/cpuinfo\"] }\n";
+    let report = judged_with_child(&parent, exec, &scoped());
+    let stores = store_findings(&report);
+    assert_eq!(stores.len(), 1, "{stores:?}");
+    assert_eq!(
+        stores[0].site.as_deref(),
+        Some("permits.fs.read of child.nika")
+    );
+    assert!(
+        stores[0]
+            .detail
+            .contains("would bind `/proc` for `/proc/**`"),
+        "{}",
+        stores[0].detail
+    );
+    let read = "nika: child\npermits:\n  fs: { read: [\"/proc/**\"] }\n  tools: [\"nika:read\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:read\"\n      args: { path: \"/proc/cpuinfo\" }\n";
+    let report = judged_with_child(&parent, read, &scoped());
+    assert!(store_findings(&report).is_empty(), "{:?}", report.findings);
+}

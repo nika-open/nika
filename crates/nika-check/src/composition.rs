@@ -184,6 +184,10 @@ pub(super) struct Resolved {
     /// Each child workflow the walk read, with its own `permits.env` passthrough (judged against
     /// the root project's connections the same way).
     pub(super) child_env: Vec<(String, Vec<String>)>,
+    /// Each child workflow the walk read that declares `permits:`, with those permits and whether
+    /// it runs an `exec:` task: its `permits.fs` grants are judged against the root project's
+    /// connections the same way.
+    pub(super) child_permits: Vec<(String, Permits, bool)>,
     /// Each child workflow the walk read that reaches a remote MCP server bound to a project
     /// connection, with each `(server, connection)` it reaches: a child binds no connection, so
     /// the check refuses it (ADR-158).
@@ -255,6 +259,12 @@ pub(super) fn scan_resolved_with(
             (id.clone(), names)
         })
         .collect();
+    let child_permits = (walker.parsed.iter())
+        .filter_map(|(id, child)| {
+            let permits = child.permits.as_ref()?.value.clone();
+            Some((id.clone(), permits, crate::connections::runs_exec(child)))
+        })
+        .collect();
     let connection_children = (walker.parsed.iter())
         .map(|(id, child)| (id.clone(), crate::connections::connection_names(child)))
         .filter(|(_, names)| !names.is_empty())
@@ -267,6 +277,7 @@ pub(super) fn scan_resolved_with(
         connection_children,
         child_secrets,
         child_env,
+        child_permits,
         bound_mcp_children,
     }
 }

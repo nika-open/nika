@@ -1626,7 +1626,7 @@ mod tests {
         }
     }
 
-    /// NIK-254 · a run refused with `NIKA-MCP-006` prints `fix: nika explain NIKA-MCP-006`:
+    /// A run refused with `NIKA-MCP-006` prints `fix: nika explain NIKA-MCP-006`:
     /// the pin family the engine mints is answered with its remedy, never the 404, by both
     /// doors.
     #[test]

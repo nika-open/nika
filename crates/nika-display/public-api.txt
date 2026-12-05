@@ -2674,6 +2674,7 @@ pub fn nika_display::project_render::refusal(path: &str, line: core::option::Opt
 pub fn nika_display::project_render::refusals(path: &str, rows: &[[&str; 3]]) -> alloc::string::String
 pub fn nika_display::project_render::verdict(path: &str, name: &str, governs: &str) -> alloc::string::String
 pub mod nika_display::render
+pub fn nika_display::render::clip_escaped(escaped: &str, max: usize) -> &str
 pub fn nika_display::render::escape_controls(text: &str) -> alloc::borrow::Cow<'_, str>
 pub fn nika_display::render::frame(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::render::frame_with_outputs(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>

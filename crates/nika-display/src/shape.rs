@@ -94,15 +94,8 @@ fn fit(shape: &str, max: usize) -> String {
     let quoted = shape.starts_with('"');
     // Reserve the ellipsis (and the closing quote for a string head).
     let keep = max.saturating_sub(if quoted { 2 } else { 1 });
-    let mut out: String = shape.chars().take(keep).collect();
-    // An escape `\u{..}` (#2050) is kept whole or not at all (#2055): a cut after its `\`,
-    // its `\u`, its `{` or one of its digits drops what was kept of it.
-    if let Some(open) = out.rfind('\\') {
-        let tail = &out[open..];
-        if "\\u{".starts_with(tail) || (tail.starts_with("\\u{") && !tail.contains('}')) {
-            out.truncate(open);
-        }
-    }
+    // An escape `\u{..}` (#2050) is kept whole or not at all (#2055).
+    let mut out = crate::render::clip_escaped(shape, keep).to_owned();
     out.push('…');
     if quoted {
         out.push('"');

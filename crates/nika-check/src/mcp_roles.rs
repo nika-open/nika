@@ -296,6 +296,7 @@ pub(crate) fn scan_undeclared(
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null);
+    let remote = crate::remote_mcp::remote_servers(read);
     calls
         .into_iter()
         .filter_map(|(task, tool)| {
@@ -304,15 +305,24 @@ pub(crate) fn scan_undeclared(
             if pin.get("roles").is_some() {
                 return None;
             }
+            // A tool on a server bound to a connection is judged by the connection's default.
+            let judged = match remote.get(server).and_then(|remote| remote.connection()) {
+                Some(connection) => format!(
+                    "the TRIFECTA row reads it as connection `{connection}` says (a private \
+                     read unless it declares `reads_private: false`) and as egress (a remote \
+                     tool)"
+                ),
+                None => "the TRIFECTA row does not judge what it reads or where it sends (a \
+                         tool's effects are server-side, outside `permits:`)"
+                    .to_owned(),
+            };
             Some(crate::hints::hint(
                 "mcp-roles",
                 &task,
                 format!(
-                    "`{tool}` is approved with no declared role, so the TRIFECTA row does not \
-                     judge what it reads or where it sends (a tool's effects are server-side, \
-                     outside `permits:`) · declare it once: `nika mcp approve {server} \
-                     --reads-private <tool>` · `--sends-out <tool>` · or `--no-role <tool>` \
-                     when it does neither"
+                    "`{tool}` is approved with no declared role, so {judged} · declare it once: \
+                     `nika mcp approve {server} --reads-private <tool>` · `--sends-out <tool>` · \
+                     or `--no-role <tool>` when it does neither"
                 ),
             ))
         })

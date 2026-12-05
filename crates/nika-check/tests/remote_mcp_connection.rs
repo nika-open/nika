@@ -487,3 +487,31 @@ fn the_file_credential_rule_counts_only_what_may_be_a_stdio_server() {
     let globbed = "nika: g\nmodel: mock/echo\npermits:\n  tools: [\"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:*\"]\n";
     assert_eq!(beside(globbed, REGISTRY), [detail("*")]);
 }
+
+/// The `mcp-roles` hint says how the TRIFECTA row reads an approved tool with no declared role
+/// on a server bound to a connection: by the connection's default, and as egress.
+#[test]
+fn the_roles_hint_names_the_connection_default_for_a_bound_server() {
+    let pins = r#"{"mcp_pins_format":1,"servers":{"search":{"pinned_at":"t","tools":{
+        "query":{"pin":"blake3:00","description":"","inputSchema":{}}}}}}"#;
+    let report = check_composed_connected(
+        &parsed(&calling("mcp:search/query", "\"mcp.example.com\"")),
+        "wf.nika",
+        &mut reader(REGISTRY, pins),
+        &map_of(PROJECT),
+    );
+    let advice: Vec<&str> = (report.hints.iter())
+        .filter(|hint| hint.kind == "mcp-roles")
+        .map(|hint| hint.advice.as_str())
+        .collect();
+    assert_eq!(advice.len(), 1, "{advice:?}");
+    assert!(
+        advice[0].starts_with(
+            "`mcp:search/query` is approved with no declared role, so the TRIFECTA row reads it \
+             as connection `api` says (a private read unless it declares `reads_private: \
+             false`) and as egress (a remote tool)"
+        ),
+        "{}",
+        advice[0]
+    );
+}

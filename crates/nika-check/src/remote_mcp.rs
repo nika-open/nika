@@ -44,6 +44,13 @@ pub(crate) struct RemoteServer {
     connection: Option<String>,
 }
 
+impl RemoteServer {
+    /// The project connection it is bound to, if any.
+    pub(crate) fn connection(&self) -> Option<&str> {
+        self.connection.as_deref()
+    }
+}
+
 /// One call of a workflow that reaches a remote MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteCall {

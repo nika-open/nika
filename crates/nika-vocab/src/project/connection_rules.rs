@@ -52,9 +52,43 @@ pub fn is_mcp_server_id(name: &str) -> bool {
         && (name.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The fields one `.nika/mcp_servers.json` entry sets, as the transport rule
+/// ([`mcp_entry_kind`]) reads them. [`McpEntryFields::new`] sets none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per registry field the transport rule reads"
+)]
+pub struct McpEntryFields {
+    /// The entry sets `command`.
+    pub command: bool,
+    /// The entry sets `url`.
+    pub url: bool,
+    /// The entry's `args` holds an argument.
+    pub args: bool,
+    /// The entry sets `network`.
+    pub network: bool,
+    /// The entry sets `connection`.
+    pub connection: bool,
+}
+
+impl McpEntryFields {
+    /// An entry that sets no field.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            command: false,
+            url: false,
+            args: false,
+            network: false,
+            connection: false,
+        }
+    }
+}
+
 /// The transport one `.nika/mcp_servers.json` entry named `name` declares, from the fields it
-/// sets (`set`, among `command`, `url`, `args` when it holds an argument, `network` and
-/// `connection`), or why the registry refuses it: exactly one of `command` and `url`, `args` and
+/// sets, or why the registry refuses it: exactly one of `command` and `url`, `args` and
 /// `network` only beside `command`, `connection` only beside `url`. The run's loader refuses the
 /// whole registry for one such entry (`NIKA-MCP-004`), and the check reads that registry as the
 /// run does: both apply this one rule.
@@ -62,22 +96,21 @@ pub fn is_mcp_server_id(name: &str) -> bool {
 /// # Errors
 ///
 /// Which rule the entry breaks.
-pub fn mcp_entry_kind(name: &str, set: &[&str]) -> Result<McpEntryKind, String> {
-    let has = |field: &str| set.contains(&field);
-    match (has("command"), has("url")) {
+pub fn mcp_entry_kind(name: &str, fields: McpEntryFields) -> Result<McpEntryKind, String> {
+    match (fields.command, fields.url) {
         (true, true) => Err(format!(
             "server `{name}` declares both `command` and `url` — exactly one transport per entry"
         )),
         (false, false) => Err(format!(
             "server `{name}` declares neither `command` nor `url` — nothing to connect to"
         )),
-        (false, true) if has("args") => Err(format!(
+        (false, true) if fields.args => Err(format!(
             "server `{name}` sets `args` without `command` (a url entry takes no argv)"
         )),
-        (false, true) if has("network") => Err(format!(
+        (false, true) if fields.network => Err(format!(
             "server `{name}` sets `network` without `command` (the sandbox arms a spawned stdio server — a url entry has no child to confine)"
         )),
-        (true, false) if has("connection") => Err(format!(
+        (true, false) if fields.connection => Err(format!(
             "server `{name}` sets `connection` on a `command` entry (a connection authenticates a remote `url` server — a spawned stdio server takes no credential from the transport)"
         )),
         (true, false) => Ok(McpEntryKind::Stdio),

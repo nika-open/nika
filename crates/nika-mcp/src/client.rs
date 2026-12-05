@@ -314,17 +314,13 @@ fn validate_entry(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), Pi
         )));
     }
     // The one transport rule, which the check reads the registry with too.
-    let set: Vec<&str> = [
-        ("command", entry.command.is_some()),
-        ("url", entry.url.is_some()),
-        ("args", !entry.args.is_empty()),
-        ("network", entry.network.is_some()),
-        ("connection", entry.connection.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(field, set)| set.then_some(field))
-    .collect();
-    nika_schema::types::project::mcp_entry_kind(name, &set)
+    let mut fields = nika_schema::types::project::McpEntryFields::new();
+    fields.command = entry.command.is_some();
+    fields.url = entry.url.is_some();
+    fields.args = !entry.args.is_empty();
+    fields.network = entry.network.is_some();
+    fields.connection = entry.connection.is_some();
+    nika_schema::types::project::mcp_entry_kind(name, fields)
         .map(|_| ())
         .map_err(corrupt)
 }

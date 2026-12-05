@@ -287,8 +287,8 @@ fn closer_line(code: &str) -> &'static str {
     }
 }
 
-/// ADR-157 · what check refuses for a credential store, what the run refuses again, and what a
-/// harness seat still reaches.
+/// ADR-157 · what check refuses for a credential store, what the run refuses again, and that the
+/// rule does not confine a harness seat.
 const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credential store the workflow names. A \
          binding needs a `permits.net.http` entry equal to the connection's host (the bare `*` \
          does not count), and only the root workflow binds one: a child workflow's connection \
@@ -298,15 +298,14 @@ const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credenti
          actually opened), and refuses an `exec:` whose jail binds a credential file, a stdio \
          MCP server or a harness seat beside a `file` credential, before the prologue or the \
          call. A remote MCP server runs in no local jail and does not count; a glob that may \
-         reach a stdio server does. A seat still runs as the user, unconfined: it can read any \
-         file the user can and the engine's environment (`/proc/<ppid>/environ`, `ps eww`). \
-         The seat rule narrows that exposure; it does not close it.";
+         reach a stdio server does. A harness seat runs as the user; this rule does not \
+         confine it.";
 
-/// The closer of a class check cannot raise, or raises only in part (NIK-402): the run's
-/// verdict, never « `nika check` catches this ».
+/// The closer of a class check cannot raise, or raises only in part: the run's verdict, never
+/// « `nika check` catches this ».
 fn run_verdict_closer(code: &str) -> Option<&'static str> {
     let closer = match code {
-        // NIK-402: a schema verdict exists only once an answer does. Check reads the
+        // A schema verdict exists only once an answer does. Check reads the
         // schema's shape; the answer is the run's, after the engine's own repairs.
         "NIKA-INFER-002" => {
             "a RUN verdict: `nika check` reads the `schema:` itself, never an answer, so it \
@@ -342,7 +341,7 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
              non-array before a run; every other type error at evaluation is the RUN's \
              verdict."
         }
-        // The classes only a run raises (NIK-402): a budget, a timeout, a cancellation,
+        // The classes only a run raises: a budget, a timeout, a cancellation,
         // a spawn, a tool call, a decision, a value at evaluation.
         "NIKA-INFER-005" | "NIKA-EXEC-002" | "NIKA-AGENT-001" | "NIKA-AGENT-002"
         | "NIKA-AGENT-005" | "NIKA-AGENT-006" | "NIKA-AGENT-007" | "NIKA-SEC-002"
@@ -956,7 +955,7 @@ mod tests {
         }
     }
 
-    /// NIK-402 · a code check cannot raise never closes on « `nika check` catches this »:
+    /// A code check cannot raise never closes on « `nika check` catches this »:
     /// INFER-002 is taught as a run verdict with its repair and its retry, the run-only and
     /// partly-checked classes say what check does catch, and an unraised row says so. Every
     /// other canon row keeps the strong closer.
@@ -1104,7 +1103,7 @@ mod tests {
         for said in [
             "stdio MCP server",
             "exec:",
-            "does \n             not close it",
+            "A harness seat runs as the user; this rule does not confine it.",
         ] {
             let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
             let text = store.text.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -541,10 +541,9 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
 pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins.json"];
 
 /// The `permits.fs.write` grants that cover a project file declaring connections, the governing
-/// one or one above it, as a file builtin writes or as an `exec:` jail binds (ADR-157): a run
-/// that rewrote it could drop a connection, or grant a workflow its credential, for every later
-/// run. A write grant over the governing project's MCP files ([`MCP_STATE_FILES`]) is refused
-/// too, as one over the project file is (ADR-158 §6). Spelled as the store rule reads a
+/// one or one above it, as a file builtin writes or as an `exec:` jail binds: each is refused
+/// (ADR-157). A write grant over the governing project's MCP files ([`MCP_STATE_FILES`]) is
+/// refused too, as one over the project file is (ADR-158 §6). Spelled as the store rule reads a
 /// credential file (relative to the governing project's folder, absolute, `~/`, any letter
 /// case). One finding per file covered.
 #[must_use]

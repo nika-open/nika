@@ -338,7 +338,25 @@ impl std::fmt::Display for PinError {
                 shown(tool),
                 shown(&pinned.join(" · "))
             ),
-            Self::Refused { server, why } => RemoteWords::Refused { server, why }.write(f),
+            // A remote server's refusals: written by their own words, above.
+            Self::Refused { .. }
+            | Self::Unauthorized { .. }
+            | Self::Unresolved { .. }
+            | Self::Echoed { .. }
+            | Self::CallFailed { .. }
+            | Self::RemoteTransport { .. }
+            | Self::RemoteIncompatible { .. }
+            | Self::RunUnsupported { .. }
+            | Self::NetRefused { .. } => self.remote_words().map_or(Ok(()), |words| words.write(f)),
+        }
+    }
+}
+
+impl PinError {
+    /// A remote server's refusal, borrowed for its words; `None` for any other.
+    fn remote_words(&self) -> Option<RemoteWords<'_>> {
+        Some(match self {
+            Self::Refused { server, why } => RemoteWords::Refused { server, why },
             Self::Unauthorized {
                 server,
                 status,
@@ -348,25 +366,17 @@ impl std::fmt::Display for PinError {
                 server,
                 status: *status,
                 scheme: scheme.as_deref(),
-                sent: sent
-                    .as_ref()
-                    .map(|(name, header)| (name.as_str(), header.as_str())),
-            }
-            .write(f),
-            Self::Unresolved { server, why } => RemoteWords::Unresolved { server, why }.write(f),
-            Self::Echoed { server, why } => RemoteWords::Echoed { server, why }.write(f),
-            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why }.write(f),
-            Self::RemoteTransport { server, why } => {
-                RemoteWords::Transport { server, why }.write(f)
-            }
-            Self::RemoteIncompatible { server, why } => {
-                RemoteWords::Incompatible { server, why }.write(f)
-            }
-            Self::RunUnsupported { server, why } => RemoteWords::NotRun { server, why }.write(f),
-            Self::NetRefused { server, code, why } => {
-                RemoteWords::NetRefused { server, code, why }.write(f)
-            }
-        }
+                sent: (sent.as_ref()).map(|(name, header)| (name.as_str(), header.as_str())),
+            },
+            Self::Unresolved { server, why } => RemoteWords::Unresolved { server, why },
+            Self::Echoed { server, why } => RemoteWords::Echoed { server, why },
+            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why },
+            Self::RemoteTransport { server, why } => RemoteWords::Transport { server, why },
+            Self::RemoteIncompatible { server, why } => RemoteWords::Incompatible { server, why },
+            Self::RunUnsupported { server, why } => RemoteWords::NotRun { server, why },
+            Self::NetRefused { server, code, why } => RemoteWords::NetRefused { server, code, why },
+            _ => return None,
+        })
     }
 }
 

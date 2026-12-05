@@ -1280,7 +1280,7 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
     );
     assert!(
         out.content
-            .contains("is not reached by a run yet: no run lent the plane a network boundary"),
+            .contains("is not reached by this run: no run lent the plane a network boundary"),
         "{}",
         out.content
     );

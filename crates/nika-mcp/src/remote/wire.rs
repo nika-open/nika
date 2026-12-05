@@ -18,8 +18,11 @@
 //!   (never delivered, never logged) and counts, with replies to other ids,
 //!   against the bytes one reply may wait behind.
 //! - No redirect is followed: a `3xx` is NIKA-MCP-001 at `initialize` and
-//!   NIKA-MCP-002 on a call. A `401` or `403` is NIKA-MCP-001, never
-//!   transient, and no URL it names is followed. A `404` to a request that
+//!   NIKA-MCP-002 on a call, never transient either way. Another revision,
+//!   a `400`, `404` or `405` at `initialize` and a refused session id are
+//!   never transient either: the same request gets the same answer. A `401`
+//!   or `403` is NIKA-MCP-001, never transient, and no URL it names is
+//!   followed. A `404` to a request that
 //!   carried the session id means the server ended the session: on a call
 //!   it is NIKA-MCP-002, never transient (the call may have been received),
 //!   and nothing more is sent on this session; the next call opens a new one,
@@ -61,6 +64,10 @@ const ERROR_BODY_BYTES: u64 = 64 * 1024;
 
 /// The longest session id this client keeps (visible ASCII only).
 const MAX_SESSION_ID: usize = 1024;
+
+/// The most characters of a call's JSON-RPC error that a model, an event or
+/// a trace reads.
+const ERROR_TEXT_CHARS: usize = 1024;
 
 /// An answer's body, as the kernel streams it.
 type Body = Pin<Box<dyn Stream<Item = Result<Bytes, HttpError>> + Send>>;
@@ -158,11 +165,29 @@ impl<H: HttpPostDyn> Wire<H> {
         }
     }
 
+    /// A handshake answer this client never accepts: never transient, since
+    /// the same request gets the same answer.
+    fn incompatible(&self, why: String) -> PinError {
+        PinError::RemoteIncompatible {
+            server: self.server.clone(),
+            why,
+        }
+    }
+
     /// A failure of `phase`, coded as that phase's failures are.
     fn failed(&self, phase: Phase, why: String) -> PinError {
         match phase {
             Phase::Call => self.call_failed(why),
             Phase::Initialize | Phase::List => self.transport(why),
+        }
+    }
+
+    /// A fixed answer of `phase` (a redirect): on a call, a failure once sent;
+    /// at the handshake or a listing, an answer this client never accepts.
+    fn fixed(&self, phase: Phase, why: String) -> PinError {
+        match phase {
+            Phase::Call => self.call_failed(why),
+            Phase::Initialize | Phase::List => self.incompatible(why),
         }
     }
 
@@ -182,25 +207,31 @@ impl<H: HttpPostDyn> Wire<H> {
     }
 
     /// `initialize` at [`CLIENT_PROTOCOL_VERSION`], declaring no client
-    /// capability; any other revision answered is refused, naming both. The
-    /// result's `instructions` and `serverInfo` pass the echo seam, then
-    /// `notifications/initialized` is sent.
-    pub(super) async fn initialize(&mut self, id: u64, deadline: Duration) -> Result<(), PinError> {
+    /// capability, within `deadline` and watching `stop`; any other revision
+    /// answered is refused, naming both, and so is a JSON-RPC error answer
+    /// (the same request gets the same answer). The result's `instructions`
+    /// and `serverInfo` pass the echo seam, then `notifications/initialized`
+    /// is sent.
+    pub(super) async fn initialize(
+        &mut self,
+        id: u64,
+        deadline: Duration,
+        stop: Option<&CancelCtx>,
+    ) -> Result<(), PinError> {
         let params = json!({
             "protocolVersion": CLIENT_PROTOCOL_VERSION,
             "capabilities": {},
             "clientInfo": { "name": "nika", "version": env!("CARGO_PKG_VERSION") },
         });
         let reply = self
-            .request(Phase::Initialize, id, "initialize", &params, deadline, None)
+            .request(Phase::Initialize, id, "initialize", &params, deadline, stop)
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
             Ok(Err(error)) => {
-                return Err(self.transport(format!(
-                    "the server refused `initialize`: {}",
-                    bounded(&error)
-                )));
+                return Err(
+                    self.incompatible(refused_initialize("with a JSON-RPC error", Some(&error)))
+                );
             }
             Err(failure) => return Err(self.unanswered(failure)),
         };
@@ -209,7 +240,7 @@ impl<H: HttpPostDyn> Wire<H> {
             .cloned()
             .unwrap_or(Value::Null);
         if answered.as_str() != Some(CLIENT_PROTOCOL_VERSION) {
-            return Err(self.transport(format!(
+            return Err(self.incompatible(format!(
                 "the server answered `initialize` at protocol revision {}; this client asked for \
                  {CLIENT_PROTOCOL_VERSION} and speaks no other",
                 bounded(&answered)
@@ -229,15 +260,17 @@ impl<H: HttpPostDyn> Wire<H> {
         })
     }
 
-    /// One `tools/list` page; its tool definitions pass the echo seam.
+    /// One `tools/list` page within `deadline`, watching `stop`; its tool
+    /// definitions pass the echo seam.
     pub(super) async fn list_page(
         &mut self,
         id: u64,
         params: &Value,
         deadline: Duration,
+        stop: Option<&CancelCtx>,
     ) -> Result<Value, PinError> {
         let reply = self
-            .request(Phase::List, id, "tools/list", params, deadline, None)
+            .request(Phase::List, id, "tools/list", params, deadline, stop)
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
@@ -275,7 +308,10 @@ impl<H: HttpPostDyn> Wire<H> {
         match reply {
             Ok(Ok(result)) => Ok(CallOutcome::from_result(&result)),
             Ok(Err(error)) => Ok(CallOutcome::new(
-                format!("the server refused `tools/call` for `{tool}`: {error}"),
+                format!(
+                    "the server refused `tools/call` for `{tool}`: {}",
+                    error_text(&error)
+                ),
                 None,
                 true,
             )),
@@ -390,7 +426,9 @@ impl<H: HttpPostDyn> Wire<H> {
                 status,
                 scheme: challenge_scheme(&response.headers),
             })),
-            300..=399 => Err(self.refused(phase, self.redirect_text(status, &response.headers))),
+            300..=399 => Err(Failure::Refused(
+                self.fixed(phase, self.redirect_text(status, &response.headers)),
+            )),
             404 if self.session_id.is_some() => {
                 // The id is spent: never sent again, and no DELETE ends it.
                 self.ended = true;
@@ -407,7 +445,7 @@ impl<H: HttpPostDyn> Wire<H> {
                     .await
                     .unwrap_or_default();
                 Err(Failure::Refused(
-                    self.transport(initialize_refusal(status, &body)),
+                    self.incompatible(initialize_refusal(status, &body)),
                 ))
             }
             _ => Err(self.refused(phase, format!("the server answered HTTP {status}"))),
@@ -442,7 +480,7 @@ impl<H: HttpPostDyn> Wire<H> {
         };
         let visible = id.bytes().all(|byte| (0x21..=0x7E).contains(&byte));
         if id.is_empty() || id.len() > MAX_SESSION_ID || !visible {
-            return Err(Failure::Refused(self.transport(format!(
+            return Err(Failure::Refused(self.incompatible(format!(
                 "the server assigned a session id this client refuses: it must hold 1 to \
                  {MAX_SESSION_ID} visible ASCII characters"
             ))));
@@ -804,6 +842,19 @@ fn strings_of<'v>(value: &'v Value, into: &mut Vec<&'v str>) {
     }
 }
 
+/// The JSON-RPC error a server answered a call with, as a model, an event and
+/// a trace read it: its JSON, cut at [`ERROR_TEXT_CHARS`] characters, every
+/// control and invisible character shown as U+FFFD, so the server's words
+/// can neither flood the model's context nor steer a terminal.
+fn error_text(error: &Value) -> String {
+    let text = error.to_string();
+    let mut kept: String = text.chars().take(ERROR_TEXT_CHARS).collect();
+    if kept.len() < text.len() {
+        kept.push('…');
+    }
+    shown(&kept)
+}
+
 /// Whether `message` is the response to request `want` (a message that
 /// carries a `method` is the server's own request, whatever its id).
 fn is_reply_to(message: &Value, want: u64) -> bool {
@@ -843,27 +894,32 @@ fn left_the_machine(err: &HttpError) -> bool {
 /// the revisions it names when its error lists them, else the legacy
 /// transport this client never probes for.
 fn initialize_refusal(status: u16, body: &[u8]) -> String {
-    let supported: Vec<String> = serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|reply| reply.pointer("/error/data/supported").cloned())
-        .and_then(|supported| supported.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .take(8)
-        .map(bounded)
-        .collect();
-    if supported.is_empty() {
-        format!(
-            "the server refused `initialize` with HTTP {status}: no MCP endpoint at protocol \
-             revision {CLIENT_PROTOCOL_VERSION} answers at this URL (a server that offers only \
-             the deprecated HTTP+SSE transport answers so; it is not supported)"
-        )
-    } else {
-        format!(
-            "the server refused `initialize` with HTTP {status}: it supports protocol revisions \
-             {}, and this client asked for {CLIENT_PROTOCOL_VERSION} and speaks no other",
+    let reply = serde_json::from_slice::<Value>(body).ok();
+    let error = reply.as_ref().and_then(|reply| reply.get("error"));
+    refused_initialize(&format!("with HTTP {status}"), error)
+}
+
+/// The words of an `initialize` refused `how` (with an HTTP status, or a
+/// JSON-RPC error over a `200`): the revisions the server's `error` names
+/// when it lists them, else that error, else the legacy transport this
+/// client never probes for.
+fn refused_initialize(how: &str, error: Option<&Value>) -> String {
+    let supported: Vec<String> = (error.and_then(|error| error.pointer("/data/supported")))
+        .and_then(Value::as_array)
+        .map(|listed| listed.iter().take(8).map(bounded).collect())
+        .unwrap_or_default();
+    match error {
+        _ if !supported.is_empty() => format!(
+            "the server refused `initialize` {how}: it supports protocol revisions {}, and this \
+             client asked for {CLIENT_PROTOCOL_VERSION} and speaks no other",
             supported.join(", ")
-        )
+        ),
+        Some(error) => format!("the server refused `initialize` {how}: {}", bounded(error)),
+        None => format!(
+            "the server refused `initialize` {how}: no MCP endpoint at protocol revision \
+             {CLIENT_PROTOCOL_VERSION} answers at this URL (a server that offers only the \
+             deprecated HTTP+SSE transport answers so; it is not supported)"
+        ),
     }
 }
 

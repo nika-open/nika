@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A remote MCP server's host (ADR-158 §6).
+//!
+//! Every `mcp:` call that reaches a server the registry names by a `url`
+//! sends its arguments to that host, so the call is a `permits.net.http`
+//! effect on it, judged as a literal fetch to that host is: `NIKA-SEC-004`
+//! outside the declared boundary (`NIKA-AUTH-006` with no `permits:` block),
+//! `NIKA-SEC-005` on the SSRF floor until the exact loopback host is
+//! declared. `nika check --infer-permits` grants the host, and the run judges
+//! the same boundary on every request it sends the server.
+//!
+//! A server bound to a connection is judged the same way, and a hint says
+//! that a run refuses it until its credential is sent (`mcp-connection`).
+//!
+//! The registry is read through the injected reader (this crate reads no
+//! file): an unreadable registry names no remote server, and a call to a
+//! server it does not name is the unknown-tool finding's.
+
+use std::collections::BTreeMap;
+
+use nika_schema::raw::{RawAction, RawWorkflow};
+use nika_schema::types::Permits;
+
+use crate::destination::{Destinations, HostGrant, host_grant_repair};
+use crate::permits_fit::{CapabilityEscape, url_host};
+use crate::tools::{configured_servers, mcp_server_of};
+
+/// One remote server the registry names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemoteServer {
+    /// The host its `url` names.
+    host: String,
+    /// The project connection it is bound to, if any.
+    connection: Option<String>,
+}
+
+/// One call of a workflow that reaches a remote MCP server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemoteCall {
+    /// The task that makes the call.
+    task: String,
+    /// The server it reaches.
+    server: String,
+    /// The tool it calls: `mcp:<server>/<tool>`, or `mcp:<server>/*` for an
+    /// `agent:` whose whitelist may admit any tool of the server.
+    tool: String,
+    /// The host the server's `url` names.
+    host: String,
+    /// The project connection the server is bound to, if any.
+    connection: Option<String>,
+}
+
+/// The remote servers the registry names, with the host each `url` names.
+/// An entry whose `url` names no host is left out: the run refuses it before
+/// any request (`NIKA-MCP-007`).
+pub(crate) fn remote_servers(
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> BTreeMap<String, RemoteServer> {
+    configured_servers(read)
+        .into_iter()
+        .filter_map(|(name, entry)| {
+            let host = url_host(entry.url.as_deref()?)?;
+            let connection = entry.connection;
+            Some((name, RemoteServer { host, connection }))
+        })
+        .collect()
+}
+
+/// Every call of `wf` that reaches a remote server: an `invoke:` of one of
+/// its tools, and an `agent:` whose whitelist may admit one (the runtime's
+/// matcher, failing closed).
+pub(crate) fn calls(
+    wf: &RawWorkflow,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Vec<RemoteCall> {
+    if !reaches_mcp(wf) {
+        return Vec::new();
+    }
+    let servers = remote_servers(read);
+    if servers.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for task in &wf.tasks {
+        let id = task.value.id.value.as_str();
+        let call = |server: &str, tool: String, remote: &RemoteServer| RemoteCall {
+            task: id.to_owned(),
+            server: server.to_owned(),
+            tool,
+            host: remote.host.clone(),
+            connection: remote.connection.clone(),
+        };
+        match &task.value.action {
+            RawAction::Invoke(invoke) => {
+                let Some(tool) = invoke.tool() else {
+                    continue;
+                };
+                let Some(server) = mcp_server_of(&tool.value) else {
+                    continue;
+                };
+                if let Some(remote) = servers.get(server) {
+                    out.push(call(server, tool.value.clone(), remote));
+                }
+            }
+            RawAction::Agent(agent) => {
+                let list = crate::trifecta::agent_whitelist(&agent.tools);
+                for (server, remote) in &servers {
+                    if list.may_admit_prefixed(&format!("mcp:{server}/")) {
+                        out.push(call(server, format!("mcp:{server}/*"), remote));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a task of `wf` may call an MCP tool: an `invoke:` of one, or an
+/// `agent:` whose whitelist may admit one. A workflow that calls none never
+/// reads the registry.
+fn reaches_mcp(wf: &RawWorkflow) -> bool {
+    wf.tasks.iter().any(|task| match &task.value.action {
+        RawAction::Invoke(invoke) => invoke
+            .tool()
+            .is_some_and(|tool| mcp_server_of(&tool.value).is_some()),
+        RawAction::Agent(agent) => {
+            crate::trifecta::agent_whitelist(&agent.tools).may_admit_prefixed("mcp:")
+        }
+        _ => false,
+    })
+}
+
+/// The escapes of `calls` against `wf`'s declared boundary, each judged as a
+/// literal fetch to its host is: the SSRF floor first (an exact loopback host
+/// declared in `permits.net.http` clears it, any other floor target cannot be
+/// granted), then `permits.net.http`. With no `permits:` block the boundary
+/// is the zero one, and the escape says so (`NIKA-AUTH-006`).
+pub(crate) fn escapes(wf: &RawWorkflow, calls: &[RemoteCall]) -> Vec<CapabilityEscape> {
+    if calls.is_empty() {
+        return Vec::new();
+    }
+    let zero = Permits::new();
+    let (permits, undeclared) = wf
+        .permits
+        .as_ref()
+        .map_or((&zero, true), |p| (&p.value, false));
+    let declared = permits
+        .net
+        .as_ref()
+        .map_or(&[][..], |net| net.http.as_slice());
+    let flow = crate::destination::facts_of(wf);
+    let destinations = Destinations::of(wf, &flow);
+    let grant = |task: &str, host: &str| {
+        host_grant_repair(
+            task,
+            HostGrant::Literal(host),
+            destinations.undecided(task).as_ref(),
+        )
+    };
+    let escape =
+        |call: &RemoteCall, detail: String, fix: Option<String>, floor: bool| CapabilityEscape {
+            task: call.task.clone(),
+            category: "net",
+            detail,
+            fix,
+            floor,
+            undeclared: undeclared && !floor,
+        };
+    calls
+        .iter()
+        .filter_map(|call| {
+            let (tool, host) = (&call.tool, call.host.as_str());
+            if nika_types::net::host_is_blocked(host) {
+                if nika_types::net::loopback_declassified(declared, host) {
+                    return None;
+                }
+                let loopback = nika_types::net::is_exact_loopback_literal(host);
+                let detail = if loopback {
+                    format!(
+                        "`{tool}` reaches its remote MCP server at the loopback host `{host}`, \
+                         which the SSRF floor (NIKA-SEC-005) refuses until that exact host is \
+                         declared in `permits.net.http`"
+                    )
+                } else {
+                    format!(
+                        "`{tool}` reaches its remote MCP server at host `{host}`, which the \
+                         always-on SSRF floor (NIKA-SEC-005) refuses whatever `permits:` says"
+                    )
+                };
+                let fix = loopback.then(|| grant(&call.task, host));
+                return Some(escape(call, detail, fix, true));
+            }
+            (!permits.allows_host(host)).then(|| {
+                let detail = format!(
+                    "`{tool}` reaches its remote MCP server at host `{host}`, outside \
+                     permits.net.http"
+                );
+                escape(call, detail, Some(grant(&call.task, host)), false)
+            })
+        })
+        .collect()
+}
+
+/// The advice beside each call that reaches a server bound to a connection
+/// (`mcp-connection`): a run reaches only a remote server with no connection
+/// today, so it refuses that call before any request. Advice, never a
+/// refusal: the check judges the call's host as for any remote server.
+pub(crate) fn connection_hints(calls: &[RemoteCall]) -> Vec<crate::hints::Hint> {
+    (calls.iter())
+        .filter_map(|call| {
+            let name = call.connection.as_deref()?;
+            Some(crate::hints::hint(
+                "mcp-connection",
+                &call.task,
+                format!(
+                    "`{}` reaches MCP server `{}`, which is bound to connection `{name}`: a run \
+                     reaches only a remote server with no connection today, so it refuses this \
+                     call (NIKA-MCP-001) and sends nothing until the connection's credential \
+                     is sent",
+                    call.tool, call.server
+                ),
+            ))
+        })
+        .collect()
+}
+
+/// The `(task, host)` of each of `calls`: what `nika check --infer-permits`
+/// judges for `permits.net.http`.
+pub(crate) fn task_hosts(calls: &[RemoteCall]) -> Vec<(String, String)> {
+    (calls.iter())
+        .map(|call| (call.task.clone(), call.host.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGISTRY: &str =
+        r#"{"mcp_servers_format":1,"servers":{"x":{"url":"https://mcp.example.com/mcp"}}}"#;
+
+    fn parse(yaml: &str) -> RawWorkflow {
+        nika_schema::parse(
+            yaml,
+            nika_schema::source::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses")
+    }
+
+    /// The files [`calls`] opens for `yaml`, its registry naming one remote
+    /// server, `x`.
+    fn opened(yaml: &str) -> Vec<String> {
+        let mut asked = Vec::new();
+        let _ = calls(&parse(yaml), &mut |path: &str| {
+            asked.push(path.to_owned());
+            Ok(REGISTRY.to_owned())
+        });
+        asked
+    }
+
+    /// A workflow that calls no MCP tool never opens the registry; one whose
+    /// `agent:` may reach an MCP tool does, and finds the remote server.
+    #[test]
+    fn only_a_workflow_that_may_call_mcp_opens_the_registry() {
+        let plain = "nika: plain\ntasks:\n  one:\n    invoke: { tool: \"nika:read\", args: { path: \"./x\" } }\n";
+        assert!(opened(plain).is_empty(), "{:?}", opened(plain));
+        let agent = "nika: look\nmodel: mock/echo\ntasks:\n  look:\n    agent: { prompt: \"find it\", tools: [\"mcp:x/**\"] }\n";
+        assert_eq!(opened(agent), [".nika/mcp_servers.json"]);
+        let mut read = |_: &str| Ok(REGISTRY.to_owned());
+        let found = calls(&parse(agent), &mut read);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].tool, "mcp:x/*");
+        assert_eq!(found[0].host, "mcp.example.com");
+    }
+}

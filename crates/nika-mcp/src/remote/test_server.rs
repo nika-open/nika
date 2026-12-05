@@ -4,7 +4,9 @@
 //! A scripted Streamable HTTP server on a loopback port, for the remote
 //! client's tests: it records every request it receives, then answers it
 //! through the test's script, one thread per connection and
-//! `Connection: close` on every answer. Nothing but `127.0.0.1` is reached.
+//! `Connection: close` on every answer, or, in keep-alive mode, several
+//! requests per connection as a pooled client sends them. Nothing but
+//! `127.0.0.1` is reached.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -74,7 +76,13 @@ pub(super) enum Reply {
     },
     /// `200` with `text/event-stream`, written part by part, then closed.
     Stream { parts: Vec<Part> },
+    /// This status with a chunked body that never ends: chunks are written
+    /// until the client closes the connection, or for [`ENDLESS_FOR`].
+    Endless { status: u16 },
 }
+
+/// How long an endless body is written when the client never closes.
+const ENDLESS_FOR: Duration = Duration::from_secs(30);
 
 /// What a test answers each request with.
 type Script = dyn Fn(&Seen) -> Reply + Send + Sync;
@@ -88,8 +96,21 @@ pub(super) struct TestServer {
 }
 
 impl TestServer {
-    /// Listen on an ephemeral loopback port and answer through `script`.
+    /// Listen on an ephemeral loopback port and answer through `script`,
+    /// closing each connection after its answer.
     pub(super) fn start(script: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> Self {
+        Self::listen(script, false)
+    }
+
+    /// [`Self::start`], keeping each connection open after a whole answer
+    /// (HTTP/1.1 keep-alive): a client then reuses it for its next request.
+    pub(super) fn start_keep_alive(
+        script: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
+    ) -> Self {
+        Self::listen(script, true)
+    }
+
+    fn listen(script: impl Fn(&Seen) -> Reply + Send + Sync + 'static, keep_alive: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let addr = listener.local_addr().expect("its address");
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
@@ -107,7 +128,7 @@ impl TestServer {
                     let (script, log) = (Arc::clone(&script), Arc::clone(&log));
                     let _ = std::thread::Builder::new()
                         .name("mcp-test-connection".to_owned())
-                        .spawn(move || serve_one(stream, script.as_ref(), &log));
+                        .spawn(move || serve_one(stream, script.as_ref(), &log, keep_alive));
                 }
             })
             .expect("the accept thread");
@@ -156,17 +177,20 @@ impl Drop for TestServer {
     }
 }
 
-/// Read one request, record it, answer it.
-fn serve_one(mut stream: TcpStream, script: &Script, log: &Mutex<Vec<Seen>>) {
+/// Read each request of a connection, record it, answer it: one request,
+/// or, under `keep_alive`, every request until the client closes it or a
+/// streamed answer ends it.
+fn serve_one(mut stream: TcpStream, script: &Script, log: &Mutex<Vec<Seen>>, keep_alive: bool) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Some(seen) = read_request(&stream) else {
-        return;
-    };
-    log.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(seen.clone());
-    let reply = script(&seen);
-    let _ = write_reply(&mut stream, reply, log);
+    while let Some(seen) = read_request(&stream) {
+        log.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(seen.clone());
+        let reply = script(&seen);
+        if !matches!(write_reply(&mut stream, reply, log, keep_alive), Ok(true)) {
+            return;
+        }
+    }
 }
 
 /// One HTTP/1.1 request: its head, then the body its `Content-Length` sizes.
@@ -201,20 +225,27 @@ fn read_request(stream: &TcpStream) -> Option<Seen> {
     })
 }
 
-/// Write `reply`, then close the connection.
+/// Write `reply`, then close the connection, unless `keep_alive` keeps it
+/// open after a whole answer: `Ok(true)` when it stays open.
 fn write_reply(
     stream: &mut TcpStream,
     reply: Reply,
     log: &Mutex<Vec<Seen>>,
-) -> std::io::Result<()> {
+    keep_alive: bool,
+) -> std::io::Result<bool> {
     match reply {
         Reply::Whole {
             status,
             headers,
             body,
         } => {
+            let close = if keep_alive {
+                ""
+            } else {
+                "Connection: close\r\n"
+            };
             let mut head = format!(
-                "HTTP/1.1 {status} Scripted\r\nContent-Length: {}\r\nConnection: close\r\n",
+                "HTTP/1.1 {status} Scripted\r\nContent-Length: {}\r\n{close}",
                 body.len()
             );
             for (name, value) in headers {
@@ -223,6 +254,10 @@ fn write_reply(
             head.push_str("\r\n");
             stream.write_all(head.as_bytes())?;
             stream.write_all(body.as_bytes())?;
+            if keep_alive {
+                stream.flush()?;
+                return Ok(true);
+            }
         }
         Reply::Stream { parts } => {
             stream.write_all(
@@ -241,9 +276,26 @@ fn write_reply(
                 stream.flush()?;
             }
         }
+        Reply::Endless { status } => {
+            stream.write_all(
+                format!(
+                    "HTTP/1.1 {status} Scripted\r\nContent-Type: application/json\r\n\
+                     Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )?;
+            let chunk = format!("1000\r\n{}\r\n", " ".repeat(0x1000));
+            let started = Instant::now();
+            while started.elapsed() < ENDLESS_FOR {
+                stream.write_all(chunk.as_bytes())?;
+                stream.flush()?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
     stream.flush()?;
-    stream.shutdown(std::net::Shutdown::Both)
+    stream.shutdown(std::net::Shutdown::Both)?;
+    Ok(false)
 }
 
 /// Wait until the log holds the client's answer to request `id`, at most

@@ -55,9 +55,13 @@ pub enum McpReading {
     Priced(McpPrice),
     /// The price data holds a sourced and dated price of zero: a proven zero.
     DeclaredFree(McpPrice),
-    /// Any other call, a remote or unjailed server's included: unpriced,
-    /// never zero.
+    /// Any other call, an unjailed stdio server's included: unpriced, never
+    /// zero.
     Unpriced,
+    /// A remote server's call the price data holds no price for: unpriced in
+    /// every respect, as [`Self::Unpriced`] is. Apart only so that a refusal
+    /// names a remote server's remedy (a price row), never a local run.
+    UnpricedRemote,
     /// The engine could not read its facts about the server ([`McpUnread`]
     /// says why). Unpriced in every respect: no figure, refused under a cap,
     /// counted outside the total. It only lets a refusal name the right
@@ -110,7 +114,7 @@ impl McpReading {
         let (price, holds) = match self {
             Self::Priced(price) => (price.usd_per_call, Ordering::Greater),
             Self::DeclaredFree(price) => (price.usd_per_call, Ordering::Equal),
-            Self::Local | Self::Unpriced | Self::Unread(_) => return None,
+            Self::Local | Self::Unpriced | Self::UnpricedRemote | Self::Unread(_) => return None,
         };
         (price.is_finite() && price.partial_cmp(&0.0) == Some(holds)).then_some(price)
     }
@@ -149,7 +153,7 @@ impl McpReading {
             _ if self.spend_usd().is_none() => "unpriced",
             Self::Priced(_) => "priced",
             Self::DeclaredFree(_) => "declared free",
-            Self::Unpriced | Self::Unread(_) => "unpriced",
+            Self::Unpriced | Self::UnpricedRemote | Self::Unread(_) => "unpriced",
         }
     }
 }
@@ -215,6 +219,7 @@ mod tests {
                 "declared free",
             ),
             (McpReading::Unpriced, None, true, false, "unpriced"),
+            (McpReading::UnpricedRemote, None, true, false, "unpriced"),
             (
                 McpReading::Unread(McpUnread::Unreadable),
                 None,
@@ -251,6 +256,7 @@ mod tests {
         for reading in [
             McpReading::Local,
             McpReading::Unpriced,
+            McpReading::UnpricedRemote,
             McpReading::Unread(McpUnread::UnknownServer),
             McpReading::Priced(price(f64::NAN)),
         ] {

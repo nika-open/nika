@@ -1032,3 +1032,65 @@ fn an_input_source_reads_the_same_on_the_storyboard_outputs_and_peek() {
         );
     }
 }
+
+/// #2055 · a peek prints run text with its control and format characters written as code
+/// points: the failure's lines, each fan-out item's label, code and message, and a recorded
+/// value. `--raw` keeps the exact bytes.
+#[test]
+fn peek_prints_run_text_escaped() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let items = r#"[{"index":0,"item":"al\u001b[2Jpha","status":"failed","code":"NIKA-EXEC-001","message":"exit 1\u009b31m"}]"#;
+    let events = vec![
+        demo::bare_event(EventKind::TaskStarted, 0)
+            .with_field(KeyValue::new("task", Value::String("fan".into())))
+            .with_field(KeyValue::new("note", Value::String("exec · false".into()))),
+        demo::bare_event(EventKind::TaskFailed, 12)
+            .with_field(KeyValue::new("task", Value::String("fan".into())))
+            .with_field(KeyValue::new(
+                "detail",
+                Value::String("NIKA-EXEC-001 · exit 1\nstderr: \u{1b}[2Jboom".into()),
+            ))
+            .with_field(KeyValue::new("items", Value::String(items.into()))),
+        demo::bare_event(EventKind::TaskStarted, 13)
+            .with_field(KeyValue::new("task", Value::String("say".into())))
+            .with_field(KeyValue::new(
+                "note",
+                Value::String("infer · mock/echo".into()),
+            )),
+        demo::bare_event(EventKind::TaskCompleted, 20)
+            .with_field(KeyValue::new("task", Value::String("say".into())))
+            .with_field(KeyValue::new(
+                "output",
+                Value::String("\"ok\u{7f}\u{9b}2J\u{202e}done\"".into()),
+            )),
+    ];
+    let path = stage("peek-escaped.ndjson", &events);
+    let failed = peek(&path.to_string_lossy(), "fan", false, plain());
+    assert_eq!(failed.code, exit::OK);
+    assert!(
+        !failed.text.chars().any(|c| c.is_control() && c != '\n'),
+        "{:?}",
+        failed.text
+    );
+    assert!(
+        failed.text.contains("  stderr: \\u{1b}[2Jboom\n"),
+        "{}",
+        failed.text
+    );
+    assert!(failed.text.contains("al\\u{1b}[2Jpha"), "{}", failed.text);
+    assert!(
+        failed.text.contains("NIKA-EXEC-001 · exit 1\\u{9b}31m"),
+        "{}",
+        failed.text
+    );
+    let value = peek(&path.to_string_lossy(), "say", false, plain());
+    assert_eq!(value.code, exit::OK);
+    assert!(
+        value.text.contains("\"ok\\u{7f}\\u{9b}2J\\u{202e}done\""),
+        "{}",
+        value.text
+    );
+    let raw = peek(&path.to_string_lossy(), "say", true, plain());
+    assert!(raw.text.contains('\u{9b}'), "--raw keeps the exact bytes");
+}

@@ -1099,7 +1099,7 @@ mod proptests {
         /// The tool-ref validator is total: never panics on arbitrary input,
         /// and a valid `nika:`/`mcp:` shape is exactly the accept set.
         #[test]
-        fn validate_tool_ref_is_total(s in ".{0,40}") {
+        fn validate_tool_ref_is_total(s in prop_oneof![".{0,40}", "mcp:[a-z]{1,3}/.{0,8}"]) {
             let ok = validate_tool_ref(&s).is_ok();
             // Cross-check against an independent predicate.
             let clean = !s.starts_with(char::is_whitespace)
@@ -1111,11 +1111,30 @@ mod proptests {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
             };
+            // A tool part with a single-brace reference head (`${ inputs.x`) is
+            // the expression rule's (`NIKA-VAR-005`), so the parser admits it.
+            let reference_head = |tool: &str| {
+                tool.match_indices("${").any(|(at, _)| {
+                    let body = tool[at + 2..].trim_start();
+                    !tool[at..].starts_with("${{")
+                        && [
+                            "inputs", "const", "secrets", "with", "tasks", "group", "item",
+                            "index", "run",
+                        ]
+                        .iter()
+                        .any(|word| {
+                                body.strip_prefix(word)
+                                    .is_some_and(|rest| rest.trim_start().starts_with('.'))
+                            })
+                })
+            };
             let expected = clean && match s.split_once(':') {
                 Some(("nika", path)) => !path.is_empty() && !path.contains(':'),
                 Some(("mcp", path)) => !path.contains(':') && path
                     .split_once('/')
-                    .is_some_and(|(srv, tool)| !srv.is_empty() && named(tool)),
+                    .is_some_and(|(srv, tool)| {
+                        !srv.is_empty() && (named(tool) || reference_head(tool))
+                    }),
                 _ => false,
             };
             prop_assert_eq!(ok, expected);

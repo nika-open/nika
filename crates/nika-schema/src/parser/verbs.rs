@@ -1196,6 +1196,11 @@ tasks:
         for bad in ["mcp:files/café", "mcp:files/search~v2", "mcp:files/a/b"] {
             let yaml = format!("tasks:\n  t:\n    invoke:\n      tool: \"{bad}\"\n");
             let err = parse_strict(&yaml).expect_err("outside the set");
+            assert!(
+                err.spec_code().to_string().starts_with("NIKA-PARSE-"),
+                "{bad} → {}",
+                err.spec_code()
+            );
             let SchemaError::Validation { message, .. } = &err else {
                 panic!("{bad} → {err:?}");
             };

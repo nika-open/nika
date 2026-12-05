@@ -188,9 +188,12 @@ pub fn parse(tool: &str) -> Result<ToolRef<'_>, ToolRefDefect> {
         ToolNamespace::Nika => Ok(ToolRef::new(namespace, path, None, None)),
         ToolNamespace::Mcp => match path.split_once('/') {
             Some((server, name)) if !server.is_empty() && !name.is_empty() => {
-                // A tool part that carries a template is the expression rule's to judge
-                // (`NIKA-VAR-005`), never this one's.
-                if !name.contains("${") && !is_mcp_tool_name(name) {
+                // A tool part that carries a single-brace reference head
+                // (`${ inputs.x`) is the expression rule's to judge (`NIKA-VAR-005`,
+                // 04 §Escaping), never this one's. Any other tool part is a name.
+                if !is_mcp_tool_name(name)
+                    && nika_tmpl::expression::single_brace_reference_heads(name).is_empty()
+                {
                     return Err(ToolRefDefect::McpToolName);
                 }
                 Ok(ToolRef::new(namespace, path, Some(server), Some(name)))
@@ -366,14 +369,30 @@ mod tests {
         }
     }
 
-    /// A tool part that carries a template is left to the expression rule
-    /// (`NIKA-VAR-005`): the name rule judges written names only.
+    /// A tool part that carries a single-brace reference head is left to the
+    /// expression rule (`NIKA-VAR-005`); every other tool part is judged as a
+    /// name, a `${` that heads no reference included.
     #[test]
-    fn a_templated_tool_part_is_not_judged_by_the_name_rule() {
-        assert!(parse("mcp:server/${ const.tool }").is_ok());
-        assert_eq!(
-            parse("mcp:server/café").map(|_| ()),
-            Err(ToolRefDefect::McpToolName)
-        );
+    fn only_a_reference_head_leaves_the_tool_part_to_the_expression_rule() {
+        for left in [
+            "mcp:server/${ const.tool }",
+            "mcp:server/${inputs.tool}",
+            "mcp:server/a/${ with.x }",
+        ] {
+            assert!(parse(left).is_ok(), "{left}");
+        }
+        for refused in [
+            "mcp:server/café",
+            "mcp:server/${HOME}",
+            "mcp:server/a/${x}",
+            "mcp:server/${{ inputs.tool }}",
+            "mcp:server/${items.x}",
+        ] {
+            assert_eq!(
+                parse(refused).map(|_| ()),
+                Err(ToolRefDefect::McpToolName),
+                "{refused}"
+            );
+        }
     }
 }

@@ -38,8 +38,9 @@
 //!   grant): it is left out and said on stderr with its remedy, never refused,
 //!   because every exec receives every write grant of its workflow and another
 //!   task may be the one that creates it. Each path of `fs_write_denied` that
-//!   is an existing folder strictly under a write bind is bound over itself
-//!   (`--bind`), after every write bind, so it can be neither renamed nor
+//!   is an existing folder at or under a write bind, a write bind included,
+//!   is bound over itself (`--bind`) after every write bind, shallowest
+//!   first, so no later bind covers it and it can be neither renamed nor
 //!   removed while its contents stay writable; then each existing file under
 //!   a write bind is mounted read-only over it (`--ro-bind`), and a link to
 //!   such a file where it points. A path that does not exist is left out:
@@ -274,9 +275,9 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
 
 /// The [`SandboxSpec::fs_write_denied`] entries the jail holds, folded, once each, as
 /// `(folders, files)`:
-/// - each existing folder strictly under one of the `writable` binds, bound over itself
-///   (shallowest first) so it can be neither renamed nor removed while its contents stay
-///   writable;
+/// - each existing folder at or under one of the `writable` binds, a write bind included,
+///   bound over itself after every write bind (shallowest first) so no later bind covers it
+///   and it can be neither renamed nor removed while its contents stay writable;
 /// - each existing file at or under one of them, mounted read-only over itself; a link to a
 ///   file is held where it points, when that file is under a write bind too.
 ///
@@ -295,8 +296,8 @@ fn held_over(denied: &[String], writable: &[String]) -> (Vec<String>, Vec<String
         };
         let kind = entry.file_type();
         if kind.is_dir() {
-            // A write bind is a mount point of its own already.
-            if !writable.contains(&path) && !folders.contains(&path) {
+            // A write bind too: a later write bind over a folder above it would cover it.
+            if !folders.contains(&path) {
                 folders.push(path);
             }
             continue;
@@ -872,9 +873,9 @@ mod tests {
         );
     }
 
-    /// Each denied folder under a write bind is bound over itself after every write bind,
-    /// shallowest first, whatever the order of the list: a missing folder, a link to a folder
-    /// and the write bind itself are not bound again.
+    /// Each denied folder at or under a write bind is bound over itself after every write bind,
+    /// shallowest first, whatever the order of the list, a write bind included; a missing
+    /// folder and a link to a folder are not bound.
     #[cfg(unix)]
     #[test]
     fn denied_folders_are_bound_over_themselves_shallowest_first() {
@@ -896,11 +897,44 @@ mod tests {
             binds(&args),
             vec![
                 top.to_string(),
+                top.to_string(),
                 format!("{top}/proj"),
                 format!("{top}/proj/.nika"),
             ],
             "{args:?}"
         );
+    }
+
+    /// A held folder that is a write bind itself is bound again after every write bind, so a
+    /// write bind over a folder above it, listed later, never covers it.
+    #[test]
+    fn a_held_write_bind_is_bound_again_after_a_wider_write_bind() {
+        let nested = Scratch::new("ro-nested");
+        std::fs::create_dir_all(nested.0.join("a/b")).unwrap();
+        let top = nested.0.display();
+        for (writes, held, expected) in [
+            (
+                vec![format!("{top}/a/**"), format!("{top}/**")],
+                vec![format!("{top}/a")],
+                vec![format!("{top}/a"), top.to_string(), format!("{top}/a")],
+            ),
+            (
+                vec![format!("{top}/a/b/**"), format!("{top}/**")],
+                vec![format!("{top}/a/b"), format!("{top}/a")],
+                vec![
+                    format!("{top}/a/b"),
+                    top.to_string(),
+                    format!("{top}/a"),
+                    format!("{top}/a/b"),
+                ],
+            ),
+        ] {
+            let mut spec = SandboxSpec::new();
+            spec.fs_write = writes;
+            spec.fs_write_denied = held;
+            let args = build_jail_args(&spec).unwrap();
+            assert_eq!(binds(&args), expected, "{args:?}");
+        }
     }
 
     /// The source of each read-write bind, in order, each bound over itself.

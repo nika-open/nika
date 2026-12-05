@@ -29,7 +29,8 @@
 //!   computes for the run root): read + write confined to the project tree,
 //!   so the server gets NO write outside it by default. It denies the
 //!   project file, the `.nika` folder and the MCP state files in it: on
-//!   macOS none of them can be written, created, removed or renamed; on
+//!   macOS none of these files can be written, created, removed or renamed,
+//!   and the `.nika` folder can be neither created, removed nor renamed; on
 //!   Linux each of these files that exists when the server starts is
 //!   read-only and an existing `.nika` folder stays in place.
 //! - **Network** — the registry's per-server `network` field maps onto the

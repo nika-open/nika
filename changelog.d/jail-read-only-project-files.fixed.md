@@ -3,8 +3,9 @@
   is denied the run root's `nika.yaml`, its `.nika` folder and the MCP
   state files in it (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`);
   an `exec:` task is denied the same entries of each folder above the run
-  root and at the top of each write grant that the grant covers, and each
-  folder between them and the grant stays in place. On macOS none of these
-  entries can be written, created, removed or renamed. On Linux each of
+  root and at the top of each write grant that a write grant covers, and
+  each folder between them and the grant stays in place. On macOS none of
+  these files can be written, created, removed or renamed, and the `.nika`
+  folder can be neither created, removed nor renamed. On Linux each of
   these files that exists when the task or server starts is read-only,
   and each of these folders that exists then stays in place.

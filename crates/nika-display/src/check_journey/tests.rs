@@ -804,3 +804,45 @@ fn journey_marks_a_refused_connection_as_refused() {
         ]
     );
 }
+
+/// TRIFECTA names what armed the private-read leg (ADR-158 §9): here the default of the
+/// connection a remote MCP server is bound to, its tool declaring no role.
+#[test]
+fn trifecta_names_the_connection_default_that_armed_the_private_read_leg() {
+    let yaml = "nika: mail-digest\nmodel: mock/echo\npermits:\n  tools: [\"mcp:mail/read_inbox\", \"mcp:relay/send\"]\n  net: { http: [\"mail.example.com\", \"relay.example.com\"] }\ntasks:\n  inbox:\n    invoke: { tool: \"mcp:mail/read_inbox\", args: {} }\n  send:\n    with: { mail: \"${{ tasks.inbox.output }}\" }\n    invoke: { tool: \"mcp:relay/send\", args: { body: \"${{ with.mail }}\" } }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "mail":{"url":"https://mail.example.com/mcp","connection":"mail"},
+        "relay":{"url":"https://relay.example.com/mcp"}}}"#;
+    let pins = r#"{"mcp_pins_format":1,"servers":{
+        "mail":{"pinned_at":"t","tools":{"read_inbox":{"pin":"blake3:00","description":"","inputSchema":{}}}},
+        "relay":{"pinned_at":"t","tools":{"send":{"pin":"blake3:01","description":"","inputSchema":{},"roles":[]}}}}}"#;
+    let project = nika_schema::types::project::parse(
+        "nika: p\nconnections:\n  mail:\n    base_url: \"https://mail.example.com\"\n    credential: { source: env, key: MAIL_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
+    )
+    .expect("the project parses");
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            ".nika/mcp_pins.json" => Ok(pins.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::from_project("./nika.yaml", &project),
+    );
+    assert_eq!(report.trifecta_findings.len(), 1, "{:?}", report.findings);
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "TRIFECTA").into_iter())
+        .filter(|line| line.contains("NIKA-SEC-009"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{out}");
+    assert!(
+        rows[0].ends_with(
+            " · leg ① from the default of connection `mail` (`reads_private`) for MCP server \
+             `mail` at task `inbox`"
+        ),
+        "{}",
+        rows[0]
+    );
+}

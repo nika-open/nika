@@ -87,6 +87,13 @@ pub(super) fn trifecta_rung(out: &mut String, report: &CheckReport, wf: &RawWork
                 )
             },
         );
+        // ADR-158 §9 · each refusal names what armed the private-read leg beyond `permits.fs`.
+        let sources = private_read_sources(report);
+        let named = if sources.is_empty() {
+            String::new()
+        } else {
+            format!(" · leg ① from {}", sources.join(", "))
+        };
         section_or_skip(
             out,
             report,
@@ -96,7 +103,7 @@ pub(super) fn trifecta_rung(out: &mut String, report: &CheckReport, wf: &RawWork
             report
                 .trifecta_findings
                 .iter()
-                .map(|f| format!("[NIKA-SEC-009] {}", f.detail))
+                .map(|f| format!("[NIKA-SEC-009] {}{named}", f.detail))
                 .collect(),
         );
     }
@@ -128,4 +135,46 @@ fn guarded_by(report: &CheckReport) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" · ")
     })
+}
+
+/// What armed the private-read leg beyond `permits.fs.read` (ADR-158 §9): a connection a fetch
+/// is bound to, the default (`reads_private`) of a connection a remote MCP server is bound to
+/// where no role was declared for its tools, and each MCP tool declared `private-read` at
+/// approve. Each once, in the report's order.
+fn private_read_sources(report: &CheckReport) -> Vec<String> {
+    let lane = &report.connections;
+    let mut out: Vec<String> = Vec::new();
+    for binding in &lane.connection_bindings {
+        if !lane.connection_readers.contains(&binding.task) {
+            continue;
+        }
+        let source = match &binding.server {
+            None => format!(
+                "connection `{}` at task `{}`",
+                binding.connection, binding.task
+            ),
+            Some(server) => {
+                let by_default = (lane.mcp_reaches.iter()).any(|reach| {
+                    reach.task == binding.task && reach.server == *server && !reach.roles_declared
+                });
+                if !by_default {
+                    continue;
+                }
+                format!(
+                    "the default of connection `{}` (`reads_private`) for MCP server `{server}` at \
+                     task `{}`",
+                    binding.connection, binding.task
+                )
+            }
+        };
+        if !out.contains(&source) {
+            out.push(source);
+        }
+    }
+    out.extend(
+        (report.mcp_tool_roles.iter())
+            .filter(|(_, roles)| roles.private_read)
+            .map(|(tool, _)| format!("the role declared at approve for `{tool}`")),
+    );
+    out
 }

@@ -386,6 +386,7 @@ mod tests {
             "mcp:server/${HOME}",
             "mcp:server/a/${x}",
             "mcp:server/${{ inputs.tool }}",
+            "mcp:server/${{ '${ with.x }' }}",
             "mcp:server/${items.x}",
         ] {
             assert_eq!(

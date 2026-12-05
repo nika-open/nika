@@ -95,6 +95,14 @@ fn fit(shape: &str, max: usize) -> String {
     // Reserve the ellipsis (and the closing quote for a string head).
     let keep = max.saturating_sub(if quoted { 2 } else { 1 });
     let mut out: String = shape.chars().take(keep).collect();
+    // An escape `\u{..}` (#2050) is kept whole or not at all (#2055): a cut after its `\`,
+    // its `\u`, its `{` or one of its digits drops what was kept of it.
+    if let Some(open) = out.rfind('\\') {
+        let tail = &out[open..];
+        if "\\u{".starts_with(tail) || (tail.starts_with("\\u{") && !tail.contains('}')) {
+            out.truncate(open);
+        }
+    }
     out.push('…');
     if quoted {
         out.push('"');
@@ -149,6 +157,25 @@ mod tests {
         let keys = summarize("{\"\\u001b[2J\":1,\"rows\\u009b\":[1,2]}", 60);
         assert_eq!(keys.as_deref(), Some("{\\u{1b}[2J, rows\\u{9b}[2]}"));
         assert!(!keys.unwrap_or_default().chars().any(char::is_control));
+    }
+
+    /// #2055 · a cut never keeps part of an escape: at every budget the shape holds the whole
+    /// `\u{1b}` or no backslash at all.
+    #[test]
+    fn a_cut_keeps_an_escape_whole_or_drops_it() {
+        let json = "\"abcdefghij\\u001bklmnop\"";
+        for max in 6..=24 {
+            let shape = summarize(json, max).expect("a string has a shape");
+            assert!(
+                shape.contains("\\u{1b}") || !shape.contains('\\'),
+                "{max}: {shape}"
+            );
+        }
+        assert_eq!(
+            summarize(json, 16).as_deref(),
+            Some("\"abcdefghij…\""),
+            "a cut inside the escape drops it"
+        );
     }
 
     /// Objects read as their key set — array-valued keys carry `[N]`,

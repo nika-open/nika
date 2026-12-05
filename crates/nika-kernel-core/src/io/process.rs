@@ -38,9 +38,10 @@ pub struct SandboxSpec {
     /// Absolute paths the child may never write, whatever [`Self::fs_write`]
     /// grants. Seatbelt denies every write to each path, under each spelling
     /// the volume reads as that name, whether it exists or not (for a folder,
-    /// its own entry, not its contents). Bubblewrap mounts each existing file
-    /// that sits under a write mount read-only over it (a link where it
-    /// points), and leaves out a folder or a path that does not exist.
+    /// its own entry, not its contents). Under a write mount, Bubblewrap binds
+    /// each existing folder over itself, so it stays in place while its
+    /// contents stay writable, and mounts each existing file read-only over it
+    /// (a link where it points); it leaves out a path that does not exist.
     pub fs_write_denied: Vec<String>,
     /// The network arm (the tri-state below). [`NetPolicy::Deny`] is the
     /// default under a declared boundary — fail-closed.

@@ -44,13 +44,12 @@
 //!   window (NEP-0009 law 6); the fd-pin projection (`--bind-fd` · bwrap ≥
 //!   0.10.0) closes it as a named follow-on.
 //! - **A jail never writes a project's own files**, whatever its write
-//!   grants open: the project file and the MCP state files of the run root
-//!   and of each folder above it that a write grant reaches, and those at the
-//!   top of each write mount. The run root, and each folder above it that a
-//!   write mount holds inside it, stay where they are
-//!   (`SandboxSpec::fs_write_denied`, which also names the run root's `.nika`
-//!   folder; each backend holds what it can). A spec without a write grant
-//!   denies nothing.
+//!   grants open: the project file, the `.nika` folder and the MCP state
+//!   files of the run root, of each folder above it that a write grant
+//!   reaches and of each write mount. Each folder above them that a write
+//!   mount holds inside it stays where it is (`SandboxSpec::fs_write_denied`;
+//!   each backend holds what it can). A spec without a write grant denies
+//!   nothing.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -148,14 +147,12 @@ pub fn read_only_project_paths(folder: &str) -> Vec<String> {
 
 /// The paths an exec jail never writes, whatever its write grants open
 /// (`SandboxSpec::fs_write_denied`), each once:
-/// - the project files of the run root ([`read_only_project_paths`]);
-/// - the run root and each folder above it that a write mount holds inside
-///   it, as folder entries, so that folder stays where it is;
-/// - the project file and the MCP state files of each folder from the run
-///   root up that a write mount reaches, whether the mount is a folder or
-///   that file itself;
-/// - at the top of each write mount, the project file and the MCP state
-///   files, or the mount itself when it names one of them.
+/// - the project paths of the run root ([`read_only_project_paths`]);
+/// - the project paths of each folder from the run root up, and of each write
+///   mount and each folder above it, that a write mount reaches (a mount that
+///   names one of them reaches that one);
+/// - as a folder entry, each folder above one of those paths that a write
+///   mount holds inside it, so the path stays where it is.
 ///
 /// Empty when nothing is writable. Every path is spelled from the same root
 /// as the grants, folded lexically; the jail resolves it.
@@ -163,12 +160,7 @@ fn denied_writes(root: &Path, writes: &[String]) -> Vec<String> {
     if writes.is_empty() {
         return Vec::new();
     }
-    // Each write mount, without its trailing `/`: the filesystem root is `""`.
-    let mounts: Vec<&str> = (writes.iter())
-        .filter(|grant| grant.starts_with('/'))
-        .map(|grant| nika_cap::jail_prefix(grant.as_str()).unwrap_or("/"))
-        .map(|mount| mount.trim_end_matches('/'))
-        .collect();
+    let mounts = write_mounts(writes);
     let root = lexically_normalize(root);
     // A relative root names no folder the jail can hold.
     let anchored = root.starts_with('/');
@@ -177,52 +169,85 @@ fn denied_writes(root: &Path, writes: &[String]) -> Vec<String> {
     } else {
         Vec::new()
     };
-    if anchored {
-        for folder in Path::new(&root).ancestors() {
-            let folder = folder.to_string_lossy();
-            let folder = folder.trim_end_matches('/');
-            if mounts.iter().any(|mount| holds_inside(mount, folder)) {
-                push_once(&mut out, folder.to_owned());
-            }
-            for name in guarded_names() {
-                let file = format!("{folder}/{name}");
-                if mounts.iter().any(|mount| reaches(mount, &file)) {
-                    push_once(&mut out, file);
+    let starts =
+        (anchored.then_some(root.as_str()).into_iter()).chain(mounts.iter().map(String::as_str));
+    for start in starts {
+        // A mount that names a project file holds no project of its own.
+        let skip = usize::from(names_a_project_path(start));
+        for folder in Path::new(start).ancestors().skip(skip) {
+            for path in read_only_project_paths(&folder.to_string_lossy()) {
+                if mounts.iter().any(|mount| reaches(mount, &path)) {
+                    push_once(&mut out, path);
                 }
             }
         }
     }
-    for mount in &mounts {
-        let names_a_file = guarded_names()
-            .any(|name| (mount.strip_suffix(name)).is_some_and(|head| head.ends_with('/')));
-        if names_a_file {
-            push_once(&mut out, (*mount).to_owned());
-        } else {
-            for name in guarded_names() {
-                push_once(&mut out, format!("{mount}/{name}"));
+    let held = out.clone();
+    for path in &held {
+        for folder in Path::new(path).ancestors().skip(1) {
+            let folder = folder.to_string_lossy();
+            let folder = folder.trim_end_matches('/');
+            if mounts.iter().any(|mount| holds_inside(mount, folder)) {
+                push_once(&mut out, folder.to_owned());
             }
         }
     }
     out
 }
 
-/// The files a jail never writes beside a project folder other than the run
-/// root: each project file name and each MCP state file (not the folder that
-/// holds them).
-fn guarded_names() -> impl Iterator<Item = &'static str> {
-    (FILE_NAMES.iter().copied()).chain(MCP_STATE_FILES.iter().copied())
+/// Each absolute write mount, folded lexically (`.`, `..`, `//`) and without
+/// its trailing `/`: the filesystem root is `""`.
+fn write_mounts(writes: &[String]) -> Vec<String> {
+    (writes.iter())
+        .filter(|grant| grant.starts_with('/'))
+        .map(|grant| nika_cap::jail_prefix(grant.as_str()).unwrap_or("/"))
+        .map(|mount| {
+            let folded = lexically_normalize(Path::new(mount));
+            folded.trim_end_matches('/').to_owned()
+        })
+        .collect()
+}
+
+/// Whether `mount` names a project file or an MCP state file itself.
+fn names_a_project_path(mount: &str) -> bool {
+    (FILE_NAMES.iter().chain(MCP_STATE_FILES)).any(|name| {
+        let cut = mount.len().saturating_sub(name.len());
+        mount.get(cut..).is_some_and(|tail| same_name(tail, name))
+            && mount.get(..cut).is_some_and(|head| head.ends_with('/'))
+    })
 }
 
 /// Whether the write mount `mount` covers `path`: the mount itself or a path
 /// under it.
 fn reaches(mount: &str, path: &str) -> bool {
-    (path.strip_prefix(mount)).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    strip_folder(path, mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Whether the write mount `mount` holds the folder `folder` strictly inside
 /// it, so the folder entry itself is writable there.
 fn holds_inside(mount: &str, folder: &str) -> bool {
-    (folder.strip_prefix(mount)).is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+    strip_folder(folder, mount).is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+}
+
+/// `path` past its leading `folder`, the two compared as the host's volumes
+/// compare names by default: ASCII letter case aside on macOS. Where a volume
+/// tells cases apart, this holds an entry too many, never one too few.
+fn strip_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let head = path.get(..folder.len())?;
+    if same_name(head, folder) {
+        path.get(folder.len()..)
+    } else {
+        None
+    }
+}
+
+/// Whether two spellings name the same entry on the host's default volume.
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
 }
 
 /// Push `path` unless `out` already names it.
@@ -834,58 +859,97 @@ mod tests {
         assert_eq!(read_only_project_paths("/"), project_files(""));
     }
 
-    /// The project file and the MCP state files beside a project folder other
-    /// than the run root, restated from the contract.
-    fn beside(folder: &str) -> Vec<String> {
-        ["nika.yaml", ".nika/mcp_servers.json", ".nika/mcp_pins.json"]
-            .iter()
-            .map(|name| format!("{folder}/{name}"))
-            .collect()
+    /// The fs write denies the derivation gives `writes` from `root`.
+    fn denied_for(writes: &[&str], root: &str) -> Vec<String> {
+        spec_of(&permits(&[], writes, &[]), Path::new(root))
+            .expect("no symlink on the judged prefixes")
+            .fs_write_denied
     }
 
-    /// The project files of the run root, and the project file and the MCP
-    /// state files at the top of each write mount, are denied whatever the
-    /// write grants open; a folder above the run root that no grant mounts is
-    /// not named.
+    /// The project paths of the run root and of each write mount are denied
+    /// whatever the write grants open, and a mount held inside another stays
+    /// in place; a folder above the run root that no grant mounts is not
+    /// named.
     #[test]
     fn the_project_files_of_the_run_root_and_each_write_mount_are_denied() {
-        let spec = spec_of(
-            &permits(&["data/**"], &["**", "out/**", "../shared/**"], &[]),
-            Path::new("/repo/app"),
-        )
-        .expect("no symlink on the judged prefixes");
         let mut expected = project_files("/repo/app");
-        expected.extend(beside("/repo/app/out"));
-        expected.extend(beside("/repo/shared"));
-        assert_eq!(spec.fs_write_denied, expected);
+        expected.extend(project_files("/repo/app/out"));
+        expected.extend(project_files("/repo/shared"));
+        expected.push("/repo/app/out".to_owned());
+        assert_eq!(
+            denied_for(&["**", "out/**", "../shared/**"], "/repo/app"),
+            expected
+        );
     }
 
-    /// A write grant that mounts a folder above the run root keeps the run
-    /// root and each folder it holds inside it in place, and denies the
-    /// project file and the MCP state files of each folder from there down to
-    /// the run root.
+    /// A write mount inside another write mount is held in place as a folder
+    /// entry, with its own project paths.
+    #[test]
+    fn a_write_mount_inside_another_is_held_in_place() {
+        let mut expected = project_files("/repo/app");
+        expected.extend(project_files("/repo/app/out"));
+        expected.push("/repo/app/out".to_owned());
+        assert_eq!(denied_for(&["**", "out/**"], "/repo/app"), expected);
+    }
+
+    /// A write grant that mounts a folder above the run root denies the
+    /// project paths of each folder from there down to the run root, and keeps
+    /// the run root and each folder it holds inside it in place.
     #[test]
     fn a_write_mount_above_the_run_root_denies_each_project_file_on_the_way() {
-        let spec = spec_of(&permits(&[], &["../../**"], &[]), Path::new("/w/a/b"))
-            .expect("no symlink on the judged prefixes");
         let mut expected = project_files("/w/a/b");
+        expected.extend(project_files("/w/a"));
+        expected.extend(project_files("/w"));
         expected.extend(["/w/a/b".to_owned(), "/w/a".to_owned()]);
-        expected.extend(beside("/w/a"));
-        expected.extend(beside("/w"));
-        assert_eq!(spec.fs_write_denied, expected);
+        assert_eq!(denied_for(&["../../**"], "/w/a/b"), expected);
+    }
+
+    /// A write mount is folded like any path before it is compared: `.`, an
+    /// empty component and (on macOS, where a volume reads another letter
+    /// case as the same name by default) another letter case name the same
+    /// folder.
+    #[test]
+    fn a_write_mount_is_folded_before_it_is_compared() {
+        let mut expected = project_files("/w/a/b");
+        expected.extend(project_files("/w/a"));
+        expected.push("/w/a/b".to_owned());
+        for grant in ["/w/./a/**", "/w//a/**", "/w/a/x/../**"] {
+            assert_eq!(denied_for(&[grant], "/w/a/b"), expected, "{grant}");
+        }
+        let mut expected = project_files("/w/a/b");
+        if cfg!(target_os = "macos") {
+            expected.extend(project_files("/w/a"));
+            expected.extend(project_files("/w/A"));
+            expected.push("/w/a/b".to_owned());
+        } else {
+            expected.extend(project_files("/w/A"));
+        }
+        assert_eq!(denied_for(&["/w/A/**"], "/w/a/b"), expected);
     }
 
     /// A write grant on the whole filesystem keeps every folder from the run
-    /// root up in place and denies the project files of each.
+    /// root up in place and denies the project paths of each.
     #[test]
     fn a_write_grant_on_the_filesystem_root_denies_every_folder_on_the_way() {
-        let spec = spec_of(&permits(&[], &["/**"], &[]), Path::new("/w/a"))
-            .expect("no symlink on the judged prefixes");
         let mut expected = project_files("/w/a");
+        expected.extend(project_files("/w"));
+        expected.extend(project_files(""));
         expected.extend(["/w/a".to_owned(), "/w".to_owned()]);
-        expected.extend(beside("/w"));
-        expected.extend(beside(""));
-        assert_eq!(spec.fs_write_denied, expected);
+        assert_eq!(denied_for(&["/**"], "/w/a"), expected);
+    }
+
+    /// A write grant on a `.nika` folder denies the MCP state files in it, as
+    /// those of the folder above it.
+    #[test]
+    fn a_write_grant_on_a_nika_folder_denies_the_mcp_state_files_in_it() {
+        let mut expected = project_files("/repo/app");
+        expected.extend(project_files("/x/proj/.nika"));
+        expected.extend([
+            "/x/proj/.nika".to_owned(),
+            "/x/proj/.nika/mcp_servers.json".to_owned(),
+            "/x/proj/.nika/mcp_pins.json".to_owned(),
+        ]);
+        assert_eq!(denied_for(&["/x/proj/.nika/**"], "/repo/app"), expected);
     }
 
     /// A write grant that names a project file or an MCP state file itself,

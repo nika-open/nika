@@ -27,8 +27,11 @@
 //! - **Filesystem** — [`McpServerConfig::sandbox_spec`] anchors the
 //!   boundary at the project dir (the same boundary the exec sandbox
 //!   computes for the run root): read + write confined to the project tree,
-//!   so the server gets NO write outside it by default, and none to the
-//!   project file or the MCP state files in its `.nika` folder.
+//!   so the server gets NO write outside it by default. It denies the
+//!   project file, the `.nika` folder and the MCP state files in it: on
+//!   macOS none of them can be written, created, removed or renamed; on
+//!   Linux each of these files that exists when the server starts is
+//!   read-only and an existing `.nika` folder stays in place.
 //! - **Network** — the registry's per-server `network` field maps onto the
 //!   kernel's [`NetPolicy`] tri-state verbatim: ABSENT is
 //!   [`NetPolicy::Deny`] (a local MCP server needs no network — fail-closed),
@@ -126,9 +129,10 @@ impl McpServerConfig {
     /// The OS-confinement boundary for this server, anchored at
     /// `project_dir` — the project boundary the exec sandbox computes for
     /// the run root: read + write confined to the project tree (NO write
-    /// outside it by default), the project file and the MCP state files
-    /// read-only in it, network from the registry `network` field
-    /// ([`NetPolicy::Deny`] unless the operator opted in — fail-closed).
+    /// outside it by default), the project file, the `.nika` folder and the
+    /// MCP state files in it denied (held per OS as the module doc says),
+    /// network from the registry `network` field ([`NetPolicy::Deny`] unless
+    /// the operator opted in — fail-closed).
     #[must_use]
     pub fn sandbox_spec(&self, project_dir: &Path) -> SandboxSpec {
         let mut spec = SandboxSpec::new();

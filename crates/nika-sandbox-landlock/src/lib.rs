@@ -38,10 +38,12 @@
 //!   grant): it is left out and said on stderr with its remedy, never refused,
 //!   because every exec receives every write grant of its workflow and another
 //!   task may be the one that creates it. Each path of `fs_write_denied` that
-//!   is an existing file under a write bind is mounted read-only over it
-//!   (`--ro-bind`), after every write bind; a link to such a file is mounted
-//!   where it points. A folder is left out, so the rest of it stays writable,
-//!   and so is a path that does not exist, which bwrap cannot mount.
+//!   is an existing folder strictly under a write bind is bound over itself
+//!   (`--bind`), after every write bind, so it can be neither renamed nor
+//!   removed while its contents stay writable; then each existing file under
+//!   a write bind is mounted read-only over it (`--ro-bind`), and a link to
+//!   such a file where it points. A path that does not exist is left out:
+//!   bwrap mounts only an existing source.
 //! - **Reads** — the system paths every binary + the dynamic linker need are
 //!   bound read-only (`--ro-bind`, else nothing runs); the declared `fs_read`
 //!   prefixes are added read-only; SENSITIVE user paths (`~/.ssh`, `~/.aws`,
@@ -235,9 +237,16 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
         }
     }
 
-    // The paths no write grant opens · each one the jail can hold is mounted read-only over
-    // the write binds, after all of them.
-    for path in read_only_over(&spec.fs_write_denied, &writable) {
+    // The paths no write grant opens, after every write bind · each folder the jail holds is
+    // bound over itself, shallowest first, so it stays where it is while its contents stay
+    // writable; then each file it holds is mounted read-only over it.
+    let (folders, files) = held_over(&spec.fs_write_denied, &writable);
+    for folder in folders {
+        a.push("--bind".to_owned());
+        a.push(folder.clone());
+        a.push(folder);
+    }
+    for path in files {
         a.push("--ro-bind".to_owned());
         a.push(path.clone());
         a.push(path);
@@ -263,17 +272,19 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     Ok(a)
 }
 
-/// The [`SandboxSpec::fs_write_denied`] paths the jail holds, folded, once each: each that is
-/// an existing file at or under one of the `writable` binds. A link to a file is held where it
-/// points, when that file is under a write bind too. A folder is left out, so the rest of it
-/// stays writable; bwrap mounts only an existing source, so a path that does not exist is left
-/// out; one under no write bind is read-only in the jail already.
-fn read_only_over(denied: &[String], writable: &[String]) -> Vec<String> {
-    let under = |path: &str, folder: &str| {
-        path.strip_prefix(folder)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
-    let mut out: Vec<String> = Vec::new();
+/// The [`SandboxSpec::fs_write_denied`] entries the jail holds, folded, once each, as
+/// `(folders, files)`:
+/// - each existing folder strictly under one of the `writable` binds, bound over itself
+///   (shallowest first) so it can be neither renamed nor removed while its contents stay
+///   writable;
+/// - each existing file at or under one of them, mounted read-only over itself; a link to a
+///   file is held where it points, when that file is under a write bind too.
+///
+/// bwrap mounts only an existing source, so a path that does not exist is left out; one under
+/// no write bind is read-only in the jail already; a link to a folder is left out.
+fn held_over(denied: &[String], writable: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut folders: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
     for path in denied
         .iter()
         .filter_map(|path| fold_sandbox_prefix(path.as_str()))
@@ -282,33 +293,53 @@ fn read_only_over(denied: &[String], writable: &[String]) -> Vec<String> {
         let Ok(entry) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        let held = if entry.file_type().is_symlink() {
+        let kind = entry.file_type();
+        if kind.is_dir() {
+            // A write bind is a mount point of its own already.
+            if !writable.contains(&path) && !folders.contains(&path) {
+                folders.push(path);
+            }
+            continue;
+        }
+        let held = if kind.is_symlink() {
             linked_file_under(&path, writable)
         } else {
-            entry.is_file().then_some(path)
+            kind.is_file().then_some(path)
         };
         if let Some(held) = held
-            && !out.contains(&held)
+            && !files.contains(&held)
         {
-            out.push(held);
+            files.push(held);
         }
     }
-    out
+    // A folder bound after one inside it would cover that mount.
+    folders.sort_by_key(|folder| folder.matches('/').count());
+    (folders, files)
 }
 
-/// Where the link `path` points, resolved, when it is an existing file under one of the
-/// `writable` binds (each resolved too). A file under no write bind is read-only in the jail
-/// already or not in it at all, and is never mounted into it.
+/// Whether `path` is `folder` or sits under it.
+fn under(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Where the link `path` points, when it is an existing file under one of the `writable` binds
+/// (each resolved to compare): spelled under the bind it reached, as the jail sees it. A file
+/// under no write bind is read-only in the jail already or not in it at all, and is never
+/// mounted into it.
 fn linked_file_under(path: &str, writable: &[String]) -> Option<String> {
     let target = std::fs::canonicalize(path).ok()?;
     if !target.is_file() {
         return None;
     }
-    let reached = writable
-        .iter()
-        .filter_map(|bind| std::fs::canonicalize(bind).ok())
-        .any(|bind| target.starts_with(&bind));
-    reached.then(|| target.to_string_lossy().into_owned())
+    writable.iter().find_map(|bind| {
+        let resolved = std::fs::canonicalize(bind).ok()?;
+        let rest = target.strip_prefix(&resolved).ok()?;
+        if rest.as_os_str().is_empty() {
+            return Some(bind.clone());
+        }
+        Some(Path::new(bind).join(rest).to_string_lossy().into_owned())
+    })
 }
 
 /// The one line naming the write grants the jail leaves unbound because they name nothing yet,
@@ -782,9 +813,9 @@ mod tests {
         );
     }
 
-    /// A denied path is mounted read-only over the write binds, after all of them and once, only
-    /// when it is an existing file under one: a folder is left out (the rest of it stays
-    /// writable), so is a missing path, and one under no write bind needs no mount.
+    /// A denied file is mounted read-only over the write binds, after all of them and once, only
+    /// when it exists under one: a missing path is left out, and one under no write bind needs
+    /// no mount. A denied folder under a write bind is bound over itself, before the files.
     #[test]
     fn a_denied_file_is_mounted_read_only_only_when_it_exists_under_a_write_bind() {
         let project = Scratch::new("ro-project");
@@ -824,16 +855,68 @@ mod tests {
             ],
             "{args:?}"
         );
+        assert_eq!(
+            binds(&args),
+            vec![
+                root.to_string(),
+                spare.0.display().to_string(),
+                format!("{root}/.nika"),
+            ],
+            "{args:?}"
+        );
         let last_bind = args.windows(3).rposition(|w| w[0] == "--bind");
         let first = args.windows(3).position(denied_mount);
         assert!(
             matches!((last_bind, first), (Some(bind), Some(first)) if bind < first),
-            "the read-only mounts follow every write bind: {args:?}"
+            "the read-only mounts follow every bind: {args:?}"
         );
     }
 
-    /// A denied link to a file under a write bind is mounted where it points, over itself; a
-    /// denied link to a file under no write bind is never mounted into the jail.
+    /// Each denied folder under a write bind is bound over itself after every write bind,
+    /// shallowest first, whatever the order of the list: a missing folder, a link to a folder
+    /// and the write bind itself are not bound again.
+    #[cfg(unix)]
+    #[test]
+    fn denied_folders_are_bound_over_themselves_shallowest_first() {
+        let outer = Scratch::new("ro-above");
+        std::fs::create_dir_all(outer.0.join("proj/.nika")).unwrap();
+        std::os::unix::fs::symlink(outer.0.join("proj"), outer.0.join("link")).unwrap();
+        let top = outer.0.display();
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![format!("{top}/**")];
+        spec.fs_write_denied = vec![
+            format!("{top}/proj/.nika"),
+            format!("{top}/proj"),
+            format!("{top}/gone"),
+            format!("{top}/link"),
+            top.to_string(),
+        ];
+        let args = build_jail_args(&spec).unwrap();
+        assert_eq!(
+            binds(&args),
+            vec![
+                top.to_string(),
+                format!("{top}/proj"),
+                format!("{top}/proj/.nika"),
+            ],
+            "{args:?}"
+        );
+    }
+
+    /// The source of each read-write bind, in order, each bound over itself.
+    fn binds(args: &[String]) -> Vec<String> {
+        args.windows(3)
+            .filter(|w| w[0] == "--bind")
+            .map(|w| {
+                assert_eq!(w[1], w[2], "bound over itself: {args:?}");
+                w[1].clone()
+            })
+            .collect()
+    }
+
+    /// A denied link to a file under a write bind is mounted where it points, spelled under
+    /// that bind, over itself; a denied link to a file under no write bind is never mounted
+    /// into the jail.
     #[cfg(unix)]
     #[test]
     fn a_denied_link_is_mounted_read_only_where_it_points() {
@@ -863,8 +946,7 @@ mod tests {
             .filter(|w| denied_mount(w))
             .map(<[String]>::to_vec)
             .collect();
-        let target = std::fs::canonicalize(project.0.join("real.yaml")).unwrap();
-        let target = target.display().to_string();
+        let target = format!("{root}/real.yaml");
         assert_eq!(
             held,
             vec![vec!["--ro-bind".to_owned(), target.clone(), target]],

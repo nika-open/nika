@@ -179,6 +179,10 @@ pub struct ServiceExecutionDriver {
     /// The root project's credential stores (ADR-157): withheld from every file builtin and
     /// every declared secret of this run and of its children, which keep the root's.
     withheld: nika_runtime::connections::WithheldStores,
+    /// The door's roots, whose project and MCP files the root run may not change
+    /// (`Runtime::with_guarded_roots`). A child run is given none: a child's change to a
+    /// file the root run guards fails the root run.
+    guard_roots: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for ServiceExecutionDriver {
@@ -211,6 +215,7 @@ impl Clone for ServiceExecutionDriver {
             child_gate: self.child_gate.clone(),
             connections: self.connections.clone(),
             withheld: self.withheld.clone(),
+            guard_roots: self.guard_roots.clone(),
         }
     }
 }
@@ -253,9 +258,9 @@ impl ServiceExecutionDriver {
         let mut report = context.check().clone();
         stamp_workflow_semantic(&workflow, &mut report);
         // ADR-157 · the ONE place a door's withheld stores resolve: every project file up from
-        // each root the run reads against.
-        let roots = door_roots(&display_root, &root_logical, surface);
-        let roots: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+        // each root the run reads against. The same roots name the files the root run guards.
+        let guard_roots = door_roots(&display_root, &root_logical, surface);
+        let roots: Vec<&Path> = guard_roots.iter().map(PathBuf::as_path).collect();
         let withheld =
             nika_runtime::connections::WithheldStores::for_run(context.connections(), &roots);
         Some(Self {
@@ -276,6 +281,7 @@ impl ServiceExecutionDriver {
             child_gate: None,
             withheld,
             connections: context.connections().clone(),
+            guard_roots,
         })
     }
 
@@ -402,7 +408,10 @@ impl ServiceExecutionDriver {
         let runtime = self.base_runtime(default_model, caps, run, config)?;
         let raw_sha = sha256_hex(self.root_source.as_bytes());
         let lf_sha = sha256_hex(lf_normal_form(&self.root_source).as_bytes());
+        // The root run only: a child composes through `base_runtime`, inside this run's window.
+        let guard_roots: Vec<&Path> = self.guard_roots.iter().map(PathBuf::as_path).collect();
         let runtime = runtime
+            .with_guarded_roots(&guard_roots)
             .with_child_runner(Arc::new(runner.clone()))
             .with_child_closures(admitted_closure_digests(
                 &self.workflow,

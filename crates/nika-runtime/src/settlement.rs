@@ -144,12 +144,14 @@ fn stopped_call_of(task: &str, error: &nika_dataflow::TaskErrorRecord) -> Option
 }
 
 /// Resolve the run's verdict over the typed `outputs:` and emit the terminal
-/// frame. Returns the final `ok` (false if a typed output broke its declared
-/// `type:` · spec 01 rule 6 · NIKA-VAR-009). The reason rides the
-/// `WorkflowFailed` frame as a WORKFLOW-level `detail` (not a phantom
-/// `task_failed`) — the event model stays consistent (no orphan task event, no
-/// spurious row) and `--json`/journal consumers see a valid terminal with the
-/// code. Split out of `run()` to keep that function within its line budget.
+/// frame. Returns the final `ok` (false if a guarded file changed while the
+/// run ran · NIKA-1713, or if a typed output broke its declared `type:` ·
+/// spec 01 rule 6 · NIKA-VAR-009). The reason rides the `WorkflowFailed`
+/// frame as a WORKFLOW-level `detail` (not a phantom `task_failed`) — the
+/// event model stays consistent (no orphan task event, no spurious row) and
+/// `--json`/journal consumers see a valid terminal with the code. A changed
+/// guarded file outranks every other verdict. Split out of `run()` to keep
+/// that function within its line budget.
 #[allow(clippy::too_many_arguments)] // the terminal frame's parts
 pub(crate) fn finalize_outputs(
     wf: &RawWorkflow,
@@ -159,7 +161,7 @@ pub(crate) fn finalize_outputs(
         &BTreeMap<String, crate::AnswerUnused>,
     ),
     workflow_name: &str,
-    mut ok: bool,
+    (mut ok, changed): (bool, Option<&crate::RuntimeError>),
     snapshot: &LedgerSnapshot,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
@@ -171,13 +173,17 @@ pub(crate) fn finalize_outputs(
     } else {
         None
     };
-    if violation.is_some() {
+    if violation.is_some() || changed.is_some() {
         ok = false;
     }
     let mut fields = vec![("workflow", s(workflow_name))];
     // The settlement (ADR-128): the state, WHY, and the failure named —
     // built here, once, for every door downstream.
-    let (state, cause, error) = if let Some(v) = &violation {
+    let (state, cause, error) = if let Some(changed) = changed {
+        let error = changed_error(changed);
+        fields.push(("detail", s(&error.message)));
+        (RunState::Failed, RunCause::Refused, Some(error))
+    } else if let Some(v) = &violation {
         let detail = format!(
             "NIKA-VAR-009 · output `{}` is {}, declared type: {}",
             v.name, v.actual, v.expected
@@ -206,6 +212,38 @@ pub(crate) fn finalize_outputs(
     let settlement = settle_run(records, snapshot, state, cause, error);
     emit_terminal(stamper, sink, &fields, &settlement);
     (ok, settlement)
+}
+
+/// The error a run's settlement names when a guarded file changed while it ran (NIKA-1713): the
+/// run's own judgment, never a task's, with the code and the message the error has.
+fn changed_error(changed: &crate::RuntimeError) -> SettlementError {
+    SettlementError::new(changed.spec_code(), changed.to_string(), None)
+}
+
+/// Settle a run that a guarded file's change fails at a boundary that ends it before its close (a
+/// pause, the budget, the operator) and emit its terminal frame, the one it ends with: failed,
+/// refused, with the change named as [`finalize_outputs`] names it.
+pub(crate) fn emit_changed(
+    workflow_name: &str,
+    changed: &crate::RuntimeError,
+    (records, unused): (
+        &BTreeMap<String, DataflowTaskRecord>,
+        &BTreeMap<String, crate::AnswerUnused>,
+    ),
+    snapshot: &LedgerSnapshot,
+    stamper: &mut dyn Stamper,
+    sink: &mut dyn EventSink,
+) -> RunSettlement {
+    let error = changed_error(changed);
+    let mut fields = vec![
+        ("workflow", s(workflow_name)),
+        ("detail", s(&error.message)),
+    ];
+    fields.extend(crate::unused_answers::field(unused));
+    let (state, cause) = (RunState::Failed, RunCause::Refused);
+    let settlement = settle_run(records, snapshot, state, cause, Some(error));
+    emit_terminal(stamper, sink, &fields, &settlement);
+    settlement
 }
 
 /// One typed-`outputs:` contract violation (spec 01 rule 6 · NIKA-VAR-009).

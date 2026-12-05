@@ -382,4 +382,53 @@ mod tests {
             "no `.nika/memory/` ⇒ no fold · nothing named · no custody probe"
         );
     }
+
+    /// A run refused because a guarded project or MCP state file changed
+    /// (NIKA-1713) settles `failed`: the failure lane attends its writes like
+    /// any failed run's, and the file it created moves to its quarantine.
+    #[test]
+    fn a_run_refused_for_a_changed_guarded_file_keeps_its_quarantine() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
+        let wf = parsed(
+            "nika: q\npermits:\n  tools: [\"nika:write\"]\n  fs: { write: [\"**\"] }\ntasks:\n  \
+             a:\n    invoke: { tool: \"nika:write\", args: { path: \"one.txt\", content: \"1\" } }\n",
+        );
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(tmp.path().join("one.txt"), "1").expect("the run's write");
+        let meta = std::fs::symlink_metadata(tmp.path().join("one.txt")).expect("written");
+        let identity = nika_kernel::fs::FileIdentity::new(meta.dev(), meta.ino(), meta.nlink());
+        let created = nika_runtime::CreatedFile::new(identity, meta.len());
+        let origin_of = |path: &str| {
+            (path == "one.txt").then_some(nika_runtime::WriteOrigin::Created {
+                file: Some(created),
+            })
+        };
+        let mut written = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
+        written.output = serde_json::json!("one.txt");
+        let error = SettlementError::new("NIKA-1713", "NIKA-1713 · `nika.yaml` was created", None);
+        let refused =
+            RunSettlement::new(RunState::Failed, RunCause::Refused).with_error(Some(error));
+        let records = BTreeMap::from([("a".to_owned(), written)]);
+        let outcome = RunOutcome::new(false, records, BTreeMap::new()).with_settlement(refused);
+        let journal = std::path::Path::new("2026-12-05T08-00-00Z-ab12.ndjson");
+        let fold =
+            nika_dap::quarantine::attend_at(tmp.path(), &wf, &outcome, Some(journal), &origin_of)
+                .expect("the refused run's writes are attended");
+        let dir = ".nika/quarantine/2026-12-05T08-00-00Z-ab12";
+        assert_eq!(fold["dir"], serde_json::json!(dir));
+        assert_eq!(
+            fold["outputs"],
+            serde_json::json!([{ "path": "one.txt", "quarantined_to": format!("{dir}/one.txt") }])
+        );
+        assert!(
+            !tmp.path().join("one.txt").exists(),
+            "the created file moved"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(dir).join("one.txt")).expect("moved"),
+            "1"
+        );
+    }
 }

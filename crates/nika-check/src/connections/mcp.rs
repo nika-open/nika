@@ -51,6 +51,51 @@ pub struct McpReach {
     pub roles_declared: bool,
 }
 
+impl McpReach {
+    /// A reach of `task` to the remote server `server` at `endpoint`, bound to no connection, its
+    /// tools' roles undeclared, its `url` admitted (INV-019 · `new()` on every
+    /// `#[non_exhaustive]` struct).
+    #[must_use]
+    pub fn new(
+        task: impl Into<String>,
+        server: impl Into<String>,
+        endpoint: impl Into<String>,
+    ) -> Self {
+        Self {
+            task: task.into(),
+            server: server.into(),
+            endpoint: endpoint.into(),
+            url_refusal: None,
+            connection: None,
+            roles_declared: false,
+        }
+    }
+
+    /// The same reach, its server bound to the project connection `connection` (`None`: to no
+    /// connection).
+    #[must_use]
+    pub fn bound_to(mut self, connection: Option<String>) -> Self {
+        self.connection = connection;
+        self
+    }
+
+    /// The same reach, `declared` saying whether every tool the task may call on the server
+    /// carries a role the operator declared at approve.
+    #[must_use]
+    pub fn with_roles_declared(mut self, declared: bool) -> Self {
+        self.roles_declared = declared;
+        self
+    }
+
+    /// The same reach, `refusal` saying why the URL rules refuse the server's `url` (`None`:
+    /// they admit it).
+    #[must_use]
+    pub fn with_url_refusal(mut self, refusal: Option<String>) -> Self {
+        self.url_refusal = refusal;
+        self
+    }
+}
+
 /// The fix of an entry the connection cannot authenticate.
 const ENTRY_FIX: &str = "bind the server to a connection that shares its origin, declares \
                          `mcp: { header, scheme }`, and sets none of Accept, Content-Type, \

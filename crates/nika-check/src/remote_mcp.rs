@@ -277,13 +277,11 @@ pub(crate) fn reaches(
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null);
     (calls.iter())
-        .map(|call| McpReach {
-            task: call.task.clone(),
-            server: call.server.clone(),
-            endpoint: call.endpoint.clone(),
-            url_refusal: call.url_refusal.clone(),
-            connection: call.connection.clone(),
-            roles_declared: roles_declared(wf, call, &pins),
+        .map(|call| {
+            McpReach::new(&call.task, &call.server, &call.endpoint)
+                .bound_to(call.connection.clone())
+                .with_roles_declared(roles_declared(wf, call, &pins))
+                .with_url_refusal(call.url_refusal.clone())
         })
         .collect()
 }

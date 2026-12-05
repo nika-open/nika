@@ -380,9 +380,9 @@ keys cannot drift.
   a dangling one included, at most 40 hops; a missing component starts a missing
   tail; `..` pops that tail, else the canonical prefix. `out/link/../x` with
   `out/link` pointing outside lands beside the link's target and is judged there.
-  A walk that cannot complete (a loop, an unreadable component, a walk that does
-  not answer within the session's idle deadline, as every read of the session's
-  below) yields a `<unresolved>` location no grant admits: the ask pauses, never
+  A walk that cannot complete (a loop, an unreadable component), or that does
+  not answer within the session's idle deadline (a session's reads, below),
+  yields a `<unresolved>` location no grant admits: the ask pauses, never
   judged on the raw `..` text. The lexical fold only names the displayed location;
 - a command is judged by its argv program against `permits.exec`; a shell-string
   command (codex-acp, claude-agent-acp) or an ask with no `rawInput` (gemini-cli)
@@ -690,8 +690,8 @@ from Antigravity's session folder names the request
 every request is sent by then, since each turn's end sends the calls still
 open.
 
-The image tool's references are the client's one new read of the filesystem
-(spec 17 §Session paths). The session directory is the `cwd` the client sent
+The client reads the filesystem to judge the image tool's references (spec
+17 §Session paths), one of a session's reads (below). The session directory is the `cwd` the client sent
 on `session/new`, when it is absolute; under a relative one every reference
 counts outside. The client keeps the references as named while the call is
 open, at most the first 64, a string longer than 1,024 bytes counted instead,
@@ -713,8 +713,8 @@ paths, and the walk that judges an image request's references. Each runs on
 a named thread of its own, never on Tokio's blocking pool, whose started
 tasks a runtime waits for as it shuts down, and is awaited within the
 session's idle deadline. Past it nothing waits for that thread, neither the
-session, nor the runtime as it shuts down, nor the process as it exits, and
-the read counts as one that failed: the folder read reports `unreadable`,
+session nor the runtime as it shuts down, and the read counts as one that
+failed: the folder read reports `unreadable`,
 each path of an ask gives its `<unresolved>` location and the ask pauses, a
 request's references count outside. Once a read of a session did not answer
 in time, the session starts no other: each later read fails the same way at

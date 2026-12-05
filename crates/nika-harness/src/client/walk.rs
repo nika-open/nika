@@ -8,9 +8,10 @@
 //!
 //! Each read runs on a named thread of its own, never on Tokio's blocking pool, whose started
 //! tasks a runtime waits for as it shuts down. Its answer is awaited within the session's idle
-//! deadline. Past it nothing waits for that thread, neither the session, nor the runtime as it
-//! shuts down, nor the process as it exits; its late answer is dropped, and the read counts as
-//! one that failed.
+//! deadline. Past it nothing waits for that thread, neither the session nor the runtime as it
+//! shuts down; its late answer is dropped, and the read counts as one that failed. Under a
+//! paused clock (`tokio::time::pause`) the runtime moves to the deadline as soon as it is idle,
+//! so there a read that takes any real time is late at once.
 //!
 //! Once a read of the session did not answer in time, the session starts no other: each later
 //! read counts as one that failed, at once, so a mount that never answers costs a session one
@@ -172,6 +173,33 @@ mod tests {
             .await;
         assert_eq!(failed, Walked::Failed);
         assert_eq!(walks.run(|| 9).await, Walked::Done(9));
+    }
+
+    /// A runtime dropped while a read past its deadline is still blocked does not wait for it:
+    /// the read's thread is none of the runtime's (a read on its blocking pool would hold the
+    /// drop until it answered).
+    #[test]
+    fn a_runtime_drops_without_waiting_for_a_late_read() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime");
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let late = runtime.block_on(walks.run(move || wait.recv().is_ok()));
+        assert_eq!(late, Walked::Late);
+        let (dropped, done) = std::sync::mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("nika-test-runtime-drop".to_owned())
+            .spawn(move || {
+                drop(runtime);
+                let _ = dropped.send(());
+            })
+            .expect("a thread");
+        let finished = done.recv_timeout(Duration::from_secs(5));
+        // Released whatever the drop did, so no thread outlives the test.
+        let _ = release.send(());
+        assert_eq!(finished, Ok(()), "the drop waited for the late read");
     }
 
     /// The process count bounds the read threads alive at once, a late one included: past it a

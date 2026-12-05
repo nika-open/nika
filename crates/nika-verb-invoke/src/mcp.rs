@@ -94,13 +94,30 @@ pub type McpClosing = Box<dyn FnOnce() + Send>;
 /// or `None` when it opened none. Asking never blocks.
 pub type McpEndFn = dyn Fn() -> Option<McpClosing> + Send + Sync;
 
-/// The installed MCP plane: a call, a definitions source, the readings, and
-/// the run's two hooks.
+/// How a registry entry reaches its server: a process the engine spawns
+/// (`command`, stdio) or a URL (`url`, MCP Streamable HTTP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum McpTransport {
+    /// A spawned process over stdio, in the engine's jail.
+    Stdio,
+    /// A remote server, reached over HTTP: no local process, no jail.
+    Remote,
+}
+
+/// The transport half of the plane: how the registry entry `server` reaches
+/// its server, or `None` when the plane cannot read it (no registry, an
+/// unknown name).
+pub type McpTransportFn = dyn Fn(&str) -> Option<McpTransport> + Send + Sync;
+
+/// The installed MCP plane: a call, a definitions source, the readings, the
+/// transports, and the run's two hooks.
 #[derive(Clone)]
 pub struct McpPlane {
     call: Arc<McpStoppableCallFn>,
     defs: Arc<McpDefsFn>,
     readings: Arc<McpReadingsFn>,
+    transports: Arc<McpTransportFn>,
     bind: Arc<McpBindFn>,
     end: Arc<McpEndFn>,
 }
@@ -136,6 +153,7 @@ impl McpPlane {
             call,
             defs,
             readings: Arc::new(|_: &str| McpReading::Unread(McpUnread::NoReadings)),
+            transports: Arc::new(|_: &str| None),
             bind: Arc::new(|_: McpRunScope| {}),
             end: Arc::new(|| None),
         }
@@ -147,6 +165,14 @@ impl McpPlane {
     #[must_use]
     pub fn with_readings(mut self, readings: Arc<McpReadingsFn>) -> Self {
         self.readings = readings;
+        self
+    }
+
+    /// The plane, telling each server's transport through `transports`. A
+    /// plane built without one knows no server's transport.
+    #[must_use]
+    pub fn with_transports(mut self, transports: Arc<McpTransportFn>) -> Self {
+        self.transports = transports;
         self
     }
 
@@ -198,6 +224,13 @@ impl McpPlane {
     #[must_use]
     pub fn reading(&self, tool: &str) -> McpReading {
         (self.readings)(tool)
+    }
+
+    /// How the registry entry `server` reaches its server, or `None` when the
+    /// plane cannot tell.
+    #[must_use]
+    pub fn transport(&self, server: &str) -> Option<McpTransport> {
+        (self.transports)(server)
     }
 }
 

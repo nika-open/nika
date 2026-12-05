@@ -508,11 +508,24 @@ fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
     file == bound || file.starts_with(&format!("{bound}/"))
 }
 
+/// The connection each task's `nika:fetch` is bound to (task id → connection), from the check's
+/// bindings. A remote MCP server's binding stays out: the run sends an MCP server no credential
+/// yet, and a task that fetches through one connection while it reaches a server bound to another
+/// keeps its fetch's. Once the run sends one, those bindings are keyed by server, never by task.
+pub(crate) fn fetch_connections(
+    bindings: &[nika_check::ConnectionBinding],
+) -> BTreeMap<String, String> {
+    (bindings.iter())
+        .filter(|binding| binding.server.is_none())
+        .map(|binding| (binding.task.clone(), binding.connection.clone()))
+        .collect()
+}
+
 /// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, where a
 /// `file` credential sits: a run that would start one while a credential file is withheld is
 /// refused before any server starts (`NIKA-AUTH-012`). A remote server runs in no local jail
-/// (ADR-158 §6): a server `remote` names as one does not count. A server part that holds a glob
-/// may reach a stdio server and still counts.
+/// (ADR-158 §6): a server `remote` names as one (its registry entry's `url`) does not count. A
+/// server part that holds a glob (`mcp:*`) may reach a stdio server and still counts.
 pub(crate) fn refuse_mcp_beside_file(
     wf: &nika_schema::raw::RawWorkflow,
     stores: &WithheldStores,
@@ -727,6 +740,41 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
+    }
+
+    /// A task's fetch keeps its own connection when the same task also reaches remote MCP servers
+    /// bound to other connections: their bindings never enter the task map, so two servers of one
+    /// task can never be handed one task's connection, nor take the fetch's.
+    #[test]
+    fn a_fetch_keeps_its_connection_beside_bound_mcp_servers() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_T }\n    http: { header: \"X-T\" }\n  search:\n    base_url: \"https://search.example.com\"\n    credential: { source: env, key: SEARCH_T }\n    mcp: { header: \"Authorization\", scheme: \"Bearer\" }\n  docs:\n    base_url: \"https://docs.example.com\"\n    credential: { source: env, key: DOCS_T }\n    mcp: { header: \"Authorization\" }\n";
+        let map = ConnectionMap::from_project(
+            "/p/nika.yaml".to_owned(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let bind = |task: &str, name: &str| {
+            let connection = map.get(name).expect("declared");
+            nika_check::ConnectionBinding::of(
+                task,
+                (name, connection),
+                "./nika.yaml",
+                "H".to_owned(),
+            )
+        };
+        let bindings = [
+            bind("t", "api"),
+            bind("t", "search").on_server("search"),
+            bind("t", "docs").on_server("docs"),
+            bind("u", "search").on_server("search"),
+        ];
+        let tasks = super::fetch_connections(&bindings);
+        assert_eq!(tasks.get("t").map(String::as_str), Some("api"), "{tasks:?}");
+        assert_eq!(
+            tasks.get("u"),
+            None,
+            "an MCP binding binds no task: {tasks:?}"
+        );
+        assert_eq!(tasks.len(), 1, "{tasks:?}");
     }
 
     /// An `exec:` jail binds the literal prefix of each fs grant as a subtree: a grant the

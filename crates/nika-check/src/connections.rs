@@ -445,8 +445,9 @@ pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
 /// write, and a `file` credential always sits in that folder: a workflow that starts one while
 /// the project declares a file credential, bound by this workflow or not, is refused. A remote
 /// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
-/// `reaches`) does not count. A server part that holds a glob may reach a stdio server and still
-/// counts, and so does every server when the registry was not read (no reach at all).
+/// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`) may
+/// reach a stdio server and still counts, and so does every server when the registry was not
+/// read (no reach at all).
 fn mcp_beside_file(
     wf: &RawWorkflow,
     map: &ConnectionMap,

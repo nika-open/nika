@@ -64,7 +64,7 @@ use nika_kernel::http::RequestSecrets;
 use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn, ToolRunStart};
 
 pub use errors::VerbInvokeError;
-pub use mcp::{McpPlane, McpRunScope, StoppedCallSlot};
+pub use mcp::{McpPlane, McpRunScope, McpTransport, StoppedCallSlot};
 pub use mcp_reading::{McpPrice, McpReading, McpUnread};
 
 // The closed namespace set moved to `nika_vocab::tool_ref::ToolNamespace`
@@ -271,6 +271,15 @@ impl<T> InvokeVerb<T> {
     #[must_use]
     pub fn mcp_tool_defs(&self) -> Vec<ToolDef> {
         self.mcp.get().map(McpPlane::tool_defs).unwrap_or_default()
+    }
+
+    /// How the installed plane's registry entry `server` reaches its server
+    /// (ADR-157 §11 tells a stdio server, jailed beside the project, from a
+    /// remote one by it), or `None` with no plane or when the plane cannot
+    /// tell.
+    #[must_use]
+    pub fn mcp_transport(&self, server: &str) -> Option<McpTransport> {
+        self.mcp.get().and_then(|plane| plane.transport(server))
     }
 
     /// What a call to `tool` costs, as the engine reads it (spec 02 §The cost

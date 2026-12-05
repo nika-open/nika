@@ -27,6 +27,4 @@
   the server, never a local run. A server that answers another revision, a
   redirect, or `400`, `404` or `405` at `initialize` is now refused for
   good (`NIKA-MCP-001`, never transient), and a call that never left the
-  machine is recorded as not sent. A server bound to a connection is still
-  refused until its credential is sent, and `nika check` says so in an
-  advisory `mcp-connection` hint.
+  machine is recorded as not sent.

@@ -536,10 +536,11 @@ fn narrow(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// The Z-array value at `at`, 0 past its end.
+/// The Z-array value at `at`, 0 past its end. A value a word could not hold reads 0, a lower
+/// bound like [`narrow`]'s: a scan compares more bytes then, and judges the same.
 fn z_at(held: &[u32], at: usize) -> usize {
     held.get(at)
-        .map_or(0, |&value| usize::try_from(value).unwrap_or(usize::MAX))
+        .map_or(0, |&value| usize::try_from(value).unwrap_or(0))
 }
 
 /// `text` when it holds at most `max` bytes; otherwise its longest head that ends on a character

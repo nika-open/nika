@@ -194,8 +194,8 @@ CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$FIXTURE" \
   || fail 'a release sweep must create exactly one kit release heading'
 [ ! -e "$FIXTURE/changelog.d/1.changed.md" ] \
   || fail 'a release sweep must consume the folded fragments'
-git -C "$FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md \
-  | grep -q '^D' || fail 'a release sweep must stage each consumed fragment deletion'
+grep -q '^D' < <(git -C "$FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md) \
+  || fail 'a release sweep must stage each consumed fragment deletion'
 
 CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$FIXTURE" \
   bash "$ROOT/scripts/release/wave-sweep.sh" 0.115.0 >/dev/null
@@ -226,8 +226,8 @@ CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$DIRTY_FIXTURE" \
   || fail 'a locally refined fragment did not produce exactly one kit heading'
 grep -q 'locally refined before the release fold' "$DIRTY_FIXTURE/CHANGELOG.md" \
   || fail 'the fold lost the valid local fragment refinement'
-git -C "$DIRTY_FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md \
-  | grep -q '^D' || fail 'the locally refined fragment deletion was not staged'
+grep -q '^D' < <(git -C "$DIRTY_FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md) \
+  || fail 'the locally refined fragment deletion was not staged'
 
 # An injected failure immediately after the changelog rewrite must restore the
 # changelog, every fragment byte, and the index. A normal retry then completes
@@ -257,8 +257,7 @@ fi
 grep -q 'locally refined before the injected failure' \
   "$ROLLBACK_FIXTURE/changelog.d/1.changed.md" \
   || fail 'a failed fold did not restore the locally modified fragment'
-if git -C "$ROLLBACK_FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md \
-  | grep -q '^D'; then
+if grep -q '^D' < <(git -C "$ROLLBACK_FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md); then
   fail 'a failed fold left the fragment deletion staged'
 fi
 
@@ -281,7 +280,7 @@ for lock in Cargo.lock fuzz/Cargo.lock crates/nika-acp/Cargo.lock; do
 done
 
 uniform="$(SPN_VERSION_REPO="$FIXTURE" bash "$ROOT/scripts/ci/check-version-uniform.sh")"
-printf '%s\n' "$uniform" | grep -q 'locks 3/3' \
+grep -q 'locks 3/3' <<<"$uniform" \
   || fail 'the uniformity verdict must disclose all three checked lock families'
 
 perl -0pi -e 's/(name = "nika-core"\nversion = ")0\.115\.0/${1}0.114.0/' \
@@ -314,41 +313,40 @@ grep -q 'before declaring the release complete' "$ROOT/RELEASING.md" \
   || fail 'the ceremony does not say when the timeline record closes the release'
 concurrency_block="$(sed -n '/^concurrency:/,/^env:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$concurrency_block" | grep -Fqx '  group: nika-release-train' \
+grep -Fqx '  group: nika-release-train' <<<"$concurrency_block" \
   || fail 'live and replay release trains do not share one publication lane'
-if printf '%s\n' "$concurrency_block" \
-  | grep -Eq 'github\.event\.inputs\.tag|github\.ref_name'; then
+if grep -Eq 'github\.event\.inputs\.tag|github\.ref_name' <<<"$concurrency_block"; then
   fail 'release concurrency is still partitioned by tag'
 fi
-printf '%s\n' "$concurrency_block" | grep -Fqx '  cancel-in-progress: false' \
+grep -Fqx '  cancel-in-progress: false' <<<"$concurrency_block" \
   || fail 'the release workflow may cancel a train after an irreversible write'
 coordinate_job="$(sed -n '/^  coordinate:/,/^  build:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$coordinate_job" | grep -q 'WORKFLOW_REF:.*github.ref' \
+grep -q 'WORKFLOW_REF:.*github.ref' <<<"$coordinate_job" \
   || fail 'manual replay does not inspect the selected workflow ref'
-printf '%s\n' "$coordinate_job" | grep -q 'refs/heads/main' \
+grep -q 'refs/heads/main' <<<"$coordinate_job" \
   || fail 'manual replay does not require the current main workflow guards'
-printf '%s\n' "$coordinate_job" | grep -q 'TAG:.*github.event.inputs.tag.*github.ref_name' \
+grep -q 'TAG:.*github.event.inputs.tag.*github.ref_name' <<<"$coordinate_job" \
   || fail 'the first release gate does not select the publication tag'
-printf '%s\n' "$coordinate_job" | grep -q 'scripts/release/check-release-tag.sh' \
+grep -q 'scripts/release/check-release-tag.sh' <<<"$coordinate_job" \
   || fail 'the first release gate bypasses the canonical coordinate validator'
-printf '%s\n' "$coordinate_job" | grep -q 'refs/tags/.*\^{}' \
+grep -q 'refs/tags/.*\^{}' <<<"$coordinate_job" \
   || fail 'the first release gate does not peel the selected tag'
-printf '%s\n' "$coordinate_job" | grep -q 'github.sha' \
+grep -q 'github.sha' <<<"$coordinate_job" \
   || fail 'tag push does not bind the peeled commit to github.sha'
 # The GitHub context is matched literally.
 # shellcheck disable=SC2016
-printf '%s\n' "$coordinate_job" | grep -q 'ref: \${{ github.workflow_sha }}' \
+grep -q 'ref: \${{ github.workflow_sha }}' <<<"$coordinate_job" \
   || fail 'the first release gate does not use the workflow commit validator'
-printf '%s\n' "$coordinate_job" | grep -q 'persist-credentials: false' \
+grep -q 'persist-credentials: false' <<<"$coordinate_job" \
   || fail 'the read-only release-coordinate checkout persists credentials'
 build_job="$(sed -n '/^  build:/,/^  release-draft:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$build_job" | grep -q '^    needs: coordinate' \
+grep -q '^    needs: coordinate' <<<"$build_job" \
   || fail 'release builds can bypass the replay workflow-ref guard'
 # The GitHub context is matched literally.
 # shellcheck disable=SC2016
-printf '%s\n' "$build_job" | grep -q 'ref: \${{ needs.coordinate.outputs.sha }}' \
+grep -q 'ref: \${{ needs.coordinate.outputs.sha }}' <<<"$build_job" \
   || fail 'release builders do not consume the frozen commit sha'
 for tag in v1.0.0 v1.0.0-rc.1 v0.123.0-preview.1 v0.80.0-alpha.1; do
   bash "$ROOT/scripts/release/check-release-tag.sh" "$tag" \
@@ -386,7 +384,7 @@ if grep -q -- '--clobber' "$ROOT/.github/workflows/release.yml"; then
 fi
 release_job="$(sed -n '/^  release-draft:/,/^  native-attest:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$release_job" | grep -q 'prepare-draft-release.sh' \
+grep -q 'prepare-draft-release.sh' <<<"$release_job" \
   || fail 'the GitHub release is not prepared through the immutable-id draft guard'
 if grep -q 'target_commitish' "$ROOT/scripts/release/read-release-state.sh" \
   "$ROOT/scripts/release/resolve-release-tag.sh"; then
@@ -394,33 +392,33 @@ if grep -q 'target_commitish' "$ROOT/scripts/release/read-release-state.sh" \
 fi
 native_attest_job="$(sed -n '/^  native-attest:/,/^  provenance:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$native_attest_job" | grep -q "if: github.event_name == 'push'" \
+grep -q "if: github.event_name == 'push'" <<<"$native_attest_job" \
   || fail 'native attestations can be regenerated by manual replay'
-printf '%s\n' "$native_attest_job" | grep -q 'actions/attest-build-provenance@' \
+grep -q 'actions/attest-build-provenance@' <<<"$native_attest_job" \
   || fail 'native archive attestations are not generated'
-if printf '%s\n' "$native_attest_job" | grep -q '^      contents: write'; then
+if grep -q '^      contents: write' <<<"$native_attest_job"; then
   fail 'native attestation generation receives release-write authority'
 fi
-if printf '%s\n' "$release_job" | grep -q 'discussion-category'; then
+if grep -q 'discussion-category' <<<"$release_job"; then
   fail 'the draft preparer starts a discussion before finalization'
 fi
 npm_publish_job="$(sed -n '/^  npm-wasm-publish:/,/^  docker:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$npm_publish_job" | grep -q 'actions/checkout@' \
+grep -q 'actions/checkout@' <<<"$npm_publish_job" \
   || fail 'the isolated npm publish job cannot access the immutable asset helper'
 # The GitHub context is matched literally.
 # shellcheck disable=SC2016
-printf '%s\n' "$npm_publish_job" | grep -q 'ref: \${{ github.workflow_sha }}' \
+grep -q 'ref: \${{ github.workflow_sha }}' <<<"$npm_publish_job" \
   || fail 'a historical replay reads its helper from the old release tree'
-printf '%s\n' "$npm_publish_job" | grep -q 'npm-publish-immutable.sh' \
+grep -q 'npm-publish-immutable.sh' <<<"$npm_publish_job" \
   || fail 'the npm publish job bypasses exact SRI convergence'
-printf '%s\n' "$npm_publish_job" | grep -q 'persist-credentials: false' \
+grep -q 'persist-credentials: false' <<<"$npm_publish_job" \
   || fail 'the elevated npm publish checkout persists its write credential'
-printf '%s\n' "$npm_publish_job" | grep -q "if: github.event_name == 'push'" \
+grep -q "if: github.event_name == 'push'" <<<"$npm_publish_job" \
   || fail 'the npm tarball attestation can run on manual replay'
 provenance_job="$(sed -n '/^  provenance:/,/^  provenance-publish:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$provenance_job" | grep -q 'upload-assets: false' \
+grep -q 'upload-assets: false' <<<"$provenance_job" \
   || fail 'the upstream SLSA uploader can delete and replace occupied provenance'
 # GitHub validates a reusable workflow's nested job permissions when the
 # workflow is CALLED, before `upload-assets: false` skips the uploader: the
@@ -428,84 +426,84 @@ printf '%s\n' "$provenance_job" | grep -q 'upload-assets: false' \
 # it — v0.117.0 died at startup on `contents: read` (#1419). The authority
 # stays idle by construction (the uploader never runs) and the isolated
 # converge job owns every release upload.
-printf '%s\n' "$provenance_job" | grep -q '^      contents: write' \
+grep -q '^      contents: write' <<<"$provenance_job" \
   || fail 'the SLSA generator call grants less than its nested upload-assets job declares (startup_failure · #1419)'
-if printf '%s\n' "$provenance_job" | grep -q '^      contents: read'; then
+if grep -q '^      contents: read' <<<"$provenance_job"; then
   fail 'a read-only grant on the SLSA generator call fails at startup (#1419)'
 fi
-printf '%s\n' "$provenance_job" | grep -q "if: github.event_name == 'push'" \
+grep -q "if: github.event_name == 'push'" <<<"$provenance_job" \
   || fail 'manual replay can generate branch-context provenance for an old tag'
 provenance_publish_job="$(sed -n '/^  provenance-publish:/,/^  provenance-replay-check:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$provenance_publish_job" | grep -q 'verify-slsa-provenance.sh' \
+grep -q 'verify-slsa-provenance.sh' <<<"$provenance_publish_job" \
   || fail 'push provenance is not cryptographically source/subject verified'
-printf '%s\n' "$provenance_publish_job" | grep -q '^      contents: read' \
+grep -q '^      contents: read' <<<"$provenance_publish_job" \
   || fail 'push provenance verification lacks read-only contents authority'
-if printf '%s\n' "$provenance_publish_job" | grep -q '^      contents: write\|upload-assets-immutable.sh'; then
+if grep -q '^      contents: write\|upload-assets-immutable.sh' <<<"$provenance_publish_job"; then
   fail 'push provenance verification retains release-asset write authority'
 fi
 provenance_replay_job="$(sed -n '/^  provenance-replay-check:/,/^  provenance-result:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$provenance_replay_job" | grep -q 'verify-slsa-provenance.sh' \
+grep -q 'verify-slsa-provenance.sh' <<<"$provenance_replay_job" \
   || fail 'prior-run provenance verification trusts non-empty bytes only'
 [ "$(grep -c 'slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6' \
   "$ROOT/.github/workflows/release.yml")" -eq 3 ] \
   || fail 'the official SLSA verifier installer SHA is not pinned in all three judges'
 provenance_result_job="$(sed -n '/^  provenance-result:/,/^  bump-formula:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$provenance_result_job" | grep -q 'if: always()' \
+grep -q 'if: always()' <<<"$provenance_result_job" \
   || fail 'event-specific provenance results can be hidden by skipped needs'
-printf '%s\n' "$provenance_result_job" | grep -q 'PUSH_RESULT' \
+grep -q 'PUSH_RESULT' <<<"$provenance_result_job" \
   || fail 'push provenance result is not selected explicitly'
-printf '%s\n' "$provenance_result_job" | grep -q 'REPLAY_RESULT' \
+grep -q 'REPLAY_RESULT' <<<"$provenance_result_job" \
   || fail 'replay provenance result is not selected explicitly'
 assets_job="$(sed -n '/^  release-assets-converge:/,/^  release-final-proof:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$assets_job" | grep -q '^      contents: write' \
+grep -q '^      contents: write' <<<"$assets_job" \
   || fail 'asset convergence lacks release write authority'
 # The GitHub context is matched literally.
 # shellcheck disable=SC2016
-printf '%s\n' "$assets_job" | grep -q 'ref: \${{ github.workflow_sha }}' \
+grep -q 'ref: \${{ github.workflow_sha }}' <<<"$assets_job" \
   || fail 'asset convergence does not use workflow-SHA first-party tooling'
-printf '%s\n' "$assets_job" | grep -q 'release-assets-barrier.sh' \
+grep -q 'release-assets-barrier.sh' <<<"$assets_job" \
   || fail 'asset convergence bypasses the exact eight-asset helper'
-printf '%s\n' "$assets_job" | grep -q 'RELEASE_ID:.*needs.release-draft.outputs.release-id' \
+grep -q 'RELEASE_ID:.*needs.release-draft.outputs.release-id' <<<"$assets_job" \
   || fail 'asset convergence does not receive the immutable release ID'
-printf '%s\n' "$assets_job" | grep -q 'RELEASE_SHA:.*needs.release-draft.outputs.sha' \
+grep -q 'RELEASE_SHA:.*needs.release-draft.outputs.sha' <<<"$assets_job" \
   || fail 'asset convergence does not receive the resolved release SHA'
 # Shell variables are matched literally in the workflow source.
 # shellcheck disable=SC2016
-printf '%s\n' "$assets_job" | grep -q 'stage "\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA"' \
+grep -q 'stage "\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA"' <<<"$assets_job" \
   || fail 'asset convergence does not stage against the immutable release identity'
 # shellcheck disable=SC2016
-printf '%s\n' "$assets_job" | grep -q 'verify "\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA"' \
+grep -q 'verify "\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA"' <<<"$assets_job" \
   || fail 'asset convergence does not reverify the immutable release identity'
 for artifact in release-payload release-provenance; do
-  printf '%s\n' "$assets_job" | grep -q "$artifact" \
+  grep -q "$artifact" <<<"$assets_job" \
     || fail "asset convergence does not download ${artifact}"
 done
-if printf '%s\n' "$assets_job" | grep -q \
-  'slsa-framework/\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|^      packages:\|GHCR_TOKEN\|TAP_DEPLOY_KEY'; then
+if grep -q \
+  'slsa-framework/\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|^      packages:\|GHCR_TOKEN\|TAP_DEPLOY_KEY' <<<"$assets_job"; then
   fail 'asset convergence mixes release write authority with an external verifier or secret'
 fi
 
 final_proof_job="$(sed -n '/^  release-final-proof:/,/^  finalize:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$final_proof_job" | grep -q '^      - release-assets-converge' \
+grep -q '^      - release-assets-converge' <<<"$final_proof_job" \
   || fail 'final proof does not depend on exact asset convergence'
-printf '%s\n' "$final_proof_job" | grep -q '^      - native-attest' \
+grep -q '^      - native-attest' <<<"$final_proof_job" \
   || fail 'final proof does not account for tag-context native attestations'
-printf '%s\n' "$final_proof_job" | grep -q '^      - provenance-result' \
+grep -q '^      - provenance-result' <<<"$final_proof_job" \
   || fail 'final proof does not depend on provenance completion'
-printf '%s\n' "$final_proof_job" | grep -q '^      - npm-wasm-publish' \
+grep -q '^      - npm-wasm-publish' <<<"$final_proof_job" \
   || fail 'final proof does not depend on npm convergence'
-printf '%s\n' "$final_proof_job" | grep -q '^      - oci-version' \
+grep -q '^      - oci-version' <<<"$final_proof_job" \
   || fail 'final proof can run before post-marker OCI convergence'
 for permission in attestations contents packages; do
-  printf '%s\n' "$final_proof_job" | grep -q "^      ${permission}: read" \
+  grep -q "^      ${permission}: read" <<<"$final_proof_job" \
     || fail "final proof lacks read-only ${permission} authority"
 done
-if printf '%s\n' "$final_proof_job" | grep -q '^      [a-z-]*: write'; then
+if grep -q '^      [a-z-]*: write' <<<"$final_proof_job"; then
   fail 'final proof retains write authority'
 fi
 for proof in \
@@ -514,167 +512,167 @@ for proof in \
   npm-publish-immutable.sh \
   oci-coordinate-immutable.sh \
   verify-oci-payload.sh; do
-  printf '%s\n' "$final_proof_job" | grep -q "$proof" \
+  grep -q "$proof" <<<"$final_proof_job" \
     || fail "read-only final proof omits ${proof}"
 done
-printf '%s\n' "$final_proof_job" | grep -q 'sha256sum -c SHA256SUMS' \
+grep -q 'sha256sum -c SHA256SUMS' <<<"$final_proof_job" \
   || fail 'read-only final proof omits checksum verification'
 for artifact in release-payload release-provenance; do
-  printf '%s\n' "$final_proof_job" | grep -q "$artifact" \
+  grep -q "$artifact" <<<"$final_proof_job" \
     || fail "read-only final proof does not download ${artifact}"
 done
 
 finalizer="$(sed -n '/^  finalize:/,/^  move-latest:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$finalizer" | grep -q 'if: always()' \
+grep -q 'if: always()' <<<"$finalizer" \
   || fail 'finalizer can be skipped by a failed prerequisite'
-printf '%s\n' "$finalizer" | grep -q '^    needs: \[release-draft, release-final-proof, release-payload\]' \
+grep -q '^    needs: \[release-draft, release-final-proof, release-payload\]' <<<"$finalizer" \
   || fail 'finalizer does not depend on draft identity, selected payload and read-only proof'
-printf '%s\n' "$finalizer" | grep -q '^      contents: write' \
+grep -q '^      contents: write' <<<"$finalizer" \
   || fail 'finalizer lacks release write authority'
-printf '%s\n' "$finalizer" | grep -q '^      discussions: write' \
+grep -q '^      discussions: write' <<<"$finalizer" \
   || fail 'finalizer lacks announcement authority'
-if printf '%s\n' "$finalizer" | grep -q '^      attestations:\|^      packages:'; then
+if grep -q '^      attestations:\|^      packages:' <<<"$finalizer"; then
   fail 'finalizer retains attestation or package authority'
 fi
-printf '%s\n' "$finalizer" | grep -q 'finalize-release.sh' \
+grep -q 'finalize-release.sh' <<<"$finalizer" \
   || fail 'finalizer bypasses the idempotent release-ID transition helper'
-printf '%s\n' "$finalizer" | grep -q 'transitioned:' \
+grep -q 'transitioned:' <<<"$finalizer" \
   || fail 'finalizer does not expose whether this run published the draft'
 for artifact in release-payload release-provenance; do
-  printf '%s\n' "$finalizer" | grep -q "$artifact" \
+  grep -q "$artifact" <<<"$finalizer" \
     || fail "finalizer does not download ${artifact}"
 done
-if printf '%s\n' "$finalizer" | grep -q \
-  'slsa-framework/\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|GHCR_TOKEN'; then
+if grep -q \
+  'slsa-framework/\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|GHCR_TOKEN' <<<"$finalizer"; then
   fail 'finalizer mixes release write authority with an external verifier or package token'
 fi
-printf '%s\n' "$finalizer" | grep -q 'unset TAP_DEPLOY_KEY' \
+grep -q 'unset TAP_DEPLOY_KEY' <<<"$finalizer" \
   || fail 'finalizer does not erase the deploy key after reducing it to readiness'
 publish_step="$(printf '%s\n' "$finalizer" \
   | sed -n '/- name: Recheck GitHub state and publish once/,/- name: Record already-public replay/p')"
-printf '%s\n' "$publish_step" | grep -q 'GH_TOKEN:.*github.token' \
+grep -q 'GH_TOKEN:.*github.token' <<<"$publish_step" \
   || fail 'finalizer helper lacks a step-local GitHub token'
-printf '%s\n' "$publish_step" | grep -q 'TAP_READY:.*steps.tap.outputs.ready' \
+grep -q 'TAP_READY:.*steps.tap.outputs.ready' <<<"$publish_step" \
   || fail 'finalizer helper does not receive boolean tap readiness'
 for binding in ARTIFACTS PROVEN_DIGEST RELEASE_ID RELEASE_SHA REPO TAG; do
-  printf '%s\n' "$publish_step" | grep -q "^          ${binding}:" \
+  grep -q "^          ${binding}:" <<<"$publish_step" \
     || fail "finalizer does not pass ${binding} through env"
 done
 publish_run="$(printf '%s\n' "$publish_step" | sed -n '/^        run: |/,/^      - name: Record/p')"
 # The GitHub expression syntax is matched literally.
 # shellcheck disable=SC2016
-if printf '%s\n' "$publish_run" | grep -Fq '${{'; then
+if grep -Fq '${{' <<<"$publish_run"; then
   fail 'finalizer interpolates a GitHub context directly into run'
 fi
 # Shell variables are matched literally in the workflow source.
 # shellcheck disable=SC2016
-printf '%s\n' "$publish_run" | grep -q '"\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA" "\$PROVEN_DIGEST"' \
+grep -q '"\$REPO" "\$RELEASE_ID" "\$TAG" "\$RELEASE_SHA" "\$PROVEN_DIGEST"' <<<"$publish_run" \
   || fail 'finalizer does not pass quoted env bindings into the helper'
-if printf '%s\n' "$publish_step" | grep -q 'TAP_DEPLOY_KEY\|GHCR_TOKEN\|IMAGE:\|npm\|docker\|slsa-verifier'; then
+if grep -q 'TAP_DEPLOY_KEY\|GHCR_TOKEN\|IMAGE:\|npm\|docker\|slsa-verifier' <<<"$publish_step"; then
   fail 'finalizer helper receives a raw secret or external verifier surface'
 fi
 finalizer_helper="$(cat "$ROOT/scripts/release/finalize-release.sh")"
 for proof in release-assets-barrier.sh read-release-state.sh release-digest-marker.sh; do
-  printf '%s\n' "$finalizer_helper" | grep -q "$proof" \
+  grep -q "$proof" <<<"$finalizer_helper" \
     || fail "finalizer helper does not independently recheck ${proof}"
 done
 # Shell variables are matched literally in the helper source.
 # shellcheck disable=SC2016
-printf '%s\n' "$finalizer_helper" | grep -q 'verify "\$repo" "\$release_id" "\$tag" "\$sha"' \
+grep -q 'verify "\$repo" "\$release_id" "\$tag" "\$sha"' <<<"$finalizer_helper" \
   || fail 'finalizer does not bind asset verification to release ID and SHA'
-printf '%s\n' "$finalizer_helper" | grep -q 'sha256sum -c SHA256SUMS' \
+grep -q 'sha256sum -c SHA256SUMS' <<<"$finalizer_helper" \
   || fail 'finalizer helper does not independently recheck the checksum manifest'
-if printf '%s\n' "$finalizer_helper" | grep -q \
-  'verify-release-attestations.sh\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|oci-coordinate-immutable.sh\|verify-oci-payload.sh\|TAP_DEPLOY_KEY'; then
+if grep -q \
+  'verify-release-attestations.sh\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|oci-coordinate-immutable.sh\|verify-oci-payload.sh\|TAP_DEPLOY_KEY' <<<"$finalizer_helper"; then
   fail 'write-authority finalizer helper still executes an external verifier or receives the deploy key'
 fi
 asset_helper="$(cat "$ROOT/scripts/release/release-assets-barrier.sh")"
-printf '%s\n' "$asset_helper" | grep -q 'read-release-state.sh' \
+grep -q 'read-release-state.sh' <<<"$asset_helper" \
   || fail 'asset barrier does not revalidate immutable release identity'
 # Shell variables are matched literally in the helper source.
 # shellcheck disable=SC2016
-printf '%s\n' "$asset_helper" | grep -q 'releases/${release_id}/assets' \
+grep -q 'releases/${release_id}/assets' <<<"$asset_helper" \
   || fail 'asset barrier census/upload is not release-ID scoped'
 # shellcheck disable=SC2016
-printf '%s\n' "$asset_helper" | grep -q 'releases/assets/${asset_id}' \
+grep -q 'releases/assets/${asset_id}' <<<"$asset_helper" \
   || fail 'asset barrier download is not asset-ID scoped'
-if printf '%s\n' "$asset_helper" | grep -q 'gh release upload\|gh release download\|releases/tags/'; then
+if grep -q 'gh release upload\|gh release download\|releases/tags/' <<<"$asset_helper"; then
   fail 'asset barrier still resolves a mutable tag for asset I/O'
 fi
 bump_job="$(sed -n '/^  bump-formula:/,/^  npm-wasm-pack:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$bump_job" | grep -q '^    needs: finalize' \
+grep -q '^    needs: finalize' <<<"$bump_job" \
   || fail 'Homebrew does not depend on finalization'
-if printf '%s\n' "$bump_job" | grep -q 'needs.finalize.outputs.transitioned'; then
+if grep -q 'needs.finalize.outputs.transitioned' <<<"$bump_job"; then
   fail 'post-public Homebrew recovery is still gated on this run finalizing'
 fi
-printf '%s\n' "$bump_job" | grep -q "!contains(needs.finalize.outputs.version, '-')" \
+grep -q "!contains(needs.finalize.outputs.version, '-')" <<<"$bump_job" \
   || fail 'stable public replay cannot converge Homebrew'
-printf '%s\n' "$bump_job" | grep -q 'assert-newest-public-stable.sh' \
+grep -q 'assert-newest-public-stable.sh' <<<"$bump_job" \
   || fail 'Homebrew pointer can downgrade to an old public stable'
 latest_job="$(sed -n '/^  move-latest:/,$p' "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$latest_job" | grep -q '^    needs: finalize' \
+grep -q '^    needs: finalize' <<<"$latest_job" \
   || fail 'GHCR latest does not depend on finalization'
-if printf '%s\n' "$latest_job" | grep -q 'needs.finalize.outputs.transitioned'; then
+if grep -q 'needs.finalize.outputs.transitioned' <<<"$latest_job"; then
   fail 'post-public latest recovery is still gated on this run finalizing'
 fi
-printf '%s\n' "$latest_job" | grep -q "!contains(needs.finalize.outputs.version, '-')" \
+grep -q "!contains(needs.finalize.outputs.version, '-')" <<<"$latest_job" \
   || fail 'stable public replay cannot converge GHCR latest'
-if printf '%s\n' "$latest_job" | grep -q "github.event_name == 'push'"; then
+if grep -q "github.event_name == 'push'" <<<"$latest_job"; then
   fail 'GHCR latest still rejects a manual run that actually finalized'
 fi
-printf '%s\n' "$latest_job" | grep -q 'assert-newest-public-stable.sh' \
+grep -q 'assert-newest-public-stable.sh' <<<"$latest_job" \
   || fail 'GHCR latest can downgrade to an old public stable'
-printf '%s\n' "$latest_job" | grep -q 'converge-oci-pointer.sh' \
+grep -q 'converge-oci-pointer.sh' <<<"$latest_job" \
   || fail 'GHCR latest replay is not idempotent by digest'
-printf '%s\n' "$latest_job" | grep -q 'GH_TOKEN:.*github.token' \
+grep -q 'GH_TOKEN:.*github.token' <<<"$latest_job" \
   || fail 'GHCR latest first-party gh calls lack GH_TOKEN'
 docker_job="$(sed -n '/^  docker:/,/^  oci-proof:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$docker_job" | grep -q 'needs.release-draft.outputs.oci-digest' \
+grep -q 'needs.release-draft.outputs.oci-digest' <<<"$docker_job" \
   || fail 'the digest builder does not consume the draft owner marker input'
-printf '%s\n' "$docker_job" | grep -q '^      contents: read' \
+grep -q '^      contents: read' <<<"$docker_job" \
   || fail 'the digest builder lacks contents read authority'
-printf '%s\n' "$docker_job" | grep -q '^      packages: write' \
+grep -q '^      packages: write' <<<"$docker_job" \
   || fail 'the digest builder lacks package write authority'
-if printf '%s\n' "$docker_job" | grep -q '^      contents: write'; then
+if grep -q '^      contents: write' <<<"$docker_job"; then
   fail 'the digest builder retains release-body write authority'
 fi
-if printf '%s\n' "$docker_job" | grep -q 'discover '; then
+if grep -q 'discover ' <<<"$docker_job"; then
   fail 'marker absence still adopts a pre-existing version coordinate'
 fi
-printf '%s\n' "$docker_job" | grep -q 'verify-oci-payload.sh' \
+grep -q 'verify-oci-payload.sh' <<<"$docker_job" \
   || fail 'the candidate digest is not payload-bound before persistence'
 proof_job="$(sed -n '/^  oci-proof:/,/^  oci-marker:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$proof_job" | grep -q '^    needs: \[release-draft, docker, release-payload\]' \
+grep -q '^    needs: \[release-draft, docker, release-payload\]' <<<"$proof_job" \
   || fail 'pre-marker OCI proof does not depend on digest construction'
-printf '%s\n' "$proof_job" | grep -q '^      contents: read' \
+grep -q '^      contents: read' <<<"$proof_job" \
   || fail 'pre-marker OCI proof lacks read-only contents authority'
-printf '%s\n' "$proof_job" | grep -q '^      packages: read' \
+grep -q '^      packages: read' <<<"$proof_job" \
   || fail 'pre-marker OCI proof lacks read-only package authority'
-if printf '%s\n' "$proof_job" | grep -q '^      contents: write\|^      packages: write'; then
+if grep -q '^      contents: write\|^      packages: write' <<<"$proof_job"; then
   fail 'pre-marker OCI proof retains write authority'
 fi
-printf '%s\n' "$proof_job" | grep -q 'verify-oci-payload.sh' \
+grep -q 'verify-oci-payload.sh' <<<"$proof_job" \
   || fail 'pre-marker OCI proof does not compare stopped-container bytes'
 marker_job="$(sed -n '/^  oci-marker:/,/^  oci-version:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$marker_job" | grep -q '^    needs: \[release-draft, oci-proof\]' \
+grep -q '^    needs: \[release-draft, oci-proof\]' <<<"$marker_job" \
   || fail 'digest marker persistence does not depend on read-only payload proof'
-printf '%s\n' "$marker_job" | grep -q '^      contents: write' \
+grep -q '^      contents: write' <<<"$marker_job" \
   || fail 'digest marker job lacks release-body write authority'
-if printf '%s\n' "$marker_job" | grep -q '^      packages:'; then
+if grep -q '^      packages:' <<<"$marker_job"; then
   fail 'digest marker job retains package authority'
 fi
-if printf '%s\n' "$marker_job" | grep -q 'uses: docker/'; then
+if grep -q 'uses: docker/' <<<"$marker_job"; then
   fail 'digest marker job exposes release-write authority to a Docker action'
 fi
-if printf '%s\n' "$marker_job" | grep -q 'verify-oci-payload.sh\|oci-coordinate-immutable.sh'; then
+if grep -q 'verify-oci-payload.sh\|oci-coordinate-immutable.sh' <<<"$marker_job"; then
   fail 'digest marker job performs registry or payload operations'
 fi
-printf '%s\n' "$marker_job" | grep -q 'read-release-state.sh' \
+grep -q 'read-release-state.sh' <<<"$marker_job" \
   || fail 'digest marker job does not re-read release identity before staging'
 contents_write_jobs="$(awk '
   /^  [a-zA-Z0-9_-]+:$/ {
@@ -689,18 +687,18 @@ contents_write_jobs="$(awk '
 [ "$contents_write_jobs" = $'release-draft\nprovenance\noci-marker\nrelease-assets-converge\nfinalize' ] \
   || fail 'the contents-write job allowlist changed without authority review'
 for write_job in "$release_job" "$marker_job" "$assets_job" "$finalizer"; do
-  if printf '%s\n' "$write_job" | grep -q \
-    'slsa-verifier/actions\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|verify-oci-payload.sh\|oci-coordinate-immutable.sh'; then
+  if grep -q \
+    'slsa-verifier/actions\|verify-slsa-provenance.sh\|npm-publish-immutable.sh\|uses: docker/\|docker login\|verify-oci-payload.sh\|oci-coordinate-immutable.sh' <<<"$write_job"; then
     fail 'a contents-write job executes SLSA, npm, or Docker proof tooling'
   fi
 done
 version_job="$(sed -n '/^  oci-version:/,/^  release-assets-converge:/p' \
   "$ROOT/.github/workflows/release.yml")"
-printf '%s\n' "$version_job" | grep -q '^    needs: \[release-draft, oci-marker\]' \
+grep -q '^    needs: \[release-draft, oci-marker\]' <<<"$version_job" \
   || fail 'immutable OCI version convergence can run before marker durability'
-printf '%s\n' "$version_job" | grep -q 'oci-coordinate-immutable.sh' \
+grep -q 'oci-coordinate-immutable.sh' <<<"$version_job" \
   || fail 'post-marker OCI version does not converge by exact digest'
-printf '%s\n' "$finalizer" | grep -q 'needs.release-final-proof.outputs.digest' \
+grep -q 'needs.release-final-proof.outputs.digest' <<<"$finalizer" \
   || fail 'finalizer does not consume the read-only proof digest'
 grep -q 'docker pull' "$ROOT/scripts/release/verify-oci-payload.sh" \
   || fail 'payload proof does not pull the exact digest'

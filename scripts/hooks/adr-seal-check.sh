@@ -88,8 +88,7 @@ case "$CONTEXT" in
     MODIFIED=''
     while IFS=' ' read -r old_sha new_sha _rest; do
       [[ -z "$old_sha" ]] && continue
-      if git diff --name-only "${old_sha}..${new_sha}" 2>/dev/null \
-        | grep -qE "$ADR_PATTERN"; then
+      if grep -qE "$ADR_PATTERN" < <(git diff --name-only "${old_sha}..${new_sha}" 2>/dev/null); then
         MODIFIED="${MODIFIED}$(git diff --name-only "${old_sha}..${new_sha}" 2>/dev/null \
           | grep -E "$ADR_PATTERN" | sealed_only)"$'\n'
       fi

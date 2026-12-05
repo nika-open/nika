@@ -34,7 +34,7 @@ bad() {
 expect() { # expect <label> <want-rc> <got-rc> <haystack> <needle or empty>
   if [ "$2" != "$3" ]; then
     bad "$1 — exit $3, wanted $2"
-  elif [ -n "$5" ] && ! printf '%s' "$4" | grep -qF -- "$5"; then
+  elif [ -n "$5" ] && ! grep -qF -- "$5" <<<"$4"; then
     bad "$1 — missing: $5"
   else ok "$1"; fi
 }

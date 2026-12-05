@@ -54,7 +54,7 @@ picks() { # picks <label> <location> <wanted stub> [VAR=value…]
   local label="$1" where="$2" want="$3" out
   shift 3
   out="$(kit "$@" bash "$KIT" "$where" 2>&1)"
-  if printf '%s' "$out" | grep -qF "($want)" && printf '%s' "$out" | grep -q '^why: .'; then
+  if grep -qF "($want)" <<<"$out" && grep -q '^why: .' <<<"$out"; then
     printf 'ok   %s\n' "$label"
   else bad "$label: wanted $want with a reason, got: $out"; fi
 }
@@ -75,13 +75,13 @@ ln -s "$ENGINE/target" "$ROOT/link-target"
 picks "a session folder that resolves inside the repository is ignored" "$ENGINE/flows" path-bin \
   CARGO_TARGET_DIR="$ROOT/link-target"
 out="$(cd "$ENGINE" && kit CARGO_TARGET_DIR="target" bash "$KIT" "$ENGINE/flows" 2>&1)"
-if printf '%s' "$out" | grep -qF "(path-bin)"; then echo "ok   a relative session folder is ignored"; else
+if grep -qF "(path-bin)" <<<"$out"; then echo "ok   a relative session folder is ignored"; else
   bad "a relative session folder: $out"
 fi
 
 # The unchosen tree build is named by the default mode alone, with its pin.
 out="$(kit bash "$KIT" "$ENGINE/flows" 2>&1)"
-if printf '%s' "$out" | grep -qF "never chosen" && printf '%s' "$out" | grep -qF "NIKA_BIN=$ENGINE/target/debug/nika"; then
+if grep -qF "never chosen" <<<"$out" && grep -qF "NIKA_BIN=$ENGINE/target/debug/nika" <<<"$out"; then
   echo "ok   the default mode names the tree's own build and how to pin it"
 else bad "the unchosen build is not named: $out"; fi
 out="$(kit bash "$KIT" --path "$ENGINE/flows" 2>&1)"
@@ -89,19 +89,19 @@ if [ "$out" = "$ROOT/path-bin/nika" ]; then echo "ok   --path says nothing about
   bad "--path printed more than the path: $out"
 fi
 out="$(kit NIKA_BIN="$ENGINE/target/debug/nika" bash "$KIT" "$ENGINE/flows" 2>&1)"
-if printf '%s' "$out" | grep -qF "(tree-build)" && ! printf '%s' "$out" | grep -qF "never chosen"; then
+if grep -qF "(tree-build)" <<<"$out" && ! grep -qF "never chosen" <<<"$out"; then
   echo "ok   a pin on the tree's build is honoured, with no note"
 else bad "a pinned tree build: $out"; fi
 
 out="$(kit NIKA_BIN="$ROOT/absent/nika" bash "$KIT" --path "$PROJECT" 2>&1)"
 rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "not an executable" && ! printf '%s' "$out" | grep -qF "path-bin"; then
+if [ "$rc" -eq 1 ] && grep -qF "not an executable" <<<"$out" && ! grep -qF "path-bin" <<<"$out"; then
   echo "ok   a broken pin is an error, not a fall back to the PATH"
 else bad "a broken pin: exit $rc, $out"; fi
 
 out="$(env -u NIKA_BIN -u CARGO_TARGET_DIR PATH="/usr/bin:/bin" bash "$KIT" --path "$PROJECT" 2>&1)"
 rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "no nika binary"; then
+if [ "$rc" -eq 1 ] && grep -qF "no nika binary" <<<"$out"; then
   echo "ok   no binary anywhere says so and exits 1"
 else bad "no binary: exit $rc, $out"; fi
 

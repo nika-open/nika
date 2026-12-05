@@ -132,8 +132,7 @@ elif [ "$DRY" != "--dry" ]; then
       }
       END { exit(found ? 0 : 1) }
     ' CHANGELOG.md; then
-    if find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md \
-      | grep -q .; then
+    if grep -q . < <(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md); then
       echo "wave-sweep: ## [$VER] already exists but changelog fragments remain — refusing an ambiguous retry" >&2
       exit 1
     fi

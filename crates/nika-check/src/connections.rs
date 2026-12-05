@@ -424,17 +424,20 @@ pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let (tools, agent): (Vec<&str>, bool) = match &task.value.action {
+        let (tools, list): (Vec<&str>, Option<nika_cap::ToolWhitelist>) = match &task.value.action {
             RawAction::Invoke(a) => (
                 a.tool().map(|t| t.value.as_str()).into_iter().collect(),
-                false,
+                None,
             ),
-            RawAction::Agent(a) => (a.tools.iter().map(|t| t.value.as_str()).collect(), true),
-            _ => (Vec::new(), false),
+            RawAction::Agent(a) => (
+                a.tools.iter().map(|t| t.value.as_str()).collect(),
+                Some(crate::trifecta::agent_whitelist(&a.tools)),
+            ),
+            _ => (Vec::new(), None),
         };
         out.extend(
             (tools.into_iter())
-                .filter_map(|tool| site_server(tool, agent))
+                .filter_map(|tool| site_server(tool, list.as_ref()))
                 .map(|s| (id.to_owned(), s)),
         );
     }
@@ -442,9 +445,10 @@ pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
 }
 
 /// The server part of one tool entry that may start an MCP server: the part of an
-/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an `agent:` entry outside
-/// `mcp:` that the runtime's whitelist matcher says may still admit an `mcp:` tool.
-fn site_server(tool: &str, agent: bool) -> Option<String> {
+/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an entry outside `mcp:` of
+/// an `agent:` whitelist (`list`) when the runtime's whitelist matcher says both the entry and
+/// the whole list may still admit an `mcp:` tool: `["**", "!mcp:**"]` admits none.
+fn site_server(tool: &str, list: Option<&nika_cap::ToolWhitelist>) -> Option<String> {
     if let Some(rest) = tool.strip_prefix("mcp:") {
         return Some(
             rest.split_once('/')
@@ -452,8 +456,10 @@ fn site_server(tool: &str, agent: bool) -> Option<String> {
                 .to_owned(),
         );
     }
-    (agent && nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:"))
-        .then(|| "*".to_owned())
+    let list = list?;
+    (nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:")
+        && list.may_admit_prefixed("mcp:"))
+    .then(|| "*".to_owned())
 }
 
 /// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, read and

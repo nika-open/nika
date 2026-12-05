@@ -846,6 +846,14 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
+        // Unless the whole list takes every `mcp:` tool back: then it starts no MCP server.
+        let narrowed = nika_schema::parse(
+            "nika: w\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"**\", \"!mcp:**\"]\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        assert!(super::refuse_mcp_beside_file(&narrowed, &file, &every).is_ok());
     }
 
     /// A task's fetch keeps its own connection when the same task also reaches remote MCP servers

@@ -585,6 +585,22 @@ fn an_agent_glob_beside_a_file_credential_is_refused() {
     );
 }
 
+/// An `agent:` entry that may admit an `mcp:` tool counts only when the whole list may still
+/// admit one: `["**", "!mcp:**"]` takes every `mcp:` tool back, so it starts no MCP server and
+/// the `file` credential of `files` refuses nothing for it.
+#[test]
+fn an_agent_glob_whose_list_takes_every_mcp_tool_back_starts_no_server() {
+    let yaml = "nika: agent-glob-without-mcp\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  look:\n    agent:\n      prompt: \"look around\"\n      tools: [\"**\", \"!mcp:**\"]\n";
+    let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("the workflow parses");
+    assert_eq!(
+        nika_check::mcp_server_sites(&wf),
+        Vec::<(String, String)>::new()
+    );
+    let report = judged(yaml, &scoped());
+    let said = format!("{:?}", report.connections.connection_findings);
+    assert!(!said.contains("MCP server"), "{said}");
+}
+
 /// The store rule reads a grant as the operator's machine does: `~/` against the operator's
 /// home, any letter case (a case-insensitive volume opens `KEYS/files` as `keys/files`), and
 /// the credential at its canonical path too (`/tmp` is `/private/tmp` on macOS). Its fix names

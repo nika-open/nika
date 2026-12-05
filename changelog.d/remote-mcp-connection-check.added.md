@@ -17,7 +17,8 @@
   connection says `reads_private: false`; a declared role wins, the empty
   list included. The rule that refuses a stdio MCP server beside a file
   credential no longer counts a remote server, at check and at run; it now
-  counts an `agent:` tool entry that may admit any `mcp:` tool (`**`), and
+  counts an `agent:` tool entry that may admit any `mcp:` tool (`**`) when
+  its whole list may still admit one (`["**", "!mcp:**"]` admits none), and
   every server of a registry holding an entry the transport or id rule
   refuses. A run that seats an `agent:` on a harness is refused when it
   binds a connection whose credential is a file, a connection bound to a

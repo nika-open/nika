@@ -1157,6 +1157,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A read or a write grant with no literal prefix of its own (`**`, `*.txt`) binds the run
+    /// root, as the jail joins it under the root; a grant that climbs out of the root
+    /// (`../x/**`) binds the folder it lands on. Either one whose folder holds a connection's
+    /// credential file is refused; a folder beside it is not.
+    #[test]
+    fn a_grant_is_judged_at_the_folder_the_jail_binds() {
+        let dir = std::env::temp_dir().join(format!("nika-jail-bound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("x/keys")).expect("keys");
+        std::fs::create_dir_all(dir.join("w")).expect("w");
+        let top = std::fs::canonicalize(&dir).expect("canonical");
+        std::fs::write(top.join("x/keys/api"), "k").expect("key");
+        let project = "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"x/keys/api\" }\n    http: { header: \"X-T\" }\n";
+        let map = ConnectionMap::from_project(
+            top.join("nika.yaml").display().to_string(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let stores = super::WithheldStores::of(&map);
+        let judged = |access: &str, grant: &str, root: &std::path::Path| {
+            let yaml = format!(
+                "nika: w\npermits:\n  exec: [\"cat\"]\n  fs: {{ {access}: [\"{grant}\"] }}\ntasks:\n  t:\n    exec: {{ command: [\"cat\", \"a.txt\"] }}\n"
+            );
+            let wf = nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses");
+            super::refuse_jail_reach(&wf, &stores, root, None)
+        };
+        let w = top.join("w");
+        for access in ["read", "write"] {
+            for (grant, root) in [("**", &top), ("*.txt", &top), ("../x/**", &w)] {
+                let refused = format!("{:?}", judged(access, grant, root.as_path()));
+                assert!(
+                    refused.contains("CredentialStoreReached")
+                        && refused.contains(&format!("permits.fs.{access} `{grant}`")),
+                    "{access} {grant}: {refused}"
+                );
+            }
+            for (grant, root) in [("**", &w), ("../w/**", &w)] {
+                let beside = judged(access, grant, root.as_path());
+                assert!(beside.is_ok(), "{access} {grant}: {beside:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The union fails closed: a project file above a root that exists but does not parse refuses
     /// the run, and the refusal names it. A missing one declares nothing.
     #[test]

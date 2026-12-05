@@ -8,8 +8,10 @@
 //! root and beside each project file found, and the project file and the MCP state files at the
 //! top of each folder a `permits.fs.write` grant binds. It reads them again at its terminal, once
 //! its MCP sessions have ended: a file created, removed, rewritten, replaced or given another hard
-//! link in between fails the run (`NIKA-1713`). A new modification time alone is no change, and
-//! neither is the same bytes saved again under the name.
+//! link in between, or one that can no longer be read, fails the run (`NIKA-1713`). A seal hashes
+//! up to 16 MiB of a file. Within that, a new modification time alone is no change, and neither
+//! is the same bytes saved again under the name. A larger file is also judged by its size and by
+//! when its status last changed (a write, a new modification time, new permissions).
 
 use std::collections::BTreeSet;
 use std::fs::{File, FileType, Metadata};
@@ -285,12 +287,16 @@ pub(crate) enum FileChange {
     Created,
     /// Something was under the name; nothing is.
     Removed,
-    /// The same file holds other bytes, or now reads otherwise.
+    /// The same file holds other bytes or another size, or, over the bytes a seal hashes, its
+    /// status changed.
     Rewritten,
-    /// Another file, or a link, is under the name, even with the same bytes.
+    /// Another kind of node, a link that points elsewhere, or another file that does not hold the
+    /// same bytes under as many names, is under the name.
     Replaced,
     /// The file has more names than it had.
     Linked,
+    /// The file, or the file its link names, could not be read at the run's end.
+    Unread,
 }
 
 impl FileChange {
@@ -302,6 +308,7 @@ impl FileChange {
             Self::Rewritten => "was rewritten",
             Self::Replaced => "was replaced",
             Self::Linked => "gained a hard link",
+            Self::Unread => "could not be read at the run's end",
         }
     }
 }
@@ -338,13 +345,16 @@ impl FileSeal {
         }
     }
 
-    /// How this seal became `now`, or `None` when it did not change.
+    /// How this seal became `now`, or `None` when it did not change. A name that could not be
+    /// looked at either time, for the same reason, did not change; one that can no longer be
+    /// looked at did.
     fn change_to(&self, now: &Self) -> Option<FileChange> {
         match (self, now) {
+            (Self::Present(start), Self::Present(now)) => start.change_to(now),
             (start, now) if start == now => None,
             (Self::Absent, _) => Some(FileChange::Created),
             (_, Self::Absent) => Some(FileChange::Removed),
-            (Self::Present(start), Self::Present(now)) => start.change_to(now),
+            (Self::Present(_), Self::Unreadable(_)) => Some(FileChange::Unread),
             _ => Some(FileChange::Rewritten),
         }
     }
@@ -382,13 +392,19 @@ impl Shape {
     }
 
     /// How this shape became `now`, or `None` when nothing a run may not change changed: another
-    /// kind of node, or a link that points elsewhere, is a replacement; another node, or another
-    /// file read through the name, is a replacement unless it holds the same bytes under as many
-    /// names (the same content saved again); a new name for the node is a link; another size or
-    /// other bytes a rewrite. A name the file lost is no change of the guarded name.
+    /// kind of node, or a link that points elsewhere, is a replacement; a file or a link whose
+    /// content cannot be read now is a change, whatever its first read gave; another node, or
+    /// another file read through the name, is a replacement unless it holds the same bytes under
+    /// as many names (the same content saved again); a new name for the node is a link; another
+    /// size, other bytes, or for a file over [`READ_BOUND`] another status change time, a rewrite.
+    /// A name the file lost is no change of the guarded name.
     fn change_to(&self, now: &Self) -> Option<FileChange> {
         if self.kind != now.kind || self.target != now.target {
             return Some(FileChange::Replaced);
+        }
+        let holds_bytes = now.kind.is_file() || now.kind.is_symlink();
+        if holds_bytes && now.content.is_err() {
+            return Some(FileChange::Unread);
         }
         let read_elsewhere = matches!(
             (&self.content, &now.content),
@@ -419,6 +435,9 @@ struct Content {
     size: u64,
     /// The digest of its first [`READ_BOUND`] bytes and one more.
     digest: [u8; 32],
+    /// For a file over [`READ_BOUND`], whose bytes past it no digest covers, when its status last
+    /// changed: seconds and nanoseconds. `None` within the bound, where the bytes decide.
+    changed_at: Option<(i64, i64)>,
 }
 
 impl Content {
@@ -442,8 +461,29 @@ impl Content {
             identity: node(&meta).0,
             size: meta.len(),
             digest: *hasher.finalize().as_bytes(),
+            changed_at: (meta.len() > READ_BOUND).then(|| status_changed(&meta)),
         })
     }
+}
+
+/// When the status of the file `meta` describes last changed (a write, a new name, new
+/// permissions): seconds and nanoseconds.
+#[cfg(unix)]
+fn status_changed(meta: &Metadata) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt as _;
+    (meta.ctime(), meta.ctime_nsec())
+}
+
+/// Off unix, when the file was last written: seconds and nanoseconds (zero when the volume does
+/// not say).
+#[cfg(not(unix))]
+fn status_changed(meta: &Metadata) -> (i64, i64) {
+    let since = (meta.modified().ok())
+        .and_then(|written| written.duration_since(std::time::UNIX_EPOCH).ok());
+    since.map_or((0, 0), |since| {
+        let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
+        (seconds, i64::from(since.subsec_nanos()))
+    })
 }
 
 /// Open `path` read-only without waiting for a peer.
@@ -750,6 +790,57 @@ mod tests {
             file.set_modified(when).expect("touch");
         });
         assert_eq!(breaches, Vec::new());
+    }
+
+    /// A file over the bytes a seal hashes, rewritten in place past them with its size kept, is a
+    /// rewrite: its status changed.
+    #[test]
+    fn a_file_over_the_bound_rewritten_past_it_is_a_rewrite() {
+        use std::io::{Seek as _, SeekFrom, Write as _};
+        let dir = Dir::new("over-bound");
+        let path = dir.0.join("nika.yaml");
+        let size = READ_BOUND + 2;
+        let bytes = vec![b'a'; usize::try_from(size).expect("fits")];
+        std::fs::write(&path, bytes).expect("a large file");
+        let sealed = GuardedFiles::default()
+            .with_files([path.clone()])
+            .seal(&dir.0);
+        assert_eq!(sealed.breaches(), Vec::new(), "read again, nothing changed");
+        // A coarse clock moves the status change time once a tick has passed.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut file = File::options().write(true).open(&path).expect("open");
+        file.seek(SeekFrom::Start(READ_BOUND + 1))
+            .expect("past the bound");
+        file.write_all(b"b").expect("a write in place");
+        drop(file);
+        let len = std::fs::metadata(&path).expect("metadata").len();
+        assert_eq!(len, size, "the size is kept");
+        let changes: Vec<FileChange> = (sealed.breaches().into_iter())
+            .map(|breach| breach.change)
+            .collect();
+        assert_eq!(changes, [FileChange::Rewritten]);
+    }
+
+    /// A file whose content cannot be read at the run's end is a change, whatever its first read
+    /// gave, and so is a name that can no longer be looked at; a name that could not be looked
+    /// at either time did not change.
+    #[test]
+    fn a_file_that_cannot_be_read_at_the_end_is_a_change() {
+        let dir = Dir::new("unread");
+        let path = dir.0.join("nika.yaml");
+        std::fs::write(&path, "nika: aaa\n").expect("project file");
+        let FileSeal::Present(read) = FileSeal::of(&path) else {
+            panic!("a file is under the name");
+        };
+        let mut unread = read.clone();
+        unread.content = Err(ErrorKind::PermissionDenied);
+        let (read, unread) = (FileSeal::Present(read), FileSeal::Present(unread));
+        let unlooked = FileSeal::Unreadable(ErrorKind::PermissionDenied);
+        assert_eq!(read.change_to(&read), None);
+        assert_eq!(read.change_to(&unread), Some(FileChange::Unread));
+        assert_eq!(unread.change_to(&unread), Some(FileChange::Unread));
+        assert_eq!(read.change_to(&unlooked), Some(FileChange::Unread));
+        assert_eq!(unlooked.change_to(&unlooked), None);
     }
 
     /// A FIFO at `path`, made by the system's `mkfifo`.

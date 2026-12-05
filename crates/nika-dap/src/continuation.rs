@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use nika_event::settlement::{RunCause, RunSettlement, RunState};
 use nika_event::{Event, EventKind};
 use nika_runtime::approval::PausedApproval;
 use nika_runtime::resume::{ResumePlan, ResumeUnverified};
@@ -29,6 +30,10 @@ use crate::resume::{
     AccessVerdict, CompatVerdict, InputsVerdict, LaneCarry, ModelVerdict, ProjectVerdict,
     SourceVerdict, TrustVerdict,
 };
+
+/// What a resume of a run refused because a guarded file changed (`NIKA-1713`) is told.
+const REFUSED_RUN: &str =
+    "this run was refused because a guarded file changed · review the change, then start a new run";
 
 /// The attestation a run resumed from a journal with no chain carries.
 const UNCHAINED: &str = "the trace carries no tamper-evidence chain (a stream capture or a \
@@ -274,7 +279,9 @@ impl std::fmt::Debug for Continuation {
     }
 }
 
-/// Judge a resume of the journal whose text is `raw`, and fold it.
+/// Judge a resume of the journal whose text is `raw`, and fold it. A journal
+/// whose terminal frame settled a run refused because a guarded file changed
+/// (`NIKA-1713`) does not continue.
 ///
 /// # Errors
 /// [`ResumeRefusal`]: the first judgment that refuses. The notices said
@@ -297,6 +304,7 @@ pub fn continue_from(
         });
     }
     let events = recovered.events;
+    refuse_a_refused_run(&events)?;
     let compat = judge_recording(ask, &events, unverified.is_some(), notice)?;
     // Facts fold only after the trust, project, source and access judgments.
     let run_facts = recorded_facts(&events).map_err(ResumeRefusal::Refused)?;
@@ -331,6 +339,21 @@ pub fn continue_from(
         unverified,
         resumed_from: crate::resume::trace_run_id(&events),
     })
+}
+
+/// A run whose terminal frame settled it refused because a guarded file changed while it ran
+/// (`NIKA-1713`) is not continued: a new run starts once the change is reviewed.
+fn refuse_a_refused_run(events: &[Event]) -> Result<(), ResumeRefusal> {
+    let changed = nika_kernel::prelude::codes::NIKA_1713.to_string();
+    let refused = RunSettlement::from_events(events).is_some_and(|settled| {
+        settled.state == RunState::Failed
+            && settled.cause == RunCause::Refused
+            && (settled.error.as_ref()).is_some_and(|error| error.code == changed)
+    });
+    if refused {
+        return Err(ResumeRefusal::Refused(REFUSED_RUN.to_owned()));
+    }
+    Ok(())
 }
 
 /// The chain verdict, before anything is folded: `None` when it holds.

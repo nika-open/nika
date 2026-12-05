@@ -98,6 +98,54 @@ fn a_journal_of_this_workflow_and_engine_continues() {
     assert_eq!(said, [ResumeNotice::NoKeys]);
 }
 
+/// A journal whose terminal frame settled a run refused because a guarded file changed
+/// (`NIKA-1713`) does not continue; a run refused before any task ran, or failed otherwise, still
+/// folds.
+#[test]
+fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
+    let terminal = |cause: &str, code: &str| {
+        Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(2),
+            EventKind::WorkflowFailed,
+        )
+        .with_field(KeyValue::new("workflow", text("hello")))
+        .with_field(KeyValue::new("status", text("failed")))
+        .with_field(KeyValue::new("cause", text(cause)))
+        .with_field(KeyValue::new("error_code", text(code)))
+        .with_field(KeyValue::new("error_message", text(&format!("{code} · x"))))
+    };
+    let dir = tempfile::tempdir().expect("dir");
+    let wf = parsed(HELLO);
+    let refused = journal(
+        dir.path(),
+        &[
+            boot("hello", HELLO, ENGINE),
+            terminal("refused", "NIKA-1713"),
+        ],
+    );
+    let label = refused.display().to_string();
+    let ask = ResumeAsk::new(&refused, &label, &wf, HELLO, ENGINE);
+    match judged(&ask, &refused).0 {
+        Err(ResumeRefusal::Refused(message)) => assert_eq!(
+            message,
+            "this run was refused because a guarded file changed · review the change, then \
+             start a new run"
+        ),
+        other => panic!("a refused run does not continue: {other:?}"),
+    }
+    for (cause, code) in [("refused", "NIKA-1708"), ("task_failed", "NIKA-EXEC-001")] {
+        let other = tempfile::tempdir().expect("dir");
+        let path = journal(
+            other.path(),
+            &[boot("hello", HELLO, ENGINE), terminal(cause, code)],
+        );
+        let label = path.display().to_string();
+        let ask = ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE);
+        assert!(judged(&ask, &path).0.is_ok(), "{cause} · {code} folds");
+    }
+}
+
 #[test]
 fn another_workflow_refuses_before_anything_is_said_of_it() {
     let dir = tempfile::tempdir().expect("dir");

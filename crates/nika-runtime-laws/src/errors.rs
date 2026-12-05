@@ -53,10 +53,11 @@ pub enum RuntimeError {
     },
 
     /// NIKA-1713 · the project file or an MCP state file the run started with changed while it
-    /// ran: created, removed, rewritten, replaced, or given another hard link. The run's normal
-    /// close settles `failed` · `refused` with this code on its terminal frame; a run that ended
-    /// earlier (a pause, the budget, the operator, a refusal) returns it instead, its own terminal
-    /// frame, if any, already written. Engine wire form: no spec-plane row exists for it.
+    /// ran: created, removed, rewritten, replaced, given another hard link, or no longer readable.
+    /// Every terminal frame the run writes settles `failed` · `refused` with this code in place of
+    /// its own end: its close, a pause, a budget stop, an operator's stop. Only a run a schedule
+    /// breach ended, which writes no terminal frame, returns it as its error, naming the breach's
+    /// code. Engine wire form: no spec-plane row exists for it.
     #[error("NIKA-1713 · {detail}")]
     #[diagnostic(code(nika::runtime::guarded_file_changed))]
     GuardedFileChanged {

@@ -7,7 +7,8 @@
 //!
 //! The shell double performs the one effect a task asks for, in the project
 //! folder, without starting a process: `put <path> <text>` writes the file
-//! (its folder made first), `fail` exits 1. The settlement is read where every
+//! (its folder made first), then stops the run as its operator would when the
+//! rig holds a stop; `fail` exits 1. The settlement is read where every
 //! door reads it (ADR-128): the outcome's `settlement`, the one terminal frame
 //! of the stream, and the settlement the JSON lane publishes from that frame.
 
@@ -24,6 +25,7 @@ use nika_providers::{ProviderRegistry, ProvidersConfig};
 use nika_runtime::{
     DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, RuntimeError, TaskStatus, VecSink,
 };
+use nika_types::cancel::CancelCtx;
 use nika_types::id::ExecutionId;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
@@ -66,9 +68,10 @@ impl Drop for Project {
     }
 }
 
-/// The shell double: the effect a task asks for, in the project, and no process.
+/// The shell double: the effect a task asks for, in the project, and no process; the
+/// operator's stop, when it holds one, given once the file is written.
 #[derive(Clone)]
-struct Effects(PathBuf);
+struct Effects(PathBuf, Option<CancelCtx>);
 
 impl ShellRunDyn for Effects {
     async fn run(&self, command: ShellCommand) -> Result<ShellResult, ShellError> {
@@ -79,6 +82,9 @@ impl ShellRunDyn for Effects {
                     std::fs::create_dir_all(folder).expect("folder");
                 }
                 std::fs::write(&file, text).expect("write");
+                if let Some(stop) = &self.1 {
+                    stop.cancel();
+                }
                 0
             }
             _ => 1,
@@ -92,6 +98,8 @@ struct Rig {
     guarded: bool,
     tools: MockToolExecutor,
     budget: Option<f64>,
+    /// The operator's stop, given by the shell double after its write.
+    stop: Option<CancelCtx>,
 }
 
 impl Rig {
@@ -105,6 +113,7 @@ impl Rig {
             guarded: true,
             tools,
             budget: None,
+            stop: None,
         }
     }
 }
@@ -127,7 +136,7 @@ async fn run_in(
     let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(rig.tools)));
     let runtime = Runtime::new(
-        ExecVerb::new(Arc::new(Effects(project.0.clone()))),
+        ExecVerb::new(Arc::new(Effects(project.0.clone(), rig.stop.clone()))),
         Arc::clone(&invoke),
         InferVerb::new(registry, "mock/echo"),
         AgentVerb::new(
@@ -146,6 +155,10 @@ async fn run_in(
         runtime.with_guarded_roots(&[project.0.as_path()])
     } else {
         runtime
+    };
+    let runtime = match rig.stop {
+        Some(stop) => runtime.with_cancel(stop),
+        None => runtime,
     };
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
@@ -374,6 +387,26 @@ async fn a_budget_stop_with_a_changed_file_ends_refused() {
     assert!(!detail.contains("NIKA-1704"), "{detail}");
     let message = (outcome.settlement.error.as_ref()).map(|error| error.message.as_str());
     assert!(message.is_some_and(|message| !message.contains("NIKA-1704")));
+}
+
+/// A guarded file changed before the operator stops the run fails it there: the
+/// unstarted task is cancelled, and the one terminal frame settles the refusal,
+/// not the operator's stop.
+#[tokio::test]
+async fn an_operator_stop_with_a_changed_file_ends_refused() {
+    let project = Project::new("operator");
+    let yaml = "nika: guarded-operator\npermits:\n  exec: [\"put\"]\n  \
+                fs: { write: [\"./out/**\"] }\ntasks:\n  \
+                edit:\n    exec: { command: [\"put\", \".nika/mcp_servers.json\", \"x\"] }\n  \
+                next:\n    after: { edit: success }\n    \
+                exec: { command: [\"put\", \"out/a.txt\", \"x\"] }\n";
+    let mut rig = Rig::guarded();
+    rig.stop = Some(CancelCtx::new());
+    let (ran, events) = run_in(&project, yaml, rig).await;
+    let outcome = ran.expect("the refusal settles the run");
+    assert_eq!(outcome.records["next"].status, TaskStatus::Cancelled);
+    assert!(!project.0.join("out/a.txt").exists(), "the stop held");
+    assert_refused(&outcome, &events, "`.nika/mcp_servers.json` was created");
 }
 
 /// A runtime given no guarded roots judges no file.

@@ -981,9 +981,11 @@ pub const NIKA_1712: NikaCode = NikaCode {
 };
 
 /// NIKA-1713: The project file or an MCP state file a run started with changed while it ran
-/// (created, removed, rewritten, replaced, or given another hard link). The run's normal close
-/// settles `failed` with cause `refused` and this code; a run that ended earlier returns it
-/// instead. Engine wire form: it judges the run, never a task, so no spec-plane row exists for it.
+/// (created, removed, rewritten, replaced, given another hard link, or no longer readable). Every
+/// terminal frame the run writes (its close, a pause, a budget stop, an operator's stop) settles
+/// `failed` with cause `refused` and this code; only a run a schedule breach ended, which writes no
+/// terminal frame, returns it as its error. Engine wire form: it judges the run, never a task, so
+/// no spec-plane row exists for it.
 pub const NIKA_1713: NikaCode = NikaCode {
     num: 1713,
     category: Category::Runtime,

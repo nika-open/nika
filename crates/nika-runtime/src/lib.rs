@@ -1100,9 +1100,10 @@ where
     /// they never abort the run.
     /// [`RuntimeError::GuardedFileChanged`] (NIKA-1713) · a file
     /// [`Self::with_guarded_roots`] guards changed while a run ran that a
-    /// schedule breach ended, its detail naming the breach's code. Every
-    /// terminal frame (the close · a pause · the budget · the operator)
-    /// settles the same code instead when a guarded file changed.
+    /// schedule breach ended (no terminal frame), its detail naming the
+    /// breach's code. Every terminal frame (the close · a pause · a budget
+    /// stop · an operator's stop) settles the same code instead when a
+    /// guarded file changed: the outcome is `Ok`, its settlement refused.
     pub async fn run(
         &self,
         wf: &RawWorkflow,
@@ -1552,8 +1553,10 @@ where
         Ok(None)
     }
 
-    /// The run's end at a human gate: its pause frame, or, when a guarded file changed, the
-    /// refusal that fails the run instead (its one terminal frame), which cannot resume.
+    /// The run's end at a human gate: its pause frame, or, when a guarded file changed, its one
+    /// terminal frame settled `failed` · `refused` with NIKA-1713 instead. That outcome carries no
+    /// pause, and a resume of its journal is refused before any task runs or any file comes back
+    /// from quarantine.
     async fn end_at_pause(
         &self,
         p: WorkflowPause,

@@ -29,6 +29,8 @@
 //!   before the run starts (its cache hits name them as written).
 //! - **(e) the failure path** — a writer admitted by `after: failure`
 //!   writes the record of the failure: its file stays.
+//! - **(f) a refused run** — a run refused because a guarded file changed
+//!   (`NIKA-1713`) is not resumed: nothing comes back from its quarantine.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -1015,4 +1017,73 @@ fn resuming_a_crashed_run_settles_then_puts_its_files_back() {
         staged_leftovers(dir.path()).is_empty(),
         "nothing staged is left"
     );
+}
+
+/// A run that writes `semi.txt`, then creates a project file at the top of
+/// the folder its `out/**` grant binds (an `exec:`: a builtin write refuses a
+/// project file's name), then pauses at a gate: the gate finds the guarded
+/// file changed, so the run is refused (`NIKA-1713`) instead of paused, and
+/// the file its builtin wrote moves to quarantine.
+const GUARDED_WF: &str = r#"
+nika: guarded-resume-e2e
+permits:
+  tools: ["nika:write", "nika:prompt"]
+  fs: { write: ["semi.txt", "out/**"] }
+  exec: ["touch"]
+tasks:
+  first:
+    invoke: { tool: "nika:write", args: { path: "semi.txt", content: "written before the gate" } }
+  pin:
+    after: { first: success }
+    exec: { command: ["touch", "out/nika.yaml"] }
+  ask:
+    after: { pin: success }
+    invoke: { tool: "nika:prompt", args: { mode: "input", message: "go on?" } }
+"#;
+
+/// A run refused because a guarded file changed is not resumed: `--resume`
+/// with an `--answer` exits 3 with the rule, before anything comes back from
+/// quarantine and before any run starts.
+#[test]
+fn a_run_refused_for_a_changed_guarded_file_is_not_resumed() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), GUARDED_WF).expect("workflow");
+    std::fs::create_dir_all(dir.path().join("out")).expect("out");
+    let first = nika_run(dir.path(), "w.nika", &[]);
+    let stderr = String::from_utf8_lossy(&first.stderr);
+    assert_eq!(first.status.code(), Some(3), "the refused run: {stderr}");
+    let trace = journal(dir.path());
+    assert!(kinds_of(&trace).contains(&"workflow_failed".to_owned()));
+    assert!(!kinds_of(&trace).contains(&"workflow_paused".to_owned()));
+    let quarantine = recorded_frame(&trace);
+    let qdir = field(&quarantine, "dir");
+    let qdir = qdir.as_str().expect("the quarantine names its dir");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(qdir).join("semi.txt")).expect("moved"),
+        "written before the gate"
+    );
+    assert!(!dir.path().join("semi.txt").exists(), "quarantined");
+    assert!(dir.path().join("out/nika.yaml").exists(), "the exec's file");
+    let before = artifact_list(dir.path());
+
+    let resumed = bin()
+        .args(["run", "w.nika", "--json", "--color", "never", "--resume"])
+        .arg(&trace)
+        .args(["--answer", "ask=yes"])
+        .current_dir(dir.path())
+        .output()
+        .expect("binary runs");
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(resumed.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains(
+            "this run was refused because a guarded file changed · review the change, then \
+             start a new run"
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("put back"), "{stderr}");
+    assert!(!dir.path().join("semi.txt").exists(), "nothing is restored");
+    assert_eq!(artifact_list(dir.path()), before, "nothing moved");
+    assert_eq!(journals(dir.path()), [trace], "no run started");
 }

@@ -219,11 +219,11 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 | Unwraps in src | 0 (test-only) |
 | Forward-compat ratchet | `#[non_exhaustive]` on most enums; partial on structs (P0 fix in B.8) |
 
-<!-- GATE5-EXEMPT: 32 -->
+<!-- GATE5-EXEMPT: 26 -->
 <!-- ^ SSOT for scripts/ci/check-mutation-floor.sh BUDGET mode: the number of
      survivors listed in the budget below, and nothing else. -->
 
-### Gate-5 exemption budget (survivors ≤ 32 · two classes no lib-test can fail)
+### Gate-5 exemption budget (survivors ≤ 26 · two classes no lib-test can fail)
 
 Current measurement (2026-12-04 · cargo-mutants 27.0.0): the crate holds 1401
 mutants. 1400 were run locally: **1261/1293 viable caught**, 107 unviable, 32
@@ -243,6 +243,17 @@ in `access/selection.rs`); the same invocation on `access/profile.rs`,
 `access/selection.rs` and `access.rs` read 99 mutants, 81 caught, 18 unviable
 and no survivor, so the crate holds 1417 mutants (1275/1307 caught locally,
 1276/1308 with the nightly's verdict) and the budget stays 32.
+
+Then the exec floor's two argv walks, `interpreter_target` and
+`find_delete_target`, moved from an index to an iterator (2026-12-05): each
+step consumes what it reads, so the six `+= → *=` advances listed here until
+then are gone, and so is `exec.rs:420:19 += → -=`, the start path that
+stepped back into `-L`. That one was not budgeted: the nightly read it
+caught when its memory ran out first and as a timeout otherwise, so the
+2026-12-04 dispatched nightly read 33 survivors against 32. The budget
+drops to 26. Measured on `exec.rs` alone (cargo-mutants 27.0.0, lib
+tests, 10 s timeout): 69 mutants, 63 caught, 6 unviable, none missed and
+none timed out.
 
 The admission run (2026-06-10) read 213/219 with 6 survivors. The 2026-12-04
 nightly read 1149/1206 with 57 survivors against that budget of 6: the exec
@@ -285,7 +296,7 @@ survivor set against.
      exponent and no `.0`).
    - `types/fit.rs:86:23 || → &&` in `is_integerish`: every JSON integer
      also passes the finite, zero-fraction `as_f64` branch below it.
-2. **Non-terminating mutants** (21): cargo-mutants reports
+2. **Non-terminating mutants** (15): cargo-mutants reports
    them as `timeout`, which this repo's floor script counts as survivors by
    design. Each makes at least one existing lib-test loop forever: an
    advance that no longer moves (`+= → *=` multiplies by 1, or keeps index 0
@@ -293,10 +304,6 @@ survivor set against.
    scanner that hands back the position it was given. libtest waits for
    every test, so no failing assertion can end the run first. A unit test
    cannot assert termination; the timeout IS the detection.
-   - exec floor, `exec.rs` (6): `interpreter_target` `219:15` (the value
-     flag's operand) and `241:11` (the argument advance) · `find_delete_target`
-     `410:79` (a leading option), `414:19` (`-f` and its path), `416:45`
-     (`-O<level>`) and `420:19` (a start path), each `+= → *=`.
    - regex dialect, `types/parse.rs` (9): `regex_dialect_violation` `133:15`
      (a class member), `142:19` (an escape), `147:23` (`(?:`) and `191:11`
      (the main advance), each `+= → *=` · `scan_brace_quantifier` replaced

@@ -209,14 +209,15 @@ pub enum InterpreterTarget<'a> {
 /// there, which is what keeps the fs arm from reddening a correct file.
 fn interpreter_target<'a>(base: &str, args: &[&'a str]) -> Option<InterpreterTarget<'a>> {
     let spec = eval_spec(base)?;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i];
+    // An iterator, not an index: each step consumes what it reads, so no
+    // edit of an advance can make the walk stand still or step back.
+    let mut rest = args.iter().copied();
+    while let Some(arg) = rest.next() {
         if arg == "--" || Some(arg) == spec.module_flag {
             return None; // `--` / `-m <module>`: the rest is not the interpreter's
         }
         if spec.value_flags.contains(&arg) {
-            i += 2; // the flag's operand is a value, not an option
+            rest.next(); // the flag's operand is a value, not an option
             continue;
         }
         if arg.starts_with("--") {
@@ -238,7 +239,6 @@ fn interpreter_target<'a>(base: &str, args: &[&'a str]) -> Option<InterpreterTar
             // belongs to the script, so the interpreter's walk ends here.
             return Some(InterpreterTarget::Script(arg));
         }
-        i += 1;
     }
     None
 }
@@ -404,21 +404,19 @@ fn find_delete_target<'a>(args: &[&'a str]) -> Option<&'a str> {
         return None;
     }
     let mut starts = Vec::new();
-    let mut i = 0;
-    while let Some(&arg) = args.get(i) {
+    // An iterator, as in `interpreter_target`: an option's operand is
+    // consumed with it, and no edit of an advance can loop the walk.
+    let mut rest = args.iter().copied();
+    while let Some(arg) = rest.next() {
         match arg {
-            "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x" | "--" => i += 1,
-            "-D" => i += 2,
-            "-f" => {
-                starts.extend(args.get(i + 1).copied());
-                i += 2;
+            "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x" | "--" => {}
+            "-D" => {
+                rest.next();
             }
-            _ if arg.starts_with("-O") => i += 1,
+            "-f" => starts.extend(rest.next()),
+            _ if arg.starts_with("-O") => {}
             _ if arg.starts_with('-') || arg == "(" || arg == "!" => break,
-            _ => {
-                starts.push(arg);
-                i += 1;
-            }
+            _ => starts.push(arg),
         }
     }
     starts.into_iter().find(|t| leaves_working_directory(t))

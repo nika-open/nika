@@ -27,7 +27,11 @@
 //!   the per-spawn private scratch the runner creates and grants (the child's
 //!   `TMPDIR` — issue 754: the SHARED host tmp trees are no blanket grant
 //!   anymore, they bypassed every declared boundary). Everything else (home,
-//!   the repo, `/etc`, `/private/tmp`) is read-only-or-denied.
+//!   the repo, `/etc`, `/private/tmp`) is read-only-or-denied. Each path of
+//!   `fs_write_denied` stays unwritable whatever a grant opens: a
+//!   `deny file-write*` rule on each of its spellings, after every allow rule.
+//!   A `literal` matches a name as the volume does, so on a volume that reads
+//!   another letter case as the same name the rule holds that spelling too.
 //! - **Reads** — the system paths every binary + the dynamic linker need are
 //!   always allowed (else nothing runs); the declared `fs_read` prefixes are
 //!   added; SENSITIVE user paths (`~/.ssh`, `~/.aws`, arbitrary home files)
@@ -489,7 +493,49 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
         _ => p.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n"),
     }
 
+    // Last, after every allow rule: the paths no write grant opens.
+    write_denied_paths(&mut p, &spec.fs_write_denied)?;
     Ok(p)
+}
+
+/// The paths no write grant opens ([`SandboxSpec::fs_write_denied`]): one
+/// `deny file-write*` rule on an exact `literal` per spelling the kernel may
+/// report each path by ([`denied_spellings`]), written after every allow rule.
+/// Every spelling crosses [`sbpl_string`] like a granted path.
+fn write_denied_paths(p: &mut String, paths: &[String]) -> Result<(), CommandSandboxError> {
+    use std::fmt::Write as _;
+    let spellings: std::collections::BTreeSet<String> = paths
+        .iter()
+        .flat_map(|path| denied_spellings(path.as_str()))
+        .collect();
+    for path in &spellings {
+        let _ = writeln!(p, "(deny file-write* (literal {}))", sbpl_string(path)?);
+    }
+    Ok(())
+}
+
+/// The spellings of one denied path: as written, folded; with its parent at
+/// its canonical place and its own name kept, which is how Seatbelt names the
+/// entry itself whether it exists or not; and fully resolved when it exists,
+/// which is where a write through a link lands. A path the profile cannot
+/// name (not absolute, or holding `..`) has none and is left out.
+fn denied_spellings(path: &str) -> Vec<String> {
+    let Some(folded) = fold_sandbox_prefix(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(3);
+    if let Ok(effective) = effective_seatbelt_prefix(&folded) {
+        out.push(effective);
+    }
+    let resolved = std::fs::canonicalize(&folded); // seam-bypass-ok: profile-build-time judgment of a denied path
+    if let Some(resolved) = resolved
+        .ok()
+        .and_then(|found| exact_seatbelt_path(found).ok())
+    {
+        out.push(resolved);
+    }
+    out.push(folded);
+    out
 }
 
 /// The `SQLite` durability family (module doc §Coarseness): when a grant names

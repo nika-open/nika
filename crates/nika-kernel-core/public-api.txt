@@ -2260,6 +2260,7 @@ pub fn nika_kernel_core::io::process::EgressAllowlist::as_any(&self) -> &(dyn co
 #[non_exhaustive] pub struct nika_kernel_core::io::process::SandboxSpec
 pub nika_kernel_core::io::process::SandboxSpec::fs_read: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_write: alloc::vec::Vec<alloc::string::String>
+pub nika_kernel_core::io::process::SandboxSpec::fs_write_denied: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::net: nika_kernel_core::io::process::NetPolicy
 impl nika_kernel_core::io::process::SandboxSpec
 pub fn nika_kernel_core::io::process::SandboxSpec::new() -> Self

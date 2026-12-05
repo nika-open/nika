@@ -384,12 +384,11 @@ pub struct ConnectionLane {
 /// The workflow's own authority reaching a connection's credential store (ADR-157 · AUTH-012):
 /// a `secrets:` entry that names the store of any connection the project declares, bound by
 /// this workflow or not, a `permits.env` name that is a connection's env key, and a
-/// `permits.fs.read` or `permits.fs.write` grant that covers a connection's credential file (a
-/// write would swap the operator's credential for the author's). A grant is read as the
-/// operator's machine reads it: a relative path from the project's directory, `~/` against the
-/// operator's home, any letter case (it fails closed on a case-sensitive volume), and the
-/// credential at its canonical path too. The run judges by file identity again. Each finding
-/// names the site it judged.
+/// `permits.fs.read` or `permits.fs.write` grant that covers a connection's credential file. A
+/// grant is read as the operator's machine reads it: a relative path from the project's
+/// directory, `~/` against the operator's home, any letter case (it fails closed on a
+/// case-sensitive volume), and the credential at its canonical path too. The run judges by file
+/// identity again. Each finding names the site it judged.
 fn store_reaches(
     wf: &RawWorkflow,
     map: &ConnectionMap,

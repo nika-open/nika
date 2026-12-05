@@ -490,11 +490,10 @@ pub fn env_reaches(map: &ConnectionMap, names: &[String], child: &str) -> Vec<Co
 }
 
 /// The `permits.fs.read` and `permits.fs.write` grants (of the workflow, or of the child `child`
-/// when not empty) that cover a connection's credential file (a write would swap the operator's
-/// credential for the author's), read as the operator's machine reads them: a relative path from
-/// the project's directory, `~/` against the operator's home, any letter case (it fails closed on
-/// a case-sensitive volume), and the credential at its canonical path and its macOS `/private`
-/// alias too. One finding per grant site.
+/// when not empty) that cover a connection's credential file, read as the operator's machine
+/// reads them: a relative path from the project's directory, `~/` against the operator's home,
+/// any letter case (it fails closed on a case-sensitive volume), and the credential at its
+/// canonical path and its macOS `/private` alias too. One finding per grant site.
 #[must_use]
 pub fn grant_reaches(
     permits: &nika_cap::Permits,
@@ -649,10 +648,10 @@ fn climb(base: &std::path::Path, folder: &std::path::Path) -> Option<String> {
     })
 }
 
-/// While a connection reads its credential from the environment, an `exec:` whose jail would bind
-/// `/proc`, an ancestor of it or a folder under it could read the engine's environment through
-/// `/proc/<ppid>/environ`: one finding per such grant (of the workflow, or of the child `child`
-/// when not empty) (ADR-157 · AUTH-012). The caller asks only when that workflow runs an `exec:`.
+/// While a connection reads its credential from the environment, no `exec:` jail binds `/proc`,
+/// an ancestor of it or a folder under it: one finding per grant (of the workflow, or of the
+/// child `child` when not empty) whose jail would bind one (ADR-157 · AUTH-012). The caller asks
+/// only when that workflow runs an `exec:`.
 #[must_use]
 pub fn proc_grant_reaches(
     permits: &nika_cap::Permits,

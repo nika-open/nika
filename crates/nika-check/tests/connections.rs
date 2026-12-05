@@ -1075,3 +1075,115 @@ fn a_child_exec_reading_proc_is_refused_beside_an_env_credential() {
     let report = judged_with_child(&parent, read, &scoped());
     assert!(store_findings(&report).is_empty(), "{:?}", report.findings);
 }
+
+/// The composed check of `parent` (as `parent.nika`) under `map`, whose reader serves each of
+/// `files` at its own id and refuses any other path.
+fn judged_with_files(parent: &str, files: &[(&str, &str)], map: &ConnectionMap) -> CheckReport {
+    let wf = parse(parent, FileId::new(0), ParseMode::Strict).expect("the parent parses");
+    check_composed_connected(
+        &wf,
+        "parent.nika",
+        &mut |path| {
+            (files.iter())
+                .find(|(id, _)| *id == path)
+                .map(|(_, text)| (*text).to_owned())
+                .ok_or_else(|| "absent".to_owned())
+        },
+        map,
+    )
+}
+
+/// The root project of the composed cases: `/home/op/proj/nika.yaml`, with its connections.
+fn root_project() -> ConnectionMap {
+    let project = nika_vocab::project::parse(PROJECT).expect("the project parses");
+    ConnectionMap::from_project("/home/op/proj/nika.yaml", &project).with_operator(
+        Some("/home/op".to_owned()),
+        std::collections::BTreeMap::new(),
+    )
+}
+
+/// A workflow named `name` whose `permits.fs.write` grant is `grant`, and which calls each of
+/// `calls` beside its own write.
+fn writer(name: &str, grant: &str, calls: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let calls = (calls.iter().enumerate()).fold(String::new(), |mut yaml, (n, target)| {
+        writeln!(yaml, "  call{n}:\n    invoke: {{ workflow: \"{target}\" }}")
+            .expect("a String takes any text");
+        yaml
+    });
+    format!(
+        "nika: {name}\npermits:\n  fs: {{ write: [\"{grant}\"] }}\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:write\"\n      args: {{ path: \"out/a.md\", content: \"a\" }}\n{calls}"
+    )
+}
+
+/// The site of each store finding of a report.
+fn store_sites(report: &CheckReport) -> Vec<Option<String>> {
+    (store_findings(report).into_iter())
+        .map(|f| f.site.clone())
+        .collect()
+}
+
+/// A grandchild's `permits.fs.write` grant over the root project file is refused
+/// (`NIKA-AUTH-012`) at the grandchild's own site, while the child between them, whose grant
+/// leaves the file out, is not.
+#[test]
+fn a_grandchild_fs_write_grant_over_the_project_file_is_refused() {
+    let parent = writer("parent", "out/**", &["./child.nika"]);
+    let child = writer("child", "out/**", &["./grandchild.nika"]);
+    let grandchild = writer("grandchild", "nika.yaml", &[]);
+    let report = judged_with_files(
+        &parent,
+        &[
+            ("child.nika", child.as_str()),
+            ("grandchild.nika", grandchild.as_str()),
+        ],
+        &root_project(),
+    );
+    let stores = store_findings(&report);
+    assert_eq!(stores.len(), 1, "{stores:?}");
+    assert_eq!(
+        stores[0].site.as_deref(),
+        Some("permits.fs.write of grandchild.nika")
+    );
+    assert!(
+        stores[0].detail.starts_with(
+            "permits.fs.write of grandchild.nika covers `/home/op/proj/nika.yaml`, a project file"
+        ),
+        "{}",
+        stores[0].detail
+    );
+    assert!(
+        codes(&report).contains(&"NIKA-AUTH-012".to_owned()),
+        "{:?}",
+        report.findings
+    );
+}
+
+/// A child the composition reaches more than once (two calls from the root, or once directly and
+/// once through another child) is judged once: one finding per file its grant covers, at its own
+/// site.
+#[test]
+fn a_child_reached_twice_is_refused_once() {
+    let map = root_project();
+    let child = writer("child", "nika.yaml", &[]);
+    let twice = writer("parent", "out/**", &["./child.nika", "./child.nika"]);
+    let report = judged_with_files(&twice, &[("child.nika", child.as_str())], &map);
+    assert_eq!(
+        store_sites(&report),
+        [Some("permits.fs.write of child.nika".to_owned())]
+    );
+    let middle = writer("middle", "out/**", &["./child.nika"]);
+    let both = writer("parent", "out/**", &["./middle.nika", "./child.nika"]);
+    let report = judged_with_files(
+        &both,
+        &[
+            ("middle.nika", middle.as_str()),
+            ("child.nika", child.as_str()),
+        ],
+        &map,
+    );
+    assert_eq!(
+        store_sites(&report),
+        [Some("permits.fs.write of child.nika".to_owned())]
+    );
+}

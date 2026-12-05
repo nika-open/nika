@@ -229,7 +229,7 @@ pub(super) fn scan_resolved_with(
         if statically_bad.contains(&w.value) {
             continue; // COMP-001 already said it — one voice
         }
-        judge_direct_call(
+        judge_capped(
             &JudgeCtx {
                 task_id: id,
                 target: w,
@@ -333,10 +333,7 @@ impl GraphWalker<'_> {
         if !self.parsed.contains_key(id) {
             if self.parsed.len() >= MAX_GRAPH_FILES {
                 self.file_cap_hit = true;
-                return Err(format!(
-                    "the static call graph exceeds {MAX_GRAPH_FILES} files — \
-                     acyclicity that cannot be verified is refused (fail-closed)"
-                ));
+                return Err(file_cap_detail());
             }
             let text = (self.read)(id).map_err(|e| format!("cannot read `{id}`: {e}"))?;
             let parsed = nika_schema::parse(
@@ -499,6 +496,37 @@ impl PriceWalker<'_> {
         self.visiting.remove(id);
         self.ceilings.insert(id.to_owned(), ceiling.clone());
         ceiling
+    }
+}
+
+/// The refusal of a call whose closure reaches past [`MAX_GRAPH_FILES`] files.
+fn file_cap_detail() -> String {
+    format!(
+        "the static call graph exceeds {MAX_GRAPH_FILES} files — \
+         acyclicity that cannot be verified is refused (fail-closed)"
+    )
+}
+
+/// [`judge_direct_call`], failing closed at the file cap: a call whose closure walk reached past
+/// [`MAX_GRAPH_FILES`] files was not verified whole, and is refused `NIKA-COMP-001` (once: a call
+/// whose own child the cap already refused keeps that one finding).
+fn judge_capped(
+    cx: &JudgeCtx<'_>,
+    walker: &mut GraphWalker<'_>,
+    out: &mut Vec<CompositionFinding>,
+) {
+    walker.file_cap_hit = false;
+    let before = out.len();
+    judge_direct_call(cx, walker, out);
+    let refused = (out.iter().skip(before)).any(|finding| finding.code == "NIKA-COMP-001");
+    if walker.file_cap_hit && !refused {
+        out.push(CompositionFinding {
+            task: cx.task_id.to_owned(),
+            target: cx.target.value.clone(),
+            code: "NIKA-COMP-001",
+            detail: file_cap_detail(),
+            span: byte_span(cx.target.span),
+        });
     }
 }
 
@@ -1079,6 +1107,27 @@ tasks:
         });
         assert!(f.is_empty(), "{f:?}");
         assert_eq!(reads, 2, "each file read once (memoized)");
+    }
+
+    #[test]
+    fn a_call_graph_past_the_file_cap_is_comp_001() {
+        // An acyclic chain longer than the walk draws: c0 → c1 → c2 → …
+        let wf = parse(&parent_yaml("./c1.nika", "{}"));
+        let mut reads = 0usize;
+        let f = scan_resolved(&wf, "c0.nika", &mut |p: &str| -> Result<String, String> {
+            reads += 1;
+            let n: usize = (p.strip_prefix('c'))
+                .and_then(|rest| rest.strip_suffix(".nika"))
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| format!("unexpected read `{p}`"))?;
+            Ok(parent_yaml(&format!("./c{}.nika", n + 1), "{}"))
+        });
+        assert_eq!(reads, MAX_GRAPH_FILES, "the walk stops at the cap");
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].code, "NIKA-COMP-001");
+        assert_eq!(f[0].task, "audit");
+        assert_eq!(f[0].target, "./c1.nika");
+        assert!(f[0].detail.contains("exceeds 64 files"), "{}", f[0].detail);
     }
 
     #[test]

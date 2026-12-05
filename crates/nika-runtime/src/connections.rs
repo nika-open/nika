@@ -740,6 +740,23 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
+        // An entry outside `mcp:` that may still admit an `mcp:` tool counts the same way.
+        for entry in ["**", "*:**"] {
+            let yaml = format!(
+                "nika: w\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"{entry}\"]\n"
+            );
+            let wide = nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses");
+            let refused = super::refuse_mcp_beside_file(&wide, &file, &every);
+            assert!(
+                format!("{refused:?}").contains("MCP server `*`"),
+                "{entry}: {refused:?}"
+            );
+        }
     }
 
     /// A task's fetch keeps its own connection when the same task also reaches remote MCP servers

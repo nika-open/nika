@@ -543,6 +543,29 @@ fn a_stdio_mcp_server_beside_a_file_credential_is_refused() {
     );
 }
 
+/// Corpus `agent-glob-beside-file-credential-refused` (spec 10 §connections): an `agent:` tool
+/// entry that may admit an `mcp:` tool without naming one (`**`, `*:**`) may start a stdio server
+/// beside the `file` credential of `files`, so it is refused at check (`NIKA-AUTH-012`).
+#[test]
+fn an_agent_glob_beside_a_file_credential_is_refused() {
+    for entry in ["**", "*:**"] {
+        let yaml = format!(
+            "nika: agent-glob-beside-file-credential-refused\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  look:\n    agent:\n      prompt: \"look around\"\n      tools: [\"{entry}\"]\n"
+        );
+        let report = judged(&yaml, &scoped());
+        assert!(
+            codes(&report).contains(&"NIKA-AUTH-012".to_owned()),
+            "{entry}: {:?}",
+            codes(&report)
+        );
+        let said = format!("{:?}", report.connections.connection_findings);
+        assert!(
+            said.contains("the task `look` starts the MCP server `*`"),
+            "{entry}: {said}"
+        );
+    }
+}
+
 /// The store rule reads a grant as the operator's machine does: `~/` against the operator's
 /// home, any letter case (a case-insensitive volume opens `KEYS/files` as `keys/files`), and
 /// the credential at its canonical path too (`/tmp` is `/private/tmp` on macOS). Its fix names

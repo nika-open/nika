@@ -405,49 +405,56 @@ fn store_reaches(
     out
 }
 
-/// Each `(task, server)` where a task names an MCP server: an `invoke:` of an
-/// `mcp:<server>/<tool>`, or an `agent:` tool entry under `mcp:` (a glob included, its server
-/// part as written). A stdio server runs in a jail that binds the whole project folder, read and
-/// write; telling a remote server apart takes the registry, which the caller reads.
+/// Each `(task, server)` where a task may start an MCP server: an `invoke:` of an
+/// `mcp:<server>/<tool>`, an `agent:` tool entry under `mcp:` (a glob included, its server part
+/// as written), and an `agent:` tool entry that may admit an `mcp:` tool without naming one
+/// (`**`, `*:**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
+/// project folder, read and write; telling a remote server apart takes the registry, which the
+/// caller reads. Check and run share this one scan.
 #[must_use]
 pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
-    let server = |tool: &str| {
-        let rest = tool.strip_prefix("mcp:")?;
-        Some(
-            rest.split_once('/')
-                .map_or(rest, |(server, _)| server)
-                .to_owned(),
-        )
-    };
     let mut out = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let tools: Vec<&str> = match &task.value.action {
-            nika_schema::raw::RawAction::Invoke(a) => {
-                a.tool().map(|t| t.value.as_str()).into_iter().collect()
-            }
-            nika_schema::raw::RawAction::Agent(a) => {
-                a.tools.iter().map(|t| t.value.as_str()).collect()
-            }
-            _ => Vec::new(),
+        let (tools, agent): (Vec<&str>, bool) = match &task.value.action {
+            RawAction::Invoke(a) => (
+                a.tool().map(|t| t.value.as_str()).into_iter().collect(),
+                false,
+            ),
+            RawAction::Agent(a) => (a.tools.iter().map(|t| t.value.as_str()).collect(), true),
+            _ => (Vec::new(), false),
         };
         out.extend(
-            tools
-                .into_iter()
-                .filter_map(server)
+            (tools.into_iter())
+                .filter_map(|tool| site_server(tool, agent))
                 .map(|s| (id.to_owned(), s)),
         );
     }
     out
 }
 
+/// The server part of one tool entry that may start an MCP server: the part of an
+/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an `agent:` entry outside
+/// `mcp:` that the runtime's whitelist matcher says may still admit an `mcp:` tool.
+fn site_server(tool: &str, agent: bool) -> Option<String> {
+    if let Some(rest) = tool.strip_prefix("mcp:") {
+        return Some(
+            rest.split_once('/')
+                .map_or(rest, |(server, _)| server)
+                .to_owned(),
+        );
+    }
+    (agent && nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:"))
+        .then(|| "*".to_owned())
+}
+
 /// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, read and
 /// write, and a `file` credential always sits in that folder: a workflow that starts one while
 /// the project declares a file credential, bound by this workflow or not, is refused. A remote
 /// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
-/// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`) may
-/// reach a stdio server and still counts, and so does every server when the registry was not
-/// read (no reach at all).
+/// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`, and
+/// the `*` of an agent entry such as `**` or `*:**`) may reach a stdio server and still counts,
+/// and so does every server when the registry was not read (no reach at all).
 fn mcp_beside_file(
     wf: &RawWorkflow,
     map: &ConnectionMap,

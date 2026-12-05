@@ -9,7 +9,7 @@
 //! connection lane judges the server's entry as the run does (`NIKA-MCP-007`), requires an exact
 //! grant of its host (`NIKA-AUTH-012`, the bare `*` does not count), records its binding, and arms
 //! the private-read leg of a tool with no declared role by the connection's `reads_private`. A
-//! server bound to no connection is judged as before.
+//! server bound to no connection is judged as before, its `url` by the same URL rules.
 //!
 //! Every source comes from the injected reader of the public composed-check door and an inline
 //! project file: no filesystem, no network, no MCP server.
@@ -300,6 +300,49 @@ fn a_bound_entry_breaking_the_url_rules_is_mcp_007() {
         !format!("{:?}", report.connections).contains("hunter2"),
         "{:?}",
         report.connections
+    );
+}
+
+/// The URL rules judge every remote entry, bound to a connection or not, as the run does before
+/// any request (`NIKA-MCP-007`): a bound entry whose `url` does not parse, and an unbound entry
+/// whose `url` carries userinfo or a query, are refused at check, and the `url` is never echoed.
+#[test]
+fn every_remote_entry_breaking_the_url_rules_is_mcp_007() {
+    let refused = |entry: &str| {
+        let registry = format!(r#"{{"mcp_servers_format":1,"servers":{{"s":{entry}}}}}"#);
+        let report = judged(
+            &calling("mcp:s/query", "\"mcp.example.com\""),
+            &registry,
+            &map_of(PROJECT),
+        );
+        assert!(report.connections.connection_bindings.is_empty());
+        assert!(
+            !format!("{:?}", report.connections).contains("hunter2"),
+            "{:?}",
+            report.connections
+        );
+        (lane_findings(&report).into_iter())
+            .map(|(code, task, detail)| (code.to_owned(), task.to_owned(), detail.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let refusal = |why: &str| {
+        vec![(
+            "NIKA-MCP-007".to_owned(),
+            "t".to_owned(),
+            format!("MCP server `s`: its `url` {why}"),
+        )]
+    };
+    assert_eq!(
+        refused(r#"{"url":"mcp.example.com/hunter2","connection":"api"}"#),
+        refusal("is not an absolute URL")
+    );
+    assert_eq!(
+        refused(r#"{"url":"https://user:hunter2@mcp.example.com/mcp"}"#),
+        refusal("carries userinfo: a credential reaches a server only through a connection")
+    );
+    assert_eq!(
+        refused(r#"{"url":"https://mcp.example.com/mcp?key=hunter2"}"#),
+        refusal("carries a query: a credential reaches a server only through a connection")
     );
 }
 

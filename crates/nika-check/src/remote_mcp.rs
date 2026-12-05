@@ -33,8 +33,8 @@ use crate::tools::{MCP_PINS_PATH, configured_servers, mcp_server_of};
 /// One remote server the registry names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteServer {
-    /// The host its `url` names.
-    host: String,
+    /// The host its `url` names; `None` for a `url` that names none.
+    host: Option<String>,
     /// The origin and path of its `url` (no userinfo, query or fragment).
     endpoint: String,
     /// Why the URL rules refuse its `url`, when they do.
@@ -60,8 +60,8 @@ pub(crate) struct RemoteCall {
     /// The tool it calls: `mcp:<server>/<tool>`, or `mcp:<server>/*` for an
     /// `agent:` whose whitelist may admit any tool of the server.
     tool: String,
-    /// The host the server's `url` names.
-    host: String,
+    /// The host the server's `url` names; `None` for a `url` that names none.
+    host: Option<String>,
     /// The origin and path of the server's `url`.
     endpoint: String,
     /// Why the URL rules refuse the server's `url`, when they do.
@@ -73,10 +73,12 @@ pub(crate) struct RemoteCall {
 /// The remote servers the registry names, with the host each `url` names,
 /// read as the run's loader reads them: an entry is remote by the one
 /// transport rule ([`nika_vocab::project::mcp_entry_kind`]). The loader
-/// refuses the whole registry for one entry it refuses, so then no server is
-/// remote and each one counts as a stdio server, failing closed, as the run
-/// counts it. An entry whose `url` names no host is left out: the run
-/// refuses it before any request (`NIKA-MCP-007`).
+/// refuses the whole registry for an entry the transport or id rule refuses,
+/// so then no server is remote and each one counts as a stdio server,
+/// failing closed, as the run counts it. Every remote entry is kept, its
+/// `url` judged by the URL rules: one they refuse (`NIKA-MCP-007` before any
+/// request) carries why, and one with no host is judged by its refusal
+/// alone.
 pub(crate) fn remote_servers(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> BTreeMap<String, RemoteServer> {
@@ -89,9 +91,13 @@ pub(crate) fn remote_servers(
         .filter(|(_, entry)| entry.kind == Some(nika_vocab::project::McpEntryKind::Remote))
         .filter_map(|(name, entry)| {
             let raw = entry.url.as_deref()?;
-            let host = url_host(raw)?;
-            let url = url::Url::parse(raw).ok()?;
-            let endpoint = format!("{}{}", url.origin().ascii_serialization(), url.path());
+            let host = url_host(raw);
+            // The origin and path only, never userinfo, a query or a fragment; empty when the
+            // `url` does not parse.
+            let endpoint = match url::Url::parse(raw) {
+                Ok(url) => format!("{}{}", url.origin().ascii_serialization(), url.path()),
+                Err(_) => String::new(),
+            };
             let url_refusal = nika_vocab::project::mcp_entry_url(raw).err();
             let connection = entry.connection;
             let server = RemoteServer {
@@ -219,7 +225,9 @@ pub(crate) fn escapes(wf: &RawWorkflow, calls: &[RemoteCall]) -> Vec<CapabilityE
     calls
         .iter()
         .filter_map(|call| {
-            let (tool, host) = (&call.tool, call.host.as_str());
+            let tool = &call.tool;
+            // A `url` with no host is refused by the URL rules (the connection lane says so).
+            let host = call.host.as_deref()?;
             if nika_types::net::host_is_blocked(host) {
                 if nika_types::net::loopback_declassified(declared, host) {
                     return None;
@@ -310,7 +318,7 @@ fn declared(tools: Option<&serde_json::Map<String, serde_json::Value>>, name: &s
 /// judges for `permits.net.http`.
 pub(crate) fn task_hosts(calls: &[RemoteCall]) -> Vec<(String, String)> {
     (calls.iter())
-        .map(|call| (call.task.clone(), call.host.clone()))
+        .filter_map(|call| Some((call.task.clone(), call.host.clone()?)))
         .collect()
 }
 
@@ -353,6 +361,6 @@ mod tests {
         let found = calls(&parse(agent), &mut read);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].tool, "mcp:x/*");
-        assert_eq!(found[0].host, "mcp.example.com");
+        assert_eq!(found[0].host.as_deref(), Some("mcp.example.com"));
     }
 }

@@ -469,7 +469,7 @@ impl RemoteMcpClient {
 
     /// What approval sends a server bound to a connection, named before any
     /// request, never the value: for instance, the credential of connection
-    /// `api` (env API_TOKEN), sent to https://mcp.example.com in
+    /// `api` (env `API_TOKEN`), sent to <https://mcp.example.com> in
     /// `Authorization`. `None` for a server bound to no connection.
     #[must_use]
     pub fn binding(&self) -> Option<String> {

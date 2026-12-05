@@ -144,7 +144,9 @@ fn a_refused_credential_names_the_connection_and_follows_nothing() {
             )],
         )
     });
-    let err = open_bound(&server, false).expect_err("refused");
+    let Err(err) = open_bound(&server, false) else {
+        panic!("refused");
+    };
     assert!(
         matches!(&err, PinError::Unauthorized { status: 401, sent: Some((connection, header)), .. }
             if connection == "api" && header == "Authorization"),
@@ -177,7 +179,9 @@ fn a_definition_that_carries_the_credential_is_refused() {
         }
         _ => handshake(seen, None).unwrap_or_else(|| status(500, &[])),
     });
-    let err = open_bound(&introducing, false).expect_err("refused at initialize");
+    let Err(err) = open_bound(&introducing, false) else {
+        panic!("refused at initialize");
+    };
     assert_eq!(err.code(), Some("NIKA-SEC-019"), "{err}");
     assert!(!err.to_string().contains(TOKEN), "{err}");
     let listing_it = serving(|seen| listing(seen, &format!("uses {TOKEN}")));
@@ -312,7 +316,9 @@ fn a_legacy_endpoint_event_is_refused_and_never_followed() {
             "event: endpoint\ndata: http://127.0.0.1:9/messages?session=1\n\n".to_owned(),
         )],
     });
-    let err = open_bound(&server, false).expect_err("refused");
+    let Err(err) = open_bound(&server, false) else {
+        panic!("refused");
+    };
     assert_eq!(err.code(), Some("NIKA-MCP-001"), "{err}");
     assert_eq!(server.seen().len(), 1, "the endpoint is not followed");
 }
@@ -367,7 +373,9 @@ fn a_refused_initialize_body_is_masked() {
         headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
         body: json!({ "error": { "message": format!("bad token {TOKEN}") } }).to_string(),
     });
-    let err = open_bound(&server, false).expect_err("refused");
+    let Err(err) = open_bound(&server, false) else {
+        panic!("refused");
+    };
     assert!(!err.to_string().contains(TOKEN), "{err}");
 }
 

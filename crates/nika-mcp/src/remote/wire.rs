@@ -265,10 +265,7 @@ impl<H: HttpPostDyn> Wire<H> {
         let Some(echo) = echo.filter(|echo| echo.found()) else {
             return Ok(());
         };
-        let said = echo
-            .release()
-            .unwrap_or_else(|refusal| Some(refusal))
-            .unwrap_or_default();
+        let said = echo.release().unwrap_or_else(Some).unwrap_or_default();
         // The release's own words up to its verdict: where, how often, in which forms.
         let found = said
             .split_once(" · ")

@@ -92,9 +92,11 @@ pub(crate) fn check_report(
     // `check()` resolves none): it may bring anything in, so it counts as
     // unresolved (NIK-273 · fail-closed), as an unreadable child does.
     let (calls, unresolved) = judged_calls(wf, &report.composed_calls);
-    // The MCP tool roles ride the report the same way: declared roles only
-    // ADD legs, so an honest report's lanes equal these, and a report that
-    // lists no role is judged as the bytes alone show it.
+    // The MCP tool roles ride the report the same way, so an honest report's
+    // lanes equal these. A declared role mostly ADDS legs, but on a remote
+    // server bound to a connection it also decides leg ①, so a role this gate
+    // takes from the report can remove a leg the connection's default arms:
+    // the run trusts the report's roles here, as it trusts its reaches.
     let trifecta = match nika_check::analyze(wf) {
         Ok(a) => nika_check::trifecta::scan_trifecta_with_readers(
             wf,
@@ -152,7 +154,10 @@ fn judged_connections(
 ) -> Result<(Option<RawWorkflow>, nika_check::ConnectionLane), RuntimeError> {
     // The remote MCP servers the tasks reach ride the report, as the declared MCP tool roles do:
     // this gate reads no registry, so it judges the lane over the reaches the check read. A report
-    // that lists none is judged as the bytes and the project file alone show it.
+    // that lists none is judged as the bytes and the project file alone show it, so a report that
+    // leaves a reach out leaves out its binding and its private-read leg too. The run sends no
+    // credential to a remote MCP server yet; before it does, each reach is checked against the
+    // plane's own registry.
     let lane =
         nika_check::connection_lane_reaching(wf, connections, &report.connections.mcp_reaches);
     if lane != report.connections {

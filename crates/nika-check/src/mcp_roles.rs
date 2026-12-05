@@ -18,9 +18,13 @@
 //! - an empty list · the operator declared the tool does neither.
 //! - no `roles` key · nobody declared anything: the role is UNKNOWN.
 //!
-//! A declared role only ADDS a leg. An unknown role arms nothing more than
-//! before, and the lane says so in a `mcp-roles` hint: the verdict then
-//! covers the declared boundary and not what that tool reads or sends.
+//! A declared role adds the legs it names. On a remote server bound to a
+//! project connection, it also decides the private-read leg, which the
+//! connection's `reads_private` arms by default (ADR-158 §6): there a
+//! declared role, the empty list included, can REMOVE leg ①. An unknown
+//! role arms nothing more than before on any other server, and the lane says
+//! so in a `mcp-roles` hint: the verdict then covers the declared boundary
+//! and not what that tool reads or sends.
 //!
 //! This crate reads no file. The composed check injects the reader, and the
 //! roles it found ride [`crate::CheckReport::mcp_tool_roles`] so a gate that

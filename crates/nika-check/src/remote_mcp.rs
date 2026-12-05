@@ -14,8 +14,7 @@
 //! A server bound to a connection is judged the same way, and the connection
 //! lane judges its connection besides ([`reaches`] hands it each server a
 //! task reaches): the entry (`NIKA-MCP-007`), an exact grant of the host
-//! (`NIKA-AUTH-012`), the binding and the private-read leg. A hint says that
-//! a run refuses such a call until its credential is sent (`mcp-connection`).
+//! (`NIKA-AUTH-012`), the binding and the private-read leg.
 //!
 //! The registry is read through the injected reader (this crate reads no
 //! file): an unreadable registry names no remote server, and a call to a
@@ -240,29 +239,6 @@ pub(crate) fn escapes(wf: &RawWorkflow, calls: &[RemoteCall]) -> Vec<CapabilityE
                 );
                 escape(call, detail, Some(grant(&call.task, host)), false)
             })
-        })
-        .collect()
-}
-
-/// The advice beside each call that reaches a server bound to a connection
-/// (`mcp-connection`): a run reaches only a remote server with no connection
-/// today, so it refuses that call before any request. Advice, never a
-/// refusal: the check judges the call's host as for any remote server.
-pub(crate) fn connection_hints(calls: &[RemoteCall]) -> Vec<crate::hints::Hint> {
-    (calls.iter())
-        .filter_map(|call| {
-            let name = call.connection.as_deref()?;
-            Some(crate::hints::hint(
-                "mcp-connection",
-                &call.task,
-                format!(
-                    "`{}` reaches MCP server `{}`, which is bound to connection `{name}`: a run \
-                     reaches only a remote server with no connection today, so it refuses this \
-                     call (NIKA-MCP-001) and sends nothing until the connection's credential \
-                     is sent",
-                    call.tool, call.server
-                ),
-            ))
         })
         .collect()
 }

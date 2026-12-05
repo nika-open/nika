@@ -439,10 +439,6 @@ pub(crate) fn check_with(
     // A remote MCP server's host is a `net.http` effect of every call that reaches it (ADR-158
     // §6), judged as a literal fetch to that host is.
     (report.capability_escapes).extend(crate::remote_mcp::escapes(wf, &remote));
-    // Beside it, advice that never blocks: a server bound to a connection, which a run refuses.
-    report
-        .hints
-        .extend(crate::remote_mcp::connection_hints(&remote));
     // And the tools approved with no declared role: the trifecta row does not cover them.
     report
         .hints

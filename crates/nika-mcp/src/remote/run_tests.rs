@@ -703,3 +703,36 @@ fn ending_a_run_leaves_a_busy_session_to_its_call() {
     assert_eq!(deletes(&server) - before, 1, "ended once, after its call");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The plane reads the registry and the pins once, on first use, before any server starts,
+/// and decides from that snapshot for the whole run: a pins file or a registry rewritten
+/// afterwards changes nothing the run reads.
+#[test]
+fn the_plane_reads_the_registry_and_pins_once_for_the_run() {
+    let dir = project_at("snapshot", "https://mcp.example.com/mcp");
+    let config = McpServerConfig::remote("hosted", "https://mcp.example.com/mcp");
+    approve_server(&config, &Listed, &dir, 1_700_000_000).expect("approved");
+    let plane = McpToolPlane::lazy(&dir);
+    let names = |plane: &McpToolPlane| -> Vec<String> {
+        plane.tool_defs().into_iter().map(|def| def.name).collect()
+    };
+    let before = names(&plane);
+    assert_eq!(before, ["mcp:hosted/search"]);
+    std::fs::write(
+        dir.join(crate::pin::PINS_PATH),
+        r#"{"mcp_pins_format":1,"servers":{}}"#,
+    )
+    .expect("the pins rewritten");
+    std::fs::write(
+        dir.join(SERVERS_PATH),
+        r#"{"mcp_servers_format":1,"servers":{}}"#,
+    )
+    .expect("the registry rewritten");
+    assert_eq!(names(&plane), before, "the snapshot holds");
+    assert_eq!(
+        names(&McpToolPlane::lazy(&dir)),
+        Vec::<String>::new(),
+        "a new plane reads the files as they are now"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

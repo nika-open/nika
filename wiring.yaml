@@ -456,7 +456,7 @@ capabilities:
   # crates/nika-harness/src/client/image_requests/tests.rs
   - id: access.seat.image-request-verbatim
     kind: access-seat
-    declared_at: crates/nika-kernel-ai/src/harness/image_request.rs:366
+    declared_at: crates/nika-kernel-ai/src/harness/image_request.rs:371
     shipped_when: "--features access-harness"
     reachable_by: "nika run F --access codex or antigravity, with agent.images declared, then nika trace"
     proven_by: rust

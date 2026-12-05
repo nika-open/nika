@@ -152,8 +152,9 @@ no redirect followed and at most 16 MiB per answer. Opening a session (the
 handshake and the whole listing) takes at most 60 s, and a stopped run
 abandons it. The run ends each remote session it opened with one `DELETE`
 (bounded at 2 s) when it ends, after a stop or a failure too, all sessions
-together; the session id never reaches an event, the trace or an error, and becomes
-`***` in any text the server sends. A server bound to a project connection
+together; the session id never reaches an event, the trace or an error, and an id of
+8 characters or more becomes `***` in any text the server sends, as written or with
+the escapes a JSON string gives it. A server bound to a project connection
 (`"connection": "api"` beside its `url`) gets the connection's credential on
 every request, the `mcp` presentation's header and scheme applied, sent to
 the connection's origin only, with its literal headers; a credential that

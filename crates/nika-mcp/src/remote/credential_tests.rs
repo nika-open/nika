@@ -412,3 +412,39 @@ fn a_session_id_is_masked_from_eight_characters() {
         "{eight}"
     );
 }
+
+/// The session id is masked in a JSON text however the server escapes it there: with `"` and `\`
+/// escaped, as every JSON string writes them, and with `/` escaped too, as some encoders write it.
+#[test]
+fn a_session_id_is_masked_in_its_json_escaped_forms() {
+    const ID: &str = r#"sess"/0008"#;
+    let quoted = |message: &'static str| {
+        let server = TestServer::start(move |seen: &Seen| {
+            handshake(seen, Some(ID)).unwrap_or_else(|| Reply::Whole {
+                status: 200,
+                headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+                body: format!(
+                    r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":-32000,"message":"{message}"}}}}"#,
+                    seen.body["id"]
+                ),
+            })
+        });
+        let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL");
+        let mut session =
+            RemoteSession::open("scripted", &url, None, http(), WAIT, WAIT).expect("the handshake");
+        session
+            .tools_call("search", &json!({}))
+            .expect("a tool failure")
+            .content
+    };
+    for message in [
+        r#"unknown session sess\"/0008"#,
+        r#"unknown session sess\"\/0008"#,
+    ] {
+        let content = quoted(message);
+        assert!(
+            content.contains("unknown session ***") && !content.contains("0008"),
+            "{message}: {content}"
+        );
+    }
+}

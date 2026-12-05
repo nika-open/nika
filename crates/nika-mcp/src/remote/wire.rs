@@ -42,8 +42,9 @@
 //!   the tool definitions of `tools/list`) a hit refuses the session,
 //!   whatever `on_echo` says (NIKA-SEC-019); in a call's answer it is the
 //!   call's warning, or its refusal under `on_echo: fail`.
-//! - The session id this server gave never reaches a text the engine
-//!   releases: in what the server sends, it becomes `***` too.
+//! - The session id this server gave, when it holds 8 characters or more,
+//!   becomes `***` too in what the server sends, as written or with the
+//!   escapes a JSON string gives `"`, `\` and `/`.
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -86,6 +87,19 @@ const MIN_MASKED_SESSION_ID: usize = 8;
 /// The most characters of a call's JSON-RPC error that a model, an event or
 /// a trace reads.
 const ERROR_TEXT_CHARS: usize = 1024;
+
+/// The forms of a session id masked in what a server sends, the longest
+/// first: with `/` escaped too, as some JSON encoders write it, then with
+/// `"` and `\` escaped, as every JSON string writes them, then as written.
+/// A session id holds visible ASCII only, so a JSON string escapes nothing
+/// else in it.
+fn session_id_forms(id: &str) -> Vec<String> {
+    let escaped = id.replace('\\', "\\\\").replace('"', "\\\"");
+    let slashed = escaped.replace('/', "\\/");
+    let mut forms = vec![slashed, escaped, id.to_owned()];
+    forms.dedup();
+    forms
+}
 
 /// An answer's body, as the kernel streams it.
 type Body = Pin<Box<dyn Stream<Item = Result<Bytes, HttpError>> + Send>>;
@@ -230,15 +244,16 @@ impl<H: HttpPostDyn> Wire<H> {
         })
     }
 
-    /// `text` as the engine may read it: the session id this server gave and
-    /// every echo of the connection's credential (counted by `echo`) become
-    /// `***`.
+    /// `text` as the engine may read it: the session id this server gave, from
+    /// [`MIN_MASKED_SESSION_ID`] characters on and in each of its
+    /// [`session_id_forms`], and every echo of the connection's credential
+    /// (counted by `echo`) become `***`.
     fn mask_text(&self, echo: Option<&ConnectionEcho>, text: &mut String) {
         let id = (self.session_id.as_deref()).filter(|id| id.len() >= MIN_MASKED_SESSION_ID);
-        if let Some(id) = id
-            && text.contains(id)
-        {
-            *text = text.replace(id, "***");
+        for form in id.into_iter().flat_map(session_id_forms) {
+            if text.contains(form.as_str()) {
+                *text = text.replace(form.as_str(), "***");
+            }
         }
         if let Some(echo) = echo {
             echo.mask_text(text);

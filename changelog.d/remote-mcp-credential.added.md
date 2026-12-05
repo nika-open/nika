@@ -12,12 +12,13 @@
   tool definitions refuses the server whatever `on_echo` says
   (`NIKA-SEC-019`), at approve and at every connect; an echo in a call's
   answer becomes `***` with a warning, or fails the call under
-  `on_echo: fail` (`NIKA-SEC-019`). The session id becomes `***` in any
-  text the server sends. `nika mcp approve` names the binding before any
-  request (the connection, its store, its origin and its header, never the
-  value), asks on a terminal or needs `--yes`, and only then reads the
-  credential; its receipt reads `remote <url> · connection api (env
-  API_TOKEN) · Authorization`. TRIFECTA names what armed its private-read
+  `on_echo: fail` (`NIKA-SEC-019`). A session id of 8 characters or more
+  becomes `***` in any text the server sends, as written or with the
+  escapes a JSON string gives it. `nika mcp approve` names the binding
+  before any request (the connection, its store, its origin and its
+  header, never the value), asks on a terminal or needs `--yes`, and only
+  then reads the credential; its receipt reads `remote <url> · connection
+  api (env API_TOKEN) · Authorization`. TRIFECTA names what armed its private-read
   leg: a connection's default or a role declared at approve. Only the
   root workflow binds a connection: a child workflow that reaches a server
   bound to a connection is refused at check (`NIKA-AUTH-012`), and so is a

@@ -559,6 +559,34 @@ fn the_roles_hint_names_the_connection_default_for_a_bound_server() {
     );
 }
 
+/// On a remote server bound to no connection, the same hint says the TRIFECTA row reads an
+/// approved tool with no declared role as egress all the same, and judges no private read.
+#[test]
+fn the_roles_hint_names_egress_for_an_unbound_remote_server() {
+    let pins = r#"{"mcp_pins_format":1,"servers":{"docs":{"pinned_at":"t","tools":{
+        "read":{"pin":"blake3:00","description":"","inputSchema":{}}}}}}"#;
+    let report = check_composed_connected(
+        &parsed(&calling("mcp:docs/read", "\"mcp.example.com\"")),
+        "wf.nika",
+        &mut reader(REGISTRY, pins),
+        &map_of(PROJECT),
+    );
+    let advice: Vec<&str> = (report.hints.iter())
+        .filter(|hint| hint.kind == "mcp-roles")
+        .map(|hint| hint.advice.as_str())
+        .collect();
+    assert_eq!(advice.len(), 1, "{advice:?}");
+    assert!(
+        advice[0].starts_with(
+            "`mcp:docs/read` is approved with no declared role, so the TRIFECTA row reads it as \
+             egress (a remote tool), and does not judge what it reads (a tool's effects are \
+             server-side, outside `permits:`) · declare it once"
+        ),
+        "{}",
+        advice[0]
+    );
+}
+
 /// A server part that holds a glob counts beside a file credential, whatever servers it may
 /// match: here every server it could reach is remote, and a server whose name is the glob itself
 /// is no server the registry admits.

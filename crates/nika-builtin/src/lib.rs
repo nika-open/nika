@@ -76,6 +76,7 @@ use nika_kernel::runtime::tool_executor::{
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
 pub use image::ImageKeys;
 pub use live::LiveInspect;
+pub use net_echo::ConnectionEcho;
 pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
 pub use tts::{SpeechFuture, SpeechRunner, SystemSynth, SystemVoice, TtsKeys};
 pub use write_origins::{CreatedFile, WriteOrigin, WriteOrigins};

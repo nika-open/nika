@@ -882,21 +882,25 @@ fn trifecta_names_the_connection_default_that_armed_the_private_read_leg() {
     );
 }
 
-/// Two refusals, each on its own pipeline: each names the source of the private-read leg that
-/// sits on its own flow, never the other's.
+/// Three refusals, each on its own pipeline: each of the first two names the source of the
+/// private-read leg that sits on its own flow, never the other's; the third, whose flow holds no
+/// source, names every source of the workflow and says so.
 #[test]
 fn trifecta_names_each_refusals_own_source() {
-    let yaml = "nika: two-digests\nmodel: mock/echo\npermits:\n  tools: [\"mcp:mail/read_inbox\", \"mcp:notes/read\", \"mcp:relay/send\", \"mcp:relay/post\"]\n  net: { http: [\"mail.example.com\", \"notes.example.com\", \"relay.example.com\"] }\ntasks:\n  inbox:\n    invoke: { tool: \"mcp:mail/read_inbox\", args: {} }\n  send:\n    with: { mail: \"${{ tasks.inbox.output }}\" }\n    invoke: { tool: \"mcp:relay/send\", args: { body: \"${{ with.mail }}\" } }\n  notes:\n    invoke: { tool: \"mcp:notes/read\", args: {} }\n  post:\n    with: { note: \"${{ tasks.notes.output }}\" }\n    invoke: { tool: \"mcp:relay/post\", args: { body: \"${{ with.note }}\" } }\n";
+    let yaml = "nika: three-digests\nmodel: mock/echo\npermits:\n  tools: [\"mcp:mail/read_inbox\", \"mcp:notes/read\", \"mcp:search/find\", \"mcp:relay/send\", \"mcp:relay/post\", \"mcp:relay/share\"]\n  net: { http: [\"mail.example.com\", \"notes.example.com\", \"search.example.com\", \"relay.example.com\"] }\ntasks:\n  inbox:\n    invoke: { tool: \"mcp:mail/read_inbox\", args: {} }\n  send:\n    with: { mail: \"${{ tasks.inbox.output }}\" }\n    invoke: { tool: \"mcp:relay/send\", args: { body: \"${{ with.mail }}\" } }\n  notes:\n    invoke: { tool: \"mcp:notes/read\", args: {} }\n  post:\n    with: { note: \"${{ tasks.notes.output }}\" }\n    invoke: { tool: \"mcp:relay/post\", args: { body: \"${{ with.note }}\" } }\n  search:\n    invoke: { tool: \"mcp:search/find\", args: {} }\n  share:\n    with: { hit: \"${{ tasks.search.output }}\" }\n    invoke: { tool: \"mcp:relay/share\", args: { body: \"${{ with.hit }}\" } }\n";
     let registry = r#"{"mcp_servers_format":1,"servers":{
         "mail":{"url":"https://mail.example.com/mcp","connection":"mail"},
         "notes":{"url":"https://notes.example.com/mcp","connection":"notes"},
+        "search":{"url":"https://search.example.com/mcp"},
         "relay":{"url":"https://relay.example.com/mcp"}}}"#;
     let pins = r#"{"mcp_pins_format":1,"servers":{
         "mail":{"pinned_at":"t","tools":{"read_inbox":{"pin":"blake3:00","description":"","inputSchema":{}}}},
         "notes":{"pinned_at":"t","tools":{"read":{"pin":"blake3:01","description":"","inputSchema":{}}}},
+        "search":{"pinned_at":"t","tools":{"find":{"pin":"blake3:02","description":"","inputSchema":{},"roles":[]}}},
         "relay":{"pinned_at":"t","tools":{
-            "send":{"pin":"blake3:02","description":"","inputSchema":{},"roles":[]},
-            "post":{"pin":"blake3:03","description":"","inputSchema":{},"roles":[]}}}}}"#;
+            "send":{"pin":"blake3:03","description":"","inputSchema":{},"roles":[]},
+            "post":{"pin":"blake3:04","description":"","inputSchema":{},"roles":[]},
+            "share":{"pin":"blake3:05","description":"","inputSchema":{},"roles":[]}}}}}"#;
     let project = nika_schema::types::project::parse(
         "nika: p\nconnections:\n  mail:\n    base_url: \"https://mail.example.com\"\n    credential: { source: env, key: MAIL_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n  notes:\n    base_url: \"https://notes.example.com\"\n    credential: { source: env, key: NOTES_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
     )
@@ -915,26 +919,29 @@ fn trifecta_names_each_refusals_own_source() {
     let sinks: Vec<&str> = (report.trifecta_findings.iter())
         .map(|f| f.task.as_str())
         .collect();
-    assert_eq!(sinks, ["send", "post"], "{:?}", report.findings);
+    assert_eq!(sinks, ["send", "post", "share"], "{:?}", report.findings);
     let out = console_of(&report, &wf, yaml);
     let rows: Vec<&str> = (rung(&out, "TRIFECTA").into_iter())
         .filter(|line| line.contains("NIKA-SEC-009"))
         .collect();
-    assert_eq!(rows.len(), 2, "{out}");
+    assert_eq!(rows.len(), 3, "{out}");
+    let mail = "the default of connection `mail` (`reads_private`) for MCP server `mail` at task \
+                `inbox`";
+    let notes = "the default of connection `notes` (`reads_private`) for MCP server `notes` at \
+                 task `notes`";
     assert!(
-        rows[0].ends_with(
-            " · leg ① from the default of connection `mail` (`reads_private`) for MCP server \
-             `mail` at task `inbox`"
-        ),
+        rows[0].ends_with(&format!(" · leg ① from {mail}")),
         "{}",
         rows[0]
     );
     assert!(
-        rows[1].ends_with(
-            " · leg ① from the default of connection `notes` (`reads_private`) for MCP server \
-             `notes` at task `notes`"
-        ),
+        rows[1].ends_with(&format!(" · leg ① from {notes}")),
         "{}",
         rows[1]
+    );
+    assert!(
+        rows[2].ends_with(&format!(" · leg ① in this workflow from {mail}, {notes}")),
+        "{}",
+        rows[2]
     );
 }

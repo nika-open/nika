@@ -136,25 +136,26 @@ fn guarded_by(report: &CheckReport) -> Option<String> {
 }
 
 /// The sources of the private-read leg one refusal names, at its egress `task` and the ingress
-/// `source` that reaches it: those that sit at one of the two, or every source when none does,
-/// since the leg is read off the whole workflow. Empty when nothing beyond `permits.fs.read`
-/// armed it.
+/// `source` that reaches it: those that sit at one of the two (`leg ① from`), or every source
+/// when none does (`leg ① in this workflow from`), since the leg is read off the whole
+/// workflow. Empty when nothing beyond `permits.fs.read` armed it.
 fn named_for(sources: &[(Option<String>, String)], task: &str, source: Option<&str>) -> String {
     let on_flow = |at: &Option<String>| {
         at.as_deref()
             .is_some_and(|at| at == task || Some(at) == source)
     };
-    let mut named: Vec<&str> = (sources.iter())
+    let on_this: Vec<&str> = (sources.iter())
         .filter(|(at, _)| on_flow(at))
         .map(|(_, text)| text.as_str())
         .collect();
-    if named.is_empty() {
-        named = sources.iter().map(|(_, text)| text.as_str()).collect();
+    if !on_this.is_empty() {
+        return format!(" · leg ① from {}", on_this.join(", "));
     }
-    if named.is_empty() {
+    let every: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
+    if every.is_empty() {
         return String::new();
     }
-    format!(" · leg ① from {}", named.join(", "))
+    format!(" · leg ① in this workflow from {}", every.join(", "))
 }
 
 /// What armed the private-read leg beyond `permits.fs.read` (ADR-158 §9), each with the task it

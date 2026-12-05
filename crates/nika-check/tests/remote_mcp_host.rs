@@ -171,17 +171,17 @@ fn infer_permits_grants_the_host_of_each_remote_server_called() {
     assert!(!pure.contains("mcp.example.com"), "{pure}");
 }
 
-/// A private read through a stdio tool, a send through another tool. The
-/// send is declared inert at approve: on a stdio server the trifecta stays
-/// incomplete and the file passes; on a remote server the send leaves the
-/// machine whatever was declared, and the file is refused (NIKA-SEC-009).
+/// A private read through a stdio tool, a send through another tool, and no
+/// `permits.net.http`, so no grant arms the egress leg. The send is declared
+/// inert at approve: on a stdio server the trifecta stays incomplete and the
+/// file passes; on a remote server the send leaves the machine whatever was
+/// declared, and the file is refused (NIKA-SEC-009).
 #[test]
 fn a_remote_tool_is_egress_whatever_its_declared_role() {
     let mail = r#"nika: mail-digest
 model: mock/echo
 permits:
   tools: ["mcp:mail/read_inbox", "mcp:relay/send"]
-  net: { http: ["relay.example.com"] }
 tasks:
   inbox:
     invoke:

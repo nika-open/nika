@@ -75,6 +75,9 @@ pub(crate) fn calls(
     wf: &RawWorkflow,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Vec<RemoteCall> {
+    if !reaches_mcp(wf) {
+        return Vec::new();
+    }
     let servers = remote_servers(read);
     if servers.is_empty() {
         return Vec::new();
@@ -113,6 +116,21 @@ pub(crate) fn calls(
         }
     }
     out
+}
+
+/// Whether a task of `wf` may call an MCP tool: an `invoke:` of one, or an
+/// `agent:` whose whitelist may admit one. A workflow that calls none never
+/// reads the registry.
+fn reaches_mcp(wf: &RawWorkflow) -> bool {
+    wf.tasks.iter().any(|task| match &task.value.action {
+        RawAction::Invoke(invoke) => invoke
+            .tool()
+            .is_some_and(|tool| mcp_server_of(&tool.value).is_some()),
+        RawAction::Agent(agent) => {
+            crate::trifecta::agent_whitelist(&agent.tools).may_admit_prefixed("mcp:")
+        }
+        _ => false,
+    })
 }
 
 /// The escapes of `calls` against `wf`'s declared boundary, each judged as a

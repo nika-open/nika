@@ -251,10 +251,10 @@ fn infer_permits_never_grants_a_loopback_server_and_says_why() {
 }
 
 /// A server bound to a connection is judged as any remote server, its
-/// connection besides, and the check says, as advice, that a run refuses it
-/// until its credential is sent; an anonymous server gets no such word.
+/// connection besides, and a run reaches it with the credential: no advice
+/// says otherwise.
 #[test]
-fn a_connection_bound_server_is_judged_and_a_hint_says_a_run_refuses_it() {
+fn a_connection_bound_server_is_judged_and_reached() {
     let registry = r#"{"mcp_servers_format":1,"servers":{
         "bound":{"url":"https://mcp.example.com/mcp","connection":"api"}}}"#;
     let source = "nika: bound\npermits:\n  tools: [\"mcp:bound/search\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  search:\n    invoke: { tool: \"mcp:bound/search\" }\n";
@@ -270,31 +270,12 @@ fn a_connection_bound_server_is_judged_and_a_hint_says_a_run_refuses_it() {
     );
     assert!(report.is_clean(), "{:#?}", report.findings);
     assert_eq!(report.connections.connection_bindings.len(), 1);
-    let hints: Vec<_> = (report.hints.iter())
-        .filter(|hint| hint.kind == "mcp-connection")
-        .collect();
-    assert_eq!(hints.len(), 1, "{hints:?}");
-    assert_eq!(hints[0].task, "search");
     assert!(
-        hints[0].advice.contains("connection `api`") && hints[0].advice.contains("NIKA-MCP-001"),
-        "{}",
-        hints[0].advice
-    );
-    let anonymous = composed(&SEARCH.replace("api.other.com", "mcp.example.com"));
-    assert!(
-        !anonymous
+        !report
             .hints
             .iter()
             .any(|hint| hint.kind == "mcp-connection"),
-        "{:?}",
-        anonymous.hints
-    );
-    let unbound =
-        composed("nika: bare\ntasks:\n  search:\n    invoke: { tool: \"mcp:hosted/search\" }\n");
-    assert!(
-        !unbound
-            .hints
-            .iter()
-            .any(|hint| hint.kind == "mcp-connection")
+        "a run reaches a bound server: no hint says otherwise: {:?}",
+        report.hints
     );
 }

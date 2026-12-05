@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use nika_kernel::CancelCtx;
 use nika_kernel::http::HttpPostDyn;
 use nika_kernel::tool_executor::StopOutcome;
+use nika_runtime::McpConnection;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -97,7 +98,7 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     pub(crate) fn open(
         server: &str,
         url: &url::Url,
-        connection: Option<String>,
+        connection: Option<McpConnection>,
         http: H,
         timeout: Duration,
         call_timeout: Duration,
@@ -110,6 +111,9 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     /// handshake (`initialize` at 2025-11-25 · `notifications/initialized`),
     /// within `bounds` (the connect, and each `tools/call`), watching `stop`
     /// during the handshake: a stopped run abandons a connect still under way.
+    /// Every request of a session bound to a `connection` carries its
+    /// credential and its literal headers, and every answer passes its echo
+    /// scan.
     ///
     /// # Errors
     ///
@@ -126,7 +130,7 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
     pub(crate) fn open_until(
         server: &str,
         url: &url::Url,
-        connection: Option<String>,
+        connection: Option<McpConnection>,
         http: H,
         bounds: Bounds,
         stop: Option<&CancelCtx>,

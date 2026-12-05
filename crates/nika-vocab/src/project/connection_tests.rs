@@ -5,7 +5,7 @@
 
 use super::{
     Connection, ConnectionBinding, ConnectionCredential, ConnectionPathError, EchoPolicy,
-    McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
+    McpEntryFields, McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
     is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, mcp_entry_url, parse,
 };
 
@@ -485,12 +485,22 @@ fn the_binding_line_names_the_mcp_server() {
 /// beside `url` only; a server id is `[a-z0-9][a-z0-9-]*`.
 #[test]
 fn an_mcp_entry_declares_exactly_one_transport() {
+    let fields = |set: &[&str]| {
+        let mut out = McpEntryFields::new();
+        out.command = set.contains(&"command");
+        out.url = set.contains(&"url");
+        out.args = set.contains(&"args");
+        out.network = set.contains(&"network");
+        out.connection = set.contains(&"connection");
+        out
+    };
+    assert_eq!(McpEntryFields::new(), McpEntryFields::default());
     assert_eq!(
-        mcp_entry_kind("srv", &["command", "args", "network"]),
+        mcp_entry_kind("srv", fields(&["command", "args", "network"])),
         Ok(McpEntryKind::Stdio)
     );
     assert_eq!(
-        mcp_entry_kind("hosted", &["url", "connection"]),
+        mcp_entry_kind("hosted", fields(&["url", "connection"])),
         Ok(McpEntryKind::Remote)
     );
     for (set, rule) in [
@@ -503,7 +513,7 @@ fn an_mcp_entry_declares_exactly_one_transport() {
             "sets `connection` on a `command` entry",
         ),
     ] {
-        let refused = mcp_entry_kind("x", set).expect_err(rule);
+        let refused = mcp_entry_kind("x", fields(set)).expect_err(rule);
         assert!(
             refused.starts_with(&format!("server `x` {rule}")),
             "{refused}"

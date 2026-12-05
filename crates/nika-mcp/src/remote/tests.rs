@@ -22,7 +22,9 @@ use super::test_server::{
     status,
 };
 use super::{RemoteMcpClient, RemoteSession, http_config, vet_entry, vet_url};
-use crate::client::{McpServerConfig, SERVERS_PATH, approve_server, connect_verified};
+use crate::client::{
+    McpServerConfig, SERVERS_PATH, ToolsListDyn, approve_server, connect_verified,
+};
 use crate::dispatch::McpToolPlane;
 use crate::pin::{PINS_PATH, PinError};
 use crate::session::{CallOutcome, McpSessionDyn};
@@ -1123,8 +1125,9 @@ connections:
 /// Each connection rule refuses with NIKA-MCP-007 before any request: an
 /// undeclared connection, one with no `mcp` presentation, one that sets a
 /// transport header (`_` read as `-`), one on another origin. A bound entry
-/// that passes them is refused honestly (its credential is not sent yet);
-/// the base path need not be kept, and a default port is the same origin.
+/// that passes them is admitted, its binding named and its credential read
+/// only on request; the base path need not be kept, and a default port is
+/// the same origin.
 #[test]
 fn every_connection_rule_is_mcp_007_before_any_request() {
     let dir = project();
@@ -1160,11 +1163,30 @@ fn every_connection_rule_is_mcp_007_before_any_request() {
     let bound = entry("https://MCP.example.com:443/mcp", "api");
     let vetted = vet_entry(&bound, &connections).expect("the bound entry fits its connection");
     assert_eq!(vetted.as_str(), "https://mcp.example.com/mcp");
-    let err = RemoteMcpClient::for_project(&bound, &dir)
-        .err()
-        .expect("bound");
-    assert_eq!(err.code(), Some("NIKA-MCP-001"));
-    assert!(err.to_string().contains("connection `api`"), "{err}");
+    let mut client = RemoteMcpClient::for_project(&bound, &dir)
+        .expect("a bound entry is admitted, its credential not read yet");
+    assert_eq!(
+        client.binding().as_deref(),
+        Some(
+            "the credential of connection `api` (env NIKA_REMOTE_TEST_TOKEN), sent to \
+             https://mcp.example.com in `Authorization`"
+        )
+    );
+    assert_eq!(
+        client.confinement().as_deref(),
+        Some(
+            "remote https://mcp.example.com/mcp · connection api (env NIKA_REMOTE_TEST_TOKEN) · \
+             Authorization"
+        )
+    );
+    let err = client
+        .resolve_credential()
+        .expect_err("the variable is not set");
+    assert_eq!(err.code(), Some("NIKA-VAR-001"), "{err}");
+    assert!(
+        err.to_string().contains("(env NIKA_REMOTE_TEST_TOKEN)"),
+        "{err}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1258,7 +1280,7 @@ fn approve_writes_a_pin_whose_identity_is_the_url() {
     );
     assert!(
         out.content
-            .contains("is not reached by a run yet: no run lent the plane a network boundary"),
+            .contains("is not reached by this run: no run lent the plane a network boundary"),
         "{}",
         out.content
     );

@@ -279,10 +279,23 @@ unreadable registry or lockfile unread (unreadable).
   (`NIKA-SEC-004`, `NIKA-AUTH-006` with no `permits:` block, `NIKA-SEC-005` on the floor);
   `nika check --infer-permits` grants the host (never a host the SSRF floor refuses, a loopback
   one included: a note says so); the trifecta counts every remote tool as egress whatever role
-  was declared for it, and as untrusted ingress, as every MCP tool. A call to a server bound to
-  a connection gets an advisory `mcp-connection` hint: a run refuses it.
-- **Not yet** · a connection-bound server is refused (`NIKA-MCP-001`) until its credential is
-  sent and its definitions pass the echo scan.
+  was declared for it, and as untrusted ingress, as every MCP tool. A server bound to a
+  connection is judged by the connection lane (its entry, the exact grant of its host, its
+  binding, the private-read leg its tools arm).
+- **A connection's credential** · a run lends the plane the call of each server its check bound
+  (`McpRunScope::connections`, by server). The connector sends a bound entry only that call,
+  judged before any request (the connection the entry names, its origin, none of the transport's
+  headers); an unresolved credential is `NIKA-VAR-001`. Every POST and the `DELETE` carry it in
+  `HttpRequest::credential`, beside the connection's literal headers. Every text the server
+  sends passes `nika_builtin::ConnectionEcho` before anything reads it (header values, a JSON
+  body, each SSE event, a refusal's body): an echo in `initialize` or `tools/list` refuses the
+  session whatever `on_echo` says, one in a call's answer is masked with the call's warning
+  (`CallOutcome::warning`, then `ToolResult::warning`), or refused under `on_echo: fail`
+  (`NIKA-SEC-019`). A `401`/`403` names the connection and its header. A session id of 8
+  characters or more becomes `***` in every server text, as written and with `\"`, `\\` and
+  `\/`, longest first, after the credential's echo scan. `RemoteMcpClient` names the binding
+  before any request (`binding`) and resolves the credential only when asked
+  (`resolve_credential`), after the operator's consent.
 
 ## 5. The 12 gates (readiness map)
 

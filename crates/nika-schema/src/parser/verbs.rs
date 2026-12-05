@@ -706,7 +706,7 @@ fn parse_decode(
 ///
 /// The entries are globs (`nika:*` · `mcp:browser/*`), optionally negated
 /// (`!mcp:x`); a colon-less pattern (`*` · `**`) names no namespace and is
-/// legal (it matches nothing namespaced · least-privilege). But a glob
+/// legal (`*` matches no namespaced tool, `**` matches every tool). But a glob
 /// that DOES name a namespace must name a v1 one — this is what catches a
 /// `agent:compose` left over from before `nika:compose` (the compose
 /// intrinsic moved into the closed `nika:` set · ADR-096).

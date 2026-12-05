@@ -151,7 +151,9 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
-pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpRunScope, McpTransport, McpUnread};
+pub use nika_verb_invoke::{
+    McpConnection, McpPlane, McpPrice, McpReading, McpRunScope, McpTransport, McpUnread,
+};
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
@@ -1138,6 +1140,7 @@ where
             workflow_name,
         } = envelope_values(wf, &self.var_overrides);
         let (secrets, credentials, credential_tasks) = self.held_values(wf, report)?;
+        self.lend_mcp_credentials(report, &credentials);
         let guarded = nika_dataflow::expr::guarded(&secrets, &credentials);
         let mut scrub = secret::RedactingSink::new(sink, &guarded);
         let admission = self.config.inference_admission.as_ref();
@@ -1194,6 +1197,21 @@ where
             stamper,
             sink,
         ))
+    }
+
+    /// ADR-158 §4 · a remote MCP server bound to a connection sends its credential on every
+    /// request: once the credentials resolved, the run lends its MCP plane the call of each server
+    /// the check bound, by server, before any task. A run that binds none keeps the scope it lent
+    /// at its start.
+    fn lend_mcp_credentials(&self, report: &CheckReport, credentials: &BTreeMap<String, Value>) {
+        let bound = connections::mcp_connections(
+            &self.connections,
+            credentials,
+            &report.connections.connection_bindings,
+        );
+        if !bound.is_empty() {
+            (self.invoke).bind_mcp_run(self.mcp_scope.clone().with_connections(bound));
+        }
     }
 
     /// The run's held values (split out of `run_admitted` at the 100-line ratchet): the

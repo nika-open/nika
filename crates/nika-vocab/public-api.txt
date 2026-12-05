@@ -1158,6 +1158,49 @@ impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::Discovery where T: ?
 pub fn nika_vocab::project::Discovery::borrow_mut(&mut self) -> &mut T
 impl<T> core::convert::From<T> for nika_vocab::project::Discovery
 pub fn nika_vocab::project::Discovery::from(t: T) -> T
+#[non_exhaustive] pub struct nika_vocab::project::McpEntryFields
+pub nika_vocab::project::McpEntryFields::args: bool
+pub nika_vocab::project::McpEntryFields::command: bool
+pub nika_vocab::project::McpEntryFields::connection: bool
+pub nika_vocab::project::McpEntryFields::network: bool
+pub nika_vocab::project::McpEntryFields::url: bool
+impl nika_vocab::project::McpEntryFields
+pub const fn nika_vocab::project::McpEntryFields::new() -> Self
+impl core::clone::Clone for nika_vocab::project::McpEntryFields
+pub fn nika_vocab::project::McpEntryFields::clone(&self) -> nika_vocab::project::McpEntryFields
+impl core::cmp::Eq for nika_vocab::project::McpEntryFields
+impl core::cmp::PartialEq for nika_vocab::project::McpEntryFields
+pub fn nika_vocab::project::McpEntryFields::eq(&self, other: &nika_vocab::project::McpEntryFields) -> bool
+impl core::default::Default for nika_vocab::project::McpEntryFields
+pub fn nika_vocab::project::McpEntryFields::default() -> nika_vocab::project::McpEntryFields
+impl core::fmt::Debug for nika_vocab::project::McpEntryFields
+pub fn nika_vocab::project::McpEntryFields::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_vocab::project::McpEntryFields
+impl core::marker::StructuralPartialEq for nika_vocab::project::McpEntryFields
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::McpEntryFields where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryFields::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::McpEntryFields where U: core::convert::From<T>
+pub fn nika_vocab::project::McpEntryFields::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::McpEntryFields where U: core::convert::Into<T>
+pub type nika_vocab::project::McpEntryFields::Error = core::convert::Infallible
+pub fn nika_vocab::project::McpEntryFields::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::McpEntryFields where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::McpEntryFields::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::McpEntryFields::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::McpEntryFields where T: core::clone::Clone
+pub type nika_vocab::project::McpEntryFields::Owned = T
+pub fn nika_vocab::project::McpEntryFields::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::McpEntryFields::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::McpEntryFields where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryFields::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::McpEntryFields where T: ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryFields::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::McpEntryFields where T: ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryFields::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::McpEntryFields where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::McpEntryFields::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::McpEntryFields
+pub fn nika_vocab::project::McpEntryFields::from(t: T) -> T
 #[non_exhaustive] pub struct nika_vocab::project::Presentation
 pub nika_vocab::project::Presentation::header: alloc::string::String
 pub nika_vocab::project::Presentation::scheme: core::option::Option<alloc::string::String>
@@ -1351,6 +1394,7 @@ pub const nika_vocab::project::FILE_NAME: &str
 pub const nika_vocab::project::FILE_NAMES: &[&str]
 pub const nika_vocab::project::KEPT_HEADERS: &[&str]
 pub const nika_vocab::project::MCP_ENTRY_CODE: &str
+pub const nika_vocab::project::MCP_STATE_FILES: &[&str]
 pub const nika_vocab::project::MCP_TRANSPORT_HEADERS: &[&str]
 pub const nika_vocab::project::PROJECT_FILE_BOUND: u64
 pub const nika_vocab::project::PROJECT_SCHEMA_JSON: &str
@@ -1373,7 +1417,7 @@ pub fn nika_vocab::project::is_project_document(yaml: &str) -> bool
 pub fn nika_vocab::project::is_project_file_name(name: &str) -> bool
 pub fn nika_vocab::project::is_retired_version_tag(s: &str) -> bool
 pub fn nika_vocab::project::mcp_binding_refusal(name: &str, connection: &nika_vocab::project::Connection, url: &url::Url) -> core::option::Option<alloc::string::String>
-pub fn nika_vocab::project::mcp_entry_kind(name: &str, set: &[&str]) -> core::result::Result<nika_vocab::project::McpEntryKind, alloc::string::String>
+pub fn nika_vocab::project::mcp_entry_kind(name: &str, fields: nika_vocab::project::McpEntryFields) -> core::result::Result<nika_vocab::project::McpEntryKind, alloc::string::String>
 pub fn nika_vocab::project::mcp_entry_url(raw: &str) -> core::result::Result<url::Url, alloc::string::String>
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>

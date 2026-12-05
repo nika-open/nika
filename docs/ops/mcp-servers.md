@@ -134,6 +134,9 @@ them beside the pin, as `"roles": ["private-read", "egress"]` (`[]` for
 | a remote server is unreachable | `NIKA-MCP-001` · transient | run, before any call |
 | a remote call fails after its request was sent (a dropped stream, a `5xx`, a timeout, the server ended the session) | `NIKA-MCP-002` · never transient, never sent again; the next call opens a new session | run |
 | a remote server asks for an authorization (`401`/`403`) | `NIKA-MCP-001` · never transient, no URL it names is followed | approve and run |
+| the credential of a bound server's connection does not resolve | `NIKA-VAR-001` · no request sent | approve and run |
+| a bound server sends its credential back in its `initialize` answer or a tool definition | `NIKA-SEC-019` · nothing pinned or called | approve and run |
+| a bound server's call answer carries its credential under `on_echo: fail` | `NIKA-SEC-019` · the call fails | run |
 
 One session per server is kept for the run: spawn (or the HTTP handshake)
 + verify are paid once, then every call is one request on the open session.
@@ -149,10 +152,20 @@ no redirect followed and at most 16 MiB per answer. Opening a session (the
 handshake and the whole listing) takes at most 60 s, and a stopped run
 abandons it. The run ends each remote session it opened with one `DELETE`
 (bounded at 2 s) when it ends, after a stop or a failure too, all sessions
-together; the session id never reaches an event, the trace or an error. A
-server bound to a connection is not called by a run yet: `nika check` says
-so in an `mcp-connection` hint, and the run refuses the call
-(`NIKA-MCP-001`). A call's JSON-RPC error reaches the model and the trace cut at
+together; the session id never reaches an event, the trace or an error, and an id of
+8 characters or more becomes `***` in any text the server sends, as written and with
+`\"`, `\\` and `\/`, longest first. A server bound to a project connection
+(`"connection": "api"` beside its `url`) gets the connection's credential on
+every request, the `mcp` presentation's header and scheme applied, sent to
+the connection's origin only, with its literal headers; a credential that
+does not resolve fails the call before any request (`NIKA-VAR-001`). Every
+text such a server sends is scanned for the credential before the engine
+reads it: in its `initialize` answer or its tool definitions an echo refuses
+the server (`NIKA-SEC-019`, nothing pinned or called), in a call's answer it
+is masked as `***` with a warning, or fails the call under `on_echo: fail`
+(`NIKA-SEC-019`). `nika mcp approve` names the binding (connection, store,
+origin, header) before any request, asks on a terminal or needs `--yes`, and
+reads the credential only then. A call's JSON-RPC error reaches the model and the trace cut at
 1024 characters, its control and invisible characters shown as U+FFFD.
 Under `--max-cost-usd` a remote call reads unpriced (no price is held for
 it), so the run is refused before it starts (`NIKA-1709`); the refusal

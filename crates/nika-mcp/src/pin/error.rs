@@ -118,8 +118,9 @@ pub enum PinError {
         why: String,
     },
     /// A remote server answered `401` or `403` (NIKA-MCP-001, never
-    /// transient): it asks for an authorization this engine does not
-    /// perform. No URL its answer names is followed or printed.
+    /// transient): it refused the credential the connection sent, or asks
+    /// for an authorization this engine does not perform. No URL its answer
+    /// names is followed, requested or printed.
     #[non_exhaustive]
     Unauthorized {
         /// The configured server name.
@@ -130,6 +131,32 @@ pub enum PinError {
         /// (`Bearer`, `Basic`…), when that is a token: never its parameters,
         /// a URL among them.
         scheme: Option<String>,
+        /// The connection whose credential the request carried, and the
+        /// header it rode; `None` for a server bound to no connection.
+        sent: Option<(String, String)>,
+    },
+    /// The credential of the connection a remote server is bound to did not
+    /// resolve (NIKA-VAR-001, never transient · ADR-158 §4): the call fails
+    /// before any request. `why` names the connection and its store, never a
+    /// value.
+    #[non_exhaustive]
+    Unresolved {
+        /// The configured server name.
+        server: String,
+        /// Which connection did not resolve, and from which store.
+        why: String,
+    },
+    /// A remote server bound to a connection sent its credential back
+    /// (NIKA-SEC-019, never transient · ADR-158 §5): in a tool definition or
+    /// in what it says about itself, refused whatever `on_echo` says (nothing
+    /// is pinned or called), or in a call's answer under `on_echo: fail`.
+    /// `why` names the connection, the count and the forms, never the value.
+    #[non_exhaustive]
+    Echoed {
+        /// The configured server name.
+        server: String,
+        /// Where the credential came back, and how often.
+        why: String,
     },
     /// A remote `tools/call` failed after its request left the machine
     /// (NIKA-MCP-002, never transient): the server may have acted on it, so
@@ -154,9 +181,9 @@ pub enum PinError {
         /// What failed.
         why: String,
     },
-    /// A run does not reach this server yet (NIKA-MCP-001, never transient):
-    /// a remote server bound to a connection, whose credential this build
-    /// does not send, or any remote server of a plane no run lent a network
+    /// A run does not reach this server (NIKA-MCP-001, never transient): a
+    /// remote server bound to a connection the check that admitted the run
+    /// did not bind, or any remote server of a plane no run lent a network
     /// boundary. Nothing is sent to it.
     #[non_exhaustive]
     RunUnsupported {
@@ -208,6 +235,8 @@ impl PinError {
             | Self::Unsupported { .. }
             | Self::Unauthorized { .. } => Some("NIKA-MCP-001"),
             Self::NetRefused { code, .. } => Some(*code),
+            Self::Unresolved { .. } => Some("NIKA-VAR-001"),
+            Self::Echoed { .. } => Some("NIKA-SEC-019"),
             Self::Malformed { .. } | Self::CallFailed { .. } => Some("NIKA-MCP-002"),
             Self::Drift(_) => Some("NIKA-MCP-003"),
             Self::Corrupt { .. } => Some("NIKA-MCP-004"),
@@ -309,29 +338,45 @@ impl std::fmt::Display for PinError {
                 shown(tool),
                 shown(&pinned.join(" · "))
             ),
-            Self::Refused { server, why } => RemoteWords::Refused { server, why }.write(f),
+            // A remote server's refusals: written by their own words, above.
+            Self::Refused { .. }
+            | Self::Unauthorized { .. }
+            | Self::Unresolved { .. }
+            | Self::Echoed { .. }
+            | Self::CallFailed { .. }
+            | Self::RemoteTransport { .. }
+            | Self::RemoteIncompatible { .. }
+            | Self::RunUnsupported { .. }
+            | Self::NetRefused { .. } => self.remote_words().map_or(Ok(()), |words| words.write(f)),
+        }
+    }
+}
+
+impl PinError {
+    /// A remote server's refusal, borrowed for its words; `None` for any other.
+    fn remote_words(&self) -> Option<RemoteWords<'_>> {
+        Some(match self {
+            Self::Refused { server, why } => RemoteWords::Refused { server, why },
             Self::Unauthorized {
                 server,
                 status,
                 scheme,
+                sent,
             } => RemoteWords::Unauthorized {
                 server,
                 status: *status,
                 scheme: scheme.as_deref(),
-            }
-            .write(f),
-            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why }.write(f),
-            Self::RemoteTransport { server, why } => {
-                RemoteWords::Transport { server, why }.write(f)
-            }
-            Self::RemoteIncompatible { server, why } => {
-                RemoteWords::Incompatible { server, why }.write(f)
-            }
-            Self::RunUnsupported { server, why } => RemoteWords::NotRun { server, why }.write(f),
-            Self::NetRefused { server, code, why } => {
-                RemoteWords::NetRefused { server, code, why }.write(f)
-            }
-        }
+                sent: (sent.as_ref()).map(|(name, header)| (name.as_str(), header.as_str())),
+            },
+            Self::Unresolved { server, why } => RemoteWords::Unresolved { server, why },
+            Self::Echoed { server, why } => RemoteWords::Echoed { server, why },
+            Self::CallFailed { server, why } => RemoteWords::CallFailed { server, why },
+            Self::RemoteTransport { server, why } => RemoteWords::Transport { server, why },
+            Self::RemoteIncompatible { server, why } => RemoteWords::Incompatible { server, why },
+            Self::RunUnsupported { server, why } => RemoteWords::NotRun { server, why },
+            Self::NetRefused { server, code, why } => RemoteWords::NetRefused { server, code, why },
+            _ => return None,
+        })
     }
 }
 
@@ -348,7 +393,12 @@ enum RemoteWords<'a> {
         server: &'a str,
         status: u16,
         scheme: Option<&'a str>,
+        sent: Option<(&'a str, &'a str)>,
     },
+    /// [`PinError::Unresolved`].
+    Unresolved { server: &'a str, why: &'a str },
+    /// [`PinError::Echoed`].
+    Echoed { server: &'a str, why: &'a str },
     /// [`PinError::CallFailed`].
     CallFailed { server: &'a str, why: &'a str },
     /// [`PinError::RemoteTransport`].
@@ -379,20 +429,48 @@ impl RemoteWords<'_> {
                 server,
                 status,
                 scheme,
-            } => write!(
-                f,
-                "[NIKA-MCP-001] MCP server `{server}` answered HTTP {status}: it asks for an \
-                 authorization this engine does not perform ({}; no OAuth flow is run, and no URL \
-                 its answer names is followed)\n  \
-                 a server that takes a key is reached through a project connection with an `mcp` \
-                 presentation; nothing was retried",
-                scheme.map_or_else(
+                sent,
+            } => {
+                let scheme = scheme.map_or_else(
                     || "its challenge names no scheme".to_owned(),
-                    |scheme| format!(
-                        "scheme {}",
-                        crate::session::bounded(&Value::String(scheme.to_owned()))
-                    )
-                )
+                    |scheme| {
+                        format!(
+                            "scheme {}",
+                            crate::session::bounded(&Value::String(scheme.to_owned()))
+                        )
+                    },
+                );
+                match sent {
+                    Some((connection, header)) => write!(
+                        f,
+                        "[NIKA-MCP-001] MCP server `{server}` answered HTTP {status} to the \
+                         credential of connection `{connection}`, sent in `{header}` ({scheme}; \
+                         no OAuth flow is run, and no URL its answer names is followed)\n  \
+                         check the connection's credential and its `mcp` presentation (header, \
+                         scheme) in nika.yaml; nothing was retried"
+                    ),
+                    None => write!(
+                        f,
+                        "[NIKA-MCP-001] MCP server `{server}` answered HTTP {status}: it asks for \
+                         an authorization this engine does not perform ({scheme}; no OAuth flow is \
+                         run, and no URL its answer names is followed)\n  \
+                         a server that takes a key is reached through a project connection with \
+                         an `mcp` presentation; nothing was retried"
+                    ),
+                }
+            }
+            Self::Unresolved { server, why } => write!(
+                f,
+                "[NIKA-VAR-001] MCP server `{server}` was not called: {why}\n  \
+                 nothing was sent: a server bound to a connection is never reached without its \
+                 credential"
+            ),
+            Self::Echoed { server, why } => write!(
+                f,
+                "[NIKA-SEC-019] MCP server `{server}` sent its connection's credential back: \
+                 {why}\n  \
+                 the value was never shown; a definition that carries it is never pinned or \
+                 called, and a call's answer that carries it fails under `on_echo: fail`"
             ),
             Self::CallFailed { server, why } => write!(
                 f,
@@ -417,9 +495,10 @@ impl RemoteWords<'_> {
             ),
             Self::NotRun { server, why } => write!(
                 f,
-                "[NIKA-MCP-001] MCP server `{server}` is not reached by a run yet: {why}\n  \
-                 a run reaches a remote server with no connection, under the workflow's \
-                 `permits.net.http`; nothing was sent"
+                "[NIKA-MCP-001] MCP server `{server}` is not reached by this run: {why}\n  \
+                 a run reaches a remote server under the workflow's `permits.net.http`, and a \
+                 server bound to a connection with the credential the check bound; nothing was \
+                 sent"
             ),
             Self::NetRefused { server, code, why } => write!(
                 f,
@@ -508,6 +587,15 @@ mod tests {
                 server: server(),
                 status: 401,
                 scheme: Some("Bearer".to_owned()),
+                sent: Some(("api".to_owned(), "Authorization".to_owned())),
+            },
+            PinError::Unresolved {
+                server: server(),
+                why: why(),
+            },
+            PinError::Echoed {
+                server: server(),
+                why: why(),
             },
             PinError::CallFailed {
                 server: server(),
@@ -558,17 +646,22 @@ mod tests {
                 PinError::RemoteIncompatible { .. } => "remote-incompatible",
                 PinError::RunUnsupported { .. } => "run-unsupported",
                 PinError::NetRefused { .. } => "net-refused",
+                PinError::Unresolved { .. } => "unresolved",
+                PinError::Echoed { .. } => "echoed",
             })
             .collect();
         assert_eq!(kinds.len(), refusals.len(), "one refusal per variant");
         let codes: BTreeSet<&str> = refusals.iter().filter_map(PinError::code).collect();
         // The pin family's seven, the `exec` verb's sandbox-policy pair
-        // (NIKA-1710 · NIKA-1711) the spawn refuses with, and a fetch's
-        // security code for a network-boundary refusal (NIKA-SEC-005 here).
+        // (NIKA-1710 · NIKA-1711) the spawn refuses with, a fetch's security
+        // code for a network-boundary refusal (NIKA-SEC-005 here), and a
+        // connection's two: an unresolved credential (NIKA-VAR-001) and its
+        // echo (NIKA-SEC-019).
         assert_eq!(
             codes.len(),
-            10,
-            "NIKA-MCP-001..007 · NIKA-1710/1711 · NIKA-SEC-005: {codes:?}"
+            12,
+            "NIKA-MCP-001..007 · NIKA-1710/1711 · NIKA-SEC-005 · NIKA-VAR-001 · NIKA-SEC-019: \
+             {codes:?}"
         );
         // Only a transport failure may be retried, stdio or remote before its
         // request left: a remote call that failed after it was sent, a

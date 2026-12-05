@@ -24,6 +24,10 @@ pub struct CallOutcome {
     pub is_error: bool,
     /// Set when the run stopped waiting for the call: whether it was sent.
     pub stopped: Option<StopOutcome>,
+    /// What the call's answer carried that its value does not say: the echo
+    /// of a connection's credential, masked (ADR-158 §5). The event of the
+    /// call says it.
+    pub warning: Option<String>,
 }
 
 impl CallOutcome {
@@ -35,6 +39,7 @@ impl CallOutcome {
             structured,
             is_error,
             stopped: None,
+            warning: None,
         }
     }
 
@@ -96,7 +101,15 @@ impl CallOutcome {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             stopped: None,
+            warning: None,
         }
+    }
+
+    /// The same outcome, saying `warning` beside it.
+    #[must_use]
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        self.warning = warning;
+        self
     }
 }
 

@@ -767,11 +767,13 @@ fn entry_kind(name: &str, entry: &serde_json::Value) -> Option<nika_vocab::proje
         Some(serde_json::Value::Array(items)) => !items.is_empty(),
         Some(_) => true,
     };
-    let fields: Vec<&str> = ["command", "url", "args", "network", "connection"]
-        .into_iter()
-        .filter(|field| set(field))
-        .collect();
-    nika_vocab::project::mcp_entry_kind(name, &fields).ok()
+    let mut fields = nika_vocab::project::McpEntryFields::new();
+    fields.command = set("command");
+    fields.url = set("url");
+    fields.args = set("args");
+    fields.network = set("network");
+    fields.connection = set("connection");
+    nika_vocab::project::mcp_entry_kind(name, fields).ok()
 }
 
 #[cfg(test)]

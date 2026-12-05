@@ -392,13 +392,18 @@ pub(crate) fn check_with(
     let remote = crate::remote_mcp::calls(wf, read);
     let reaches = crate::remote_mcp::reaches(wf, &remote, read);
     let mut report = crate::check_connected(wf, resolved.calls, roles, (connections, reaches));
-    // A child that calls a connection is not wired yet: refused here as the run refuses it.
+    // A child binds no connection: one that calls a connection is refused here as the run
+    // refuses it.
     (report.connections.connection_findings).extend(
-        resolved
-            .connection_children
-            .iter()
-            .map(|child| crate::connections::child_refusal(child)),
+        (resolved.connection_children.iter())
+            .map(|(child, names)| crate::connections::child_refusal(child, names)),
     );
+    // Nor does a child reach a remote MCP server bound to a connection: refused the same way.
+    for (child, bound) in &resolved.bound_mcp_children {
+        (report.connections.connection_findings).extend(bound.iter().map(
+            |(server, connection)| crate::connections::child_mcp_refusal(child, server, connection),
+        ));
+    }
     // A child holds no connection's store either: its secrets are judged against the root's map.
     for (child, secrets) in &resolved.child_secrets {
         (report.connections.connection_findings).extend(crate::connections::secret_reaches(
@@ -439,10 +444,6 @@ pub(crate) fn check_with(
     // A remote MCP server's host is a `net.http` effect of every call that reaches it (ADR-158
     // §6), judged as a literal fetch to that host is.
     (report.capability_escapes).extend(crate::remote_mcp::escapes(wf, &remote));
-    // Beside it, advice that never blocks: a server bound to a connection, which a run refuses.
-    report
-        .hints
-        .extend(crate::remote_mcp::connection_hints(&remote));
     // And the tools approved with no declared role: the trifecta row does not cover them.
     report
         .hints

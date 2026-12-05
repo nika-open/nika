@@ -600,9 +600,12 @@ const FETCH_002: &str = "  A `nika:fetch` that names a project connection (`conn
              crawl), and a connection the governing `nika.yaml` does not declare, or no \
              project file reachable from the workflow file's own directory up.\n\n  \
              This engine does not bind project connections yet in an `agent:` task's tool \
-             loop or in a child workflow: a connection fetch there is refused with this code \
+             loop, nor on a surface that reads no project file (a workflow read from stdin, \
+             an editor's live check): a connection fetch there is refused with this code \
              before any request. Call the connection from an `invoke:` task of the workflow \
-             the project governs, and pass the child or the agent what it needs.\n";
+             the project governs, and pass the agent what it needs. A child workflow binds no \
+             connection at all, only the root workflow does: its connection fetch is \
+             NIKA-AUTH-012.\n";
 
 /// The per-code contract lessons (kept beside the namespace voice so
 /// CLI and MCP explain teach identically). Only the codes whose cause

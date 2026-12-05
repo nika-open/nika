@@ -179,9 +179,10 @@ pub fn parse(tool: &str) -> Result<ToolRef<'_>, ToolRefDefect> {
 /// Read the namespace of ONE agent `tools:` whitelist glob.
 ///
 /// A glob is not a tool id: `mcp:browser/*` names a namespace but no
-/// tool, and a colon-less pattern (`*` · `**`) names no namespace at all
-/// and is legal — it matches nothing namespaced, which is
-/// least-privilege. A leading `!` negates and is stripped first.
+/// tool, and a colon-less pattern names no namespace at all and is legal.
+/// Such a pattern matches no namespaced tool unless it crosses the `:`:
+/// `*` matches none, `**` matches every tool. A leading `!` negates and is
+/// stripped first.
 ///
 /// What a glob still owes: the same shape rules, and a namespace from
 /// the closed set when it names one.

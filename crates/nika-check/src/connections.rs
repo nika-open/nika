@@ -19,7 +19,7 @@ mod mcp;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_vocab::project::{Connection, MCP_ENTRY_CODE, is_kept_header};
+use nika_vocab::project::{Connection, MCP_ENTRY_CODE, NotRead, is_kept_header};
 pub use nika_vocab::project::{
     ConnectionBinding, ConnectionFinding, ConnectionMap, ConnectionOffer,
 };
@@ -108,9 +108,17 @@ fn usable<'m>(
     }
     let Some((key, connection)) = map.connections().get_key_value(name) else {
         return Err(if let Some(why) = map.unread_reason() {
-            refuse(
+            // A child binds no connection: the binding's own refusal, whatever its permits.
+            let code = if why == NotRead::Child {
+                BINDING_CODE
+            } else {
+                ARGUMENT_CODE
+            };
+            ConnectionFinding::at_task(
+                task.to_owned(),
+                code,
                 format!("`connection: {name}` — {}", why.detail()),
-                why.fix(),
+                why.fix().to_owned(),
             )
         } else if map.has_project() {
             refuse(
@@ -408,25 +416,28 @@ fn store_reaches(
 /// Each `(task, server)` where a task may start an MCP server: an `invoke:` of an
 /// `mcp:<server>/<tool>`, an `agent:` tool entry under `mcp:` (a glob included, its server part
 /// as written), and an `agent:` tool entry that may admit an `mcp:` tool without naming one
-/// (`**`, `*:**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
-/// project folder, read and write; telling a remote server apart takes the registry, which the
-/// caller reads. Check and run share this one scan.
+/// (`**`) in a whitelist that may still admit one, whose server part is `*`. A stdio server runs
+/// in a jail that binds the whole project folder, read and write; telling a remote server apart
+/// takes the registry, which the caller reads. Check and run share this one scan.
 #[must_use]
 pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let (tools, agent): (Vec<&str>, bool) = match &task.value.action {
+        let (tools, list): (Vec<&str>, Option<nika_cap::ToolWhitelist>) = match &task.value.action {
             RawAction::Invoke(a) => (
                 a.tool().map(|t| t.value.as_str()).into_iter().collect(),
-                false,
+                None,
             ),
-            RawAction::Agent(a) => (a.tools.iter().map(|t| t.value.as_str()).collect(), true),
-            _ => (Vec::new(), false),
+            RawAction::Agent(a) => (
+                a.tools.iter().map(|t| t.value.as_str()).collect(),
+                Some(crate::trifecta::agent_whitelist(&a.tools)),
+            ),
+            _ => (Vec::new(), None),
         };
         out.extend(
             (tools.into_iter())
-                .filter_map(|tool| site_server(tool, agent))
+                .filter_map(|tool| site_server(tool, list.as_ref()))
                 .map(|s| (id.to_owned(), s)),
         );
     }
@@ -434,9 +445,10 @@ pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
 }
 
 /// The server part of one tool entry that may start an MCP server: the part of an
-/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an `agent:` entry outside
-/// `mcp:` that the runtime's whitelist matcher says may still admit an `mcp:` tool.
-fn site_server(tool: &str, agent: bool) -> Option<String> {
+/// `mcp:<server>/<tool>` entry before its `/`, as written, or `*` for an entry outside `mcp:` of
+/// an `agent:` whitelist (`list`) when the runtime's whitelist matcher says both the entry and
+/// the whole list may still admit an `mcp:` tool: `["**", "!mcp:**"]` admits none.
+fn site_server(tool: &str, list: Option<&nika_cap::ToolWhitelist>) -> Option<String> {
     if let Some(rest) = tool.strip_prefix("mcp:") {
         return Some(
             rest.split_once('/')
@@ -444,8 +456,10 @@ fn site_server(tool: &str, agent: bool) -> Option<String> {
                 .to_owned(),
         );
     }
-    (agent && nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:"))
-        .then(|| "*".to_owned())
+    let list = list?;
+    (nika_cap::ToolWhitelist::new([tool]).may_admit_prefixed("mcp:")
+        && list.may_admit_prefixed("mcp:"))
+    .then(|| "*".to_owned())
 }
 
 /// ADR-157 §11 · a stdio MCP server runs in a jail that binds the whole project folder, read and
@@ -453,7 +467,7 @@ fn site_server(tool: &str, agent: bool) -> Option<String> {
 /// the project declares a file credential, bound by this workflow or not, is refused. A remote
 /// server runs in no local jail (ADR-158 §6): a server the registry names by a `url` (one in
 /// `reaches`) does not count. A server part that holds a glob (`mcp:*`, `mcp:files-*/read`, and
-/// the `*` of an agent entry such as `**` or `*:**`) may reach a stdio server and still counts,
+/// the `*` of an agent entry such as `**`) may reach a stdio server and still counts,
 /// and so does every server when the registry was not read (no reach at all).
 fn mcp_beside_file(
     wf: &RawWorkflow,
@@ -525,21 +539,48 @@ pub(crate) fn spec_code(code: &str) -> nika_schema::error::spec_code::SpecCode {
     }
 }
 
-/// Whether `wf` holds a `nika:fetch` that names a connection.
-pub(crate) fn names_a_connection(wf: &RawWorkflow) -> bool {
-    connection_fetches(wf).next().is_some()
-}
-
-/// The refusal of a child workflow that calls a project connection: a child is judged without
-/// its parent's connections (not wired yet), so it fails closed at check as at run.
-pub(crate) fn child_refusal(child: &str) -> ConnectionFinding {
+/// The refusal of a child workflow that reaches the remote MCP server `server`, bound to the
+/// connection `connection` (ADR-158): a child binds no connection, only the root workflow does,
+/// so it is refused at check whatever its permits, as a child's connection fetch is
+/// (`NIKA-AUTH-012`).
+pub(crate) fn child_mcp_refusal(child: &str, server: &str, connection: &str) -> ConnectionFinding {
     ConnectionFinding::at_site(
         child.to_owned(),
-        ARGUMENT_CODE,
+        BINDING_CODE,
         format!(
-            "the child workflow `{child}` calls a project connection, and a child's connections \
-             are not bound yet"
+            "the child workflow `{child}` reaches MCP server `{server}`, which is bound to \
+             connection `{connection}`, and a child binds no connection: only the root workflow \
+             does"
+        ),
+        "call the server from the parent workflow, and pass the child what it needs".to_owned(),
+    )
+}
+
+/// The refusal of a child workflow whose connection fetches name `connections`: a child binds no
+/// connection, only the root workflow does, so it is refused at check whatever its permits, as at
+/// run (`NIKA-AUTH-012`).
+pub(crate) fn child_refusal(child: &str, connections: &[String]) -> ConnectionFinding {
+    let named: Vec<String> = connections.iter().map(|name| format!("`{name}`")).collect();
+    ConnectionFinding::at_site(
+        child.to_owned(),
+        BINDING_CODE,
+        format!(
+            "the child workflow `{child}` calls connection {}, and a child binds no connection: \
+             only the root workflow does",
+            named.join(", ")
         ),
         "call the connection from the parent workflow, and pass the child what it needs".to_owned(),
     )
+}
+
+/// The project connections the connection fetches of `wf` name, each once, in order.
+pub(crate) fn connection_names(wf: &RawWorkflow) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (_, args) in connection_fetches(wf) {
+        let name = args.get("connection").and_then(serde_json::Value::as_str);
+        if let Some(name) = name.filter(|name| !names.iter().any(|known| known == name)) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }

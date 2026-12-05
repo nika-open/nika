@@ -7,6 +7,7 @@ pub use nika_runtime::EventSink
 pub use nika_runtime::InputOrigin
 pub use nika_runtime::MACHINE_PROTOCOL_VERSION
 pub use nika_runtime::MACHINE_SNAPSHOT_FORMAT_VERSION
+pub use nika_runtime::McpConnection
 pub use nika_runtime::McpPlane
 pub use nika_runtime::McpPrice
 pub use nika_runtime::McpReading
@@ -695,6 +696,7 @@ impl<T> tracing::instrument::Instrument for nika_runtime::connections::WithheldS
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::connections::WithheldStores
 impl<T> typenum::type_operators::Same for nika_runtime::connections::WithheldStores
 pub type nika_runtime::connections::WithheldStores::Output = T
+pub fn nika_runtime::connections::approve_connection(map: &nika_vocab::project::connection_map::ConnectionMap, name: &str) -> core::result::Result<nika_verb_invoke::mcp::McpConnection, alloc::string::String>
 pub fn nika_runtime::connections::discover_for(folder: &std::path::Path) -> nika_vocab::project::connection_map::ConnectionMap
 pub fn nika_runtime::connections::discover_for_workflow(path: &str) -> nika_vocab::project::connection_map::ConnectionMap
 pub mod nika_runtime::cost_choice

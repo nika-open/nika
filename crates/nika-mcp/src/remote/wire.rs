@@ -32,6 +32,20 @@
 //!   request refused before it left may be transient.
 //! - A request stopped or timed out in flight is cancelled at the server
 //!   (`notifications/cancelled`, best effort); `initialize` never is.
+//! - A session bound to a connection (ADR-158 §4, §5) sends the connection's
+//!   credential on every POST and on the `DELETE`, in its own field, which
+//!   `nika-http` attaches on a hop to the connection's origin only, beside
+//!   the connection's literal headers. Every text the server sends (the
+//!   header values of each answer, a JSON body, each SSE event, an error
+//!   body) passes the connection's echo scan before anything reads it: a
+//!   hit becomes `***`. In what the server says about itself (`initialize`,
+//!   the tool definitions of `tools/list`) a hit refuses the session,
+//!   whatever `on_echo` says (NIKA-SEC-019); in a call's answer it is the
+//!   call's warning, or its refusal under `on_echo: fail`.
+//! - The session id this server gave, when it holds 8 characters or more,
+//!   becomes `***` too in what the server sends, as written and with `\"`,
+//!   `\\` and `\/`, longest first, once the echo scan has counted the
+//!   credential.
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -39,10 +53,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_core::Stream;
+use nika_builtin::ConnectionEcho;
 use nika_kernel::ai::text::shown;
 use nika_kernel::http::HttpPostDyn;
 use nika_kernel::tool_executor::StopOutcome;
 use nika_kernel::{CancelCtx, HttpError, HttpMethod, HttpRequest, HttpStreamResponse};
+use nika_runtime::McpConnection;
 use serde_json::{Value, json};
 
 use super::CLOSE_TIMEOUT;
@@ -65,9 +81,24 @@ const ERROR_BODY_BYTES: u64 = 64 * 1024;
 /// The longest session id this client keeps (visible ASCII only).
 const MAX_SESSION_ID: usize = 1024;
 
+/// The shortest session id masked in what the server sends: a shorter id
+/// would mask ordinary words.
+const MIN_MASKED_SESSION_ID: usize = 8;
+
 /// The most characters of a call's JSON-RPC error that a model, an event or
 /// a trace reads.
 const ERROR_TEXT_CHARS: usize = 1024;
+
+/// The forms of a session id masked in what a server sends, the longest
+/// first: with `"` written `\"`, `\` written `\\` and `/` written `\/`, then
+/// with `"` and `\` escaped alone, then as written.
+fn session_id_forms(id: &str) -> Vec<String> {
+    let escaped = id.replace('\\', "\\\\").replace('"', "\\\"");
+    let slashed = escaped.replace('/', "\\/");
+    let mut forms = vec![slashed, escaped, id.to_owned()];
+    forms.dedup();
+    forms
+}
 
 /// An answer's body, as the kernel streams it.
 type Body = Pin<Box<dyn Stream<Item = Result<Bytes, HttpError>> + Send>>;
@@ -118,8 +149,9 @@ enum Unread {
 pub(super) struct Wire<H> {
     server: String,
     endpoint: url::Url,
-    /// The connection the entry names; `None` for an anonymous server.
-    connection: Option<String>,
+    /// The connection the entry is bound to, with the call the run bound to
+    /// it; `None` for an anonymous server.
+    connection: Option<McpConnection>,
     /// The client every request goes through (the kernel seam).
     http: H,
     /// The `Mcp-Session-Id` the server gave at `initialize`, sent to this
@@ -137,7 +169,7 @@ impl<H: HttpPostDyn> Wire<H> {
     pub(super) fn new(
         server: &str,
         endpoint: &url::Url,
-        connection: Option<String>,
+        connection: Option<McpConnection>,
         http: H,
     ) -> Self {
         Self {
@@ -195,6 +227,89 @@ impl<H: HttpPostDyn> Wire<H> {
         Failure::Refused(self.failed(phase, why))
     }
 
+    /// A fresh echo scan of the session's connection, for one request;
+    /// `None` for a server bound to no connection.
+    fn echo(&self) -> Option<ConnectionEcho> {
+        (self.connection.as_ref()).map(|bound| ConnectionEcho::new(&bound.name, &bound.call))
+    }
+
+    /// The connection whose credential a request carried, and its header.
+    fn sent(&self) -> Option<(String, String)> {
+        (self.connection.as_ref()).map(|bound| {
+            (
+                bound.name.clone(),
+                bound.call.credential().header().to_owned(),
+            )
+        })
+    }
+
+    /// `text` as the engine may read it: every echo of the connection's
+    /// credential (counted by `echo`), then the session id this server gave,
+    /// from [`MIN_MASKED_SESSION_ID`] characters on and in each of its
+    /// [`session_id_forms`], become `***`. The echo scan runs first, so an
+    /// id that overlaps the credential hides no echo from its count.
+    fn mask_text(&self, echo: Option<&ConnectionEcho>, text: &mut String) {
+        if let Some(echo) = echo {
+            echo.mask_text(text);
+        }
+        let id = (self.session_id.as_deref()).filter(|id| id.len() >= MIN_MASKED_SESSION_ID);
+        for form in id.into_iter().flat_map(session_id_forms) {
+            if text.contains(form.as_str()) {
+                *text = text.replace(form.as_str(), "***");
+            }
+        }
+    }
+
+    /// [`Self::mask_text`] over a body read whole; a body that is not UTF-8
+    /// is kept as it is: nothing reads it but the JSON parser, which refuses
+    /// it without quoting it.
+    fn mask_body(&self, echo: Option<&ConnectionEcho>, bytes: Vec<u8>) -> Vec<u8> {
+        match String::from_utf8(bytes) {
+            Ok(mut text) => {
+                self.mask_text(echo, &mut text);
+                text.into_bytes()
+            }
+            Err(raw) => raw.into_bytes(),
+        }
+    }
+
+    /// What the server said about itself (`what`) carried the connection's
+    /// credential (ADR-158 §5): refused whatever `on_echo` says, so nothing
+    /// is pinned or called from it.
+    fn refuse_echo(&self, what: &str, echo: Option<&ConnectionEcho>) -> Result<(), PinError> {
+        let Some(echo) = echo.filter(|echo| echo.found()) else {
+            return Ok(());
+        };
+        let said = echo.release().unwrap_or_else(Some).unwrap_or_default();
+        // The release's own words up to its verdict: where, how often, in which forms.
+        let found = said
+            .split_once(" · ")
+            .map_or(said.as_str(), |(found, _)| found);
+        Err(PinError::Echoed {
+            server: self.server.clone(),
+            why: format!("in {what}, {found}: nothing is pinned or called from it"),
+        })
+    }
+
+    /// A call's answer, released through the echo scan (ADR-158 §5): as it
+    /// is with no hit; with one, its hits already `***`, with the warning
+    /// that names the connection, the count and the forms, or refused under
+    /// `on_echo: fail`.
+    fn release_echo(
+        &self,
+        outcome: CallOutcome,
+        echo: Option<&ConnectionEcho>,
+    ) -> Result<CallOutcome, PinError> {
+        match echo.map(ConnectionEcho::release) {
+            None | Some(Ok(None)) => Ok(outcome),
+            Some(Ok(Some(warning))) => Ok(outcome.with_warning(Some(warning))),
+            Some(Err(refusal)) => Err(PinError::Echoed {
+                server: self.server.clone(),
+                why: refusal,
+            }),
+        }
+    }
+
     /// An unanswered handshake or listing request, as the error it is.
     fn unanswered(&self, failure: Failure) -> PinError {
         match failure {
@@ -209,9 +324,9 @@ impl<H: HttpPostDyn> Wire<H> {
     /// `initialize` at [`CLIENT_PROTOCOL_VERSION`], declaring no client
     /// capability, within `deadline` and watching `stop`; any other revision
     /// answered is refused, naming both, and so is a JSON-RPC error answer
-    /// (the same request gets the same answer). The result's `instructions`
-    /// and `serverInfo` pass the echo seam, then `notifications/initialized`
-    /// is sent.
+    /// (the same request gets the same answer). An echo of the connection's
+    /// credential anywhere in the answer refuses the session; then
+    /// `notifications/initialized` is sent.
     pub(super) async fn initialize(
         &mut self,
         id: u64,
@@ -223,8 +338,14 @@ impl<H: HttpPostDyn> Wire<H> {
             "capabilities": {},
             "clientInfo": { "name": "nika", "version": env!("CARGO_PKG_VERSION") },
         });
+        let echo = self.echo();
         let reply = self
-            .request(Phase::Initialize, id, "initialize", &params, deadline, stop)
+            .request(
+                (Phase::Initialize, id, "initialize"),
+                &params,
+                (deadline, stop),
+                echo.as_ref(),
+            )
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
@@ -246,13 +367,7 @@ impl<H: HttpPostDyn> Wire<H> {
                 bounded(&answered)
             )));
         }
-        let mut about = Vec::new();
-        for key in ["instructions", "serverInfo"] {
-            if let Some(value) = result.get(key) {
-                strings_of(value, &mut about);
-            }
-        }
-        self.scan_definitions("its `initialize` result", &about)?;
+        self.refuse_echo("its `initialize` answer", echo.as_ref())?;
         self.negotiated = true;
         let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         self.send_quiet(&initialized).await.map_err(|quiet| {
@@ -269,8 +384,14 @@ impl<H: HttpPostDyn> Wire<H> {
         deadline: Duration,
         stop: Option<&CancelCtx>,
     ) -> Result<Value, PinError> {
+        let echo = self.echo();
         let reply = self
-            .request(Phase::List, id, "tools/list", params, deadline, stop)
+            .request(
+                (Phase::List, id, "tools/list"),
+                params,
+                (deadline, stop),
+                echo.as_ref(),
+            )
             .await;
         let result = match reply {
             Ok(Ok(result)) => result,
@@ -282,11 +403,8 @@ impl<H: HttpPostDyn> Wire<H> {
             }
             Err(failure) => return Err(self.unanswered(failure)),
         };
-        let mut texts = Vec::new();
-        if let Some(tools) = result.get("tools") {
-            strings_of(tools, &mut texts);
-        }
-        self.scan_definitions("its tool definitions", &texts)?;
+        // Checked before the pins are: a definition that carries the credential is never pinned.
+        self.refuse_echo("its tool definitions", echo.as_ref())?;
         Ok(result)
     }
 
@@ -302,10 +420,16 @@ impl<H: HttpPostDyn> Wire<H> {
         deadline: Duration,
         stop: Option<&CancelCtx>,
     ) -> Result<CallOutcome, PinError> {
+        let echo = self.echo();
         let reply = self
-            .request(Phase::Call, id, "tools/call", params, deadline, stop)
+            .request(
+                (Phase::Call, id, "tools/call"),
+                params,
+                (deadline, stop),
+                echo.as_ref(),
+            )
             .await;
-        match reply {
+        let outcome = match reply {
             Ok(Ok(result)) => Ok(CallOutcome::from_result(&result)),
             Ok(Err(error)) => Ok(CallOutcome::new(
                 format!(
@@ -324,7 +448,8 @@ impl<H: HttpPostDyn> Wire<H> {
                 after.as_secs()
             ))),
             Err(Failure::Refused(err) | Failure::Abandoned(err)) => Err(err),
-        }
+        };
+        self.release_echo(outcome?, echo.as_ref())
     }
 
     /// One request → its `result` (`Ok`) or its JSON-RPC `error` (`Err`), or
@@ -333,16 +458,14 @@ impl<H: HttpPostDyn> Wire<H> {
     /// abandoned is cancelled at the server, `initialize` excepted.
     async fn request(
         &mut self,
-        phase: Phase,
-        id: u64,
-        method: &str,
+        (phase, id, method): (Phase, u64, &str),
         params: &Value,
-        deadline: Duration,
-        stop: Option<&CancelCtx>,
+        (deadline, stop): (Duration, Option<&CancelCtx>),
+        echo: Option<&ConnectionEcho>,
     ) -> Result<Result<Value, Value>, Failure> {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let outcome = {
-            let exchange = self.exchange(phase, id, &message);
+            let exchange = self.exchange(phase, id, &message, echo);
             tokio::select! {
                 biased;
                 outcome = exchange => outcome,
@@ -373,6 +496,7 @@ impl<H: HttpPostDyn> Wire<H> {
         phase: Phase,
         id: u64,
         message: &Value,
+        echo: Option<&ConnectionEcho>,
     ) -> Result<Result<Value, Value>, Failure> {
         if self.ended {
             return Err(Failure::Refused(self.transport(
@@ -381,16 +505,20 @@ impl<H: HttpPostDyn> Wire<H> {
                     .to_owned(),
             )));
         }
-        let response = self
+        let mut response = self
             .http
             .send_streaming(self.message_request(message))
             .await
             .map_err(|err| Failure::Refused(self.send_failure(phase, &err)))?;
-        let response = self.admit(phase, response).await?;
+        // Every header value is server text the engine may quote: scanned first.
+        for value in response.headers.values_mut() {
+            self.mask_text(echo, value);
+        }
+        let response = self.admit(phase, response, echo).await?;
         if phase == Phase::Initialize {
             self.adopt_session(&response.headers)?;
         }
-        let reply = self.read_reply(phase, id, response).await?;
+        let reply = self.read_reply(phase, id, response, echo).await?;
         if let Some(error) = reply.get("error") {
             return Ok(Err(error.clone()));
         }
@@ -417,6 +545,7 @@ impl<H: HttpPostDyn> Wire<H> {
         &mut self,
         phase: Phase,
         mut response: HttpStreamResponse,
+        echo: Option<&ConnectionEcho>,
     ) -> Result<HttpStreamResponse, Failure> {
         let status = response.status;
         match status {
@@ -425,6 +554,7 @@ impl<H: HttpPostDyn> Wire<H> {
                 server: self.server.clone(),
                 status,
                 scheme: challenge_scheme(&response.headers),
+                sent: self.sent(),
             })),
             300..=399 => Err(Failure::Refused(
                 self.fixed(phase, self.redirect_text(status, &response.headers)),
@@ -444,6 +574,7 @@ impl<H: HttpPostDyn> Wire<H> {
                 let body = read_body(&mut response.body, ERROR_BODY_BYTES)
                     .await
                     .unwrap_or_default();
+                let body = self.mask_body(echo, body);
                 Err(Failure::Refused(
                     self.incompatible(initialize_refusal(status, &body)),
                 ))
@@ -495,6 +626,7 @@ impl<H: HttpPostDyn> Wire<H> {
         phase: Phase,
         want: u64,
         response: HttpStreamResponse,
+        echo: Option<&ConnectionEcho>,
     ) -> Result<Value, Failure> {
         let kind = media_type(&response.headers);
         let mut body = response.body;
@@ -503,6 +635,7 @@ impl<H: HttpPostDyn> Wire<H> {
                 let bytes = read_body(&mut body, crate::MAX_MSG_BYTES)
                     .await
                     .map_err(|unread| self.unread(phase, unread))?;
+                let bytes = self.mask_body(echo, bytes);
                 let reply: Value = serde_json::from_slice(&bytes)
                     .map_err(|err| self.refused(phase, format!("the answer is not JSON: {err}")))?;
                 if is_reply_to(&reply, want) {
@@ -514,7 +647,7 @@ impl<H: HttpPostDyn> Wire<H> {
                     ))
                 }
             }
-            Some("text/event-stream") => self.read_stream(phase, want, &mut body).await,
+            Some("text/event-stream") => self.read_stream(phase, want, &mut body, echo).await,
             Some(other) => Err(self.refused(
                 phase,
                 format!(
@@ -547,6 +680,7 @@ impl<H: HttpPostDyn> Wire<H> {
         phase: Phase,
         want: u64,
         body: &mut Body,
+        echo: Option<&ConnectionEcho>,
     ) -> Result<Value, Failure> {
         let mut parser =
             SseParser::new(usize::try_from(crate::MAX_MSG_BYTES).unwrap_or(usize::MAX));
@@ -560,7 +694,9 @@ impl<H: HttpPostDyn> Wire<H> {
                 chunk.map_err(|err| self.refused(phase, format!("the stream broke off: {err}")))?;
             let events = (parser.feed(&chunk))
                 .map_err(|err| self.refused(phase, format!("malformed SSE: {err}")))?;
-            for data in events {
+            for mut data in events {
+                // Each event is scanned whole before anything parses it.
+                self.mask_text(echo, &mut data);
                 // A priming event (an id and empty data) carries no message.
                 if data.trim().is_empty() {
                     continue;
@@ -647,14 +783,17 @@ impl<H: HttpPostDyn> Wire<H> {
     async fn send_quiet(&self, message: &Value) -> Result<(), Quiet> {
         let mut request = self.message_request(message);
         request.timeout = Some(NOTIFY_TIMEOUT);
-        let (status, scheme) = status_only(&self.http, request)
+        let (status, mut headers) = status_only(&self.http, request)
             .await
             .map_err(Quiet::Failed)?;
         if (200..300).contains(&status) {
-            Ok(())
-        } else {
-            Err(Quiet::Status(status, scheme))
+            return Ok(());
         }
+        let echo = self.echo();
+        for value in headers.values_mut() {
+            self.mask_text(echo.as_ref(), value);
+        }
+        Err(Quiet::Status(status, challenge_scheme(&headers)))
     }
 
     /// A notification or an answer `what` names, not taken, as the error of
@@ -667,6 +806,7 @@ impl<H: HttpPostDyn> Wire<H> {
                 server: self.server.clone(),
                 status,
                 scheme,
+                sent: self.sent(),
             },
             Quiet::Status(status, _) => {
                 self.failed(phase, format!("{what} was answered HTTP {status}"))
@@ -680,6 +820,7 @@ impl<H: HttpPostDyn> Wire<H> {
     fn message_request(&self, message: &Value) -> HttpRequest {
         let mut request = HttpRequest::post(self.endpoint.as_str());
         request.follow_redirects = false;
+        self.connection_parts(&mut request);
         request.headers.insert(
             "Accept".to_owned(),
             "application/json, text/event-stream".to_owned(),
@@ -690,6 +831,19 @@ impl<H: HttpPostDyn> Wire<H> {
         self.session_headers(&mut request.headers);
         request.body = Some(Bytes::from(serde_json::to_vec(message).unwrap_or_default()));
         request
+    }
+
+    /// A bound session's credential and the connection's literal headers, on
+    /// every request (ADR-158 §4): the credential rides its own field, which
+    /// `nika-http` attaches on a hop to the connection's origin only, never
+    /// the header map.
+    fn connection_parts(&self, request: &mut HttpRequest) {
+        if let Some(bound) = &self.connection {
+            request.credential = Some(bound.call.credential().clone());
+            for (name, value) in bound.call.headers() {
+                request.headers.insert(name.clone(), value.clone());
+            }
+        }
     }
 
     /// The revision and the session id, once `initialize` settled them.
@@ -705,30 +859,6 @@ impl<H: HttpPostDyn> Wire<H> {
         }
     }
 
-    /// The credential echo scan of what a server says about itself (ADR-158
-    /// §5 · spec 02 §the echo scan): `texts` are every string of its
-    /// `initialize` result's `instructions` and `serverInfo`, or of a
-    /// `tools/list` page's definitions (names, titles, descriptions, input
-    /// and output schemas, annotations, object keys included). A server with
-    /// no connection has no credential to find: nothing is scanned.
-    fn scan_definitions(&self, site: &str, texts: &[&str]) -> Result<(), PinError> {
-        let Some(connection) = &self.connection else {
-            return Ok(());
-        };
-        // Later step (ADR-158 §5): run the shared echo scan of a connection fetch over `texts`
-        // with the connection's resolved credential, and refuse any hit with NIKA-SEC-019
-        // whatever `on_echo` says (no pin is written from it). Until then a bound server is
-        // refused here; the connector already refuses it before any request.
-        Err(PinError::Unsupported {
-            server: self.server.clone(),
-            why: format!(
-                "connection `{connection}` would need the credential echo scan of {site} ({} \
-                 strings), which this build does not run: nothing is pinned from it",
-                texts.len()
-            ),
-        })
-    }
-
     /// End the server's session: `DELETE` with its id, once, bounded by
     /// [`CLOSE_TIMEOUT`]. A `405` (the server keeps no session to end) or any
     /// failure is fine. A session the server never gave is not ended.
@@ -740,23 +870,22 @@ impl<H: HttpPostDyn> Wire<H> {
         request.method = HttpMethod::Delete;
         request.follow_redirects = false;
         request.timeout = Some(CLOSE_TIMEOUT);
+        self.connection_parts(&mut request);
         self.session_headers(&mut request.headers);
         let _ = tokio::time::timeout(CLOSE_TIMEOUT, status_only(&self.http, request)).await;
     }
 }
 
-/// Send `request` and keep only its status, and the challenge scheme of a
-/// `401` or `403`: the answer's body is dropped unread, which closes its
-/// stream.
+/// Send `request` and keep only its status and its headers: the answer's
+/// body is dropped unread, which closes its stream.
 async fn status_only<H: HttpPostDyn>(
     http: &H,
     request: HttpRequest,
-) -> Result<(u16, Option<String>), HttpError> {
+) -> Result<(u16, BTreeMap<String, String>), HttpError> {
     let response = http.send_streaming(request).await?;
-    let status = response.status;
-    let scheme = challenge_scheme(&response.headers);
+    let (status, headers) = (response.status, response.headers.clone());
     drop(response);
-    Ok((status, scheme))
+    Ok((status, headers))
 }
 
 /// A network-boundary refusal of `nika-http`, coded as a fetch's (the same
@@ -820,26 +949,6 @@ fn challenge_scheme(headers: &BTreeMap<String, String>) -> Option<String> {
         && scheme.len() <= 32
         && (scheme.bytes()).all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
     token.then(|| scheme.to_owned())
-}
-
-/// Every string `value` holds, its object keys included, in order: what the
-/// echo scan reads.
-fn strings_of<'v>(value: &'v Value, into: &mut Vec<&'v str>) {
-    match value {
-        Value::String(text) => into.push(text),
-        Value::Array(items) => {
-            for item in items {
-                strings_of(item, into);
-            }
-        }
-        Value::Object(map) => {
-            for (key, item) in map {
-                into.push(key);
-                strings_of(item, into);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
-    }
 }
 
 /// The JSON-RPC error a server answered a call with, as a model, an event and

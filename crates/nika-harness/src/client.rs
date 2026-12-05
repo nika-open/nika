@@ -159,6 +159,7 @@ where
             image_requests,
             session_folder,
             folder: None,
+            walks: walk::Walks::new(idle),
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -242,6 +243,8 @@ struct Driver<R, W> {
     session_folder: Option<crate::session_folder::SessionFolder>,
     /// The session whose folder is read after its turns, once its id was judged (`folder.rs`).
     folder: Option<folder::FolderWatch>,
+    /// The session's blocking file reads, each within its idle deadline (`walk.rs`).
+    walks: walk::Walks,
 }
 
 impl<R, W> Driver<R, W>
@@ -590,7 +593,7 @@ where
         let question = wire::ask_question(&ask.tool_call, meta.as_ref(), fallback);
         // NIK-266: in the workflow's vocabulary — root-relative inside the session root,
         // absolute outside, plus each path's physical identity when a link or `..` moves it.
-        let locations = anchor::anchor(locations, root).await;
+        let locations = anchor::anchor(locations, root, &mut self.walks).await;
         // The drop-reads-as-Deny guard: if the engine never answers,
         // the closure is DROPPED, the guard fires with no options, the
         // agent hears `cancelled` — fail-closed, never a hang (A-5 twin).
@@ -1062,6 +1065,8 @@ mod image_requests;
 mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
 mod tool_calls;
+/// The session's blocking file reads, each off the async executor within its idle deadline.
+mod walk;
 
 /// The engine's verdict → the wire outcome, by the rule the conversation
 /// path answers with (`crate::conversation::answer`): `AllowOnce` selects

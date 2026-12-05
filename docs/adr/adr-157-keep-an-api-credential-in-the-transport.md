@@ -463,13 +463,18 @@ credential. Each is closed, and the spec says the same:
   server's write grant over the project folder; an `exec:` jail over a folder below the project,
   which can create a new project file there or rewrite a nested one that declares nothing; and a
   harness seat, which is not confined. `nika check` prints the origin each connection reaches
-  before the run. The name rule folds letter case only, Unicode included: a volume that also
-  ignores some code points in a name (HFS+ ignores some invisible formatting characters) or
-  strips a trailing dot or space (a Windows-backed SMB share, possibly FAT) can open another
-  spelling as the project file. The non-blocking open of a project file uses the flag value of
-  the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets the code
-  names; on any other target the file's type is still judged before and after the open, but a
-  FIFO swapped in between would block the open there.
+  before the run. The name rule folds letter case, Unicode included. `nika:write` and
+  `nika:edit` also judge a written file by its name and its identity beside the project file,
+  in every project: a file named `nika.yaml`, or `.nika/mcp_servers.json` or
+  `.nika/mcp_pins.json`, in any letter case and with trailing dots and spaces left out, is
+  refused by its name before any write. The write lands in its folder's canonical path, and a
+  file that is, by device and inode, the project file of that folder, an MCP file of a `.nika`
+  folder or, while the project declares connections, a file withheld from writing or a
+  connection's credential file is refused before the write; a file such a write created is
+  removed while its path still opens it. The non-blocking open of a project file uses the flag
+  value of the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets
+  the code names; on any other target the file's type is still judged before and after the
+  open, but a FIFO swapped in between would block the open there.
 
 ## Consequences
 

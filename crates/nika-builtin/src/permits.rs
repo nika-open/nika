@@ -32,6 +32,10 @@ use nika_kernel::io::fs::FsReadDyn;
 
 use crate::BuiltinFailure;
 
+mod project_file;
+
+pub(crate) use project_file::Landing;
+
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never
 /// fed back to an `agent:` model).
@@ -351,8 +355,8 @@ impl FsBoundary {
         }
         // A new project file would govern the next run of a workflow below it: none is created
         // or written while the project's connections are kept, in any letter case (Unicode
-        // included). A volume that also ignores code points or strips a trailing dot is a
-        // limit the ADR states.
+        // included). The judged write lane also judges the file a write lands on, by its device
+        // and inode, against the project file of its folder, in every project (`project_file`).
         let named = |candidate: &Path| {
             (candidate.file_name().and_then(|name| name.to_str()))
                 .is_some_and(nika_vocab::project::is_project_file_name)

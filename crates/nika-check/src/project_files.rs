@@ -419,6 +419,14 @@ pub(crate) fn check_with(
             child,
         ));
     }
+    // A child's `permits.fs` grants meet the root's store rules too, as the root's own grants do.
+    for (child, permits, runs_exec) in &resolved.child_permits {
+        (report.connections.connection_findings).extend(crate::connections::fs_grant_reaches(
+            connections,
+            (permits, *runs_exec),
+            child,
+        ));
+    }
     report.composition = resolved.findings;
     // The composition COST half (spec 14 · the 2026-07-29 finding): every
     // resolvable child's ceiling folds into the parent's envelope — a

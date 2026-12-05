@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8463
+  classified_files: 8515
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5204
+    authored: 5256
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: b945f03337c5864d6c92cf58384234da9697d5e45c6664db1a9a616d53d92d17
+  sha256: 4f0f30e4c77b315d55c3d0e83c2091af04364a08806e125a0ad2a2309b7992ba
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: 0211e5036f5d5da98c83354b5cd0b0d8f65161e98442fd6007947cad34e6126a
+  sha256: 2100475767c26c677c897a5a36e0dd1b181b82067cea640db61672621e043b69
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -89,7 +89,7 @@ files:
     - "docs/adr/adr-*.md YAML frontmatter"
 - path: "fuzz/Cargo.lock"
   class: generated
-  sha256: 4b573224566ed7ac9b8cd2baa710d0323dd04ec39aae39a29083c7b27a2a5af9
+  sha256: f7422b1bb3691528bcae8bfde72a5e3de49d3c5b68ea293a66e46068bb58d3cd
   evidence: "cargo's resolver writes it for the fuzz workspace; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against fuzz/Cargo.toml)"
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: 30aaecfdbf8af92286db0a0a5293ab468169cb1eee520cec447e620fae094a2d
+  aggregate_sha256: c23ad6dbc31fbbecc35783941a9e15792bc51981ab36b257292944659bc2a023
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 1be322b39f47568c28aef65096674680c4139af4054333d7f96a08b506ffb4b6
+  aggregate_sha256: 77a7a338e3213efbacc1cee8cdc222108f128de97cc20305880f44ca13fc4d73
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -151,18 +151,18 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2620
-  aggregate_sha256: 02c3f0b99f6e145a889a8bf52a73b4aceae07ccb5716f43609806dda3b0dfcec
+  match_count: 2653
+  aggregate_sha256: 036e658384fcee3797a52fe8a77f19ddb513c2d932d1c8a6d2e48eac4f8fad78
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
   match_count: 914
-  aggregate_sha256: e33c11060579734d5d984f73e36a441ad617cf4f1b379f4d5afdb5b58be07104
+  aggregate_sha256: b79f7c7a266f22e7e6b65fef4ceffd5c82677eea9bbb37d512df2d8ff24f51c5
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
   match_count: 716
-  aggregate_sha256: 90cba514d540afa4fcaf4581c6d1a8efc89102da4c2f907bd0b94b28d2d76442
+  aggregate_sha256: d1ccb3410a374bc06c95cab0d91b43b97a0a5e949cd2e7b55aab74833e902393
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"
@@ -173,7 +173,7 @@ patterns:
 - glob: "docs/adr/**"
   class: authored
   match_count: 123
-  aggregate_sha256: 0f4b3d968ec3f25150ae2b200038d141198dbc0907aeb7e9f288ef82e38e3638
+  aggregate_sha256: 96ebac0e1173173f50d664170927f7601e946f8f969566b9e7ada4d5bbf89f2b
   evidence: "per-decision records authored at decision time (scripts/adr/new.sh scaffolds · adr-seal-check hook seals); index.toml excepted in files:"
 - glob: "docs/testimonials/**"
   class: testimonial
@@ -183,17 +183,17 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 46b6dd6382268d3bbfa4b94741e9857ce2b21170a338e69bc9539cac7ce76d61
+  aggregate_sha256: 2d2cab6e65161f84e5693cffd7a6697df418efb682eafd5091638e03daf9e694
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
-  match_count: 361
-  aggregate_sha256: 01a72a526623bdb4c1048740aaeb6f71ceb456b280bfce56ed4b61122412e55f
+  match_count: 363
+  aggregate_sha256: c8aa7de1c08b4f94c935a323643b5a2c1f902d4517d4268a19b2d640d5ab579a
   evidence: "hand-written gates · hooks · hygiene vectors · media lanes; the ratchet baselines (scripts/ci/*-baseline.txt · scripts/hygiene/baselines/) are hand-kept monotonic floors ('Never remove a line by hand')"
 - glob: ".github/workflows/**"
   class: authored
   match_count: 25
-  aggregate_sha256: e4b6ec4c70dc9dbeefd8d12bfc7ab5d18d49c4152fca83593407810aa4ff1b9b
+  aggregate_sha256: c4d380ff881b632ead13b94cd4fdcd2c36d8127f4b8968834c11daf462b057ba
   evidence: "hand-written CI rails, comments narrate design decisions; the heal lanes here rewrite OTHER files (spec-pin-heal.yml → SPEC_PIN + pack · changelog-cliff.yml → CHANGELOG.md), nothing rewrites the workflows themselves"
 - glob: ".github/**"
   class: authored
@@ -203,7 +203,7 @@ patterns:
 - glob: ".agents/**"
   class: authored
   match_count: 201
-  aggregate_sha256: ee68f9f2e28a4e12de2919f31df4c0617633cf7c382c0df4ab62333580345f8e
+  aggregate_sha256: c67ff5cb27fac686d0991eccac898cb201a3e426cd49c5d1a7fcf6e46f6ed1b5
   evidence: "the engine-owned portable release kit; wave-sweep advances its manifests with the engine and nika-plugins mirrors these bytes only from immutable engine release tags via resync-mirror.py"
   note: "direction is engine tag → nika-plugins mirror; clients-resync owns only clients.registry.yaml and must never overwrite this tree from a moving downstream main branch"
 - glob: ".claude/**"
@@ -241,14 +241,14 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 15
-  aggregate_sha256: 065bea1fe72441596a3a9e327c860e4e3b2a3df7da14163aa2409ba136c53585
+  match_count: 32
+  aggregate_sha256: 7c505c89cda0d93c440034d6afadb4684aac8db1cb9457cf1d2262e6f0765a10
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: 6c2206c578d3691f92d2991d3314f0b2c5047735719c0828486191494aa73aeb
+  aggregate_sha256: c02c6c2172cce94ae86fdcf42b5624dfa9ed12ef46f1c45729e49d016fdd5a53
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored

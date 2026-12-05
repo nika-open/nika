@@ -82,6 +82,16 @@ fn subagent(id: &str, type_name: &str, brief: &str) -> Value {
     )
 }
 
+/// Antigravity's own call `id` to its image tool, as measured on 1.5.24 in a session opened with
+/// an agent profile, giving it `prompt` and the reference images `paths`.
+fn generate_image(id: &str, prompt: &str, paths: &[&str]) -> Value {
+    created(
+        json!({"toolCallId":id,"status":"in_progress","kind":"other","title":"Run generate_image",
+        "rawInput":{"AspectRatio":"1:1","ImageName":"red-paper-boat","ImagePaths":paths,
+        "Prompt":prompt}}),
+    )
+}
+
 /// The end of a call `id`, with no raw value.
 fn completed(id: &str) -> Value {
     changed(json!({"toolCallId":id,"status":"completed"}))
@@ -211,7 +221,9 @@ async fn play(seat: Option<&str>, turns: Vec<Vec<Value>>, repair: Option<&str>) 
     played
 }
 
-/// The record the spec fixes for a request, field by field.
+/// The record the spec fixes for a request, field by field, for a text that starts at no line of
+/// the prompt sent (never verbatim, its matched prefix 0) and a recognizer that reads no
+/// references.
 fn record(
     id: &str,
     recognizer: &str,
@@ -220,10 +232,12 @@ fn record(
     in_sent_prompt: bool,
     status: &str,
 ) -> Value {
-    json!({"schema":"nika/harness-image-request-observation@1","source":"harness_reported",
+    json!({"schema":"nika/harness-image-request-observation@2","source":"harness_reported",
         "tool_call_id":id,"recognizer":recognizer,"prompt_role":role,
         "prompt":prompt.unwrap_or_default(),"prompt_bytes":prompt.map(str::len),
-        "prompt_cut":false,"in_sent_prompt":in_sent_prompt,"status":status})
+        "prompt_cut":false,"in_sent_prompt":in_sent_prompt,"status":status,
+        "verbatim":false,"matched_prefix_bytes":prompt.map(|_| 0),"references":null,
+        "references_more":null,"references_outside":null})
 }
 
 /// On the `codex` route, the call titled `Image generation` is an image request: its record,
@@ -298,6 +312,519 @@ async fn an_antigravity_image_subagent_call_yields_its_brief() {
         )
     );
     assert_eq!(played.calls[0].raw_input_bytes().map(|n| n > 0), Some(true));
+}
+
+/// On the `antigravity` route, the call titled `Run generate_image` is an image request with no
+/// `TypeName`: its record keeps the prompt the seat's agent gave its image tool, role
+/// `tool_prompt`, here the prompt sent whole on its line (verbatim, matched to its last byte),
+/// and the references its raw input lists, the one outside the session directory counted, never
+/// written.
+#[tokio::test]
+async fn an_antigravity_generate_image_call_yields_its_prompt_and_references() {
+    let turn = vec![
+        generate_image("call_524", PROMPT, &["/elsewhere/ref.png"]),
+        completed("call_524"),
+    ];
+    let played = play(Some("antigravity"), vec![turn], None).await;
+    assert!(played.outcome.is_ok(), "{:?}", played.outcome);
+    assert_eq!(played.order, ["call", "request", "completed"]);
+    let [request] = played.requests.as_slice() else {
+        panic!("one request");
+    };
+    let record = request.record();
+    assert_eq!(
+        (
+            &record["recognizer"],
+            &record["prompt_role"],
+            &record["prompt"]
+        ),
+        (
+            &json!("antigravity.generate_image"),
+            &json!("tool_prompt"),
+            &json!(PROMPT)
+        )
+    );
+    assert_eq!(
+        (
+            &record["in_sent_prompt"],
+            &record["verbatim"],
+            &record["matched_prefix_bytes"]
+        ),
+        (&json!(true), &json!(true), &json!(PROMPT.len()))
+    );
+    assert_eq!(
+        (
+            &record["references"],
+            &record["references_more"],
+            &record["references_outside"]
+        ),
+        (&json!([]), &json!(0), &json!(1))
+    );
+    assert!(
+        !played.seen.contains("elsewhere"),
+        "an outside path is never written"
+    );
+}
+
+/// The references of a `Run generate_image` call, judged against the session directory: a path
+/// in it, taken lexically, is listed relative to it, a folder and a file it holds being no link;
+/// one that leaves it, names it, is empty or
+/// is no string is counted outside, and so is one that reaches a symbolic link below it, even
+/// through a component a later `..` drops (the image tool resolves through it).
+#[cfg(unix)]
+#[test]
+fn references_are_judged_against_the_session_directory_lexically() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let root = session.path();
+    std::fs::create_dir_all(root.join("refs")).expect("a folder");
+    std::fs::write(root.join("refs/boat.png"), "an image").expect("a file");
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    std::os::unix::fs::symlink(elsewhere.path(), root.join("style")).expect("a link");
+    let at = |rest: &str| format!("{}/{rest}", root.display());
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a name");
+    let paths = json!([
+        at("refs/boat.png"),
+        "refs//waves/./crest.png",
+        at("refs/../refs/sea.png"),
+        at("style/boat.png"),
+        "style/../refs/sea.png",
+        at("refs/../../escape.png"),
+        at(&format!("../{name}/rope.png")),
+        "/elsewhere/ref.png",
+        "",
+        root.display().to_string(),
+        "./refs/./a.png/",
+        7
+    ]);
+    let request = judged(root, &paths);
+    let references = request.references().expect("a list was reported");
+    assert_eq!(
+        references.listed(),
+        [
+            "refs/boat.png",
+            "refs/waves/crest.png",
+            "refs/sea.png",
+            "refs/a.png"
+        ]
+    );
+    assert_eq!((references.more(), references.outside()), (0, 8));
+
+    let mut unlisted = ImageRequests::new(Some("antigravity"));
+    unlisted.open_in(root);
+    let drawn = call("g", "Run generate_image", "completed");
+    unlisted.note(&drawn, &json!({"rawInput":{"Prompt":"a boat"}}));
+    let request = unlisted.take(&drawn).expect("a request").judged_now();
+    assert_eq!(
+        request.references(),
+        None,
+        "no ImagePaths list: not reported"
+    );
+    assert_eq!(request.record()["references"], Value::Null);
+}
+
+/// A read below the session directory that fails but for the path's absence counts the
+/// reference outside: a component that is a file, not a directory, and a folder whose
+/// permission refuses the read. An absent path is no link, and stays listed.
+#[cfg(unix)]
+#[test]
+fn a_failed_read_below_the_session_directory_counts_outside() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let session = tempfile::tempdir().expect("a session directory");
+    let root = session.path();
+    std::fs::write(root.join("note.txt"), "a file").expect("a file");
+    std::fs::create_dir(root.join("shut")).expect("a folder");
+    let paths = json!(["note.txt/boat.png", "missing/boat.png", "shut/boat.png"]);
+    let open = judged(root, &paths);
+    let open = open.references().expect("a list");
+    assert_eq!(open.listed(), ["missing/boat.png", "shut/boat.png"]);
+    assert_eq!(open.outside(), 1, "a file is not a directory");
+
+    let mode = |bits| std::fs::Permissions::from_mode(bits);
+    std::fs::set_permissions(root.join("shut"), mode(0o000)).expect("shut");
+    let refused = std::fs::symlink_metadata(root.join("shut/boat.png"))
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+    let shut = judged(root, &paths);
+    std::fs::set_permissions(root.join("shut"), mode(0o755)).expect("open again");
+    let shut = shut.references().expect("a list");
+    if refused {
+        assert_eq!(shut.listed(), ["missing/boat.png"]);
+        assert_eq!(shut.outside(), 2, "a refused read counts outside");
+    } else {
+        // A user the permission does not bind (root) reads the folder: nothing was refused.
+        assert_eq!(shut.listed(), ["missing/boat.png", "shut/boat.png"]);
+    }
+}
+
+/// The request a `Run generate_image` call naming `paths` makes in a session opened in `root`.
+fn judged(root: &std::path::Path, paths: &Value) -> HarnessImageRequest {
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(root);
+    let drawn = call("g", "Run generate_image", "completed");
+    requests.note(
+        &drawn,
+        &json!({"rawInput":{"Prompt":"a boat","ImagePaths":paths}}),
+    );
+    requests.take(&drawn).expect("a request").judged_now()
+}
+
+/// Only the first 64 references a call names are judged, except one longer than 1,024 bytes as
+/// named: any other is counted with those left out, never outside, and never read, so a link it
+/// reaches makes no difference. Past the bound here: one through a link, one outside, one no
+/// string. A reference over 512 bytes as named is listed when its judged form holds 512 or less.
+#[cfg(unix)]
+#[test]
+fn only_the_references_the_bound_names_are_judged() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let root = session.path();
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    std::os::unix::fs::symlink(elsewhere.path(), root.join("style")).expect("a link");
+    let mut paths: Vec<Value> = (0..63).map(|n| json!(format!("r/{n}.png"))).collect();
+    paths.extend([
+        json!("style/a.png"),
+        json!("style/b.png"),
+        json!("/elsewhere/c.png"),
+        json!(7),
+    ]);
+    let request = judged(root, &Value::Array(paths));
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed().len(), 16);
+    assert_eq!((references.more(), references.outside()), (47 + 3, 1));
+
+    let long = format!("{}b.png", "a/../".repeat(205));
+    let under = format!("{}b.png", "a/../".repeat(203));
+    // Two components, each under a file name's 255 bytes: a longer one fails its read.
+    let wide = format!(
+        "{}{}/{}.png",
+        "x/../".repeat(120),
+        "c".repeat(200),
+        "d".repeat(200)
+    );
+    assert_eq!((long.len(), under.len(), wide.len()), (1030, 1020, 1005));
+    let request = judged(root, &json!([long, under, wide, "style/../d.png"]));
+    let references = request.references().expect("a list");
+    let kept = format!("{}/{}.png", "c".repeat(200), "d".repeat(200));
+    assert_eq!(references.listed(), ["b.png", kept.as_str()]);
+    assert_eq!((references.more(), references.outside()), (1, 1));
+}
+
+/// The session directory is taken lexically, `.` and `..` in it included, and only an absolute
+/// one is a root: under a relative one, every reference counts outside. An empty `ImagePaths`
+/// list is reported as none, and a value that is not a list as not reported.
+#[test]
+fn the_session_directory_is_absolute_and_taken_lexically() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let root = session.path();
+    std::fs::create_dir(root.join("sub")).expect("a folder");
+    let named = json!([format!("{}/a.png", root.display()), "b.png", "sub/c.png"]);
+    let request = judged(&root.join("./sub/.."), &named);
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), ["a.png", "b.png", "sub/c.png"]);
+    assert_eq!((references.more(), references.outside()), (0, 0));
+
+    let request = judged(
+        std::path::Path::new("../project"),
+        &json!(["a.png", "/abs/a.png"]),
+    );
+    let references = request.references().expect("a list");
+    assert!(references.listed().is_empty());
+    assert_eq!(
+        references.outside(),
+        2,
+        "a relative session directory is no root"
+    );
+
+    let record = judged(root, &json!([])).record();
+    let triple = (
+        &record["references"],
+        &record["references_more"],
+        &record["references_outside"],
+    );
+    assert_eq!(triple, (&json!([]), &json!(0), &json!(0)), "an empty list");
+    let record = judged(root, &json!("a.png")).record();
+    assert_eq!(
+        record["references"],
+        Value::Null,
+        "not a list: not reported"
+    );
+    assert_eq!(record["references_outside"], Value::Null);
+}
+
+/// On the `antigravity` route the title decides the recognizer and the last raw input the text:
+/// a call retitled `Run generate_image` is read by that recognizer alone, and back the other way
+/// the subagent's recognizer reads no references.
+#[cfg(unix)]
+#[test]
+fn a_retitled_call_is_read_by_the_recognizer_its_title_names() {
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-retitle-test/project"));
+    let brief = json!({"rawInput":{"Prompt":"a brief","TypeName":"image-generator"}});
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png"]}});
+
+    let mut drawn = call("r", "Run invoke_subagent", "in_progress");
+    requests.note(&drawn, &brief);
+    drawn.set_title("Run generate_image");
+    requests.note(&drawn, &tool);
+    let request = requests.take(&drawn).expect("a request").judged_now();
+    let generate_image = ImageRequestRecognizer::AntigravityGenerateImage;
+    assert_eq!(request.recognizer(), generate_image);
+    assert_eq!(request.prompt(), Some("a boat"));
+    let listed = request
+        .references()
+        .map(|references| references.listed().to_vec());
+    assert_eq!(listed, Some(vec!["refs/a.png".to_owned()]));
+
+    let mut back = call("s", "Run generate_image", "in_progress");
+    requests.note(&back, &tool);
+    back.set_title("Run invoke_subagent");
+    requests.note(&back, &brief);
+    let request = requests.take(&back).expect("a request").judged_now();
+    let subagent = ImageRequestRecognizer::AntigravityImageSubagent;
+    assert_eq!(request.recognizer(), subagent);
+    assert_eq!(request.prompt(), Some("a brief"));
+    assert_eq!(
+        request.references(),
+        None,
+        "the subagent's recognizer reads none"
+    );
+}
+
+/// A report that carries a title alone changes nothing kept, and a raw input reported under
+/// another title is kept all the same: the title decides the image tool's match when the call is
+/// sent, and the last raw input its text. Titled `Run generate_image` then retitled away, a call
+/// naming no subagent has no request; retitled away with its raw input reported again, then
+/// back by a title alone, it has its text and references; a subagent's call retitled to the
+/// image tool keeps its brief, and reports no references, since its raw input listed none.
+#[cfg(unix)]
+#[test]
+fn a_title_alone_moves_the_match_and_the_last_raw_input_stays() {
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-retitle-test/project"));
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png"]}});
+    let titled = |title: &str| json!({ "title": title });
+    let generate_image = ImageRequestRecognizer::AntigravityGenerateImage;
+
+    let mut away = call("a", "Run generate_image", "in_progress");
+    requests.note(&away, &tool);
+    away.set_title("Generated image");
+    requests.note(&away, &titled("Generated image"));
+    assert!(
+        requests.take(&away).is_none(),
+        "retitled away, no subagent named"
+    );
+
+    let mut back = call("b", "Run generate_image", "in_progress");
+    requests.note(&back, &tool);
+    back.set_title("Generated image");
+    let mut away_with_input = tool.clone();
+    merge(&mut away_with_input, titled("Generated image"));
+    requests.note(&back, &away_with_input);
+    back.set_title("Run generate_image");
+    requests.note(&back, &titled("Run generate_image"));
+    let request = requests.take(&back).expect("a request").judged_now();
+    assert_eq!(request.recognizer(), generate_image);
+    assert_eq!(request.prompt(), Some("a boat"));
+    let listed = request
+        .references()
+        .map(|references| references.listed().len());
+    assert_eq!(listed, Some(1), "its references back");
+
+    let mut toward = call("c", "Run invoke_subagent", "in_progress");
+    let brief = json!({"rawInput":{"Prompt":"a brief","TypeName":"image-generator"}});
+    requests.note(&toward, &brief);
+    toward.set_title("Run generate_image");
+    requests.note(&toward, &titled("Run generate_image"));
+    let request = requests.take(&toward).expect("a request").judged_now();
+    assert_eq!(request.recognizer(), generate_image);
+    assert_eq!(request.prompt(), Some("a brief"));
+    assert_eq!(
+        request.references(),
+        None,
+        "its raw input listed no ImagePaths"
+    );
+}
+
+/// On `codex` too the title decides and the last raw output the text: an output a call reports
+/// before it is titled `Image generation` is kept, and read once the title names the tool.
+#[test]
+fn a_codex_raw_output_before_its_title_is_kept() {
+    let mut requests = ImageRequests::new(Some("codex"));
+    let mut drawn = call("ig", "Running", "in_progress");
+    requests.note(&drawn, &json!({"rawOutput":{"revisedPrompt":"a boat"}}));
+    drawn.set_title("Image generation");
+    requests.note(&drawn, &json!({"title":"Image generation"}));
+    let request = requests.take(&drawn).expect("a request").judged_now();
+    let codex = ImageRequestRecognizer::CodexImageGeneration;
+    assert_eq!(request.recognizer(), codex);
+    assert_eq!(request.prompt(), Some("a boat"));
+}
+
+/// A name longer than 1,024 bytes takes its slot among the first 64 without widening them:
+/// after it and 63 ordinary names, the 65th, through a link, is past the bound, never read and
+/// counted with those left out, so nothing counts outside.
+#[cfg(unix)]
+#[test]
+fn a_long_name_takes_its_slot_and_the_bound_stays_64() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let root = session.path();
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    std::os::unix::fs::symlink(elsewhere.path(), root.join("style")).expect("a link");
+    let mut paths = vec![json!("n".repeat(1025))];
+    paths.extend((0..63).map(|n| json!(format!("r/{n}.png"))));
+    paths.push(json!("style/a.png"));
+    let request = judged(root, &Value::Array(paths));
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed().len(), 16);
+    assert_eq!((references.more(), references.outside()), (1 + 47 + 1, 0));
+}
+
+/// Work that does not answer within the session's idle deadline is not waited for: it is late,
+/// its thread still blocked; work that answers in time is done.
+#[tokio::test]
+async fn a_walk_past_the_idle_deadline_is_not_waited_for() {
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let idle = std::time::Duration::from_millis(20);
+    let walked = super::off_the_executor(idle, move || wait.recv().is_ok()).await;
+    assert_eq!(walked, super::Walked::Late);
+    release.send(()).expect("the walk still waits");
+    let idle = std::time::Duration::from_secs(30);
+    let walked = super::off_the_executor(idle, || 7).await;
+    assert_eq!(walked, super::Walked::Done(7));
+}
+
+/// References that are not walked: each one to judge counts outside, none is listed, and those
+/// left out as named stay left out.
+#[test]
+fn references_not_walked_count_outside_and_keep_those_left_out() {
+    let named = json!({"ImagePaths":["a.png", 3, "b.png", "n".repeat(1025)]});
+    let unread = super::Named::of(&named).expect("a list").unread();
+    assert_eq!(unread.listed(), [] as [String; 0]);
+    assert_eq!((unread.more(), unread.outside()), (1, 3));
+}
+
+/// Once a walk of the session's references did not answer in time, no other is started: the
+/// references of each later request count outside at once, so a session waits one idle deadline
+/// at most, whatever the number of requests.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_late_walk_the_session_walks_no_more() {
+    let idle = std::time::Duration::from_secs(30);
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-stall-test/project"));
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png", 4]}});
+
+    let first = call("first", "Run generate_image", "completed");
+    requests.note(&first, &tool);
+    let judged = requests.take(&first).expect("a request").judged(idle).await;
+    let request = requests.settle(judged);
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), ["refs/a.png"]);
+    assert_eq!((references.more(), references.outside()), (0, 1));
+
+    // What a walk past the deadline reports (`Walked::Late`).
+    let late = super::Judged {
+        request,
+        late: true,
+    };
+    let _ = requests.settle(late);
+    let second = call("second", "Run generate_image", "completed");
+    requests.note(&second, &tool);
+    let judged = requests
+        .take(&second)
+        .expect("a request")
+        .judged(idle)
+        .await;
+    assert!(!judged.late, "not walked, so not late");
+    let request = requests.settle(judged);
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), [] as [String; 0]);
+    assert_eq!((references.more(), references.outside()), (0, 2));
+}
+
+/// A name of exactly 1,024 bytes is judged: read below the session directory, where a name
+/// that long cannot exist, it counts outside; one byte more and it is left out, never read.
+#[cfg(unix)]
+#[test]
+fn a_name_of_exactly_the_bound_is_judged() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let at_bound = judged(session.path(), &json!(["n".repeat(1024)]));
+    let references = at_bound.references().expect("a list");
+    assert_eq!((references.more(), references.outside()), (0, 1));
+    let past = judged(session.path(), &json!(["n".repeat(1025)]));
+    let references = past.references().expect("a list");
+    assert_eq!((references.more(), references.outside()), (1, 0));
+}
+
+/// The inputs fixtures 037 and 038 of the pinned spec record in their `provenance.json`
+/// (`conformance/tests/runtime/trace/`), replayed through the engine's own judgements: the
+/// records give the values those fixtures hold. Their session directory holds nothing on the
+/// machine; where it does, the references are not compared.
+#[cfg(unix)]
+#[test]
+fn the_spec_fixture_inputs_give_the_records_the_fixtures_hold() {
+    let root = std::path::Path::new("/work/project");
+    let tool_prompt = "A small red paper boat on calm blue water, soft morning light, in the \
+                       style of the reference images.";
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(root);
+    requests.sent(
+        "Draw one image.\nA small red paper boat on calm blue water, soft morning light.\nUse \
+         the attached images as the style reference.\n",
+    );
+    let drawn = call("fixture-generate-image", "Run generate_image", "completed");
+    let paths = [
+        "/work/project/style/boat.png",
+        "/work/project/style/../refs/sea.png",
+        "/srv/shared/palette.png",
+        "refs//waves/./crest.png",
+        "/work/project/../project/rope.png",
+    ];
+    let input = json!({"AspectRatio":"1:1","ImageName":"red-paper-boat","ImagePaths":paths,
+        "Prompt":tool_prompt});
+    requests.note(&drawn, &json!({ "rawInput": input }));
+    let record = requests
+        .take(&drawn)
+        .expect("a request")
+        .judged_now()
+        .record();
+    let judgements = |record: &Value| {
+        [
+            "in_sent_prompt",
+            "verbatim",
+            "matched_prefix_bytes",
+            "prompt_bytes",
+        ]
+        .map(|key| record[key].clone())
+    };
+    let held = [json!(false), json!(false), json!(61), json!(100)];
+    assert_eq!(judgements(&record), held, "037");
+    if !root.exists() {
+        let references = json!(["style/boat.png", "refs/sea.png", "refs/waves/crest.png"]);
+        assert_eq!(record["references"], references, "037");
+        let counts = (&record["references_more"], &record["references_outside"]);
+        assert_eq!(counts, (&json!(0), &json!(2)), "037");
+    }
+
+    let brief = "A small red paper boat on calm blue water, soft morning light.";
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(root);
+    requests.sent(
+        "Draw one image.\nA small red paper boat on calm blue water, soft morning light.  \nNo \
+         text in the image.\n",
+    );
+    let briefed = call("fixture-subagent", "Run invoke_subagent", "completed");
+    let input = json!({"Prompt":brief,"TypeName":"image-generator"});
+    requests.note(&briefed, &json!({ "rawInput": input }));
+    let record = requests
+        .take(&briefed)
+        .expect("a request")
+        .judged_now()
+        .record();
+    let held = [json!(true), json!(true), json!(62), json!(62)];
+    assert_eq!(judgements(&record), held, "038");
+    assert_eq!(record["references"], Value::Null, "038");
 }
 
 /// `in_sent_prompt` is whether the whole text, as the seat reported it, is one contiguous part
@@ -472,7 +999,7 @@ fn past_the_attempt_budget_a_request_records_its_size_alone() {
     for n in 0..=fit {
         let drawn = call(&format!("c{n}"), "Run invoke_subagent", "completed");
         requests.note(&drawn, &image);
-        let request = requests.take(&drawn).expect("a request");
+        let request = requests.take(&drawn).expect("a request").judged_now();
         assert_eq!(request.prompt_bytes(), Some(32_768), "call {n}");
         if n < fit {
             assert_eq!(request.prompt(), Some(brief.as_str()), "call {n} fits");

@@ -442,6 +442,25 @@ capabilities:
     reachable_by: "nika check F with run.access: { via: antigravity, profile: draw } and no .agents/agents definition named draw"
     proven_by: rust
     issue: 2031
+  # judged by crates/nika-harness/src/client/image_requests/tests.rs,
+  # crates/nika-harness/src/spawn/antigravity_request_tests.rs and
+  # crates/nika-runtime-laws/src/secret/image_requests/tests.rs
+  - id: access.seat.antigravity.image-tool-requests
+    kind: access-seat
+    declared_at: crates/nika-harness/src/client/image_requests.rs:66
+    shipped_when: "--features access-harness"
+    reachable_by: "nika run F with run.access: { via: antigravity, profile: draw }, whose agent calls generate_image"
+    proven_by: rust
+    issue: 2069
+  # judged by crates/nika-kernel-ai/src/harness/image_request.rs (its tests) and
+  # crates/nika-harness/src/client/image_requests/tests.rs
+  - id: access.seat.image-request-verbatim
+    kind: access-seat
+    declared_at: crates/nika-kernel-ai/src/harness/image_request.rs:407
+    shipped_when: "--features access-harness"
+    reachable_by: "nika run F --access codex or antigravity, with agent.images declared, then nika trace"
+    proven_by: rust
+    issue: 2070
 
   # templates and verbs · the declared surface (2026-09-10 · G3 read 40 of them as
   # undeclared) · a row without proven_by stays a finding by design

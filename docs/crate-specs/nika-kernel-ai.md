@@ -88,12 +88,26 @@ session of such a task, before any image of the folder. Neither event is a
 permission decision.
 
 `HarnessEvent::ImageRequestObserved { request }` carries a `HarnessImageRequest`
-(`nika/harness-image-request-observation@1`): a reported call that made an
-image, as the recognizer of the session's route reads it, sent right after that
+(`nika/harness-image-request-observation@2`): a reported call that made an
+image, as a recognizer of the session's route reads it, sent right after that
 call's `ToolCallObserved`. It holds the call's id, its status, the text the seat
 reported for it under a 32 KiB receive bound (its `…` included), the text's size
-as sent, and whether that text, not empty, appears as is in a prompt the client
-sent. Past an attempt's 256 KiB of request text (`MAX_ATTEMPT_PROMPT_BYTES`),
+as sent, whether that text, not empty, appears as is in a prompt the client
+sent (`in_sent_prompt`), whether it appears there line-aligned (`verbatim`),
+and how much of it a sent prompt holds from a line's start
+(`matched_prefix_bytes`). For `antigravity.generate_image`, the one recognizer
+that reads references (`reads_references`), it also holds the
+`ImageReferences` the client judged against the session directory (the working
+directory it opened the session in): at most 16 session paths
+(`ImageReference::Inside`) of at most 512 bytes each, the count of those left
+out, and the count of those outside. Only the first 64 references
+(`MAX_JUDGED`) are judged, except one longer than 1,024 bytes as named
+(`MAX_NAMED_BYTES`); `with_unjudged` counts the others with those left out,
+never outside, so the listed paths and the two counts add up to the references
+the call names. `set_recognizer` sets the recognizer when the call is sent, once
+its last title and raw value are known; a recognizer that reads no references
+drops any set. Past an attempt's 256 KiB of request text
+(`MAX_ATTEMPT_PROMPT_BYTES`),
 `withhold_prompt` keeps its size and judgement and records `…` alone, cut. It is
 the seat's own report, never the prompt its image model received, and its text
 is received text, unmasked: a consumer masks the run's secrets before it records

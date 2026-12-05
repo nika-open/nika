@@ -3,9 +3,10 @@
 //! An Antigravity image request and the image the turn drew, end to end (spec 17 §Harness image
 //! requests · §Harness image folder reads): a scripted program answers the row's own probes,
 //! then speaks ACP and, during its turn, reports calls to its image subagent as Antigravity
-//! 1.5.22 does and writes a JPEG in its session folder under a home of the test's own. The image
-//! read from the folder names the request when the attempt made exactly one, and none when it
-//! made none or two.
+//! 1.5.22 does, or to its image tool as 1.5.24 does in a session opened with an agent profile,
+//! and writes a JPEG in its session folder under a home of the test's own. The image read from
+//! the folder names the request when the attempt made exactly one, and none when it made none or
+//! two; a tool call's references are judged against the directory the session was opened in.
 use super::*;
 use futures_core::Stream as _;
 use nika_kernel::ai::harness::{DeclaredImages, HarnessEvent, HarnessImage, HarnessImageRequest};
@@ -16,11 +17,11 @@ use std::time::Duration;
 /// The task's prompt; the briefs below are part of it.
 const PROMPT: &str = "draw a red paper boat on a calm sea";
 
-/// The registry's own Antigravity row, its program replaced by a scripted one in `dir` that
-/// answers as Antigravity 1.5.22 does: during its turn it calls its image subagent once per
-/// `(id, brief)` of `calls`, then copies `jpeg` into its session folder; its turn reports its
-/// counts. Started under `home`.
-fn seat(dir: &Path, home: &Path, calls: &[(&str, &str)], jpeg: &Path) -> SpawnedHarness {
+/// The registry's own Antigravity row, its program replaced by a scripted one in `dir`: during its
+/// turn, for each `[id, brief]` of `calls` it calls its image subagent as Antigravity 1.5.22
+/// does, and for each `[id, prompt, paths]` its image tool as 1.5.24 does, then copies `jpeg`
+/// into its session folder; its turn reports its counts. Started under `home`.
+fn seat(dir: &Path, home: &Path, calls: &[serde_json::Value], jpeg: &Path) -> SpawnedHarness {
     let program = dir.join("agy-scripted");
     let calls = serde_json::to_string(calls).expect("calls");
     let script = format!(
@@ -54,12 +55,20 @@ for line in sys.stdin:
     elif method == "session/new":
         send({{"jsonrpc": "2.0", "id": req["id"], "result": {{"sessionId": SESSION}}}})
     elif method == "session/prompt":
-        for call_id, brief in CALLS:
-            update({{"sessionUpdate": "tool_call", "toolCallId": call_id,
-                    "name": "invoke_subagent", "args": {{}}, "status": "in_progress",
-                    "kind": "other", "title": "Run invoke_subagent",
-                    "rawInput": {{"Prompt": brief, "Role": "Image Generator",
-                                 "TypeName": "image-generator"}}}})
+        for call in CALLS:
+            call_id, brief = call[0], call[1]
+            if len(call) > 2:
+                update({{"sessionUpdate": "tool_call", "toolCallId": call_id,
+                        "status": "in_progress", "kind": "other",
+                        "title": "Run generate_image",
+                        "rawInput": {{"AspectRatio": "1:1", "ImageName": "red_paper_boat",
+                                     "ImagePaths": call[2], "Prompt": brief}}}})
+            else:
+                update({{"sessionUpdate": "tool_call", "toolCallId": call_id,
+                        "name": "invoke_subagent", "args": {{}}, "status": "in_progress",
+                        "kind": "other", "title": "Run invoke_subagent",
+                        "rawInput": {{"Prompt": brief, "Role": "Image Generator",
+                                     "TypeName": "image-generator"}}}})
             update({{"sessionUpdate": "tool_call_update", "toolCallId": call_id,
                     "status": "completed"}})
         folder = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain", SESSION)
@@ -130,13 +139,25 @@ async fn kept(seat: &SpawnedHarness, dir: &Path) -> Vec<Seen> {
 /// A session whose scripted turn calls the image subagent once per `(id, brief)` of `calls`
 /// and draws one JPEG: its beats.
 async fn session(calls: &[(&str, &str)]) -> Vec<Seen> {
+    session_with(|_| {
+        (calls.iter())
+            .map(|(id, brief)| serde_json::json!([id, brief]))
+            .collect()
+    })
+    .await
+}
+
+/// A session opened in a directory of its own, whose scripted turn makes the calls `calls`
+/// names for that directory and draws one JPEG: its beats.
+async fn session_with(calls: impl FnOnce(&Path) -> Vec<serde_json::Value>) -> Vec<Seen> {
     let (dir, home) = (
         tempfile::tempdir().expect("dir"),
         tempfile::tempdir().expect("home"),
     );
     let jpeg = dir.path().join("boat.jpg");
     std::fs::write(&jpeg, crate::session_folder::tests::jpeg(3)).expect("jpeg");
-    kept(&seat(dir.path(), home.path(), calls, &jpeg), dir.path()).await
+    let calls = calls(dir.path());
+    kept(&seat(dir.path(), home.path(), &calls, &jpeg), dir.path()).await
 }
 
 /// The image's join key, in its observation.
@@ -161,11 +182,13 @@ async fn a_folder_image_names_the_one_request_its_attempt_made() {
     };
     assert_eq!(
         request.record(),
-        serde_json::json!({"schema": "nika/harness-image-request-observation@1",
+        serde_json::json!({"schema": "nika/harness-image-request-observation@2",
             "source": "harness_reported", "tool_call_id": "call_boat",
             "recognizer": "antigravity.image_subagent", "prompt_role": "subagent_brief",
             "prompt": "a red paper boat", "prompt_bytes": 16, "prompt_cut": false,
-            "in_sent_prompt": true, "status": "completed"})
+            "in_sent_prompt": true, "status": "completed", "verbatim": false,
+            "matched_prefix_bytes": 0, "references": null, "references_more": null,
+            "references_outside": null})
     );
     assert_eq!(joined(image), "call_boat");
     assert_eq!(
@@ -205,4 +228,62 @@ async fn a_folder_image_names_no_request_when_its_attempt_made_two_or_none() {
         panic!("the folder's record, the image, then the end: {seen:?}");
     };
     assert_eq!(joined(image), serde_json::Value::Null);
+}
+
+/// Antigravity's own image tool call, as 1.5.24 reports it in a session opened with an agent
+/// profile: its record keeps the prompt the agent gave the tool, role `tool_prompt`, and the
+/// references its raw input lists, judged against the directory the session was opened in (an
+/// absolute path in it and a relative one taken lexically are listed, one elsewhere is counted);
+/// the image read from the folder names the call.
+#[tokio::test]
+async fn a_generate_image_call_keeps_its_prompt_and_its_session_references() {
+    let seen = session_with(|dir| {
+        let inside = dir.join("refs").join("boat.png");
+        let paths = serde_json::json!([
+            inside.to_string_lossy(),
+            "style/../sea.png",
+            "/elsewhere/palette.png"
+        ]);
+        vec![serde_json::json!(["call_tool", "a red paper boat", paths])]
+    })
+    .await;
+    let [
+        Seen::Request(request),
+        Seen::Folder,
+        Seen::Image(image),
+        Seen::Completed,
+    ] = seen.as_slice()
+    else {
+        panic!("the request, the folder's record, the image, then the end: {seen:?}");
+    };
+    let record = request.record();
+    assert_eq!(
+        (&record["recognizer"], &record["prompt_role"]),
+        (
+            &serde_json::json!("antigravity.generate_image"),
+            &serde_json::json!("tool_prompt")
+        )
+    );
+    assert_eq!(
+        (
+            &record["in_sent_prompt"],
+            &record["verbatim"],
+            &record["matched_prefix_bytes"]
+        ),
+        (
+            &serde_json::json!(true),
+            &serde_json::json!(false),
+            &serde_json::json!(0)
+        ),
+        "inside the prompt's line, from no line's start"
+    );
+    assert_eq!(
+        record["references"],
+        serde_json::json!(["refs/boat.png", "sea.png"])
+    );
+    assert_eq!(
+        (&record["references_more"], &record["references_outside"]),
+        (&serde_json::json!(0), &serde_json::json!(1))
+    );
+    assert_eq!(joined(image), "call_tool");
 }

@@ -19,15 +19,17 @@
 //!    A shorter head at that cut stays in view.
 //! 3. The hits are merged where they overlap or touch, and each merged range becomes `***`, once.
 //!
-//! Nothing cuts the masked text, so no secret the rule finds is halved after it. The call's id is
-//! masked as a row's (`tool_calls`) and an ask's decision's are, by the scrub of the
-//! `tool_call_id` field, so the request joins its row. `prompt_bytes` and `in_sent_prompt` keep
-//! what the kernel judged on the text as sent, before any of this.
+//! Nothing cuts the masked text, so no secret the rule finds is halved after it. Each session path
+//! in `references` is masked by rules 1 and 3 alone, and is never cut either.
+//! The call's id is masked as a row's (`tool_calls`) and an ask's decision's are, by the scrub of
+//! the `tool_call_id` field, so the request joins its row. `prompt_bytes`, `in_sent_prompt`,
+//! `verbatim`, `matched_prefix_bytes` and the reference counts keep what the kernel judged on the
+//! text and the references as sent, before any of this.
 
 use std::ops::Range;
 
 use nika_kernel::ai::harness::{
-    HarnessImageRequest, HarnessToolCall, ImageRequestRecognizer, ToolCallStatus,
+    HarnessImageRequest, HarnessToolCall, ImageReferences, ImageRequestRecognizer, ToolCallStatus,
 };
 use serde_json::{Map, Value};
 
@@ -36,7 +38,7 @@ use super::notices::head_start;
 use super::{REDACTED, RedactingSink};
 
 /// The keys of a record, each once.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 15] = [
     "schema",
     "source",
     "tool_call_id",
@@ -47,6 +49,11 @@ const KEYS: [&str; 10] = [
     "prompt_cut",
     "in_sent_prompt",
     "status",
+    "verbatim",
+    "matched_prefix_bytes",
+    "references",
+    "references_more",
+    "references_outside",
 ];
 
 /// Whether a record may hold `key` with `value`, as the kernel writes it: its id and its text
@@ -60,27 +67,56 @@ fn understood(key: &str, value: &Value) -> bool {
         "prompt" => within(HarnessImageRequest::MAX_PROMPT_BYTES),
         // Their words are judged together (`readable`): the role is its recognizer's.
         "recognizer" | "prompt_role" => value.is_string(),
-        "prompt_bytes" => value.is_u64() || value.is_null(),
-        "prompt_cut" | "in_sent_prompt" => value.is_boolean(),
+        "prompt_bytes" | "matched_prefix_bytes" | "references_more" | "references_outside" => {
+            value.is_u64() || value.is_null()
+        }
+        "prompt_cut" | "in_sent_prompt" | "verbatim" => value.is_boolean(),
+        "references" => value.is_null() || value.as_array().is_some_and(|paths| listed(paths)),
         "status" => (value.as_str()).is_some_and(|word| ToolCallStatus::parse(word).is_some()),
         _ => false,
     }
 }
 
+/// Whether `paths` is a list the kernel writes: at most 16 strings, each of at most 512 bytes.
+fn listed(paths: &[Value]) -> bool {
+    paths.len() <= ImageReferences::MAX_LISTED
+        && (paths.iter()).all(|path| {
+            (path.as_str()).is_some_and(|path| path.len() <= ImageReferences::MAX_PATH_BYTES)
+        })
+}
+
 /// Whether `record` is one the kernel writes: exactly the spec's keys, each understood, the role
-/// its recognizer's, and a text the bound cut ending with the bound's marker.
+/// its recognizer's, a text the bound cut ending with the bound's marker, a matched prefix there
+/// exactly when a size is and no longer than it, and the references with both their counts, all
+/// three or none, from a recognizer that reads them.
 fn readable(record: &Map<String, Value>) -> bool {
     let word = |key: &str| record.get(key).and_then(Value::as_str);
-    let role = (word("recognizer").and_then(ImageRequestRecognizer::parse))
-        .map(ImageRequestRecognizer::prompt_role);
+    let size = |key: &str| record.get(key).and_then(Value::as_u64);
+    let null = |key: &str| record.get(key).is_some_and(Value::is_null);
+    let recognizer = word("recognizer").and_then(ImageRequestRecognizer::parse);
+    let role = recognizer.map(ImageRequestRecognizer::prompt_role);
     let cut = record.get("prompt_cut").and_then(Value::as_bool) == Some(true);
     let marker = HarnessImageRequest::MARKER;
+    let matched = match (size("matched_prefix_bytes"), size("prompt_bytes")) {
+        (Some(matched), Some(bytes)) => matched <= bytes,
+        (None, None) => true,
+        _ => false,
+    };
+    let references = ["references", "references_more", "references_outside"];
+    let reported = if references.iter().all(|key| null(key)) {
+        true
+    } else {
+        references.iter().all(|key| !null(key))
+            && recognizer.is_some_and(ImageRequestRecognizer::reads_references)
+    };
     record.len() == KEYS.len()
         && KEYS.iter().all(|key| record.contains_key(*key))
         && record.iter().all(|(key, value)| understood(key, value))
         && role.is_some()
         && word("prompt_role") == role
         && (!cut || word("prompt").is_some_and(|text| text.ends_with(marker)))
+        && matched
+        && reported
 }
 
 impl RedactingSink<'_> {
@@ -105,6 +141,14 @@ impl RedactingSink<'_> {
         if let Some(Value::String(id)) = record.get_mut("tool_call_id") {
             let masked = self.scrub("tool_call_id", id).into_owned();
             *id = masked;
+        }
+        if let Some(Value::Array(paths)) = record.get_mut("references") {
+            for path in paths.iter_mut() {
+                if let Value::String(path) = path {
+                    let hidden = masked(path, find(path, &self.needles, 0));
+                    *path = hidden;
+                }
+            }
         }
         match serde_json::to_string(&record) {
             Ok(rewritten) if rewritten == text => None,

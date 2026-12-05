@@ -1251,17 +1251,25 @@ with Antigravity's own message, and nothing is written.
 
 When a seat draws, the text its image tool received is not the task's
 prompt: Codex's image service rewrites it, and Antigravity's agent writes a
-brief for its image subagent. Nika records the text the seat reports for
+brief for its image subagent or a prompt for its image tool. Nika records
+the text the seat reports for
 such a call in the trace only, as one `agent_image_request_observed` frame
 right after the call's row ([Reading the trace](#reading-the-trace)). It is
 the seat's own report, never proof of what the image model received, and it
 never enters the task's value (`.output`), so no later task's prompt
-receives it. Only two calls are read so, each on its own seat: on `codex`,
-the call titled `Image generation` (its `revisedPrompt`, read from
-codex-acp's source and not yet measured); on `antigravity`, the call whose
+receives it. Only three calls are read so: on `codex`, the call titled
+`Image generation` (its `revisedPrompt`, read from codex-acp's source and not
+yet measured); on
+`antigravity`, the call whose
 raw input names `TypeName: "image-generator"` (its `Prompt`, measured on
-1.5.22). Every other call keeps its row alone, with the sizes of its raw
-input and output and never their content. An image read from Antigravity's
+1.5.22), and the call titled `Run generate_image` (its `Prompt` and its
+`ImagePaths`, measured on 1.5.24 in a session opened with an agent profile,
+where the agent calls its image tool itself). Codex reports the revised
+prompt only when the call ends, and no reference image; Antigravity's
+image tool may receive a prompt its agent rewrote, with the reference
+images moved to `ImagePaths`: `verbatim` and `references` show both. Every
+other call keeps its row alone, with the sizes of its raw input and output
+and never their content. An image read from Antigravity's
 folder names the request in `request_tool_call_id` when the attempt made
 exactly one: it is the attempt's only request, which is not proof of which
 call wrote the file. With none or several the field is `null`.
@@ -1370,12 +1378,15 @@ never by the `task_retrying` frames before it:
 - one `agent_image_request_observed` right after the row of each call the
   seat's own recognizer reads as an image request ([What a seat says it
   asked its image tool](#what-a-seat-says-it-asked-its-image-tool)). Its
-  `harness_image_request` holds the call's id (its row's), the `recognizer`
-  (`codex.image_generation` or `antigravity.image_subagent`), the
-  `prompt_role` (`revised_prompt` or `subagent_brief`), the `prompt` the
-  seat reported (empty when it reported none), its size as sent
-  (`prompt_bytes`, `null` when none), `prompt_cut`, `in_sent_prompt` and the
-  call's last `status`. The text is kept up to 32 KiB as received, its `…`
+  `harness_image_request` (`nika/harness-image-request-observation@2`) holds
+  the call's id (its row's), the `recognizer` (`codex.image_generation`,
+  `antigravity.image_subagent` or `antigravity.generate_image`), the
+  `prompt_role` (`revised_prompt`, `subagent_brief` or `tool_prompt`), the
+  `prompt` the seat reported (empty when it reported none), its size as sent
+  (`prompt_bytes`, `null` when none), `prompt_cut`, `in_sent_prompt`,
+  `verbatim`, `matched_prefix_bytes`, the call's last `status`, and the
+  `references`, `references_more` and `references_outside` of the reference
+  images the call names. The text is kept up to 32 KiB as received, its `…`
   included, with `prompt_cut: true` when the bound cut it. An attempt records
   at most 256 KiB of request text: past it, a request keeps its size and
   `prompt` holds `…` alone, cut. The text is never put on one line, cut
@@ -1386,7 +1397,31 @@ never by the `task_retrying` frames before it:
   behind its masks. `in_sent_prompt` is `true` when the whole text, as the
   seat sent it, is not empty and appears unchanged in a prompt Nika sent on
   that session (the task's, or its `schema:` repair), judged before the
-  bound and the mask. A call with no row (past the task's
+  bound and the mask. It is a plain substring test, so one sentence of the
+  prompt with the rest dropped still passes it. `verbatim` is stricter: it
+  is `true` only when the text's lines, trailing whitespace removed, are a
+  run of whole consecutive lines of one sent prompt.
+  A final line feed opens no further line, and a blank text is verbatim
+  nowhere. `matched_prefix_bytes` is how much of the text one sent prompt
+  holds, byte for byte, from the start of one of its lines, cut back to a
+  character boundary (`null` when the call reported no text). Neither says
+  the text was the image prompt the workflow meant. On
+  `antigravity.generate_image`, `references` lists the reference images the
+  call names (its raw input's `ImagePaths`) that lie in the session's
+  working directory, relative to it, at most 16 of at most 512 bytes each,
+  each run secret in them masked. `references_more` counts those it leaves
+  out without counting them outside, among them every reference past the
+  64th the call names or longer than 1,024 bytes, which is never judged nor
+  read. `references_outside` counts the others: outside the directory, gone
+  above it through a `..`, reached through a symbolic link below it (even
+  one a later `..` steps back from, since the image tool resolves through
+  it), behind a read that failed for another reason than the path's
+  absence, or not a path. A path is judged lexically when the record is
+  written, each component below the directory read without following a
+  link; it is never opened, read or followed. The listed paths and the two
+  counts add up to the references the call names. All three
+  are `null` for a recognizer that reads no references, or a call whose raw
+  input holds no `ImagePaths` list. A call with no row (past the task's
   256 rows, or open when a pause stopped the read) has no request. A record
   the run's sink cannot read is written as `***`;
 - on the Antigravity seat, for a task that declares `images:`, one

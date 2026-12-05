@@ -439,7 +439,7 @@ where
         refuse_native_vision(&input)?;
         // arm_run failures (and an undeclarable effort) precede any billed call.
         selection::native_level(input.requirement.as_ref())?;
-        let (whitelist, defs, model, budget) = self.arm_run(&input).await?;
+        let (whitelist, (defs, not_offered), model, budget) = self.arm_run(&input).await?;
         let receipt = (input.requirement.as_ref())
             .map(|r| selection::native_evidence(r, Some(model.clone())));
         // The pricing-grade accumulators live HERE so the failure path
@@ -462,23 +462,27 @@ where
                 &mut tools,
             )
             .await;
-        out.map(|out| (out.with_inference_calls(inference_calls.clone())).with_selection(receipt))
-            .map_err(|e| {
-                let reported_tools = e
-                    .spend()
-                    .and_then(|spend| spend.tools_cost_usd)
-                    .unwrap_or(0.0);
-                let tools_cost_usd = tools.usd + reported_tools;
-                e.with_spend(
-                    SpendOnFailure::new(
-                        usage_total,
-                        (tools_cost_usd > 0.0).then_some(tools_cost_usd),
-                        Some(model),
-                    )
-                    .with_inference_calls(inference_calls)
-                    .with_tools_unpriced(tools.unpriced),
+        out.map(|out| {
+            (out.with_inference_calls(inference_calls.clone()))
+                .with_selection(receipt)
+                .with_tools_not_offered(not_offered)
+        })
+        .map_err(|e| {
+            let reported_tools = e
+                .spend()
+                .and_then(|spend| spend.tools_cost_usd)
+                .unwrap_or(0.0);
+            let tools_cost_usd = tools.usd + reported_tools;
+            e.with_spend(
+                SpendOnFailure::new(
+                    usage_total,
+                    (tools_cost_usd > 0.0).then_some(tools_cost_usd),
+                    Some(model),
                 )
-            })
+                .with_inference_calls(inference_calls)
+                .with_tools_unpriced(tools.unpriced),
+            )
+        })
     }
 
     /// The turn loop proper — armed context by reference, the spend
@@ -640,7 +644,7 @@ where
     async fn arm_run(
         &self,
         input: &AgentInput,
-    ) -> Result<(Whitelist, Vec<ToolDef>, String, TurnBudget), VerbAgentError> {
+    ) -> Result<(Whitelist, OfferedDefs, String, TurnBudget), VerbAgentError> {
         validate_params(input)?;
         // C07: a schema that does not compile is an authoring error —
         // fail BEFORE the first billed infer, not after a paid loop.
@@ -1110,14 +1114,17 @@ where
 
     /// The whitelisted tool universe + the synthesized sentinel def
     /// (which CARRIES the task `schema:` on its `result` parameter —
-    /// the contract reaches the seat on the very first request).
+    /// the contract reaches the seat on the very first request), and the
+    /// `mcp:` tools the whitelist admits that no model is offered: a name
+    /// outside the MCP tool-name set, which no workflow can name (spec 02
+    /// §MCP approval and pins).
     async fn whitelisted_defs(
         &self,
         whitelist: &Whitelist,
         schema: Option<&serde_json::Value>,
-    ) -> Result<Vec<ToolDef>, VerbAgentError> {
+    ) -> Result<OfferedDefs, VerbAgentError> {
         if whitelist.is_empty() {
-            return Ok(Vec::new()); // pure conversation · skip the seam
+            return Ok((Vec::new(), Vec::new())); // pure conversation · skip the seam
         }
         let mut universe = self
             .tool_defs
@@ -1126,7 +1133,7 @@ where
             .map_err(|source| VerbAgentError::ToolDefs { source })?;
         // #1575 · the approved `mcp:` defs the invoke seam's plane offers.
         universe.extend(self.invoke.mcp_tool_defs());
-        let mut defs: Vec<ToolDef> = universe
+        let (mut defs, unnamed): (Vec<ToolDef>, Vec<ToolDef>) = universe
             .into_iter()
             // Drop every LOOP-OWNED name a source supplied (the loop
             // synthesizes its own · a poisoned def must never shadow them)
@@ -1138,7 +1145,8 @@ where
                     && whitelist.admits(&def.name)
                     && is_clean_tool_name(&def.name)
             })
-            .collect();
+            .partition(|def| offerable(&def.name));
+        let not_offered = unnamed.into_iter().map(|def| def.name).collect();
         defs.extend(intrinsic::synthesized_defs(whitelist, schema));
         // The AUTHOR's `tools:` order is the request's order (stable sort ·
         // catalog order breaks ties). The order is inert to a real model —
@@ -1148,7 +1156,7 @@ where
         // list this replaces pinned the intrinsics last, which made that
         // authoring choice unreachable (gauntlet 2026-07-31 · turn-1 kill).
         defs.sort_by_key(|def| whitelist.author_rank(&def.name));
-        Ok(defs)
+        Ok((defs, not_offered))
     }
 
     /// Dispatch one whitelisted tool call; a failing tool is FED BACK
@@ -1739,6 +1747,18 @@ fn refuse_native_vision(input: &AgentInput) -> Result<(), VerbAgentError> {
 /// same shapes at dispatch · this is the GO-TO-model mirror of that).
 fn is_clean_tool_name(name: &str) -> bool {
     !name.is_empty() && !name.bytes().any(|b| b < 0x20 || b == 0x7f) && name.trim() == name
+}
+
+/// The definitions a loop offers its model, and the `mcp:` tools the whitelist admitted that it
+/// offers none (their references).
+type OfferedDefs = (Vec<ToolDef>, Vec<String>);
+
+/// Whether a model may be offered `name`: any tool but an `mcp:` one whose tool name is outside
+/// the MCP tool-name set (`is_mcp_tool_name`), which no workflow can name.
+fn offerable(name: &str) -> bool {
+    name.strip_prefix("mcp:")
+        .and_then(|path| path.split_once('/'))
+        .is_none_or(|(_, tool)| nika_schema::types::tool_ref::is_mcp_tool_name(tool))
 }
 
 #[cfg(test)]

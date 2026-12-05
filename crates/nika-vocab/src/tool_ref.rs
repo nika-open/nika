@@ -127,6 +127,8 @@ pub enum ToolRefDefect {
     EmptyPath,
     /// `mcp:` without a non-empty `<server>/<tool>`.
     McpNeedsSlash,
+    /// An `mcp:` tool name outside [`is_mcp_tool_name`]'s set, a second `/` included.
+    McpToolName,
 }
 
 impl ToolRefDefect {
@@ -143,8 +145,25 @@ impl ToolRefDefect {
             Self::UnknownNamespace => "the v1 namespaces are `nika:` and `mcp:`",
             Self::EmptyPath => "nothing follows the namespace",
             Self::McpNeedsSlash => "`mcp:` requires `<server>/<tool>`, both non-empty",
+            Self::McpToolName => {
+                "the tool name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .` (the \
+                 characters MCP recommends for a tool name), and no `/`: a tool named outside \
+                 that set cannot be named in a workflow"
+            }
         }
     }
+}
+
+/// Whether `name` is a tool name an `mcp:` reference can carry: one or more of `A-Z a-z 0-9 _ -
+/// .`, the characters MCP recommends for a tool name (spec 02 §tool reference grammar). A `.` is
+/// a character of the name, never a separator. A server may list, and its operator approve, a
+/// tool outside this set; no workflow can name it.
+#[must_use]
+pub fn is_mcp_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 /// Parse a full tool id.
@@ -169,6 +188,11 @@ pub fn parse(tool: &str) -> Result<ToolRef<'_>, ToolRefDefect> {
         ToolNamespace::Nika => Ok(ToolRef::new(namespace, path, None, None)),
         ToolNamespace::Mcp => match path.split_once('/') {
             Some((server, name)) if !server.is_empty() && !name.is_empty() => {
+                // A tool part that carries a template is the expression rule's to judge
+                // (`NIKA-VAR-005`), never this one's.
+                if !name.contains("${") && !is_mcp_tool_name(name) {
+                    return Err(ToolRefDefect::McpToolName);
+                }
                 Ok(ToolRef::new(namespace, path, Some(server), Some(name)))
             }
             _ => Err(ToolRefDefect::McpNeedsSlash),
@@ -276,6 +300,33 @@ mod tests {
         }
     }
 
+    /// The tool name of an `mcp:` reference holds `A-Z a-z 0-9 _ - .` (spec 02): a dotted name
+    /// parses, its `.` a character of the name; a name outside the set, a second `/` included,
+    /// is refused with its own sentence.
+    #[test]
+    fn an_mcp_tool_name_holds_the_recommended_set() {
+        let dotted = parse("mcp:files/files.read").expect("a dotted name");
+        assert_eq!(dotted.server, Some("files"));
+        assert_eq!(dotted.name, Some("files.read"));
+        let plain = parse("mcp:my-server/Do_Thing-2").expect("the recommended set");
+        assert_eq!(plain.name, Some("Do_Thing-2"));
+        for bad in [
+            "mcp:files/café",
+            "mcp:files/search~v2",
+            "mcp:files/a/b",
+            "mcp:files/two words",
+        ] {
+            assert_eq!(
+                parse(bad),
+                Err(ToolRefDefect::McpToolName),
+                "`{bad}` must refuse"
+            );
+        }
+        assert!(is_mcp_tool_name("files.read"));
+        assert!(!is_mcp_tool_name(""));
+        assert!(!is_mcp_tool_name("café"));
+    }
+
     /// A colon-less glob names no namespace and is LEGAL — it matches
     /// nothing namespaced, which is least-privilege. This is the one
     /// place the glob form and the id form legitimately differ.
@@ -306,11 +357,23 @@ mod tests {
             ToolRefDefect::UnknownNamespace,
             ToolRefDefect::EmptyPath,
             ToolRefDefect::McpNeedsSlash,
+            ToolRefDefect::McpToolName,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for d in all {
             assert!(!d.teaching().is_empty());
             assert!(seen.insert(d.teaching()), "`{d:?}` repeats a sentence");
         }
+    }
+
+    /// A tool part that carries a template is left to the expression rule
+    /// (`NIKA-VAR-005`): the name rule judges written names only.
+    #[test]
+    fn a_templated_tool_part_is_not_judged_by_the_name_rule() {
+        assert!(parse("mcp:server/${ const.tool }").is_ok());
+        assert_eq!(
+            parse("mcp:server/café").map(|_| ()),
+            Err(ToolRefDefect::McpToolName)
+        );
     }
 }

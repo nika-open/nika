@@ -1179,6 +1179,34 @@ tasks:
         }
     }
 
+    /// An MCP tool name holds `A-Z a-z 0-9 _ - .` (spec 02 §tool reference grammar): a dotted
+    /// name parses, and a name outside that set, a second `/` included, is refused at parse with
+    /// a sentence that names the reference and the set.
+    #[test]
+    fn an_mcp_tool_name_outside_the_recommended_set_is_refused() {
+        let yaml = "tasks:\n  t:\n    invoke:\n      tool: \"mcp:files/files.read\"\n";
+        let wf = parse_strict(yaml).expect("a dotted tool name");
+        let RawAction::Invoke(ref invoke) = wf.tasks[0].value.action else {
+            panic!("expected Invoke");
+        };
+        assert_eq!(
+            invoke.tool().expect("tool target").value,
+            "mcp:files/files.read"
+        );
+        for bad in ["mcp:files/café", "mcp:files/search~v2", "mcp:files/a/b"] {
+            let yaml = format!("tasks:\n  t:\n    invoke:\n      tool: \"{bad}\"\n");
+            let err = parse_strict(&yaml).expect_err("outside the set");
+            let SchemaError::Validation { message, .. } = &err else {
+                panic!("{bad} → {err:?}");
+            };
+            assert!(
+                message.starts_with(&format!("invalid tool reference `{bad}` — "))
+                    && message.contains("`A-Z a-z 0-9 _ - .`"),
+                "{message}"
+            );
+        }
+    }
+
     /// ⭐ The id the CHECKER used to wave through and the RUNTIME then
     /// refused. Measured 2026-08-15 on the tree: `nika:x\u{7f}y` PASSED
     /// here and was rejected at the verb boundary.

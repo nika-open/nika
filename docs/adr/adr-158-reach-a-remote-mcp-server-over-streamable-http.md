@@ -1,7 +1,7 @@
 ---
 id: ADR-158
 title: "Reach a remote MCP server over Streamable HTTP, authenticated through a project connection"
-status: proposed
+status: accepted
 date: "2026-12-04"
 phase: ""
 deciders: ["@ThibautMelen"]
@@ -555,9 +555,11 @@ New or amended, as the spec change (S1) records them:
 
 ## Notes
 
-- **Status.** Proposed on 4 December 2026. The language part (the registry field's rules, the
-  approval and pin law, the codes and the trifecta legs) is a normative nika-spec change, merged
-  before the engine change; the engine's tests own its check-side cases.
+- **Status.** Proposed on 4 December 2026, accepted on 5 December 2026 once both the run with no
+  connection and the run of a connection-bound server shipped. The language part (the registry
+  field's rules, the approval and pin law, the codes and the trifecta legs) is a normative
+  nika-spec change, merged before the engine change; the engine's tests own its check-side
+  cases.
 - **Implemented for a server with no connection.** §2, §3, §6, §7 and §8 hold for a remote
   server with no `connection`: `nika mcp approve` reads and pins it, and a run calls it under the
   workflow's `permits.net.http`, judged at check (`NIKA-SEC-004`, `--infer-permits`, the

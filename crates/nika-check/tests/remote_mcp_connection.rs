@@ -667,7 +667,7 @@ fn a_glob_server_part_counts_beside_a_file_credential() {
     }
 }
 
-/// A child workflow binds no connection yet: one that reaches a remote MCP server bound to a
+/// A child workflow binds no connection: one that reaches a remote MCP server bound to a
 /// connection is refused at check (`NIKA-AUTH-012`), as a child's connection fetch is; a child
 /// that reaches a server bound to none is not.
 #[test]

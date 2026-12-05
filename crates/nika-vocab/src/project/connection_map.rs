@@ -195,7 +195,7 @@ pub enum NotRead {
     Surface,
     /// A workflow read from stdin, which has no directory.
     Stdin,
-    /// A child workflow, which binds no connection yet.
+    /// A child workflow, which binds no connection.
     Child,
 }
 

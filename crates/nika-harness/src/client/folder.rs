@@ -17,16 +17,19 @@
 //!   (failed, stopped, or ended otherwise than `end_turn`) reads nothing and sends the frame
 //!   `turn_not_run`, and its own failure stays the task's.
 //!
-//! The listing and the read are blocking file I/O, done off the runtime's threads. Every beat
-//! is best effort, as every beat: a stream no one reads drops them.
+//! The listing and the read are blocking file I/O, each one of the session's reads (`walk.rs`):
+//! one that does not answer within the session's idle deadline, could not finish, or is not
+//! started since an earlier read of the session did not, reads as `unreadable`. Every beat is
+//! best effort, as every beat: a stream no one reads drops them.
 
 use nika_kernel::ai::harness::{
-    DeclaredImages, FolderReadState, HarnessError, HarnessEvent, HarnessFolderRead, HarnessOutcome,
-    HarnessRequest, HarnessStopReason,
+    DeclaredImages, FolderReadState, HarnessError, HarnessEvent, HarnessFolderRead, HarnessImage,
+    HarnessOutcome, HarnessPromptImage, HarnessRequest, HarnessStopReason,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Driver;
+use super::walk::Walks;
 use crate::session_folder::{Before, SessionFolder, plain_component};
 
 /// A session whose folder is read after its turns.
@@ -36,6 +39,41 @@ pub(super) struct FolderWatch {
     session_id: String,
     /// The listing just before the first prompt, once taken.
     before: Option<Before>,
+}
+
+impl FolderWatch {
+    /// List the folder and note the time, one of the session's `walks`. A listing that did not
+    /// answer in time, could not finish, or was not started is no listing: the read after the
+    /// turns refuses.
+    async fn list(&mut self, walks: &mut Walks) {
+        let (folder, id) = (self.folder.clone(), self.session_id.clone());
+        self.before = walks.run(move || folder.before(&id)).await.done();
+    }
+
+    /// What reading the folder after the turns found, and the images it took, the read one of
+    /// the session's `walks`: `turn_not_run` unless every turn `ran`, and `unreadable` without
+    /// a listing or for a read that did not answer in time, could not finish, or was not
+    /// started. `delivered` are the images the session delivered, `prompt_images` those sent
+    /// with its prompt.
+    async fn read(
+        self,
+        walks: &mut Walks,
+        ran: bool,
+        delivered: Vec<HarnessImage>,
+        prompt_images: Vec<HarnessPromptImage>,
+    ) -> (HarnessFolderRead, Vec<HarnessImage>) {
+        let seat = self.folder.seat.clone();
+        let unread = |state| (HarnessFolderRead::unread(seat.clone(), state), Vec::new());
+        if !ran {
+            return unread(FolderReadState::TurnNotRun);
+        }
+        let Some(before) = self.before else {
+            return unread(FolderReadState::Unreadable);
+        };
+        let (folder, id, declared) = (self.folder, self.session_id, self.declared);
+        let read = move || folder.read(&id, &before, declared, &delivered, &prompt_images);
+        (walks.run(read).await.done()).unwrap_or_else(|| unread(FolderReadState::Unreadable))
+    }
 }
 
 /// Whether a turn's outcome is a turn that ran: answered `end_turn`. A turn the route reads as
@@ -89,13 +127,9 @@ where
 
     /// List the folder and note the time, just before the first prompt.
     pub(super) async fn list_folder(&mut self) {
-        let Some(watch) = self.folder.as_mut() else {
-            return;
-        };
-        let (folder, id) = (watch.folder.clone(), watch.session_id.clone());
-        let listed = tokio::task::spawn_blocking(move || folder.before(&id)).await;
-        // A listing that could not finish is no listing: the read after the turns refuses.
-        watch.before = listed.ok();
+        if let Some(watch) = self.folder.as_mut() {
+            watch.list(&mut self.walks).await;
+        }
     }
 
     /// Once the last turn ended and before the session closes: read the folder when every turn
@@ -104,28 +138,10 @@ where
         let Some(watch) = self.folder.take() else {
             return;
         };
-        let seat = watch.folder.seat.clone();
-        let (Some(before), true) = (watch.before, ran) else {
-            let state = if ran {
-                FolderReadState::Unreadable
-            } else {
-                FolderReadState::TurnNotRun
-            };
-            self.send_folder_read(HarnessFolderRead::unread(seat, state))
-                .await;
-            return;
-        };
         let (delivered, prompt_images) = (self.media.images(), request.images.clone());
-        let (folder, id, declared) = (watch.folder, watch.session_id, watch.declared);
-        let read = tokio::task::spawn_blocking(move || {
-            folder.read(&id, &before, declared, &delivered, &prompt_images)
-        })
-        .await;
-        let Ok((read, images)) = read else {
-            let unread = HarnessFolderRead::unread(seat, FolderReadState::Unreadable);
-            self.send_folder_read(unread).await;
-            return;
-        };
+        let (read, images) = watch
+            .read(&mut self.walks, ran, delivered, prompt_images)
+            .await;
         self.send_folder_read(read).await;
         // Every call of the session was sent by now (each turn's end sends the calls still
         // open): an image names the request when the session made exactly one.
@@ -159,5 +175,98 @@ where
                 read: Box::new(read),
             }))
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use nika_kernel::ai::harness::{DeclaredImages, FolderReadState, HarnessFolderRead};
+
+    use super::FolderWatch;
+    use crate::client::walk::{Walked, Walks};
+    use crate::session_folder::SessionFolder;
+
+    /// A watch on session `s1`'s folder below `home`, the folder created, not yet listed.
+    fn watch(home: &std::path::Path) -> FolderWatch {
+        std::fs::create_dir_all(home.join("brain/s1")).expect("the session folder");
+        FolderWatch {
+            folder: SessionFolder {
+                seat: "antigravity".to_owned(),
+                home: home.to_path_buf(),
+                below_home: "brain",
+            },
+            declared: DeclaredImages::Save,
+            session_id: "s1".to_owned(),
+            before: None,
+        }
+    }
+
+    /// Make one read of `walks` late, as on a mount that never answers; `drop` the sender it
+    /// returns to let that read's thread end.
+    async fn stall(walks: &mut Walks) -> std::sync::mpsc::Sender<()> {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        assert_eq!(walks.run(move || wait.recv().is_ok()).await, Walked::Late);
+        release
+    }
+
+    /// Listed and read within the session's idle deadline, the folder reads.
+    #[tokio::test]
+    async fn a_folder_listed_and_read_in_time_is_read() {
+        let home = tempfile::tempdir().expect("a home");
+        let mut walks = Walks::new(Duration::from_secs(30));
+        let mut watch = watch(home.path());
+        watch.list(&mut walks).await;
+        assert!(watch.before.is_some(), "listed");
+        let (read, images) = watch.read(&mut walks, true, Vec::new(), Vec::new()).await;
+        assert_eq!(read.state, FolderReadState::Read);
+        assert!(images.is_empty(), "the folder holds no image");
+    }
+
+    /// Once a read of the session did not answer in time, the listing before the first prompt
+    /// is not started: there is no listing, and the read after the turns is `unreadable`.
+    #[tokio::test]
+    async fn after_a_late_read_the_folder_is_not_listed_and_reads_unreadable() {
+        let home = tempfile::tempdir().expect("a home");
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let release = stall(&mut walks).await;
+        let mut watch = watch(home.path());
+        watch.list(&mut walks).await;
+        assert!(watch.before.is_none(), "not listed");
+        let (read, images) = watch.read(&mut walks, true, Vec::new(), Vec::new()).await;
+        let unread = HarnessFolderRead::unread("antigravity", FolderReadState::Unreadable);
+        assert_eq!(read, unread);
+        assert!(images.is_empty(), "nothing read");
+        drop(release);
+    }
+
+    /// Listed in time, then a read of the session did not answer in time: the read after the
+    /// turns is not started, and is `unreadable`.
+    #[tokio::test]
+    async fn a_listed_folder_reads_unreadable_after_a_late_read() {
+        let home = tempfile::tempdir().expect("a home");
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let mut watch = watch(home.path());
+        watch.list(&mut walks).await;
+        assert!(watch.before.is_some(), "listed");
+        let release = stall(&mut walks).await;
+        let (read, images) = watch.read(&mut walks, true, Vec::new(), Vec::new()).await;
+        let unread = HarnessFolderRead::unread("antigravity", FolderReadState::Unreadable);
+        assert_eq!(read, unread);
+        assert!(images.is_empty(), "nothing read");
+        drop(release);
+    }
+
+    /// A turn that did not run reads nothing, whatever the reads of the session.
+    #[tokio::test]
+    async fn a_turn_not_run_reads_nothing() {
+        let home = tempfile::tempdir().expect("a home");
+        let mut walks = Walks::new(Duration::from_secs(30));
+        let mut watch = watch(home.path());
+        watch.list(&mut walks).await;
+        let (read, _) = watch.read(&mut walks, false, Vec::new(), Vec::new()).await;
+        let not_run = HarnessFolderRead::unread("antigravity", FolderReadState::TurnNotRun);
+        assert_eq!(read, not_run);
     }
 }

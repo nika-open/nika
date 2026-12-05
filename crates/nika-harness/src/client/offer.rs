@@ -78,6 +78,7 @@ where
         image_requests: super::image_requests::ImageRequests::default(),
         session_folder: None,
         folder: None,
+        walks: super::walk::Walks::new(idle),
     };
     driver.offer(&request).await
 }

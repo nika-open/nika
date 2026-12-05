@@ -18,7 +18,10 @@
 //! from the displayed projection it is added as a location too, and the bridge requires every
 //! location to fit (the NEP-0009 identity law, harness side). A walk that cannot complete (a
 //! symlink loop, an unreadable component, a component that is not a directory) yields a
-//! location no grant can admit, so the ask pauses: never a fallback to the raw text.
+//! location no grant can admit, so the ask pauses: never a fallback to the raw text. The walk
+//! is one of the session's reads (`walk.rs`): one that does not answer within the session's
+//! idle deadline, or is not started since an earlier read of the session did not, is a walk that
+//! cannot complete.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -26,6 +29,8 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use nika_types::access::HARNESS_UNRESOLVED_PATH;
+
+use super::walk::{Walked, Walks};
 
 /// The most symlinks one location may traverse (the Linux `MAXSYMLINKS`, the `ELOOP` bound).
 const MAX_LINK_HOPS: u32 = 40;
@@ -184,17 +189,19 @@ fn anchor_now(locations: &[String], root: &Path) -> Vec<String> {
 }
 
 /// Project the wire's `locations` onto the session `root` (see the module doc): each named
-/// path, root-relative inside the root, then its effective identity when that differs.
-pub(super) async fn anchor(locations: Vec<String>, root: &Path) -> Vec<String> {
+/// path, root-relative inside the root, then its effective identity when that differs. The
+/// walk is one of the session's `walks`.
+pub(super) async fn anchor(locations: Vec<String>, root: &Path, walks: &mut Walks) -> Vec<String> {
     if locations.is_empty() {
         return locations;
     }
     let root = root.to_path_buf();
     let named = locations.clone();
-    match tokio::task::spawn_blocking(move || anchor_now(&locations, &root)).await {
-        Ok(anchored) => anchored,
-        // The walk never answered: no identity is resolved, every location pauses.
-        Err(_) => named
+    match walks.run(move || anchor_now(&locations, &root)).await {
+        Walked::Done(anchored) => anchored,
+        // The walk did not answer in time, could not run, or was not started: no identity is
+        // resolved, every location pauses.
+        Walked::Late | Walked::Failed | Walked::Skipped => named
             .into_iter()
             .flat_map(|named| {
                 let marker = unresolved(&named, "the walk did not complete");
@@ -206,12 +213,43 @@ pub(super) async fn anchor(locations: Vec<String>, root: &Path) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    /// [`anchor`] in a session whose reads answer in time.
+    async fn anchored(locations: Vec<String>, root: &Path) -> Vec<String> {
+        anchor(locations, root, &mut Walks::new(Duration::from_secs(30))).await
+    }
+
+    /// Once a read of the session did not answer within its idle deadline, as on a mount that
+    /// never does, an ask's walk is not started: no identity is resolved, and every location
+    /// pauses with its marker.
+    #[tokio::test]
+    async fn after_a_late_read_every_location_pauses() {
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        assert_eq!(walks.run(move || wait.recv().is_ok()).await, Walked::Late);
+        let root = Path::new("/nika-anchor-test-root/project");
+        let named = vec!["out/report.md".to_owned(), "/elsewhere/x".to_owned()];
+        let got = anchor(named, root, &mut walks).await;
+        let marker = |named: &str| unresolved(named, "the walk did not complete");
+        assert_eq!(
+            got,
+            [
+                "out/report.md".to_owned(),
+                marker("out/report.md"),
+                "/elsewhere/x".to_owned(),
+                marker("/elsewhere/x"),
+            ]
+        );
+        drop(release);
+    }
 
     #[tokio::test]
     async fn locations_inside_the_root_become_root_relative_and_outside_stay_absolute() {
         let root = Path::new("/nika-anchor-test-root/project");
-        let got = anchor(
+        let got = anchored(
             vec![
                 "/nika-anchor-test-root/project/out/report.md".to_owned(),
                 "out/../src/lib.rs".to_owned(),
@@ -245,7 +283,7 @@ mod tests {
         std::fs::create_dir_all(&project).expect("project");
         std::fs::create_dir_all(&outside).expect("outside");
         std::os::unix::fs::symlink(&outside, project.join("out")).expect("link");
-        let got = anchor(
+        let got = anchored(
             vec![
                 project.join("out/keys").to_string_lossy().into_owned(),
                 "src/main.rs".to_owned(),
@@ -275,7 +313,7 @@ mod tests {
         std::fs::create_dir_all(project.join("out")).expect("project");
         let alias = real.join("alias");
         std::os::unix::fs::symlink(&project, &alias).expect("alias");
-        let got = anchor(
+        let got = anchored(
             vec![
                 project.join("out/a.md").to_string_lossy().into_owned(),
                 alias.join("out/b.md").to_string_lossy().into_owned(),
@@ -328,7 +366,7 @@ mod tests {
         let w = world();
         link(&w.outside.join("deep"), &w.project.join("out/link"));
         let named = text(&w.project.join("out/link/../escaped.md"));
-        let got = anchor(vec![named], &w.project).await;
+        let got = anchored(vec![named], &w.project).await;
         assert_eq!(
             got,
             [
@@ -345,7 +383,7 @@ mod tests {
     async fn a_dangling_link_is_judged_where_it_would_create_its_target() {
         let w = world();
         link(&w.outside.join("new"), &w.project.join("out/d"));
-        let got = anchor(
+        let got = anchored(
             vec![text(&w.project.join("out/d")), "out/d/x.md".to_owned()],
             &w.project,
         )
@@ -368,7 +406,7 @@ mod tests {
     async fn a_missing_component_then_parents_resolve_physically() {
         let w = world();
         link(&w.outside.join("deep"), &w.project.join("out/link"));
-        let got = anchor(vec!["out/link/missing/../../x".to_owned()], &w.project).await;
+        let got = anchored(vec!["out/link/missing/../../x".to_owned()], &w.project).await;
         assert_eq!(got, ["out/x".to_owned(), text(&w.outside.join("x"))]);
         assert!(
             got.iter().all(|location| !location.contains("..")),
@@ -386,7 +424,7 @@ mod tests {
         link(&w.outside.join("deep"), &w.project.join("out/b"));
         std::fs::create_dir_all(w.project.join("src")).expect("src");
         link(Path::new("../src"), &w.project.join("out/inner"));
-        let got = anchor(
+        let got = anchored(
             vec!["out/a/f.md".to_owned(), "out/inner/lib.rs".to_owned()],
             &w.project,
         )
@@ -410,7 +448,7 @@ mod tests {
         let w = world();
         link(Path::new("l2"), &w.project.join("out/l1"));
         link(Path::new("l1"), &w.project.join("out/l2"));
-        let got = anchor(vec!["out/l1/f.md".to_owned()], &w.project).await;
+        let got = anchored(vec!["out/l1/f.md".to_owned()], &w.project).await;
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0], "out/l1/f.md");
         assert_eq!(

@@ -699,6 +699,67 @@ fn a_codex_toml_probe_reads_current_stale_and_unwired() {
     let _ = std::fs::remove_dir_all(work);
 }
 
+/// A host whose nika plugin serves the oracle reads wired, at the file
+/// where the plugin declares it: `doctor` sends nobody to `nika wire` for
+/// a host `nika wire detected` leaves alone. Without the plugin the host
+/// is there and not wired, as before, and an entry in the host's own file
+/// keeps its own reading.
+#[test]
+fn a_host_its_plugin_serves_reads_wired_at_the_plugins_declaration() {
+    use crate::wire::WireTarget;
+    use crate::wire::plugin::planted;
+    let hosts = [
+        (
+            WireTarget::Claude,
+            "{\"numStartups\": 3}",
+            "{\"mcpServers\": {\"nika\": {\"command\": \"nika\", \"args\": [\"mcp\", \"serve\", \"--stdio\"]}}}",
+        ),
+        (
+            WireTarget::Codex,
+            planted::CODEX_ENABLED,
+            "[plugins.\"nika@nika\"]\nenabled = true\n\n[mcp_servers.nika]\ncommand = \"nika\"\nargs = [\"mcp\", \"serve\", \"--stdio\"]\n",
+        ),
+    ];
+    for (target, bare, stale) in hosts {
+        let id = target.id();
+        let home = temp_dir(&format!("plugin-{id}-home"));
+        let work = temp_dir(&format!("plugin-{id}-work"));
+        let host = crate::wire::config_path(target, Some(&home), &work).expect("path");
+        planted::write(&host, bare);
+        let row = || {
+            client_probes_in(Some(&home), &work)
+                .into_iter()
+                .find(|r| r.id == id)
+        };
+        let read = |path: &Path, current: bool, stale: bool| {
+            Some(ClientProbe {
+                id: id.clone(),
+                path: path.display().to_string(),
+                present: true,
+                current,
+                stale,
+            })
+        };
+        assert_eq!(row(), read(&host, false, false), "{id}: no plugin");
+
+        let declared = match target {
+            WireTarget::Claude => planted::claude(&home),
+            _ => planted::codex_cache(&home, "0.126.1"),
+        };
+        assert_eq!(row(), read(&declared, true, false), "{id}: served");
+        assert_eq!(
+            std::fs::read_to_string(&host).expect("read"),
+            bare,
+            "a probe never writes"
+        );
+
+        planted::write(&host, stale);
+        assert_eq!(row(), read(&host, false, true), "{id}: its own stale entry");
+        let _ = std::fs::remove_dir_all(home);
+        let _ = std::fs::remove_dir_all(work);
+    }
+}
+
 /// `doctor` reads settings from the home AND from the repository it is
 /// run in, and a repository can ship anything at `./opencode.json`.
 /// Whatever sits at a settings path (a directory, a FIFO, a link to

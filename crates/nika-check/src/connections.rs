@@ -416,9 +416,9 @@ fn store_reaches(
 /// Each `(task, server)` where a task may start an MCP server: an `invoke:` of an
 /// `mcp:<server>/<tool>`, an `agent:` tool entry under `mcp:` (a glob included, its server part
 /// as written), and an `agent:` tool entry that may admit an `mcp:` tool without naming one
-/// (`**`), whose server part is `*`. A stdio server runs in a jail that binds the whole
-/// project folder, read and write; telling a remote server apart takes the registry, which the
-/// caller reads. Check and run share this one scan.
+/// (`**`) in a whitelist that may still admit one, whose server part is `*`. A stdio server runs
+/// in a jail that binds the whole project folder, read and write; telling a remote server apart
+/// takes the registry, which the caller reads. Check and run share this one scan.
 #[must_use]
 pub fn mcp_server_sites(wf: &RawWorkflow) -> Vec<(String, String)> {
     let mut out = Vec::new();

@@ -121,14 +121,17 @@ zero counters never read as the unknown Run's current state (rows an earlier
 engine derived with `observation` still read, as prior). The lease record
 also carries the running kernel's boot identity where the platform proves
 one (Linux `/proc/sys/kernel/random/boot_id`: a bounded read of exactly one
-lowercase UUID, otherwise none). A lease holder derives a killed Run only for
+lowercase UUID, otherwise none; macOS `kern.bootsessionuuid` through the
+`sysctl` crate, lowercased, the same shape or none). A lease holder derives a killed Run only for
 a writer on its own nonempty hostname (the historical heuristic, never proof
 of one machine) or on its boot identity (the same kernel's lock table, e.g.
 a container restarted under a new hostname); absent or empty identities
 never match. `fold_as` takes the holder's `Writer` with that identity;
-`fold` keeps its source-compatible signature and judges by hostname only. On macOS judgment stays hostname-only: `kern.bootsessionuuid`
-needs a safe `sysctl` owner (a dependency or kernel wrapper), which is a
-recorded follow-up, not implied here. The refusal names each blocking Run
+`fold` keeps its source-compatible signature and judges by hostname only.
+macOS judges by its boot identity too since 2026-12-04 (#2061): macOS renames
+a host with no fixed name when the network changes. The run's trace lease
+(`liveness`) records the same identity and judges by it on macOS only (ADR-129
+amendment). The refusal names each blocking Run
 by its journal identity and, when a trace recorded it, the trace file (a
 store name of that trace id whose first frame names the same execution,
 never a same-suffix decoy), escapes journal text, and says only that a

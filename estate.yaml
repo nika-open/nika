@@ -48,7 +48,7 @@ files:
   note: "generated with a human gate — the maintainer may amend the section at PR review"
 - path: "Cargo.lock"
   class: generated
-  sha256: 37a7feb2565b43e0ee974726e69dafc856d1d226ec3d539c97fee6485196e648
+  sha256: 0fd17c606b877ae6f5ffa6a7005b6f7386b5bef04bde3b718c48880d7ebcafb7
   evidence: "cargo's resolver writes it; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against Cargo.toml + crates/*/Cargo.toml)"
@@ -89,7 +89,7 @@ files:
     - "docs/adr/adr-*.md YAML frontmatter"
 - path: "fuzz/Cargo.lock"
   class: generated
-  sha256: 7e6966ec607509c961dacfdd39e65af38978bf39b6a316b6752ee9587135bda3
+  sha256: a9e6d756cc003d13f5feb35e0faf8d2a80163ba03c2c8a6b4092da0826e5a69d
   evidence: "cargo's resolver writes it for the fuzz workspace; no human edits a lockfile"
   derivation:
     tool: "cargo (dependency resolution against fuzz/Cargo.toml)"
@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2664
-  aggregate_sha256: 98b90b2a793b3fcb629e5f07a7319c70725182de92a370662290f5ba3ed3f880
+  aggregate_sha256: 77c66bd1011f6a199847f8e2cc9f6b31c0bc978c769ec60d1e7d4d16cc78a4ed
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -162,7 +162,7 @@ patterns:
 - glob: "crates/**"
   class: authored
   match_count: 716
-  aggregate_sha256: d3a547e4d4916fc777cd30e91cf41b3b2ff3431dc9f8672d15767ef54b9b18d0
+  aggregate_sha256: 267937d9f04290cdac3b3e8dc960b696b34cb7fdc2dbbd4d72d62c82964ce022
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"

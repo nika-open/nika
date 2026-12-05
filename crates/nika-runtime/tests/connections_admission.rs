@@ -769,6 +769,49 @@ async fn a_plane_that_reads_no_transport_counts_its_server_beside_a_file_credent
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// The same run, its plane reading `x` as remote: a remote server runs in no local jail
+/// (ADR-158 §6), so the withheld credential file refuses nothing, and the one call is made.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_plane_that_reads_a_remote_transport_runs_its_server_beside_a_file_credential() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (root, map) = file_project("remote-transport");
+    let wf = parse(
+        "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"mcp:x/y\"]\ntasks:\n  t:\n    invoke: { tool: \"mcp:x/y\" }\n",
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .unwrap();
+    let registry =
+        r#"{"mcp_servers_format":1,"servers":{"x":{"url":"https://mcp.example.com/mcp"}}}"#;
+    let report = check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &map,
+    );
+    assert!(report.is_clean(), "{:?}", report.findings);
+    let called = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&called);
+    let plane = nika_runtime::McpPlane::new(
+        Arc::new(move |call: nika_kernel::tool_executor::ToolCall| {
+            calls.fetch_add(1, SeqCst);
+            Ok(ToolResult::success(call.id.to_string(), "x"))
+        }),
+        Arc::new(Vec::new),
+    )
+    .with_transports(Arc::new(|_: &str| Some(nika_runtime::McpTransport::Remote)));
+    let outcome = run_with_plane((&wf, &report), map, plane)
+        .await
+        .expect("the run");
+    assert!(outcome.ok, "{:?}", outcome.records["t"].error);
+    assert_eq!(called.load(SeqCst), 1, "the one call was made");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// A run lends its MCP plane the call of each remote server the check bound to a connection,
 /// keyed by server, once its credentials resolved: here a `file` credential, its scheme applied.
 /// The credential joins the run's masker: a server answer that carried it (a scan the plane

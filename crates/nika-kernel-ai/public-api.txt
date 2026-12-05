@@ -1475,6 +1475,7 @@ pub const fn nika_kernel_ai::harness::HarnessImageRequest::recognizer(&self) -> 
 pub fn nika_kernel_ai::harness::HarnessImageRequest::record(&self) -> serde_json::value::Value
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::references(&self) -> core::option::Option<&nika_kernel_ai::harness::ImageReferences>
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_prompt<'s>(&mut self, text: &str, sent: impl core::iter::traits::collect::IntoIterator<Item = &'s str>)
+pub fn nika_kernel_ai::harness::HarnessImageRequest::set_recognizer(&mut self, recognizer: nika_kernel_ai::harness::ImageRequestRecognizer)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_references(&mut self, references: core::option::Option<nika_kernel_ai::harness::ImageReferences>)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_status(&mut self, status: nika_kernel_ai::harness::ToolCallStatus)
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::status(&self) -> nika_kernel_ai::harness::ToolCallStatus

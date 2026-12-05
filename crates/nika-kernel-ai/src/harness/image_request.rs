@@ -272,6 +272,17 @@ impl HarnessImageRequest {
         self.references = references.filter(|_| self.recognizer.reads_references());
     }
 
+    /// The recognizer that reads the call, decided when the call is sent, from its last title
+    /// and its last raw value (spec 17: on the `antigravity` route the title alone decides the
+    /// image tool's match). The text and its judgement stay; a recognizer that reads no
+    /// references drops any set.
+    pub fn set_recognizer(&mut self, recognizer: ImageRequestRecognizer) {
+        self.recognizer = recognizer;
+        if !recognizer.reads_references() {
+            self.references = None;
+        }
+    }
+
     /// The call's last status, its row's.
     pub fn set_status(&mut self, status: ToolCallStatus) {
         self.status = status;
@@ -448,25 +459,40 @@ fn fallbacks(run: &[usize]) -> Vec<usize> {
 /// character boundary of `text`: two texts that differ inside a character share its lead byte,
 /// never the character.
 ///
-/// Linear in the bytes of `text` and each prompt: the Z-array of the text followed by the prompt
-/// gives, at each of the prompt's positions, how many bytes from there equal the text's first
-/// ones. Read only there and capped at the text's size, it needs no separator.
+/// Linear in the bytes of `text` and each prompt, in memory linear in `text` alone: with the
+/// Z-array of the text, a pass over each prompt's line starts keeps the rightmost span of the
+/// prompt known to equal a prefix of the text, and a start inside it begins from what the
+/// Z-array says of that offset, so no byte past the span is compared twice.
 fn matched_prefix(text: &str, sent: &[&str]) -> usize {
+    let wanted = text.as_bytes();
+    let own = z_array(wanted);
     let mut best = 0;
     for prompt in sent {
-        if best == text.len() {
+        if best == wanted.len() {
             break;
         }
-        let joined = [text.as_bytes(), prompt.as_bytes()].concat();
-        let held = z_array(&joined);
+        let held_in = prompt.as_bytes();
+        // `held_in[left..right]` equals `wanted[..right - left]`.
+        let (mut left, mut right) = (0, 0);
         let starts = std::iter::once(0).chain(
-            (prompt.bytes().enumerate())
-                .filter(|(_, byte)| *byte == b'\n')
+            (held_in.iter().enumerate())
+                .filter(|(_, byte)| **byte == b'\n')
                 .map(|(at, _)| at + 1),
         );
         for start in starts {
-            let here = held.get(text.len() + start).copied().unwrap_or(0);
-            best = best.max(here.min(text.len()));
+            let mut held = if start < right {
+                (right - start).min(own.get(start - left).copied().unwrap_or(0))
+            } else {
+                0
+            };
+            while wanted.get(held).is_some() && wanted.get(held) == held_in.get(start + held) {
+                held += 1;
+            }
+            if start + held > right {
+                left = start;
+                right = start + held;
+            }
+            best = best.max(held);
         }
     }
     while !text.is_char_boundary(best) {
@@ -695,9 +721,6 @@ mod tests {
         );
     }
 
-    /// The largest record the kernel writes, a whole text and 16 paths of the longest whose every
-    /// byte JSON escapes to 6, holds under 250,000 bytes: under the reader's bound, with room for
-    /// the frame around it.
     /// The judgements as spec 17 §Lines and bytes words them, compared run by run and byte by
     /// byte: quadratic, kept here as the oracle of the linear ones.
     fn line_aligned_by_the_letter(text: &str, sent: &[&str]) -> bool {
@@ -731,13 +754,11 @@ mod tests {
         best
     }
 
-    /// Every text and prompt of at most three characters over an alphabet with a line feed,
-    /// trailing whitespace and two characters that share their lead byte.
-    fn every_short_text() -> Vec<String> {
-        let alphabet = ['a', 'é', 'è', '\n', ' ', '\r'];
+    /// Every text of at most `longest` characters over `alphabet`.
+    fn every_text(alphabet: &[char], longest: usize) -> Vec<String> {
         let mut all = vec![String::new()];
         let mut last = vec![String::new()];
-        for _ in 0..3 {
+        for _ in 0..longest {
             last = (last.iter())
                 .flat_map(|head| alphabet.iter().map(move |c| format!("{head}{c}")))
                 .collect();
@@ -746,28 +767,57 @@ mod tests {
         all
     }
 
+    /// Every text and prompt of at most three characters over an alphabet with a line feed,
+    /// trailing whitespace and two characters that share their lead byte; and of at most eight
+    /// over a letter and a line feed, where a line start falls inside an earlier match.
     #[test]
     fn the_linear_judgements_agree_with_the_letter_of_the_spec() {
-        let all = every_short_text();
-        for first in &all {
-            for second in &all {
-                let (text, sent) = (first.as_str(), [second.as_str()]);
-                let pair = format!("{first:?} against {second:?}");
-                assert_eq!(
-                    line_aligned(text, &sent),
-                    line_aligned_by_the_letter(text, &sent),
-                    "verbatim, {pair}"
-                );
-                assert_eq!(
-                    matched_prefix(text, &sent),
-                    matched_prefix_by_the_letter(text, &sent),
-                    "prefix, {pair}"
-                );
-            }
+        let short = every_text(&['a', '\u{e9}', '\u{e8}', '\n', ' ', '\r'], 3);
+        let lines = every_text(&['a', '\n'], 8);
+        for all in [short, lines] {
+            agree_on_every_pair(&all);
         }
         let two = ["b\na", "a\n\u{e9}"];
         assert!(line_aligned("a\n\u{e9}", &two) && !line_aligned("a\nb", &two));
         assert_eq!(matched_prefix("a\n\u{e8}", &two), 2);
+    }
+
+    fn agree_on_every_pair(all: &[String]) {
+        for first in all {
+            for second in all {
+                let (text, sent) = (first.as_str(), [second.as_str()]);
+                assert_eq!(
+                    line_aligned(text, &sent),
+                    line_aligned_by_the_letter(text, &sent),
+                    "verbatim, {first:?} against {second:?}"
+                );
+                assert_eq!(
+                    matched_prefix(text, &sent),
+                    matched_prefix_by_the_letter(text, &sent),
+                    "prefix, {first:?} against {second:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_recognizer_set_as_the_call_is_sent_keeps_the_text_and_drops_unread_references() {
+        let mut request = HarnessImageRequest::new(
+            &call("c", "completed"),
+            ImageRequestRecognizer::AntigravityGenerateImage,
+        );
+        request.set_prompt("a boat", ["a boat"]);
+        let inside = ImageReference::Inside("a.png".to_owned());
+        request.set_references(Some(ImageReferences::from_judged([inside])));
+        request.set_recognizer(ImageRequestRecognizer::AntigravityImageSubagent);
+        let subagent = ImageRequestRecognizer::AntigravityImageSubagent;
+        assert_eq!(request.recognizer(), subagent);
+        assert_eq!(
+            (request.prompt(), request.verbatim()),
+            (Some("a boat"), true)
+        );
+        assert_eq!(request.references(), None);
+        assert_eq!(request.record()["prompt_role"], "subagent_brief");
     }
 
     #[test]
@@ -784,6 +834,9 @@ mod tests {
         assert!(line_aligned(&"a\n".repeat(1024), &sent));
     }
 
+    /// The largest record the kernel writes, a whole text and 16 paths of the longest whose every
+    /// byte JSON escapes to 6, holds under 250,000 bytes: under the reader's bound, with room for
+    /// the frame around it.
     #[test]
     fn the_largest_record_holds_under_the_bound_the_spec_names() {
         let control = "\u{1}";

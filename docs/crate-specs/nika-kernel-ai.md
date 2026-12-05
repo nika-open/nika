@@ -104,7 +104,9 @@ out, and the count of those outside. Only the first 64 references
 (`MAX_JUDGED`) are judged, except one longer than 1,024 bytes as named
 (`MAX_NAMED_BYTES`); `with_unjudged` counts the others with those left out,
 never outside, so the listed paths and the two counts add up to the references
-the call names. Past an attempt's 256 KiB of request text
+the call names. `set_recognizer` sets the recognizer when the call is sent, once
+its last title and raw value are known; a recognizer that reads no references
+drops any set. Past an attempt's 256 KiB of request text
 (`MAX_ATTEMPT_PROMPT_BYTES`),
 `withhold_prompt` keeps its size and judgement and records `…` alone, cut. It is
 the seat's own report, never the prompt its image model received, and its text

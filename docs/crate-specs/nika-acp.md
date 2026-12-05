@@ -663,10 +663,18 @@ source, not yet measured); on `antigravity`, the call whose `rawInput` names
 `TypeName: "image-generator"` and its `Prompt` (measured on 1.5.22), and the
 call titled `Run generate_image`, made by the seat's agent itself in a session
 opened with an agent profile, its `Prompt` and its `ImagePaths` (measured on
-1.5.24). On `antigravity` the title is read first: a call retitled so is read
-by that recognizer alone, its request started over. The last raw value the
-call reports decides it: a later report that no longer names the image
-subagent drops the request, one that carries no text empties it. Each
+1.5.24). The title alone decides the match a title names, read first on
+`antigravity`, and the last raw value a call reports (its raw output on
+`codex`, its raw input on `antigravity`) decides its text and its references,
+whatever recognizer reads it. So the client keeps, for each call it follows,
+what that last value said that a request could keep, and nothing else: its
+text, judged whole and bounded as a request's, whether it names the image
+subagent, and the references it names. A report that carries a title alone
+changes none of it. The recognizer is decided once, when the call is sent,
+from its last title and that state (`HarnessImageRequest::set_recognizer`): a
+call retitled away from the image tool and back keeps its text, and a later
+raw value that no longer names the image subagent leaves a call not titled for
+the image tool with no request; one that carries no text empties it. Each
 request is sent once, as `HarnessEvent::ImageRequestObserved` (a kernel
 `HarnessImageRequest`), right after its call's `ToolCallObserved`, with the
 call's last status. When the text is read it is judged, whole and as the seat

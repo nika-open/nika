@@ -9,38 +9,42 @@
 //!
 //! - `codex`: the call titled `Image generation`; its text is `rawOutput.revisedPrompt`, the
 //!   image service's rewrite of the prompt (read from codex-acp's source, pending a
-//!   measurement). The last raw output the call reports decides it.
-//! - `antigravity`, `antigravity.image_subagent`: the call whose raw input names
-//!   `TypeName: "image-generator"` (measured on 1.5.22: `invoke_subagent`, titled
-//!   `Run invoke_subagent`); its text is the raw input's `Prompt`, the brief the seat's agent
-//!   gave its image subagent. The last raw input the call reports decides it.
+//!   measurement).
 //! - `antigravity`, `antigravity.generate_image`: the call titled `Run generate_image`
 //!   (measured on 1.5.24, in a session opened with an agent profile, where the seat's agent
 //!   calls its image tool itself); its text is the raw input's `Prompt`, and its references are
-//!   the paths the raw input lists as `ImagePaths`. The last raw input the call reports decides
-//!   both. On this route the title is read first: a call retitled so is read by this recognizer
-//!   alone, its request started over.
+//!   the paths the raw input lists as `ImagePaths`.
+//! - `antigravity`, `antigravity.image_subagent`: another call, whose raw input names
+//!   `TypeName: "image-generator"` (measured on 1.5.22: `invoke_subagent`, titled
+//!   `Run invoke_subagent`); its text is the raw input's `Prompt`, the brief the seat's agent
+//!   gave its image subagent.
+//!
+//! The title alone decides the match a title names, and the last raw value a call reports (its
+//! raw output on `codex`, its raw input on `antigravity`) decides its text and its references,
+//! whatever recognizer reads it. So, for each call it follows, the session keeps what the call's
+//! last raw value said that a request could keep, and nothing else: its text, judged whole and
+//! bounded as a request's, whether it names the image subagent, and the references it names.
+//! That state outlives the call's titles: the recognizer is decided once, when the call is sent,
+//! from its last title and that state, and only a call a recognizer reads then has a record.
+//! Every other call keeps its row alone, the sizes of its raw values and never their content.
+//! Whether the text appears in a prompt the client sent is judged when it is read, whole,
+//! against every prompt sent on the session so far; the kernel then bounds it. The session
+//! records at most `HarnessImageRequest::MAX_ATTEMPT_PROMPT_BYTES` of request text, counted as
+//! kept: a request sent past it keeps its size and its judgement, and its text is the bound's
+//! marker alone. A session with no recognizer, or a one-shot completion, keeps no prompt.
 //!
 //! References are kept as named while the call is open, at most
 //! `ImageReferences::MAX_JUDGED` of them, and judged against the session directory (spec 17
-//! §Session paths) when the request is sent and its record written, off the async executor:
-//! lexically, a symbolic link or a failed read below it counting outside, never opened. A
-//! reference past those, or longer than `ImageReferences::MAX_NAMED_BYTES`, is counted, never
-//! read.
-//!
-//! A text is read only from a call a recognizer recognizes, while it does: every other call
-//! keeps its row alone, the sizes of its raw values and never their content, and a raw output
-//! a Codex call reports before its title is not kept. Whether the text appears in a prompt the
-//! client sent is judged when it is read, whole, against every prompt sent on the session so
-//! far; the kernel then bounds it. The session records at most
-//! `HarnessImageRequest::MAX_ATTEMPT_PROMPT_BYTES` of request text, counted as kept: a request
-//! sent past it keeps its size and its judgement, and its text is the bound's marker alone. A
-//! session with no recognizer, or a one-shot completion, keeps no prompt.
+//! §Session paths) when the request is sent and its record written, off the async executor and
+//! within the session's idle deadline: lexically, a symbolic link or a failed read below it
+//! counting outside, never opened. A reference past those, or longer than
+//! `ImageReferences::MAX_NAMED_BYTES`, is counted, never read.
 //!
 //! An image read from the session's folder names the request when the session sent exactly one
 //! (`folder.rs`): every call is sent by then, since each turn's end sends the calls still open.
 
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use nika_kernel::ai::harness::{
     HarnessImageRequest, HarnessToolCall, ImageReference, ImageReferences, ImageRequestRecognizer,
@@ -73,32 +77,45 @@ impl Route {
         }
     }
 
-    /// What `fields` (a creation, an update or an ask) say of `call`, folded with them.
-    fn read<'f>(self, call: &HarnessToolCall, fields: &'f Value) -> Reading<'f> {
-        let codex = ImageRequestRecognizer::CodexImageGeneration;
-        let tool = ImageRequestRecognizer::AntigravityGenerateImage;
-        let subagent = ImageRequestRecognizer::AntigravityImageSubagent;
+    /// The raw value whose last report decides a call's text and references.
+    const fn raw_key(self) -> &'static str {
         match self {
-            Self::Codex if call.title() != CODEX_TITLE => Reading::Not,
-            Self::Codex => match raw(fields, "rawOutput") {
-                Some(output) => {
-                    Reading::Text(codex, output.get("revisedPrompt").and_then(Value::as_str))
-                }
-                None => Reading::Request(codex),
-            },
-            Self::Antigravity if call.title() == ANTIGRAVITY_IMAGE_TOOL => {
-                match raw(fields, "rawInput") {
-                    Some(input) => Reading::Text(tool, input.get("Prompt").and_then(Value::as_str)),
-                    None => Reading::Request(tool),
-                }
+            Self::Codex => "rawOutput",
+            Self::Antigravity => "rawInput",
+        }
+    }
+
+    /// The key, in that raw value, of the text a request keeps.
+    const fn text_key(self) -> &'static str {
+        match self {
+            Self::Codex => "revisedPrompt",
+            Self::Antigravity => "Prompt",
+        }
+    }
+
+    /// The recognizer that reads a call sent titled `title`, its last raw value naming the image
+    /// subagent or not: on `antigravity` the image tool's title is read first, and only another
+    /// call is read as the subagent's.
+    fn recognizer(self, title: &str, names_subagent: bool) -> Option<ImageRequestRecognizer> {
+        match self {
+            Self::Codex => {
+                (title == CODEX_TITLE).then_some(ImageRequestRecognizer::CodexImageGeneration)
             }
-            Self::Antigravity => match raw(fields, "rawInput") {
-                None => Reading::Silent,
-                Some(input) if names_the_image_subagent(input) => {
-                    Reading::Text(subagent, input.get("Prompt").and_then(Value::as_str))
-                }
-                Some(_) => Reading::Not,
-            },
+            Self::Antigravity if title == ANTIGRAVITY_IMAGE_TOOL => {
+                Some(ImageRequestRecognizer::AntigravityGenerateImage)
+            }
+            Self::Antigravity => {
+                names_subagent.then_some(ImageRequestRecognizer::AntigravityImageSubagent)
+            }
+        }
+    }
+
+    /// The recognizer a call's state is kept under until the call is sent, when its own is
+    /// decided ([`HarnessImageRequest::set_recognizer`]).
+    const fn kept_under(self) -> ImageRequestRecognizer {
+        match self {
+            Self::Codex => ImageRequestRecognizer::CodexImageGeneration,
+            Self::Antigravity => ImageRequestRecognizer::AntigravityGenerateImage,
         }
     }
 }
@@ -153,20 +170,32 @@ impl Named {
         ImageReferences::from_judged(judged).with_unjudged(self.unjudged)
     }
 
-    /// The same, off the async executor. When the walk does not complete, no path is listed and
-    /// each reference it was to judge counts outside.
-    async fn judged(self, root: Option<PathBuf>) -> ImageReferences {
+    /// The same, off the async executor, within `idle`. When the walk does not complete in time
+    /// (a mount that never answers) or its task fails, no path is listed and each reference it
+    /// was to judge counts outside, as a read that failed.
+    async fn judged(self, root: Option<PathBuf>, idle: Duration) -> ImageReferences {
         if self.paths.is_empty() || root.is_none() {
             return self.judge(root.as_deref());
         }
         let (count, unjudged) = (self.paths.len(), self.unjudged);
-        match tokio::task::spawn_blocking(move || self.judge(root.as_deref())).await {
-            Ok(references) => references,
-            Err(_) => {
+        off_the_executor(idle, move || self.judge(root.as_deref()))
+            .await
+            .unwrap_or_else(|| {
                 ImageReferences::from_judged(std::iter::repeat_n(ImageReference::Outside, count))
                     .with_unjudged(unjudged)
-            }
-        }
+            })
+    }
+}
+
+/// `work` on a blocking thread, within `idle`; `None` when it does not complete in time or its
+/// task fails. A thread that does not answer is left to end alone, never waited for.
+async fn off_the_executor<T: Send + 'static>(
+    idle: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    match tokio::time::timeout(idle, tokio::task::spawn_blocking(work)).await {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(_)) | Err(_) => None,
     }
 }
 
@@ -243,29 +272,21 @@ fn absent_or_plain(path: &Path) -> bool {
     }
 }
 
-/// What one report of a call says of it as an image request.
-enum Reading<'f> {
-    /// Not one, or no longer one: any request kept for it is dropped.
-    Not,
-    /// Nothing that decides: a request kept for it stays as it is, and none is made.
-    Silent,
-    /// One, by this recognizer, its text unchanged (none yet when it is new).
-    Request(ImageRequestRecognizer),
-    /// One, by this recognizer, with the text this report gives it (`None`: it reports none).
-    Text(ImageRequestRecognizer, Option<&'f str>),
-}
-
-/// The request of a call still open, and the references its last raw input names.
+/// What the last raw value of a call still open said that its request could keep: its text,
+/// judged whole and bounded as a request's (kept under the route's recognizer until the call is
+/// sent), whether it names the image subagent, and the references it names.
 #[derive(Debug)]
 struct Open {
     request: HarnessImageRequest,
+    names_subagent: bool,
     named: Option<Named>,
 }
 
 impl Open {
-    fn new(call: &HarnessToolCall, recognizer: ImageRequestRecognizer) -> Self {
+    fn new(call: &HarnessToolCall, route: Route) -> Self {
         Self {
-            request: HarnessImageRequest::new(call, recognizer),
+            request: HarnessImageRequest::new(call, route.kept_under()),
+            names_subagent: false,
             named: None,
         }
     }
@@ -280,15 +301,15 @@ pub(super) struct Taken {
 }
 
 impl Taken {
-    /// The request, its references judged now, off the async executor.
-    pub(super) async fn judged(self) -> HarnessImageRequest {
+    /// The request, its references judged now, off the async executor, within `idle`.
+    pub(super) async fn judged(self, idle: Duration) -> HarnessImageRequest {
         let Self {
             mut request,
             named,
             root,
         } = self;
         if let Some(named) = named {
-            request.set_references(Some(named.judged(root).await));
+            request.set_references(Some(named.judged(root, idle).await));
         }
         request
     }
@@ -318,8 +339,9 @@ pub(super) struct ImageRequests {
     root: Option<PathBuf>,
     /// Every prompt sent on the session, as sent, kept only on a route with a recognizer.
     sent: Vec<String>,
-    /// The requests of calls still open, in the order they were recognized: at most one per
-    /// call the session follows (`tool_calls::MAX_OPEN`).
+    /// What the last raw value of each call still open said, in the order the calls first
+    /// reported one: at most one per call the session follows (`tool_calls::MAX_OPEN`), each
+    /// text bounded as a request's.
     open: Vec<Open>,
     /// The id of the first request sent.
     first: Option<String>,
@@ -360,69 +382,62 @@ impl ImageRequests {
         }
     }
 
-    /// What a report of `call`, with `fields` folded into it, says of it as an image request.
+    /// A report of `call`, with `fields` folded into it. When it carries the route's raw value,
+    /// what that value says replaces what an earlier one said: a value with no text empties the
+    /// text kept, one that no longer names the image subagent or lists no `ImagePaths` says so.
+    /// A report without it, a title alone included, changes nothing kept.
     pub(super) fn note(&mut self, call: &HarnessToolCall, fields: &Value) {
         let Some(route) = self.route else {
             return;
         };
-        let id = call.tool_call_id();
-        let at = (self.open.iter()).position(|open| open.request.tool_call_id() == id);
-        let reading = route.read(call, fields);
-        let recognizer = match (&reading, at) {
-            (Reading::Not, Some(at)) => {
-                self.open.remove(at);
-                return;
-            }
-            (Reading::Not | Reading::Silent, _) => return,
-            (Reading::Request(recognizer) | Reading::Text(recognizer, _), _) => *recognizer,
+        let Some(value) = raw(fields, route.raw_key()) else {
+            return;
         };
-        let kept = at
-            .and_then(|at| self.open.get(at))
-            .map(|open| open.request.recognizer());
-        let at = match (at, kept) {
-            (Some(_), Some(kept))
-                if kept == recognizer && matches!(reading, Reading::Request(_)) =>
-            {
-                return;
-            }
-            (Some(at), Some(kept)) if kept == recognizer => at,
-            // Another recognizer reads the call now (the title decides): it starts over.
-            (Some(at), _) => {
-                if let Some(open) = self.open.get_mut(at) {
-                    *open = Open::new(call, recognizer);
-                }
-                at
-            }
-            (None, _) => {
-                self.open.push(Open::new(call, recognizer));
+        let text = value.get(route.text_key()).and_then(Value::as_str);
+        let antigravity = route == Route::Antigravity;
+        let names_subagent = antigravity && names_the_image_subagent(value);
+        let named = if antigravity { Named::of(value) } else { None };
+        let id = call.tool_call_id();
+        let found = (self.open.iter()).position(|open| open.request.tool_call_id() == id);
+        let at = match found {
+            Some(at) => at,
+            // Nothing to keep for a call that kept nothing yet.
+            None if text.is_none() && !names_subagent && named.is_none() => return,
+            None => {
+                self.open.push(Open::new(call, route));
                 self.open.len() - 1
             }
         };
         let Some(open) = self.open.get_mut(at) else {
             return;
         };
-        match reading {
-            Reading::Text(_, Some(text)) => {
-                open.request
-                    .set_prompt(text, self.sent.iter().map(String::as_str));
-            }
-            Reading::Text(_, None) => open.request.clear_prompt(),
-            Reading::Not | Reading::Silent | Reading::Request(_) => {}
+        match text {
+            Some(text) => open
+                .request
+                .set_prompt(text, self.sent.iter().map(String::as_str)),
+            None => open.request.clear_prompt(),
         }
-        if recognizer.reads_references()
-            && let Some(input) = raw(fields, "rawInput")
-        {
-            open.named = Named::of(input);
-        }
+        open.names_subagent = names_subagent;
+        open.named = named;
     }
 
     /// The request `call` made, as the call is sent, at the call's last status, its references
-    /// still to judge; `None` when it made none. Past the attempt's budget of request text, it
-    /// records its size alone.
+    /// still to judge; `None` when no recognizer reads it. The recognizer is decided now, from
+    /// the call's last title and what its last raw value said. Past the attempt's budget of
+    /// request text, it records its size alone.
     pub(super) fn take(&mut self, call: &HarnessToolCall) -> Option<Taken> {
+        let route = self.route?;
         let id = call.tool_call_id();
-        let at = (self.open.iter()).position(|open| open.request.tool_call_id() == id)?;
-        let Open { mut request, named } = self.open.remove(at);
+        let found = (self.open.iter()).position(|open| open.request.tool_call_id() == id);
+        let open = found.map(|at| self.open.remove(at));
+        let names_subagent = open.as_ref().is_some_and(|open| open.names_subagent);
+        let recognizer = route.recognizer(call.title(), names_subagent)?;
+        let (mut request, named) = match open {
+            Some(Open { request, named, .. }) => (request, named),
+            None => (HarnessImageRequest::new(call, recognizer), None),
+        };
+        request.set_recognizer(recognizer);
+        let named = named.filter(|_| recognizer.reads_references());
         request.set_status(call.status());
         let kept = request.prompt().map_or(0, str::len);
         match self.recorded.checked_add(kept) {

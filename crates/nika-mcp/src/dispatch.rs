@@ -584,10 +584,13 @@ fn map_outcome(call: &ToolCall, outcome: CallOutcome) -> ToolResult {
         return ToolResult::stopped(call, stopped);
     }
     if outcome.is_error {
-        return ToolResult::error(id, outcome.content)
+        let mut failed = ToolResult::error(id, outcome.content)
             .with_error_meta(ToolErrorMeta::new(Some(TOOL_FAILED.to_owned()), false));
+        failed.warning = outcome.warning;
+        return failed;
     }
-    let result = ToolResult::success(id, outcome.content);
+    let mut result = ToolResult::success(id, outcome.content);
+    result.warning = outcome.warning;
     match outcome.structured {
         Some(value) => result.with_structured(value),
         None => result,

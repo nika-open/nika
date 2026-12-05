@@ -685,6 +685,35 @@ impl<T> nika_error::traits::AsAny for nika_builtin::BuiltinFailure where T: 'sta
 pub fn nika_builtin::BuiltinFailure::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::BuiltinFailure
 pub type nika_builtin::BuiltinFailure::Output = T
+pub struct nika_builtin::ConnectionEcho(_)
+impl nika_builtin::ConnectionEcho
+pub fn nika_builtin::ConnectionEcho::found(&self) -> bool
+pub fn nika_builtin::ConnectionEcho::mask_bytes(&self, bytes: &[u8]) -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn nika_builtin::ConnectionEcho::mask_text(&self, text: &mut alloc::string::String)
+pub fn nika_builtin::ConnectionEcho::mask_value(&self, value: &mut serde_json::value::Value)
+pub fn nika_builtin::ConnectionEcho::new(name: &str, connection: &nika_kernel_core::io::http::CallConnection) -> Self
+pub fn nika_builtin::ConnectionEcho::release(&self) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+impl<D> owo_colors::OwoColorize for nika_builtin::ConnectionEcho
+impl<T, U> core::convert::Into<U> for nika_builtin::ConnectionEcho where U: core::convert::From<T>
+pub fn nika_builtin::ConnectionEcho::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::ConnectionEcho where U: core::convert::Into<T>
+pub type nika_builtin::ConnectionEcho::Error = core::convert::Infallible
+pub fn nika_builtin::ConnectionEcho::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::ConnectionEcho where U: core::convert::TryFrom<T>
+pub type nika_builtin::ConnectionEcho::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::ConnectionEcho::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_builtin::ConnectionEcho where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::ConnectionEcho::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::ConnectionEcho where T: ?core::marker::Sized
+pub fn nika_builtin::ConnectionEcho::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::ConnectionEcho where T: ?core::marker::Sized
+pub fn nika_builtin::ConnectionEcho::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_builtin::ConnectionEcho
+pub fn nika_builtin::ConnectionEcho::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_builtin::ConnectionEcho where T: 'static
+pub fn nika_builtin::ConnectionEcho::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::ConnectionEcho
+pub type nika_builtin::ConnectionEcho::Output = T
 #[non_exhaustive] pub struct nika_builtin::CreatedFile
 pub nika_builtin::CreatedFile::identity: nika_kernel_core::io::fs::FileIdentity
 pub nika_builtin::CreatedFile::len: u64

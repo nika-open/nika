@@ -369,6 +369,9 @@ pub nika_mcp::pin::PinError::Corrupt
 pub nika_mcp::pin::PinError::Corrupt::path: std::path::PathBuf
 pub nika_mcp::pin::PinError::Corrupt::why: alloc::string::String
 pub nika_mcp::pin::PinError::Drift(nika_mcp::pin::ServerDrift)
+#[non_exhaustive] pub nika_mcp::pin::PinError::Echoed
+pub nika_mcp::pin::PinError::Echoed::server: alloc::string::String
+pub nika_mcp::pin::PinError::Echoed::why: alloc::string::String
 pub nika_mcp::pin::PinError::Io
 pub nika_mcp::pin::PinError::Io::path: std::path::PathBuf
 pub nika_mcp::pin::PinError::Io::why: alloc::string::String
@@ -409,8 +412,12 @@ pub nika_mcp::pin::PinError::Unapproved::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unapproved::tool: alloc::string::String
 #[non_exhaustive] pub nika_mcp::pin::PinError::Unauthorized
 pub nika_mcp::pin::PinError::Unauthorized::scheme: core::option::Option<alloc::string::String>
+pub nika_mcp::pin::PinError::Unauthorized::sent: core::option::Option<(alloc::string::String, alloc::string::String)>
 pub nika_mcp::pin::PinError::Unauthorized::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unauthorized::status: u16
+#[non_exhaustive] pub nika_mcp::pin::PinError::Unresolved
+pub nika_mcp::pin::PinError::Unresolved::server: alloc::string::String
+pub nika_mcp::pin::PinError::Unresolved::why: alloc::string::String
 pub nika_mcp::pin::PinError::Unsupported
 pub nika_mcp::pin::PinError::Unsupported::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unsupported::why: alloc::string::String
@@ -692,9 +699,11 @@ pub type nika_mcp::pin::RoleDeclarations = alloc::collections::btree::map::BTree
 pub mod nika_mcp::remote
 pub struct nika_mcp::remote::RemoteMcpClient
 impl nika_mcp::remote::RemoteMcpClient
+pub fn nika_mcp::remote::RemoteMcpClient::binding(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_mcp::remote::RemoteMcpClient::endpoint(&self) -> &str
 pub fn nika_mcp::remote::RemoteMcpClient::for_project(config: &nika_mcp::client::McpServerConfig, project_dir: &std::path::Path) -> core::result::Result<Self, nika_mcp::pin::PinError>
 pub fn nika_mcp::remote::RemoteMcpClient::is_loopback(&self) -> bool
+pub fn nika_mcp::remote::RemoteMcpClient::resolve_credential(&mut self) -> core::result::Result<(), nika_mcp::pin::PinError>
 impl nika_mcp::client::ToolsListDyn for nika_mcp::remote::RemoteMcpClient
 pub fn nika_mcp::remote::RemoteMcpClient::confinement(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_mcp::remote::RemoteMcpClient::tools_list(&self) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
@@ -732,10 +741,12 @@ pub nika_mcp::session::CallOutcome::content: alloc::string::String
 pub nika_mcp::session::CallOutcome::is_error: bool
 pub nika_mcp::session::CallOutcome::stopped: core::option::Option<nika_kernel_runtime::tool_executor::StopOutcome>
 pub nika_mcp::session::CallOutcome::structured: core::option::Option<serde_json::value::Value>
+pub nika_mcp::session::CallOutcome::warning: core::option::Option<alloc::string::String>
 impl nika_mcp::session::CallOutcome
 pub fn nika_mcp::session::CallOutcome::from_result(result: &serde_json::value::Value) -> Self
 pub fn nika_mcp::session::CallOutcome::new(content: impl core::convert::Into<alloc::string::String>, structured: core::option::Option<serde_json::value::Value>, is_error: bool) -> Self
 pub fn nika_mcp::session::CallOutcome::stopped(content: impl core::convert::Into<alloc::string::String>, outcome: nika_kernel_runtime::tool_executor::StopOutcome) -> Self
+pub fn nika_mcp::session::CallOutcome::with_warning(self, warning: core::option::Option<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_mcp::session::CallOutcome
 pub fn nika_mcp::session::CallOutcome::clone(&self) -> nika_mcp::session::CallOutcome
 impl core::cmp::Eq for nika_mcp::session::CallOutcome

@@ -18,6 +18,9 @@
 //! values. Each hit becomes `***`, and the call's warning names the connection, the count and
 //! the forms, never the value; under `on_echo: fail` the task fails instead (`NIKA-SEC-019`).
 //!
+//! The same scan serves every other transport that calls a project connection
+//! ([`ConnectionEcho`]): a remote MCP server bound to one (ADR-158 §5).
+//!
 //! This is defence in depth, not proof: a server can return the credential transformed beyond
 //! these forms, and a token derived from it is a new value the engine does not know.
 
@@ -63,14 +66,18 @@ impl Echo {
         connection: Option<&nika_kernel::http::CallConnection>,
     ) -> Option<Self> {
         let connection_name = args.get("connection")?.as_str()?;
-        let connection = connection?;
-        Some(Self {
-            connection: connection_name.to_owned(),
+        Some(Self::of(connection_name, connection?))
+    }
+
+    /// The scan of a call to the connection `name`, whose credential `connection` carries.
+    fn of(name: &str, connection: &nika_kernel::http::CallConnection) -> Self {
+        Self {
+            connection: name.to_owned(),
             raw: connection.raw().expose().as_bytes().to_vec(),
             forms: forms(connection.raw().expose()),
             found: std::sync::Mutex::default(),
             fails: connection.echo_fails(),
-        })
+        }
     }
 
     /// [`Self::mask_response`] when the call has a scan, the response untouched otherwise.
@@ -96,9 +103,18 @@ impl Echo {
     /// the warning that names the connection, or the refusal under `on_echo: fail`.
     pub(crate) fn release(&self, mut value: serde_json::Value) -> (BuiltinOutcome, Option<String>) {
         self.mask_value(&mut value);
+        match self.verdict() {
+            Ok(warning) => (Ok(value), warning),
+            Err(refusal) => (Err(BuiltinFailure::new(SEC_ECHO, refusal)), None),
+        }
+    }
+
+    /// What the scan found so far: nothing, the warning that names the connection, the count and
+    /// the forms, or the refusal under `on_echo: fail`. Never the value.
+    fn verdict(&self) -> Result<Option<String>, String> {
         let found = self.found();
         if found.is_empty() {
-            return (Ok(value), None);
+            return Ok(None);
         }
         let count: usize = found.values().sum();
         let forms = found.keys().copied().collect::<Vec<_>>().join(", ");
@@ -107,15 +123,9 @@ impl Echo {
             self.connection
         );
         if self.fails {
-            return (
-                Err(BuiltinFailure::new(
-                    SEC_ECHO,
-                    format!("{what} · the connection declares on_echo: fail"),
-                )),
-                None,
-            );
+            return Err(format!("{what} · the connection declares on_echo: fail"));
         }
-        (Ok(value), Some(format!("{what} · masked as ***")))
+        Ok(Some(format!("{what} · masked as ***")))
     }
 
     /// Mask the credential in a failure's message and details, then release it: the masked
@@ -204,6 +214,56 @@ impl Echo {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(name)
             .or_default() += hits;
+    }
+}
+
+/// The echo scan of a call to a project connection made by another transport than `nika:fetch`
+/// (ADR-158 §5): a remote MCP server bound to a connection. It looks for the same forms, through
+/// the same views, as a connection fetch's scan. The transport passes every text the server sends
+/// through it before the engine releases any of it, then reads what it found with
+/// [`Self::release`].
+pub struct ConnectionEcho(Echo);
+
+impl ConnectionEcho {
+    /// The scan of a call to the connection `name`, whose credential `connection` carries.
+    #[must_use]
+    pub fn new(name: &str, connection: &nika_kernel::http::CallConnection) -> Self {
+        Self(Echo::of(name, connection))
+    }
+
+    /// `bytes` with every echo of the credential replaced by `***`, or `None`, and no copy, when
+    /// they hold none. Each hit counts.
+    #[must_use]
+    pub fn mask_bytes(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        self.0.mask(bytes)
+    }
+
+    /// Mask every echo of the credential in `text`. Each hit counts.
+    pub fn mask_text(&self, text: &mut String) {
+        self.0.mask_text(text);
+    }
+
+    /// Mask every echo of the credential in each string of `value`, object keys included. Each
+    /// hit counts.
+    pub fn mask_value(&self, value: &mut serde_json::Value) {
+        self.0.mask_value(value);
+    }
+
+    /// Whether the scan found the credential in anything it read so far.
+    #[must_use]
+    pub fn found(&self) -> bool {
+        !self.0.found().is_empty()
+    }
+
+    /// What the scan found, as the call releases it: `Ok(None)` when nothing, `Ok(Some(warning))`
+    /// naming the connection, the count and the forms (the hits are already `***`).
+    ///
+    /// # Errors
+    ///
+    /// The refusal, naming the same, when the connection declares `on_echo: fail`: the call fails
+    /// (`NIKA-SEC-019`).
+    pub fn release(&self) -> Result<Option<String>, String> {
+        self.0.verdict()
     }
 }
 
@@ -483,5 +543,58 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// The public scan a remote MCP transport uses: built from the connection's name and its
+    /// bound call, it masks every form it reads, and its release names the connection, the count
+    /// and the forms, or refuses under `on_echo: fail`.
+    #[test]
+    fn the_public_scan_masks_and_releases_like_a_fetch() {
+        use nika_kernel::http::{CallConnection, RequestCredential};
+        let call = |fails: bool| {
+            CallConnection::new(
+                "https://mcp.example.com",
+                (
+                    RequestCredential::new(
+                        "https://mcp.example.com",
+                        "Authorization",
+                        nika_kernel::Secret::new("Bearer tok/en-123"),
+                    ),
+                    nika_kernel::Secret::new("tok/en-123"),
+                ),
+                BTreeMap::new(),
+                fails,
+            )
+        };
+        let scan = ConnectionEcho::new("api", &call(false));
+        assert_eq!(scan.release(), Ok(None));
+        let masked = scan.mask_bytes(br#"{"text":"tok\/en-123 and tok/en-123"}"#);
+        assert_eq!(masked.as_deref(), Some(&br#"{"text":"*** and ***"}"#[..]));
+        let mut text = "said tok/en-123".to_owned();
+        scan.mask_text(&mut text);
+        assert_eq!(text, "said ***");
+        let mut value = serde_json::json!({ "tok/en-123": ["tok/en-123"] });
+        scan.mask_value(&mut value);
+        assert_eq!(value, serde_json::json!({ "***": ["***"] }));
+        assert!(scan.found());
+        assert_eq!(
+            scan.release(),
+            Ok(Some(
+                "the response of connection `api` carried its credential 5 time(s) (json, raw) · \
+                 masked as ***"
+                    .to_owned()
+            ))
+        );
+        let failing = ConnectionEcho::new("api", &call(true));
+        assert_eq!(failing.mask_bytes(b"clean"), None);
+        failing.mask_text(&mut "tok/en-123".to_owned());
+        assert_eq!(
+            failing.release(),
+            Err(
+                "the response of connection `api` carried its credential 1 time(s) (raw) · the \
+                 connection declares on_echo: fail"
+                    .to_owned()
+            )
+        );
     }
 }

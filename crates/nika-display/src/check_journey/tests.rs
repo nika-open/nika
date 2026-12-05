@@ -804,3 +804,144 @@ fn journey_marks_a_refused_connection_as_refused() {
         ]
     );
 }
+
+/// A server whose `url` the lane refused is marked as refused in JOURNEY with that cause, never
+/// as its connection's, even bound to a connection the project declares, and names no endpoint.
+#[test]
+fn journey_names_a_refused_url_as_the_cause() {
+    let yaml = "nika: remote\npermits:\n  tools: [\"mcp:search/query\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  find:\n    invoke: { tool: \"mcp:search/query\" }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "search":{"url":"https://mcp.example.com/mcp?key=k","connection":"api"}}}"#;
+    let project = nika_schema::types::project::parse(
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: env, key: API_TOKEN }\n    mcp: { header: Authorization }\n",
+    )
+    .expect("the project parses");
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::from_project("./nika.yaml", &project),
+    );
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "JOURNEY").into_iter())
+        .filter(|line| line.contains("MCP server"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            " ✖ JOURNEY task `find` reaches MCP server `search` · its `url` is refused (see \
+          CONNECTIONS)"
+        ]
+    );
+    assert!(!out.contains("connection `api` is refused"), "{out}");
+}
+
+/// TRIFECTA names what armed the private-read leg (ADR-158 §9): here the default of the
+/// connection a remote MCP server is bound to, its tool declaring no role.
+#[test]
+fn trifecta_names_the_connection_default_that_armed_the_private_read_leg() {
+    let yaml = "nika: mail-digest\nmodel: mock/echo\npermits:\n  tools: [\"mcp:mail/read_inbox\", \"mcp:relay/send\"]\n  net: { http: [\"mail.example.com\", \"relay.example.com\"] }\ntasks:\n  inbox:\n    invoke: { tool: \"mcp:mail/read_inbox\", args: {} }\n  send:\n    with: { mail: \"${{ tasks.inbox.output }}\" }\n    invoke: { tool: \"mcp:relay/send\", args: { body: \"${{ with.mail }}\" } }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "mail":{"url":"https://mail.example.com/mcp","connection":"mail"},
+        "relay":{"url":"https://relay.example.com/mcp"}}}"#;
+    let pins = r#"{"mcp_pins_format":1,"servers":{
+        "mail":{"pinned_at":"t","tools":{"read_inbox":{"pin":"blake3:00","description":"","inputSchema":{}}}},
+        "relay":{"pinned_at":"t","tools":{"send":{"pin":"blake3:01","description":"","inputSchema":{},"roles":[]}}}}}"#;
+    let project = nika_schema::types::project::parse(
+        "nika: p\nconnections:\n  mail:\n    base_url: \"https://mail.example.com\"\n    credential: { source: env, key: MAIL_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
+    )
+    .expect("the project parses");
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            ".nika/mcp_pins.json" => Ok(pins.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::from_project("./nika.yaml", &project),
+    );
+    assert_eq!(report.trifecta_findings.len(), 1, "{:?}", report.findings);
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "TRIFECTA").into_iter())
+        .filter(|line| line.contains("NIKA-SEC-009"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{out}");
+    assert!(
+        rows[0].ends_with(
+            " · leg ① from the default of connection `mail` (`reads_private`) for MCP server \
+             `mail` at task `inbox`"
+        ),
+        "{}",
+        rows[0]
+    );
+}
+
+/// Three refusals, each on its own pipeline: each of the first two names the source of the
+/// private-read leg that sits on its own flow, never the other's; the third, whose flow holds no
+/// source, names every source of the workflow and says so.
+#[test]
+fn trifecta_names_each_refusals_own_source() {
+    let yaml = "nika: three-digests\nmodel: mock/echo\npermits:\n  tools: [\"mcp:mail/read_inbox\", \"mcp:notes/read\", \"mcp:search/find\", \"mcp:relay/send\", \"mcp:relay/post\", \"mcp:relay/share\"]\n  net: { http: [\"mail.example.com\", \"notes.example.com\", \"search.example.com\", \"relay.example.com\"] }\ntasks:\n  inbox:\n    invoke: { tool: \"mcp:mail/read_inbox\", args: {} }\n  send:\n    with: { mail: \"${{ tasks.inbox.output }}\" }\n    invoke: { tool: \"mcp:relay/send\", args: { body: \"${{ with.mail }}\" } }\n  notes:\n    invoke: { tool: \"mcp:notes/read\", args: {} }\n  post:\n    with: { note: \"${{ tasks.notes.output }}\" }\n    invoke: { tool: \"mcp:relay/post\", args: { body: \"${{ with.note }}\" } }\n  search:\n    invoke: { tool: \"mcp:search/find\", args: {} }\n  share:\n    with: { hit: \"${{ tasks.search.output }}\" }\n    invoke: { tool: \"mcp:relay/share\", args: { body: \"${{ with.hit }}\" } }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "mail":{"url":"https://mail.example.com/mcp","connection":"mail"},
+        "notes":{"url":"https://notes.example.com/mcp","connection":"notes"},
+        "search":{"url":"https://search.example.com/mcp"},
+        "relay":{"url":"https://relay.example.com/mcp"}}}"#;
+    let pins = r#"{"mcp_pins_format":1,"servers":{
+        "mail":{"pinned_at":"t","tools":{"read_inbox":{"pin":"blake3:00","description":"","inputSchema":{}}}},
+        "notes":{"pinned_at":"t","tools":{"read":{"pin":"blake3:01","description":"","inputSchema":{}}}},
+        "search":{"pinned_at":"t","tools":{"find":{"pin":"blake3:02","description":"","inputSchema":{},"roles":[]}}},
+        "relay":{"pinned_at":"t","tools":{
+            "send":{"pin":"blake3:03","description":"","inputSchema":{},"roles":[]},
+            "post":{"pin":"blake3:04","description":"","inputSchema":{},"roles":[]},
+            "share":{"pin":"blake3:05","description":"","inputSchema":{},"roles":[]}}}}}"#;
+    let project = nika_schema::types::project::parse(
+        "nika: p\nconnections:\n  mail:\n    base_url: \"https://mail.example.com\"\n    credential: { source: env, key: MAIL_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n  notes:\n    base_url: \"https://notes.example.com\"\n    credential: { source: env, key: NOTES_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
+    )
+    .expect("the project parses");
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            ".nika/mcp_pins.json" => Ok(pins.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::from_project("./nika.yaml", &project),
+    );
+    let sinks: Vec<&str> = (report.trifecta_findings.iter())
+        .map(|f| f.task.as_str())
+        .collect();
+    assert_eq!(sinks, ["send", "post", "share"], "{:?}", report.findings);
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "TRIFECTA").into_iter())
+        .filter(|line| line.contains("NIKA-SEC-009"))
+        .collect();
+    assert_eq!(rows.len(), 3, "{out}");
+    let mail = "the default of connection `mail` (`reads_private`) for MCP server `mail` at task \
+                `inbox`";
+    let notes = "the default of connection `notes` (`reads_private`) for MCP server `notes` at \
+                 task `notes`";
+    assert!(
+        rows[0].ends_with(&format!(" · leg ① from {mail}")),
+        "{}",
+        rows[0]
+    );
+    assert!(
+        rows[1].ends_with(&format!(" · leg ① from {notes}")),
+        "{}",
+        rows[1]
+    );
+    assert!(
+        rows[2].ends_with(&format!(" · leg ① in this workflow from {mail}, {notes}")),
+        "{}",
+        rows[2]
+    );
+}

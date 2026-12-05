@@ -64,7 +64,7 @@ use nika_kernel::http::RequestSecrets;
 use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn, ToolRunStart};
 
 pub use errors::VerbInvokeError;
-pub use mcp::{McpPlane, McpRunScope, McpTransport, StoppedCallSlot};
+pub use mcp::{McpConnection, McpPlane, McpRunScope, McpTransport, StoppedCallSlot};
 pub use mcp_reading::{McpPrice, McpReading, McpUnread};
 
 // The closed namespace set moved to `nika_vocab::tool_ref::ToolNamespace`

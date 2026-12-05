@@ -305,13 +305,18 @@ pub(crate) fn scan_undeclared(
             if pin.get("roles").is_some() {
                 return None;
             }
-            // A tool on a server bound to a connection is judged by the connection's default.
-            let judged = match remote.get(server).and_then(|remote| remote.connection()) {
-                Some(connection) => format!(
+            // A tool on a server bound to a connection is judged by the connection's default; any
+            // remote tool counts as egress.
+            let judged = match remote.get(server).map(|remote| remote.connection()) {
+                Some(Some(connection)) => format!(
                     "the TRIFECTA row reads it as connection `{connection}` says (a private \
                      read unless it declares `reads_private: false`) and as egress (a remote \
                      tool)"
                 ),
+                Some(None) => "the TRIFECTA row reads it as egress (a remote tool), and does not \
+                               judge what it reads (a tool's effects are server-side, outside \
+                               `permits:`)"
+                    .to_owned(),
                 None => "the TRIFECTA row does not judge what it reads or where it sends (a \
                          tool's effects are server-side, outside `permits:`)"
                     .to_owned(),

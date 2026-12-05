@@ -39,6 +39,40 @@ impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpTransport
 pub fn nika_verb_invoke::mcp::McpTransport::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpTransport where T: 'static
 pub fn nika_verb_invoke::mcp::McpTransport::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_invoke::mcp::McpConnection
+pub nika_verb_invoke::mcp::McpConnection::call: nika_kernel_core::io::http::CallConnection
+pub nika_verb_invoke::mcp::McpConnection::name: alloc::string::String
+impl nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::new(name: impl core::convert::Into<alloc::string::String>, call: nika_kernel_core::io::http::CallConnection) -> Self
+impl core::clone::Clone for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::clone(&self) -> nika_verb_invoke::mcp::McpConnection
+impl core::fmt::Debug for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpConnection
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::From<T>
+pub fn nika_verb_invoke::mcp::McpConnection::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::Into<T>
+pub type nika_verb_invoke::mcp::McpConnection::Error = core::convert::Infallible
+pub fn nika_verb_invoke::mcp::McpConnection::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::mcp::McpConnection::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::mcp::McpConnection::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::mcp::McpConnection where T: core::clone::Clone
+pub type nika_verb_invoke::mcp::McpConnection::Owned = T
+pub fn nika_verb_invoke::mcp::McpConnection::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::mcp::McpConnection::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::mcp::McpConnection where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::mcp::McpConnection where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::mcp::McpConnection where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::mcp::McpConnection where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::mcp::McpConnection::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpConnection where T: 'static
+pub fn nika_verb_invoke::mcp::McpConnection::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_verb_invoke::mcp::McpPlane
 impl nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::bind_run(&self, scope: nika_verb_invoke::mcp::McpRunScope)
@@ -81,22 +115,18 @@ pub fn nika_verb_invoke::mcp::McpPlane::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpPlane where T: 'static
 pub fn nika_verb_invoke::mcp::McpPlane::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_invoke::mcp::McpRunScope
+pub nika_verb_invoke::mcp::McpRunScope::connections: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::result::Result<nika_verb_invoke::mcp::McpConnection, alloc::string::String>>
 pub nika_verb_invoke::mcp::McpRunScope::net_http: alloc::vec::Vec<alloc::string::String>
 impl nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::new(net_http: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_verb_invoke::mcp::McpRunScope::with_connections(self, connections: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::result::Result<nika_verb_invoke::mcp::McpConnection, alloc::string::String>>) -> Self
 impl core::clone::Clone for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::clone(&self) -> nika_verb_invoke::mcp::McpRunScope
-impl core::cmp::Eq for nika_verb_invoke::mcp::McpRunScope
-impl core::cmp::PartialEq for nika_verb_invoke::mcp::McpRunScope
-pub fn nika_verb_invoke::mcp::McpRunScope::eq(&self, other: &nika_verb_invoke::mcp::McpRunScope) -> bool
 impl core::default::Default for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::default() -> nika_verb_invoke::mcp::McpRunScope
 impl core::fmt::Debug for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_verb_invoke::mcp::McpRunScope
 impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpRunScope
-impl<Q, K> hashbrown::Equivalent<K> for nika_verb_invoke::mcp::McpRunScope where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_verb_invoke::mcp::McpRunScope::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::From<T>
 pub fn nika_verb_invoke::mcp::McpRunScope::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::Into<T>
@@ -467,6 +497,40 @@ impl<T> core::convert::From<T> for nika_verb_invoke::InvokeVerb<T>
 pub fn nika_verb_invoke::InvokeVerb<T>::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::InvokeVerb<T> where T: 'static
 pub fn nika_verb_invoke::InvokeVerb<T>::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_invoke::McpConnection
+pub nika_verb_invoke::McpConnection::call: nika_kernel_core::io::http::CallConnection
+pub nika_verb_invoke::McpConnection::name: alloc::string::String
+impl nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::new(name: impl core::convert::Into<alloc::string::String>, call: nika_kernel_core::io::http::CallConnection) -> Self
+impl core::clone::Clone for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::clone(&self) -> nika_verb_invoke::mcp::McpConnection
+impl core::fmt::Debug for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpConnection
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::From<T>
+pub fn nika_verb_invoke::mcp::McpConnection::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::Into<T>
+pub type nika_verb_invoke::mcp::McpConnection::Error = core::convert::Infallible
+pub fn nika_verb_invoke::mcp::McpConnection::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::mcp::McpConnection where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::mcp::McpConnection::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::mcp::McpConnection::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::mcp::McpConnection where T: core::clone::Clone
+pub type nika_verb_invoke::mcp::McpConnection::Owned = T
+pub fn nika_verb_invoke::mcp::McpConnection::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::mcp::McpConnection::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::mcp::McpConnection where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::mcp::McpConnection where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::mcp::McpConnection where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpConnection::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::mcp::McpConnection where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::mcp::McpConnection::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpConnection
+pub fn nika_verb_invoke::mcp::McpConnection::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpConnection where T: 'static
+pub fn nika_verb_invoke::mcp::McpConnection::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_verb_invoke::McpPlane
 impl nika_verb_invoke::mcp::McpPlane
 pub fn nika_verb_invoke::mcp::McpPlane::bind_run(&self, scope: nika_verb_invoke::mcp::McpRunScope)
@@ -547,22 +611,18 @@ pub fn nika_verb_invoke::McpPrice::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::McpPrice where T: 'static
 pub fn nika_verb_invoke::McpPrice::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_invoke::McpRunScope
+pub nika_verb_invoke::McpRunScope::connections: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::result::Result<nika_verb_invoke::mcp::McpConnection, alloc::string::String>>
 pub nika_verb_invoke::McpRunScope::net_http: alloc::vec::Vec<alloc::string::String>
 impl nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::new(net_http: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_verb_invoke::mcp::McpRunScope::with_connections(self, connections: alloc::collections::btree::map::BTreeMap<alloc::string::String, core::result::Result<nika_verb_invoke::mcp::McpConnection, alloc::string::String>>) -> Self
 impl core::clone::Clone for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::clone(&self) -> nika_verb_invoke::mcp::McpRunScope
-impl core::cmp::Eq for nika_verb_invoke::mcp::McpRunScope
-impl core::cmp::PartialEq for nika_verb_invoke::mcp::McpRunScope
-pub fn nika_verb_invoke::mcp::McpRunScope::eq(&self, other: &nika_verb_invoke::mcp::McpRunScope) -> bool
 impl core::default::Default for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::default() -> nika_verb_invoke::mcp::McpRunScope
 impl core::fmt::Debug for nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_verb_invoke::mcp::McpRunScope
 impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpRunScope
-impl<Q, K> hashbrown::Equivalent<K> for nika_verb_invoke::mcp::McpRunScope where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_verb_invoke::mcp::McpRunScope::equivalent(&self, key: &K) -> bool
 impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::From<T>
 pub fn nika_verb_invoke::mcp::McpRunScope::into(self) -> U
 impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::Into<T>

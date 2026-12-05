@@ -199,9 +199,10 @@ use super::VerbOutput;
 /// recording the roles the operator declares for the tools they reviewed. A
 /// remote (`url`) entry is read over Streamable HTTP, its entry judged first
 /// against the project's connections (NIKA-MCP-007 before any request); the
-/// endpoint is named on stderr before it is contacted, and one on a loopback
-/// host is contacted only once the operator confirms (`yes`, or a `y` on a
-/// terminal).
+/// endpoint, and the connection whose credential it would carry, are named on
+/// stderr before it is contacted. One on a loopback host, or one bound to a
+/// connection, is contacted only once the operator confirms (`yes`, or a `y`
+/// on a terminal), and a connection's credential is read only then.
 #[must_use]
 pub fn approve(server: &str, declared: &RoleDeclarations, yes: bool) -> VerbOutput {
     let dir = Path::new(".");
@@ -210,26 +211,13 @@ pub fn approve(server: &str, declared: &RoleDeclarations, yes: bool) -> VerbOutp
         Err(out) => return out,
     };
     if config.url.is_some() {
-        let client = match RemoteMcpClient::for_project(&config, dir) {
-            Ok(client) => client,
-            Err(err) => return pin_error_output(&err),
-        };
         let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-        let consent = consent_to_contact(
-            &Endpoint {
-                server: &config.name,
-                url: client.endpoint(),
-                loopback: client.is_loopback(),
-            },
-            yes,
-            interactive,
+        return approve_remote(
+            (&config, dir, declared),
+            (yes, interactive),
             &mut std::io::stderr(),
             &mut std::io::stdin().lock(),
         );
-        return match consent {
-            Ok(()) => approve_with(&config, &client, dir, declared, now_epoch()),
-            Err(out) => out,
-        };
     }
     approve_with(
         &config,
@@ -240,6 +228,36 @@ pub fn approve(server: &str, declared: &RoleDeclarations, yes: bool) -> VerbOutp
     )
 }
 
+/// Approve the remote entry `config` in `dir`: judge it, name its endpoint
+/// and its binding on `out`, ask on `input` when it must, then read the
+/// connection's credential and approve. Nothing is contacted, and no
+/// credential read, before the operator agreed.
+fn approve_remote(
+    (config, dir, declared): (&McpServerConfig, &Path, &RoleDeclarations),
+    (yes, interactive): (bool, bool),
+    out: &mut impl Write,
+    input: &mut impl BufRead,
+) -> VerbOutput {
+    let mut client = match RemoteMcpClient::for_project(config, dir) {
+        Ok(client) => client,
+        Err(err) => return pin_error_output(&err),
+    };
+    let binding = client.binding();
+    let endpoint = Endpoint {
+        server: &config.name,
+        url: client.endpoint(),
+        loopback: client.is_loopback(),
+        binding: binding.as_deref(),
+    };
+    if let Err(refused) = consent_to_contact(&endpoint, yes, interactive, out, input) {
+        return refused;
+    }
+    if let Err(err) = client.resolve_credential() {
+        return pin_error_output(&err);
+    }
+    approve_with(config, &client, dir, declared, now_epoch())
+}
+
 /// The endpoint `nika mcp approve` is about to contact.
 struct Endpoint<'a> {
     /// The registry name.
@@ -248,13 +266,17 @@ struct Endpoint<'a> {
     url: &'a str,
     /// Whether its host is an exact loopback host.
     loopback: bool,
+    /// The credential a bound entry would carry, named: the connection, its
+    /// store, its origin and its header, never the value.
+    binding: Option<&'a str>,
 }
 
 /// What approval owes the operator before it contacts an endpoint (the
 /// `wire all` consent precedent): any host but loopback proceeds; a loopback
 /// host, a service on this machine a committed registry entry may name at
-/// any port and path, proceeds on `--yes`, asks on a terminal, and is
-/// refused in a pipe.
+/// any port and path, or an entry bound to a connection, whose credential a
+/// committed registry would send to the origin it chose (`ask`), proceeds on
+/// `--yes`, asks on a terminal, and is refused in a pipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Contact {
     /// Contact it.
@@ -265,8 +287,8 @@ enum Contact {
     Refuse,
 }
 
-fn contact_consent(loopback: bool, yes: bool, interactive: bool) -> Contact {
-    if !loopback || yes {
+fn contact_consent(ask: bool, yes: bool, interactive: bool) -> Contact {
+    if !ask || yes {
         Contact::Proceed
     } else if interactive {
         Contact::Prompt
@@ -299,10 +321,19 @@ fn consent_to_contact(
         ""
     };
     let _ = writeln!(out, "nika mcp approve `{server}`: contacting {url}{place}");
-    match contact_consent(endpoint.loopback, yes, interactive) {
+    if let Some(binding) = endpoint.binding {
+        let _ = writeln!(out, "  with {binding}");
+    }
+    let ask = endpoint.loopback || endpoint.binding.is_some();
+    match contact_consent(ask, yes, interactive) {
         Contact::Proceed => Ok(()),
         Contact::Prompt => {
-            let _ = write!(out, "send it one MCP request to read its tools? [y/N] ");
+            let what = if endpoint.binding.is_some() {
+                "send it that credential and read its tools?"
+            } else {
+                "send it one MCP request to read its tools?"
+            };
+            let _ = write!(out, "{what} [y/N] ");
             let _ = out.flush();
             let mut line = String::new();
             let answer = input.read_line(&mut line).map(|_| line.trim().to_owned());
@@ -313,15 +344,23 @@ fn consent_to_contact(
                     Ok(())
                 }
                 _ => Err(VerbOutput::env(format!(
-                    "not confirmed: MCP server `{server}` was not contacted and nothing was pinned"
+                    "not confirmed: MCP server `{server}` was not contacted, no credential was \
+                     read and nothing was pinned"
                 ))),
             }
         }
-        Contact::Refuse => Err(VerbOutput::env(format!(
-            "MCP server `{server}` is on a loopback host ({url}): approving it sends a request \
-             to a service on this machine, so it asks first — run it on a terminal, or pass \
-             --yes; nothing was contacted"
-        ))),
+        Contact::Refuse => Err(VerbOutput::env(match endpoint.binding {
+            Some(binding) => format!(
+                "MCP server `{server}` is bound to a connection: approving it sends {binding}, so \
+                 it asks first — run it on a terminal, or pass --yes; nothing was contacted and \
+                 no credential was read"
+            ),
+            None => format!(
+                "MCP server `{server}` is on a loopback host ({url}): approving it sends a \
+                 request to a service on this machine, so it asks first — run it on a terminal, \
+                 or pass --yes; nothing was contacted"
+            ),
+        })),
     }
 }
 
@@ -568,6 +607,7 @@ mod tests {
             server: "docs",
             url: "http://127.0.0.1:2375/volumes/prune",
             loopback: true,
+            binding: None,
         };
         let mut said = Vec::new();
         let asked = consent_to_contact(&endpoint, false, true, &mut said, &mut &b"y\n"[..]);
@@ -603,6 +643,7 @@ mod tests {
             server: "docs",
             url: "https://mcp.example.com/mcp",
             loopback: false,
+            binding: None,
         };
         let mut said = Vec::new();
         assert!(consent_to_contact(&remote, false, false, &mut said, &mut &b""[..]).is_ok());
@@ -611,6 +652,57 @@ mod tests {
             said,
             "nika mcp approve `docs`: contacting https://mcp.example.com/mcp\n"
         );
+    }
+
+    /// A server bound to a connection is named with its binding before any request, and asks
+    /// first: in a pipe without `--yes` it is refused before anything is contacted, and its
+    /// credential is never read. With `--yes` the credential is read only then: here it does not
+    /// resolve, and the refusal names the connection and its store, still before any request.
+    #[test]
+    fn a_bound_server_asks_before_its_credential_is_read() {
+        let dir = tmp("bound-consent");
+        std::fs::create_dir_all(dir.join(".nika")).expect("the state dir");
+        std::fs::write(
+            dir.join("nika.yaml"),
+            "nika: p\nconnections:\n  api:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: env, key: NIKA_APPROVE_TEST_UNSET_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
+        )
+        .expect("the project file");
+        let config =
+            McpServerConfig::remote("search", "https://mcp.example.com/mcp").with_connection("api");
+        let mut said = Vec::new();
+        let refused = approve_remote(
+            (&config, &dir, &none()),
+            (false, false),
+            &mut said,
+            &mut &b"y\n"[..],
+        );
+        assert_eq!(refused.code, exit::ENV);
+        assert!(
+            refused.text.contains("--yes") && refused.text.contains("no credential was read"),
+            "{}",
+            refused.text
+        );
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert_eq!(
+            said,
+            "nika mcp approve `search`: contacting https://mcp.example.com/mcp\n  with the \
+             credential of connection `api` (env NIKA_APPROVE_TEST_UNSET_TOKEN), sent to \
+             https://mcp.example.com in `Authorization`\n"
+        );
+        let unread = approve_remote(
+            (&config, &dir, &none()),
+            (true, false),
+            &mut Vec::new(),
+            &mut &b""[..],
+        );
+        assert!(
+            unread.text.contains("[NIKA-VAR-001]")
+                && unread.text.contains("(env NIKA_APPROVE_TEST_UNSET_TOKEN)"),
+            "{}",
+            unread.text
+        );
+        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// C02 · issue 1303 · the mcp verb's honesty card names the read-only

@@ -52,9 +52,43 @@ pub fn is_mcp_server_id(name: &str) -> bool {
         && (name.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The fields one `.nika/mcp_servers.json` entry sets, as the transport rule
+/// ([`mcp_entry_kind`]) reads them. [`McpEntryFields::new`] sets none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per registry field the transport rule reads"
+)]
+pub struct McpEntryFields {
+    /// The entry sets `command`.
+    pub command: bool,
+    /// The entry sets `url`.
+    pub url: bool,
+    /// The entry's `args` holds an argument.
+    pub args: bool,
+    /// The entry sets `network`.
+    pub network: bool,
+    /// The entry sets `connection`.
+    pub connection: bool,
+}
+
+impl McpEntryFields {
+    /// An entry that sets no field.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            command: false,
+            url: false,
+            args: false,
+            network: false,
+            connection: false,
+        }
+    }
+}
+
 /// The transport one `.nika/mcp_servers.json` entry named `name` declares, from the fields it
-/// sets (`set`, among `command`, `url`, `args` when it holds an argument, `network` and
-/// `connection`), or why the registry refuses it: exactly one of `command` and `url`, `args` and
+/// sets, or why the registry refuses it: exactly one of `command` and `url`, `args` and
 /// `network` only beside `command`, `connection` only beside `url`. The run's loader refuses the
 /// whole registry for one such entry (`NIKA-MCP-004`), and the check reads that registry as the
 /// run does: both apply this one rule.
@@ -62,22 +96,21 @@ pub fn is_mcp_server_id(name: &str) -> bool {
 /// # Errors
 ///
 /// Which rule the entry breaks.
-pub fn mcp_entry_kind(name: &str, set: &[&str]) -> Result<McpEntryKind, String> {
-    let has = |field: &str| set.contains(&field);
-    match (has("command"), has("url")) {
+pub fn mcp_entry_kind(name: &str, fields: McpEntryFields) -> Result<McpEntryKind, String> {
+    match (fields.command, fields.url) {
         (true, true) => Err(format!(
             "server `{name}` declares both `command` and `url` — exactly one transport per entry"
         )),
         (false, false) => Err(format!(
             "server `{name}` declares neither `command` nor `url` — nothing to connect to"
         )),
-        (false, true) if has("args") => Err(format!(
+        (false, true) if fields.args => Err(format!(
             "server `{name}` sets `args` without `command` (a url entry takes no argv)"
         )),
-        (false, true) if has("network") => Err(format!(
+        (false, true) if fields.network => Err(format!(
             "server `{name}` sets `network` without `command` (the sandbox arms a spawned stdio server — a url entry has no child to confine)"
         )),
-        (true, false) if has("connection") => Err(format!(
+        (true, false) if fields.connection => Err(format!(
             "server `{name}` sets `connection` on a `command` entry (a connection authenticates a remote `url` server — a spawned stdio server takes no credential from the transport)"
         )),
         (true, false) => Ok(McpEntryKind::Stdio),
@@ -503,11 +536,16 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
     out
 }
 
+/// The project's MCP files, beside the governing project file: the server registry and the pins
+/// (ADR-158 §6).
+pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins.json"];
+
 /// The `permits.fs.write` grants that cover a project file declaring connections, the governing
-/// one or one above it, as a file builtin writes or as an `exec:` jail binds (ADR-157): a run
-/// that rewrote it could drop a connection, or grant a workflow its credential, for every later
-/// run. Spelled as the store rule reads a credential file (relative to the governing project's
-/// folder, absolute, `~/`, any letter case). One finding per file covered.
+/// one or one above it, as a file builtin writes or as an `exec:` jail binds: each is refused
+/// (ADR-157). A write grant over the MCP files ([`MCP_STATE_FILES`]) beside each such project
+/// file is refused too, as one over the project file is (ADR-158 §6). Spelled as the store rule
+/// reads a credential file (relative to the governing project's folder, absolute, `~/`, any
+/// letter case). One finding per file covered.
 #[must_use]
 pub fn project_write_reaches(
     permits: &nika_cap::Permits,
@@ -526,26 +564,38 @@ pub fn project_write_reaches(
             .unwrap_or_default()
     };
     // The governing file counts when it declares a connection itself; a project file above it
-    // that declares one counts whatever the governing file declares.
-    let mut files = Vec::new();
+    // that declares one counts whatever the governing file declares. The MCP files beside each
+    // count with it. Each entry: the file as a finding names it, its spellings, and whether it
+    // is an MCP file.
+    let mut files: Vec<(String, Vec<String>, bool)> = Vec::new();
     if !map.connections().is_empty() {
-        files.push((governing, credential_paths(map, &name(governing))));
+        files.push((
+            governing.to_owned(),
+            credential_paths(map, &name(governing)),
+            false,
+        ));
+        for state in MCP_STATE_FILES {
+            files.push(((*state).to_owned(), credential_paths(map, state), true));
+        }
     }
     for parent in map.parent_projects() {
-        let mut spellings = vec![nika_cap::lexically_normalize(parent)];
-        // From the governing project's folder, `../nika.yaml` and so on up.
         let folder = std::path::Path::new(parent).parent();
-        if let (true, Some(folder)) = (base.is_absolute(), folder) {
-            let depth = base
-                .components()
-                .count()
-                .saturating_sub(folder.components().count());
-            spellings.push(format!("{}{}", "../".repeat(depth), name(parent)));
+        let up = folder.and_then(|folder| climb(base, folder));
+        let mut spellings = vec![nika_cap::lexically_normalize(parent)];
+        spellings.extend(up.as_ref().map(|up| format!("{up}{}", name(parent))));
+        files.push((parent.clone(), spellings, false));
+        for state in MCP_STATE_FILES {
+            let beside = folder.map_or_else(
+                || (*state).to_owned(),
+                |folder| folder.join(state).display().to_string(),
+            );
+            let mut spellings = vec![nika_cap::lexically_normalize(&beside)];
+            spellings.extend(up.as_ref().map(|up| format!("{up}{state}")));
+            files.push((beside, spellings, true));
         }
-        files.push((parent.as_str(), spellings));
     }
     let mut out = Vec::new();
-    for (file, spellings) in files {
+    for (file, spellings, mcp) in files {
         let covered = (spellings.iter())
             .map(|spelling| spelling.to_lowercase())
             .any(|spelling| {
@@ -555,15 +605,37 @@ pub fn project_write_reaches(
             out.push(ConnectionFinding::at_site(
                 "permits.fs.write".to_owned(),
                 STORE_CODE,
-                format!(
-                    "permits.fs.write covers `{file}`, a project file that declares the \
-                     project's connections, which no workflow writes"
-                ),
+                if mcp {
+                    format!(
+                        "permits.fs.write covers `{file}`, one of the project's MCP files, \
+                         which no workflow writes, as the project file"
+                    )
+                } else {
+                    format!(
+                        "permits.fs.write covers `{file}`, a project file that declares the \
+                         project's connections, which no workflow writes"
+                    )
+                },
                 format!("narrow permits.fs.write to paths that leave out `{file}` and its folder"),
             ));
         }
     }
     out
+}
+
+/// From the absolute folder `base`, the `../` that reaches `folder` above it, once per folder, or
+/// `None` when `folder` does not hold `base` once both are lexically normalized.
+fn climb(base: &std::path::Path, folder: &std::path::Path) -> Option<String> {
+    if !base.is_absolute() {
+        return None;
+    }
+    let base = nika_cap::lexically_normalize(&base.display().to_string());
+    let folder = nika_cap::lexically_normalize(&folder.display().to_string());
+    let (base, folder) = (std::path::Path::new(&base), std::path::Path::new(&folder));
+    base.starts_with(folder).then(|| {
+        let depth = (base.components().count()).saturating_sub(folder.components().count());
+        "../".repeat(depth)
+    })
 }
 
 /// While a connection reads its credential from the environment, an `exec:` whose jail would bind

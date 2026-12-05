@@ -28,15 +28,25 @@
 //!   `ping` is answered, every other request it sends gets `-32601`, at most
 //!   eight per request; no GET stream, no resumption.
 //!
-//! What reaches a remote server today, for a server with no connection:
-//! `nika mcp approve` ([`RemoteMcpClient`], a client bounded to the entry's
-//! own host), and a run (`McpRunContext`, a client per session, bounded by
-//! the run's declared `permits.net.http`). A connection-bound server is refused
-//! until its credential is sent.
+//! - **A connection's credential** (ADR-158 §4, §5): a server bound to a
+//!   connection gets the call the run, or approval, bound to it. Every POST
+//!   and the `DELETE` carry its credential, which `nika-http` attaches on a
+//!   hop to the connection's origin only, and its literal headers. Every text
+//!   the server sends passes the connection's echo scan before the engine
+//!   releases any of it.
+//!
+//! What reaches a remote server: `nika mcp approve` ([`RemoteMcpClient`], a
+//! client bounded to the entry's own host, with the credential it resolves
+//! through the operator's resolver), and a run (`McpRunContext`, a client per
+//! session, bounded by the run's declared `permits.net.http`, with the
+//! credential of each server the check bound).
 
 mod session;
 mod wire;
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod credential_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod run_tests;
@@ -47,13 +57,14 @@ mod test_server;
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
 use nika_check::ConnectionMap;
 use nika_http::{HttpConfig, NetBoundary, ReqwestHttp, SsrfMode};
 use nika_kernel::CancelCtx;
-use nika_runtime::McpRunScope;
+use nika_runtime::{McpConnection, McpRunScope};
 
 use crate::client::{McpServerConfig, ToolsListDyn};
 use crate::pin::{McpToolDef, PinError};
@@ -169,29 +180,6 @@ fn vet_connection(
     Ok(())
 }
 
-/// A remote entry bound to a connection is refused honestly
-/// ([`PinError::Unsupported`] · NIKA-MCP-001) until its credential is sent:
-/// it is never reached without it.
-///
-/// # Errors
-///
-/// [`PinError::Unsupported`] for an entry that names a connection.
-pub(crate) fn refuse_bound(config: &McpServerConfig) -> Result<(), PinError> {
-    match &config.connection {
-        None => Ok(()),
-        // Later step (ADR-158 §4): resolve the connection's credential through the run's
-        // resolver and present it (`mcp` presentation) on every request of the session, then
-        // lift this refusal.
-        Some(name) => Err(PinError::Unsupported {
-            server: config.name.clone(),
-            why: format!(
-                "it is bound to connection `{name}`, whose credential this build does not send \
-                 yet: only a remote server with no connection is reached today"
-            ),
-        }),
-    }
-}
-
 /// The HTTP configuration of every remote request (ADR-158 §2-§3 · §8): the
 /// SSRF floor enforced, `net` judged on every request, no redirect followed,
 /// one physical request per message, the idle-read guard under a call's
@@ -239,6 +227,10 @@ pub(crate) struct RemoteConnector {
     /// The run's declared `permits.net.http`; `None` for approve's connector,
     /// whose boundary is each entry's own host.
     run_net: Option<NetBoundary>,
+    /// The call of each server bound to a connection, by server, or why its
+    /// credential did not resolve: what the run's check bound, or the one
+    /// approval resolved.
+    connections: BTreeMap<String, Result<McpConnection, String>>,
 }
 
 impl RemoteConnector {
@@ -249,17 +241,95 @@ impl RemoteConnector {
         Self {
             bounds: Bounds::new(DEFAULT_TIMEOUT, DEFAULT_CALL_TIMEOUT),
             run_net: None,
+            connections: BTreeMap::new(),
         }
     }
 
     /// A run's connector: each session builds its own client, judged on
     /// every request against the run's declared `permits.net.http` (`net`),
-    /// as a fetch to that host is (ADR-158 §6).
-    fn for_run(net: NetBoundary) -> Self {
+    /// as a fetch to that host is (ADR-158 §6), and sends the credential of
+    /// each server the check bound (`connections`).
+    fn for_run(
+        net: NetBoundary,
+        connections: BTreeMap<String, Result<McpConnection, String>>,
+    ) -> Self {
         Self {
             run_net: Some(net),
+            connections,
             ..Self::new()
         }
+    }
+
+    /// The credential a request to the entry `config` at `url` carries
+    /// (ADR-158 §4): none for a server bound to no connection. A bound one
+    /// gets the call bound to it, judged before any request: the connection
+    /// the entry names, its origin, none of the headers the transport sets.
+    ///
+    /// # Errors
+    ///
+    /// [`PinError::Unresolved`] (NIKA-VAR-001) when its credential did not
+    /// resolve · [`PinError::RunUnsupported`] when nothing was bound to the
+    /// server, or another connection was · [`PinError::Refused`]
+    /// (NIKA-MCP-007) for another origin or a header the transport sets.
+    fn credential_for(
+        &self,
+        config: &McpServerConfig,
+        url: &url::Url,
+    ) -> Result<Option<McpConnection>, PinError> {
+        let Some(name) = &config.connection else {
+            return Ok(None);
+        };
+        let server = || config.name.clone();
+        let bound = match self.connections.get(&config.name) {
+            Some(Ok(bound)) if bound.name == *name => bound,
+            Some(Err(why)) => {
+                return Err(PinError::Unresolved {
+                    server: server(),
+                    why: why.clone(),
+                });
+            }
+            Some(Ok(bound)) => {
+                return Err(PinError::RunUnsupported {
+                    server: server(),
+                    why: format!(
+                        "it is bound to connection `{name}`, and the check that admitted this run \
+                         bound connection `{}` to it: check the workflow again, then run it",
+                        bound.name
+                    ),
+                });
+            }
+            None => {
+                return Err(PinError::RunUnsupported {
+                    server: server(),
+                    why: format!(
+                        "it is bound to connection `{name}`, and the check that admitted this run \
+                         bound no credential to it: check the workflow again, then run it"
+                    ),
+                });
+            }
+        };
+        let (origin, own) = (
+            url.origin().ascii_serialization(),
+            bound.call.credential().origin(),
+        );
+        if origin != own {
+            return Err(PinError::Refused {
+                server: server(),
+                why: format!("its origin {origin} is not the origin {own} of connection `{name}`"),
+            });
+        }
+        let kept = (bound.call.headers().keys())
+            .find(|header| nika_schema::types::project::is_mcp_transport_header(header));
+        if let Some(header) = kept {
+            return Err(PinError::Refused {
+                server: server(),
+                why: format!(
+                    "connection `{name}` sets `{header}` in its `headers:`, a header the MCP \
+                     transport sets itself"
+                ),
+            });
+        }
+        Ok(Some(bound.clone()))
     }
 
     /// A session with the remote entry `config`, watching `stop` while it
@@ -277,24 +347,13 @@ impl RemoteConnector {
             });
         };
         let url = vet_url(&config.name, raw)?;
+        let connection = self.credential_for(config, &url)?;
         let http = match &self.run_net {
-            None => {
-                refuse_bound(config)?;
-                client_for(&config.name, &url)?
-            }
-            Some(net) => {
-                refuse_bound_at_run(config)?;
-                client_within(&config.name, net.clone())?
-            }
+            None => client_for(&config.name, &url)?,
+            Some(net) => client_within(&config.name, net.clone())?,
         };
-        let session = RemoteSession::open_until(
-            &config.name,
-            &url,
-            config.connection.clone(),
-            http,
-            self.bounds,
-            stop,
-        )?;
+        let session =
+            RemoteSession::open_until(&config.name, &url, connection, http, self.bounds, stop)?;
         Ok(Box::new(session))
     }
 }
@@ -313,47 +372,38 @@ impl McpConnectDyn for RemoteConnector {
     }
 }
 
-/// A connection-bound entry at run ([`PinError::RunUnsupported`]): a run
-/// does not reach it until its credential is sent.
-fn refuse_bound_at_run(config: &McpServerConfig) -> Result<(), PinError> {
-    match &config.connection {
-        None => Ok(()),
-        Some(name) => Err(PinError::RunUnsupported {
-            server: config.name.clone(),
-            why: format!(
-                "it is bound to connection `{name}`, whose credential this build does not send"
-            ),
-        }),
-    }
-}
-
 /// What a run lends the MCP plane for its remote servers (ADR-158 §3, §6),
 /// built from the [`McpRunScope`] the runtime hands the plane: one connector
 /// whose sessions each build their own client, with the SSRF floor enforced,
 /// the run's declared `permits.net.http` judged on every request, one attempt
 /// per request, no redirect followed, at most [`MAX_RESPONSE_BYTES`] per
-/// answer, and an idle guard as long as a call's deadline.
+/// answer, an idle guard as long as a call's deadline, and the credential of
+/// each server the check bound to a connection.
 pub(crate) struct McpRunContext {
     connector: RemoteConnector,
 }
 
 impl McpRunContext {
-    /// The context of a run whose declared `permits.net.http` is `scope`'s.
+    /// The context of a run whose declared `permits.net.http` and bound
+    /// credentials are `scope`'s.
     pub(crate) fn of(scope: McpRunScope) -> Self {
         Self {
-            connector: RemoteConnector::for_run(NetBoundary::Declared(scope.net_http)),
+            connector: RemoteConnector::for_run(
+                NetBoundary::Declared(scope.net_http),
+                scope.connections,
+            ),
         }
     }
 
     /// A session with the remote entry `config`, judged first as every remote
-    /// entry is (a connection-bound entry stays refused), watching `stop`
-    /// while it connects.
+    /// entry is, with the credential the check bound to it when it names a
+    /// connection, watching `stop` while it connects.
     ///
     /// # Errors
     ///
     /// The refusals of [`RemoteSession::open_until`], and
-    /// [`PinError::Refused`] or [`PinError::RunUnsupported`] for an entry
-    /// judged before any request.
+    /// [`PinError::Refused`], [`PinError::RunUnsupported`] or
+    /// [`PinError::Unresolved`] for an entry judged before any request.
     pub(crate) fn connect(
         &self,
         config: &McpServerConfig,
@@ -371,19 +421,26 @@ pub struct RemoteMcpClient {
     config: McpServerConfig,
     endpoint: url::Url,
     connector: RemoteConnector,
+    /// The project's connections, read only for an entry bound to one: its
+    /// credential is resolved from them once the operator agreed.
+    connections: ConnectionMap,
+    /// The connection the entry is bound to, as approval names it before any
+    /// request: its name, its store, its origin and its header.
+    bound: Option<[String; 4]>,
 }
 
 impl RemoteMcpClient {
     /// A client over `config`, judged before any request against the
     /// connections of the project file that governs `project_dir` (read only
-    /// when the entry names a connection).
+    /// when the entry names a connection). A bound entry's credential is not
+    /// read here: [`Self::binding`] names it, and [`Self::resolve_credential`]
+    /// reads it once the operator agreed to send it.
     ///
     /// # Errors
     ///
     /// [`PinError::Refused`] (NIKA-MCP-007) for an entry the URL or
     /// connection rules refuse · [`PinError::Unsupported`] for an entry with
-    /// no `url`, or one bound to a connection (its credential is not sent
-    /// yet).
+    /// no `url`.
     pub fn for_project(config: &McpServerConfig, project_dir: &Path) -> Result<Self, PinError> {
         let connections = if config.connection.is_some() {
             nika_runtime::connections::discover_for(project_dir)
@@ -391,12 +448,57 @@ impl RemoteMcpClient {
             ConnectionMap::new()
         };
         let endpoint = vet_entry(config, &connections)?;
-        refuse_bound(config)?;
+        let bound = (config.connection.as_deref()).and_then(|name| {
+            let connection = connections.get(name)?;
+            let header = connection.mcp.as_ref()?.header.clone();
+            Some([
+                name.to_owned(),
+                connection.credential.describe(),
+                connection.origin(),
+                header,
+            ])
+        });
         Ok(Self {
             config: config.clone(),
             endpoint,
             connector: RemoteConnector::new(),
+            connections,
+            bound,
         })
+    }
+
+    /// What approval sends a server bound to a connection, named before any
+    /// request, never the value: for instance, the credential of connection
+    /// `api` (env `API_TOKEN`), sent to <https://mcp.example.com> in
+    /// `Authorization`. `None` for a server bound to no connection.
+    #[must_use]
+    pub fn binding(&self) -> Option<String> {
+        (self.bound.as_ref()).map(|[name, store, origin, header]| {
+            format!(
+                "the credential of connection `{name}` ({store}), sent to {origin} in `{header}`"
+            )
+        })
+    }
+
+    /// Read the bound connection's credential through the operator's
+    /// resolver, as a run reads it: only once the operator agreed to send
+    /// it. Nothing to read for a server bound to no connection.
+    ///
+    /// # Errors
+    ///
+    /// [`PinError::Unresolved`] (NIKA-VAR-001) when the credential does not
+    /// resolve, naming the connection and its store, never a value.
+    pub fn resolve_credential(&mut self) -> Result<(), PinError> {
+        let Some(name) = &self.config.connection else {
+            return Ok(());
+        };
+        let bound = nika_runtime::connections::approve_connection(&self.connections, name)
+            .map_err(|why| PinError::Unresolved {
+                server: self.config.name.clone(),
+                why,
+            })?;
+        (self.connector.connections).insert(self.config.name.clone(), Ok(bound));
+        Ok(())
     }
 
     /// The endpoint the client will contact, judged and in normal form (the
@@ -426,6 +528,10 @@ impl ToolsListDyn for RemoteMcpClient {
     /// The approve receipt's first line names the endpoint and the binding,
     /// where a stdio server's names its sandbox.
     fn confinement(&self) -> Option<String> {
-        Some(format!("remote {} · no credential", self.endpoint))
+        let binding = (self.bound.as_ref()).map_or_else(
+            || "no credential".to_owned(),
+            |[name, store, _, header]| format!("connection {name} ({store}) · {header}"),
+        );
+        Some(format!("remote {} · {binding}", self.endpoint))
     }
 }

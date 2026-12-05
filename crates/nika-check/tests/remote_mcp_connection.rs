@@ -9,7 +9,7 @@
 //! connection lane judges the server's entry as the run does (`NIKA-MCP-007`), requires an exact
 //! grant of its host (`NIKA-AUTH-012`, the bare `*` does not count), records its binding, and arms
 //! the private-read leg of a tool with no declared role by the connection's `reads_private`. A
-//! server bound to no connection is judged as before.
+//! server bound to no connection is judged as before, its `url` by the same URL rules.
 //!
 //! Every source comes from the injected reader of the public composed-check door and an inline
 //! project file: no filesystem, no network, no MCP server.
@@ -303,6 +303,49 @@ fn a_bound_entry_breaking_the_url_rules_is_mcp_007() {
     );
 }
 
+/// The URL rules judge every remote entry, bound to a connection or not, as the run does before
+/// any request (`NIKA-MCP-007`): a bound entry whose `url` does not parse, and an unbound entry
+/// whose `url` carries userinfo or a query, are refused at check, and the `url` is never echoed.
+#[test]
+fn every_remote_entry_breaking_the_url_rules_is_mcp_007() {
+    let refused = |entry: &str| {
+        let registry = format!(r#"{{"mcp_servers_format":1,"servers":{{"s":{entry}}}}}"#);
+        let report = judged(
+            &calling("mcp:s/query", "\"mcp.example.com\""),
+            &registry,
+            &map_of(PROJECT),
+        );
+        assert!(report.connections.connection_bindings.is_empty());
+        assert!(
+            !format!("{:?}", report.connections).contains("hunter2"),
+            "{:?}",
+            report.connections
+        );
+        (lane_findings(&report).into_iter())
+            .map(|(code, task, detail)| (code.to_owned(), task.to_owned(), detail.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let refusal = |why: &str| {
+        vec![(
+            "NIKA-MCP-007".to_owned(),
+            "t".to_owned(),
+            format!("MCP server `s`: its `url` {why}"),
+        )]
+    };
+    assert_eq!(
+        refused(r#"{"url":"mcp.example.com/hunter2","connection":"api"}"#),
+        refusal("is not an absolute URL")
+    );
+    assert_eq!(
+        refused(r#"{"url":"https://user:hunter2@mcp.example.com/mcp"}"#),
+        refusal("carries userinfo: a credential reaches a server only through a connection")
+    );
+    assert_eq!(
+        refused(r#"{"url":"https://mcp.example.com/mcp?key=hunter2"}"#),
+        refusal("carries a query: a credential reaches a server only through a connection")
+    );
+}
+
 /// A surface that reads no project file binds no connection, so a bound server is refused with
 /// the surface's own reason; a refused project file refuses it as that file's code.
 #[test]
@@ -332,6 +375,56 @@ fn a_bound_server_without_a_readable_project_file_is_refused() {
              is refused: line 3: unknown key `links`"
         )]
     );
+}
+
+/// A refused `url` does not hide the refusal of the connection the entry names: the two are
+/// independent, so a bound entry whose `url` and project file are both refused gets both
+/// findings, and so does one bound to a connection the project does not declare. Nothing binds.
+#[test]
+fn a_refused_url_does_not_hide_the_connections_refusal() {
+    let source = calling("mcp:s/query", "\"mcp.example.com\"");
+    let registry = |connection: &str| {
+        format!(
+            r#"{{"mcp_servers_format":1,"servers":{{"s":{{"url":"https://mcp.example.com/mcp?key=k","connection":"{connection}"}}}}}}"#
+        )
+    };
+    let url = (
+        "NIKA-MCP-007",
+        "t",
+        "MCP server `s`: its `url` carries a query: a credential reaches a server only through a \
+         connection",
+    );
+    let refused = judged(
+        &source,
+        &registry("api"),
+        &ConnectionMap::refused("./nika.yaml", "line 3: unknown key `links`"),
+    );
+    assert_eq!(
+        lane_findings(&refused),
+        [
+            url,
+            (
+                "NIKA-PARSE-029",
+                "t",
+                "MCP server `s` is bound to connection `api`, and the project file ./nika.yaml is \
+                 refused: line 3: unknown key `links`"
+            )
+        ]
+    );
+    assert!(refused.connections.connection_bindings.is_empty());
+    let undeclared = judged(&source, &registry("ghost"), &map_of(PROJECT));
+    assert_eq!(
+        lane_findings(&undeclared),
+        [
+            url,
+            (
+                "NIKA-MCP-007",
+                "t",
+                "MCP server `s` is bound to connection `ghost`, and ./nika.yaml does not declare it"
+            )
+        ]
+    );
+    assert!(undeclared.connections.connection_bindings.is_empty());
 }
 
 /// Leg ① of a tool on a server bound to a connection: with no declared role, the connection's
@@ -516,6 +609,34 @@ fn the_roles_hint_names_the_connection_default_for_a_bound_server() {
     );
 }
 
+/// On a remote server bound to no connection, the same hint says the TRIFECTA row reads an
+/// approved tool with no declared role as egress all the same, and judges no private read.
+#[test]
+fn the_roles_hint_names_egress_for_an_unbound_remote_server() {
+    let pins = r#"{"mcp_pins_format":1,"servers":{"docs":{"pinned_at":"t","tools":{
+        "read":{"pin":"blake3:00","description":"","inputSchema":{}}}}}}"#;
+    let report = check_composed_connected(
+        &parsed(&calling("mcp:docs/read", "\"mcp.example.com\"")),
+        "wf.nika",
+        &mut reader(REGISTRY, pins),
+        &map_of(PROJECT),
+    );
+    let advice: Vec<&str> = (report.hints.iter())
+        .filter(|hint| hint.kind == "mcp-roles")
+        .map(|hint| hint.advice.as_str())
+        .collect();
+    assert_eq!(advice.len(), 1, "{advice:?}");
+    assert!(
+        advice[0].starts_with(
+            "`mcp:docs/read` is approved with no declared role, so the TRIFECTA row reads it as \
+             egress (a remote tool), and does not judge what it reads (a tool's effects are \
+             server-side, outside `permits:`) · declare it once"
+        ),
+        "{}",
+        advice[0]
+    );
+}
+
 /// A server part that holds a glob counts beside a file credential, whatever servers it may
 /// match: here every server it could reach is remote, and a server whose name is the glob itself
 /// is no server the registry admits.
@@ -544,4 +665,97 @@ fn a_glob_server_part_counts_beside_a_file_credential() {
             refused[0]
         );
     }
+}
+
+/// A child workflow binds no connection: one that reaches a remote MCP server bound to a
+/// connection is refused at check (`NIKA-AUTH-012`), as a child's connection fetch is; a child
+/// that reaches a server bound to none is not.
+#[test]
+fn a_child_reaching_a_bound_server_is_refused() {
+    let parent = "nika: parent\npermits:\n  tools: [\"mcp:search/query\", \"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  call:\n    invoke: { workflow: \"./child.nika\" }\n";
+    let child = |tool: &str| {
+        format!(
+            "nika: child\npermits:\n  tools: [\"{tool}\"]\n  net: {{ http: [\"mcp.example.com\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"{tool}\" }}\n"
+        )
+    };
+    let judged_child = |tool: &str| {
+        let text = child(tool);
+        check_composed_connected(
+            &parsed(parent),
+            "parent.nika",
+            &mut |path: &str| {
+                if path.ends_with("child.nika") {
+                    Ok(text.clone())
+                } else if path == ".nika/mcp_servers.json" {
+                    Ok(REGISTRY.to_owned())
+                } else {
+                    Err(format!("absent: {path}"))
+                }
+            },
+            &map_of(PROJECT),
+        )
+    };
+    let bound = judged_child("mcp:search/query");
+    let refused: Vec<&str> = (bound.connections.connection_findings.iter())
+        .filter(|f| f.code == "NIKA-AUTH-012")
+        .map(|f| f.detail.as_str())
+        .collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains(
+            "reaches MCP server `search`, which is bound to connection `api`, and a child binds \
+             no connection: only the root workflow does"
+        ),
+        "{}",
+        refused[0]
+    );
+    let anonymous = judged_child("mcp:docs/read");
+    assert!(
+        !(anonymous.connections.connection_findings.iter())
+            .any(|f| f.detail.contains("a child binds no connection")),
+        "{:?}",
+        anonymous.connections.connection_findings
+    );
+}
+
+/// A workflow write grant over the project's MCP files (`.nika/mcp_servers.json`,
+/// `.nika/mcp_pins.json`) is refused (`NIKA-AUTH-012`), as one over the project file is.
+#[test]
+fn a_write_grant_over_the_mcp_state_files_is_refused() {
+    let source = "nika: w\npermits:\n  fs: { write: [\".nika/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke: { tool: \"nika:write\", args: { path: \".nika/notes.txt\", content: \"x\" } }\n";
+    let report = judged(source, "{}", &map_of(PROJECT));
+    let refused: Vec<&str> = (report.connections.connection_findings.iter())
+        .filter(|f| f.code == "NIKA-AUTH-012")
+        .map(|f| f.detail.as_str())
+        .collect();
+    for state in [".nika/mcp_servers.json", ".nika/mcp_pins.json"] {
+        assert!(
+            refused.iter().any(|detail| detail.starts_with(&format!(
+                "permits.fs.write covers `{state}`, one of the project's MCP files, which no \
+                 workflow writes, as the project file"
+            ))),
+            "{state}: {refused:?}"
+        );
+    }
+}
+
+/// A child judged alone, under the child map it runs with, refuses its call to a server bound to
+/// a connection with the binding's own code (`NIKA-AUTH-012`), naming the server and the
+/// connection, whatever its permits.
+#[test]
+fn a_child_judged_alone_refuses_its_bound_server_with_auth_012() {
+    let report = judged(
+        &calling("mcp:search/query", "\"mcp.example.com\""),
+        REGISTRY,
+        &ConnectionMap::for_child(),
+    );
+    assert_eq!(
+        lane_findings(&report),
+        [(
+            "NIKA-AUTH-012",
+            "t",
+            "MCP server `search` is bound to connection `api` — a child binds no connection: only \
+             the root workflow does"
+        )]
+    );
 }

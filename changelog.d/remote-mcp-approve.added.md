@@ -5,13 +5,11 @@
   definition under the server's URL. An entry that is not https (plain http
   only on an exact loopback host), carries userinfo, a query or a fragment,
   or names a connection that does not fit is refused before any request
-  (`NIKA-MCP-007`). A server bound to a connection is refused for now; only
-  a server with no connection is approved. Before contacting a server on a
-  loopback host, approval asks on a terminal, or needs `--yes`. Listing a
-  server's tools now follows `nextCursor` pages, for stdio servers too, and
-  refuses a listing past 64 pages, 16 MiB or 1024 tools, or a tool name
-  the name rule refuses (see the entry on one Unicode set for a tool name).
-  A run still refuses a remote server for now. A tool name read
+  (`NIKA-MCP-007`). Before contacting a server on a loopback host, approval
+  asks on a terminal, or needs `--yes`. Listing a server's tools now follows
+  `nextCursor` pages, for stdio servers too, and refuses a listing past 64
+  pages, 16 MiB or 1024 tools, or a tool name the name rule refuses (see the
+  entry on one Unicode set for a tool name). A tool name read
   from a server or a lockfile is printed with its control and invisible
   characters masked in the approve receipt, the drift diff, the
   `NIKA-MCP-006` and lockfile refusals, an unknown-tool approval error, and

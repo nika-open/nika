@@ -14,7 +14,8 @@ use std::path::Path;
 
 use nika_kernel::Secret;
 use nika_kernel::http::{CallConnection, RequestCredential};
-use nika_vocab::project::{Connection, ConnectionCredential, EchoPolicy};
+use nika_verb_invoke::McpConnection;
+use nika_vocab::project::{Connection, ConnectionCredential, EchoPolicy, Presentation};
 use nika_vocab::secret::{SecretRef, SecretSource};
 use serde_json::Value;
 
@@ -98,46 +99,75 @@ fn credential_name(name: &str) -> String {
 }
 
 /// Resolve, through the run's secret resolver, the credential of each connection the report
-/// binds to a fetch, by connection name: only the connections the workflow names, once, at run
-/// start. A `file` credential resolves from the project file's directory. A credential that does
-/// not resolve stays unbound, and the task that names it fails before its request. The map is the
-/// run's credentials, apart from its secrets: the masker and the transport see both, a template
-/// only the secrets. A remote MCP server's binding resolves nothing: the run sends such a server
-/// no credential yet, so it does not read one.
+/// binds, to a fetch or to a remote MCP server, by connection name: only the connections the
+/// workflow names, once, at run start. A `file` credential resolves from the project file's
+/// directory. A credential that does not resolve stays unbound, and the call that needs it fails
+/// before its request. The map is the run's credentials, apart from its secrets: the masker and
+/// the transport see both, a template only the secrets.
 pub(crate) fn resolve_credentials(
     resolver: &dyn nika_secret::WorkflowSecretResolver,
     map: &ConnectionMap,
     report: &nika_check::CheckReport,
 ) -> BTreeMap<String, Value> {
-    let mut credentials = BTreeMap::new();
     let named: BTreeSet<&str> = (report.connections.connection_bindings.iter())
-        .filter(|binding| binding.server.is_none())
         .map(|binding| binding.connection.as_str())
         .collect();
+    (named.into_iter())
+        .filter_map(|name| Some((name.to_owned(), resolve_one(resolver, map, name)?)))
+        .collect()
+}
+
+/// The credential of the connection `name`, resolved through `resolver`, or `None` when it does
+/// not resolve. A `file` credential is judged again just before the read: the file read is the
+/// canonical one, and it must still sit under the project directory (a link swapped in after the
+/// discovery leads nowhere); otherwise the credential stays unbound.
+fn resolve_one(
+    resolver: &dyn nika_secret::WorkflowSecretResolver,
+    map: &ConnectionMap,
+    name: &str,
+) -> Option<Value> {
+    let connection = map.get(name)?;
     let project_dir = map
         .project_file()
         .and_then(|file| Path::new(file).parent())
         .unwrap_or_else(|| Path::new("."));
-    for name in named {
-        let Some(connection) = map.get(name) else {
-            continue;
-        };
-        let reference = match &connection.credential {
-            ConnectionCredential::Env { key } => SecretRef::new(SecretSource::Env, key.clone()),
-            // Judged again just before the read: the file the run reads is the canonical one,
-            // and it must still sit under the project directory (a link swapped in after the
-            // discovery leads nowhere); otherwise the credential stays unbound.
-            ConnectionCredential::File { path } => match confined(project_dir, path) {
-                Some(file) => SecretRef::new(SecretSource::File, file.display().to_string()),
-                None => continue,
-            },
-            _ => continue,
-        };
-        if let Ok(value) = resolver.resolve(&credential_name(name), &reference) {
-            credentials.insert(name.to_owned(), Value::String(value));
+    let reference = match &connection.credential {
+        ConnectionCredential::Env { key } => SecretRef::new(SecretSource::Env, key.clone()),
+        ConnectionCredential::File { path } => {
+            let file = confined(project_dir, path)?;
+            SecretRef::new(SecretSource::File, file.display().to_string())
         }
-    }
-    credentials
+        _ => return None,
+    };
+    (resolver.resolve(&credential_name(name), &reference))
+        .ok()
+        .map(Value::String)
+}
+
+/// What `nika mcp approve` sends a remote MCP server bound to the connection `name` with
+/// (ADR-158 §4, §7): the connection's call under its `mcp:` presentation, its credential resolved
+/// now through the operator's resolver (the `env` and `file` stores, as a run resolves it).
+///
+/// # Errors
+///
+/// Why it cannot be sent, naming the connection and its store, never a value: the credential did
+/// not resolve, or the project declares no such connection with an `mcp` presentation.
+pub fn approve_connection(map: &ConnectionMap, name: &str) -> Result<McpConnection, String> {
+    let Some((connection, presentation)) = map
+        .get(name)
+        .and_then(|connection| connection.mcp.as_ref().map(|mcp| (connection, mcp)))
+    else {
+        return Err(format!(
+            "the project declares no connection `{name}` with an `mcp` presentation"
+        ));
+    };
+    let resolver = crate::compose::EnvFileSecretResolver;
+    let credentials: BTreeMap<String, Value> = resolve_one(&resolver, map, name)
+        .map(|value| (name.to_owned(), value))
+        .into_iter()
+        .collect();
+    bound_call(name, connection, presentation, &credentials)
+        .map(|call| McpConnection::new(name, call))
 }
 
 /// The connection a `nika:fetch` call names, bound for its builtin: the base URL, the credential
@@ -167,6 +197,19 @@ pub(crate) fn call_connection(
     else {
         return Ok(None);
     };
+    bound_call(name, connection, presentation, credentials).map(Some)
+}
+
+/// The call the connection `name` binds under `presentation` (`http:` for a fetch, `mcp:` for a
+/// remote MCP server): its base URL, the credential the transport attaches (its header and value,
+/// the scheme applied), its literal headers, its echo policy. `Err` names the connection and its
+/// store, never a value, when its credential did not resolve.
+fn bound_call(
+    name: &str,
+    connection: &Connection,
+    presentation: &Presentation,
+    credentials: &BTreeMap<String, Value>,
+) -> Result<CallConnection, String> {
     let Some(value) = credentials.get(name).and_then(Value::as_str) else {
         return Err(format!(
             "the credential of connection `{name}` ({}) did not resolve · set it, then run again",
@@ -178,12 +221,42 @@ pub(crate) fn call_connection(
         presentation.header.clone(),
         Secret::new(Connection::header_value(presentation, value)),
     );
-    Ok(Some(CallConnection::new(
+    Ok(CallConnection::new(
         connection.base_url.as_str(),
         (credential, Secret::new(value)),
         connection.headers.clone(),
         connection.on_echo == EchoPolicy::Fail,
-    )))
+    ))
+}
+
+/// What the run lends its MCP plane for each remote server the check bound to a connection
+/// (ADR-158 §4), by server, never by task: the connection's call under its `mcp:` presentation,
+/// or why its credential did not resolve (that server's call then fails before any request,
+/// `NIKA-VAR-001`). Only the servers the report's bindings name; a server the check did not list
+/// gets no credential.
+pub(crate) fn mcp_connections(
+    map: &ConnectionMap,
+    credentials: &BTreeMap<String, Value>,
+    bindings: &[nika_check::ConnectionBinding],
+) -> BTreeMap<String, Result<McpConnection, String>> {
+    let mut out = BTreeMap::new();
+    for binding in bindings {
+        let Some(server) = binding.server.as_deref() else {
+            continue;
+        };
+        let name = binding.connection.as_str();
+        let Some((connection, presentation)) = map
+            .get(name)
+            .and_then(|connection| connection.mcp.as_ref().map(|mcp| (connection, mcp)))
+        else {
+            continue;
+        };
+        out.entry(server.to_owned()).or_insert_with(|| {
+            bound_call(name, connection, presentation, credentials)
+                .map(|call| McpConnection::new(name, call))
+        });
+    }
+    out
 }
 
 /// A connection fetch's `path` as the request sends it (ADR-157 · stdlib §`nika:fetch`): rendered
@@ -277,6 +350,10 @@ impl WithheldStores {
             stores
                 .projects
                 .push(nika_builtin::WithheldFile::of(Path::new(file)));
+            // The project's MCP files beside it are withheld, as the project file is (ADR-158 §6).
+            for state in nika_vocab::project::MCP_STATE_FILES {
+                (stores.projects).push(nika_builtin::WithheldFile::of(&project_dir.join(state)));
+            }
         }
         for name in map.names() {
             match map.get(name).map(|connection| &connection.credential) {
@@ -300,6 +377,20 @@ impl WithheldStores {
     pub fn for_run(map: &ConnectionMap, roots: &[&Path]) -> Self {
         let mut stores = Self::of(map);
         stores.join(Self::around(roots));
+        // The MCP registry and pins the run's plane reads sit at its project root, one of the
+        // door's roots, which need not be the governing project's folder (a workflow run from a
+        // subfolder): beside any project that declares a connection, each root's are withheld
+        // too (ADR-158 §6).
+        if !stores.projects.is_empty() {
+            for root in roots {
+                for state in nika_vocab::project::MCP_STATE_FILES {
+                    let file = nika_builtin::WithheldFile::of(&root.join(state));
+                    if !stores.projects.contains(&file) {
+                        stores.projects.push(file);
+                    }
+                }
+            }
+        }
         stores
     }
 
@@ -511,9 +602,9 @@ fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
 }
 
 /// The connection each task's `nika:fetch` is bound to (task id → connection), from the check's
-/// bindings. A remote MCP server's binding stays out: the run sends an MCP server no credential
-/// yet, and a task that fetches through one connection while it reaches a server bound to another
-/// keeps its fetch's. Once the run sends one, those bindings are keyed by server, never by task.
+/// bindings. A remote MCP server's binding stays out: the plane holds it, keyed by server
+/// ([`mcp_connections`]), and a task that fetches through one connection while it reaches a
+/// server bound to another keeps its fetch's.
 pub(crate) fn fetch_connections(
     bindings: &[nika_check::ConnectionBinding],
 ) -> BTreeMap<String, String> {
@@ -742,8 +833,7 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
-        // An entry outside `mcp:` that may still admit an `mcp:` tool counts the same way (`*:**`
-        // is refused at parse: an agent whitelist holds only the v1 namespaces).
+        // An entry outside `mcp:` that may still admit an `mcp:` tool (`**`) counts the same way.
         let wide = nika_schema::parse(
             "nika: w\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"**\"]\n",
             nika_schema::FileId::new(0),
@@ -755,6 +845,14 @@ mod tests {
             format!("{refused:?}").contains("MCP server `*`"),
             "{refused:?}"
         );
+        // Unless the whole list takes every `mcp:` tool back: then it starts no MCP server.
+        let narrowed = nika_schema::parse(
+            "nika: w\nmodel: mock/echo\npermits:\n  tools: [\"*\"]\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"**\", \"!mcp:**\"]\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        assert!(super::refuse_mcp_beside_file(&narrowed, &file, &every).is_ok());
     }
 
     /// A task's fetch keeps its own connection when the same task also reaches remote MCP servers
@@ -790,6 +888,63 @@ mod tests {
             "an MCP binding binds no task: {tasks:?}"
         );
         assert_eq!(tasks.len(), 1, "{tasks:?}");
+    }
+
+    /// The plane gets one call per remote server the check bound, keyed by server, under the
+    /// connection's `mcp:` presentation (the scheme applied), and the fetch bindings stay out. A
+    /// credential that did not resolve is the reason the server's call fails, naming the
+    /// connection and its store, never a value.
+    #[test]
+    fn each_bound_mcp_server_gets_its_connections_call() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_T }\n    http: { header: \"X-T\" }\n  search:\n    base_url: \"https://search.example.com\"\n    credential: { source: env, key: SEARCH_T }\n    mcp: { header: \"Authorization\", scheme: \"Bearer\" }\n    headers: { X-Org: \"team\" }\n  docs:\n    base_url: \"https://docs.example.com\"\n    credential: { source: env, key: DOCS_T }\n    mcp: { header: \"X-Docs-Key\" }\n    on_echo: fail\n";
+        let map = ConnectionMap::from_project(
+            "/p/nika.yaml".to_owned(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let bind = |task: &str, name: &str| {
+            let connection = map.get(name).expect("declared");
+            nika_check::ConnectionBinding::of(task, (name, connection), "./nika.yaml", "H".into())
+        };
+        let bindings = [
+            bind("t", "api"),
+            bind("t", "search").on_server("search"),
+            bind("u", "search").on_server("search"),
+            bind("u", "docs").on_server("docs"),
+        ];
+        let credentials = BTreeMap::from([
+            ("api".to_owned(), Value::String("api-key".to_owned())),
+            ("search".to_owned(), Value::String("search-key".to_owned())),
+        ]);
+        let lent = super::mcp_connections(&map, &credentials, &bindings);
+        assert_eq!(
+            lent.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["docs", "search"],
+            "by server, the fetch binding left out"
+        );
+        let search = lent["search"].as_ref().expect("resolved");
+        assert_eq!(search.name, "search");
+        assert_eq!(
+            search.call.credential().origin(),
+            "https://search.example.com"
+        );
+        assert_eq!(search.call.credential().header(), "Authorization");
+        assert_eq!(
+            search.call.credential().value().expose(),
+            "Bearer search-key"
+        );
+        assert_eq!(search.call.raw().expose(), "search-key");
+        assert_eq!(
+            search.call.headers().get("X-Org").map(String::as_str),
+            Some("team")
+        );
+        assert!(!search.call.echo_fails());
+        assert_eq!(
+            lent["docs"].as_ref().err().map(String::as_str),
+            Some(
+                "the credential of connection `docs` (env DOCS_T) did not resolve · set it, then \
+                 run again"
+            )
+        );
     }
 
     /// An `exec:` jail binds the literal prefix of each fs grant as a subtree: a grant the
@@ -857,6 +1012,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The MCP registry and pins beside a project file that declares a connection are withheld
+    /// from every write, as the project file is, whether they exist yet or not (ADR-158 §6).
+    #[test]
+    fn the_mcp_state_files_are_withheld_beside_the_project_file() {
+        let dir = std::env::temp_dir().join(format!("nika-mcp-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".nika")).expect("dirs");
+        let dir = std::fs::canonicalize(&dir).expect("canonical");
+        std::fs::write(dir.join(".nika/mcp_pins.json"), "{}").expect("pins");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        let map = ConnectionMap::from_project(
+            dir.join("nika.yaml").display().to_string(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let projects = super::WithheldStores::of(&map).projects();
+        for state in [".nika/mcp_pins.json", ".nika/mcp_servers.json"] {
+            assert!(
+                projects
+                    .iter()
+                    .any(|file| file.is_reached_by(&dir.join(state))),
+                "{state}: {projects:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A workflow run from a subfolder of the project: its plane reads the MCP registry and pins
+    /// at the run's root, not the governing project's folder, and both places are withheld.
+    #[test]
+    fn the_mcp_state_files_are_withheld_at_each_root_of_a_run() {
+        let dir = std::env::temp_dir().join(format!("nika-mcp-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub/.nika")).expect("dirs");
+        let dir = std::fs::canonicalize(&dir).expect("canonical");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        std::fs::write(dir.join("nika.yaml"), project).expect("the project file");
+        let sub = dir.join("sub");
+        let map = super::discover_for(&sub);
+        let projects = super::WithheldStores::for_run(&map, &[sub.as_path()]).projects();
+        for at in [&dir, &sub] {
+            for state in [".nika/mcp_pins.json", ".nika/mcp_servers.json"] {
+                assert!(
+                    projects
+                        .iter()
+                        .any(|file| file.is_reached_by(&at.join(state))),
+                    "{}: {projects:?}",
+                    at.join(state).display()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A run never rewrites a project file that declares a connection (ADR-157): an `exec:` jail
     /// that would bind its folder writable is refused, a read grant over it is not, and a
     /// project file above the workflow's root counts too. The file builtins get it as a write
@@ -870,10 +1078,14 @@ mod tests {
         let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
         std::fs::write(dir.join("nika.yaml"), project).expect("parent project file");
         let stores = super::WithheldStores::around(&[root.as_path()]);
-        assert_eq!(
-            stores.projects().len(),
-            1,
-            "the parent project file is kept"
+        // The parent project file, and the project's two MCP files beside it.
+        let kept: Vec<String> = (stores.projects().iter())
+            .map(|file| file.path().display().to_string())
+            .collect();
+        assert_eq!(kept.len(), 3, "the parent project file is kept: {kept:?}");
+        assert!(
+            kept.iter().any(|path| path.ends_with("/nika.yaml")),
+            "{kept:?}"
         );
         let workflow = |access: &str, grant: &str| {
             let yaml = format!(
@@ -1114,10 +1326,10 @@ mod tests {
         }
     }
 
-    /// A remote MCP server's binding resolves no credential: the run sends such a server none
-    /// yet, so it never reads the store. A fetch's binding still does.
+    /// A remote MCP server's binding resolves its connection's credential, as a fetch's does:
+    /// the run sends it on every request to the server, and the masker hides it.
     #[test]
-    fn only_a_fetch_binding_resolves_its_credential() {
+    fn a_fetch_and_a_bound_mcp_server_resolve_their_credentials() {
         use nika_vocab::secret::SecretRef;
         struct Answers(std::sync::Mutex<Vec<String>>);
         impl nika_secret::WorkflowSecretResolver for Answers {
@@ -1161,7 +1373,7 @@ mod tests {
         let credentials = super::resolve_credentials(&answers, &map, &report);
         assert_eq!(
             credentials.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["api"]
+            ["api", "search"]
         );
         assert_eq!(
             answers
@@ -1169,8 +1381,8 @@ mod tests {
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .len(),
-            1,
-            "the MCP server's store is never read"
+            2,
+            "each store is read once"
         );
     }
 }

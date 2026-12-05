@@ -616,7 +616,7 @@ impl ServiceExecutionDriver {
                     format!("child `{}` does not parse: {error}", path.display()),
                 )
             })?;
-        // A child binds no connection yet (ADR-157): checked under the child map it runs with.
+        // A child binds no connection (ADR-157): checked under the child map it runs with.
         let report = nika_check::check_composed_connected(
             &workflow,
             &logical,
@@ -1361,8 +1361,8 @@ impl ChildRunner for ServiceExecutionDriver {
             let runtime = self
                 .base_runtime(model, caps, run, self.child_config(run))
                 .map_err(|error| refusal("NIKA-COMP-001", format!("child runtime: {error}")))?
-                // Children are not wired to the project's connections yet (ADR-157): checked
-                // with no map, a child runs with none, so check and run judge it alike.
+                // A child binds no connection (ADR-157): checked with no map, a child runs with
+                // none, so check and run judge it alike.
                 .with_connections(nika_check::ConnectionMap::for_child())
                 .with_withheld(self.withheld.clone())
                 .with_var_overrides(call.args.clone().into_iter().collect())

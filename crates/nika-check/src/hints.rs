@@ -84,9 +84,6 @@
 //!   pin exists and carries no `roles`: the trifecta lane does not judge
 //!   what that tool reads or sends, and the advice names the three
 //!   `nika mcp approve` flags that declare it.
-//! - **call to a remote MCP server bound to a connection**
-//!   (`mcp-connection`) — emitted by the composed check (`remote_mcp.rs`):
-//!   a run refuses that call until the connection's credential is sent.
 //! - **read beneath a skippable value** (`skipped-read`) — emitted by the
 //!   `check/skipped_read.rs` lane over the analyzer's `skipped_reads` walk:
 //!   a step into the value of a task that can be skipped, from a `with:`
@@ -175,7 +172,7 @@ pub struct Hint {
     /// · `jq-status-word`
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
-    /// · `exec-read-path` · `mcp-pins` · `mcp-roles` · `mcp-connection` · `skipped-read`
+    /// · `exec-read-path` · `mcp-pins` · `mcp-roles` · `skipped-read`
     /// · `branch-steering`
     /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —

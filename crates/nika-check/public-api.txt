@@ -8,7 +8,10 @@ pub use nika_check::ConnectionOffer
 pub use nika_check::ERROR_DOCS_BASE
 pub use nika_check::MIN_REASONING_MAX_TOKENS
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
+pub use nika_check::SchemaLintFinding
+pub use nika_check::SchemaTypeFinding
 pub use nika_check::ThinkingFinding
+pub use nika_check::UnverifiableOutputRef
 pub use nika_check::analyze
 pub use nika_check::analyzer
 pub use nika_check::capacity_findings
@@ -924,8 +927,8 @@ pub nika_check::CheckReport::report_version: u32
 pub nika_check::CheckReport::requirements: nika_check::Requirements
 pub nika_check::CheckReport::retry_safety_findings: alloc::vec::Vec<nika_check::RetrySafetyFinding>
 pub nika_check::CheckReport::run_decl_findings: alloc::vec::Vec<nika_check::RunDeclFinding>
-pub nika_check::CheckReport::schema_findings: alloc::vec::Vec<nika_check::SchemaTypeFinding>
-pub nika_check::CheckReport::schema_lints: alloc::vec::Vec<nika_check::SchemaLintFinding>
+pub nika_check::CheckReport::schema_findings: alloc::vec::Vec<nika_check_analyzer::schema_typing::SchemaTypeFinding>
+pub nika_check::CheckReport::schema_lints: alloc::vec::Vec<nika_check_analyzer::schema_lints::SchemaLintFinding>
 pub nika_check::CheckReport::secret_egresses: alloc::vec::Vec<nika_check::SecretEgress>
 pub nika_check::CheckReport::secret_leaks: alloc::vec::Vec<nika_check::SecretLeak>
 pub nika_check::CheckReport::sink_findings: alloc::vec::Vec<nika_check::SinkFinding>
@@ -934,7 +937,7 @@ pub nika_check::CheckReport::trifecta_findings: alloc::vec::Vec<nika_cap::trifec
 pub nika_check::CheckReport::trifecta_mitigations: alloc::vec::Vec<nika_cap::trifecta::TrifectaMitigation>
 pub nika_check::CheckReport::unknown_args: alloc::vec::Vec<nika_check::UnknownArg>
 pub nika_check::CheckReport::unknown_tools: alloc::vec::Vec<nika_check::UnknownTool>
-pub nika_check::CheckReport::unverifiable_output_refs: alloc::vec::Vec<nika_check::UnverifiableOutputRef>
+pub nika_check::CheckReport::unverifiable_output_refs: alloc::vec::Vec<nika_check_analyzer::schema_typing::UnverifiableOutputRef>
 pub nika_check::CheckReport::waves: alloc::vec::Vec<alloc::vec::Vec<usize>>
 pub nika_check::CheckReport::workflow_semantic: core::option::Option<alloc::string::String>
 pub nika_check::CheckReport::write_conflicts: alloc::vec::Vec<nika_check::WriteConflict>
@@ -2661,97 +2664,6 @@ impl<T> dyn_clone::DynClone for nika_check::RunDeclFinding where T: core::clone:
 pub fn nika_check::RunDeclFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::RunDeclFinding where T: 'static
 pub fn nika_check::RunDeclFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::SchemaLintFinding
-pub nika_check::SchemaLintFinding::detail: alloc::string::String
-pub nika_check::SchemaLintFinding::path: alloc::string::String
-pub nika_check::SchemaLintFinding::task: alloc::string::String
-impl core::clone::Clone for nika_check::SchemaLintFinding
-pub fn nika_check::SchemaLintFinding::clone(&self) -> nika_check::SchemaLintFinding
-impl core::cmp::Eq for nika_check::SchemaLintFinding
-impl core::cmp::PartialEq for nika_check::SchemaLintFinding
-pub fn nika_check::SchemaLintFinding::eq(&self, other: &nika_check::SchemaLintFinding) -> bool
-impl core::fmt::Debug for nika_check::SchemaLintFinding
-pub fn nika_check::SchemaLintFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::SchemaLintFinding
-impl serde_core::ser::Serialize for nika_check::SchemaLintFinding
-pub fn nika_check::SchemaLintFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::SchemaLintFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SchemaLintFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SchemaLintFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::SchemaLintFinding where U: core::convert::From<T>
-pub fn nika_check::SchemaLintFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::SchemaLintFinding where U: core::convert::Into<T>
-pub type nika_check::SchemaLintFinding::Error = core::convert::Infallible
-pub fn nika_check::SchemaLintFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::SchemaLintFinding where U: core::convert::TryFrom<T>
-pub type nika_check::SchemaLintFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::SchemaLintFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::SchemaLintFinding where T: core::clone::Clone
-pub type nika_check::SchemaLintFinding::Owned = T
-pub fn nika_check::SchemaLintFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::SchemaLintFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::SchemaLintFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::SchemaLintFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::SchemaLintFinding where T: ?core::marker::Sized
-pub fn nika_check::SchemaLintFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::SchemaLintFinding where T: ?core::marker::Sized
-pub fn nika_check::SchemaLintFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::SchemaLintFinding where T: core::clone::Clone
-pub unsafe fn nika_check::SchemaLintFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::SchemaLintFinding
-pub fn nika_check::SchemaLintFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::SchemaLintFinding where T: core::clone::Clone
-pub fn nika_check::SchemaLintFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::SchemaLintFinding where T: 'static
-pub fn nika_check::SchemaLintFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::SchemaTypeFinding
-pub nika_check::SchemaTypeFinding::detail: alloc::string::String
-pub nika_check::SchemaTypeFinding::reference: alloc::string::String
-pub nika_check::SchemaTypeFinding::site: alloc::string::String
-pub nika_check::SchemaTypeFinding::target: alloc::string::String
-impl core::clone::Clone for nika_check::SchemaTypeFinding
-pub fn nika_check::SchemaTypeFinding::clone(&self) -> nika_check::SchemaTypeFinding
-impl core::cmp::Eq for nika_check::SchemaTypeFinding
-impl core::cmp::PartialEq for nika_check::SchemaTypeFinding
-pub fn nika_check::SchemaTypeFinding::eq(&self, other: &nika_check::SchemaTypeFinding) -> bool
-impl core::fmt::Debug for nika_check::SchemaTypeFinding
-pub fn nika_check::SchemaTypeFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::SchemaTypeFinding
-impl serde_core::ser::Serialize for nika_check::SchemaTypeFinding
-pub fn nika_check::SchemaTypeFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::SchemaTypeFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::SchemaTypeFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SchemaTypeFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::SchemaTypeFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SchemaTypeFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::SchemaTypeFinding where U: core::convert::From<T>
-pub fn nika_check::SchemaTypeFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::SchemaTypeFinding where U: core::convert::Into<T>
-pub type nika_check::SchemaTypeFinding::Error = core::convert::Infallible
-pub fn nika_check::SchemaTypeFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::SchemaTypeFinding where U: core::convert::TryFrom<T>
-pub type nika_check::SchemaTypeFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::SchemaTypeFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::SchemaTypeFinding where T: core::clone::Clone
-pub type nika_check::SchemaTypeFinding::Owned = T
-pub fn nika_check::SchemaTypeFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::SchemaTypeFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::SchemaTypeFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::SchemaTypeFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::SchemaTypeFinding where T: ?core::marker::Sized
-pub fn nika_check::SchemaTypeFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::SchemaTypeFinding where T: ?core::marker::Sized
-pub fn nika_check::SchemaTypeFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::SchemaTypeFinding where T: core::clone::Clone
-pub unsafe fn nika_check::SchemaTypeFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::SchemaTypeFinding
-pub fn nika_check::SchemaTypeFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::SchemaTypeFinding where T: core::clone::Clone
-pub fn nika_check::SchemaTypeFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::SchemaTypeFinding where T: 'static
-pub fn nika_check::SchemaTypeFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SecretEgress
 pub nika_check::SecretEgress::carrier: core::option::Option<alloc::string::String>
 pub nika_check::SecretEgress::output: alloc::string::String
@@ -3298,50 +3210,6 @@ impl<T> dyn_clone::DynClone for nika_check::UnknownTool where T: core::clone::Cl
 pub fn nika_check::UnknownTool::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::UnknownTool where T: 'static
 pub fn nika_check::UnknownTool::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::UnverifiableOutputRef
-pub nika_check::UnverifiableOutputRef::reference: alloc::string::String
-pub nika_check::UnverifiableOutputRef::site: alloc::string::String
-impl core::clone::Clone for nika_check::UnverifiableOutputRef
-pub fn nika_check::UnverifiableOutputRef::clone(&self) -> nika_check::UnverifiableOutputRef
-impl core::cmp::Eq for nika_check::UnverifiableOutputRef
-impl core::cmp::PartialEq for nika_check::UnverifiableOutputRef
-pub fn nika_check::UnverifiableOutputRef::eq(&self, other: &nika_check::UnverifiableOutputRef) -> bool
-impl core::fmt::Debug for nika_check::UnverifiableOutputRef
-pub fn nika_check::UnverifiableOutputRef::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::UnverifiableOutputRef
-impl serde_core::ser::Serialize for nika_check::UnverifiableOutputRef
-pub fn nika_check::UnverifiableOutputRef::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::UnverifiableOutputRef
-impl<Q, K> equivalent::Equivalent<K> for nika_check::UnverifiableOutputRef where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::UnverifiableOutputRef::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::UnverifiableOutputRef where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::UnverifiableOutputRef::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::UnverifiableOutputRef where U: core::convert::From<T>
-pub fn nika_check::UnverifiableOutputRef::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::UnverifiableOutputRef where U: core::convert::Into<T>
-pub type nika_check::UnverifiableOutputRef::Error = core::convert::Infallible
-pub fn nika_check::UnverifiableOutputRef::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::UnverifiableOutputRef where U: core::convert::TryFrom<T>
-pub type nika_check::UnverifiableOutputRef::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::UnverifiableOutputRef::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::UnverifiableOutputRef where T: core::clone::Clone
-pub type nika_check::UnverifiableOutputRef::Owned = T
-pub fn nika_check::UnverifiableOutputRef::clone_into(&self, target: &mut T)
-pub fn nika_check::UnverifiableOutputRef::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::UnverifiableOutputRef where T: 'static + ?core::marker::Sized
-pub fn nika_check::UnverifiableOutputRef::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::UnverifiableOutputRef where T: ?core::marker::Sized
-pub fn nika_check::UnverifiableOutputRef::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::UnverifiableOutputRef where T: ?core::marker::Sized
-pub fn nika_check::UnverifiableOutputRef::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::UnverifiableOutputRef where T: core::clone::Clone
-pub unsafe fn nika_check::UnverifiableOutputRef::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::UnverifiableOutputRef
-pub fn nika_check::UnverifiableOutputRef::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::UnverifiableOutputRef where T: core::clone::Clone
-pub fn nika_check::UnverifiableOutputRef::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::UnverifiableOutputRef where T: 'static
-pub fn nika_check::UnverifiableOutputRef::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::WriteConflict
 pub nika_check::WriteConflict::detail: alloc::string::String
 pub nika_check::WriteConflict::fix: alloc::string::String

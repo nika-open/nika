@@ -136,7 +136,8 @@ design, not a leak; the model response is not a verbatim echo).
   (the shared extraction/classification surfaces · fixed the dynamic-argv[0] false
   positive both sides · read/write/edit/grep/fetch/webhook-notify covered, glob
   excluded as statically undecidable)
-- `crates/nika-check/src/schema_typing.rs` -- dataflow schema typing (ladder #4 ·
+- `crates/nika-check-analyzer/src/schema_typing.rs` (ex `crates/nika-check/src/schema_typing.rs`,
+  moved down at the parent's 25k wall) -- dataflow schema typing (ladder #4 ·
   deep `tasks.X.output.<path>` references resolved against X's `schema:` JSON Schema or
   `output:` binding names · properties/items/anyOf descent · explicit
   `additionalProperties: true` honored as opaque · typo'd fields caught with zero tokens)
@@ -150,7 +151,8 @@ design, not a leak; the model response is not a verbatim echo).
   model: every finding carries its machine-applicable repair)
 - `crates/nika-check/src/tools.rs` -- unknown `nika:` builtin detection vs the
   closed catalog (same `all_builtins()` source as the codegen enum — no drift)
-- `crates/nika-check/src/schema_lint.rs` -- authored `schema:` verification
+- `crates/nika-check-analyzer/src/schema_lints.rs` (ex `crates/nika-check/src/schema_lint.rs`,
+  moved down at the parent's 25k wall) -- authored `schema:` verification
   (the static half of structured-output reliability: required∉properties · type
   names · empty enum, with fixes)
 - the examples/check/ scaffold (retired 2026-07-29 · step 19 shipped) --

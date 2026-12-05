@@ -159,8 +159,6 @@ mod requirements;
 mod retry_safety;
 mod risk;
 mod run_decl;
-mod schema_lint;
-mod schema_typing;
 mod secrets;
 mod skipped_read;
 pub mod slots;
@@ -168,6 +166,9 @@ mod tools;
 pub mod trifecta;
 mod walk;
 
+// The schema lanes descended to the analyzer at the 25k wall (ADR-154); their findings keep
+// their paths here.
+use nika_check_analyzer::{schema_lints, schema_typing};
 use nika_schema::error::SpecCode;
 use nika_schema::raw::RawWorkflow;
 
@@ -209,7 +210,7 @@ pub use requirements::{ModelRequirement, Requirements, SecretRequirement};
 pub use retry_safety::RetrySafetyFinding;
 pub use risk::{RiskGrade, risk_grade, wildcard_grants};
 pub use run_decl::RunDeclFinding;
-pub use schema_lint::SchemaLintFinding;
+pub use schema_lints::SchemaLintFinding;
 pub use schema_typing::{SchemaTypeFinding, UnverifiableOutputRef};
 pub use secrets::{SecretEgress, SecretLeak, secret_route_leaks};
 pub use slots::{MARKER_OPEN, SlotFinding};
@@ -856,7 +857,7 @@ fn judge(
         unknown_tools: tools::scan_unknown_tools(wf),
         unknown_args: tools::scan_unknown_args(wf),
         missing_args: tools::scan_missing_args(wf),
-        schema_lints: schema_lint::scan_schemas(wf),
+        schema_lints: schema_lints::scan_schemas(wf),
         // #1066 — an unfilled scaffold is not yet a workflow.
         slot_findings: slots::scan(wf),
         // gate reachability shares the IFC gating: a valid wave order or

@@ -93,6 +93,14 @@ module reads and which reads none of them back:
   (ADR-154 · 2026-12-05) to give room to the remote MCP judgments;
   `nika-check` re-exports `hint_help` at its historical path and keeps the
   test that reads its hint modules' sources, which live there
+- `schema_lints` · the authored `schema:` verification (a `required` key
+  missing from `properties`, a `type` name the runtime cannot compile, an
+  empty `enum`), and `schema_typing` · the dataflow typing of each deep
+  `tasks.<id>.output.<path>` reference against the producer's declared
+  shape. Descended verbatim from `nika-check`'s `schema_lint.rs` and
+  `schema_typing.rs` at its 25k wall (ADR-154 · 2026-12-05) to give room to
+  the check of a connection-bound remote MCP server; `nika-check` re-exports
+  their findings at their historical paths
 
 The boundary was measured, not themed · **33** edges point into this
 plane from the rest of `nika-check`, and **0** point back out.

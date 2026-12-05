@@ -79,7 +79,7 @@ enum Shape<'a> {
 /// target task exists but declares no output shape is no finding — the
 /// verdict line counts it instead of reading as universal.
 #[must_use]
-pub(super) fn scan_types(wf: &RawWorkflow) -> (Vec<SchemaTypeFinding>, Vec<UnverifiableOutputRef>) {
+pub fn scan_types(wf: &RawWorkflow) -> (Vec<SchemaTypeFinding>, Vec<UnverifiableOutputRef>) {
     let mut findings = Vec::new();
     let mut unverifiable = Vec::new();
     // for_each source typing reads VAR declarations, not output shapes —
@@ -88,9 +88,9 @@ pub(super) fn scan_types(wf: &RawWorkflow) -> (Vec<SchemaTypeFinding>, Vec<Unver
     // `returns:` contracts walk through the SAME door as `schema:` —
     // lowered once (spec 09 §lowering · one direction), owned here so
     // the shapes map can borrow either surface.
-    let lowered = crate::analyzer::lowered_returns(wf);
+    let lowered = crate::lowered_returns(wf);
     // An agent's `images:` wraps that shape as `{ message, images }` (spec 02 §Harness images).
-    let imaged = crate::analyzer::images_outputs(wf, &lowered);
+    let imaged = crate::images_outputs(wf, &lowered);
     let shapes = declared_shapes(wf, &lowered, &imaged);
     // NO early return when `shapes` is empty: with zero declared shapes
     // every deep ref into an existing task is unverifiable — the F3 case
@@ -184,7 +184,7 @@ fn scan_for_each_sources(wf: &RawWorkflow, findings: &mut Vec<SchemaTypeFinding>
                 detail: format!(
                     "`const.{name}` is {} — `for_each` needs an array (a constant is \
                      never caller-supplied · the run rejects it · NIKA-VAR-006)",
-                    crate::schema_lint::kind(literal)
+                    crate::schema_lints::kind(literal)
                 ),
             });
             continue;

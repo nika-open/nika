@@ -46,7 +46,7 @@ pub struct SchemaLintFinding {
 
 /// Lint every `schema:` block in the workflow (infer + agent tasks).
 #[must_use]
-pub(super) fn scan_schemas(wf: &RawWorkflow) -> Vec<SchemaLintFinding> {
+pub fn scan_schemas(wf: &RawWorkflow) -> Vec<SchemaLintFinding> {
     let mut findings = Vec::new();
     for task in &wf.tasks {
         let schema = match &task.value.action {
@@ -304,8 +304,8 @@ fn finding(task: &str, path: &str, detail: String) -> SchemaLintFinding {
     }
 }
 
-use nika_check_analyzer::schema_value::json_matches_type;
-pub(crate) use nika_check_analyzer::schema_value::kind;
+use crate::schema_value::json_matches_type;
+pub(crate) use crate::schema_value::kind;
 
 #[cfg(test)]
 mod tests {

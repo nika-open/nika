@@ -301,6 +301,9 @@ struct FailedRun {
     cause: Option<String>,
     /// The trace carries ADR-099 resume keys — a skip plan could fold.
     resumable: bool,
+    /// The run was refused because a guarded file changed while it ran (`NIKA-1713`): it does
+    /// not resume, and a new run starts once the change is reviewed.
+    refused: bool,
     /// The tamper-evidence verdict over the raw journal.
     chain: ChainNote,
 }
@@ -310,10 +313,16 @@ impl FailedRun {
     /// uses — the resume plan fold (ADR-099) and the chain walk — never
     /// a parallel parser.
     fn fold(dir: &Path, name: &str, raw: &str, events: &[Event]) -> Self {
-        let failed = events
-            .iter()
-            .rev()
-            .find(|e| e.kind == EventKind::TaskFailed);
+        let refused = nika_dap::continuation::refused_for_a_changed_guarded_file(events);
+        // A refused run's verdict is the run's, named on its terminal frame, never a task's.
+        let failed = if refused {
+            None
+        } else {
+            events
+                .iter()
+                .rev()
+                .find(|e| e.kind == EventKind::TaskFailed)
+        };
         let task = failed.and_then(|e| str_field(e, "task")).map(str::to_owned);
         let cause = failed
             .and_then(|e| str_field(e, "detail"))
@@ -325,7 +334,7 @@ impl FailedRun {
                     .and_then(|e| str_field(e, "detail"))
             })
             .map(str::to_owned);
-        let resumable = !nika_dap::resume::fold_plan(events).plan.is_empty();
+        let resumable = !refused && !nika_dap::resume::fold_plan(events).plan.is_empty();
         let chain = match nika_dap::chain::walk(raw) {
             nika_dap::chain::Verdict::Intact { .. } => ChainNote::Intact,
             nika_dap::chain::Verdict::Broken { .. } => ChainNote::Broken,
@@ -336,6 +345,7 @@ impl FailedRun {
             task,
             cause,
             resumable,
+            refused,
             chain,
         }
     }
@@ -445,8 +455,10 @@ fn render_human(
 /// run of THIS workflow failed, explain OPENS on the repair — the faulty
 /// task and its coded cause, the `trace show` pointer, the chain verdict
 /// (claimed only when the walk proved it), and the ONE route forward:
-/// the targeted `--resume` when the trace carries ADR-099 keys, a
-/// re-check when it does not. The naked `run it` never competes with it.
+/// a new run when the run was refused because a guarded file changed
+/// (it does not resume), the targeted `--resume` when the trace carries
+/// ADR-099 keys, a re-check when it does not. The naked `run it` never
+/// competes with it.
 fn recovery_section(s: &mut String, path: &str, failure: &FailedRun) {
     let _ = writeln!(s, "last run failed");
     match (&failure.task, &failure.cause) {
@@ -478,7 +490,12 @@ fn recovery_section(s: &mut String, path: &str, failure: &FailedRun) {
             let _ = writeln!(s, "  chain unverified (pre-chain or unreadable journal)");
         }
     }
-    if failure.resumable {
+    if failure.refused {
+        let _ = writeln!(
+            s,
+            "  start    nika run {path}   # a guarded file changed: review the change, then start a new run"
+        );
+    } else if failure.resumable {
         let _ = writeln!(
             s,
             "  resume   nika run {path} --resume {}   # attested successes replay · the rest re-runs",

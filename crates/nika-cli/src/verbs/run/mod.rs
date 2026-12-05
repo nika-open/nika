@@ -1416,8 +1416,8 @@ fn stamps_own_time(wf: &RawWorkflow) -> bool {
 
 /// Run the workflow through a sink + map the outcome to an exit code.
 ///
-/// A `RuntimeError` out of `run` is exit 3, never a panic: NIKA-1708 (the
-/// admission refusal · an OPERATOR miss) prints its text — any other class is a SYSTEM breach and says so.
+/// A `RuntimeError` out of `run` is never a panic: one the operator can fix
+/// ([`operator_can_fix`]) prints its own text — any other class is a SYSTEM breach and says so.
 async fn drive_raw<S, T, H, P, D, C>(
     runtime: &Runtime<S, T, H, P, D, C>,
     wf: &RawWorkflow,
@@ -1449,6 +1449,33 @@ async fn drive(
     (code, outcome)
 }
 
+/// Whether a runtime error is one the OPERATOR can fix, said with the error's
+/// own teaching text and the ENVIRONMENT exit, never the contract-breach
+/// envelope: the launch refusals (a missing input · the `--access` gate
+/// D-2026-08-04-N1), and a project or MCP state file that changed while a run
+/// ran that a schedule breach ended (NIKA-1713; every terminal frame settles
+/// the same code instead, with the same exit: [`guarded_file_changed`]).
+fn operator_can_fix(err: &RuntimeError) -> bool {
+    matches!(
+        err,
+        RuntimeError::MissingRequiredInputs { .. }
+            | RuntimeError::AccessNoPath { .. }
+            | RuntimeError::AccessPinUnsatisfied { .. }
+            | RuntimeError::AccessUnknownToken { .. }
+            | RuntimeError::AccessUnavailable { .. }
+            | RuntimeError::GuardedFileChanged { .. }
+    )
+}
+
+/// Whether a run's terminal frame refused it because a guarded project or MCP
+/// state file changed during the run (NIKA-1713): the ENVIRONMENT exit, as
+/// the same error out of `run` has, never the WORKFLOW one.
+fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> bool {
+    use nika_error::codes::{NIKA_1713, lookup};
+    settlement.cause == nika_event::settlement::RunCause::Refused
+        && (settlement.error.as_ref()).is_some_and(|error| lookup(&error.code) == Some(NIKA_1713))
+}
+
 /// The runtime's verdict mapped to the exit code and the outcome — a launch
 /// refusal settles the outcome as `failed` · `refused` with its cause, so
 /// `run_settled` names its `error` on EVERY failed frame (wave 2b ·
@@ -1468,6 +1495,8 @@ fn map_run_result(result: Result<RunOutcome, RuntimeError>) -> (u8, RunOutcome) 
                 RunState::Paused => exit::PAUSED,
                 RunState::Cancelled => exit::CANCELLED,
                 RunState::Succeeded => exit::OK,
+                // A guarded file changed during the run (NIKA-1713): one exit on both paths.
+                RunState::Failed if guarded_file_changed(&outcome.settlement) => exit::ENV,
                 // `#[non_exhaustive]`: a state this binary does not know fails
                 // closed as the WORKFLOW code.
                 RunState::Failed | _ => exit::WORKFLOW,
@@ -1478,17 +1507,7 @@ fn map_run_result(result: Result<RunOutcome, RuntimeError>) -> (u8, RunOutcome) 
             use nika_error::traits::NikaErrorCode as _;
             let settlement = nika_cli_host::run_settlement::refusal_settlement(&err);
             let mut stderr = std::io::stderr().lock();
-            if matches!(
-                err,
-                // The launch-refusal family the OPERATOR can fix (missing
-                // input · the `--access` gate D-2026-08-04-N1): the error's
-                // own teaching text, never the contract-breach envelope.
-                RuntimeError::MissingRequiredInputs { .. }
-                    | RuntimeError::AccessNoPath { .. }
-                    | RuntimeError::AccessPinUnsatisfied { .. }
-                    | RuntimeError::AccessUnknownToken { .. }
-                    | RuntimeError::AccessUnavailable { .. }
-            ) {
+            if operator_can_fix(&err) {
                 let _ = writeln!(stderr, "nika run: {err}");
                 // R4 — the 1800 witness names the missing credential's
                 // custody; the L4 renderer (which knows seats, unlike

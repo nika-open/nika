@@ -52,6 +52,19 @@ pub enum RuntimeError {
         detail: String,
     },
 
+    /// NIKA-1713 · the project file or an MCP state file the run started with changed while it
+    /// ran: created, removed, rewritten, replaced, given another hard link, or no longer readable.
+    /// Every terminal frame the run writes settles `failed` · `refused` with this code in place of
+    /// its own end: its close, a pause, a budget stop, an operator's stop. Only a run a schedule
+    /// breach ended, which writes no terminal frame, returns it as its error, naming the breach's
+    /// code. Engine wire form: no spec-plane row exists for it.
+    #[error("NIKA-1713 · {detail}")]
+    #[diagnostic(code(nika::runtime::guarded_file_changed))]
+    GuardedFileChanged {
+        /// Each file that changed and how, then what to do.
+        detail: String,
+    },
+
     /// NIKA-1701 · a wave referenced a task index outside the workflow
     /// (the checker/runtime schedule contract was breached).
     #[error("NIKA-1701 · wave index {index} out of bounds (workflow has {task_count} tasks)")]
@@ -270,7 +283,8 @@ impl RuntimeError {
             // MissingRequiredInputs are launch refusals / invariant
             // breaches that abort the run before the task pipeline
             // (never a workflow-visible record) · their engine-internal
-            // code is the only wire form.
+            // code is the only wire form. GuardedFileChanged judges the
+            // run, never a task: its engine code is its wire form too.
             other => other.nika_code().to_string(),
         }
     }
@@ -316,6 +330,7 @@ impl NikaErrorCode for RuntimeError {
         match self {
             Self::DirtyReport => codes::NIKA_1700,
             Self::ReportMismatch { .. } | Self::CredentialStoreReached { .. } => codes::NIKA_1707,
+            Self::GuardedFileChanged { .. } => codes::NIKA_1713,
             Self::WaveOutOfBounds { .. } => codes::NIKA_1701,
             Self::MissingRequiredInputs { .. } => codes::NIKA_1708,
             Self::BudgetFloor { .. } => codes::NIKA_1709,
@@ -344,9 +359,12 @@ impl NikaErrorCode for RuntimeError {
 mod tests {
     use super::*;
 
-    fn all() -> [RuntimeError; 9] {
+    fn all() -> [RuntimeError; 10] {
         [
             RuntimeError::DirtyReport,
+            RuntimeError::GuardedFileChanged {
+                detail: "`/p/nika.yaml` was rewritten".into(),
+            },
             RuntimeError::ReportMismatch {
                 detail: "capability escape · task `danger`".into(),
             },
@@ -381,8 +399,29 @@ mod tests {
         let mut nums: Vec<u16> = all().iter().map(|e| e.nika_code().num).collect();
         nums.sort_unstable();
         nums.dedup();
-        assert_eq!(nums.len(), 9, "duplicate code in the 1700 range");
+        assert_eq!(nums.len(), 10, "duplicate code in the 1700 range");
         assert!(nums.iter().all(|n| (1700..1800).contains(n)));
+    }
+
+    /// A changed project or MCP state file judges the run: its engine code is its wire code,
+    /// its message names what changed, and it never retries.
+    #[test]
+    fn a_changed_guarded_file_speaks_its_engine_code() {
+        let err = RuntimeError::GuardedFileChanged {
+            detail: "`/p/.nika/mcp_pins.json` was created · review the change, then run again"
+                .into(),
+        };
+        assert_eq!(err.nika_code(), codes::NIKA_1713);
+        assert_eq!(err.spec_code(), "NIKA-1713");
+        assert_eq!(
+            err.to_string(),
+            "NIKA-1713 · `/p/.nika/mcp_pins.json` was created · review the change, then run again"
+        );
+        assert_eq!(
+            err.wire_message(),
+            "`/p/.nika/mcp_pins.json` was created · review the change, then run again"
+        );
+        assert!(!err.is_transient());
     }
 
     #[test]

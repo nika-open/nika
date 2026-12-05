@@ -688,3 +688,83 @@ async fn a_credential_file_swapped_for_an_outside_link_after_discovery_is_never_
     assert!(http.sent_requests().is_empty());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A run built over `wf` and its `report`, with `connections` and the MCP `plane` installed.
+#[cfg(unix)]
+async fn run_with_plane(
+    (wf, report): (&RawWorkflow, &CheckReport),
+    connections: ConnectionMap,
+    plane: nika_runtime::McpPlane,
+) -> Result<nika_runtime::RunOutcome, RuntimeError> {
+    let executor = Arc::new(MockToolExecutor::new());
+    let invoke = Arc::new(InvokeVerb::new(Arc::clone(&executor)));
+    assert!(invoke.install_mcp_plane(plane));
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::default(),
+    )
+    .with_connections(connections);
+    runtime
+        .run(
+            wf,
+            report,
+            &mut DeterministicStamper::new(),
+            &mut VecSink::new(),
+        )
+        .await
+}
+
+/// The run tells a remote MCP server apart by the transport its plane reads from the registry,
+/// never by the report: a plane that reads none (built with no transports) counts every server
+/// as a stdio one, failing closed. A run that reaches `x` beside a withheld credential file is
+/// then refused before any call, though the check, which read `x` as remote, passed it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_plane_that_reads_no_transport_counts_its_server_beside_a_file_credential() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (root, map) = file_project("transport");
+    let wf = parse(
+        "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"mcp:x/y\"]\ntasks:\n  t:\n    invoke: { tool: \"mcp:x/y\" }\n",
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .unwrap();
+    let registry =
+        r#"{"mcp_servers_format":1,"servers":{"x":{"url":"https://mcp.example.com/mcp"}}}"#;
+    let report = check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &map,
+    );
+    assert!(report.is_clean(), "{:?}", report.findings);
+    let called = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&called);
+    let plane = nika_runtime::McpPlane::new(
+        Arc::new(move |call: nika_kernel::tool_executor::ToolCall| {
+            calls.fetch_add(1, SeqCst);
+            Ok(ToolResult::success(call.id.to_string(), "x"))
+        }),
+        Arc::new(Vec::new),
+    );
+    let refused = run_with_plane((&wf, &report), map, plane).await;
+    assert!(
+        matches!(refused, Err(RuntimeError::CredentialStoreReached { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(called.load(SeqCst), 0, "no call was made");
+    std::fs::remove_dir_all(&root).unwrap();
+}

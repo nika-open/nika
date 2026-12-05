@@ -555,6 +555,7 @@ fn the_session_directory_is_absolute_and_taken_lexically() {
 /// On the `antigravity` route the title decides the recognizer and the last raw input the text:
 /// a call retitled `Run generate_image` is read by that recognizer alone, and back the other way
 /// the subagent's recognizer reads no references.
+#[cfg(unix)]
 #[test]
 fn a_retitled_call_is_read_by_the_recognizer_its_title_names() {
     let mut requests = ImageRequests::new(Some("antigravity"));
@@ -590,11 +591,13 @@ fn a_retitled_call_is_read_by_the_recognizer_its_title_names() {
     );
 }
 
-/// A report that carries a title alone changes nothing kept: the title decides the image tool's
-/// match when the call is sent, and the last raw input its text. Titled `Run generate_image`
-/// then retitled away, a call naming no subagent has no request; retitled back, it has its text
-/// and references again; a subagent's call retitled to the image tool keeps its brief, and
-/// reports no references, since its raw input listed none.
+/// A report that carries a title alone changes nothing kept, and a raw input reported under
+/// another title is kept all the same: the title decides the image tool's match when the call is
+/// sent, and the last raw input its text. Titled `Run generate_image` then retitled away, a call
+/// naming no subagent has no request; retitled away with its raw input reported again, then
+/// back by a title alone, it has its text and references; a subagent's call retitled to the
+/// image tool keeps its brief, and reports no references, since its raw input listed none.
+#[cfg(unix)]
 #[test]
 fn a_title_alone_moves_the_match_and_the_last_raw_input_stays() {
     let mut requests = ImageRequests::new(Some("antigravity"));
@@ -614,10 +617,12 @@ fn a_title_alone_moves_the_match_and_the_last_raw_input_stays() {
 
     let mut back = call("b", "Run generate_image", "in_progress");
     requests.note(&back, &tool);
-    for title in ["Generated image", "Run generate_image"] {
-        back.set_title(title);
-        requests.note(&back, &titled(title));
-    }
+    back.set_title("Generated image");
+    let mut away_with_input = tool.clone();
+    merge(&mut away_with_input, titled("Generated image"));
+    requests.note(&back, &away_with_input);
+    back.set_title("Run generate_image");
+    requests.note(&back, &titled("Run generate_image"));
     let request = requests.take(&back).expect("a request").judged_now();
     assert_eq!(request.recognizer(), generate_image);
     assert_eq!(request.prompt(), Some("a boat"));
@@ -675,21 +680,88 @@ fn a_long_name_takes_its_slot_and_the_bound_stays_64() {
     assert_eq!((references.more(), references.outside()), (1 + 47 + 1, 0));
 }
 
-/// A walk that does not answer within the session's idle deadline is not waited for: the work
-/// is left to end alone, and the request is sent without it.
+/// Work that does not answer within the session's idle deadline is not waited for: it is late,
+/// its thread still blocked; work that answers in time is done.
 #[tokio::test]
 async fn a_walk_past_the_idle_deadline_is_not_waited_for() {
     let (release, wait) = std::sync::mpsc::channel::<()>();
     let idle = std::time::Duration::from_millis(20);
     let walked = super::off_the_executor(idle, move || wait.recv().is_ok()).await;
-    assert_eq!(walked, None);
+    assert_eq!(walked, super::Walked::Late);
     release.send(()).expect("the walk still waits");
+    let idle = std::time::Duration::from_secs(30);
+    let walked = super::off_the_executor(idle, || 7).await;
+    assert_eq!(walked, super::Walked::Done(7));
+}
+
+/// References that are not walked: each one to judge counts outside, none is listed, and those
+/// left out as named stay left out.
+#[test]
+fn references_not_walked_count_outside_and_keep_those_left_out() {
+    let named = json!({"ImagePaths":["a.png", 3, "b.png", "n".repeat(1025)]});
+    let unread = super::Named::of(&named).expect("a list").unread();
+    assert_eq!(unread.listed(), [] as [String; 0]);
+    assert_eq!((unread.more(), unread.outside()), (1, 3));
+}
+
+/// Once a walk of the session's references did not answer in time, no other is started: the
+/// references of each later request count outside at once, so a session waits one idle deadline
+/// at most, whatever the number of requests.
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_late_walk_the_session_walks_no_more() {
+    let idle = std::time::Duration::from_secs(30);
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-stall-test/project"));
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png", 4]}});
+
+    let first = call("first", "Run generate_image", "completed");
+    requests.note(&first, &tool);
+    let judged = requests.take(&first).expect("a request").judged(idle).await;
+    let request = requests.settle(judged);
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), ["refs/a.png"]);
+    assert_eq!((references.more(), references.outside()), (0, 1));
+
+    // What a walk past the deadline reports (`Walked::Late`).
+    let late = super::Judged {
+        request,
+        late: true,
+    };
+    let _ = requests.settle(late);
+    let second = call("second", "Run generate_image", "completed");
+    requests.note(&second, &tool);
+    let judged = requests
+        .take(&second)
+        .expect("a request")
+        .judged(idle)
+        .await;
+    assert!(!judged.late, "not walked, so not late");
+    let request = requests.settle(judged);
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), [] as [String; 0]);
+    assert_eq!((references.more(), references.outside()), (0, 2));
+}
+
+/// A name of exactly 1,024 bytes is judged: read below the session directory, where a name
+/// that long cannot exist, it counts outside; one byte more and it is left out, never read.
+#[cfg(unix)]
+#[test]
+fn a_name_of_exactly_the_bound_is_judged() {
+    let session = tempfile::tempdir().expect("a session directory");
+    let at_bound = judged(session.path(), &json!(["n".repeat(1024)]));
+    let references = at_bound.references().expect("a list");
+    assert_eq!((references.more(), references.outside()), (0, 1));
+    let past = judged(session.path(), &json!(["n".repeat(1025)]));
+    let references = past.references().expect("a list");
+    assert_eq!((references.more(), references.outside()), (1, 0));
 }
 
 /// The inputs fixtures 037 and 038 of the pinned spec record in their `provenance.json`
 /// (`conformance/tests/runtime/trace/`), replayed through the engine's own judgements: the
 /// records give the values those fixtures hold. Their session directory holds nothing on the
 /// machine; where it does, the references are not compared.
+#[cfg(unix)]
 #[test]
 fn the_spec_fixture_inputs_give_the_records_the_fixtures_hold() {
     let root = std::path::Path::new("/work/project");

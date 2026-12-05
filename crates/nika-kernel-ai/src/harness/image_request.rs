@@ -481,7 +481,7 @@ fn matched_prefix(text: &str, sent: &[&str]) -> usize {
         );
         for start in starts {
             let mut held = if start < right {
-                (right - start).min(own.get(start - left).copied().unwrap_or(0))
+                (right - start).min(z_at(&own, start - left))
             } else {
                 0
             };
@@ -503,15 +503,15 @@ fn matched_prefix(text: &str, sent: &[&str]) -> usize {
 
 /// The Z-array of `bytes`: at each position, how many bytes from there equal the first ones
 /// (the whole size at the first position).
-fn z_array(bytes: &[u8]) -> Vec<usize> {
-    let mut held = vec![0; bytes.len()];
+fn z_array(bytes: &[u8]) -> Vec<u32> {
+    let mut held = vec![0_u32; bytes.len()];
     if let Some(first) = held.first_mut() {
-        *first = bytes.len();
+        *first = narrow(bytes.len());
     }
     let (mut left, mut right) = (0, 0);
     for at in 1..bytes.len() {
         let mut common = if at < right {
-            (right - at).min(held.get(at - left).copied().unwrap_or(0))
+            (right - at).min(z_at(&held, at - left))
         } else {
             0
         };
@@ -519,7 +519,7 @@ fn z_array(bytes: &[u8]) -> Vec<usize> {
             common += 1;
         }
         if let Some(slot) = held.get_mut(at) {
-            *slot = common;
+            *slot = narrow(common);
         }
         if at + common > right {
             left = at;
@@ -527,6 +527,19 @@ fn z_array(bytes: &[u8]) -> Vec<usize> {
         }
     }
     held
+}
+
+/// A Z-array value held in 32 bits, half the memory of a word. A text read here is one ACP
+/// frame's at most, far below `u32::MAX` bytes; a longer one would hold `u32::MAX`, which only
+/// makes a scan compare more bytes, never judge otherwise.
+fn narrow(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// The Z-array value at `at`, 0 past its end.
+fn z_at(held: &[u32], at: usize) -> usize {
+    held.get(at)
+        .map_or(0, |&value| usize::try_from(value).unwrap_or(usize::MAX))
 }
 
 /// `text` when it holds at most `max` bytes; otherwise its longest head that ends on a character

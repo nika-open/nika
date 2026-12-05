@@ -197,7 +197,10 @@ where
     pub(super) async fn send_tool_calls(&mut self, calls: Vec<HarnessToolCall>) {
         for call in calls {
             let request = match self.image_requests.take(&call) {
-                Some(taken) => Some(taken.judged(self.idle).await),
+                Some(taken) => {
+                    let judged = taken.judged(self.idle).await;
+                    Some(self.image_requests.settle(judged))
+                }
                 None => None,
             };
             let beat = HarnessEvent::ToolCallObserved {

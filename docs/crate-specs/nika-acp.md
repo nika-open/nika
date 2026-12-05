@@ -695,13 +695,18 @@ on `session/new`, when it is absolute; under a relative one every reference
 counts outside. The client keeps the references as named while the call is
 open, at most the first 64, a string longer than 1,024 bytes counted instead,
 and judges them when the request is sent and its record written, on a
-blocking thread (`spawn_blocking`): each lexically, then each of its
-components below the session directory, those a later `..` drops included,
-read with `symlink_metadata`. A symbolic link, or a read that fails for any
-reason but the path's absence, counts the reference outside and stops its
-walk. Nothing above the session directory is read, and no reference is ever
-opened, read or followed. When the blocking task does not complete, no path
-is listed and every reference it was to judge counts outside.
+thread of its own within the session's idle deadline: each lexically, then
+each of its components below the session directory, those a later `..`
+drops included, read with `symlink_metadata`. A symbolic link, or a read
+that fails for any reason but the path's absence, counts the reference
+outside and stops its walk. Nothing above the session directory is read,
+and no reference is ever opened, read or followed. When the walk does not
+answer within the deadline (a mount that never answers), nothing waits for
+its thread, neither the session, nor the runtime as it shuts down, nor the
+process as it exits. No path is listed then, and every reference it was to
+judge counts outside, those it had judged already included. The session
+then walks no more: the references of its later requests count outside the
+same way, so it waits one deadline at most.
 
 ## 8 · Non-goals (P3)
 

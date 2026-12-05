@@ -74,10 +74,11 @@ within 32,768 bytes and an id within 256, a text the bound cut ending with `…`
 three reference keys all `null` or all present on a recognizer that reads
 references (at most 16 paths of at most 512 bytes), and the whole record
 within 262,144 bytes; anything else is withheld whole as `***`. Its text is
-never folded, cut or digested: every hit of every run secret, whatever its length, as written,
-JSON-escaped and across line feeds (`hits::find`), and, when the kernel's bound
-cut the text, the longest tail before its `…` that is the head of a secret from
-4 bytes (line feeds between its bytes included), are merged and masked once.
+never folded, cut or digested: every hit of every run secret, whatever its
+length, as written, JSON-escaped and across line feeds (`hits::find`), and,
+when the kernel's bound cut the text, the longest tail before its `…` that is
+the head of a secret from 4 bytes (line feeds between its bytes included), are
+merged and masked once.
 Nothing cuts the masked text after. Each session path in `references` is
 masked by the same rule, its hits merged, and never cut: a masked path may be
 longer than 512 bytes. The id is masked as the `tool_call_id` field is, so the

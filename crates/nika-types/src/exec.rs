@@ -699,6 +699,17 @@ mod tests {
         );
     }
 
+    /// BSD `-f` takes its operand as a start path even when it opens with
+    /// `-`, the case the option exists for: without the operand consumed
+    /// with it, `-x/../..` would end the walk as an expression word.
+    #[test]
+    fn find_takes_the_operand_of_f_as_a_start_path_even_when_it_opens_with_a_dash() {
+        assert_eq!(
+            recursive_delete_refusal("find", &["-f", "-x/../..", "-delete"]),
+            Some(deletes("find", "-x/../.."))
+        );
+    }
+
     /// The start paths end where the expression begins: at a word that
     /// opens with `-`, at `(` or at `!`. A path inside the expression
     /// (`-newer /etc/passwd`) is no start path, and find itself rejects a

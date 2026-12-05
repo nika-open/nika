@@ -328,15 +328,15 @@ async fn a_for_each_fan_out_shares_one_session_and_its_calls_wait_their_turn() {
     let in_flight = Arc::new(AtomicUsize::new(0));
     let most = Arc::new(AtomicUsize::new(0));
     let (now, peak) = (Arc::clone(&in_flight), Arc::clone(&most));
-    let server = scripted(move |seen| match seen.rpc_method() {
-        Some("tools/list") => listing(seen),
-        _ => {
-            let at = now.fetch_add(1, Ordering::SeqCst) + 1;
-            peak.fetch_max(at, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(100));
-            now.fetch_sub(1, Ordering::SeqCst);
-            json_reply(200, &text_result(seen, "ok"))
+    let server = scripted(move |seen| {
+        if seen.rpc_method() == Some("tools/list") {
+            return listing(seen);
         }
+        let at = now.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(at, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        now.fetch_sub(1, Ordering::SeqCst);
+        json_reply(200, &text_result(seen, "ok"))
     });
     let dir = approved_project("fan", &server);
     let sessions = server.rpc("initialize").len();

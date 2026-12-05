@@ -43,6 +43,21 @@ fn star_never_crosses_slash_or_colon() {
     assert!(bare.admits("plain"), "un-namespaced text only");
 }
 
+/// A `.` in an MCP tool name is an ordinary character, never a separator (spec 02): `mcp:files/*`
+/// and `mcp:files/files.*` admit `files.read`; the dotted glob admits only names that start
+/// with `files.`.
+#[test]
+fn a_dot_is_an_ordinary_character_of_a_tool_name() {
+    let server = wl(&["mcp:files/*"]);
+    assert!(server.admits("mcp:files/files.read"));
+    let dotted = wl(&["mcp:files/files.*"]);
+    assert!(dotted.admits("mcp:files/files.read"));
+    assert!(dotted.admits("mcp:files/files.write"));
+    assert!(!dotted.admits("mcp:files/read"));
+    assert!(!dotted.admits("mcp:files/filesXread"), "`.` is literal");
+    assert!(dotted.may_admit_prefixed("mcp:"));
+}
+
 #[test]
 fn double_star_crosses_separators() {
     let deep = wl(&["mcp:browser/**"]);

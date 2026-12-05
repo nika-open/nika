@@ -1,6 +1,10 @@
 # MCP servers — the registry, the approve step, the confinement
 
 A workflow reaches an MCP tool as `invoke: { tool: "mcp:<server>/<tool>" }`.
+The tool part holds only `A-Z a-z 0-9 _ - .`, the characters MCP recommends
+for a tool name, and no `/`: `mcp:files/files.read` names the tool
+`files.read`. A server may list a tool named outside that set; `nika mcp
+approve` pins it and says that no workflow can name it.
 Three things must be true before that task runs, in this order:
 
 1. the server is **declared** in `.nika/mcp_servers.json`;

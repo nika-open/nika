@@ -1,0 +1,9 @@
+- **An MCP tool name outside `[A-Za-z0-9_.-]` is refused at parse.** The tool
+  name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`, the characters
+  MCP recommends for a tool name, and no `/`. A dotted name is a name:
+  `mcp:files/files.read` calls the tool `files.read`, and `mcp:files/*` or
+  `mcp:files/files.*` in an `agent:` whitelist admits it. A reference such as
+  `mcp:files/café`, `mcp:files/search~v2` or `mcp:files/a/b` is refused at
+  parse, naming the reference and the set, where `nika check` passed it
+  before. A server may still list such a tool, and `nika mcp approve` pins it
+  and says that no workflow can name it.

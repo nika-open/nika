@@ -1052,6 +1052,8 @@ mod tests {
         assert!(validate_tool_ref("nika:read").is_ok());
         assert!(validate_tool_ref("nika:connectome/recall").is_ok());
         assert!(validate_tool_ref("mcp:db/query").is_ok());
+        // A dotted MCP tool name is a name: the `.` is one of its characters.
+        assert!(validate_tool_ref("mcp:files/files.read").is_ok());
         // ⭐ FLIPPED 2026-08-15. This line used to assert `is_ok()`, with
         // the comment « a second colon is the tool path's business ». That
         // was a design ASSERTION, not a requirement from any real tool, and
@@ -1078,6 +1080,10 @@ mod tests {
             "nika:read\n",
             " nika:read",
             "nika:read ",
+            // An MCP tool name holds `A-Z a-z 0-9 _ - .` only (spec 02).
+            "mcp:files/café",
+            "mcp:files/search~v2",
+            "mcp:files/a/b",
         ] {
             assert!(validate_tool_ref(bad).is_err(), "{bad:?} must be rejected");
         }
@@ -1099,11 +1105,17 @@ mod proptests {
             let clean = !s.starts_with(char::is_whitespace)
                 && !s.ends_with(char::is_whitespace)
                 && !s.bytes().any(|b| b < 0x20 || b == 0x7f);
+            let named = |tool: &str| {
+                !tool.is_empty()
+                    && tool
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            };
             let expected = clean && match s.split_once(':') {
-                Some(("nika", path)) => !path.is_empty(),
-                Some(("mcp", path)) => path
+                Some(("nika", path)) => !path.is_empty() && !path.contains(':'),
+                Some(("mcp", path)) => !path.contains(':') && path
                     .split_once('/')
-                    .is_some_and(|(srv, tool)| !srv.is_empty() && !tool.is_empty()),
+                    .is_some_and(|(srv, tool)| !srv.is_empty() && named(tool)),
                 _ => false,
             };
             prop_assert_eq!(ok, expected);

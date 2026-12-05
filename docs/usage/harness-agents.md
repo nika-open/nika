@@ -1258,7 +1258,8 @@ right after the call's row ([Reading the trace](#reading-the-trace)). It is
 the seat's own report, never proof of what the image model received, and it
 never enters the task's value (`.output`), so no later task's prompt
 receives it. Only three calls are read so: on `codex`, the call titled
-`Image generation` (its `revisedPrompt`, measured on codex-acp 1.13.1); on
+`Image generation` (its `revisedPrompt`, read from codex-acp's source and not
+yet measured); on
 `antigravity`, the call whose
 raw input names `TypeName: "image-generator"` (its `Prompt`, measured on
 1.5.22), and the call titled `Run generate_image` (its `Prompt` and its
@@ -1409,13 +1410,16 @@ never by the `task_retrying` frames before it:
   call names (its raw input's `ImagePaths`) that lie in the session's
   working directory, relative to it, at most 16 of at most 512 bytes each,
   each run secret in them masked. `references_more` counts those it leaves
-  out. `references_outside` counts the others: outside the directory, gone
+  out without counting them outside, among them every reference past the
+  64th the call names or longer than 1,024 bytes, which is never judged nor
+  read. `references_outside` counts the others: outside the directory, gone
   above it through a `..`, reached through a symbolic link below it (even
   one a later `..` steps back from, since the image tool resolves through
   it), behind a read that failed for another reason than the path's
-  absence, or not a path. A path is judged lexically, each component below
-  the directory read without following a link; it is never opened, read or
-  followed. All three
+  absence, or not a path. A path is judged lexically when the record is
+  written, each component below the directory read without following a
+  link; it is never opened, read or followed. The listed paths and the two
+  counts add up to the references the call names. All three
   are `null` for a recognizer that reads no references, or a call whose raw
   input holds no `ImagePaths` list. A call with no row (past the task's
   256 rows, or open when a pause stopped the read) has no request. A record

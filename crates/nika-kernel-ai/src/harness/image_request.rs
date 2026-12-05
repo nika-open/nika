@@ -3,8 +3,9 @@
 
 //! The text a seat reported for a call that made an image, and the reference images the call
 //! names when its recognizer reads them (spec 17 §Harness image requests): the seat's own report,
-//! never proof of the prompt its image model received, nor of the reference images it used. A recognizer bound to the seat's route (the harness client's, closed per
-//! minor) says which reported calls are image requests and which text a record keeps; every other
+//! never proof of the prompt its image model received, nor of the reference images it used. A
+//! recognizer bound to the seat's route (the harness client's, closed per minor) says which
+//! reported calls are image requests and which text a record keeps; every other
 //! call keeps its row alone ([`HarnessToolCall`]), and a row never holds a raw input.
 //!
 //! The text is RECEIVED text. It is judged whole against the prompts the engine sent on the
@@ -15,6 +16,8 @@
 //! let a guess of the secret be checked. Whatever records it masks the run's secrets in it, and
 //! in the call's id by a row's id rule, before any lane sees it. It stays in the trace and never
 //! enters a task's `.output`, where a later task's prompt would receive it.
+
+use std::collections::BTreeMap;
 
 use super::{HarnessToolCall, ToolCallStatus};
 
@@ -94,7 +97,10 @@ pub enum ImageReference {
 /// The reference images a call names that a request records: at most
 /// [`ImageReferences::MAX_LISTED`] session paths, each of at most
 /// [`ImageReferences::MAX_PATH_BYTES`] bytes, in the order the call names them, and the count of
-/// those it leaves out and of those outside the session directory.
+/// those it leaves out and of those outside the session directory. Only the first
+/// [`ImageReferences::MAX_JUDGED`] references a call names are judged, except one longer than
+/// [`ImageReferences::MAX_NAMED_BYTES`] as named: any other is counted with those left out,
+/// never outside, so the listed paths and the two counts add up to the references named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ImageReferences {
@@ -109,6 +115,12 @@ impl ImageReferences {
     /// The longest session path a record lists, in bytes as judged, before the mask; a longer one
     /// is left out.
     pub const MAX_PATH_BYTES: usize = 512;
+    /// The most references of a call that are judged, the first ones it names; no path of a later
+    /// one is read.
+    pub const MAX_JUDGED: usize = 64;
+    /// The longest reference that is judged, in bytes as named, before any lexical step; no path
+    /// of a longer one is read.
+    pub const MAX_NAMED_BYTES: usize = 1024;
 
     /// The references a call names, as judged, in its order.
     #[must_use]
@@ -129,19 +141,28 @@ impl ImageReferences {
         kept
     }
 
+    /// The same, with `unjudged` more references the call names that were not judged (past
+    /// [`Self::MAX_JUDGED`], or longer than [`Self::MAX_NAMED_BYTES`]): left out, never outside.
+    #[must_use]
+    pub const fn with_unjudged(mut self, unjudged: u64) -> Self {
+        self.more = self.more.saturating_add(unjudged);
+        self
+    }
+
     /// The session paths listed, in the order the call names them.
     #[must_use]
     pub fn listed(&self) -> &[String] {
         &self.listed
     }
 
-    /// How many session paths the list leaves out: past its 16th, or longer than 512 bytes.
+    /// How many references the list leaves out without counting them outside: session paths past
+    /// its 16th or longer than 512 bytes, and the references that were not judged.
     #[must_use]
     pub const fn more(&self) -> u64 {
         self.more
     }
 
-    /// How many references are not session paths.
+    /// How many judged references are not session paths.
     #[must_use]
     pub const fn outside(&self) -> u64 {
         self.outside
@@ -360,51 +381,126 @@ fn to_u64(n: usize) -> u64 {
 
 /// The lines of `text`, each ended by a line feed or the text's end (a final line feed ends the
 /// last line), each with its trailing spaces, tabs and carriage returns removed.
-fn trimmed_lines(text: &str) -> Vec<&str> {
+fn trimmed_lines(text: &str) -> impl Iterator<Item = &str> {
     text.split_terminator('\n')
         .map(|line| line.trim_end_matches([' ', '\t', '\r']))
-        .collect()
 }
 
 /// Whether one of `text`'s trimmed lines is not empty and its trimmed lines equal, in order, a
 /// run of whole consecutive trimmed lines of one of `sent` (spec 17 §Lines and bytes).
+///
+/// Each distinct trimmed line of `text` gets a number, in an ordered map (no hash a crafted text
+/// could make collide), and the run is searched (Knuth-Morris-Pratt) over the prompt's lines as
+/// numbers, a line `text` does not hold matching none: in the bytes of `text` and `sent` times
+/// the logarithm of the number of lines, never their product.
 fn line_aligned(text: &str, sent: &[&str]) -> bool {
-    let want = trimmed_lines(text);
-    want.iter().any(|line| !line.is_empty())
-        && sent.iter().any(|prompt| {
-            let have = trimmed_lines(prompt);
-            have.windows(want.len()).any(|run| run == want.as_slice())
+    let lines: Vec<&str> = trimmed_lines(text).collect();
+    if lines.iter().all(|line| line.is_empty()) {
+        return false;
+    }
+    let mut numbers: BTreeMap<&str, usize> = BTreeMap::new();
+    let want: Vec<usize> = (lines.iter())
+        .map(|line| {
+            let next = numbers.len();
+            *numbers.entry(*line).or_insert(next)
         })
+        .collect();
+    let fallback = fallbacks(&want);
+    sent.iter().any(|prompt| {
+        let mut held = 0;
+        for line in trimmed_lines(prompt) {
+            let number = numbers.get(line).copied();
+            while held > 0 && number != want.get(held).copied() {
+                held = fallback.get(held - 1).copied().unwrap_or(0);
+            }
+            if number == want.get(held).copied() {
+                held += 1;
+                if held == want.len() {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
+/// The Knuth-Morris-Pratt table of `run`: at each position, the length of the longest proper
+/// prefix of `run` that ends there.
+fn fallbacks(run: &[usize]) -> Vec<usize> {
+    let mut table = vec![0; run.len()];
+    let mut held = 0;
+    for (at, item) in run.iter().enumerate().skip(1) {
+        while held > 0 && run.get(held) != Some(item) {
+            held = table.get(held - 1).copied().unwrap_or(0);
+        }
+        if run.get(held) == Some(item) {
+            held += 1;
+        }
+        if let Some(slot) = table.get_mut(at) {
+            *slot = held;
+        }
+    }
+    table
 }
 
 /// The size in bytes of the longest prefix of `text` that one of `sent` holds byte for byte from
 /// the start of one of its lines (its start, or the byte after a line feed), ending on a
 /// character boundary of `text`: two texts that differ inside a character share its lead byte,
 /// never the character.
+///
+/// Linear in the bytes of `text` and each prompt: the Z-array of the text followed by the prompt
+/// gives, at each of the prompt's positions, how many bytes from there equal the text's first
+/// ones. Read only there and capped at the text's size, it needs no separator.
 fn matched_prefix(text: &str, sent: &[&str]) -> usize {
-    let whole = text;
-    let text = text.as_bytes();
     let mut best = 0;
     for prompt in sent {
-        let prompt = prompt.as_bytes();
+        if best == text.len() {
+            break;
+        }
+        let joined = [text.as_bytes(), prompt.as_bytes()].concat();
+        let held = z_array(&joined);
         let starts = std::iter::once(0).chain(
-            (prompt.iter().enumerate())
-                .filter(|(_, byte)| **byte == b'\n')
+            (prompt.bytes().enumerate())
+                .filter(|(_, byte)| *byte == b'\n')
                 .map(|(at, _)| at + 1),
         );
         for start in starts {
-            let rest = prompt.get(start..).unwrap_or_default();
-            let mut common = (text.iter().zip(rest)).take_while(|(a, b)| a == b).count();
-            while !whole.is_char_boundary(common) {
-                common -= 1;
-            }
-            best = best.max(common);
-            if best == text.len() {
-                return best;
-            }
+            let here = held.get(text.len() + start).copied().unwrap_or(0);
+            best = best.max(here.min(text.len()));
         }
     }
+    while !text.is_char_boundary(best) {
+        best -= 1;
+    }
     best
+}
+
+/// The Z-array of `bytes`: at each position, how many bytes from there equal the first ones
+/// (the whole size at the first position).
+fn z_array(bytes: &[u8]) -> Vec<usize> {
+    let mut held = vec![0; bytes.len()];
+    if let Some(first) = held.first_mut() {
+        *first = bytes.len();
+    }
+    let (mut left, mut right) = (0, 0);
+    for at in 1..bytes.len() {
+        let mut common = if at < right {
+            (right - at).min(held.get(at - left).copied().unwrap_or(0))
+        } else {
+            0
+        };
+        while bytes.get(common).is_some() && bytes.get(common) == bytes.get(at + common) {
+            common += 1;
+        }
+        if let Some(slot) = held.get_mut(at) {
+            *slot = common;
+        }
+        if at + common > right {
+            left = at;
+            right = at + common;
+        }
+    }
+    held
 }
 
 /// `text` when it holds at most `max` bytes; otherwise its longest head that ends on a character
@@ -602,6 +698,92 @@ mod tests {
     /// The largest record the kernel writes, a whole text and 16 paths of the longest whose every
     /// byte JSON escapes to 6, holds under 250,000 bytes: under the reader's bound, with room for
     /// the frame around it.
+    /// The judgements as spec 17 §Lines and bytes words them, compared run by run and byte by
+    /// byte: quadratic, kept here as the oracle of the linear ones.
+    fn line_aligned_by_the_letter(text: &str, sent: &[&str]) -> bool {
+        let want: Vec<&str> = trimmed_lines(text).collect();
+        want.iter().any(|line| !line.is_empty())
+            && sent.iter().any(|prompt| {
+                let have: Vec<&str> = trimmed_lines(prompt).collect();
+                have.windows(want.len()).any(|run| run == want.as_slice())
+            })
+    }
+
+    fn matched_prefix_by_the_letter(text: &str, sent: &[&str]) -> usize {
+        let mut best = 0;
+        for prompt in sent {
+            let starts = std::iter::once(0).chain(
+                (prompt.bytes().enumerate())
+                    .filter(|(_, byte)| *byte == b'\n')
+                    .map(|(at, _)| at + 1),
+            );
+            for start in starts {
+                let rest = prompt.as_bytes().get(start..).unwrap_or_default();
+                let mut common = (text.bytes().zip(rest))
+                    .take_while(|(a, b)| a == *b)
+                    .count();
+                while !text.is_char_boundary(common) {
+                    common -= 1;
+                }
+                best = best.max(common);
+            }
+        }
+        best
+    }
+
+    /// Every text and prompt of at most three characters over an alphabet with a line feed,
+    /// trailing whitespace and two characters that share their lead byte.
+    fn every_short_text() -> Vec<String> {
+        let alphabet = ['a', 'é', 'è', '\n', ' ', '\r'];
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..3 {
+            last = (last.iter())
+                .flat_map(|head| alphabet.iter().map(move |c| format!("{head}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn the_linear_judgements_agree_with_the_letter_of_the_spec() {
+        let all = every_short_text();
+        for first in &all {
+            for second in &all {
+                let (text, sent) = (first.as_str(), [second.as_str()]);
+                let pair = format!("{first:?} against {second:?}");
+                assert_eq!(
+                    line_aligned(text, &sent),
+                    line_aligned_by_the_letter(text, &sent),
+                    "verbatim, {pair}"
+                );
+                assert_eq!(
+                    matched_prefix(text, &sent),
+                    matched_prefix_by_the_letter(text, &sent),
+                    "prefix, {pair}"
+                );
+            }
+        }
+        let two = ["b\na", "a\n\u{e9}"];
+        assert!(line_aligned("a\n\u{e9}", &two) && !line_aligned("a\nb", &two));
+        assert_eq!(matched_prefix("a\n\u{e8}", &two), 2);
+    }
+
+    #[test]
+    fn a_long_prompt_of_short_lines_is_judged_in_linear_time() {
+        // One mebibyte of two-byte lines, sent back with one byte more: by the letter, every
+        // line start compares up to the whole text, about 10^11 byte comparisons.
+        let prompt = "a\n".repeat(512 * 1024);
+        let text = format!("{prompt}b");
+        let sent = [prompt.as_str()];
+        assert!(!line_aligned(&text, &sent));
+        assert_eq!(matched_prefix(&text, &sent), prompt.len());
+        let lines = "a\n".repeat(512 * 1024 - 1) + "b";
+        assert!(!line_aligned(&lines, &sent));
+        assert!(line_aligned(&"a\n".repeat(1024), &sent));
+    }
+
     #[test]
     fn the_largest_record_holds_under_the_bound_the_spec_names() {
         let control = "\u{1}";

@@ -1942,12 +1942,15 @@ impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessToolCall w
 pub fn nika_kernel_ai::harness::HarnessToolCall::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::ImageReferences
 impl nika_kernel_ai::harness::ImageReferences
+pub const nika_kernel_ai::harness::ImageReferences::MAX_JUDGED: usize
 pub const nika_kernel_ai::harness::ImageReferences::MAX_LISTED: usize
+pub const nika_kernel_ai::harness::ImageReferences::MAX_NAMED_BYTES: usize
 pub const nika_kernel_ai::harness::ImageReferences::MAX_PATH_BYTES: usize
 pub fn nika_kernel_ai::harness::ImageReferences::from_judged(references: impl core::iter::traits::collect::IntoIterator<Item = nika_kernel_ai::harness::ImageReference>) -> Self
 pub fn nika_kernel_ai::harness::ImageReferences::listed(&self) -> &[alloc::string::String]
 pub const fn nika_kernel_ai::harness::ImageReferences::more(&self) -> u64
 pub const fn nika_kernel_ai::harness::ImageReferences::outside(&self) -> u64
+pub const fn nika_kernel_ai::harness::ImageReferences::with_unjudged(self, unjudged: u64) -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::ImageReferences
 pub fn nika_kernel_ai::harness::ImageReferences::clone(&self) -> nika_kernel_ai::harness::ImageReferences
 impl core::cmp::Eq for nika_kernel_ai::harness::ImageReferences

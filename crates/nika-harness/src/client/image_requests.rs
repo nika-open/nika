@@ -17,9 +17,16 @@
 //! - `antigravity`, `antigravity.generate_image`: the call titled `Run generate_image`
 //!   (measured on 1.5.24, in a session opened with an agent profile, where the seat's agent
 //!   calls its image tool itself); its text is the raw input's `Prompt`, and its references are
-//!   the paths the raw input lists as `ImagePaths`, each judged against the session directory
-//!   (spec 17 §Session paths): lexically, a symbolic link or a failed read below it counting
-//!   outside, never opened. The last raw input the call reports decides both.
+//!   the paths the raw input lists as `ImagePaths`. The last raw input the call reports decides
+//!   both. On this route the title is read first: a call retitled so is read by this recognizer
+//!   alone, its request started over.
+//!
+//! References are kept as named while the call is open, at most
+//! `ImageReferences::MAX_JUDGED` of them, and judged against the session directory (spec 17
+//! §Session paths) when the request is sent and its record written, off the async executor:
+//! lexically, a symbolic link or a failed read below it counting outside, never opened. A
+//! reference past those, or longer than `ImageReferences::MAX_NAMED_BYTES`, is counted, never
+//! read.
 //!
 //! A text is read only from a call a recognizer recognizes, while it does: every other call
 //! keeps its row alone, the sizes of its raw values and never their content, and a raw output
@@ -106,16 +113,61 @@ fn names_the_image_subagent(input: &Value) -> bool {
     input.get("TypeName").and_then(Value::as_str) == Some(ANTIGRAVITY_SUBAGENT)
 }
 
-/// Each reference a raw input lists as `ImagePaths`, judged against the session directory
-/// `root`; `None` when it lists none (no `ImagePaths` array).
-fn references(input: &Value, root: Option<&Path>) -> Option<ImageReferences> {
-    let paths = input.get("ImagePaths").and_then(Value::as_array)?;
-    Some(ImageReferences::from_judged(paths.iter().map(
-        |path| match (path.as_str(), root) {
+/// The references a raw input lists as `ImagePaths`, kept as named until the request is sent:
+/// the first [`ImageReferences::MAX_JUDGED`], each to judge unless it is a string longer than
+/// [`ImageReferences::MAX_NAMED_BYTES`], and the count of the others, which are never judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Named {
+    /// The references to judge, in the order the call names them: `None` for one that is not a
+    /// string, which counts outside.
+    paths: Vec<Option<String>>,
+    /// The references not judged: past the first ones, or too long as named.
+    unjudged: u64,
+}
+
+impl Named {
+    /// What a raw input names as `ImagePaths`; `None` when it holds no such list.
+    fn of(input: &Value) -> Option<Self> {
+        let named = input.get("ImagePaths").and_then(Value::as_array)?;
+        let past = named.len().saturating_sub(ImageReferences::MAX_JUDGED);
+        let mut unjudged = u64::try_from(past).unwrap_or(u64::MAX);
+        let mut paths = Vec::new();
+        for reference in named.iter().take(ImageReferences::MAX_JUDGED) {
+            match reference.as_str() {
+                Some(path) if path.len() > ImageReferences::MAX_NAMED_BYTES => {
+                    unjudged = unjudged.saturating_add(1);
+                }
+                path => paths.push(path.map(str::to_owned)),
+            }
+        }
+        Some(Self { paths, unjudged })
+    }
+
+    /// The references judged against the session directory `root` (spec 17 §Session paths),
+    /// which reads the filesystem; with no root, each counts outside.
+    fn judge(&self, root: Option<&Path>) -> ImageReferences {
+        let judged = self.paths.iter().map(|path| match (path, root) {
             (Some(path), Some(root)) => session_path(root, path),
             _ => ImageReference::Outside,
-        },
-    )))
+        });
+        ImageReferences::from_judged(judged).with_unjudged(self.unjudged)
+    }
+
+    /// The same, off the async executor. When the walk does not complete, no path is listed and
+    /// each reference it was to judge counts outside.
+    async fn judged(self, root: Option<PathBuf>) -> ImageReferences {
+        if self.paths.is_empty() || root.is_none() {
+            return self.judge(root.as_deref());
+        }
+        let (count, unjudged) = (self.paths.len(), self.unjudged);
+        match tokio::task::spawn_blocking(move || self.judge(root.as_deref())).await {
+            Ok(references) => references,
+            Err(_) => {
+                ImageReferences::from_judged(std::iter::repeat_n(ImageReference::Outside, count))
+                    .with_unjudged(unjudged)
+            }
+        }
+    }
 }
 
 /// `reference` as spec 17 §Session paths judges it against the session directory `root`, both
@@ -203,18 +255,72 @@ enum Reading<'f> {
     Text(ImageRequestRecognizer, Option<&'f str>),
 }
 
+/// The request of a call still open, and the references its last raw input names.
+#[derive(Debug)]
+struct Open {
+    request: HarnessImageRequest,
+    named: Option<Named>,
+}
+
+impl Open {
+    fn new(call: &HarnessToolCall, recognizer: ImageRequestRecognizer) -> Self {
+        Self {
+            request: HarnessImageRequest::new(call, recognizer),
+            named: None,
+        }
+    }
+}
+
+/// A request as its call is sent: its references are judged when its record is written.
+#[derive(Debug)]
+pub(super) struct Taken {
+    request: HarnessImageRequest,
+    named: Option<Named>,
+    root: Option<PathBuf>,
+}
+
+impl Taken {
+    /// The request, its references judged now, off the async executor.
+    pub(super) async fn judged(self) -> HarnessImageRequest {
+        let Self {
+            mut request,
+            named,
+            root,
+        } = self;
+        if let Some(named) = named {
+            request.set_references(Some(named.judged(root).await));
+        }
+        request
+    }
+
+    /// The same, judged on the calling thread.
+    #[cfg(test)]
+    pub(super) fn judged_now(self) -> HarnessImageRequest {
+        let Self {
+            mut request,
+            named,
+            root,
+        } = self;
+        if let Some(named) = named {
+            request.set_references(Some(named.judge(root.as_deref())));
+        }
+        request
+    }
+}
+
 /// The session's image requests: the open ones, the prompts sent, and the requests sent.
 #[derive(Debug, Default)]
 pub(super) struct ImageRequests {
     /// The route's recognizer, when it has one.
     route: Option<Route>,
-    /// The session directory: the working directory the client opened the session in.
+    /// The session directory: the working directory the client opened the session in, when it
+    /// is absolute.
     root: Option<PathBuf>,
     /// Every prompt sent on the session, as sent, kept only on a route with a recognizer.
     sent: Vec<String>,
     /// The requests of calls still open, in the order they were recognized: at most one per
     /// call the session follows (`tool_calls::MAX_OPEN`).
-    open: Vec<HarnessImageRequest>,
+    open: Vec<Open>,
     /// The id of the first request sent.
     first: Option<String>,
     /// Whether a request with another id was sent too.
@@ -239,9 +345,10 @@ impl ImageRequests {
     }
 
     /// The session directory, the working directory the client opens the session in: the root
-    /// its requests' references are judged against.
+    /// its requests' references are judged against. A relative one is no root (its lexical form
+    /// could drop a `..` it starts with): every reference then counts outside.
     pub(super) fn open_in(&mut self, root: &Path) {
-        if self.recognizes() {
+        if self.recognizes() && root.is_absolute() {
             self.root = Some(root.to_path_buf());
         }
     }
@@ -258,42 +365,64 @@ impl ImageRequests {
         let Some(route) = self.route else {
             return;
         };
-        let at = (self.open.iter()).position(|open| open.tool_call_id() == call.tool_call_id());
+        let id = call.tool_call_id();
+        let at = (self.open.iter()).position(|open| open.request.tool_call_id() == id);
         let reading = route.read(call, fields);
         let recognizer = match (&reading, at) {
             (Reading::Not, Some(at)) => {
                 self.open.remove(at);
                 return;
             }
-            (Reading::Not | Reading::Silent, _) | (Reading::Request(_), Some(_)) => return,
+            (Reading::Not | Reading::Silent, _) => return,
             (Reading::Request(recognizer) | Reading::Text(recognizer, _), _) => *recognizer,
         };
-        let at = at.unwrap_or_else(|| {
-            self.open.push(HarnessImageRequest::new(call, recognizer));
-            self.open.len() - 1
-        });
-        let Some(request) = self.open.get_mut(at) else {
+        let kept = at
+            .and_then(|at| self.open.get(at))
+            .map(|open| open.request.recognizer());
+        let at = match (at, kept) {
+            (Some(_), Some(kept))
+                if kept == recognizer && matches!(reading, Reading::Request(_)) =>
+            {
+                return;
+            }
+            (Some(at), Some(kept)) if kept == recognizer => at,
+            // Another recognizer reads the call now (the title decides): it starts over.
+            (Some(at), _) => {
+                if let Some(open) = self.open.get_mut(at) {
+                    *open = Open::new(call, recognizer);
+                }
+                at
+            }
+            (None, _) => {
+                self.open.push(Open::new(call, recognizer));
+                self.open.len() - 1
+            }
+        };
+        let Some(open) = self.open.get_mut(at) else {
             return;
         };
         match reading {
             Reading::Text(_, Some(text)) => {
-                request.set_prompt(text, self.sent.iter().map(String::as_str));
+                open.request
+                    .set_prompt(text, self.sent.iter().map(String::as_str));
             }
-            Reading::Text(_, None) => request.clear_prompt(),
+            Reading::Text(_, None) => open.request.clear_prompt(),
             Reading::Not | Reading::Silent | Reading::Request(_) => {}
         }
-        if request.recognizer().reads_references()
+        if recognizer.reads_references()
             && let Some(input) = raw(fields, "rawInput")
         {
-            request.set_references(references(input, self.root.as_deref()));
+            open.named = Named::of(input);
         }
     }
 
-    /// The request `call` made, as the call is sent, at the call's last status; `None` when it
-    /// made none. Past the attempt's budget of request text, it records its size alone.
-    pub(super) fn take(&mut self, call: &HarnessToolCall) -> Option<HarnessImageRequest> {
-        let at = (self.open.iter()).position(|open| open.tool_call_id() == call.tool_call_id())?;
-        let mut request = self.open.remove(at);
+    /// The request `call` made, as the call is sent, at the call's last status, its references
+    /// still to judge; `None` when it made none. Past the attempt's budget of request text, it
+    /// records its size alone.
+    pub(super) fn take(&mut self, call: &HarnessToolCall) -> Option<Taken> {
+        let id = call.tool_call_id();
+        let at = (self.open.iter()).position(|open| open.request.tool_call_id() == id)?;
+        let Open { mut request, named } = self.open.remove(at);
         request.set_status(call.status());
         let kept = request.prompt().map_or(0, str::len);
         match self.recorded.checked_add(kept) {
@@ -308,7 +437,11 @@ impl ImageRequests {
         } else {
             self.first = Some(id.to_owned());
         }
-        Some(request)
+        Some(Taken {
+            request,
+            named,
+            root: self.root.clone(),
+        })
     }
 
     /// The id of the session's one request, when it sent exactly one.

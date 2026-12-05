@@ -322,7 +322,7 @@
       "cognition": "deterministicOnly",
       "compiler_version": "0.126.1",
       "skeleton": "classify-and-route",
-      "spec_pin": "f2a27e5043c971f68154c42fac32223fd3a329ee",
+      "spec_pin": "7570df80b0ffea93e897a646e7c89537be4f9963",
       "strategy": "skeleton",
       "suggested_file": null
     },

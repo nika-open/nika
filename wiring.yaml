@@ -447,7 +447,7 @@ capabilities:
   # crates/nika-runtime-laws/src/secret/image_requests/tests.rs
   - id: access.seat.antigravity.image-tool-requests
     kind: access-seat
-    declared_at: crates/nika-harness/src/client/image_requests.rs:51
+    declared_at: crates/nika-harness/src/client/image_requests.rs:58
     shipped_when: "--features access-harness"
     reachable_by: "nika run F with run.access: { via: antigravity, profile: draw }, whose agent calls generate_image"
     proven_by: rust
@@ -456,7 +456,7 @@ capabilities:
   # crates/nika-harness/src/client/image_requests/tests.rs
   - id: access.seat.image-request-verbatim
     kind: access-seat
-    declared_at: crates/nika-kernel-ai/src/harness/image_request.rs:371
+    declared_at: crates/nika-kernel-ai/src/harness/image_request.rs:395
     shipped_when: "--features access-harness"
     reachable_by: "nika run F --access codex or antigravity, with agent.images declared, then nika trace"
     proven_by: rust

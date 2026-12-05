@@ -128,6 +128,21 @@ fn every_run_secret_in_a_reference_path_is_masked_and_the_path_never_cut() {
     );
 }
 
+/// An image tool request whose raw input held no `ImagePaths` list reports none: its three
+/// reference keys are `null`, which the sink reads, and the record is journaled as written.
+#[test]
+fn an_image_tool_request_that_reported_no_references_is_journaled_as_written() {
+    let mut request = request(
+        ImageRequestRecognizer::AntigravityGenerateImage,
+        "call_1",
+        "a red paper boat",
+    );
+    request.set_references(None);
+    let original = request.record();
+    assert_eq!(original["references"], Value::Null);
+    assert_eq!(journaled(&[("api", PLANTED)], &original), original);
+}
+
 /// A record that holds no secret is journaled byte for byte as written, with secrets or none.
 #[test]
 fn a_record_without_a_secret_is_journaled_as_written() {

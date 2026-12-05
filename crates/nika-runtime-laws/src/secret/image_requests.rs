@@ -20,7 +20,7 @@
 //! 3. The hits are merged where they overlap or touch, and each merged range becomes `***`, once.
 //!
 //! Nothing cuts the masked text, so no secret the rule finds is halved after it. Each session path
-//! in `references` is masked by rule 1 and 3 alone (a path is never cut), and never cut either.
+//! in `references` is masked by rules 1 and 3 alone, and is never cut either.
 //! The call's id is masked as a row's (`tool_calls`) and an ask's decision's are, by the scrub of
 //! the `tool_call_id` field, so the request joins its row. `prompt_bytes`, `in_sent_prompt`,
 //! `verbatim`, `matched_prefix_bytes` and the reference counts keep what the kernel judged on the

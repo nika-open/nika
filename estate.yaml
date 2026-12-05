@@ -67,7 +67,7 @@ files:
   note: "ROADMAP.md:98 carries the same refresh-status.sh AUTO-GENERATED status block — a tool-maintained block inside an authored file"
 - path: "SPEC_PIN"
   class: authored-pin
-  sha256: 16e8a8aeed748d7f2eb612b9a99713c4e023c1e4b5a9d2d6e7591adc9028f20a
+  sha256: 2100475767c26c677c897a5a36e0dd1b181b82067cea640db61672621e043b69
   evidence: "its own header: 'Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.'"
 - path: "crates/nika-catalog/data/model-pricing.toml"
   class: generated
@@ -114,7 +114,7 @@ patterns:
 - glob: "crates/nika-pack/pack/**"
   class: pinned-copy
   match_count: 265
-  aggregate_sha256: 14b23523abd69760f5d77a32d15103fb442d39a598a3fd49e963f4ebb6b4065e
+  aggregate_sha256: c23ad6dbc31fbbecc35783941a9e15792bc51981ab36b257292944659bc2a023
   evidence: "crates/nika-pack/src/lib.rs:16 'The snapshot under pack/ is vendored by scripts/sync-pack.sh' — a byte-copy of the spec surface, never edited here"
   derivation:
     tool: "bash scripts/sync-pack.sh <nika-spec checkout at SPEC_PIN> — spec-pin-heal.yml advances the pin and pack together, and Diamond CI refuses any pack differing from spec@SPEC_PIN"
@@ -140,7 +140,7 @@ patterns:
 - glob: "crates/*/public-api.txt"
   class: generated
   match_count: 90
-  aggregate_sha256: 1b9d209730a1c7d3bef978a1a0b25e14b51072494d466cea37abfa5d661f5f6e
+  aggregate_sha256: cdc45b57c6843ebca158f6a2063c737e9017bd5ad6832afca0c47a5007cd7ee7
   evidence: ".github/workflows/public-api.yml 'diff each covered lib crate' byte-compares each snapshot against cargo public-api output; macOS renders differently, so snapshots regenerate FROM THE UBUNTU ARTIFACT (workflow comment)"
   derivation:
     tool: "cargo public-api -p <crate> --omit auto-trait-impls > crates/<crate>/public-api.txt (DEFAULT features · the CI job shape — all-features drags platform deps into the render · cargo-public-api 0.51.0 pinned · the public-api-actual CI artifact stays the judge)"
@@ -152,12 +152,12 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2653
-  aggregate_sha256: e35254e9f2f2e01156c894bf90f48846c1947f9ab68e4bc319710c8ed402ae87
+  aggregate_sha256: c5e7277033e52807d96ce1ca3f0e70a9b8f104ea0400a701968d8fc142d013d9
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
   match_count: 914
-  aggregate_sha256: 4ba62229581950e5573aec976a01cd5cbef387bc1919658398b7578b85e3006e
+  aggregate_sha256: b79f7c7a266f22e7e6b65fef4ceffd5c82677eea9bbb37d512df2d8ff24f51c5
   evidence: "crate-owned tests + fixtures under tests/ — written with the crate per gate discipline, no generation markers"
 - glob: "crates/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: 3b33656a2fb3172a06261d8576b13bcbdb05f3d954a3fc18de8adbfa0aecbd29
+  aggregate_sha256: 9eaafeb878d7debca15b08acb6677835a2179834be3f88c62dc91a5c65ff51c1
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -242,13 +242,13 @@ patterns:
 - glob: "changelog.d/**"
   class: authored
   match_count: 32
-  aggregate_sha256: dccf1fc6cfc9040c0bef8cc1133c9e57196149bb7933079adf19af4e36ff23e6
+  aggregate_sha256: 7c505c89cda0d93c440034d6afadb4684aac8db1cb9457cf1d2262e6f0765a10
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"
   class: authored
   match_count: 31
-  aggregate_sha256: e9b890c69173a8f4c51207fda3db4392fb0b5bc81ff330f05d6015f0e1cad0dc
+  aggregate_sha256: 92b04f2a0c684038fd17765668da341ead2cc784c7a0624311fa3998c7a17cba
   evidence: "root prose + config surface (README · DIAMOND · LICENSE · llms.txt · Cargo.toml · deny/clippy/cliff/typos toml · lefthook.yml · flake.nix · Dockerfile) — no generation markers at file heads; CHANGELOG.md · Cargo.lock · SPEC_PIN · ROADMAP.md excepted in files:"
 - glob: "**"
   class: authored

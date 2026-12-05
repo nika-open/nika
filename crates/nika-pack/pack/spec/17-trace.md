@@ -620,9 +620,9 @@ key is ever `null` but `prompt_bytes`, `matched_prefix_bytes`, `references`,
 | `status` | the call's last status, its row's |
 | `verbatim` | `true` when the text is verbatim in a prompt the engine sent on this session, whole lines of it (below); `false` otherwise, and when the call reported none. It never says that the text was the image prompt a workflow meant |
 | `matched_prefix_bytes` | the size in bytes of the longest prefix of the text that a prompt the engine sent on this session holds from the start of one of its lines (below); `0` when none does; `null` when the call reported none |
-| `references` | the reference images the call names that lie in the session directory, each as its session path (below), at most 16, in the order the call names them; `[]` when it names none there; `null` when its recognizer reads no references, or its raw input holds no `ImagePaths` list |
-| `references_more` | how many session paths `references` leaves out: those past its 16th, and those longer than 512 bytes as judged, before the mask; `null` when `references` is |
-| `references_outside` | how many reference images the call names that are not session paths (below); `null` when `references` is |
+| `references` | the judged reference images the call names that lie in the session directory, each as its session path (below), at most 16, in the order the call names them; `[]` when it names none there; `null` when its recognizer reads no references, or its raw input holds no `ImagePaths` list |
+| `references_more` | how many references the call names that `references` leaves out without counting them outside: the session paths past its 16th, those longer than 512 bytes as judged, before the mask, and every reference that is not judged (below); `null` when `references` is |
+| `references_outside` | how many judged reference images the call names that are not session paths (below); `null` when `references` is |
 
 Seven keys are judged on the whole text, as the harness sent it, before the
 bounds and the masking below: `prompt_bytes`, `in_sent_prompt`, `verbatim` and
@@ -685,6 +685,14 @@ taken lexically too, and neither it nor anything above it is read.
   to the session directory, its components joined by `/`, with no leading
   `./` and no trailing `/`. Every other reference, the session directory
   itself included, counts outside and is never written.
+- *Which are judged.* The producer judges the first 64 references the call
+  names, in order, except a string longer than 1,024 bytes as named (its
+  UTF-8 encoding, before any lexical step). Any other reference is not
+  judged: no path of it is read, it is never written, and it counts in
+  `references_more`, never in `references_outside`. The 16 and 512 bounds
+  apply to judged session paths alone. So, when `references` is not
+  `null`, its length, `references_more` and `references_outside` add up to
+  the number of references the call names.
 
 The producer reads nothing else of a reference: it never opens, reads or
 follows one.

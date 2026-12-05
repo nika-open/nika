@@ -593,9 +593,8 @@ fn spawn(
     if config.url.is_some() {
         return Err(PinError::Unsupported {
             server: config.name.clone(),
-            why: "it is a remote server: `nika mcp approve` reads and pins it, but the run's \
-                  remote MCP transport is not wired yet — only stdio (command/args) servers can \
-                  be reached today"
+            why: "it is a remote server, which the stdio connector never starts: it is reached \
+                  over Streamable HTTP (`nika mcp approve`, a run's MCP plane)"
                 .to_owned(),
         });
     }

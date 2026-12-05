@@ -169,8 +169,10 @@ invokes (`invoke: { tool: "mcp:<server>/<tool>" }`). The operator guide is
   set (else `NIKA-MCP-006`, no spawn) → live `tools/list` matches the pins
   (else `NIKA-MCP-003`, session dropped) → `tools/call` (an MCP `isError` is
   `NIKA-MCP-002` · a dead pipe is `NIKA-MCP-001` transient, the session is
-  reopened on the next call). One session per server per plane; the
-  registry + lockfile are read once, lazily. `tool_defs()` offers the
+  reopened on the next call). One session per server per run; a remote
+  entry reaches its server through what the run lent the plane (§6bis); the
+  registry + lockfile are read once, lazily, and a refusal of either names
+  the file relative to the project. `tool_defs()` offers the
   approved definitions (from the lockfile · no spawn) under their
   `mcp:<server>/<tool>` names to the agent universe.
 - **Stopping a call** (2026-10-12) — `McpToolPlane::call_until` watches the
@@ -205,12 +207,14 @@ is never trusted, whatever it calls itself) and in the allow-list
 since the macOS seatbelt keeps loopback under its deny. Any other server reads its price from the catalog table
 (`nika_catalog::MCP_TOOL_PRICES`, keyed by the catalog entry a server is
 bound to), which ships empty with no registry binding yet, so it reads
-unpriced. A bad ref or an unknown server reads unread (unknown server), an
+unpriced. A remote server reads unpriced as `McpReading::UnpricedRemote`, so
+that a refusal under a cap advises a price row for the server, never a local
+run. A bad ref or an unknown server reads unread (unknown server), an
 unreadable registry or lockfile unread (unreadable).
 
 ---
 
-## 6bis. Remote servers (ADR-158 · first step)
+## 6bis. Remote servers (ADR-158)
 
 - **`remote`** · a registry entry may name a server by `url`. Before any request it is checked
   (`NIKA-MCP-007`): `https`, or plain `http` on an exact loopback host; no other IP literal, no
@@ -219,18 +223,24 @@ unreadable registry or lockfile unread (unreadable).
   the MCP transport owns. `nika mcp approve` prints the endpoint before contacting it, and asks
   on a terminal (or needs `--yes`) when its host is loopback.
 - **`remote::session` · `remote::wire`** · the Streamable HTTP client at protocol revision
-  2025-11-25 only (any other answer, the legacy HTTP+SSE transport, a redirect at initialize is
-  `NIKA-MCP-001`). A 401 or 403, at initialize or on a call (an answer to a server request
+  2025-11-25 only (any other answer, a `400`, `404` or `405` at initialize, the legacy HTTP+SSE
+  transport, a redirect at initialize or a refused session id is `NIKA-MCP-001` and never
+  transient: the same request gets the same answer; an unreachable server or a server error at
+  the handshake stays transient). A 401 or 403, at initialize or on a call (an answer to a server request
   included), is `NIKA-MCP-001` and never transient. A refusal of the network boundary (the SSRF
   floor, the declared hosts, a connection's rules) carries the fetch's own code (`NIKA-SEC-004`,
   `005`, `017`, `018`) and is never transient. One session owns one I/O thread with a
   current-thread runtime and an injected client behind the kernel `HttpPostDyn` seam (approve
   builds a nika-http client bounded to the entry's host: SSRF floor, no redirects, no protocol
-  retries), and runs one request at a time. A reply is JSON or an SSE stream (`sse`, bounded);
+  retries, at most 16 MiB per answer), and runs one request at a time. A reply is JSON or an SSE stream (`sse`, bounded);
   a reply to a notification, an answer or the `DELETE` is read for its status only. A server
   `ping` is answered, every other server request gets `-32601`, at most 8 per call. Any other
-  failure after a call's request has left is `NIKA-MCP-002` and never transient. The session id
-  goes only to the URL that issued it; the session sends `DELETE` once when dropped.
+  failure after a call's request has left is `NIKA-MCP-002` and never transient; a call the
+  session's I/O thread never took was not sent and stays `NIKA-MCP-001`, transient. A call's
+  JSON-RPC error reaches the model, the events and the trace cut at 1024 characters, every
+  control and invisible character shown as U+FFFD. The session id goes only to the URL that
+  issued it, never to an event, a trace line or an error; the session sends `DELETE` once when
+  dropped.
 - **Pins** · `nika mcp approve` reads a server's `tools/list` over HTTP, paged by `nextCursor`
   (stdio too: at most 64 pages, 16 MiB and 1024 tools a listing, each entry checked as its page
   arrives, a repeated cursor refused, all `NIKA-MCP-002`). A tool name holds 1 to 128 code
@@ -241,8 +251,38 @@ unreadable registry or lockfile unread (unreadable).
   server's identity is its URL in normal form, and its tools pin their full definition (name,
   title, description, input and output schemas, annotations); a stdio server's pins and
   lockfile entries are unchanged.
-- **Not yet** · a run still refuses a remote server; the run's network boundary, the credential
-  of a connection-bound server and the echo scan of its definitions come in later steps.
+- **Run** · a plane serves one run at a time. Each run lends it its declared `permits.net.http` when
+  it starts (`McpPlane::with_run_hooks` · `McpRunScope`; a later run's scope replaces it, and the
+  end of the run withdraws it), and each remote session builds its own nika-http client from it (a
+  client's pooled connections are driven by the executor that opened them, so a shared client would
+  leave one session waiting on another's idle connection): the SSRF floor, that boundary on every
+  request (a host outside it is `NIKA-SEC-004` before any request, a loopback host not declared
+  exactly is `NIKA-SEC-005`), one attempt per request, no redirect followed, at most 16 MiB per
+  answer, an idle guard as long as a call's deadline. A plane lent no run refuses a remote server
+  before any request (`PinError::RunUnsupported`, as for a connection-bound server). One session per
+  server per run, opened on the first call; every connect verifies the served tools against the pins
+  first, within 60 s for the handshake and the whole listing, and a stopped call abandons a connect
+  under way (its session ends on a thread of its own); a remote connect that fails keeps its class
+  (an unreachable server may be retried, another revision never), while a stdio connect that fails
+  is never retried. Calls to one server wait their turn on its session, a `for_each` fan-out
+  included. A session the server ended fails that call (`NIKA-MCP-002`, never transient) and the
+  next call opens a new one. The run ends each session it opened, at its end and after a stop, a
+  failure or a refusal, all together, each with one `DELETE` bounded at 2 s, on a worker thread
+  started only when the run opened a session; a session a call still holds is waited for at most 3
+  s, then left to that call; a plane dropped with sessions left hands them to a blocking thread of
+  the executor. `connect_verified`, which pins on first contact, refuses a remote server: only `nika
+  mcp approve` pins one. Under a cost cap a remote call reads unpriced: a literal call refuses the
+  run before any task (`NIKA-1709`), any other call is refused before its request (`NIKA-1704`).
+- **Check** · `nika-check` reads each entry's `url`. A call that reaches a remote server (an
+  `invoke:` of one of its tools, an `agent:` whose whitelist may admit one) is a
+  `permits.net.http` effect on its host, judged as a literal fetch to that host is
+  (`NIKA-SEC-004`, `NIKA-AUTH-006` with no `permits:` block, `NIKA-SEC-005` on the floor);
+  `nika check --infer-permits` grants the host (never a host the SSRF floor refuses, a loopback
+  one included: a note says so); the trifecta counts every remote tool as egress whatever role
+  was declared for it, and as untrusted ingress, as every MCP tool. A call to a server bound to
+  a connection gets an advisory `mcp-connection` hint: a run refuses it.
+- **Not yet** · a connection-bound server is refused (`NIKA-MCP-001`) until its credential is
+  sent and its definitions pass the echo scan.
 
 ## 5. The 12 gates (readiness map)
 

@@ -703,6 +703,9 @@ pub(crate) struct ConfiguredServer {
     pub(crate) url: Option<String>,
     /// The project connection the entry names.
     pub(crate) connection: Option<String>,
+    /// The transport the entry declares, as the run's loader reads it; `None` for an entry the
+    /// loader refuses, which makes it refuse the whole registry.
+    pub(crate) kind: Option<nika_vocab::project::McpEntryKind>,
 }
 
 /// The servers `.nika/mcp_servers.json` names, read through the injected
@@ -743,12 +746,32 @@ fn parse_configured_servers(text: &str) -> BTreeMap<String, ConfiguredServer> {
                     let server = ConfiguredServer {
                         url: field("url"),
                         connection: field("connection"),
+                        kind: entry_kind(name, entry),
                     };
                     (name.clone(), server)
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The transport the registry entry `name` declares, by the one rule the run's loader applies
+/// ([`nika_vocab::project::mcp_entry_kind`]): `None` for an entry it refuses, a server id it does
+/// not admit included.
+fn entry_kind(name: &str, entry: &serde_json::Value) -> Option<nika_vocab::project::McpEntryKind> {
+    if !nika_vocab::project::is_mcp_server_id(name) {
+        return None;
+    }
+    let set = |key: &str| match entry.get(key) {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Array(items)) => !items.is_empty(),
+        Some(_) => true,
+    };
+    let fields: Vec<&str> = ["command", "url", "args", "network", "connection"]
+        .into_iter()
+        .filter(|field| set(field))
+        .collect();
+    nika_vocab::project::mcp_entry_kind(name, &fields).ok()
 }
 
 #[cfg(test)]

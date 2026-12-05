@@ -40,6 +40,7 @@
     )
 )]
 
+pub mod authored_schema;
 mod builtin_floor;
 mod builtin_shape;
 mod capacity;
@@ -57,6 +58,7 @@ mod rendered;
 mod scan;
 mod schema_lint;
 mod schema_paths;
+pub mod schema_typing;
 pub mod schema_value;
 pub mod settle;
 pub mod silent_literal;

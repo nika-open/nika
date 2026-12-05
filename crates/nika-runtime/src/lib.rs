@@ -151,7 +151,7 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
-pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpRunScope, McpUnread};
+pub use nika_verb_invoke::{McpPlane, McpPrice, McpReading, McpRunScope, McpTransport, McpUnread};
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
@@ -1224,7 +1224,11 @@ where
         #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
         let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
         connections::refuse_jail_reach(wf, &self.withheld, &jail_root, home.as_deref())?;
-        connections::refuse_mcp_beside_file(wf, &self.withheld)?;
+        // A remote MCP server runs in no local jail. The plane tells one apart by its registry
+        // entry's transport (`url`), as the check does; a server it cannot read counts, failing
+        // closed.
+        let remote = |server: &str| self.invoke.mcp_transport(server) == Some(McpTransport::Remote);
+        connections::refuse_mcp_beside_file(wf, &self.withheld, &remote)?;
         let secrets = connections::resolve_secrets_withholding(
             self.secrets.as_ref(),
             &wf.secrets,
@@ -1234,9 +1238,8 @@ where
         let credentials =
             connections::resolve_credentials(&*self.secrets, &self.connections, report);
         // A connection is bound only for the tasks the check listed (task id → connection).
-        let credential_tasks = (report.connections.connection_bindings.iter())
-            .map(|binding| (binding.task.clone(), binding.connection.clone()))
-            .collect();
+        let credential_tasks =
+            connections::fetch_connections(&report.connections.connection_bindings);
         Ok((secrets, credentials, credential_tasks))
     }
 

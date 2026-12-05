@@ -326,6 +326,7 @@ pub fn nika_mcp::dispatch::McpToolPlane::call_until(&self, call: &nika_kernel_ru
 pub fn nika_mcp::dispatch::McpToolPlane::lazy(project_dir: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn nika_mcp::dispatch::McpToolPlane::reading(&self, name: &str) -> nika_verb_invoke::mcp_reading::McpReading
 pub fn nika_mcp::dispatch::McpToolPlane::tool_defs(&self) -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
+pub fn nika_mcp::dispatch::McpToolPlane::transport(&self, server: &str) -> core::option::Option<nika_verb_invoke::mcp::McpTransport>
 pub fn nika_mcp::dispatch::McpToolPlane::with_connector(project_dir: impl core::convert::Into<std::path::PathBuf>, connector: alloc::boxed::Box<dyn nika_mcp::session::McpConnectDyn>) -> Self
 impl core::fmt::Debug for nika_mcp::dispatch::McpToolPlane
 pub fn nika_mcp::dispatch::McpToolPlane::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result

@@ -536,18 +536,17 @@ pub fn grant_reaches(permits: &nika_cap::Permits, map: &ConnectionMap) -> Vec<Co
     out
 }
 
-/// The project's MCP state files, beside the governing project file: the registry and the pins
-/// that decide how the check reads a remote server's tools (ADR-158 §6).
+/// The project's MCP files, beside the governing project file: the server registry and the pins
+/// (ADR-158 §6).
 pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins.json"];
 
 /// The `permits.fs.write` grants that cover a project file declaring connections, the governing
 /// one or one above it, as a file builtin writes or as an `exec:` jail binds (ADR-157): a run
 /// that rewrote it could drop a connection, or grant a workflow its credential, for every later
-/// run. The governing project's MCP registry and pins count too ([`MCP_STATE_FILES`]): a run that
-/// rewrote them could unbind a server from its connection or declare its tools inert, and
-/// disarm the private-read leg for every later check (ADR-158 §6). Spelled as the store rule
-/// reads a credential file (relative to the governing project's folder, absolute, `~/`, any
-/// letter case). One finding per file covered.
+/// run. A write grant over the governing project's MCP files ([`MCP_STATE_FILES`]) is refused
+/// too, as one over the project file is (ADR-158 §6). Spelled as the store rule reads a
+/// credential file (relative to the governing project's folder, absolute, `~/`, any letter
+/// case). One finding per file covered.
 #[must_use]
 pub fn project_write_reaches(
     permits: &nika_cap::Permits,
@@ -600,9 +599,8 @@ pub fn project_write_reaches(
                 STORE_CODE,
                 if MCP_STATE_FILES.contains(&file) {
                     format!(
-                        "permits.fs.write covers `{file}`, which decides how the check reads the \
-                         project's MCP servers beside its connections, and which no workflow \
-                         writes"
+                        "permits.fs.write covers `{file}`, one of the project's MCP files, \
+                         which no workflow writes, as the project file"
                     )
                 } else {
                     format!(

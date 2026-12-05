@@ -718,10 +718,8 @@ fn a_child_reaching_a_bound_server_is_refused() {
     );
 }
 
-/// The MCP registry and pins decide how the check reads a remote server beside the project's
-/// connections: a `permits.fs.write` grant that covers them is refused (`NIKA-AUTH-012`), as
-/// one over the project file is, since a run that rewrote them could unbind a server from its
-/// connection or declare its tools inert and disarm the private-read leg.
+/// A workflow write grant over the project's MCP files (`.nika/mcp_servers.json`,
+/// `.nika/mcp_pins.json`) is refused (`NIKA-AUTH-012`), as one over the project file is.
 #[test]
 fn a_write_grant_over_the_mcp_state_files_is_refused() {
     let source = "nika: w\npermits:\n  fs: { write: [\".nika/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke: { tool: \"nika:write\", args: { path: \".nika/notes.txt\", content: \"x\" } }\n";
@@ -733,8 +731,8 @@ fn a_write_grant_over_the_mcp_state_files_is_refused() {
     for state in [".nika/mcp_servers.json", ".nika/mcp_pins.json"] {
         assert!(
             refused.iter().any(|detail| detail.starts_with(&format!(
-                "permits.fs.write covers `{state}`, which decides how the check reads the \
-                 project's MCP servers"
+                "permits.fs.write covers `{state}`, one of the project's MCP files, which no \
+                 workflow writes, as the project file"
             ))),
             "{state}: {refused:?}"
         );

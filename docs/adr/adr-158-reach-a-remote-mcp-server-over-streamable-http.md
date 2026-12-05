@@ -571,8 +571,8 @@ New or amended, as the spec change (S1) records them:
   scans every text the server sends (§5). `nika mcp approve` names the binding before any
   request, asks on a terminal or needs `--yes`, and only then resolves the credential (§7).
 - **Beside it.** A child workflow binds no connection yet, so one that reaches a bound server is
-  refused at check (`NIKA-AUTH-012`). The MCP registry and pins are withheld from every write
-  beside a project file that declares a connection, at check and at run: rewriting them could
-  unbind a server or declare its tools inert.
+  refused at check (`NIKA-AUTH-012`). A workflow write grant over the project's MCP files
+  (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`), beside a project file that declares a
+  connection, is refused at check and withheld at run, as the project file is.
 - **Scope.** A connection is the operator's own key for a server they call. Nothing here is a
   hosted or managed service.

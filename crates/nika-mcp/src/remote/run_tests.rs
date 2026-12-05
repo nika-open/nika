@@ -704,9 +704,8 @@ fn ending_a_run_leaves_a_busy_session_to_its_call() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The plane reads the registry and the pins once, on first use, before any server starts,
-/// and decides from that snapshot for the whole run: a pins file or a registry rewritten
-/// afterwards changes nothing the run reads.
+/// The plane reads the registry and the pins once, before any server starts, and decides from
+/// that reading for the whole run.
 #[test]
 fn the_plane_reads_the_registry_and_pins_once_for_the_run() {
     let dir = project_at("snapshot", "https://mcp.example.com/mcp");

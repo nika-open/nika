@@ -350,8 +350,7 @@ impl WithheldStores {
             stores
                 .projects
                 .push(nika_builtin::WithheldFile::of(Path::new(file)));
-            // The MCP registry and pins beside it: a run that rewrote them could unbind a server
-            // from its connection or declare its tools inert for every later check (ADR-158 §6).
+            // The project's MCP files beside it are withheld, as the project file is (ADR-158 §6).
             for state in nika_vocab::project::MCP_STATE_FILES {
                 (stores.projects).push(nika_builtin::WithheldFile::of(&project_dir.join(state)));
             }

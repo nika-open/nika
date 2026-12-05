@@ -98,11 +98,12 @@ fn credential_name(name: &str) -> String {
 }
 
 /// Resolve, through the run's secret resolver, the credential of each connection the report
-/// binds, by connection name: only the connections the workflow names, once, at run start. A
-/// `file` credential resolves from the project file's directory. A credential that does not
-/// resolve stays unbound, and the task that names it fails before its request. The map is the
+/// binds to a fetch, by connection name: only the connections the workflow names, once, at run
+/// start. A `file` credential resolves from the project file's directory. A credential that does
+/// not resolve stays unbound, and the task that names it fails before its request. The map is the
 /// run's credentials, apart from its secrets: the masker and the transport see both, a template
-/// only the secrets.
+/// only the secrets. A remote MCP server's binding resolves nothing: the run sends such a server
+/// no credential yet, so it does not read one.
 pub(crate) fn resolve_credentials(
     resolver: &dyn nika_secret::WorkflowSecretResolver,
     map: &ConnectionMap,
@@ -110,6 +111,7 @@ pub(crate) fn resolve_credentials(
 ) -> BTreeMap<String, Value> {
     let mut credentials = BTreeMap::new();
     let named: BTreeSet<&str> = (report.connections.connection_bindings.iter())
+        .filter(|binding| binding.server.is_none())
         .map(|binding| binding.connection.as_str())
         .collect();
     let project_dir = map
@@ -1114,5 +1116,65 @@ mod tests {
         for task in [Some("unseen"), Some("other"), None] {
             assert!(bind(task).unwrap().is_none(), "{task:?}");
         }
+    }
+
+    /// A remote MCP server's binding resolves no credential: the run sends such a server none
+    /// yet, so it never reads the store. A fetch's binding still does.
+    #[test]
+    fn only_a_fetch_binding_resolves_its_credential() {
+        use nika_vocab::secret::SecretRef;
+        struct Answers(std::sync::Mutex<Vec<String>>);
+        impl nika_secret::WorkflowSecretResolver for Answers {
+            fn resolve(
+                &self,
+                name: &str,
+                _: &SecretRef,
+            ) -> Result<String, nika_secret::SecretResolveError> {
+                (self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner))
+                .push(name.to_owned());
+                Ok("key-0123456789".to_owned())
+            }
+        }
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_T }\n    http: { header: \"X-T\" }\n  search:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: env, key: SEARCH_T }\n    mcp: { header: \"Authorization\", scheme: \"Bearer\" }\n";
+        let map = ConnectionMap::from_project(
+            "./nika.yaml",
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let wf = nika_schema::parse(
+            "nika: w\npermits:\n  net: { http: [\"api.example.com\", \"mcp.example.com\"] }\n  tools: [\"nika:fetch\", \"mcp:search/query\"]\ntasks:\n  f:\n    invoke: { tool: \"nika:fetch\", args: { connection: api, path: \"/x\", mode: raw } }\n  s:\n    invoke: { tool: \"mcp:search/query\" }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let registry = r#"{"mcp_servers_format":1,"servers":{"search":{"url":"https://mcp.example.com/mcp","connection":"search"}}}"#;
+        let report = nika_check::check_composed_connected(
+            &wf,
+            "w.nika",
+            &mut |path: &str| match path {
+                ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+                other => Err(format!("absent: {other}")),
+            },
+            &map,
+        );
+        assert!(report.is_clean(), "{:?}", report.findings);
+        assert_eq!(report.connections.connection_bindings.len(), 2);
+        let answers = Answers(std::sync::Mutex::default());
+        let credentials = super::resolve_credentials(&answers, &map, &report);
+        assert_eq!(
+            credentials.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["api"]
+        );
+        assert_eq!(
+            answers
+                .0
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1,
+            "the MCP server's store is never read"
+        );
     }
 }

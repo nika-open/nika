@@ -60,8 +60,8 @@ pub enum RunState {
     /// Every task settled and the typed outputs held (`workflow_completed`).
     Succeeded,
     /// A task failed, the budget stopped the run, an output broke its
-    /// declared type, or the runtime refused before any task
-    /// (`workflow_failed`).
+    /// declared type, or the runtime refused the run: before any task ran,
+    /// or because a guarded file changed during the run (`workflow_failed`).
     Failed,
     /// The run awaits a human's answer (`workflow_paused`) — an obligation,
     /// never a verdict; the same run resumes.
@@ -147,8 +147,9 @@ pub enum RunCause {
     /// was counted (an `mcp:` call in flight was told to cancel), the
     /// unstarted tasks were cancelled.
     Operator,
-    /// The runtime refused the run before any task (no access path · an
-    /// unsatisfied pin · a missing input).
+    /// The runtime refused the run: before any task ran (no access path · an
+    /// unsatisfied pin · a missing input), or because a guarded file (a
+    /// project file or an MCP state file) changed during the run (NIKA-1713).
     Refused,
 }
 

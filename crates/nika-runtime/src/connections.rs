@@ -550,10 +550,13 @@ pub(crate) fn refuse_jail_reach(
             Some(home) => nika_cap::expand_home_grant(grant, home),
             None => grant.clone(),
         };
-        let Some(prefix) = nika_cap::jail_prefix(&expanded) else {
+        // The jail joins a relative grant under the root before it takes the literal prefix, so
+        // a grant with none of its own (`**`, `*.txt`) binds the root.
+        let joined = root.join(&expanded).display().to_string();
+        let Some(prefix) = nika_cap::jail_prefix(&joined) else {
             continue;
         };
-        let bound = nika_builtin::WithheldFile::of(&root.join(prefix));
+        let bound = nika_builtin::WithheldFile::of(Path::new(prefix));
         let bound = bound.path().display().to_string().to_lowercase();
         let bound = bound.trim_end_matches('/');
         if stores.environ() && nika_cap::binds_proc(bound) {
@@ -1112,6 +1115,44 @@ mod tests {
         assert!(
             super::refuse_jail_reach(&out, &stores, &root, None).is_ok(),
             "a folder beside it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A write grant with no literal prefix of its own (`**`, `*.txt`) binds the run root itself,
+    /// as the jail joins it under the root before it takes the prefix: beside a project file that
+    /// declares a connection at that root, the run is refused.
+    #[test]
+    fn a_write_grant_that_binds_the_root_beside_its_project_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-jail-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).expect("dirs");
+        let root = std::fs::canonicalize(&dir).expect("canonical");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        std::fs::write(root.join("nika.yaml"), project).expect("project file");
+        let stores = super::WithheldStores::around(&[root.as_path()]);
+        let workflow = |grant: &str| {
+            let yaml = format!(
+                "nika: w\npermits:\n  exec: [\"touch\"]\n  fs: {{ write: [\"{grant}\"] }}\ntasks:\n  t:\n    exec: {{ command: [\"touch\", \"out/a\"] }}\n"
+            );
+            nika_schema::parse(
+                &yaml,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("parses")
+        };
+        for grant in ["**", "*.txt"] {
+            let refused = super::refuse_jail_reach(&workflow(grant), &stores, &root, None);
+            let said = format!("{refused:?}");
+            assert!(
+                said.contains("CredentialStoreReached") && said.contains("nika.yaml"),
+                "{grant}: {said}"
+            );
+        }
+        assert!(
+            super::refuse_jail_reach(&workflow("out/**"), &stores, &root, None).is_ok(),
+            "a folder beside the project file"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

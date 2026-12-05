@@ -980,6 +980,17 @@ pub const NIKA_1712: NikaCode = NikaCode {
     slug: "runtime-value-bound",
 };
 
+/// NIKA-1713: The project file or an MCP state file a run started with changed while it ran
+/// (created, removed, rewritten, replaced, or given another hard link). The run's normal close
+/// settles `failed` with cause `refused` and this code; a run that ended earlier returns it
+/// instead. Engine wire form: it judges the run, never a task, so no spec-plane row exists for it.
+pub const NIKA_1713: NikaCode = NikaCode {
+    num: 1713,
+    category: Category::Runtime,
+    severity: Severity::Error,
+    slug: "runtime-guarded-file-changed",
+};
+
 /// NIKA-1800: No access path survives admission for the requested
 /// model (D-2026-08-04-N1) — every enumerated candidate was rejected,
 /// each with its witness (dimension + layer + teaching line · A-8).
@@ -1098,6 +1109,6 @@ pub const ALL: &[NikaCode] = &[
     NIKA_1304, NIKA_1305, NIKA_1401, NIKA_1402, NIKA_1403, NIKA_1404, NIKA_1405, NIKA_1406,
     NIKA_1501, NIKA_1502, NIKA_1503, NIKA_1504, NIKA_1505, NIKA_1601, NIKA_1602, NIKA_1603,
     NIKA_1604, NIKA_1605, NIKA_1700, NIKA_1701, NIKA_1702, NIKA_1703, NIKA_1704, NIKA_1705,
-    NIKA_1706, NIKA_1707, NIKA_1708, NIKA_1709, NIKA_1710, NIKA_1711, NIKA_1712, NIKA_1800,
-    NIKA_1801, NIKA_1802, NIKA_1803, NIKA_1804, NIKA_1805, NIKA_1806, NIKA_1807,
+    NIKA_1706, NIKA_1707, NIKA_1708, NIKA_1709, NIKA_1710, NIKA_1711, NIKA_1712, NIKA_1713,
+    NIKA_1800, NIKA_1801, NIKA_1802, NIKA_1803, NIKA_1804, NIKA_1805, NIKA_1806, NIKA_1807,
 ];

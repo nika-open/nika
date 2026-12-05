@@ -61,6 +61,7 @@ pub mod cost_choice;
 mod dispatch;
 mod emit_items;
 mod emit_task;
+mod guard;
 pub(crate) mod harness_seat;
 mod ledger;
 #[cfg(test)]
@@ -287,6 +288,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// The credential stores no workflow of this run reaches (ADR-157): the project's, set with
     /// the connections, or the root's for a child ([`Self::with_withheld`]).
     withheld: connections::WithheldStores,
+    /// The project and MCP files no run may change ([`Self::with_guarded_roots`]): set on a
+    /// door's root run only. `None` guards nothing.
+    guard: Option<guard::GuardedFiles>,
     /// Operator-supplied `vars:` values (`nika run --var key=value` · F4)
     /// — merged OVER the envelope defaults at run start, so an override
     /// wins and a `required: true` var without a default becomes
@@ -452,6 +456,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             secrets: Arc::new(nika_secret::NoSecrets),
             connections: connections::ConnectionMap::not_read(),
             withheld: connections::WithheldStores::default(),
+            guard: None,
             var_overrides: BTreeMap::new(),
             input_origins: BTreeMap::new(),
             resume_plan: resume::ResumePlan::new(),
@@ -693,6 +698,21 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_withheld(mut self, stores: connections::WithheldStores) -> Self {
         self.withheld = stores;
+        self
+    }
+
+    /// The roots whose project and MCP files no run may change: the project file (`nika.yaml`)
+    /// in every folder up from each root, the two MCP state files (`.nika/mcp_servers.json`,
+    /// `.nika/mcp_pins.json`) at each root and beside each project file found, and the project
+    /// file and the MCP state files at the top of each folder a `permits.fs.write` grant binds.
+    /// The run reads them as it starts and again at its terminal (its close, a pause, the
+    /// budget, the operator), once its MCP sessions have ended: a file created, removed,
+    /// rewritten, replaced or given another hard link fails it (`NIKA-1713`), its one terminal
+    /// frame settling `failed` · `refused`. A door sets them on its root run; a child run, inside
+    /// that run, is given none: a child's change to a file the root run guards fails the root run.
+    #[must_use]
+    pub fn with_guarded_roots(mut self, roots: &[&std::path::Path]) -> Self {
+        self.guard = Some(guard::GuardedFiles::around(roots));
         self
     }
 
@@ -1078,6 +1098,11 @@ where
     /// prologue — zero events, zero spend.
     /// Expression failures (NIKA-1702/1703) fail the TASK (cascade) ·
     /// they never abort the run.
+    /// [`RuntimeError::GuardedFileChanged`] (NIKA-1713) · a file
+    /// [`Self::with_guarded_roots`] guards changed while a run ran that a
+    /// schedule breach ended, its detail naming the breach's code. Every
+    /// terminal frame (the close · a pause · the budget · the operator)
+    /// settles the same code instead when a guarded file changed.
     pub async fn run(
         &self,
         wf: &RawWorkflow,
@@ -1085,10 +1110,12 @@ where
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) -> Result<RunOutcome, RuntimeError> {
+        // The project and MCP files the run starts with, read before anything of it runs.
+        let sealed = self.seal_guarded(wf);
         // The MCP plane reaches remote servers under this run's own boundary, lent afresh by
         // every run, and withdrawn when it ends.
         self.invoke.bind_mcp_run(self.mcp_scope.clone());
-        let outcome = self.run_admitted(wf, report, stamper, sink).await;
+        let ended = self.run_admitted(wf, report, &sealed, stamper, sink).await;
         // The run owns the sessions its MCP plane opened: each ends here, after a stop, a
         // failure or a refusal too, on a worker thread (a remote session ends with one
         // bounded request). A run whose future is dropped leaves them to the plane's drop.
@@ -1098,13 +1125,53 @@ where
         if let Some(room) = &self.image_room {
             room.drain_dropped().await;
         }
-        outcome
+        ended
+    }
+
+    /// The guarded files as this run starts: those [`Self::with_guarded_roots`] named, and the
+    /// project and MCP state files at the top of each folder the workflow's write grants bind.
+    /// Nothing without roots.
+    fn seal_guarded(&self, wf: &RawWorkflow) -> guard::SealedFiles {
+        let Some(files) = &self.guard else {
+            return guard::SealedFiles::default();
+        };
+        let (root, home) = self.jail_root();
+        let mounts = guard::write_mounts(wf, &root, home.as_deref());
+        files.clone().with_files(mounts).seal(&root)
+    }
+
+    /// The refusal of a run whose guarded files changed since it started (NIKA-1713), read at
+    /// the boundary that ends it, once the sessions its MCP plane opened have ended, so a server
+    /// it started has stopped writing; `ended_with` names the error the run ended with first.
+    /// `None` when none changed or the run guards none.
+    async fn guarded_change(
+        &self,
+        sealed: &guard::SealedFiles,
+        ended_with: Option<&str>,
+    ) -> Option<RuntimeError> {
+        if sealed.is_empty() {
+            return None;
+        }
+        // `run` ends the sessions once more, which finds none.
+        self.invoke.end_mcp_run().await;
+        sealed.refusal(ended_with)
+    }
+
+    /// The root and the operator home the exec jail binds from (`exec_sandbox_spec`).
+    fn jail_root(&self) -> (std::path::PathBuf, Option<String>) {
+        let root = (self.config.sandbox_root.clone())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
+        let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+        (root, home)
     }
 
     async fn run_admitted(
         &self,
         wf: &RawWorkflow,
         report: &CheckReport,
+        sealed: &guard::SealedFiles,
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) -> Result<RunOutcome, RuntimeError> {
@@ -1177,7 +1244,7 @@ where
                 &report.waves,
                 (&workflow_name, permits, &types),
                 &resolve_scope,
-                &run_ledger,
+                (&run_ledger, sealed),
                 &mut parked,
                 (&mut records, &mut ok, &mut cache_hits),
                 stamper,
@@ -1187,16 +1254,12 @@ where
         if let Some(outcome) = early {
             return Ok(outcome);
         }
-
-        Ok(self.close_run(
-            wf,
-            (records, ok, cache_hits),
-            bags,
-            &workflow_name,
-            &run_ledger,
-            stamper,
-            sink,
-        ))
+        let parts = (records, ok, cache_hits);
+        let closing = (&run_ledger, sealed);
+        let outcome = self
+            .close_run(wf, parts, bags, &workflow_name, closing, stamper, sink)
+            .await;
+        Ok(outcome)
     }
 
     /// ADR-158 §4 · a remote MCP server bound to a connection sends its credential on every
@@ -1236,11 +1299,7 @@ where
         connections::refuse_unread_projects(&self.withheld)?;
         connections::refuse_store_secrets(&wf.secrets, &self.withheld)?;
         // The root and the home the exec jail itself binds from (`exec_sandbox_spec`).
-        let jail_root = (self.config.sandbox_root.clone())
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
-        #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
-        let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+        let (jail_root, home) = self.jail_root();
         connections::refuse_jail_reach(wf, &self.withheld, &jail_root, home.as_deref())?;
         // A remote MCP server runs in no local jail. The plane tells one apart by its registry
         // entry's transport (`url`), as the check does; a server it cannot read counts, failing
@@ -1261,21 +1320,24 @@ where
         Ok((secrets, credentials, credential_tasks))
     }
 
-    /// The run's close (split out of `run` at the 100-line ratchet): resolve
-    /// `outputs:` before the terminal frame so a type failure fails the run,
-    /// scrub the map (it bypasses the event sink), stamp the terminal with
-    /// the ledger's snapshot on the kernel clock (#1247).
+    /// The run's close (split out of `run` at the 100-line ratchet): end the
+    /// MCP sessions and read the guarded files again (a change fails the run,
+    /// before any other verdict), resolve `outputs:` before the terminal frame
+    /// so a type failure fails the run, scrub the map (it never passes through
+    /// the event sink), stamp the terminal with the ledger's snapshot on the
+    /// kernel clock (#1247).
     #[allow(clippy::too_many_arguments)] // the run's close carries the run's parts
-    fn close_run(
+    async fn close_run(
         &self,
         wf: &RawWorkflow,
         (records, ok, cache_hits): (BTreeMap<String, DataflowTaskRecord>, bool, Vec<String>),
         bags: ValueBags<'_>,
         workflow_name: &str,
-        run_ledger: &ledger::RunLedger,
+        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) -> RunOutcome {
+        let changed = self.guarded_change(sealed, None).await;
         let mut outputs = resolve_outputs(wf, &records, bags);
         crate::secret::scrub_outputs(&mut outputs, &bags.guarded());
         let snapshot = run_ledger.snapshot_at(self.clock.now());
@@ -1285,7 +1347,7 @@ where
             &outputs,
             (&records, &unused),
             workflow_name,
-            ok,
+            (ok, changed.as_ref()),
             &snapshot,
             stamper,
             sink,
@@ -1321,7 +1383,7 @@ where
             &BTreeMap<String, nika_types::types::NikaType>,
         ),
         resolve_scope: &recover::ResolveScope<'_>,
-        run_ledger: &ledger::RunLedger,
+        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
         parked: &mut recover::ParkedRecoveries,
         (records, ok, cache_hits): (
             &mut BTreeMap<String, DataflowTaskRecord>,
@@ -1349,18 +1411,28 @@ where
                 );
             }
             let accumulators = (&mut *records, &mut *ok, &mut *cache_hits);
-            let early = self
+            let ended = self
                 .run_one_wave(
                     wave,
                     names,
                     resolve_scope,
-                    run_ledger,
+                    (run_ledger, sealed),
                     parked,
                     accumulators,
                     stamper,
                     sink,
                 )
-                .await?;
+                .await;
+            // A schedule breach ends the run without a terminal frame: a guarded file that
+            // changed meanwhile is the error, naming the breach's own code.
+            let early = match ended {
+                Ok(early) => early,
+                Err(err) => {
+                    let code = err.spec_code();
+                    let changed = self.guarded_change(sealed, Some(code.as_str())).await;
+                    return Err(changed.unwrap_or(err));
+                }
+            };
             if early.is_some() {
                 return Ok(early);
             }
@@ -1382,7 +1454,8 @@ where
     /// parked on a recovery or held waits · [`recover`]'s hold), the
     /// dispatch and its streamed settle, then the two early-exit
     /// boundaries — `Some(outcome)` returns the run NOW (a pause · the
-    /// budget boundary), `None` continues to the next wave. The
+    /// budget boundary, each refused instead when a guarded file
+    /// changed), `None` continues to the next wave. The
     /// wave-frozen view moves OUT for the wave (same-wave tasks never
     /// reference each other — checker law — and admission never releases
     /// a task beside one it waits on, so the pipelines read upstream
@@ -1400,7 +1473,7 @@ where
             &BTreeMap<String, nika_types::types::NikaType>,
         ),
         resolve_scope: &recover::ResolveScope<'_>,
-        run_ledger: &ledger::RunLedger,
+        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
         parked: &mut recover::ParkedRecoveries,
         (records, ok, cache_hits): (
             &mut BTreeMap<String, DataflowTaskRecord>,
@@ -1439,17 +1512,13 @@ where
         self.publish_inspect(records, run_ledger);
 
         if let Some(p) = paused {
-            let snapshot = run_ledger.snapshot_at(self.clock.now());
-            // The task the run paused at asks by pausing: its answer is not an unused one.
-            let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
-            unused.remove(&p.task);
-            let told = (&*records, &unused);
-            let settlement = emit_paused(workflow_name, &p, told, &snapshot, stamper, sink);
-            let mut outcome = RunOutcome::new(true, std::mem::take(records), BTreeMap::new());
-            outcome.cache_hits = std::mem::take(cache_hits);
-            outcome.paused = Some(p);
-            outcome.unused_answers = unused;
-            return Ok(Some(outcome.with_settlement(settlement)));
+            let named = (wf, workflow_name);
+            let closing = (run_ledger, sealed);
+            let held = (&mut *records, &mut *cache_hits);
+            let outcome = self
+                .end_at_pause(p, named, held, closing, stamper, sink)
+                .await;
+            return Ok(Some(outcome));
         }
 
         // The budget's boundary and the operator's (#1353): the run's terminal.
@@ -1466,6 +1535,7 @@ where
                 stamper,
                 sink,
             );
+            let changed = self.guarded_change(sealed, None).await;
             let outcome = abort::abort_unran(
                 wf,
                 workflow_name,
@@ -1473,13 +1543,43 @@ where
                 std::mem::take(cache_hits),
                 &self.prompt_answers,
                 &run_ledger.snapshot_at(self.clock.now()),
-                cancelled,
+                (cancelled, changed.as_ref()),
                 stamper,
                 sink,
             );
             return Ok(Some(outcome));
         }
         Ok(None)
+    }
+
+    /// The run's end at a human gate: its pause frame, or, when a guarded file changed, the
+    /// refusal that fails the run instead (its one terminal frame), which cannot resume.
+    async fn end_at_pause(
+        &self,
+        p: WorkflowPause,
+        (wf, workflow_name): (&RawWorkflow, &str),
+        (records, cache_hits): (&mut BTreeMap<String, DataflowTaskRecord>, &mut Vec<String>),
+        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
+        stamper: &mut dyn Stamper,
+        sink: &mut dyn EventSink,
+    ) -> RunOutcome {
+        let changed = self.guarded_change(sealed, None).await;
+        let snapshot = run_ledger.snapshot_at(self.clock.now());
+        // The task the run paused at asks by pausing: its answer is not an unused one.
+        let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
+        unused.remove(&p.task);
+        let told = (&*records, &unused);
+        let settlement = match &changed {
+            Some(changed) => {
+                settlement::emit_changed(workflow_name, changed, told, &snapshot, stamper, sink)
+            }
+            None => emit_paused(workflow_name, &p, told, &snapshot, stamper, sink),
+        };
+        let mut outcome = RunOutcome::new(true, std::mem::take(records), BTreeMap::new());
+        outcome.cache_hits = std::mem::take(cache_hits);
+        outcome.paused = changed.is_none().then_some(p);
+        outcome.unused_answers = unused;
+        outcome.with_settlement(settlement)
     }
 
     /// Resolve one wave's members, dispatch concurrently over the

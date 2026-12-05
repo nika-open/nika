@@ -683,12 +683,13 @@ projection does not promote a failed run or change its ledger.
 | NIKA-1707 | report's boundary lanes ≠ workflow bytes (run-start re-derivation of the pure permits-fit + trifecta subset, the trifecta over the child calls the report resolved (`CheckReport::composed_calls`; an `invoke: workflow:` call the report does not list for its task and target counts as unresolved, so a plain `check()` report never vouches for a child · fail-closed) · the fail-closed backstop for library embedders — a clean report over different bytes is not clean) |
 | NIKA-1708 | a `required: true` input reached `run` with neither `default:` nor `--var` (the admission preflight · issue #603 — refuses BEFORE the prologue, zero events zero spend; the CLI gauntlet speaks the same constructor) |
 | NIKA-1712 | a value the run builds crossed the bound a rehearsal room put on it (`Runtime::with_value_bound` · dataflow's `ValueBound`): the room's bound, never the language's |
+| NIKA-1713 | a project file (`nika.yaml`) or an MCP state file (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) that `Runtime::with_guarded_roots` guards was created, removed, rewritten, replaced or given another hard link while the run ran: up from each root, beside each project file found, and at the top of each folder a `permits.fs.write` grant binds. Read at run start and again at the run's terminal, once the MCP sessions have ended (a new modification time alone is no change, nor the same bytes saved again): the terminal frame (close · pause · budget · operator) settles `failed` · `refused` with the code instead of its own verdict, and a paused run so refused cannot resume. A launch refusal keeps its own error; a schedule breach after the run opened returns this error, naming the breach's code |
 
 NIKA-1700/1701/1707/1708 abort the RUN. NIKA-1702/1703/1712 inside a task pipeline
 fail THE TASK (cascade · the detail carries the code) — a
 **system** surface (a corrupt schedule · a report that does not match
 the bytes) or a LAUNCH refusal (the unsatisfied `required: true` input)
-aborts the run. Verb failures
+aborts the run. NIKA-1713 judges the run at its terminal, never a task. Verb failures
 are `TaskFailed` events carrying the verb's own `nika_code()` wire
 form; the timeout class surfaces the SPEC code `NIKA-TIMEOUT-001`.
 

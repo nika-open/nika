@@ -443,6 +443,9 @@ fn run_code_help(num: u16) -> &'static str {
         1712 => {
             "A value the rehearsal run built crossed its room's bound: a rehearsal vouches for nothing a run builds past what its room holds. The task that built it failed where it was built, and the room reports a data bound; the same workflow run outside a room has no such bound. Shrink the value this task builds, or run the workflow outside a rehearsal room, where no bound applies."
         }
+        1713 => {
+            "A run fails when its project file (`nika.yaml`) or an MCP state file (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) changed while it ran. The error names each file and how it changed. Review the change, then run again."
+        }
         _ => "Runtime error. Re-run `nika check`, then `nika explain` the exact code.",
     }
 }
@@ -1132,6 +1135,28 @@ mod tests {
         let help = run_code_help(1712);
         assert!(help.contains("crossed its room's bound"), "{help}");
         assert!(help.contains("Shrink the value this task builds"), "{help}");
+    }
+
+    /// A changed project or MCP state file states the rule, the files it covers, and what to do.
+    #[test]
+    fn a_changed_guarded_file_states_its_rule() {
+        let help = run_code_help(1713);
+        assert!(
+            help.starts_with("A run fails when its project file"),
+            "{help}"
+        );
+        for file in [
+            "`nika.yaml`",
+            "`.nika/mcp_servers.json`",
+            "`.nika/mcp_pins.json`",
+        ] {
+            assert!(help.contains(file), "{file}: {help}");
+        }
+        assert!(
+            help.ends_with("Review the change, then run again."),
+            "{help}"
+        );
+        assert_eq!(code_help(NIKA_1713), help);
     }
 
     /// NIK-275 · the harness codes the CLI points to name what the harness reported: a failed

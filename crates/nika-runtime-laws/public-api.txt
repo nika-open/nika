@@ -60,6 +60,8 @@ pub nika_runtime_laws::errors::RuntimeError::Dataflow(nika_dataflow::errors::Dat
 pub nika_runtime_laws::errors::RuntimeError::Decode
 pub nika_runtime_laws::errors::RuntimeError::Decode::message: alloc::string::String
 pub nika_runtime_laws::errors::RuntimeError::DirtyReport
+pub nika_runtime_laws::errors::RuntimeError::GuardedFileChanged
+pub nika_runtime_laws::errors::RuntimeError::GuardedFileChanged::detail: alloc::string::String
 pub nika_runtime_laws::errors::RuntimeError::MissingRequiredInputs
 pub nika_runtime_laws::errors::RuntimeError::MissingRequiredInputs::declared: alloc::vec::Vec<alloc::string::String>
 pub nika_runtime_laws::errors::RuntimeError::MissingRequiredInputs::missing: alloc::vec::Vec<alloc::string::String>

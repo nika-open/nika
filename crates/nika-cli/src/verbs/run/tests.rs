@@ -806,3 +806,56 @@ fn deterministic_stamps_keep_the_live_clock_off() {
     assert!(stamps_own_time("run: { entropy: none }\n"));
     assert!(stamps_own_time("run: { entropy: { seeded: 42 } }\n"));
 }
+
+/// A project or MCP state file that changed under a run that a schedule breach
+/// ended is the operator's to review: the error's own text and the ENVIRONMENT
+/// exit, like the launch refusals, never the contract-breach envelope; the
+/// outcome settles `failed` · `refused` with the error's code and message. A
+/// contract breach stays one.
+#[test]
+fn a_changed_guarded_file_is_an_operator_fix() {
+    use nika_event::settlement::{RunCause, RunState};
+    let detail = "`.nika/mcp_pins.json` was rewritten · the run's own error was NIKA-1701 · \
+                  review the change, then run again";
+    let changed = || super::RuntimeError::GuardedFileChanged {
+        detail: detail.to_owned(),
+    };
+    assert!(super::operator_can_fix(&changed()));
+    assert!(!super::operator_can_fix(&super::RuntimeError::DirtyReport));
+    let (code, outcome) = super::map_run_result(Err(changed()));
+    assert_eq!(code, exit::ENV);
+    assert!(!outcome.ok);
+    let settlement = &outcome.settlement;
+    assert_eq!(
+        (settlement.state, settlement.cause),
+        (RunState::Failed, RunCause::Refused)
+    );
+    let error = settlement
+        .error
+        .as_ref()
+        .expect("the refusal names its error");
+    assert_eq!(error.code, "NIKA-1713");
+    assert_eq!(error.message, format!("NIKA-1713 · {detail}"));
+    assert_eq!(error.task, None);
+}
+
+/// One exit for NIKA-1713 on both paths: a run whose terminal frame refused it
+/// because a guarded file changed exits ENVIRONMENT, as the same error out of
+/// `run` does; a run whose task failed keeps the WORKFLOW exit.
+#[test]
+fn a_changed_guarded_file_exits_the_environment_code_on_its_terminal_frame() {
+    use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
+    let settled = |cause: RunCause, code: &str| {
+        let error = SettlementError::new(code, format!("{code} · x"), None);
+        let settlement = RunSettlement::new(RunState::Failed, cause).with_error(Some(error));
+        super::RunOutcome::new(false, BTreeMap::new(), BTreeMap::new()).with_settlement(settlement)
+    };
+    let (settled_code, _) = super::map_run_result(Ok(settled(RunCause::Refused, "NIKA-1713")));
+    let returned = super::RuntimeError::GuardedFileChanged {
+        detail: "`nika.yaml` was created".to_owned(),
+    };
+    let (returned_code, _) = super::map_run_result(Err(returned));
+    assert_eq!((settled_code, returned_code), (exit::ENV, exit::ENV));
+    let (failed, _) = super::map_run_result(Ok(settled(RunCause::TaskFailed, "NIKA-EXEC-001")));
+    assert_eq!(failed, exit::WORKFLOW);
+}

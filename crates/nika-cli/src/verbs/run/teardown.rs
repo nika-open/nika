@@ -382,4 +382,26 @@ mod tests {
             "no `.nika/memory/` ⇒ no fold · nothing named · no custody probe"
         );
     }
+
+    /// A run refused because a guarded project or MCP state file changed
+    /// (NIKA-1713) settles `failed`: the failure lane attends its writes like
+    /// any failed run's, and its quarantine obligation stays.
+    #[test]
+    fn a_run_refused_for_a_changed_guarded_file_keeps_its_quarantine() {
+        use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
+        let wf = parsed(
+            "nika: q\npermits:\n  tools: [\"nika:write\"]\n  fs: { write: [\"**\"] }\ntasks:\n  \
+             a:\n    invoke: { tool: \"nika:write\", args: { path: \"one.txt\", content: \"1\" } }\n",
+        );
+        let mut written = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
+        // A nameless path reaches the lane's gate without moving a file.
+        written.output = serde_json::json!("/");
+        let error = SettlementError::new("NIKA-1713", "NIKA-1713 · `nika.yaml` was created", None);
+        let refused =
+            RunSettlement::new(RunState::Failed, RunCause::Refused).with_error(Some(error));
+        let records = BTreeMap::from([("a".to_owned(), written)]);
+        let outcome = RunOutcome::new(false, records, BTreeMap::new()).with_settlement(refused);
+        let fold = nika_dap::quarantine::attend(&wf, &outcome, None, &|_: &str| None);
+        assert!(fold.is_some(), "the refused run's writes are attended");
+    }
 }

@@ -33,8 +33,9 @@
 //! exchange, and nothing the destination NAME pointed to is ever opened.
 //! The write lane is judged on the file it lands on instead: a project file,
 //! under its own name or under another name the volume opens as one, is
-//! never written ([`FsBoundary::refuse_project_alias`], before the write and
-//! after a write that created the file).
+//! never written. The write lands in its folder's canonical path, judged by
+//! name and by device and inode before the write and after a write that
+//! created the file ([`FsBoundary::judge_landing`]).
 //!
 //! Declared gaps. What a pin covers is the backend's statement: the host
 //! backend's `O_NOFOLLOW` pins the FINAL component only · a swapped
@@ -49,7 +50,7 @@ use nika_kernel::io::fs::{
 };
 
 use crate::BuiltinFailure;
-use crate::permits::{FsAccess, FsBoundary, SEC_DENIED};
+use crate::permits::{FsAccess, FsBoundary, Landing, SEC_DENIED};
 
 /// The hard bound on the re-judge loop · a path that keeps resolving to a
 /// symlink past this many hops is a storm: refuse, never hang.
@@ -299,46 +300,46 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
     }
 }
 
-impl<F: FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
+impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
     /// Before a write: the coded refusal (flattened as every judged refusal
-    /// is) when `path` is a project file under any name; `true` when the
-    /// write creates the file.
-    async fn before_write(&self, path: &Path) -> Result<bool, FsError> {
+    /// is) when `path` is a project file under any name; otherwise where the
+    /// write lands.
+    async fn before_write(&self, path: &Path) -> Result<Landing, FsError> {
         (self.boundary)
-            .refuse_project_alias(self.inner, path)
+            .judge_landing(self.inner, path)
             .await
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
-    /// After a write that `created` the file: the coded refusal when the
-    /// created file is a project file under another name (removed first).
-    async fn after_write(&self, path: &Path, created: bool) -> Result<(), FsError> {
-        if !created {
-            return Ok(());
-        }
+    /// After the write landed: the coded refusal when it created a file no
+    /// workflow writes (removed first, while still the file judged).
+    async fn after_write(&self, path: &Path, landing: &Landing) -> Result<(), FsError> {
         (self.boundary)
-            .refuse_created_alias(self.inner, path)
+            .judge_landed(self.inner, path, landing)
             .await
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 }
 
-impl<F: FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
+impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     /// The atomic temp+rename lane replaces (never follows) a symlinked
-    /// destination, so no pin is needed. The file the write lands on is
-    /// judged beside the project file of its folder, before the write and
-    /// after a write that created it.
+    /// destination, so no pin is needed. The write lands in its folder's
+    /// canonical path, and the file it lands on is judged beside the project
+    /// file of that folder, before the write and after a write that created
+    /// it; an error of the write names the path as written.
     async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        let created = self.before_write(path).await?;
-        self.inner.write(path, contents).await?;
-        self.after_write(path, created).await
+        let landing = self.before_write(path).await?;
+        (self.inner.write(&landing.target, contents).await)
+            .map_err(|error| landing.spelled(error, path))?;
+        self.after_write(path, &landing).await
     }
 
     /// The exclusive write, judged as `write` is.
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        let created = self.before_write(path).await?;
-        self.inner.write_new(path, contents).await?;
-        self.after_write(path, created).await
+        let landing = self.before_write(path).await?;
+        (self.inner.write_new(&landing.target, contents).await)
+            .map_err(|error| landing.spelled(error, path))?;
+        self.after_write(path, &landing).await
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {

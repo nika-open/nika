@@ -464,12 +464,14 @@ credential. Each is closed, and the spec says the same:
   which can create a new project file there or rewrite a nested one that declares nothing; and a
   harness seat, which is not confined. `nika check` prints the origin each connection reaches
   before the run. The name rule folds letter case, Unicode included. `nika:write` and
-  `nika:edit` also judge a written file by its identity beside the project file, in every
-  project: a file named `nika.yaml` is refused by its name, and a file that is, by device and
-  inode, the project file of its folder or, while the project declares connections, a file
-  withheld from writing is refused before the write; a file such a write created is removed. A
-  volume that does not report a file's identity is judged by the name alone. The non-blocking
-  open of a project file uses the flag value of
+  `nika:edit` also judge a written file by its name and its identity beside the project file,
+  in every project: a file named `nika.yaml`, or `.nika/mcp_servers.json` or
+  `.nika/mcp_pins.json`, in any letter case and with trailing dots and spaces left out, is
+  refused by its name before any write. The write lands in its folder's canonical path, and a
+  file that is, by device and inode, the project file of that folder or, while the project
+  declares connections, a file withheld from writing or a connection's credential file is
+  refused before the write; a file such a write created is removed while its path still opens
+  it. The non-blocking open of a project file uses the flag value of
   the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets the code
   names; on any other target the file's type is still judged before and after the open, but a
   FIFO swapped in between would block the open there.

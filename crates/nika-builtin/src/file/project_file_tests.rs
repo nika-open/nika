@@ -2,9 +2,10 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! A builtin write never writes a project file, under its own name or under another name the
-//! volume opens as one, in every project (ADR-157): `nika:write` and `nika:edit` are judged on
-//! the file a write lands on, by its device and inode, against the project file of its folder and
-//! the files a project with connections keeps.
+//! volume opens as one, in every project (ADR-157): `nika:write` and `nika:edit` are judged by
+//! name before any write, then on the file a write lands on in its folder's canonical path, by
+//! its device and inode, against the project file of that folder, the files a project with
+//! connections keeps and the credential files it withholds.
 //!
 //! Proved over a private scratch directory on the host disk: through a test volume that opens a
 //! name ending in dots as the name without them, as some network and removable volumes do, and
@@ -177,29 +178,31 @@ fn args(value: serde_json::Value) -> Args {
     }
 }
 
-/// A write under a name the volume opens as the project file of its folder is refused in every
-/// project, by both write forms, and leaves nothing behind; a name the volume opens as another
-/// file is written.
+/// A name the volume opens as the project file of its folder (trailing dots or spaces, another
+/// letter case) is refused by its name before the write, in every project, by both write forms,
+/// and nothing is created; a name the volume opens as another file is written.
 #[tokio::test]
-async fn a_name_the_volume_opens_as_the_project_file_is_never_written() {
+async fn a_name_the_volume_opens_as_the_project_file_is_refused_before_the_write() {
     for connections in [true, false] {
         let scratch = Scratch::new();
         let fence = boundary(&scratch, connections);
         let judged = JudgedFs::new(&TrailingDots, &fence);
-        for overwrite in [true, false] {
-            let path = scratch.at("sub/nika.yaml.");
-            let call = json!({ "path": path, "content": "x", "overwrite": overwrite });
-            let refused = super::write(&judged, &args(call)).await;
-            assert!(
-                matches!(&refused, Err(failure) if failure.code == AUTH_STORE
-                    && failure.message.contains("the created file was removed")),
-                "connections {connections}, overwrite {overwrite}: {refused:?}"
-            );
-            assert_eq!(
-                scratch.names("sub"),
-                Vec::<String>::new(),
-                "nothing is left"
-            );
+        for name in ["sub/nika.yaml.", "sub/nika.yaml ", "sub/NIKA.YAML. ."] {
+            for overwrite in [true, false] {
+                let path = scratch.at(name);
+                let call = json!({ "path": path, "content": "x", "overwrite": overwrite });
+                let refused = super::write(&judged, &args(call)).await;
+                assert!(
+                    matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+                        && failure.message.contains("is a project file")),
+                    "{name:?} (connections {connections}, overwrite {overwrite}): {refused:?}"
+                );
+                assert_eq!(
+                    scratch.names("sub"),
+                    Vec::<String>::new(),
+                    "{name:?}: nothing is created"
+                );
+            }
         }
         let call = json!({ "path": scratch.at("sub/notes.md."), "content": "x" });
         let written = super::write(&judged, &args(call)).await;
@@ -210,17 +213,21 @@ async fn a_name_the_volume_opens_as_the_project_file_is_never_written() {
 }
 
 /// The project file of a folder keeps its bytes: `nika:write` and `nika:edit` are refused before
-/// the write, under its own name and under another name the volume opens as it, in every project.
+/// the write, under its own name, under a name the volume opens as it and under another name of
+/// the same file (a hard link), in every project.
 #[tokio::test]
 async fn the_project_file_of_a_folder_keeps_its_bytes_under_every_name() {
     for connections in [true, false] {
         let scratch = Scratch::new();
         scratch.put("sub/nika.yaml", b"nika: nested\n");
+        let linked = std::fs::hard_link(scratch.at("sub/nika.yaml"), scratch.at("sub/alias")); // seam-bypass-ok: test scratch.
+        linked.expect("HARNESS_INVALID: a second name of the project file");
         let fence = boundary(&scratch, connections);
         let judged = JudgedFs::new(&TrailingDots, &fence);
         for (name, said) in [
-            ("sub/nika.yaml.", "opens the same file as"),
+            ("sub/nika.yaml.", "is a project file"),
             ("sub/nika.yaml", "is a project file"),
+            ("sub/alias", "opens the same file as"),
         ] {
             let path = scratch.at(name);
             let write = json!({ "path": path, "content": "x" });
@@ -237,7 +244,7 @@ async fn the_project_file_of_a_folder_keeps_its_bytes_under_every_name() {
             }
             assert_eq!(scratch.bytes("sub/nika.yaml"), b"nika: nested\n", "{name}");
         }
-        assert_eq!(scratch.names("sub"), ["nika.yaml"]);
+        assert_eq!(scratch.names("sub"), ["alias", "nika.yaml"]);
     }
 }
 
@@ -257,7 +264,7 @@ async fn the_dispatcher_refuses_the_project_file_in_every_project() {
             Arc::new(crate::NoWorkflow),
         )
         .with_fs_boundary(boundary(&scratch, connections));
-        for name in ["sub/nika.yaml.", "sub/nika.yaml"] {
+        for name in ["sub/nika.yaml.", "sub/nika.yaml ", "sub/nika.yaml"] {
             let call = json!({ "path": scratch.at(name), "content": "x" });
             let answered = dispatcher
                 .execute(ToolCall::new("write", "nika:write", call))
@@ -265,69 +272,80 @@ async fn the_dispatcher_refuses_the_project_file_in_every_project() {
                 .expect("the call is routed");
             assert!(
                 answered.is_error && answered.content.starts_with("NIKA-AUTH-012 · "),
-                "{name} (connections {connections}): {}",
+                "{name:?} (connections {connections}): {}",
                 answered.content
             );
-            assert_eq!(scratch.names("sub"), Vec::<String>::new(), "{name}");
+            assert_eq!(scratch.names("sub"), Vec::<String>::new(), "{name:?}");
         }
     }
 }
 
-/// On a volume that opens another letter case of a name as the same file (macOS by default), a
-/// write of `NIKA.YAML` lands on the project file of its folder: refused in a project without
-/// connections, and nothing is left. On a volume that keeps letter case apart, the name is another
-/// file and is written.
+/// A project-file name in another letter case, Unicode included, is refused by its name on every
+/// volume, in a project without connections, and nothing is left.
 #[tokio::test]
-async fn another_letter_case_is_judged_by_the_file_it_opens() {
-    let scratch = Scratch::new();
-    scratch.put("sub/probe", b"");
-    let folds_case = scratch.at("sub/PROBE").exists();
-    let removed = std::fs::remove_file(scratch.at("sub/probe")); // seam-bypass-ok: test scratch.
-    removed.expect("HARNESS_INVALID: the probe is removed");
-    let fence = FsBoundary::unbounded();
-    let call = json!({ "path": scratch.at("sub/NIKA.YAML"), "content": "x" });
-    let written = super::write(&JudgedFs::new(&TokioFs, &fence), &args(call)).await;
-    if folds_case {
+async fn another_letter_case_is_refused_by_its_name_on_every_volume() {
+    for name in ["NIKA.YAML", "Nika.Yaml", "ni\u{212A}a.yaml"] {
+        let scratch = Scratch::new();
+        let fence = FsBoundary::unbounded();
+        let call = json!({ "path": scratch.at(&format!("sub/{name}")), "content": "x" });
+        let written = super::write(&JudgedFs::new(&TokioFs, &fence), &args(call)).await;
         assert!(
             matches!(&written, Err(failure) if failure.code == AUTH_STORE
-                && failure.message.contains("the created file was removed")),
-            "{written:?}"
+                && failure.message.contains("is a project file")),
+            "{name}: {written:?}"
         );
-        assert_eq!(scratch.names("sub"), Vec::<String>::new());
-    } else {
-        assert!(written.is_ok(), "{written:?}");
-        assert_eq!(scratch.names("sub"), ["NIKA.YAML"]);
+        assert_eq!(scratch.names("sub"), Vec::<String>::new(), "{name}");
     }
 }
 
-/// While a project declares connections, a file it keeps that does not exist yet (its MCP pins)
-/// is not created under another name the volume opens as it either; with nothing kept, the same
-/// write is an ordinary file's.
+/// A project's MCP files are refused by their name in every project, under a name the volume
+/// opens as one too, and nothing is created. While a project keeps a file, the file is refused by
+/// its folder and name the same way; with nothing kept, the same write is an ordinary file's.
 #[tokio::test]
 async fn a_kept_file_is_not_created_under_another_name() {
     let scratch = Scratch::new();
     scratch.dir(".nika");
-    let kept = vec![
-        WithheldFile::of(&scratch.at("nika.yaml")),
-        WithheldFile::of(&scratch.at(".nika/mcp_pins.json")),
-    ];
+    for fence in [FsBoundary::unbounded(), boundary(&scratch, true)] {
+        let judged = JudgedFs::new(&TrailingDots, &fence);
+        for name in [
+            ".nika/mcp_pins.json",
+            ".nika/MCP_PINS.JSON.",
+            ".nika/mcp_servers.json ",
+        ] {
+            let call = json!({ "path": scratch.at(name), "content": "{}" });
+            let refused = super::write(&judged, &args(call)).await;
+            assert!(
+                matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+                    && failure.message.contains("is named as `.nika/mcp_")),
+                "{name:?}: {refused:?}"
+            );
+        }
+    }
+    assert_eq!(
+        scratch.names(".nika"),
+        Vec::<String>::new(),
+        "nothing is created"
+    );
+    let kept = vec![WithheldFile::of(&scratch.at(".nika/state.json"))];
     let fence = FsBoundary::unbounded().keeping(kept);
-    let call = json!({ "path": scratch.at(".nika/mcp_pins.json."), "content": "{}" });
+    let call = json!({ "path": scratch.at(".nika/STATE.JSON."), "content": "{}" });
     let refused = super::write(&JudgedFs::new(&TrailingDots, &fence), &args(call.clone())).await;
     assert!(
         matches!(&refused, Err(failure) if failure.code == AUTH_STORE
-            && failure.message.contains("the created file was removed")),
+            && failure.message.contains("is named as")),
         "{refused:?}"
     );
     assert_eq!(scratch.names(".nika"), Vec::<String>::new());
     let open = FsBoundary::unbounded();
     let written = super::write(&JudgedFs::new(&TrailingDots, &open), &args(call)).await;
     assert!(written.is_ok(), "{written:?}");
-    assert_eq!(scratch.bytes(".nika/mcp_pins.json"), b"{}");
+    assert_eq!(scratch.names(".nika"), ["STATE.JSON"]);
 }
 
-/// A folder reached through a link is judged the same, and the file a refused write created there
-/// is removed as the write reached it.
+/// A folder reached through a link is judged in its canonical path: a credential file the
+/// boundary withholds is not written under a name the volume opens as it. A missing one, created
+/// by the write, is removed at the path the write landed on; an existing one is refused before
+/// the write and keeps its bytes.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_folder_reached_through_a_link_is_judged_the_same() {
@@ -335,13 +353,24 @@ async fn a_folder_reached_through_a_link_is_judged_the_same() {
     let linked = scratch.at("linked");
     let made = std::os::unix::fs::symlink(scratch.at("sub"), &linked);
     made.expect("HARNESS_INVALID: a linked folder");
-    let fence = FsBoundary::unbounded();
-    let call = json!({ "path": linked.join("nika.yaml."), "content": "x" });
-    let refused = super::write(&JudgedFs::new(&TrailingDots, &fence), &args(call)).await;
+    let withheld = vec![WithheldFile::of(&scratch.at("sub/token"))];
+    let fence = FsBoundary::unbounded().withholding(withheld, false);
+    let judged = JudgedFs::new(&TrailingDots, &fence);
+    let call = json!({ "path": linked.join("token."), "content": "x" });
+    let refused = super::write(&judged, &args(call.clone())).await;
     assert!(
         matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+            && failure.message.contains("created the credential file")
             && failure.message.contains("the created file was removed")),
         "{refused:?}"
     );
     assert_eq!(scratch.names("sub"), Vec::<String>::new());
+    scratch.put("sub/token", b"operator");
+    let refused = super::write(&judged, &args(call)).await;
+    assert!(
+        matches!(&refused, Err(failure) if failure.code == AUTH_STORE
+            && failure.message.contains("opens the credential file")),
+        "{refused:?}"
+    );
+    assert_eq!(scratch.bytes("sub/token"), b"operator");
 }

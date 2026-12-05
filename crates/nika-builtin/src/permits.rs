@@ -34,6 +34,8 @@ use crate::BuiltinFailure;
 
 mod project_file;
 
+pub(crate) use project_file::Landing;
+
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never
 /// fed back to an `agent:` model).

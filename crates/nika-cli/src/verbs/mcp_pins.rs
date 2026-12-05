@@ -418,8 +418,8 @@ pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
             if !unnamed.is_empty() {
                 let _ = write!(
                     text,
-                    "\n  pinned, but no workflow can name {}: the tool name of an `mcp:` \
-                     reference holds only `A-Z a-z 0-9 _ - .`",
+                    "\n  pinned; no workflow can name {}, and the engine offers it to no agent: \
+                     the tool name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`",
                     unnamed.join(", ")
                 );
             }
@@ -582,8 +582,8 @@ mod tests {
         assert!(out.text.contains("approved 2 tool(s)"), "{}", out.text);
         assert!(
             out.text.contains(
-                "pinned, but no workflow can name `café`: the tool name of an `mcp:` reference \
-                 holds only `A-Z a-z 0-9 _ - .`"
+                "pinned; no workflow can name `café`, and the engine offers it to no agent: the \
+                 tool name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`"
             ),
             "{}",
             out.text

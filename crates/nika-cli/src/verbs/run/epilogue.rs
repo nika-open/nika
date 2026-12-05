@@ -341,7 +341,32 @@ pub(super) fn run_failure_envelope(view: &crate::RunView) -> String {
             .clone()
             .unwrap_or_else(|| "workflow failed".to_owned()),
     };
-    error_envelope_line(&message)
+    escape_hidden_json(error_envelope_line(&message))
+}
+
+/// Write DEL, the C1 controls and the format characters (a bidi override) in a JSON line as
+/// `\uXXXX` (#2058). `serde_json` escapes only the C0 controls, and a failed task's detail is
+/// run text: an exec's stderr reached the line with those raw. Serialized JSON holds none of
+/// them outside a string, and the escape parses back to the same character, so the line stays
+/// valid JSON with the same value.
+fn escape_hidden_json(line: String) -> String {
+    use std::fmt::Write as _;
+    let hidden = |c: char| c.is_control() || nika_display::render::is_format_char(c);
+    if !line.chars().any(hidden) {
+        return line;
+    }
+    let mut out = String::with_capacity(line.len() + 16);
+    for c in line.chars() {
+        if hidden(c) {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -951,6 +976,41 @@ mod tests {
         let empty = super::run_failure_envelope(&crate::RunView::new());
         let v: Value = serde_json::from_str(&empty).expect("fallback is JSON");
         assert_eq!(v["error"]["message"], json!("workflow failed"));
+    }
+
+    /// #2058 · the JSON failure line writes DEL, C1 controls and format characters as
+    /// `\uXXXX` (an astral one as its surrogate pair): the line holds none of them raw and
+    /// parses back to the same detail.
+    #[test]
+    fn run_failure_envelope_writes_hidden_characters_as_json_escapes() {
+        use nika_event::EventKind;
+        use nika_types::resource::{KeyValue, Value as Field};
+        let detail = "NIKA-EXEC-001 · exit 1 \u{7f}\u{9b}2J\u{202e}txt\u{e0041}";
+        let task = KeyValue::new("task", Field::String("build".to_owned()));
+        let mut view = crate::RunView::new();
+        view.apply(&crate::demo::bare_event(EventKind::TaskStarted, 1).with_field(task.clone()));
+        view.apply(
+            &crate::demo::bare_event(EventKind::TaskFailed, 2)
+                .with_field(task)
+                .with_field(KeyValue::new("detail", Field::String(detail.to_owned()))),
+        );
+        let line = super::run_failure_envelope(&view);
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || nika_display::render::is_format_char(c)),
+            "{line:?}"
+        );
+        assert!(
+            line.contains("\\u007f\\u009b2J\\u202etxt\\udb40\\udc41"),
+            "{line}"
+        );
+        let v: Value = serde_json::from_str(&line).expect("envelope is JSON");
+        assert_eq!(
+            v["error"]["message"],
+            json!(format!("task `build` failed — {detail}"))
+        );
+        assert_eq!(v["error"]["code"], json!("NIKA-EXEC-001"));
     }
 
     #[test]

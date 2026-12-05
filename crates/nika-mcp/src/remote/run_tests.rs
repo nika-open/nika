@@ -538,7 +538,7 @@ fn ending_a_run_waits_once_for_all_its_sessions() {
 /// slowly (3 s; the listing's own total bound is tested in `remote/tests.rs`):
 /// the call stops at once, unsent, while the half-open session ends on a
 /// thread of its own, its `DELETE` held by the server; the end of the run
-/// waits for neither.
+/// waits for neither, and that session still ends, with exactly one `DELETE`.
 #[test]
 fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
     let listings = AtomicUsize::new(0);
@@ -562,6 +562,7 @@ fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
         forward(seen)
     });
     let dir = approved_project("slow-listing", &server);
+    let before = deletes(&server);
     hold.store(true, Ordering::SeqCst);
     let plane = Arc::new(bound_plane(&dir));
     let stop = CancelCtx::new();
@@ -592,6 +593,15 @@ fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
         ending.elapsed() < Duration::from_secs(4),
         "{:?}",
         ending.elapsed()
+    );
+    // The half-open session was handed off, not dropped: once its slow page
+    // ends, it sends its own `DELETE`, and nothing sends a second.
+    wait_for(|| deletes(&server) > before);
+    drop(plane);
+    assert_eq!(
+        deletes(&server) - before,
+        1,
+        "the half-open session ends once"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -643,6 +653,12 @@ fn a_failed_connect_keeps_its_class() {
 /// server's session (a stopped call whose cancel the server never answers),
 /// then leaves that session to the call: the end returns within that wait,
 /// and the session ends once, when its call is done.
+///
+/// The 2.5 s floor holds because the call keeps the session for as long as
+/// its unanswered cancel notice may take (`NOTIFY_TIMEOUT`, 5 s), which is
+/// longer than the run's wait (`BUSY_SESSION_WAIT`, 3 s) by a margin: were
+/// the notice bound shorter, the call would release the session first and
+/// the end would return early.
 #[test]
 fn ending_a_run_leaves_a_busy_session_to_its_call() {
     let forward = answering(|seen| match seen.rpc_method() {

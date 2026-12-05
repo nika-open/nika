@@ -589,9 +589,11 @@ fn a_connect_ends_within_its_one_bound_however_its_listing_pages() {
         connect: Duration::from_secs(2),
         call: WAIT,
     };
+    // The bound starts inside `open_until`, before the handshake: the clock
+    // starts before it too, so a slow handshake never shortens `took`.
+    let started = std::time::Instant::now();
     let mut session = RemoteSession::open_until("scripted", &url, None, http(), bounds, None)
         .expect("the handshake");
-    let started = std::time::Instant::now();
     let err = session
         .tools_list()
         .expect_err("the connect's bound runs out");

@@ -51,7 +51,13 @@ fn shape_of(value: &serde_json::Value) -> String {
         Value::Null => "null".to_owned(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => format!("\"{}\"", s.replace(['\n', '\r'], " ")),
+        // Line breaks fold to spaces; every other control or format character is written as
+        // its code point, so a written path or a model's word in a row tail, a `said` line or
+        // a trace preview cannot drive the terminal (#2050).
+        Value::String(s) => format!(
+            "\"{}\"",
+            crate::render::escape_controls(&s.replace(['\n', '\r'], " "))
+        ),
         Value::Array(items) => format!("[{}]", items.len()),
         Value::Object(map) => {
             // Key names only (values stay in `peek`) — an array-valued
@@ -60,9 +66,15 @@ fn shape_of(value: &serde_json::Value) -> String {
             let mut keys: Vec<String> = map
                 .iter()
                 .take(4)
-                .map(|(k, v)| match v {
-                    Value::Array(items) => format!("{k}[{}]", items.len()),
-                    _ => k.clone(),
+                .map(|(k, v)| {
+                    // A key is run text too (a fetched body, an exec's JSON, a model's
+                    // object): folded and escaped like a string (#2050).
+                    let k =
+                        crate::render::escape_controls(&k.replace(['\n', '\r'], " ")).into_owned();
+                    match v {
+                        Value::Array(items) => format!("{k}[{}]", items.len()),
+                        _ => k,
+                    }
                 })
                 .collect();
             if map.len() > 4 {
@@ -119,6 +131,25 @@ mod tests {
 
     const PLAIN: Theme = Theme::new(false, false, false);
     const ASCII: Theme = Theme::new(false, true, false);
+
+    /// #2050 · a `nika:write` row's tail shows the path it wrote: an escape in that path is
+    /// written as a code point, and the tail holds no raw control character.
+    #[test]
+    fn an_output_tail_escapes_control_characters() {
+        let tail = output_tail(Some("\"out/\\u001b[2Jx.md\""), None, &PLAIN)
+            .expect("a string output has a tail");
+        assert!(tail.contains("\"out/\\u{1b}[2Jx.md\""), "{tail:?}");
+        assert!(!tail.chars().any(char::is_control), "{tail:?}");
+        assert_eq!(
+            summarize("\"ok\\u0007\\u202e done\\nnext\"", 60).as_deref(),
+            Some("\"ok\\u{7}\\u{202e} done next\""),
+            "a bell and a bidi override in a model's word, a line break folded"
+        );
+        // An object reads as its keys, and a key is run text as much as a value.
+        let keys = summarize("{\"\\u001b[2J\":1,\"rows\\u009b\":[1,2]}", 60);
+        assert_eq!(keys.as_deref(), Some("{\\u{1b}[2J, rows\\u{9b}[2]}"));
+        assert!(!keys.unwrap_or_default().chars().any(char::is_control));
+    }
 
     /// Objects read as their key set — array-valued keys carry `[N]`,
     /// values never leak into the shape (the design's one law).

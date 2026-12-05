@@ -31,6 +31,17 @@ pub struct WroteFile {
     pub path: String,
 }
 
+impl WroteFile {
+    /// The path as a card prints it: control and format characters written as `\u{..}`
+    /// ([`crate::render::escape_controls`]). A save path rendered from a template can carry an
+    /// escape into a real file name; the card names that file without letting it drive the
+    /// terminal. Stat and open with [`WroteFile::path`], print with this.
+    #[must_use]
+    pub fn printed_path(&self) -> std::borrow::Cow<'_, str> {
+        crate::render::escape_controls(&self.path)
+    }
+}
+
 /// The dispatch-note prefixes that mark an inference row (the runtime's
 /// verb vocabulary — `infer · <model>` · `agent · <model>`).
 fn is_infer(row: &TaskRow) -> bool {
@@ -945,5 +956,28 @@ mod tests {
             clean.apply(&e);
         }
         assert!(cautions(&clean, false).is_empty());
+    }
+
+    /// #2050 · a written path keeps its real name for stat and open, and prints escaped.
+    #[test]
+    fn a_written_path_prints_its_control_characters_escaped() {
+        let mut view = RunView::new();
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            0,
+            &[("task", "persist"), ("note", "invoke · nika:write")],
+        ));
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            1,
+            &[("task", "persist"), ("output", "\"out/\\u001b[2Jx.md\"")],
+        ));
+        let files = written_files(&view);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].path, "out/\u{1b}[2Jx.md",
+            "the real name, for stat and open"
+        );
+        assert_eq!(files[0].printed_path(), "out/\\u{1b}[2Jx.md");
     }
 }

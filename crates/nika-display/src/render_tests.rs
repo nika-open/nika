@@ -1555,3 +1555,32 @@ fn a_leash_stopped_agent_row_and_card_carry_its_turns_and_tokens() {
     ]);
     assert!(view.rows().is_empty());
 }
+
+/// #2050 · text a run produced reaches a card with its control and format characters written
+/// as code points, so an escape sequence in a file name cannot drive the terminal.
+#[test]
+fn escape_controls_writes_hidden_characters_as_code_points() {
+    let plain = "./out/été 1.jpg";
+    assert!(matches!(escape_controls(plain), std::borrow::Cow::Borrowed(p) if p == plain));
+    assert_eq!(
+        escape_controls("./out/\u{1b}[31mred.jpg"),
+        "./out/\\u{1b}[31mred.jpg"
+    );
+    assert_eq!(escape_controls("a\u{9b}2Jb"), "a\\u{9b}2Jb", "a C1 CSI");
+    assert_eq!(escape_controls("a\u{7f}b\tc\nd"), "a\\u{7f}b\\u{9}c\\u{a}d");
+    assert_eq!(
+        escape_controls("x\u{202e}gpj.exe"),
+        "x\\u{202e}gpj.exe",
+        "a bidi override"
+    );
+    for raw in [
+        "\u{1b}]8;;https://x\u{7}link\u{1b}]8;;\u{7}",
+        "\u{0}\u{1f}\u{85}\u{200b}",
+    ] {
+        let shown = escape_controls(raw);
+        assert!(
+            !shown.chars().any(|c| c.is_control() || is_format_char(c)),
+            "{shown:?}"
+        );
+    }
+}

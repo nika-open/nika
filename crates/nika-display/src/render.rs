@@ -1060,6 +1060,34 @@ pub fn is_format_char(c: char) -> bool {
     )
 }
 
+/// `text` as a terminal may print it: every control character (C0, DEL, C1, so an escape
+/// sequence's ESC or CSI) and every format character [`is_format_char`] names (a bidi override,
+/// a zero-width space) is written as its code point, `\u{1b}`, and the rest is kept as it is.
+/// Borrowed when there is nothing to escape. Text a run produced (a path a template rendered, a
+/// file name an agent chose, a model's word) goes through this before it reaches a terminal.
+///
+/// A backslash is kept, so a Windows path reads as written; a name that holds the six
+/// characters `\u{1b}` then prints like one holding the escape. The output can look escaped
+/// where nothing was, and never hides a character. Default-ignorable characters outside the
+/// control and format categories (a Hangul filler, a variation selector) are kept too.
+#[must_use]
+pub fn escape_controls(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::fmt::Write as _;
+    let hidden = |c: char| c.is_control() || is_format_char(c);
+    if !text.chars().any(hidden) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if hidden(c) {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 // `&Theme` (not by-value) to match the `frame`/`verdict_frame` borrow that
 // threads it here — one calling convention across the render surface.
 #[allow(clippy::trivially_copy_pass_by_ref)]

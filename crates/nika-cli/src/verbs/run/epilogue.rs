@@ -149,9 +149,11 @@ pub(super) fn fruit_notes(
             let size = std::fs::metadata(&f.path)
                 .ok()
                 .and_then(|m| usize::try_from(m.len()).ok());
+            // Stat the real path, print the escaped one (#2050).
+            let shown = f.printed_path();
             notes.push(match size {
-                Some(n) => format!("{} {} ({})", f.verb, f.path, shape::fmt_bytes(n)),
-                None => format!("{} {}", f.verb, f.path),
+                Some(n) => format!("{} {shown} ({})", f.verb, shape::fmt_bytes(n)),
+                None => format!("{} {shown}", f.verb),
             });
         }
         let more = u64::try_from(files.len().saturating_sub(3))
@@ -482,6 +484,34 @@ mod tests {
         assert!(
             notes.iter().all(|n| !n.contains("see it whole")),
             "no recorded trace = no taught door: {notes:?}"
+        );
+    }
+
+    /// #2050 · a file name carrying an escape sequence is named on the run card with the
+    /// escape written as a code point: the card line holds no raw control character.
+    #[test]
+    fn a_written_path_reaches_the_run_card_escaped() {
+        use nika_types::resource::{KeyValue, Value as RValue};
+        let field = |k: &str, v: &str| KeyValue::new(k, RValue::String(v.to_owned()));
+        let mut view = crate::RunView::new();
+        view.apply(
+            &nika_cli_display_demo_bare(nika_event::EventKind::TaskStarted, 0)
+                .with_field(field("task", "persist"))
+                .with_field(field("note", "invoke · nika:write")),
+        );
+        view.apply(
+            &nika_cli_display_demo_bare(nika_event::EventKind::TaskCompleted, 1)
+                .with_field(field("task", "persist"))
+                .with_field(field("output", "\"out/\\u001b[2Jx.md\"")),
+        );
+        let notes = super::fruit_notes(&view, false, None);
+        assert!(
+            notes.iter().any(|n| n == "wrote out/\\u{1b}[2Jx.md"),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().all(|n| !n.chars().any(char::is_control)),
+            "{notes:?}"
         );
     }
 

@@ -91,22 +91,9 @@ pub(crate) struct RemoteSession<H: 'static> {
 }
 
 impl<H: HttpPostDyn + 'static> RemoteSession<H> {
-    /// Start the I/O thread for `url` (already vetted) over `http`, then
-    /// handshake (`initialize` at 2025-11-25 · `notifications/initialized`).
-    /// `timeout` bounds the handshake and each `tools/list` page,
-    /// `call_timeout` each `tools/call`.
-    ///
-    /// # Errors
-    ///
-    /// [`PinError::Unsupported`], before any thread starts or request is
-    /// sent, when `http` does not guarantee one attempt per request (a
-    /// protocol retry, a followed redirect): a request that has left is never
-    /// sent again (ADR-158 §2) · [`PinError::RemoteTransport`] when the
-    /// executor or the thread cannot start, or the handshake fails (an
-    /// unreachable server, another revision, a redirect, a refused session
-    /// id) · [`PinError::Unauthorized`] for a `401` or `403` ·
-    /// [`PinError::NetRefused`] when the network boundary refuses the
-    /// request.
+    /// [`Self::open_until`] with no stop, the connect bounded by `timeout`
+    /// and each call by `call_timeout`: the tests' entry.
+    #[cfg(test)]
     pub(crate) fn open(
         server: &str,
         url: &url::Url,
@@ -119,13 +106,23 @@ impl<H: HttpPostDyn + 'static> RemoteSession<H> {
         Self::open_until(server, url, connection, http, bounds, None)
     }
 
-    /// [`Self::open`] within `bounds`, watching `stop` during the handshake:
-    /// a stopped run abandons a connect still under way.
+    /// Start the I/O thread for `url` (already vetted) over `http`, then
+    /// handshake (`initialize` at 2025-11-25 · `notifications/initialized`),
+    /// within `bounds` (the connect, and each `tools/call`), watching `stop`
+    /// during the handshake: a stopped run abandons a connect still under way.
     ///
     /// # Errors
     ///
-    /// As [`Self::open`], and [`PinError::RemoteTransport`] when `stop` is
-    /// cancelled before the handshake ends.
+    /// [`PinError::Unsupported`], before any thread starts or request is
+    /// sent, when `http` does not guarantee one attempt per request (a
+    /// protocol retry, a followed redirect): a request that has left is never
+    /// sent again (ADR-158 §2) · [`PinError::RemoteTransport`] when the
+    /// executor or the thread cannot start, the handshake fails (an
+    /// unreachable server, another revision, a redirect, a refused session
+    /// id) or `stop` is cancelled before the handshake ends ·
+    /// [`PinError::Unauthorized`] for a `401` or `403` ·
+    /// [`PinError::NetRefused`] when the network boundary refuses the
+    /// request.
     pub(crate) fn open_until(
         server: &str,
         url: &url::Url,

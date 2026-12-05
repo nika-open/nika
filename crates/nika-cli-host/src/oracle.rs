@@ -286,7 +286,8 @@ pub struct Verdict {
     /// Declared-vs-used drift (NIKA-DRIFT-001) — advisory rows.
     pub drift: Vec<String>,
     /// What the permits boundary covers, and does not, on each `agent:` task the plan seats
-    /// on a harness (NIK-266) — advisory `harness` hints beside the report's own.
+    /// on a harness (NIK-266) — advisory `harness` hints beside the report's own. A door that
+    /// reads the project adds the `agent-profile` hint here ([`agent_profile_hint`], #2031).
     pub harness: Vec<nika_check::Hint>,
     /// What was judged with the filesystem.
     pub judged: Judged,
@@ -1689,6 +1690,13 @@ mod network;
 
 #[cfg(test)]
 mod network_tests;
+
+/// A declared Antigravity profile the project defines no agent for (#2031).
+mod agent_profile;
+pub use agent_profile::agent_profile_hint;
+
+#[cfg(test)]
+mod agent_profile_tests;
 
 /// What a seat cannot honour, judged from its declared capabilities (D2).
 mod seat_fields;

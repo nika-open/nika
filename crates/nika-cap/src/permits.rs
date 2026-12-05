@@ -235,7 +235,8 @@ pub fn glob_matches(glob: &str, value: &str) -> bool {
             None => return glob == value,
         },
     };
-    // `*` or `**` alone is the deliberate "everything" grant.
+    // `**` alone admits every tool. A bare `*` is kept as the "every tool"
+    // grant until nika-open/nika-spec#463 decides.
     if prefix.is_empty() {
         return true;
     }

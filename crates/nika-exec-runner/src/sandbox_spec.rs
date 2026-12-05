@@ -10,8 +10,8 @@
 //! builtin/fs gates enforce at their own seams, so an exec that the
 //! blocklist passes can still not TOUCH what the boundary denies.
 //!
-//! Three doctrine rules, kept in lockstep with the builtin `FsBoundary` so
-//! check≡run ≡jail cannot drift:
+//! Four doctrine rules, the first three kept in lockstep with the builtin
+//! `FsBoundary` so check≡run ≡jail cannot drift:
 //!
 //! - **Relative globs anchor at the run's launch cwd** (the same root the
 //!   fs boundary canonicalizes against). The sandbox launchers speak
@@ -43,12 +43,21 @@
 //!   the link between this re-gate and the mount is the DECLARED residual
 //!   window (NEP-0009 law 6); the fd-pin projection (`--bind-fd` · bwrap ≥
 //!   0.10.0) closes it as a named follow-on.
+//! - **A jail never writes a project's own files**, whatever its write
+//!   grants open: the project file and the MCP state files of the run root
+//!   and of each folder above it that a write grant reaches, and those at the
+//!   top of each write mount. The run root, and each folder above it that a
+//!   write mount holds inside it, stay where they are
+//!   (`SandboxSpec::fs_write_denied`, which also names the run root's `.nika`
+//!   folder; each backend holds what it can). A spec without a write grant
+//!   denies nothing.
 
 use std::path::{Component, Path, PathBuf};
 
 use nika_cap::expand_home_grant;
 use nika_kernel::process::{EgressAllowlist, NetPolicy, SandboxSpec};
 use nika_schema::types::Permits;
+use nika_schema::types::project::{FILE_NAMES, MCP_STATE_FILES};
 
 /// One grant whose effective identity escaped the declared set (NEP-0009
 /// law 2): the judged prefix, the resolved target, and the access class —
@@ -102,6 +111,7 @@ pub fn spec_of_with_home(
     let mut spec = SandboxSpec::new();
     spec.fs_read = read.iter().map(|g| absolutize(root, g, home)).collect();
     spec.fs_write = write.iter().map(|g| absolutize(root, g, home)).collect();
+    spec.fs_write_denied = denied_writes(root, &spec.fs_write);
     for (grant, access) in spec
         .fs_read
         .iter()
@@ -112,6 +122,114 @@ pub fn spec_of_with_home(
     }
     spec.net = net_policy_of(permits);
     Ok(spec)
+}
+
+/// The paths under `folder` that no jail writes: each project file name, the
+/// folder of the MCP state files and the MCP state files themselves
+/// (`nika.yaml`, `.nika`, `.nika/mcp_servers.json`, `.nika/mcp_pins.json`).
+/// The exec derivation ([`spec_of_with_home`]) and the MCP spawn deny the same
+/// list.
+#[must_use]
+pub fn read_only_project_paths(folder: &str) -> Vec<String> {
+    let folder = folder.trim_end_matches('/');
+    let state_folders = (MCP_STATE_FILES.iter()).filter_map(|file| file.rsplit_once('/'));
+    let names = (FILE_NAMES.iter().copied())
+        .chain(state_folders.map(|(parent, _)| parent))
+        .chain(MCP_STATE_FILES.iter().copied());
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let path = format!("{folder}/{name}");
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// The paths an exec jail never writes, whatever its write grants open
+/// (`SandboxSpec::fs_write_denied`), each once:
+/// - the project files of the run root ([`read_only_project_paths`]);
+/// - the run root and each folder above it that a write mount holds inside
+///   it, as folder entries, so that folder stays where it is;
+/// - the project file and the MCP state files of each folder from the run
+///   root up that a write mount reaches, whether the mount is a folder or
+///   that file itself;
+/// - at the top of each write mount, the project file and the MCP state
+///   files, or the mount itself when it names one of them.
+///
+/// Empty when nothing is writable. Every path is spelled from the same root
+/// as the grants, folded lexically; the jail resolves it.
+fn denied_writes(root: &Path, writes: &[String]) -> Vec<String> {
+    if writes.is_empty() {
+        return Vec::new();
+    }
+    // Each write mount, without its trailing `/`: the filesystem root is `""`.
+    let mounts: Vec<&str> = (writes.iter())
+        .filter(|grant| grant.starts_with('/'))
+        .map(|grant| nika_cap::jail_prefix(grant.as_str()).unwrap_or("/"))
+        .map(|mount| mount.trim_end_matches('/'))
+        .collect();
+    let root = lexically_normalize(root);
+    // A relative root names no folder the jail can hold.
+    let anchored = root.starts_with('/');
+    let mut out = if anchored {
+        read_only_project_paths(&root)
+    } else {
+        Vec::new()
+    };
+    if anchored {
+        for folder in Path::new(&root).ancestors() {
+            let folder = folder.to_string_lossy();
+            let folder = folder.trim_end_matches('/');
+            if mounts.iter().any(|mount| holds_inside(mount, folder)) {
+                push_once(&mut out, folder.to_owned());
+            }
+            for name in guarded_names() {
+                let file = format!("{folder}/{name}");
+                if mounts.iter().any(|mount| reaches(mount, &file)) {
+                    push_once(&mut out, file);
+                }
+            }
+        }
+    }
+    for mount in &mounts {
+        let names_a_file = guarded_names()
+            .any(|name| (mount.strip_suffix(name)).is_some_and(|head| head.ends_with('/')));
+        if names_a_file {
+            push_once(&mut out, (*mount).to_owned());
+        } else {
+            for name in guarded_names() {
+                push_once(&mut out, format!("{mount}/{name}"));
+            }
+        }
+    }
+    out
+}
+
+/// The files a jail never writes beside a project folder other than the run
+/// root: each project file name and each MCP state file (not the folder that
+/// holds them).
+fn guarded_names() -> impl Iterator<Item = &'static str> {
+    (FILE_NAMES.iter().copied()).chain(MCP_STATE_FILES.iter().copied())
+}
+
+/// Whether the write mount `mount` covers `path`: the mount itself or a path
+/// under it.
+fn reaches(mount: &str, path: &str) -> bool {
+    (path.strip_prefix(mount)).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether the write mount `mount` holds the folder `folder` strictly inside
+/// it, so the folder entry itself is writable there.
+fn holds_inside(mount: &str, folder: &str) -> bool {
+    (folder.strip_prefix(mount)).is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+}
+
+/// Push `path` unless `out` already names it.
+fn push_once(out: &mut Vec<String>, path: String) {
+    if !out.contains(&path) {
+        out.push(path);
+    }
 }
 
 /// The network arm (see the module doc): declared host list → `Allowlist`
@@ -688,6 +806,196 @@ mod tests {
         // a leading-`*.` glob is NOT the hatch — it stays an allowlist entry
         p.net = Some(NetPermits::new(vec!["*.example.com".to_owned()]));
         assert!(matches!(net_policy_of(&p), NetPolicy::Allowlist(_)));
+    }
+
+    /// The paths under `folder` no jail writes, restated from the contract.
+    fn project_files(folder: &str) -> Vec<String> {
+        [
+            "nika.yaml",
+            ".nika",
+            ".nika/mcp_servers.json",
+            ".nika/mcp_pins.json",
+        ]
+        .iter()
+        .map(|name| format!("{folder}/{name}"))
+        .collect()
+    }
+
+    #[test]
+    fn read_only_project_paths_name_the_project_file_and_the_mcp_state_files() {
+        assert_eq!(
+            read_only_project_paths("/data/proj"),
+            project_files("/data/proj")
+        );
+        assert_eq!(
+            read_only_project_paths("/data/proj/"),
+            project_files("/data/proj")
+        );
+        assert_eq!(read_only_project_paths("/"), project_files(""));
+    }
+
+    /// The project file and the MCP state files beside a project folder other
+    /// than the run root, restated from the contract.
+    fn beside(folder: &str) -> Vec<String> {
+        ["nika.yaml", ".nika/mcp_servers.json", ".nika/mcp_pins.json"]
+            .iter()
+            .map(|name| format!("{folder}/{name}"))
+            .collect()
+    }
+
+    /// The project files of the run root, and the project file and the MCP
+    /// state files at the top of each write mount, are denied whatever the
+    /// write grants open; a folder above the run root that no grant mounts is
+    /// not named.
+    #[test]
+    fn the_project_files_of_the_run_root_and_each_write_mount_are_denied() {
+        let spec = spec_of(
+            &permits(&["data/**"], &["**", "out/**", "../shared/**"], &[]),
+            Path::new("/repo/app"),
+        )
+        .expect("no symlink on the judged prefixes");
+        let mut expected = project_files("/repo/app");
+        expected.extend(beside("/repo/app/out"));
+        expected.extend(beside("/repo/shared"));
+        assert_eq!(spec.fs_write_denied, expected);
+    }
+
+    /// A write grant that mounts a folder above the run root keeps the run
+    /// root and each folder it holds inside it in place, and denies the
+    /// project file and the MCP state files of each folder from there down to
+    /// the run root.
+    #[test]
+    fn a_write_mount_above_the_run_root_denies_each_project_file_on_the_way() {
+        let spec = spec_of(&permits(&[], &["../../**"], &[]), Path::new("/w/a/b"))
+            .expect("no symlink on the judged prefixes");
+        let mut expected = project_files("/w/a/b");
+        expected.extend(["/w/a/b".to_owned(), "/w/a".to_owned()]);
+        expected.extend(beside("/w/a"));
+        expected.extend(beside("/w"));
+        assert_eq!(spec.fs_write_denied, expected);
+    }
+
+    /// A write grant on the whole filesystem keeps every folder from the run
+    /// root up in place and denies the project files of each.
+    #[test]
+    fn a_write_grant_on_the_filesystem_root_denies_every_folder_on_the_way() {
+        let spec = spec_of(&permits(&[], &["/**"], &[]), Path::new("/w/a"))
+            .expect("no symlink on the judged prefixes");
+        let mut expected = project_files("/w/a");
+        expected.extend(["/w/a".to_owned(), "/w".to_owned()]);
+        expected.extend(beside("/w"));
+        expected.extend(beside(""));
+        assert_eq!(spec.fs_write_denied, expected);
+    }
+
+    /// A write grant that names a project file or an MCP state file itself,
+    /// above the run root or elsewhere, is denied: the grant opens no project
+    /// file.
+    #[test]
+    fn a_write_grant_naming_a_project_file_is_denied() {
+        let spec = spec_of(
+            &permits(
+                &[],
+                &[
+                    "../nika.yaml",
+                    "../.nika/mcp_servers.json",
+                    "/x/proj/.nika/mcp_pins.json",
+                ],
+                &[],
+            ),
+            Path::new("/repo/app"),
+        )
+        .expect("no symlink on the judged prefixes");
+        let mut expected = project_files("/repo/app");
+        expected.extend([
+            "/repo/nika.yaml".to_owned(),
+            "/repo/.nika/mcp_servers.json".to_owned(),
+            "/x/proj/.nika/mcp_pins.json".to_owned(),
+        ]);
+        assert_eq!(spec.fs_write_denied, expected);
+    }
+
+    #[test]
+    fn a_boundary_without_a_write_grant_denies_nothing() {
+        for p in [
+            permits(&["data/**"], &[], &["api.example.com"]),
+            Permits::new(),
+        ] {
+            let spec = spec_of(&p, Path::new("/repo")).expect("no symlink on the judged prefixes");
+            assert_eq!(spec.fs_write_denied, Vec::<String>::new());
+        }
+    }
+
+    /// The derived jail reaches the macOS profile: each project file of the
+    /// run root is denied after every allow rule. `confine` constructs argv
+    /// only: no child or sandbox probe is run.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_derived_jail_denies_the_project_files_in_its_profile() -> FixtureResult {
+        let root = security_scratch("derived-denied")?;
+        let home = root.display().to_string();
+        let text = sidecar_fixture_profile(&permits(&[], &["**"], &[]), &root, &home)?;
+        let after = text
+            .rfind("(allow")
+            .ok_or_else(|| format!("no allow rule: {text}"))?;
+        for path in project_files(&root.display().to_string()) {
+            let rule = format!("(deny file-write* (literal \"{path}\"))");
+            let at = text
+                .find(&rule)
+                .ok_or_else(|| format!("{path} is not denied: {text}"))?;
+            assert!(
+                at > after,
+                "{path}: the deny follows every allow rule: {text}"
+            );
+        }
+        fixture("remove fixture tree", std::fs::remove_dir_all(&root))?;
+        Ok(())
+    }
+
+    /// Under a write grant above the run root, a real Seatbelt jail keeps the
+    /// run root and the folder between it and the grant in place: renaming or
+    /// removing either is refused, while a write inside them lands.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_write_grant_above_the_run_root_keeps_the_run_root_in_place() -> FixtureResult {
+        use std::sync::Arc;
+
+        use nika_kernel::process::{ShellCommand, ShellRunDyn};
+        use nika_sandbox_seatbelt::SeatbeltSandbox;
+
+        assert!(SeatbeltSandbox::available(), "macOS must ship sandbox-exec");
+        let base = security_scratch("above-root")?;
+        let root = base.join("mid/proj");
+        fixture("create run root", std::fs::create_dir_all(&root))?;
+        let spec = fixture(
+            "derive the above-root jail",
+            spec_of(&permits(&[], &["../../**"], &[]), &root),
+        )?;
+        let shell = crate::TokioShell::with_sandbox(Arc::new(SeatbeltSandbox::new()));
+        for (line, refused) in [
+            ("mv mid/proj mid/p2", true),
+            ("mv mid m2", true),
+            ("rm -r mid", true),
+            (
+                "echo ok > mid/proj/out.txt && echo ok > mid/beside.txt",
+                false,
+            ),
+        ] {
+            let mut command = ShellCommand::new(line);
+            command.shell = true;
+            command.pre_validated = true;
+            command.cwd = Some(base.clone());
+            command.sandbox = Some(spec.clone());
+            let out = fixture("run the jailed line", shell.run(command).await)?;
+            assert_eq!(out.status != 0, refused, "{line}: {out:?}");
+            assert!(root.is_dir(), "{line}: the run root stays in place");
+        }
+        for file in ["mid/proj/out.txt", "mid/beside.txt"] {
+            let written = fixture("read a written file", std::fs::read(base.join(file)))?;
+            assert_eq!(written, b"ok\n", "{file}");
+        }
+        fixture("remove fixture tree", std::fs::remove_dir_all(&base))?;
+        Ok(())
     }
 
     #[test]

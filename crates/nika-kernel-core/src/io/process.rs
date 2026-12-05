@@ -35,6 +35,13 @@ pub struct SandboxSpec {
     /// `TMPDIR`) as one of these — the SHARED host tmp trees are no
     /// ambient grant (issue 754: they bypassed every declared boundary).
     pub fs_write: Vec<String>,
+    /// Absolute paths the child may never write, whatever [`Self::fs_write`]
+    /// grants. Seatbelt denies every write to each path, under each spelling
+    /// the volume reads as that name, whether it exists or not (for a folder,
+    /// its own entry, not its contents). Bubblewrap mounts each existing file
+    /// that sits under a write mount read-only over it (a link where it
+    /// points), and leaves out a folder or a path that does not exist.
+    pub fs_write_denied: Vec<String>,
     /// The network arm (the tri-state below). [`NetPolicy::Deny`] is the
     /// default under a declared boundary — fail-closed.
     pub net: NetPolicy,
@@ -466,6 +473,13 @@ mod tests {
         assert!(cmd.stdin.is_none());
         assert!(!cmd.shell);
         assert!(!cmd.pre_validated);
+    }
+
+    #[test]
+    fn a_new_spec_denies_no_path() {
+        let spec = SandboxSpec::new();
+        assert_eq!(spec, SandboxSpec::default());
+        assert_eq!(spec.fs_write_denied, Vec::<String>::new());
     }
 
     #[test]

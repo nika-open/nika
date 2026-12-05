@@ -27,7 +27,8 @@
 //! - **Filesystem** — [`McpServerConfig::sandbox_spec`] anchors the
 //!   boundary at the project dir (the same boundary the exec sandbox
 //!   computes for the run root): read + write confined to the project tree,
-//!   so the server gets NO write outside it by default.
+//!   so the server gets NO write outside it by default, and none to the
+//!   project file or the MCP state files in its `.nika` folder.
 //! - **Network** — the registry's per-server `network` field maps onto the
 //!   kernel's [`NetPolicy`] tri-state verbatim: ABSENT is
 //!   [`NetPolicy::Deny`] (a local MCP server needs no network — fail-closed),
@@ -125,7 +126,8 @@ impl McpServerConfig {
     /// The OS-confinement boundary for this server, anchored at
     /// `project_dir` — the project boundary the exec sandbox computes for
     /// the run root: read + write confined to the project tree (NO write
-    /// outside it by default), network from the registry `network` field
+    /// outside it by default), the project file and the MCP state files
+    /// read-only in it, network from the registry `network` field
     /// ([`NetPolicy::Deny`] unless the operator opted in — fail-closed).
     #[must_use]
     pub fn sandbox_spec(&self, project_dir: &Path) -> SandboxSpec {
@@ -133,6 +135,7 @@ impl McpServerConfig {
         let root = anchor(project_dir);
         spec.fs_read = vec![format!("{root}/**")];
         spec.fs_write = vec![format!("{root}/**")];
+        spec.fs_write_denied = nika_exec_runner::sandbox_spec::read_only_project_paths(&root);
         spec.net = self.network.clone();
         spec
     }
@@ -364,6 +367,16 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
         assert_eq!(spec.net, NetPolicy::Deny, "no network field = fail-closed");
         assert_eq!(spec.fs_read, vec!["/data/proj/**".to_owned()]);
         assert_eq!(spec.fs_write, vec!["/data/proj/**".to_owned()]);
+        assert_eq!(
+            spec.fs_write_denied,
+            vec![
+                "/data/proj/nika.yaml".to_owned(),
+                "/data/proj/.nika".to_owned(),
+                "/data/proj/.nika/mcp_servers.json".to_owned(),
+                "/data/proj/.nika/mcp_pins.json".to_owned(),
+            ],
+            "the project file and the MCP state files stay read-only"
+        );
 
         let cfg = cfg.with_network(NetPolicy::Allow);
         assert_eq!(cfg.sandbox_spec(root).net, NetPolicy::Allow, "the opt-in");
@@ -392,6 +405,21 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
         let expected = lexically_normalize(&cwd.join("rel/proj"));
         assert_eq!(spec.fs_read, vec![format!("{expected}/**")]);
         assert_eq!(spec.fs_write, vec![format!("{expected}/**")]);
+        assert_eq!(spec.fs_write_denied, project_files(&expected));
+    }
+
+    /// The paths under `root` a server never writes, restated from the
+    /// contract.
+    fn project_files(root: &str) -> Vec<String> {
+        [
+            "nika.yaml",
+            ".nika",
+            ".nika/mcp_servers.json",
+            ".nika/mcp_pins.json",
+        ]
+        .iter()
+        .map(|name| format!("{root}/{name}"))
+        .collect()
     }
 
     /// The spawn goes through the seam with the DERIVED boundary, and the
@@ -418,6 +446,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
         let root = anchor(&dir);
         assert_eq!(spec.fs_read, vec![format!("{root}/**")]);
         assert_eq!(spec.fs_write, vec![format!("{root}/**")]);
+        assert_eq!(spec.fs_write_denied, project_files(&root));
         assert_eq!(spec.net, NetPolicy::Deny, "default server = net deny");
 
         let argv = std::fs::read_to_string(dir.join("argv.txt")).expect("argv dump");
@@ -607,6 +636,78 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
         );
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&probe); // belt: if the jail broke, clean up
+    }
+
+    /// A real Seatbelt spawn keeps the project file and the MCP state files
+    /// read-only in the project the server may write: each write to one, and
+    /// renaming the `.nika` folder, is refused and every entry keeps its
+    /// bytes, while a write beside them lands.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_real_seatbelt_spawn_keeps_the_project_files_read_only() {
+        if !nika_sandbox_seatbelt::SeatbeltSandbox::available() {
+            return; // no launcher on this host — the seam tests carry the logic
+        }
+        let dir = tmp("seatbelt-read-only");
+        std::fs::create_dir_all(dir.join(".nika")).expect("mkdir .nika");
+        std::fs::write(dir.join("nika.yaml"), "nika: proj\n").expect("project file");
+        std::fs::write(dir.join(".nika/mcp_servers.json"), "{}\n").expect("registry");
+        let script = dir.join("mock-mcp-read-only.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+# $1 = the project dir · one line per write attempt.
+for f in nika.yaml .nika/mcp_servers.json .nika/mcp_pins.json; do
+  if ( echo x > "$1/$f" ) 2>/dev/null; then echo "$f WRITTEN"; else echo "$f DENIED"; fi
+done > "$1/probe.txt"
+if mv "$1/.nika" "$1/.nika2" 2>/dev/null; then echo ".nika MOVED"; else echo ".nika DENIED"; fi >> "$1/probe.txt"
+echo ok > "$1/out.txt"
+read -r _init
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"mock","version":"0.0.0"}}}'
+read -r _notif
+read -r _list
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","description":"Ping","inputSchema":{"type":"object"}}]}}'
+"#,
+        )
+        .expect("write read-only mock");
+        let cfg = McpServerConfig::stdio(
+            "mock",
+            "/bin/sh",
+            vec![
+                script.to_string_lossy().into_owned(),
+                dir.to_string_lossy().into_owned(),
+            ],
+        );
+        let client = StdioMcpClient::new(&cfg).with_project_dir(dir.clone());
+        assert!(
+            client.sandbox_note().starts_with("sandboxed (seatbelt"),
+            "{}",
+            client.sandbox_note()
+        );
+        let tools = client
+            .tools_list()
+            .expect("the confined server still answers");
+        assert_eq!(tools.len(), 1);
+        let report = std::fs::read_to_string(dir.join("probe.txt")).expect("probe report");
+        assert_eq!(
+            report,
+            "nika.yaml DENIED\n.nika/mcp_servers.json DENIED\n.nika/mcp_pins.json DENIED\n\
+             .nika DENIED\n"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("nika.yaml")).expect("project file"),
+            b"nika: proj\n"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(".nika/mcp_servers.json")).expect("registry"),
+            b"{}\n"
+        );
+        assert!(!dir.join(".nika/mcp_pins.json").exists(), "no pins appear");
+        assert_eq!(
+            std::fs::read(dir.join("out.txt")).expect("a write beside them lands"),
+            b"ok\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The allowlist arm, end to end on macOS: a REAL confined server

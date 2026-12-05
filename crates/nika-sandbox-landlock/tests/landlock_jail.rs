@@ -186,3 +186,107 @@ fn confined_can_create_a_new_file_in_a_write_granted_directory() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(landed, "created\n", "the jailed write reached the host");
 }
+
+/// The entries a jail never writes, in the order [`Project::held`] reads them.
+const HELD: [&str; 4] = [
+    "nika.yaml",
+    ".nika",
+    ".nika/mcp_servers.json",
+    ".nika/mcp_pins.json",
+];
+
+/// A temporary project under the temp folder: its project file, its `.nika`
+/// folder and the MCP registry in it (no pins), removed when it drops.
+struct Project(PathBuf);
+
+impl Project {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("nika-sbx-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".nika")).expect("mkdir");
+        std::fs::write(dir.join("nika.yaml"), "nika: proj\n").expect("project file");
+        std::fs::write(dir.join(".nika/mcp_servers.json"), "{}\n").expect("registry");
+        Self(dir)
+    }
+
+    /// Run a shell `line` in the project: the whole project is granted for
+    /// write, and each entry of [`HELD`] denied.
+    fn run(&self, line: &str) -> std::process::Output {
+        let root = self.0.display().to_string();
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![format!("{root}/**")];
+        spec.fs_write_denied = HELD.iter().map(|name| format!("{root}/{name}")).collect();
+        run(&spec, "/bin/sh", &["-c", &format!("cd '{root}' && {line}")])
+    }
+
+    /// Each entry of [`HELD`]: a file's bytes, an empty value for the
+    /// folder, `None` when absent.
+    fn held(&self) -> Vec<(&'static str, Option<Vec<u8>>)> {
+        HELD.iter()
+            .map(|name| {
+                let path = self.0.join(name);
+                let value = if path.is_dir() {
+                    Some(Vec::new())
+                } else {
+                    std::fs::read(&path).ok()
+                };
+                (*name, value)
+            })
+            .collect()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The project file and the MCP state files are read-only under a write
+/// grant that covers them: each one present is mounted read-only over the
+/// write bind, so writing, removing, renaming, replacing or hard-linking it,
+/// or removing the `.nika` folder with it, fails and every entry keeps its
+/// bytes, while a write beside them, in the project or in the `.nika` folder,
+/// lands.
+#[test]
+fn the_project_file_and_the_mcp_state_files_stay_read_only() {
+    if !LandlockSandbox::available() {
+        return;
+    }
+    for line in [
+        "echo x > nika.yaml",
+        "rm nika.yaml",
+        "mv nika.yaml n2",
+        "printf x > n2 && mv n2 nika.yaml",
+        "echo x > .nika/mcp_servers.json",
+        "rm .nika/mcp_servers.json",
+        "mv .nika/mcp_servers.json .nika/s2",
+        "printf x > .nika/s2 && mv .nika/s2 .nika/mcp_servers.json",
+        "ln nika.yaml h && printf x >> h",
+        "ln .nika/mcp_servers.json h && printf x >> h",
+        "rm -r .nika",
+    ] {
+        let project = Project::new();
+        let before = project.held();
+        let out = project.run(line);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("bwrap:"),
+            "{line}: the launcher itself failed — the proof is vacuous · stderr {stderr:?}"
+        );
+        assert!(!out.status.success(), "{line}: refused · stderr {stderr:?}");
+        assert_eq!(project.held(), before, "{line}: every entry is unchanged");
+    }
+    let project = Project::new();
+    let before = project.held();
+    let out = project.run("echo ok > out.txt && echo ok > .nika/notes.txt");
+    assert!(out.status.success(), "a write beside them lands: {out:?}");
+    for name in ["out.txt", ".nika/notes.txt"] {
+        assert_eq!(
+            std::fs::read(project.0.join(name)).expect("written beside"),
+            b"ok\n",
+            "{name}"
+        );
+    }
+    assert_eq!(project.held(), before, "every entry is unchanged");
+}

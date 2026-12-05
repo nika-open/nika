@@ -4,6 +4,8 @@
 #[cfg(unix)]
 mod journal_grants;
 mod user_temp;
+#[cfg(unix)]
+mod write_denied;
 use super::*;
 
 fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {

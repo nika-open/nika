@@ -2605,6 +2605,8 @@ pub mod nika_display::fruit
 pub struct nika_display::fruit::WroteFile
 pub nika_display::fruit::WroteFile::path: alloc::string::String
 pub nika_display::fruit::WroteFile::verb: &'static str
+impl nika_display::fruit::WroteFile
+pub fn nika_display::fruit::WroteFile::printed_path(&self) -> alloc::borrow::Cow<'_, str>
 impl core::clone::Clone for nika_display::fruit::WroteFile
 pub fn nika_display::fruit::WroteFile::clone(&self) -> nika_display::fruit::WroteFile
 impl core::cmp::Eq for nika_display::fruit::WroteFile
@@ -2672,6 +2674,7 @@ pub fn nika_display::project_render::refusal(path: &str, line: core::option::Opt
 pub fn nika_display::project_render::refusals(path: &str, rows: &[[&str; 3]]) -> alloc::string::String
 pub fn nika_display::project_render::verdict(path: &str, name: &str, governs: &str) -> alloc::string::String
 pub mod nika_display::render
+pub fn nika_display::render::escape_controls(text: &str) -> alloc::borrow::Cow<'_, str>
 pub fn nika_display::render::frame(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::render::frame_with_outputs(view: &nika_display::state::RunView, theme: &nika_display::theme::Theme, tick: usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::render::is_format_char(c: char) -> bool

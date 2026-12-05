@@ -32,6 +32,7 @@ pub use action::{TraceAction, TraceArgs};
 use std::fmt::Write as _;
 
 use crate::display::flow::fmt_wall_ms;
+use crate::display::render::escape_controls;
 use crate::display::shape;
 use crate::display::theme::{Role, Theme};
 use crate::{RunView, TaskRow, TaskState};
@@ -417,9 +418,11 @@ fn item_table(row: &TaskRow, theme: Theme) -> String {
         "  {}",
         theme.paint(Role::Strong, &format!("items · {}", rows.len()))
     );
+    // The label, the code and the message are run text: each prints with its control and
+    // format characters written as code points (#2055).
     let width = rows
         .iter()
-        .map(|r| r.item.chars().count())
+        .map(|r| escape_controls(&r.item).chars().count())
         .max()
         .unwrap_or(1)
         .min(40);
@@ -429,16 +432,16 @@ fn item_table(row: &TaskRow, theme: Theme) -> String {
             "failed" => Role::Bad,
             _ => Role::Dim,
         };
-        let item: String = r.item.chars().take(40).collect();
+        let item: String = escape_controls(&r.item).chars().take(40).collect();
         let mut line = format!(
             "    {:>3}  {item:<width$}  {}",
             r.index,
             theme.paint(role, item_status_word(&r.status))
         );
         if let Some(code) = &r.code {
-            let _ = write!(line, "  {code}");
+            let _ = write!(line, "  {}", escape_controls(code));
             if let Some(message) = &r.message {
-                let _ = write!(line, " · {message}");
+                let _ = write!(line, " · {}", escape_controls(message));
             }
         }
         let _ = writeln!(out, "{line}");
@@ -558,7 +561,9 @@ fn render_failure_peek(row: &TaskRow, theme: Theme) -> String {
     let _ = write!(meta, " · failed");
     let _ = writeln!(out, "  {}", theme.paint(Role::Dim, &meta));
     let _ = writeln!(out);
-    let _ = writeln!(out, "  {}", theme.paint(Role::Bad, &row.detail));
+    for line in row.detail.lines() {
+        let _ = writeln!(out, "  {}", theme.paint(Role::Bad, &escape_controls(line)));
+    }
     if let Some(code) = nika_dap::recover::first_wire_code(&row.detail) {
         let _ = writeln!(
             out,
@@ -671,8 +676,11 @@ fn render_peek(
         .ok()
         .and_then(|v| serde_json::to_string_pretty(&v).ok())
         .unwrap_or_else(|| text.to_owned());
+    // `serde_json` writes C0 controls inside a string as `\u001b`, never DEL, a C1 control or a
+    // format character; a value that is not JSON prints as recorded. Either way each line prints
+    // with those written as code points (#2055). `--raw` keeps the exact bytes.
     for line in pretty.lines() {
-        let _ = writeln!(out, "  {line}");
+        let _ = writeln!(out, "  {}", escape_controls(line));
     }
     out
 }

@@ -1332,9 +1332,10 @@ fn detected_leaves_a_pinned_entry_byte_identical_on_every_rewritten_host() {
 
 /// A settings path that is not a settings file (a directory, a FIFO, a
 /// link to `/dev/zero`, a file past the bound, one this account cannot
-/// read, an empty one) is refused with its reason, promptly, by the
-/// `detected` preview and by the run: its own skipped line that names
-/// the host and the file, exit ENV.
+/// read) is refused with its reason, promptly, by the `detected` preview
+/// and by the run: its own skipped line that names the host and the
+/// file, exit ENV. (An empty file is a settings file that holds nothing:
+/// `empty_tests`.)
 fn detected_refuses(hazard: crate::detect::hazards::Hazard) {
     let home = temp_dir(&format!("hazard-{hazard:?}-home"));
     let dir = temp_dir(&format!("hazard-{hazard:?}-dir"));
@@ -1382,11 +1383,6 @@ fn detected_refuses(hazard: crate::detect::hazards::Hazard) {
 #[test]
 fn detected_refuses_a_directory() {
     detected_refuses(crate::detect::hazards::Hazard::Directory);
-}
-
-#[test]
-fn detected_refuses_an_empty_file() {
-    detected_refuses(crate::detect::hazards::Hazard::Empty);
 }
 
 #[test]
@@ -1911,11 +1907,7 @@ fn zed_and_amp_refuse_a_settings_file_that_cannot_be_read() {
 #[test]
 fn zed_and_amp_stay_manual_on_text_that_is_not_plain_json() {
     for folder in ["zed", "amp"] {
-        for body in [
-            "{\n  // mine\n  \"theme\": \"dark\"\n}\n",
-            "{\"theme\":",
-            "",
-        ] {
+        for body in ["{\n  // mine\n  \"theme\": \"dark\"\n}\n", "{\"theme\":"] {
             let home = temp_dir(&format!("manual-{folder}-home"));
             let dir = temp_dir(&format!("manual-{folder}-dir"));
             let path = home.join(".config").join(folder).join("settings.json");

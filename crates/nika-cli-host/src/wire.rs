@@ -1226,8 +1226,9 @@ const HERMES_SNIPPET: &str =
 
 /// Hermes reads `~/.hermes/config.yaml` — YAML, where user files carry
 /// comments and anchors no serializer round-trips. Same contract as Zed
-/// (the JSONC precedent): CREATE the file when missing, recognize a
-/// CURRENT entry, otherwise hand back the exact snippet
+/// (the JSONC precedent): CREATE the file when missing, fill one that
+/// holds nothing ([`holds_nothing`]: no comment or anchor to keep),
+/// recognize a CURRENT entry, otherwise hand back the exact snippet
 /// ([`WireAction::Manual`]) and leave the user's file byte-identical.
 fn patch_hermes(path: &Path, dry_run: bool) -> Result<WireAction, String> {
     if !path.exists() {
@@ -1237,6 +1238,12 @@ fn patch_hermes(path: &Path, dry_run: bool) -> Result<WireAction, String> {
         return Ok(WireAction::Created(format!("hermes: {}", path.display())));
     }
     let body = crate::detect::read_config(path)?;
+    if holds_nothing(&body) {
+        if !dry_run {
+            write_atomic(path, HERMES_SNIPPET)?;
+        }
+        return Ok(WireAction::Updated(format!("hermes: {}", path.display())));
+    }
     // CURRENT means the canonical block is present verbatim-modulo-indent
     // — the shared `detect::hermes_recognized` predicate (a `nika:` server
     // whose command line names the binary). Anything else is the
@@ -1368,9 +1375,24 @@ fn nika_server(include_type: bool) -> Value {
     Value::Object(server)
 }
 
-/// A JSON config as it is.
+/// A settings file that holds nothing: no byte, or blanks only. A host
+/// can leave one behind (an application that creates its file before it
+/// has a server to put in it), and it has nothing to lose: every writer
+/// reads it as its empty document and fills it, the way the TOML writers
+/// read an empty file as a document with no table. Text that does not
+/// parse is another matter: it is the person's, refused or handed back
+/// as it is.
+fn holds_nothing(body: &str) -> bool {
+    body.trim().is_empty()
+}
+
+/// A JSON config as it is; one that holds nothing is the empty object
+/// ([`holds_nothing`]).
 fn read_json(path: &Path) -> Result<Value, String> {
     let body = crate::detect::read_config(path)?;
+    if holds_nothing(&body) {
+        return Ok(Value::Object(Map::new()));
+    }
     serde_json::from_str(&body).map_err(|e| format!("{}: malformed JSON: {e}", path.display()))
 }
 
@@ -1382,9 +1404,13 @@ const NOT_PLAIN_JSON: &str = "is not plain JSON (it may hold comments, or be dam
 /// A settings file whose host reads JSONC (Zed, Amp): `None` when it
 /// reads but is not plain JSON, which nika cannot rewrite without losing
 /// what it could not parse. A file that cannot be read at all is an error
-/// with its reason, never a `None`.
+/// with its reason, never a `None`; one that holds nothing is the empty
+/// object ([`holds_nothing`]), with no comment to lose.
 fn read_plain_json(path: &Path) -> Result<Option<Value>, String> {
     let text = crate::detect::read_config(path)?;
+    if holds_nothing(&text) {
+        return Ok(Some(Value::Object(Map::new())));
+    }
     Ok(serde_json::from_str(&text).ok())
 }
 
@@ -1543,6 +1569,9 @@ fn plan_lines(actions: &[WireAction]) -> impl Iterator<Item = String> + '_ {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod empty_tests;
 
 #[cfg(test)]
 #[cfg(unix)]

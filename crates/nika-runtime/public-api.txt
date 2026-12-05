@@ -11,6 +11,7 @@ pub use nika_runtime::McpPlane
 pub use nika_runtime::McpPrice
 pub use nika_runtime::McpReading
 pub use nika_runtime::McpRunScope
+pub use nika_runtime::McpTransport
 pub use nika_runtime::McpUnread
 pub use nika_runtime::NoSecrets
 pub use nika_runtime::RuntimeError

@@ -292,7 +292,7 @@ fn a_bound_server_without_a_readable_project_file_is_refused() {
     let refused = judged(
         &source,
         REGISTRY,
-        &ConnectionMap::refused("./nika.yaml", "line 3: unknown key `conections`"),
+        &ConnectionMap::refused("./nika.yaml", "line 3: unknown key `links`"),
     );
     assert_eq!(
         lane_findings(&refused),
@@ -300,7 +300,7 @@ fn a_bound_server_without_a_readable_project_file_is_refused() {
             "NIKA-PARSE-029",
             "t",
             "MCP server `search` is bound to connection `api`, and the project file ./nika.yaml \
-             is refused: line 3: unknown key `conections`"
+             is refused: line 3: unknown key `links`"
         )]
     );
 }

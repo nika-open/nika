@@ -760,7 +760,7 @@ mod tests {
     /// registry does not hold has none. The file-credential rule (ADR-157
     /// §11) reads this, so a priced remote server still runs in no jail.
     #[test]
-    fn a_servers_transport_is_its_registry_entrys() {
+    fn a_servers_transport_comes_from_its_registry_entry() {
         use nika_runtime::McpTransport;
         let dir = readings_project("transports");
         let script = Script::serving(tools()).jailing();

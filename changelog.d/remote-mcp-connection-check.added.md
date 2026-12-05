@@ -12,10 +12,11 @@
   CONNECTIONS panel shows the binding with the server after it: `secret api
   (env API_TOKEN, ./nika.yaml) → https://mcp.example.com (Authorization) ·
   mcp:search`. JOURNEY names each remote MCP server a task reaches, its
-  endpoint, and its binding or `no credential`. A tool on such a server
-  with no role declared at approve counts as a private read, unless the
-  connection says `reads_private: false`; a declared role wins, the empty
-  list included. The rule that refuses a stdio MCP server beside a file
+  endpoint, and its binding or `no credential`, or which part of its entry
+  is refused, its `url` or its connection. A tool on such a server with no
+  role declared at approve counts as a private read, unless the connection
+  says `reads_private: false`; a declared role wins, the empty list
+  included. The rule that refuses a stdio MCP server beside a file
   credential no longer counts a remote server, at check and at run; it now
   counts an `agent:` tool entry that may admit any `mcp:` tool (`**`) when
   its whole list may still admit one (`["**", "!mcp:**"]` admits none), and

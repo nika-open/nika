@@ -704,7 +704,7 @@ fn validate_child_worlds(
                 .map(str::to_owned)
                 .ok_or_else(|| format!("captured world has no unit `{path}`"))
         };
-        // A child binds no connection yet (ADR-157): judged under the child map, as it runs.
+        // A child binds no connection (ADR-157): judged under the child map, as it runs.
         let report = nika_check::check_composed_connected(
             &workflow,
             unit.logical_path(),

@@ -289,15 +289,18 @@ fn closer_line(code: &str) -> &'static str {
 
 /// ADR-157 · what check refuses for a credential store, what the run refuses again, and what a
 /// harness seat still reaches.
-const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credential store the workflow names; the \
-         RUN judges the store again by file identity (a declared `file` secret, a builtin \
-         read or write, whatever the spelling, and the file each one actually opened), and \
-         refuses an `exec:` whose jail binds a credential file, a stdio MCP server or a \
-         harness seat beside a `file` credential, before the prologue or the call. The engine \
-         reaches only stdio MCP servers today, so every `mcp:` tool counts. A seat still runs as the \
-         user, unconfined: it can read any file the user can and the engine's environment \
-         (`/proc/<ppid>/environ`, `ps eww`). The seat rule narrows that exposure; it does \
-         not close it.";
+const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credential store the workflow names. A \
+         binding needs a `permits.net.http` entry equal to the connection's host (the bare `*` \
+         does not count), and only the root workflow binds one: a child workflow's connection \
+         fetch, or its call to a remote MCP server bound to a connection, is refused whatever \
+         its permits. The RUN judges the store again by file identity (a declared `file` \
+         secret, a builtin read or write, whatever the spelling, and the file each one \
+         actually opened), and refuses an `exec:` whose jail binds a credential file, a stdio \
+         MCP server or a harness seat beside a `file` credential, before the prologue or the \
+         call. A remote MCP server runs in no local jail and does not count; a glob that may \
+         reach a stdio server does. A seat still runs as the user, unconfined: it can read any \
+         file the user can and the engine's environment (`/proc/<ppid>/environ`, `ps eww`). \
+         The seat rule narrows that exposure; it does not close it.";
 
 /// The closer of a class check cannot raise, or raises only in part (NIK-402): the run's
 /// verdict, never « `nika check` catches this ».

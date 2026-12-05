@@ -19,7 +19,7 @@ mod mcp;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_vocab::project::{Connection, MCP_ENTRY_CODE, is_kept_header};
+use nika_vocab::project::{Connection, MCP_ENTRY_CODE, NotRead, is_kept_header};
 pub use nika_vocab::project::{
     ConnectionBinding, ConnectionFinding, ConnectionMap, ConnectionOffer,
 };
@@ -108,9 +108,17 @@ fn usable<'m>(
     }
     let Some((key, connection)) = map.connections().get_key_value(name) else {
         return Err(if let Some(why) = map.unread_reason() {
-            refuse(
+            // A child binds no connection: the binding's own refusal, whatever its permits.
+            let code = if why == NotRead::Child {
+                BINDING_CODE
+            } else {
+                ARGUMENT_CODE
+            };
+            ConnectionFinding::at_task(
+                task.to_owned(),
+                code,
                 format!("`connection: {name}` — {}", why.detail()),
-                why.fix(),
+                why.fix().to_owned(),
             )
         } else if map.has_project() {
             refuse(
@@ -525,36 +533,48 @@ pub(crate) fn spec_code(code: &str) -> nika_schema::error::spec_code::SpecCode {
     }
 }
 
-/// Whether `wf` holds a `nika:fetch` that names a connection.
-pub(crate) fn names_a_connection(wf: &RawWorkflow) -> bool {
-    connection_fetches(wf).next().is_some()
-}
-
 /// The refusal of a child workflow that reaches the remote MCP server `server`, bound to the
-/// connection `connection` (ADR-158): a child binds no connection yet, so it fails closed at
-/// check, as a child's connection fetch does (`NIKA-AUTH-012`).
+/// connection `connection` (ADR-158): a child binds no connection, only the root workflow does,
+/// so it is refused at check whatever its permits, as a child's connection fetch is
+/// (`NIKA-AUTH-012`).
 pub(crate) fn child_mcp_refusal(child: &str, server: &str, connection: &str) -> ConnectionFinding {
     ConnectionFinding::at_site(
         child.to_owned(),
         BINDING_CODE,
         format!(
             "the child workflow `{child}` reaches MCP server `{server}`, which is bound to \
-             connection `{connection}`, and a child's connections are not bound yet"
+             connection `{connection}`, and a child binds no connection: only the root workflow \
+             does"
         ),
         "call the server from the parent workflow, and pass the child what it needs".to_owned(),
     )
 }
 
-/// The refusal of a child workflow that calls a project connection: a child is judged without
-/// its parent's connections (not wired yet), so it fails closed at check as at run.
-pub(crate) fn child_refusal(child: &str) -> ConnectionFinding {
+/// The refusal of a child workflow whose connection fetches name `connections`: a child binds no
+/// connection, only the root workflow does, so it is refused at check whatever its permits, as at
+/// run (`NIKA-AUTH-012`).
+pub(crate) fn child_refusal(child: &str, connections: &[String]) -> ConnectionFinding {
+    let named: Vec<String> = connections.iter().map(|name| format!("`{name}`")).collect();
     ConnectionFinding::at_site(
         child.to_owned(),
-        ARGUMENT_CODE,
+        BINDING_CODE,
         format!(
-            "the child workflow `{child}` calls a project connection, and a child's connections \
-             are not bound yet"
+            "the child workflow `{child}` calls connection {}, and a child binds no connection: \
+             only the root workflow does",
+            named.join(", ")
         ),
         "call the connection from the parent workflow, and pass the child what it needs".to_owned(),
     )
+}
+
+/// The project connections the connection fetches of `wf` name, each once, in order.
+pub(crate) fn connection_names(wf: &RawWorkflow) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (_, args) in connection_fetches(wf) {
+        let name = args.get("connection").and_then(serde_json::Value::as_str);
+        if let Some(name) = name.filter(|name| !names.iter().any(|known| known == name)) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }

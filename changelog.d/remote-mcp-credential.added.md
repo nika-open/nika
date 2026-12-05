@@ -18,9 +18,11 @@
   value), asks on a terminal or needs `--yes`, and only then reads the
   credential; its receipt reads `remote <url> · connection api (env
   API_TOKEN) · Authorization`. TRIFECTA names what armed its private-read
-  leg: a connection's default or a role declared at approve. A child
-  workflow that reaches a server bound to a connection is refused at check
-  (`NIKA-AUTH-012`), and a `permits.fs.write` grant over the project's
+  leg: a connection's default or a role declared at approve. Only the
+  root workflow binds a connection: a child workflow that reaches a server
+  bound to a connection is refused at check (`NIKA-AUTH-012`), and so is a
+  child's connection fetch, which said `NIKA-BUILTIN-FETCH-002` before;
+  both name the connection, and a `permits.fs.write` grant over the project's
   `.nika/mcp_servers.json` or `.nika/mcp_pins.json`, beside a project file
   that declares a connection, is refused at check and withheld at run. The
   `mcp-connection` hint is retired.

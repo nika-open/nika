@@ -582,8 +582,8 @@ fn a_child_reaching_a_bound_server_is_refused() {
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(
         refused[0].contains(
-            "reaches MCP server `search`, which is bound to connection `api`, and a child's \
-             connections are not bound yet"
+            "reaches MCP server `search`, which is bound to connection `api`, and a child binds \
+             no connection: only the root workflow does"
         ),
         "{}",
         refused[0]
@@ -591,7 +591,7 @@ fn a_child_reaching_a_bound_server_is_refused() {
     let anonymous = judged_child("mcp:docs/read");
     assert!(
         !(anonymous.connections.connection_findings.iter())
-            .any(|f| f.detail.contains("child's connections")),
+            .any(|f| f.detail.contains("a child binds no connection")),
         "{:?}",
         anonymous.connections.connection_findings
     );
@@ -618,4 +618,25 @@ fn a_write_grant_over_the_mcp_state_files_is_refused() {
             "{state}: {refused:?}"
         );
     }
+}
+
+/// A child judged alone, under the child map it runs with, refuses its call to a server bound to
+/// a connection with the binding's own code (`NIKA-AUTH-012`), naming the server and the
+/// connection, whatever its permits.
+#[test]
+fn a_child_judged_alone_refuses_its_bound_server_with_auth_012() {
+    let report = judged(
+        &calling("mcp:search/query", "\"mcp.example.com\""),
+        REGISTRY,
+        &ConnectionMap::for_child(),
+    );
+    assert_eq!(
+        lane_findings(&report),
+        [(
+            "NIKA-AUTH-012",
+            "t",
+            "MCP server `search` is bound to connection `api` — a child binds no connection: only \
+             the root workflow does"
+        )]
+    );
 }

@@ -616,7 +616,7 @@ impl ServiceExecutionDriver {
                     format!("child `{}` does not parse: {error}", path.display()),
                 )
             })?;
-        // A child binds no connection yet (ADR-157): checked under the child map it runs with.
+        // A child binds no connection (ADR-157): checked under the child map it runs with.
         let report = nika_check::check_composed_connected(
             &workflow,
             &logical,

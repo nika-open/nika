@@ -318,9 +318,20 @@ fn children_and_map_less_hosts_fail_closed() {
         },
         &map(),
     );
+    let child_said: Vec<(&str, Option<&str>, &str)> =
+        (report.connections.connection_findings.iter())
+            .map(|f| (f.code, f.site.as_deref(), f.detail.as_str()))
+            .collect();
+    assert_eq!(
+        codes(&report),
+        ["NIKA-AUTH-012"],
+        "a child's connection fetch refuses the parent: {child_said:?}"
+    );
     assert!(
-        !report.is_clean(),
-        "a child's connection fetch refuses the parent"
+        child_said
+            .iter()
+            .any(|(_, _, detail)| detail.contains("calls connection `api`")),
+        "{child_said:?}"
     );
     let wf = parse(&child, FileId::new(0), ParseMode::Strict).expect("parses");
     let (_, report) = nika_check::check_project(
@@ -751,23 +762,64 @@ fn a_write_permit_over_a_credential_file_is_refused_and_named() {
     assert!(said.contains("(at `permits.fs.read`)"), "{said}");
 }
 
-/// Each surface that reads no project file says why in its own words: stdin has no directory,
-/// and a child binds no connection yet.
+/// Corpus pair `child-binds-no-connection-refused` and `child-connection-fetch-passes`
+/// (spec 10 §connections): judged as a root, the child binds `api` with its exact base host and
+/// passes; called from a parent, the same child is refused at check (`NIKA-AUTH-012`), the
+/// finding sitting at the child and naming the connection, whatever the child's permits.
+#[test]
+fn a_child_binds_no_connection_whatever_its_permits() {
+    let child = "nika: conn-child-connection-fetch-passes\n\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\n\ntasks:\n  search:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { connection: api, path: \"/search\", mode: raw }\n";
+    let parent = "nika: conn-child-binds-no-connection-refused\n\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\n\ntasks:\n  delegate:\n    invoke:\n      workflow: \"./child-connection-fetch-passes.nika\"\n";
+    let alone = judged(child, &map());
+    assert!(alone.is_clean(), "{:?}", codes(&alone));
+    let wf = parse(parent, FileId::new(0), ParseMode::Strict).expect("parses");
+    let report = check_composed_connected(
+        &wf,
+        "child-binds-no-connection-refused.nika",
+        &mut |path| {
+            if path.ends_with("child-connection-fetch-passes.nika") {
+                Ok(child.to_owned())
+            } else {
+                Err("absent".to_owned())
+            }
+        },
+        &map(),
+    );
+    assert_eq!(codes(&report), ["NIKA-AUTH-012"], "{:?}", report.findings);
+    let refusal = (report.connections.connection_findings.iter())
+        .find(|f| f.code == "NIKA-AUTH-012")
+        .expect("the child's refusal");
+    assert!(
+        (refusal.site.as_deref())
+            .is_some_and(|site| site.ends_with("child-connection-fetch-passes.nika")),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.detail.contains("calls connection `api`"),
+        "{refusal:?}"
+    );
+}
+
+/// Each surface that reads no project file says why in its own words: stdin has no directory
+/// (`NIKA-BUILTIN-FETCH-002`), and a child binds no connection, whatever its permits: the
+/// binding's own refusal (`NIKA-AUTH-012`).
 #[test]
 fn each_map_less_surface_says_why_in_its_own_words() {
     let yaml = fetch(API, "{ connection: api, path: \"/x\", mode: raw }");
-    for (map, said) in [
+    for (map, said, code) in [
         (
             ConnectionMap::not_read_stdin(),
             "pass the workflow as a file",
+            "NIKA-BUILTIN-FETCH-002",
         ),
         (
             ConnectionMap::for_child(),
-            "a child binds no connection yet",
+            "a child binds no connection: only the root workflow does",
+            "NIKA-AUTH-012",
         ),
     ] {
         let report = judged(&yaml, &map);
-        assert_eq!(codes(&report), ["NIKA-BUILTIN-FETCH-002"]);
+        assert_eq!(codes(&report), [code]);
         assert!(
             format!("{:?}", report.findings).contains(said),
             "{said}: {:?}",

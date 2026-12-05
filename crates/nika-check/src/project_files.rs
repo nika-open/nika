@@ -392,12 +392,11 @@ pub(crate) fn check_with(
     let remote = crate::remote_mcp::calls(wf, read);
     let reaches = crate::remote_mcp::reaches(wf, &remote, read);
     let mut report = crate::check_connected(wf, resolved.calls, roles, (connections, reaches));
-    // A child that calls a connection is not wired yet: refused here as the run refuses it.
+    // A child binds no connection: one that calls a connection is refused here as the run
+    // refuses it.
     (report.connections.connection_findings).extend(
-        resolved
-            .connection_children
-            .iter()
-            .map(|child| crate::connections::child_refusal(child)),
+        (resolved.connection_children.iter())
+            .map(|(child, names)| crate::connections::child_refusal(child, names)),
     );
     // Nor does a child reach a remote MCP server bound to a connection: refused the same way.
     for (child, bound) in &resolved.bound_mcp_children {

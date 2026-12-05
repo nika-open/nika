@@ -21,7 +21,7 @@
 
 use std::collections::BTreeSet;
 
-use nika_vocab::project::{Connection, MCP_ENTRY_CODE, mcp_binding_refusal};
+use nika_vocab::project::{Connection, MCP_ENTRY_CODE, NotRead, mcp_binding_refusal};
 
 use super::{
     BINDING_CODE, ConnectionBinding, ConnectionFinding, ConnectionMap, PROJECT_CODE, host_key,
@@ -185,6 +185,12 @@ fn bound<'m>(
     }
     let Some((key, connection)) = map.connections().get_key_value(name) else {
         return Err(match map.unread_reason() {
+            // A child binds no connection: the binding's own refusal, whatever its permits.
+            Some(why @ NotRead::Child) => refuse(
+                BINDING_CODE,
+                format!("{what} — {}", why.detail()),
+                "call the server from the parent workflow, and pass the child what it needs",
+            ),
             Some(why) => refuse(
                 MCP_ENTRY_CODE,
                 format!("{what} — {}", why.detail()),

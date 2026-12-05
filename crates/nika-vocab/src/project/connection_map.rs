@@ -42,8 +42,8 @@ impl ConnectionMap {
         Self::reading_none(NotRead::Stdin)
     }
 
-    /// A child workflow's map: a child binds no connection yet (it is checked and run with
-    /// this map, so both say so).
+    /// A child workflow's map: a child binds no connection, only the root workflow does (it is
+    /// checked and run with this map, so both say so, with `NIKA-AUTH-012`).
     #[must_use]
     pub fn for_child() -> Self {
         Self::reading_none(NotRead::Child)
@@ -210,7 +210,7 @@ impl NotRead {
             Self::Stdin => {
                 "a workflow read from stdin has no directory, so no project file governs it"
             }
-            Self::Child => "a child binds no connection yet",
+            Self::Child => "a child binds no connection: only the root workflow does",
         }
     }
 

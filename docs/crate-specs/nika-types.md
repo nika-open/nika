@@ -213,19 +213,19 @@ The rename + extraction is a single atomic Phase D commit — no interim state.
 | Total LOC (src) | 2,862 |
 | Files | 16 |
 | Tests | ~200 (inline) |
-| Mutation score | **measured 2026-12-04** · 1275/1307 viable caught over the 1416 mutants run locally (109 unviable) · the 1417th, `exec.rs:420:19 += → -=`, left out locally and caught by the nightly (1276/1308 with it) · 32 survivors, each an equivalent or a non-terminating mutant listed in the Gate-5 exemption budget below |
+| Mutation score | **measured 2026-12-04** · 1275/1307 viable caught over the 1416 mutants run locally (109 unviable) · the 1417th, `exec.rs:420:19 += → -=`, left out locally and caught by the nightly (1276/1308 with it) · 32 survivors that day · **26 since 2026-12-05**, when the exec floor's argv walks became iterators (`exec.rs` re-measured alone: 69 mutants, 63 caught, 6 unviable), each an equivalent or a non-terminating mutant listed in the Gate-5 exemption budget below; the crate-wide count follows the next nightly |
 | Clippy warnings | 0 |
 | Doc warnings | 0 |
 | Unwraps in src | 0 (test-only) |
 | Forward-compat ratchet | `#[non_exhaustive]` on most enums; partial on structs (P0 fix in B.8) |
 
-<!-- GATE5-EXEMPT: 32 -->
+<!-- GATE5-EXEMPT: 26 -->
 <!-- ^ SSOT for scripts/ci/check-mutation-floor.sh BUDGET mode: the number of
      survivors listed in the budget below, and nothing else. -->
 
-### Gate-5 exemption budget (survivors ≤ 32 · two classes no lib-test can fail)
+### Gate-5 exemption budget (survivors ≤ 26 · two classes no lib-test can fail)
 
-Current measurement (2026-12-04 · cargo-mutants 27.0.0): the crate holds 1401
+Measurement of 2026-12-04 (cargo-mutants 27.0.0): the crate holds 1401
 mutants. 1400 were run locally: **1261/1293 viable caught**, 107 unviable, 32
 survivors. The one left out is `exec.rs:420:19 += → -=`: under `find -L ../x`
 it pushes start paths without bound, a memory hazard on a workstation. The
@@ -243,6 +243,18 @@ in `access/selection.rs`); the same invocation on `access/profile.rs`,
 `access/selection.rs` and `access.rs` read 99 mutants, 81 caught, 18 unviable
 and no survivor, so the crate holds 1417 mutants (1275/1307 caught locally,
 1276/1308 with the nightly's verdict) and the budget stays 32.
+
+Then the exec floor's two argv walks, `interpreter_target` and
+`find_delete_target`, moved from an index to an iterator (2026-12-05): each
+step consumes what it reads, so the six `+= → *=` advances listed here until
+then are gone, and so is `exec.rs:420:19 += → -=`, the start-path advance
+that stepped back onto `-L`. That one was not budgeted: the nightly counted
+it caught when the CI memory cap was reached first, and a timeout
+otherwise, so the 2026-12-04 dispatched nightly read 33 survivors against
+32. The budget
+drops to 26. Measured on `exec.rs` alone (cargo-mutants 27.0.0, lib
+tests, 10 s timeout): 69 mutants, 63 caught, 6 unviable, none missed and
+none timed out.
 
 The admission run (2026-06-10) read 213/219 with 6 survivors. The 2026-12-04
 nightly read 1149/1206 with 57 survivors against that budget of 6: the exec
@@ -285,7 +297,7 @@ survivor set against.
      exponent and no `.0`).
    - `types/fit.rs:86:23 || → &&` in `is_integerish`: every JSON integer
      also passes the finite, zero-fraction `as_f64` branch below it.
-2. **Non-terminating mutants** (21): cargo-mutants reports
+2. **Non-terminating mutants** (15): cargo-mutants reports
    them as `timeout`, which this repo's floor script counts as survivors by
    design. Each makes at least one existing lib-test loop forever: an
    advance that no longer moves (`+= → *=` multiplies by 1, or keeps index 0
@@ -293,10 +305,6 @@ survivor set against.
    scanner that hands back the position it was given. libtest waits for
    every test, so no failing assertion can end the run first. A unit test
    cannot assert termination; the timeout IS the detection.
-   - exec floor, `exec.rs` (6): `interpreter_target` `219:15` (the value
-     flag's operand) and `241:11` (the argument advance) · `find_delete_target`
-     `410:79` (a leading option), `414:19` (`-f` and its path), `416:45`
-     (`-O<level>`) and `420:19` (a start path), each `+= → *=`.
    - regex dialect, `types/parse.rs` (9): `regex_dialect_violation` `133:15`
      (a class member), `142:19` (an escape), `147:23` (`(?:`) and `191:11`
      (the main advance), each `+= → *=` · `scan_brace_quantifier` replaced
@@ -323,6 +331,7 @@ survivor set against.
 | 2026-04-16 | Phase B.0 unblock | Spec written retroactively to satisfy Gate 1 + hygiene vector 6 |
 | 2026-09-28 | B7 | Additive `UnpricedReason::UsageRejected` (`usage_rejected`, E17-F4): complete usage refused under a USD tariff was reported as `missing_catalog_price` |
 | 2026-12-04 | Gate 5 | The 2026-12-04 nightly read 57 survivors against a budget of 6: 31 killed by value-level lib-tests; the other 26, with the 6 non-terminating mutants of the newer `access/image_bytes.rs`, make the 32 survivors (equivalent or non-terminating) listed by name in the §8 exemption budget |
+| 2026-12-05 | Gate 5 | The exec floor's argv walks (`interpreter_target`, `find_delete_target`) move from an index to an iterator: the six non-terminating `exec.rs` mutants are gone, and the budget drops from 32 to 26. A test now pins that BSD `find -f` takes its operand as a start path |
 | 2026-12-04 | Gate 5 | #2034's `run.access` profile measured (`access/profile.rs`, `access/selection.rs`, `access.rs`): 99 mutants, 81 caught, 18 unviable, no survivor; the budget stays 32. A test without `serde` now pins `SelectionEvidence::with_profile` |
 | Phase D (planned) | Foundation v0.81 | Rename → `nika-core`, extract schema-ast types, P0 ratchets |
 

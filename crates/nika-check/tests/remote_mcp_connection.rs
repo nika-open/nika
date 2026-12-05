@@ -515,3 +515,33 @@ fn the_roles_hint_names_the_connection_default_for_a_bound_server() {
         advice[0]
     );
 }
+
+/// A server part that holds a glob counts beside a file credential, whatever servers it may
+/// match: here every server it could reach is remote, and a server whose name is the glob itself
+/// is no server the registry admits.
+#[test]
+fn a_glob_server_part_counts_beside_a_file_credential() {
+    let project = "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: { source: file, path: \"keys/api\" }\n    http: { header: \"X-T\" }\n";
+    let agent = "nika: g\nmodel: mock/echo\npermits:\n  tools: [\"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:doc*/read\"]\n";
+    for registry in [
+        REGISTRY,
+        r#"{"mcp_servers_format":1,"servers":{"doc*":{"url":"https://mcp.example.com/docs"}}}"#,
+    ] {
+        let report = check_composed_connected(
+            &parsed(agent),
+            "wf.nika",
+            &mut reader(registry, "{}"),
+            &map_of(project),
+        );
+        let refused: Vec<&str> = (report.connections.connection_findings.iter())
+            .filter(|f| f.code == "NIKA-AUTH-012")
+            .map(|f| f.detail.as_str())
+            .collect();
+        assert_eq!(refused.len(), 1, "{registry}: {refused:?}");
+        assert!(
+            refused[0].starts_with("the task `t` starts the MCP server `doc*`"),
+            "{registry}: {}",
+            refused[0]
+        );
+    }
+}

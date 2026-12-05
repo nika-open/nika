@@ -150,7 +150,11 @@ fn judged_connections(
     report: &CheckReport,
     connections: &nika_check::ConnectionMap,
 ) -> Result<(Option<RawWorkflow>, nika_check::ConnectionLane), RuntimeError> {
-    let lane = nika_check::connection_lane(wf, connections);
+    // The remote MCP servers the tasks reach ride the report, as the declared MCP tool roles do:
+    // this gate reads no registry, so it judges the lane over the reaches the check read. A report
+    // that lists none is judged as the bytes and the project file alone show it.
+    let lane =
+        nika_check::connection_lane_reaching(wf, connections, &report.connections.mcp_reaches);
     if lane != report.connections {
         return Err(RuntimeError::ReportMismatch {
             detail: "the report judged other project connections than this run's (nika.yaml \
@@ -477,6 +481,52 @@ mod tests {
         stripped.mcp_tool_roles.clear();
         let err = super::check_report(&wf, &stripped, &nika_check::ConnectionMap::new())
             .expect_err("the credit needs the roles");
+        assert_eq!(err.spec_code(), "NIKA-1707");
+    }
+
+    /// The remote MCP servers a report's tasks reach ride the report, as the roles do: the gate
+    /// re-derives the connection lane from them, so an honest report that binds a connection to
+    /// a remote server passes. Stripped of its reaches, or judged under another project file, the
+    /// report no longer describes the run.
+    #[test]
+    fn a_report_reaching_a_bound_mcp_server_and_the_gate_judge_the_same_lane() {
+        const SEARCH: &str = "nika: search\npermits:\n  tools: [\"mcp:search/query\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  t:\n    invoke: { tool: \"mcp:search/query\" }\n";
+        const REGISTRY: &str = r#"{"mcp_servers_format":1,"servers":{"search":{"url":"https://mcp.example.com/mcp","connection":"api"}}}"#;
+        let map = |reads_private: &str| {
+            let yaml = format!(
+                "nika: p\nconnections:\n  api:\n    base_url: \"https://mcp.example.com\"\n    credential: {{ source: env, key: API_TOKEN }}\n    mcp: {{ header: Authorization, scheme: Bearer }}\n    reads_private: {reads_private}\n"
+            );
+            nika_check::ConnectionMap::from_project(
+                "./nika.yaml",
+                &nika_vocab::project::parse(&yaml).expect("the project parses"),
+            )
+        };
+        let wf = parse(SEARCH);
+        let private = map("true");
+        let report = nika_check::check_composed_connected(
+            &wf,
+            "search.nika",
+            &mut |path| match path {
+                ".nika/mcp_servers.json" => Ok(REGISTRY.to_owned()),
+                other => Err(format!("no fixture for {other}")),
+            },
+            &private,
+        );
+        assert!(report.is_clean(), "{:?}", report.findings);
+        assert_eq!(report.connections.mcp_reaches.len(), 1);
+        assert_eq!(report.connections.connection_bindings.len(), 1);
+        assert!(report.connections.connection_readers.contains("t"));
+        assert!(
+            super::check_report(&wf, &report, &private).is_ok(),
+            "the re-derivation over the report's reaches agrees"
+        );
+        let mut stripped = report.clone();
+        stripped.connections.mcp_reaches.clear();
+        let err = super::check_report(&wf, &stripped, &private)
+            .expect_err("the binding and the reader need the reaches");
+        assert_eq!(err.spec_code(), "NIKA-1707");
+        let err = super::check_report(&wf, &report, &map("false"))
+            .expect_err("another project file reads the server's data otherwise");
         assert_eq!(err.spec_code(), "NIKA-1707");
     }
 

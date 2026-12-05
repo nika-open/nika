@@ -17,7 +17,10 @@
 //! door: no filesystem, no network, no MCP server.
 
 use nika_check::mcp_roles::McpToolRoles;
-use nika_check::{CapabilityEscape, CheckReport, check_composed, infer_permits_with};
+use nika_check::{
+    CapabilityEscape, CheckReport, ConnectionMap, check_composed, check_composed_connected,
+    infer_permits_with,
+};
 use nika_schema::{ParseMode, parse, source::FileId};
 
 /// Three servers: two remote (a domain, a loopback port), one stdio.
@@ -247,16 +250,26 @@ fn infer_permits_never_grants_a_loopback_server_and_says_why() {
     );
 }
 
-/// A server bound to a connection is judged as any remote server, and the
-/// check says, as advice, that a run refuses it until its credential is
-/// sent; an anonymous server gets no such word.
+/// A server bound to a connection is judged as any remote server, its
+/// connection besides, and the check says, as advice, that a run refuses it
+/// until its credential is sent; an anonymous server gets no such word.
 #[test]
 fn a_connection_bound_server_is_judged_and_a_hint_says_a_run_refuses_it() {
     let registry = r#"{"mcp_servers_format":1,"servers":{
         "bound":{"url":"https://mcp.example.com/mcp","connection":"api"}}}"#;
     let source = "nika: bound\npermits:\n  tools: [\"mcp:bound/search\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  search:\n    invoke: { tool: \"mcp:bound/search\" }\n";
-    let report = check_composed(&parsed(source), "wf.nika", &mut reader(registry, "{}"));
+    let project = nika_vocab::project::parse(
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: env, key: API_TOKEN }\n    mcp: { header: Authorization, scheme: Bearer }\n",
+    )
+    .expect("the project parses");
+    let report = check_composed_connected(
+        &parsed(source),
+        "wf.nika",
+        &mut reader(registry, "{}"),
+        &ConnectionMap::from_project("./nika.yaml", &project),
+    );
     assert!(report.is_clean(), "{:#?}", report.findings);
+    assert_eq!(report.connections.connection_bindings.len(), 1);
     let hints: Vec<_> = (report.hints.iter())
         .filter(|hint| hint.kind == "mcp-connection")
         .collect();

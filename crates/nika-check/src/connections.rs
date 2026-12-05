@@ -10,16 +10,23 @@
 //! records each binding for the report. Every other lane judges the request through
 //! [`lower`]: a copy of the workflow in which each usable connection fetch carries the `url` it
 //! resolves to, so the host, the path and the flow are read as for any fetch.
+//!
+//! A remote MCP server bound to a connection is judged here too ([`mcp`]): its entry, its host's
+//! grant, its binding and the private-read leg its tools arm (ADR-158).
+
+mod mcp;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_vocab::project::{Connection, is_kept_header};
+use nika_vocab::project::{Connection, MCP_ENTRY_CODE, is_kept_header};
 pub use nika_vocab::project::{
     ConnectionBinding, ConnectionFinding, ConnectionMap, ConnectionOffer,
 };
 pub(crate) use nika_vocab::project::{Secrets, env_reaches, secret_reaches};
 use nika_vocab::project::{grant_reaches, proc_grant_reaches, project_write_reaches};
+
+pub use mcp::McpReach;
 
 /// A connection argument `nika:fetch` cannot use (stdlib §`nika:fetch` · the arguments).
 pub(crate) const ARGUMENT_CODE: &str = "NIKA-BUILTIN-FETCH-002";
@@ -159,6 +166,20 @@ fn same_header(a: &str, b: &str) -> bool {
         .eq_ignore_ascii_case(&b.replace('_', "-"))
 }
 
+/// The hosts `permits.net.http` names exactly, in the form [`host_key`] compares; `None` with no
+/// `permits:` block. The bare `*` and a glob name none: they do not bind a credential.
+fn permitted_hosts(wf: &RawWorkflow) -> Option<BTreeSet<String>> {
+    wf.permits.as_ref().map(|permits| {
+        permits
+            .value
+            .net
+            .iter()
+            .flat_map(|net| net.http.iter())
+            .filter_map(|entry| permit_host(entry))
+            .collect()
+    })
+}
+
 /// Every refusal of a connection fetch, and the binding of each one that can be used.
 #[must_use]
 pub(crate) fn scan(
@@ -167,15 +188,7 @@ pub(crate) fn scan(
 ) -> (Vec<ConnectionFinding>, Vec<ConnectionBinding>) {
     let mut findings = Vec::new();
     let mut bindings = Vec::new();
-    let permitted: Option<BTreeSet<String>> = wf.permits.as_ref().map(|permits| {
-        permits
-            .value
-            .net
-            .iter()
-            .flat_map(|net| net.http.iter())
-            .filter_map(|entry| permit_host(entry))
-            .collect()
-    });
+    let permitted = permitted_hosts(wf);
     for (task, args) in connection_fetches(wf) {
         let (name, connection, path) = match usable(map, task, args) {
             Ok(found) => found,
@@ -333,8 +346,9 @@ pub(crate) fn private_readers(wf: &RawWorkflow, map: &ConnectionMap) -> BTreeSet
         .collect()
 }
 
-/// What the connection lane hands the report: its refusals, its bindings, and the tasks whose
-/// fetch reads private data (the trifecta's leg ①, which the run's admission re-judges).
+/// What the connection lane hands the report: its refusals, its bindings, the tasks whose fetch
+/// or remote MCP tool reads private data (the trifecta's leg ①, which the run's admission
+/// re-judges), and the remote MCP servers the tasks reach.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct ConnectionLane {
@@ -344,7 +358,8 @@ pub struct ConnectionLane {
     /// Where each usable connection fetch sends a credential.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connection_bindings: Vec<ConnectionBinding>,
-    /// The tasks whose connection reads private data.
+    /// The tasks whose connection reads private data: a connection fetch, or a call to a remote
+    /// MCP server bound to a connection whose tool has no declared role.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub connection_readers: BTreeSet<String>,
     /// The fetches a connection would serve: each `nika:fetch` that sends a secret in a header to
@@ -352,6 +367,10 @@ pub struct ConnectionLane {
     /// declared. A secret leak carried by such a fetch's response offers the connection first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connection_offers: Vec<ConnectionOffer>,
+    /// Each remote MCP server a task reaches, as the registry the composed check read names it
+    /// (ADR-158 §9): the input the lane judged a bound one from, and what JOURNEY shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp_reaches: Vec<McpReach>,
 }
 
 /// The workflow's own authority reaching a connection's credential store (ADR-157 · AUTH-012):
@@ -442,16 +461,27 @@ fn mcp_beside_file(wf: &RawWorkflow, map: &ConnectionMap) -> Vec<ConnectionFindi
         .collect()
 }
 
-/// The connection lane over `wf`.
+/// The connection lane over `wf`, and over the remote MCP servers its tasks reach (`reaches`,
+/// read from the registry by the composed check).
 #[must_use]
-pub(crate) fn lane(wf: &RawWorkflow, map: &ConnectionMap) -> ConnectionLane {
-    let (mut refusals, bindings) = scan(wf, map);
+pub(crate) fn lane(
+    wf: &RawWorkflow,
+    map: &ConnectionMap,
+    reaches: Vec<McpReach>,
+) -> ConnectionLane {
+    let (mut refusals, mut bindings) = scan(wf, map);
+    let (mcp_refusals, mcp_bindings) = mcp::scan(map, &reaches, permitted_hosts(wf).as_ref());
+    refusals.extend(mcp_refusals);
+    bindings.extend(mcp_bindings);
     refusals.extend(store_reaches(wf, map));
+    let mut readers = private_readers(wf, map);
+    readers.extend(mcp::private_readers(map, &reaches));
     ConnectionLane {
         connection_findings: refusals,
         connection_bindings: bindings,
-        connection_readers: private_readers(wf, map),
+        connection_readers: readers,
         connection_offers: offers(wf, map),
+        mcp_reaches: reaches,
     }
 }
 
@@ -470,6 +500,7 @@ pub(crate) fn spec_code(code: &str) -> nika_schema::error::spec_code::SpecCode {
         KEPT_HEADER_CODE => SpecCode::new("SEC", 18, SpecCategory::SecurityError),
         BINDING_CODE => SpecCode::new("AUTH", 12, SpecCategory::SecurityError),
         PROJECT_CODE => SpecCode::new("PARSE", 29, SpecCategory::ValidationError),
+        MCP_ENTRY_CODE => SpecCode::new("MCP", 7, SpecCategory::SecurityError),
         _ => SpecCode::new("SEC", 17, SpecCategory::SecurityError),
     }
 }

@@ -11,8 +11,11 @@
 //! declared. `nika check --infer-permits` grants the host, and the run judges
 //! the same boundary on every request it sends the server.
 //!
-//! A server bound to a connection is judged the same way, and a hint says
-//! that a run refuses it until its credential is sent (`mcp-connection`).
+//! A server bound to a connection is judged the same way, and the connection
+//! lane judges its connection besides ([`reaches`] hands it each server a
+//! task reaches): the entry (`NIKA-MCP-007`), an exact grant of the host
+//! (`NIKA-AUTH-012`), the binding and the private-read leg. A hint says that
+//! a run refuses such a call until its credential is sent (`mcp-connection`).
 //!
 //! The registry is read through the injected reader (this crate reads no
 //! file): an unreadable registry names no remote server, and a call to a
@@ -23,15 +26,18 @@ use std::collections::BTreeMap;
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::Permits;
 
+use crate::connections::McpReach;
 use crate::destination::{Destinations, HostGrant, host_grant_repair};
 use crate::permits_fit::{CapabilityEscape, url_host};
-use crate::tools::{configured_servers, mcp_server_of};
+use crate::tools::{MCP_PINS_PATH, configured_servers, mcp_server_of};
 
 /// One remote server the registry names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteServer {
     /// The host its `url` names.
     host: String,
+    /// The origin and path of its `url` (no userinfo, query or fragment).
+    endpoint: String,
     /// The project connection it is bound to, if any.
     connection: Option<String>,
 }
@@ -48,6 +54,8 @@ pub(crate) struct RemoteCall {
     tool: String,
     /// The host the server's `url` names.
     host: String,
+    /// The origin and path of the server's `url`.
+    endpoint: String,
     /// The project connection the server is bound to, if any.
     connection: Option<String>,
 }
@@ -61,9 +69,17 @@ pub(crate) fn remote_servers(
     configured_servers(read)
         .into_iter()
         .filter_map(|(name, entry)| {
-            let host = url_host(entry.url.as_deref()?)?;
+            let raw = entry.url.as_deref()?;
+            let host = url_host(raw)?;
+            let url = url::Url::parse(raw).ok()?;
+            let endpoint = format!("{}{}", url.origin().ascii_serialization(), url.path());
             let connection = entry.connection;
-            Some((name, RemoteServer { host, connection }))
+            let server = RemoteServer {
+                host,
+                endpoint,
+                connection,
+            };
+            Some((name, server))
         })
         .collect()
 }
@@ -90,6 +106,7 @@ pub(crate) fn calls(
             server: server.to_owned(),
             tool,
             host: remote.host.clone(),
+            endpoint: remote.endpoint.clone(),
             connection: remote.connection.clone(),
         };
         match &task.value.action {
@@ -225,6 +242,62 @@ pub(crate) fn connection_hints(calls: &[RemoteCall]) -> Vec<crate::hints::Hint> 
             ))
         })
         .collect()
+}
+
+/// What the connection lane and JOURNEY read of `calls` (ADR-158 §6, §9):
+/// one reach per call, with whether every tool it may call carries a role
+/// the operator declared at approve, read from the pin lockfile (an
+/// unreadable one declares nothing).
+pub(crate) fn reaches(
+    wf: &RawWorkflow,
+    calls: &[RemoteCall],
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Vec<McpReach> {
+    if calls.is_empty() {
+        return Vec::new();
+    }
+    let pins: serde_json::Value = read(MCP_PINS_PATH)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(serde_json::Value::Null);
+    (calls.iter())
+        .map(|call| McpReach {
+            task: call.task.clone(),
+            server: call.server.clone(),
+            endpoint: call.endpoint.clone(),
+            connection: call.connection.clone(),
+            roles_declared: roles_declared(wf, call, &pins),
+        })
+        .collect()
+}
+
+/// Whether every tool `call` may call on its server carries a declared role
+/// (a `roles` key on its pin, the empty list included): its own tool for an
+/// `invoke:`, and each approved tool an `agent:` whitelist admits there. A
+/// tool with no pin declares nothing, nor does a whitelist that admits no
+/// approved tool of the server.
+fn roles_declared(wf: &RawWorkflow, call: &RemoteCall, pins: &serde_json::Value) -> bool {
+    let tools = pins["servers"][call.server.as_str()]["tools"].as_object();
+    let whitelist = (wf.tasks.iter())
+        .find(|task| task.value.id.value == call.task)
+        .and_then(|task| match &task.value.action {
+            RawAction::Agent(agent) => Some(crate::trifecta::agent_whitelist(&agent.tools)),
+            _ => None,
+        });
+    let Some(list) = whitelist else {
+        let prefix = format!("mcp:{}/", call.server);
+        return (call.tool.strip_prefix(&prefix)).is_some_and(|name| declared(tools, name));
+    };
+    let admitted: Vec<&str> = (tools.into_iter().flatten())
+        .map(|(name, _)| name.as_str())
+        .filter(|name| list.admits(&format!("mcp:{}/{name}", call.server)))
+        .collect();
+    !admitted.is_empty() && admitted.into_iter().all(|name| declared(tools, name))
+}
+
+/// Whether the pin of `name` among `tools` carries a `roles` key.
+fn declared(tools: Option<&serde_json::Map<String, serde_json::Value>>, name: &str) -> bool {
+    (tools.and_then(|tools| tools.get(name))).is_some_and(|pin| pin.get("roles").is_some())
 }
 
 /// The `(task, host)` of each of `calls`: what `nika check --infer-permits`

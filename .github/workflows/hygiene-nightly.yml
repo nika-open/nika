@@ -25,7 +25,7 @@ jobs:
       # drift-issue spam (2026-06; vector 15 was the last holdout, the
       # standing YELLOW in the #240 drift table).
       - name: Install supply-chain tools (cargo-deny + cargo-machete + cargo-audit)
-        uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-deny,cargo-machete,cargo-audit
 

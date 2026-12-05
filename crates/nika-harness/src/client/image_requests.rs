@@ -182,16 +182,20 @@ impl Named {
             .with_unjudged(self.unjudged)
     }
 
-    /// The same, off the async executor, within `idle`, and whether the walk did not answer in
-    /// time. A walk that does not answer (a mount that never does), or whose thread could not
-    /// start or answer, gives [`Self::unread`]; so does every walk once the session `stalled`,
-    /// which starts none.
-    async fn judged(
+    /// The references `walk` judges ([`Self::judge`] in a session), off the async executor,
+    /// within `idle`, and whether the walk did not answer in time. A walk that does not answer
+    /// (a mount that never does), or whose thread could not start or answer, gives
+    /// [`Self::unread`]; so does every walk once the session `stalled`, which starts none.
+    async fn judged<W>(
         self,
         root: Option<PathBuf>,
         idle: Duration,
         stalled: bool,
-    ) -> (ImageReferences, bool) {
+        walk: W,
+    ) -> (ImageReferences, bool)
+    where
+        W: FnOnce(&Self, Option<&Path>) -> ImageReferences + Send + 'static,
+    {
         if self.paths.is_empty() || root.is_none() {
             return (self.judge(root.as_deref()), false);
         }
@@ -199,7 +203,7 @@ impl Named {
         if stalled {
             return (unread, false);
         }
-        match off_the_executor(idle, move || self.judge(root.as_deref())).await {
+        match off_the_executor(idle, move || walk(&self, root.as_deref())).await {
             Walked::Done(references) => (references, false),
             Walked::Late => (unread, true),
             Walked::Failed => (unread, false),
@@ -356,6 +360,14 @@ pub(super) struct Judged {
 impl Taken {
     /// The request, its references judged now, off the async executor, within `idle`.
     pub(super) async fn judged(self, idle: Duration) -> Judged {
+        self.walked_by(idle, Named::judge).await
+    }
+
+    /// The same, its references walked by `walk`.
+    async fn walked_by<W>(self, idle: Duration, walk: W) -> Judged
+    where
+        W: FnOnce(&Named, Option<&Path>) -> ImageReferences + Send + 'static,
+    {
         let Self {
             mut request,
             named,
@@ -364,7 +376,7 @@ impl Taken {
         } = self;
         let late = match named {
             Some(named) => {
-                let (references, late) = named.judged(root, idle, stalled).await;
+                let (references, late) = named.judged(root, idle, stalled, walk).await;
                 request.set_references(Some(references));
                 late
             }

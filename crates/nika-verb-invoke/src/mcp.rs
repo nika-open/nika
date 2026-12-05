@@ -14,10 +14,12 @@
 //! every `mcp:` name still reaches the executor, which resolves none
 //! (the pre-plane behavior · the `nika test` rehearsal keeps it).
 //!
-//! The plane is SYNC (the MCP client is tokio-free by dependency law); the
-//! verb offloads a call to a worker thread (`offload`) and awaits it.
-//! This crate carries zero runtime tokio by the same law, so the bridge is
-//! a std thread + a [`Waker`] — runtime-agnostic.
+//! The plane is SYNC: a call blocks its caller (a stdio server's pipe, or a
+//! remote server's session, whose own current-thread executor runs on its
+//! own I/O thread around the nika-http seam), so the verb offloads a call to
+//! a worker thread (`offload`) and awaits it. This crate carries zero runtime
+//! tokio by dependency law, so the bridge is a std thread + a [`Waker`] —
+//! runtime-agnostic.
 //!
 //! A call can be STOPPED: each one carries a [`CancelCtx`], a child of the
 //! run's stop when the runtime installed one
@@ -58,12 +60,49 @@ pub type McpDefsFn = dyn Fn() -> Vec<ToolDef> + Send + Sync;
 /// cost of an MCP call · [`McpReading`]).
 pub type McpReadingsFn = dyn Fn(&str) -> McpReading + Send + Sync;
 
-/// The installed MCP plane: a call, a definitions source and the readings.
+/// What a run lends the MCP plane for the servers it reaches over the
+/// network: the host globs of the run's declared `permits.net.http`, which
+/// every request to such a server is judged against, as a fetch to that
+/// host is. An empty list admits no host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct McpRunScope {
+    /// The run's declared `permits.net.http` host globs.
+    pub net_http: Vec<String>,
+}
+
+impl McpRunScope {
+    /// A scope over the run's declared `permits.net.http` host globs
+    /// (INV-019 · `new()` on every `#[non_exhaustive]` struct).
+    #[must_use]
+    pub fn new(net_http: Vec<String>) -> Self {
+        Self { net_http }
+    }
+}
+
+/// The binding half of the plane: the run lends it its scope, before any
+/// call.
+pub type McpBindFn = dyn Fn(McpRunScope) + Send + Sync;
+
+/// The work that ends the sessions a plane opened for its run. It may block
+/// for a bounded time (a remote session ends with one request), so its
+/// caller runs it on a thread of its own.
+pub type McpClosing = Box<dyn FnOnce() + Send>;
+
+/// The closing half of the plane: the run ended, so the plane forgets what
+/// the run lent it and hands back the work that ends the sessions it opened,
+/// or `None` when it opened none. Asking never blocks.
+pub type McpEndFn = dyn Fn() -> Option<McpClosing> + Send + Sync;
+
+/// The installed MCP plane: a call, a definitions source, the readings, and
+/// the run's two hooks.
 #[derive(Clone)]
 pub struct McpPlane {
     call: Arc<McpStoppableCallFn>,
     defs: Arc<McpDefsFn>,
     readings: Arc<McpReadingsFn>,
+    bind: Arc<McpBindFn>,
+    end: Arc<McpEndFn>,
 }
 
 impl std::fmt::Debug for McpPlane {
@@ -97,6 +136,8 @@ impl McpPlane {
             call,
             defs,
             readings: Arc::new(|_: &str| McpReading::Unread(McpUnread::NoReadings)),
+            bind: Arc::new(|_: McpRunScope| {}),
+            end: Arc::new(|| None),
         }
     }
 
@@ -107,6 +148,33 @@ impl McpPlane {
     pub fn with_readings(mut self, readings: Arc<McpReadingsFn>) -> Self {
         self.readings = readings;
         self
+    }
+
+    /// The plane, told its run's scope through `bind` and the run's end
+    /// through `end`. A plane built without them ignores both.
+    #[must_use]
+    pub fn with_run_hooks(mut self, bind: Arc<McpBindFn>, end: Arc<McpEndFn>) -> Self {
+        self.bind = bind;
+        self.end = end;
+        self
+    }
+
+    /// Lend the plane its run's scope, before the run's first call. A plane
+    /// serves one run at a time: a later scope replaces an earlier one, and
+    /// the end of a run withdraws it ([`Self::end_run`]). Give each runtime
+    /// that runs concurrently a plane of its own.
+    pub fn bind_run(&self, scope: McpRunScope) {
+        (self.bind)(scope);
+    }
+
+    /// The run ended: the plane forgets what the run lent it, and hands back
+    /// the work that ends the sessions it opened (`None` when it opened
+    /// none). Asking never blocks; the work may, for a bounded time:
+    /// [`InvokeVerb::end_mcp_run`](crate::InvokeVerb::end_mcp_run) runs it
+    /// on a worker thread.
+    #[must_use]
+    pub fn end_run(&self) -> Option<McpClosing> {
+        (self.end)()
     }
 
     /// Dispatch one `mcp:` call (sync · the caller offloads), watching
@@ -442,6 +510,58 @@ mod tests {
         assert_eq!(out.content, "mcp:s/t");
         assert_eq!(plane.tool_defs()[0].name, "mcp:s/t");
         assert_eq!(format!("{plane:?}"), "McpPlane");
+    }
+
+    /// The run lends the plane its scope through the bind hook and ends it
+    /// through the end hook, which the verb runs once, on a worker thread,
+    /// never on the caller's. With no plane installed, ending does nothing.
+    #[tokio::test]
+    async fn the_run_binds_the_plane_and_ends_it_off_the_callers_thread() {
+        let bound: Arc<Mutex<Vec<McpRunScope>>> = Arc::default();
+        let ended: Arc<Mutex<Vec<std::thread::ThreadId>>> = Arc::default();
+        let (into, out) = (Arc::clone(&bound), Arc::clone(&ended));
+        let plane = McpPlane::new(
+            Arc::new(|call: ToolCall| Ok(ToolResult::success(call.id.to_string(), "x"))),
+            Arc::new(Vec::new),
+        )
+        .with_run_hooks(
+            Arc::new(move |scope: McpRunScope| {
+                into.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(scope);
+            }),
+            Arc::new(move || {
+                let out = Arc::clone(&out);
+                Some(Box::new(move || {
+                    out.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(std::thread::current().id());
+                }) as McpClosing)
+            }),
+        );
+        let scope = McpRunScope::new(vec!["mcp.example.com".to_owned()]);
+        plane.bind_run(scope.clone());
+        assert_eq!(
+            *bound.lock().unwrap_or_else(PoisonError::into_inner),
+            [scope]
+        );
+        let verb = crate::InvokeVerb::new(Arc::new(()));
+        verb.end_mcp_run().await;
+        assert!(
+            ended
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
+        assert!(verb.install_mcp_plane(plane));
+        verb.end_mcp_run().await;
+        let ended = ended.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert_eq!(ended.len(), 1, "ended once");
+        assert_ne!(
+            ended[0],
+            std::thread::current().id(),
+            "on a worker, never the caller's thread"
+        );
     }
 
     /// A plane reads every call unpriced until it is given its readings; the

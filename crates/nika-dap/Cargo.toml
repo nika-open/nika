@@ -49,6 +49,10 @@ nix            = { workspace = true, features = ["fs", "hostname"] }   # the wri
 # against an Apple anchor + Team ID requirement (`SecCode::for_self` · `check_validity`). The
 # version keyring's apple store already pins in the lockfile.
 security-framework = { version = "3.7", default-features = false }
+# The writer's liveness lease names this boot (`kern.bootsessionuuid`): macOS renames
+# a host with no fixed name when the network changes, so the name alone loses every
+# lease written before (#2061). Already in the lockfile.
+sysctl = "0.7"
 
 [dev-dependencies]
 tempfile = { workspace = true }   # replay fixtures on disk

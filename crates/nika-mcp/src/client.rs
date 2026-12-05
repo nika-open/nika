@@ -36,9 +36,9 @@
 //! userinfo, query or fragment, and an optional `connection` that names a
 //! project connection. `nika mcp approve` reads and pins a remote server
 //! with no connection ([`crate::remote::RemoteMcpClient`]); its pin identity is the URL in
-//! normal form. A connection-bound server is refused honestly until its
-//! credential is sent, and the RUN still refuses every remote server
-//! ([`PinError::Unsupported`] — its transport is not wired into the run).
+//! normal form, and a run reaches it under the run's own `permits.net.http`
+//! ([`crate::dispatch`]). A connection-bound server is refused honestly until
+//! its credential is sent ([`PinError::Unsupported`]).
 //!
 //! The `network` field is the per-server network arm for the spawned child
 //! (see [`crate::sandbox`]): ABSENT is deny (a local MCP server needs no
@@ -494,8 +494,9 @@ fn backticked(names: &[String]) -> String {
 /// tools ride the error) · [`PinError::Transport`] /
 /// [`PinError::Malformed`] when the server cannot be vetted ·
 /// [`PinError::Sandbox`] when the OS sandbox refuses the spawn (no process
-/// is started) · [`PinError::Unsupported`] for a remote-only entry ·
-/// [`PinError::Corrupt`] / [`PinError::Io`] on the lockfile.
+/// is started) · [`PinError::Unsupported`] for a remote entry, which only
+/// `nika mcp approve` pins · [`PinError::Corrupt`] / [`PinError::Io`] on the
+/// lockfile.
 pub fn connect_verified<C: ToolsListDyn + ?Sized>(
     config: &McpServerConfig,
     client: &C,
@@ -575,7 +576,7 @@ pub fn approve_server_declaring<C: ToolsListDyn + ?Sized>(
     declared: &RoleDeclarations,
     now_epoch: u64,
 ) -> Result<ApproveReport, ApproveError> {
-    admit_for_approval(config)?;
+    admit_remote(config)?;
     let tools = client.tools_list()?;
     let unknown: Vec<String> = declared
         .keys()
@@ -612,16 +613,18 @@ pub fn approve_server_declaring<C: ToolsListDyn + ?Sized>(
     })
 }
 
-/// The honest remote story on the connect path: a remote server can be
-/// approved, but the run's remote transport is not wired yet. The URL is not
-/// quoted: an entry not yet judged may carry userinfo or a query.
+/// The connect path pins a server on first contact, so it takes stdio
+/// servers only: a remote server is pinned by `nika mcp approve` alone, once
+/// the operator saw its endpoint, and a run reaches it through its MCP plane,
+/// which needs that approval first. The URL is not quoted: an entry not yet
+/// judged may carry userinfo or a query.
 fn refuse_remote(config: &McpServerConfig) -> Result<(), PinError> {
     if config.url.is_some() {
         return Err(PinError::Unsupported {
             server: config.name.clone(),
-            why: "it is a remote server: `nika mcp approve` reads and pins it, but the run's \
-                  remote MCP transport is not wired yet — only stdio (command/args) servers \
-                  are called today"
+            why: "it is a remote server: only `nika mcp approve` pins one, after showing its \
+                  endpoint, and a run reaches it through its MCP plane once approved; this \
+                  connect path pins stdio servers alone"
                 .to_owned(),
         });
     }
@@ -633,7 +636,7 @@ fn refuse_remote(config: &McpServerConfig) -> Result<(), PinError> {
 /// connection, whose credential this build does not send yet. A stdio entry
 /// passes. The connection's own rules are judged by the client that reads
 /// the project file ([`crate::remote::RemoteMcpClient::for_project`]).
-fn admit_for_approval(config: &McpServerConfig) -> Result<(), PinError> {
+fn admit_remote(config: &McpServerConfig) -> Result<(), PinError> {
     let Some(raw) = &config.url else {
         return Ok(());
     };
@@ -869,26 +872,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The connect path pins on first contact, so it refuses every remote
+    /// server, anonymous or bound, before its client is asked anything:
+    /// only `nika mcp approve` pins a remote server, after showing its
+    /// endpoint. Nothing is pinned.
     #[test]
-    fn a_remote_server_is_an_honest_refusal_not_a_silent_skip() {
+    fn the_connect_path_never_pins_a_remote_server() {
+        struct Unreached;
+        impl ToolsListDyn for Unreached {
+            fn tools_list(&self) -> Result<Vec<McpToolDef>, PinError> {
+                panic!("a remote server is never asked by the connect path")
+            }
+        }
         let dir = tmp("remote");
-        let cfg = McpServerConfig::remote("hosted", "https://mcp.example.com/mcp");
-        let err = connect_verified(&cfg, &Mock::serving(tools()), &dir, 1)
-            .expect_err("remote transport is not wired");
-        assert_eq!(err.code(), Some("NIKA-MCP-001"));
-        assert!(format!("{err}").contains("not wired yet"), "{err}");
-        assert!(
-            !dir.join(PINS_PATH).exists(),
-            "nothing was pinned for a server we cannot reach"
-        );
+        for cfg in [
+            McpServerConfig::remote("hosted", "https://mcp.example.com/mcp"),
+            McpServerConfig::remote("hosted", "https://mcp.example.com/mcp").with_connection("api"),
+        ] {
+            let err = connect_verified(&cfg, &Unreached, &dir, 1).expect_err("refused");
+            assert!(matches!(err, PinError::Unsupported { .. }), "{err}");
+            assert_eq!(err.code(), Some("NIKA-MCP-001"));
+            assert!(err.to_string().contains("nika mcp approve"), "{err}");
+        }
+        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Approval reads a remote server with no connection through the client
-    /// it is given and pins its tools under the URL in normal form, while
-    /// the connect path (the run's) still refuses it.
+    /// it is given and pins its tools under the URL in normal form; the
+    /// connect path still refuses it (a run verifies it through its plane).
     #[test]
-    fn a_remote_server_is_approved_under_its_normal_url_and_still_not_run() {
+    fn a_remote_server_is_approved_under_its_normal_url() {
         let dir = tmp("remote-approve");
         let cfg = McpServerConfig::remote("hosted", "HTTPS://MCP.Example.COM:443");
         let report = approve_server(&cfg, &Mock::serving(tools()), &dir, 1).expect("approved");
@@ -903,8 +917,8 @@ mod tests {
         // Another spelling of the same URL is the same identity: no drift.
         let respelled = McpServerConfig::remote("hosted", "https://mcp.example.com/");
         assert_eq!(respelled.identity(), cfg.identity());
-        let err = connect_verified(&cfg, &Mock::serving(tools()), &dir, 2)
-            .expect_err("the run's transport is not wired");
+        let err = connect_verified(&respelled, &Mock::serving(tools()), &dir, 2)
+            .expect_err("the connect path never pins a remote server");
         assert_eq!(err.code(), Some("NIKA-MCP-001"));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -177,7 +177,7 @@ pub fn dispatch_targets(
 use std::fmt::Write as _;
 
 use nika_check::CheckReport;
-use nika_check::infer_permits;
+use nika_check::infer_permits_with;
 use nika_schema::SchemaError;
 #[cfg(test)]
 use nika_schema::raw::RawWorkflow;
@@ -904,7 +904,11 @@ pub fn run_infer_permits(path: &str, json: bool) -> VerbOutput {
         Ok(pair) => pair,
         Err(out) => return out,
     };
-    let inferred = infer_permits(&wf);
+    // The project's MCP registry, read as the check reads it: a remote server's host is a
+    // grant the block needs too (ADR-158 §6).
+    let inferred = infer_permits_with(&wf, &mut |p| {
+        std::fs::read_to_string(p).map_err(|e| e.to_string())
+    });
     let mut yaml = tighten_exec_yaml(&inferred.to_yaml());
     let code = if report.is_clean() {
         crate::verbs::exit::OK

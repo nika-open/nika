@@ -47,6 +47,18 @@ ONE settlement; the evidence needed its own truth, kept apart from it.
    ends, however it ends. A reader asks the lock: held → `alive`, free on
    this host → `dead`, no lease or another host → `unknown`. It never
    guesses. The lease dies with its journal (`trace rm` · retention).
+
+   > **Amended 2026-12-04 (#2061) · the boot judges on macOS.** The
+   > record also carries the running kernel's boot identity where the
+   > platform proves one (Linux boot id · macOS `kern.bootsessionuuid`).
+   > On macOS a lease naming this boot is this machine's, whatever the
+   > host is called now. macOS renames a host with no fixed name when it
+   > changes networks, and the name alone then read every earlier lease
+   > `unknown`, which also lifted `--resume`'s refusal of a live writer.
+   > Linux still judges a trace lease by its host alone: containers on
+   > one kernel share its boot id but can reach one project through
+   > separate mounts whose locks never meet, and such a lease would read
+   > `dead` while its writer runs. Quarantine and retention act on `dead`.
 3. **The words.** `trace ls` prints `dead` (both faces · `liveness` on the
    machine one) for a running trace whose writer died; `running` for a
    live writer. For a writer this host cannot judge, the human listing

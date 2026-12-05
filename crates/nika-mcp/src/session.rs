@@ -77,6 +77,17 @@ pub trait McpSessionDyn: Send {
     /// [`PinError::Malformed`] when the payload is not vettable.
     fn tools_list(&mut self) -> Result<Vec<McpToolDef>, PinError>;
 
+    /// [`Self::tools_list`], watching `stop`: a stopped run abandons a
+    /// listing still under way. This default cannot stop it: it reads the
+    /// listing to its end.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::tools_list`].
+    fn tools_list_until(&mut self, _stop: &CancelCtx) -> Result<Vec<McpToolDef>, PinError> {
+        self.tools_list()
+    }
+
     /// One `tools/call` of `tool` over `arguments`. A JSON-RPC error reply
     /// is a TOOL failure (`is_error`), never a transport failure.
     ///
@@ -114,6 +125,12 @@ pub trait McpSessionDyn: Send {
     fn unconfined_note(&self) -> Option<String> {
         None
     }
+
+    /// Start ending the session without waiting for it to end; dropping it
+    /// then waits, bounded from this moment. A plane ending many sessions
+    /// starts them all first, so they end together. This default does
+    /// nothing: the drop ends the session.
+    fn begin_close(&mut self) {}
 }
 
 /// The connector seam — how a registry entry becomes a session.
@@ -125,6 +142,20 @@ pub trait McpConnectDyn: Send + Sync {
     /// [`PinError::Transport`] · [`PinError::Sandbox`] ·
     /// [`PinError::Unsupported`] — the spawn-side refusals.
     fn connect(&self, config: &McpServerConfig) -> Result<Box<dyn McpSessionDyn>, PinError>;
+
+    /// [`Self::connect`], watching `stop`: a stopped run abandons a connect
+    /// still under way. This default cannot stop it: it connects to its end.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`].
+    fn connect_until(
+        &self,
+        config: &McpServerConfig,
+        _stop: &CancelCtx,
+    ) -> Result<Box<dyn McpSessionDyn>, PinError> {
+        self.connect(config)
+    }
 
     /// Whether every server this connector starts under a network deny runs
     /// in a jail the engine enforces that leaves it no network at all,

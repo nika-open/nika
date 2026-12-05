@@ -31,6 +31,10 @@
 //! rename, and `rename(2)` REPLACES a symlinked destination (it never
 //! follows it) · the executed write is always the judged path's own inode
 //! exchange, and nothing the destination NAME pointed to is ever opened.
+//! The write lane is judged on the file it lands on instead: a project file,
+//! under its own name or under another name the volume opens as one, is
+//! never written ([`FsBoundary::refuse_project_alias`], before the write and
+//! after a write that created the file).
 //!
 //! Declared gaps. What a pin covers is the backend's statement: the host
 //! backend's `O_NOFOLLOW` pins the FINAL component only · a swapped
@@ -53,7 +57,8 @@ const MAX_HOPS: u8 = 8;
 
 /// The judged fs view one guarded op runs against: `inner` does the I/O,
 /// `boundary` owns the judgment (always `permits.fs.read` · the pin guards
-/// the READ lane; writes delegate to the atomic lane untouched).
+/// the READ lane; writes keep the atomic lane, judged beside the project
+/// file of their folder).
 pub(crate) struct JudgedFs<'a, F> {
     inner: &'a F,
     boundary: &'a FsBoundary,
@@ -294,15 +299,46 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
     }
 }
 
-impl<F: FsWriteDyn> FsWriteDyn for JudgedFs<'_, F> {
-    /// Writes delegate VERBATIM · the atomic temp+rename lane replaces
-    /// (never follows) a symlinked destination, so no pin is needed.
-    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        self.inner.write(path, contents).await
+impl<F: FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
+    /// Before a write: the coded refusal (flattened as every judged refusal
+    /// is) when `path` is a project file under any name; `true` when the
+    /// write creates the file.
+    async fn before_write(&self, path: &Path) -> Result<bool, FsError> {
+        (self.boundary)
+            .refuse_project_alias(self.inner, path)
+            .await
+            .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
+    /// After a write that `created` the file: the coded refusal when the
+    /// created file is a project file under another name (removed first).
+    async fn after_write(&self, path: &Path, created: bool) -> Result<(), FsError> {
+        if !created {
+            return Ok(());
+        }
+        (self.boundary)
+            .refuse_created_alias(self.inner, path)
+            .await
+            .map_err(|denied| PinError::Denied(denied).into_fs())
+    }
+}
+
+impl<F: FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
+    /// The atomic temp+rename lane replaces (never follows) a symlinked
+    /// destination, so no pin is needed. The file the write lands on is
+    /// judged beside the project file of its folder, before the write and
+    /// after a write that created it.
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        let created = self.before_write(path).await?;
+        self.inner.write(path, contents).await?;
+        self.after_write(path, created).await
+    }
+
+    /// The exclusive write, judged as `write` is.
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        self.inner.write_new(path, contents).await
+        let created = self.before_write(path).await?;
+        self.inner.write_new(path, contents).await?;
+        self.after_write(path, created).await
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {

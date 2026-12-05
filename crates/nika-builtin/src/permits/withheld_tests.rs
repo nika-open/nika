@@ -247,7 +247,8 @@ async fn no_project_file_is_created_while_connections_are_kept() {
             );
         }
     }
-    // With nothing kept, the name alone refuses nothing.
+    // With nothing kept, the guard refuses nothing by name here; the write path refuses the
+    // project file in every project (`file/project_file_tests.rs`).
     let open = boundary(&root, false);
     assert_eq!(
         code(&open, &root.join("proj/sub/nika.yaml"), FsAccess::Write).await,

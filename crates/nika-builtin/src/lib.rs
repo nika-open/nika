@@ -667,9 +667,10 @@ where
     /// The judged view every fs-builtin READ runs against (NEP-0009 law 6 ·
     /// the builtin-arm fd-pin closing the enforce→open race): re-enforces
     /// at open time, then opens `O_NOFOLLOW` so a symlink swapped in after
-    /// the judgment is refused by the kernel, never followed. Writes
-    /// delegate verbatim (the atomic temp+rename lane is already
-    /// non-following at the destination).
+    /// the judgment is refused by the kernel, never followed. Writes keep
+    /// the atomic temp+rename lane (already non-following at the
+    /// destination), judged on the file they land on beside the project
+    /// file of its folder.
     fn judged(&self) -> judged_fs::JudgedFs<'_, F> {
         judged_fs::JudgedFs::new(self.fs.as_ref(), &self.fs_boundary)
     }

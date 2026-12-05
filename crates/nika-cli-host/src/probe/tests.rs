@@ -706,15 +706,21 @@ fn a_codex_toml_probe_reads_current_stale_and_unwired() {
 /// not wired. One project row read by its writer, one standing home row,
 /// and the YAML row.
 fn doctor_reads_past(hazard: crate::detect::hazards::Hazard) {
-    let home = temp_dir(&format!("hazard-{hazard:?}-home"));
-    let work = temp_dir(&format!("hazard-{hazard:?}-work"));
+    doctor_finds_unwired(&format!("{hazard:?}"), |path| hazard.plant(path).is_some());
+}
+
+/// Stage one thing at three settings paths with `plant` (false when this
+/// machine cannot stage it) and hold the probe to "there, and not wired".
+fn doctor_finds_unwired(staged: &str, plant: impl Fn(&Path) -> bool) {
+    let home = temp_dir(&format!("hazard-{staged}-home"));
+    let work = temp_dir(&format!("hazard-{staged}-work"));
     let rows = [
         ("opencode", work.join("opencode.json")),
         ("cursor", home.join(".cursor").join("mcp.json")),
         ("hermes", home.join(".hermes").join("config.yaml")),
     ];
     for (_, path) in &rows {
-        if hazard.plant(path).is_none() {
+        if !plant(path) {
             return; // root reads through a 000 mode: nothing to stage
         }
     }
@@ -732,7 +738,7 @@ fn doctor_reads_past(hazard: crate::detect::hazards::Hazard) {
                 current: false,
                 stale: false,
             }),
-            "{hazard:?}"
+            "{staged}"
         );
     }
     let _ = std::fs::remove_dir_all(home);
@@ -744,9 +750,15 @@ fn doctor_reads_past_a_directory() {
     doctor_reads_past(crate::detect::hazards::Hazard::Directory);
 }
 
+/// An empty settings file is a settings file that holds nothing: a host
+/// that is there and not wired, which `nika wire` then fills.
 #[test]
-fn doctor_reads_past_an_empty_file() {
-    doctor_reads_past(crate::detect::hazards::Hazard::Empty);
+fn doctor_reads_an_empty_settings_file_as_not_wired() {
+    doctor_finds_unwired("Empty", |path| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, "").expect("empty");
+        true
+    });
 }
 
 #[test]

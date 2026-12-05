@@ -222,7 +222,6 @@ pub(crate) mod hazards {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Hazard {
         Directory,
-        Empty,
         Unreadable,
         NotText,
         DevZeroLink,
@@ -239,7 +238,6 @@ pub(crate) mod hazards {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
             match self {
                 Self::Directory => std::fs::create_dir(path).expect("directory"),
-                Self::Empty => std::fs::write(path, "").expect("empty"),
                 Self::Unreadable => {
                     std::fs::write(path, "{}").expect("seed");
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000))
@@ -260,7 +258,6 @@ pub(crate) mod hazards {
             }
             Some(match self {
                 Self::Directory | Self::DevZeroLink | Self::Fifo => "not a regular file",
-                Self::Empty => "malformed JSON",
                 Self::Unreadable => "Permission denied",
                 Self::NotText => "not UTF-8 text",
                 Self::Oversized => "larger than 4 MiB",
@@ -413,9 +410,11 @@ mod tests {
         let full = dir.path().join("full.json");
         std::fs::write(&full, " ".repeat(MAX_CONFIG_BYTES)).expect("seed");
         assert_eq!(read(&full).map(|text| text.len()), Ok(MAX_CONFIG_BYTES));
+        let empty = dir.path().join("empty.json");
+        std::fs::write(&empty, "").expect("seed");
+        assert_eq!(read(&empty), Ok(String::new()), "an empty file is a file");
         for hazard in [
             Hazard::Directory,
-            Hazard::Empty,
             Hazard::Unreadable,
             Hazard::NotText,
             Hazard::DevZeroLink,
@@ -426,12 +425,7 @@ mod tests {
             let Some(reason) = hazard.plant(&path) else {
                 continue; // root reads through a 000 mode: nothing to see
             };
-            let got = read(&path);
-            if hazard == Hazard::Empty {
-                assert_eq!(got, Ok(String::new()), "an empty file is a file");
-                continue;
-            }
-            let why = got.expect_err("refused");
+            let why = read(&path).expect_err("refused");
             assert!(
                 why.starts_with(&format!("{}: ", path.display())) && why.contains(reason),
                 "{hazard:?}: {why}"

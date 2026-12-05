@@ -151,7 +151,7 @@ design, not a leak; the model response is not a verbatim echo).
   model: every finding carries its machine-applicable repair)
 - `crates/nika-check/src/tools.rs` -- unknown `nika:` builtin detection vs the
   closed catalog (same `all_builtins()` source as the codegen enum — no drift)
-- `crates/nika-check-analyzer/src/schema_lints.rs` (ex `crates/nika-check/src/schema_lint.rs`,
+- `crates/nika-check-analyzer/src/authored_schema.rs` (ex `crates/nika-check/src/schema_lint.rs`,
   moved down at the parent's 25k wall) -- authored `schema:` verification
   (the static half of structured-output reliability: required∉properties · type
   names · empty enum, with fixes)

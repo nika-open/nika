@@ -1,4 +1,51 @@
 pub mod nika_check_analyzer
+pub mod nika_check_analyzer::authored_schema
+#[non_exhaustive] pub struct nika_check_analyzer::authored_schema::SchemaLintFinding
+pub nika_check_analyzer::authored_schema::SchemaLintFinding::detail: alloc::string::String
+pub nika_check_analyzer::authored_schema::SchemaLintFinding::path: alloc::string::String
+pub nika_check_analyzer::authored_schema::SchemaLintFinding::task: alloc::string::String
+impl core::clone::Clone for nika_check_analyzer::authored_schema::SchemaLintFinding
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::clone(&self) -> nika_check_analyzer::authored_schema::SchemaLintFinding
+impl core::cmp::Eq for nika_check_analyzer::authored_schema::SchemaLintFinding
+impl core::cmp::PartialEq for nika_check_analyzer::authored_schema::SchemaLintFinding
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::eq(&self, other: &nika_check_analyzer::authored_schema::SchemaLintFinding) -> bool
+impl core::fmt::Debug for nika_check_analyzer::authored_schema::SchemaLintFinding
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::authored_schema::SchemaLintFinding
+impl serde_core::ser::Serialize for nika_check_analyzer::authored_schema::SchemaLintFinding
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::authored_schema::SchemaLintFinding
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::authored_schema::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::authored_schema::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::authored_schema::SchemaLintFinding where U: core::convert::From<T>
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::authored_schema::SchemaLintFinding where U: core::convert::Into<T>
+pub type nika_check_analyzer::authored_schema::SchemaLintFinding::Error = core::convert::Infallible
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::authored_schema::SchemaLintFinding where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::authored_schema::SchemaLintFinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::authored_schema::SchemaLintFinding where T: core::clone::Clone
+pub type nika_check_analyzer::authored_schema::SchemaLintFinding::Owned = T
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::authored_schema::SchemaLintFinding where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::authored_schema::SchemaLintFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::authored_schema::SchemaLintFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::authored_schema::SchemaLintFinding where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::authored_schema::SchemaLintFinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::authored_schema::SchemaLintFinding
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::authored_schema::SchemaLintFinding where T: core::clone::Clone
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::authored_schema::SchemaLintFinding where T: 'static
+pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_check_analyzer::authored_schema::scan_schemas(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::authored_schema::SchemaLintFinding>
 pub mod nika_check_analyzer::edges
 #[non_exhaustive] pub enum nika_check_analyzer::edges::EdgeKind
 pub nika_check_analyzer::edges::EdgeKind::Control(nika_vocab::after::AfterPredicate)
@@ -360,53 +407,6 @@ pub fn nika_check_analyzer::native_first::classify_all(command: &nika_schema::ra
 pub fn nika_check_analyzer::native_first::scan_sites(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, &'static str, alloc::string::String)>
 pub mod nika_check_analyzer::read_paths
 pub fn nika_check_analyzer::read_paths::static_read_paths(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
-pub mod nika_check_analyzer::schema_lints
-#[non_exhaustive] pub struct nika_check_analyzer::schema_lints::SchemaLintFinding
-pub nika_check_analyzer::schema_lints::SchemaLintFinding::detail: alloc::string::String
-pub nika_check_analyzer::schema_lints::SchemaLintFinding::path: alloc::string::String
-pub nika_check_analyzer::schema_lints::SchemaLintFinding::task: alloc::string::String
-impl core::clone::Clone for nika_check_analyzer::schema_lints::SchemaLintFinding
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::clone(&self) -> nika_check_analyzer::schema_lints::SchemaLintFinding
-impl core::cmp::Eq for nika_check_analyzer::schema_lints::SchemaLintFinding
-impl core::cmp::PartialEq for nika_check_analyzer::schema_lints::SchemaLintFinding
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::eq(&self, other: &nika_check_analyzer::schema_lints::SchemaLintFinding) -> bool
-impl core::fmt::Debug for nika_check_analyzer::schema_lints::SchemaLintFinding
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check_analyzer::schema_lints::SchemaLintFinding
-impl serde_core::ser::Serialize for nika_check_analyzer::schema_lints::SchemaLintFinding
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check_analyzer::schema_lints::SchemaLintFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::schema_lints::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::schema_lints::SchemaLintFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check_analyzer::schema_lints::SchemaLintFinding where U: core::convert::From<T>
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::schema_lints::SchemaLintFinding where U: core::convert::Into<T>
-pub type nika_check_analyzer::schema_lints::SchemaLintFinding::Error = core::convert::Infallible
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::schema_lints::SchemaLintFinding where U: core::convert::TryFrom<T>
-pub type nika_check_analyzer::schema_lints::SchemaLintFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check_analyzer::schema_lints::SchemaLintFinding where T: core::clone::Clone
-pub type nika_check_analyzer::schema_lints::SchemaLintFinding::Owned = T
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::clone_into(&self, target: &mut T)
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check_analyzer::schema_lints::SchemaLintFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check_analyzer::schema_lints::SchemaLintFinding where T: ?core::marker::Sized
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::schema_lints::SchemaLintFinding where T: ?core::marker::Sized
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check_analyzer::schema_lints::SchemaLintFinding where T: core::clone::Clone
-pub unsafe fn nika_check_analyzer::schema_lints::SchemaLintFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check_analyzer::schema_lints::SchemaLintFinding
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check_analyzer::schema_lints::SchemaLintFinding where T: core::clone::Clone
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check_analyzer::schema_lints::SchemaLintFinding where T: 'static
-pub fn nika_check_analyzer::schema_lints::SchemaLintFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
-pub fn nika_check_analyzer::schema_lints::scan_schemas(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::schema_lints::SchemaLintFinding>
 pub mod nika_check_analyzer::schema_typing
 #[non_exhaustive] pub struct nika_check_analyzer::schema_typing::SchemaTypeFinding
 pub nika_check_analyzer::schema_typing::SchemaTypeFinding::detail: alloc::string::String

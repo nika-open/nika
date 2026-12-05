@@ -184,7 +184,7 @@ fn scan_for_each_sources(wf: &RawWorkflow, findings: &mut Vec<SchemaTypeFinding>
                 detail: format!(
                     "`const.{name}` is {} — `for_each` needs an array (a constant is \
                      never caller-supplied · the run rejects it · NIKA-VAR-006)",
-                    crate::schema_lints::kind(literal)
+                    crate::authored_schema::kind(literal)
                 ),
             });
             continue;

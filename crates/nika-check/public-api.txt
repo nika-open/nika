@@ -928,7 +928,7 @@ pub nika_check::CheckReport::requirements: nika_check::Requirements
 pub nika_check::CheckReport::retry_safety_findings: alloc::vec::Vec<nika_check::RetrySafetyFinding>
 pub nika_check::CheckReport::run_decl_findings: alloc::vec::Vec<nika_check::RunDeclFinding>
 pub nika_check::CheckReport::schema_findings: alloc::vec::Vec<nika_check_analyzer::schema_typing::SchemaTypeFinding>
-pub nika_check::CheckReport::schema_lints: alloc::vec::Vec<nika_check_analyzer::schema_lints::SchemaLintFinding>
+pub nika_check::CheckReport::schema_lints: alloc::vec::Vec<nika_check_analyzer::authored_schema::SchemaLintFinding>
 pub nika_check::CheckReport::secret_egresses: alloc::vec::Vec<nika_check::SecretEgress>
 pub nika_check::CheckReport::secret_leaks: alloc::vec::Vec<nika_check::SecretLeak>
 pub nika_check::CheckReport::sink_findings: alloc::vec::Vec<nika_check::SinkFinding>

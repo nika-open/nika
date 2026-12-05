@@ -79,8 +79,8 @@ const ERROR_BODY_BYTES: u64 = 64 * 1024;
 /// The longest session id this client keeps (visible ASCII only).
 const MAX_SESSION_ID: usize = 1024;
 
-/// The shortest session id masked in what the server sends: a shorter one is
-/// too common a string to stand for the session.
+/// The shortest session id masked in what the server sends: a shorter id
+/// would mask ordinary words.
 const MIN_MASKED_SESSION_ID: usize = 8;
 
 /// The most characters of a call's JSON-RPC error that a model, an event or

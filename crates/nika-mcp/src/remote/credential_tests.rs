@@ -370,3 +370,37 @@ fn a_refused_initialize_body_is_masked() {
     let err = open_bound(&server, false).expect_err("refused");
     assert!(!err.to_string().contains(TOKEN), "{err}");
 }
+
+/// The session id is masked in quoted server text from 8 characters on: a shorter id would mask
+/// ordinary words, so a 7-character one is left as the server wrote it.
+#[test]
+fn a_session_id_is_masked_from_eight_characters() {
+    let quoted = |id: &'static str| {
+        let server = TestServer::start(move |seen: &Seen| {
+            handshake(seen, Some(id)).unwrap_or_else(|| {
+                json_reply(
+                    200,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": seen.body["id"].clone(),
+                        "error": { "code": -32000, "message": format!("unknown session {id}") },
+                    }),
+                )
+            })
+        });
+        let url = vet_url("scripted", &server.url("/mcp")).expect("a loopback URL");
+        let mut session =
+            RemoteSession::open("scripted", &url, None, http(), WAIT, WAIT).expect("the handshake");
+        session
+            .tools_call("search", &json!({}))
+            .expect("a tool failure")
+            .content
+    };
+    let seven = quoted("sess-07");
+    assert!(seven.contains("unknown session sess-07"), "{seven}");
+    let eight = quoted("sess-008");
+    assert!(
+        eight.contains("unknown session ***") && !eight.contains("sess-008"),
+        "{eight}"
+    );
+}

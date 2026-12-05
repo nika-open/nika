@@ -47,6 +47,7 @@ mod dag;
 pub mod edges;
 pub mod exec_read_path;
 pub mod gates;
+pub mod hint_catalog;
 mod jq_lint;
 mod media_quote;
 pub mod model_scope;

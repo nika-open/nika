@@ -14,7 +14,8 @@ use std::path::Path;
 
 use nika_kernel::Secret;
 use nika_kernel::http::{CallConnection, RequestCredential};
-use nika_vocab::project::{Connection, ConnectionCredential, EchoPolicy};
+use nika_verb_invoke::McpConnection;
+use nika_vocab::project::{Connection, ConnectionCredential, EchoPolicy, Presentation};
 use nika_vocab::secret::{SecretRef, SecretSource};
 use serde_json::Value;
 
@@ -167,6 +168,19 @@ pub(crate) fn call_connection(
     else {
         return Ok(None);
     };
+    bound_call(name, connection, presentation, credentials).map(Some)
+}
+
+/// The call the connection `name` binds under `presentation` (`http:` for a fetch, `mcp:` for a
+/// remote MCP server): its base URL, the credential the transport attaches (its header and value,
+/// the scheme applied), its literal headers, its echo policy. `Err` names the connection and its
+/// store, never a value, when its credential did not resolve.
+fn bound_call(
+    name: &str,
+    connection: &Connection,
+    presentation: &Presentation,
+    credentials: &BTreeMap<String, Value>,
+) -> Result<CallConnection, String> {
     let Some(value) = credentials.get(name).and_then(Value::as_str) else {
         return Err(format!(
             "the credential of connection `{name}` ({}) did not resolve · set it, then run again",
@@ -178,12 +192,42 @@ pub(crate) fn call_connection(
         presentation.header.clone(),
         Secret::new(Connection::header_value(presentation, value)),
     );
-    Ok(Some(CallConnection::new(
+    Ok(CallConnection::new(
         connection.base_url.as_str(),
         (credential, Secret::new(value)),
         connection.headers.clone(),
         connection.on_echo == EchoPolicy::Fail,
-    )))
+    ))
+}
+
+/// What the run lends its MCP plane for each remote server the check bound to a connection
+/// (ADR-158 §4), by server, never by task: the connection's call under its `mcp:` presentation,
+/// or why its credential did not resolve (that server's call then fails before any request,
+/// `NIKA-VAR-001`). Only the servers the report's bindings name; a server the check did not list
+/// gets no credential.
+pub(crate) fn mcp_connections(
+    map: &ConnectionMap,
+    credentials: &BTreeMap<String, Value>,
+    bindings: &[nika_check::ConnectionBinding],
+) -> BTreeMap<String, Result<McpConnection, String>> {
+    let mut out = BTreeMap::new();
+    for binding in bindings {
+        let Some(server) = binding.server.as_deref() else {
+            continue;
+        };
+        let name = binding.connection.as_str();
+        let Some((connection, presentation)) = map
+            .get(name)
+            .and_then(|connection| connection.mcp.as_ref().map(|mcp| (connection, mcp)))
+        else {
+            continue;
+        };
+        out.entry(server.to_owned()).or_insert_with(|| {
+            bound_call(name, connection, presentation, credentials)
+                .map(|call| McpConnection::new(name, call))
+        });
+    }
+    out
 }
 
 /// A connection fetch's `path` as the request sends it (ADR-157 · stdlib §`nika:fetch`): rendered
@@ -511,9 +555,9 @@ fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
 }
 
 /// The connection each task's `nika:fetch` is bound to (task id → connection), from the check's
-/// bindings. A remote MCP server's binding stays out: the run sends an MCP server no credential
-/// yet, and a task that fetches through one connection while it reaches a server bound to another
-/// keeps its fetch's. Once the run sends one, those bindings are keyed by server, never by task.
+/// bindings. A remote MCP server's binding stays out: the plane holds it, keyed by server
+/// ([`mcp_connections`]), and a task that fetches through one connection while it reaches a
+/// server bound to another keeps its fetch's.
 pub(crate) fn fetch_connections(
     bindings: &[nika_check::ConnectionBinding],
 ) -> BTreeMap<String, String> {
@@ -790,6 +834,63 @@ mod tests {
             "an MCP binding binds no task: {tasks:?}"
         );
         assert_eq!(tasks.len(), 1, "{tasks:?}");
+    }
+
+    /// The plane gets one call per remote server the check bound, keyed by server, under the
+    /// connection's `mcp:` presentation (the scheme applied), and the fetch bindings stay out. A
+    /// credential that did not resolve is the reason the server's call fails, naming the
+    /// connection and its store, never a value.
+    #[test]
+    fn each_bound_mcp_server_gets_its_connections_call() {
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: API_T }\n    http: { header: \"X-T\" }\n  search:\n    base_url: \"https://search.example.com\"\n    credential: { source: env, key: SEARCH_T }\n    mcp: { header: \"Authorization\", scheme: \"Bearer\" }\n    headers: { X-Org: \"team\" }\n  docs:\n    base_url: \"https://docs.example.com\"\n    credential: { source: env, key: DOCS_T }\n    mcp: { header: \"X-Docs-Key\" }\n    on_echo: fail\n";
+        let map = ConnectionMap::from_project(
+            "/p/nika.yaml".to_owned(),
+            &nika_vocab::project::parse(project).expect("project"),
+        );
+        let bind = |task: &str, name: &str| {
+            let connection = map.get(name).expect("declared");
+            nika_check::ConnectionBinding::of(task, (name, connection), "./nika.yaml", "H".into())
+        };
+        let bindings = [
+            bind("t", "api"),
+            bind("t", "search").on_server("search"),
+            bind("u", "search").on_server("search"),
+            bind("u", "docs").on_server("docs"),
+        ];
+        let credentials = BTreeMap::from([
+            ("api".to_owned(), Value::String("api-key".to_owned())),
+            ("search".to_owned(), Value::String("search-key".to_owned())),
+        ]);
+        let lent = super::mcp_connections(&map, &credentials, &bindings);
+        assert_eq!(
+            lent.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["docs", "search"],
+            "by server, the fetch binding left out"
+        );
+        let search = lent["search"].as_ref().expect("resolved");
+        assert_eq!(search.name, "search");
+        assert_eq!(
+            search.call.credential().origin(),
+            "https://search.example.com"
+        );
+        assert_eq!(search.call.credential().header(), "Authorization");
+        assert_eq!(
+            search.call.credential().value().expose(),
+            "Bearer search-key"
+        );
+        assert_eq!(search.call.raw().expose(), "search-key");
+        assert_eq!(
+            search.call.headers().get("X-Org").map(String::as_str),
+            Some("team")
+        );
+        assert!(!search.call.echo_fails());
+        assert_eq!(
+            lent["docs"].as_ref().err().map(String::as_str),
+            Some(
+                "the credential of connection `docs` (env DOCS_T) did not resolve · set it, then \
+                 run again"
+            )
+        );
     }
 
     /// An `exec:` jail binds the literal prefix of each fs grant as a subtree: a grant the

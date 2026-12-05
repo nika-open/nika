@@ -1202,15 +1202,12 @@ mod tests {
     /// boundary lends no host.
     #[tokio::test]
     async fn each_run_lends_the_mcp_plane_its_declared_net_boundary() {
-        let hosted = || McpRunScope::new(vec!["mcp.example.com".to_owned()]);
+        let hosted = || vec!["mcp.example.com".to_owned()];
         assert_eq!(
-            mcp_scope_of(&NetBoundary::Declared(vec!["mcp.example.com".to_owned()])),
+            mcp_scope_of(&NetBoundary::Declared(vec!["mcp.example.com".to_owned()])).net_http,
             hosted()
         );
-        assert_eq!(
-            mcp_scope_of(&NetBoundary::Unbounded),
-            McpRunScope::default()
-        );
+        assert!(mcp_scope_of(&NetBoundary::Unbounded).net_http.is_empty());
         let lent: Arc<std::sync::Mutex<Vec<McpRunScope>>> = Arc::default();
         let ends = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (into, ended) = (Arc::clone(&lent), Arc::clone(&ends));
@@ -1257,13 +1254,12 @@ mod tests {
                 assert!(outcome.expect("the run").ok);
             }
         }
-        assert_eq!(
-            *lent
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            [hosted(), hosted()],
-            "each run lends its own"
-        );
+        let lent: Vec<Vec<String>> = (lent.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|scope| scope.net_http.clone())
+            .collect();
+        assert_eq!(lent, [hosted(), hosted()], "each run lends its own");
         assert_eq!(ends.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 

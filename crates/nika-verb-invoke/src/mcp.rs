@@ -32,6 +32,7 @@
 //! already stopped. A dropped call leaves what became of it in the
 //! [`StoppedCallSlot`] its input carried.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +40,7 @@ use std::task::{Context, Poll, Waker};
 
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
+use nika_kernel::http::CallConnection;
 use nika_kernel::tool_executor::{StopOutcome, StoppedCall, ToolCall, ToolExecError, ToolResult};
 
 use crate::{McpReading, McpUnread};
@@ -60,23 +62,69 @@ pub type McpDefsFn = dyn Fn() -> Vec<ToolDef> + Send + Sync;
 /// cost of an MCP call · [`McpReading`]).
 pub type McpReadingsFn = dyn Fn(&str) -> McpReading + Send + Sync;
 
+/// The credential a run lends one remote MCP server bound to a project
+/// connection (ADR-158 §4): the connection's name, and the call it binds
+/// (the credential with its scheme applied, the origin it is bound to, the
+/// connection's literal headers and its echo policy). `Debug` never prints
+/// the credential.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct McpConnection {
+    /// The connection's name in the project file.
+    pub name: String,
+    /// What every request to the server carries, and how its answers are
+    /// scanned for the credential.
+    pub call: CallConnection,
+}
+
+impl McpConnection {
+    /// The connection `name`, binding `call` (INV-019).
+    #[must_use]
+    pub fn new(name: impl Into<String>, call: CallConnection) -> Self {
+        Self {
+            name: name.into(),
+            call,
+        }
+    }
+}
+
 /// What a run lends the MCP plane for the servers it reaches over the
 /// network: the host globs of the run's declared `permits.net.http`, which
 /// every request to such a server is judged against, as a fetch to that
-/// host is. An empty list admits no host.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// host is (an empty list admits no host), and the credential of each server
+/// the check bound to a project connection.
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct McpRunScope {
     /// The run's declared `permits.net.http` host globs.
     pub net_http: Vec<String>,
+    /// The credential of each remote server the check bound to a connection,
+    /// by server name, or why it did not resolve: that server's call then
+    /// fails before any request (`NIKA-VAR-001`), naming the connection and
+    /// its store, never a value. A server absent here gets no credential.
+    pub connections: BTreeMap<String, Result<McpConnection, String>>,
 }
 
 impl McpRunScope {
-    /// A scope over the run's declared `permits.net.http` host globs
-    /// (INV-019 · `new()` on every `#[non_exhaustive]` struct).
+    /// A scope over the run's declared `permits.net.http` host globs, with
+    /// no credential (INV-019 · `new()` on every `#[non_exhaustive]` struct).
     #[must_use]
     pub fn new(net_http: Vec<String>) -> Self {
-        Self { net_http }
+        Self {
+            net_http,
+            connections: BTreeMap::new(),
+        }
+    }
+
+    /// The same scope, lending `connections`, the credential of each server
+    /// the check bound to a connection.
+    #[must_use]
+    pub fn with_connections(
+        mut self,
+        connections: BTreeMap<String, Result<McpConnection, String>>,
+    ) -> Self {
+        self.connections = connections;
+        self
     }
 }
 
@@ -574,10 +622,11 @@ mod tests {
         );
         let scope = McpRunScope::new(vec!["mcp.example.com".to_owned()]);
         plane.bind_run(scope.clone());
-        assert_eq!(
-            *bound.lock().unwrap_or_else(PoisonError::into_inner),
-            [scope]
-        );
+        let lent: Vec<Vec<String>> = (bound.lock().unwrap_or_else(PoisonError::into_inner))
+            .iter()
+            .map(|scope| scope.net_http.clone())
+            .collect();
+        assert_eq!(lent, [scope.net_http]);
         let verb = crate::InvokeVerb::new(Arc::new(()));
         verb.end_mcp_run().await;
         assert!(

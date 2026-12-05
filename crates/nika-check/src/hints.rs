@@ -180,6 +180,8 @@ pub struct Hint {
     /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —
     /// [`Hint::harness`] — since this crate has no notion of a seat)
+    /// · `agent-profile` (composed by the CLI check door from the project's agent
+    /// definitions — [`Hint::agent_profile`] — since this crate reads no folder)
     /// (additive · agents route on it; the module doc describes each).
     /// The paid-run family ([`PAID_RUN_KINDS`]) is what [`paid_ready`]
     /// reads — never `is_clean`.
@@ -217,6 +219,15 @@ impl Hint {
     #[must_use]
     pub fn harness(task: &str, advice: String) -> Self {
         hint("harness", task, advice)
+    }
+
+    /// The `agent-profile` hint (#2031): `run.access.profile` on the Antigravity seat names no
+    /// agent definition the project holds, and Antigravity would run its default agent with no
+    /// error. A workflow-level row. The CLI check door composes it, since reading the project's
+    /// `.agents/agents/` is a door's work; the static scan never mints it.
+    #[must_use]
+    pub fn agent_profile(advice: String) -> Self {
+        hint("agent-profile", "-", advice)
     }
 
     /// Whether this hint is in the paid-run family.

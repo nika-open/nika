@@ -1628,3 +1628,55 @@ fn a_failure_detail_prints_escaped_one_line_per_line() {
         "{lines:?}"
     );
 }
+
+/// #2058 · a clip keeps an escape whole or drops it, and text within its budget comes back
+/// whole.
+#[test]
+fn clip_escaped_keeps_an_escape_whole_or_drops_it() {
+    let escaped = escape_controls("ab\u{1b}cd");
+    assert_eq!(escaped, "ab\\u{1b}cd");
+    for max in 0..=12 {
+        let kept = clip_escaped(&escaped, max);
+        assert!(
+            kept.contains("\\u{1b}") || !kept.contains('\\'),
+            "{max}: {kept}"
+        );
+    }
+    assert_eq!(clip_escaped(&escaped, 3), "ab", "a cut after the backslash");
+    assert_eq!(clip_escaped(&escaped, 6), "ab", "a cut after a digit");
+    assert_eq!(clip_escaped(&escaped, 8), "ab\\u{1b}");
+    assert_eq!(clip_escaped(&escaped, 9), "ab\\u{1b}c");
+    assert_eq!(clip_escaped(&escaped, 10), escaped);
+    assert_eq!(
+        clip_escaped("a\\", 2),
+        "a\\",
+        "text within the budget comes back whole"
+    );
+}
+
+/// #2058 · a task note is run text: an exec note names its program from the rendered command,
+/// so a running row prints it with its control characters written as code points.
+#[test]
+fn a_running_exec_note_prints_escaped() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let mut view = RunView::new();
+    view.apply(
+        &demo::bare_event(EventKind::WorkflowStarted, 0)
+            .with_field(KeyValue::new("workflow", Value::String("w".to_owned()))),
+    );
+    view.apply(
+        &demo::bare_event(EventKind::TaskStarted, 1)
+            .with_field(KeyValue::new("task", Value::String("build".to_owned())))
+            .with_field(KeyValue::new(
+                "note",
+                Value::String("exec · ./run\u{1b}[2J\u{1b}[3J".to_owned()),
+            )),
+    );
+    let text = frame(&view, &UNICODE, 0).join("\n");
+    assert!(text.contains("exec · ./run\\u{1b}[2J\\u{1b}[3J"), "{text}");
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
+}

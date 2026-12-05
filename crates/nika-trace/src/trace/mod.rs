@@ -32,7 +32,7 @@ pub use action::{TraceAction, TraceArgs};
 use std::fmt::Write as _;
 
 use crate::display::flow::fmt_wall_ms;
-use crate::display::render::escape_controls;
+use crate::display::render::{clip_escaped, escape_controls};
 use crate::display::shape;
 use crate::display::theme::{Role, Theme};
 use crate::{RunView, TaskRow, TaskState};
@@ -126,9 +126,11 @@ fn render_outputs(view: &RunView, trace: &str, theme: Theme) -> String {
         .map(|r| {
             [
                 r.id.clone(),
-                r.started_note
-                    .clone()
-                    .unwrap_or_else(|| dash(theme).to_owned()),
+                // The note names a program from the rendered command (#2058).
+                r.started_note.as_deref().map_or_else(
+                    || dash(theme).to_owned(),
+                    |note| escape_controls(note).into_owned(),
+                ),
                 r.wall_ms().map(fmt_wall_ms).unwrap_or_default(),
                 r.tokens
                     .map_or_else(|| dash(theme).to_owned(), |t| t.to_string()),
@@ -396,10 +398,11 @@ fn item_rows(row: &TaskRow) -> Vec<ItemRow> {
 }
 
 /// The human word for an item's status (`never_started` reads as prose).
-fn item_status_word(status: &str) -> &str {
+fn item_status_word(status: &str) -> std::borrow::Cow<'_, str> {
     match status {
-        "never_started" => "never started",
-        other => other,
+        "never_started" => "never started".into(),
+        // A status this reader does not know is run text (#2058).
+        other => escape_controls(other),
     }
 }
 
@@ -432,11 +435,11 @@ fn item_table(row: &TaskRow, theme: Theme) -> String {
             "failed" => Role::Bad,
             _ => Role::Dim,
         };
-        let item: String = escape_controls(&r.item).chars().take(40).collect();
+        let item = clip_escaped(&escape_controls(&r.item), 40).to_owned();
         let mut line = format!(
             "    {:>3}  {item:<width$}  {}",
             r.index,
-            theme.paint(role, item_status_word(&r.status))
+            theme.paint(role, &item_status_word(&r.status))
         );
         if let Some(code) = &r.code {
             let _ = write!(line, "  {}", escape_controls(code));
@@ -548,7 +551,7 @@ fn no_output_message(view: &RunView, row: &TaskRow) -> String {
 fn render_failure_peek(row: &TaskRow, theme: Theme) -> String {
     let mut out = String::new();
     let title = match row.started_note.as_deref() {
-        Some(note) => format!("{} · {note}", row.id),
+        Some(note) => format!("{} · {}", row.id, escape_controls(note)),
         None => row.id.clone(),
     };
     let _ = writeln!(out, "  {}", theme.paint(Role::Strong, &title));
@@ -581,7 +584,7 @@ fn render_failure_peek(row: &TaskRow, theme: Theme) -> String {
 fn render_unrecorded_peek(row: &TaskRow, recovered_from: Option<&str>, theme: Theme) -> String {
     let mut out = String::new();
     let title = match row.started_note.as_deref() {
-        Some(note) => format!("{} · {note}", row.id),
+        Some(note) => format!("{} · {}", row.id, escape_controls(note)),
         None => row.id.clone(),
     };
     let _ = writeln!(out, "  {}", theme.paint(Role::Strong, &title));
@@ -624,7 +627,7 @@ fn render_peek(
 ) -> String {
     let mut out = String::new();
     let title = match row.started_note.as_deref() {
-        Some(note) => format!("{} · {note}", row.id),
+        Some(note) => format!("{} · {}", row.id, escape_controls(note)),
         None => row.id.clone(),
     };
     let _ = writeln!(out, "  {}", theme.paint(Role::Strong, &title));

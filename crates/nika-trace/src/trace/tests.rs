@@ -1094,3 +1094,57 @@ fn peek_prints_run_text_escaped() {
     let raw = peek(&path.to_string_lossy(), "say", true, plain());
     assert!(raw.text.contains('\u{9b}'), "--raw keeps the exact bytes");
 }
+
+/// #2058 · the rest of the run text a peek prints is escaped too: an item status this reader
+/// does not know, an item label cut at 40 characters (an escape kept whole or dropped), and the
+/// task note in the peek title and in the outputs table.
+#[test]
+fn peek_escapes_statuses_cut_labels_and_notes() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    // 37 letters, then an ESC: the 40-character cut falls inside the escaped `\u{1b}`.
+    let label = format!("{}\u{1b}[2J", "a".repeat(37));
+    let items = serde_json::json!([{"index": 0, "item": label, "status": "odd\u{1b}[31m"}]);
+    let events = vec![
+        demo::bare_event(EventKind::TaskStarted, 0)
+            .with_field(KeyValue::new("task", Value::String("fan".into())))
+            .with_field(KeyValue::new(
+                "note",
+                Value::String("exec · ./run\u{1b}[2J".into()),
+            )),
+        demo::bare_event(EventKind::TaskFailed, 12)
+            .with_field(KeyValue::new("task", Value::String("fan".into())))
+            .with_field(KeyValue::new(
+                "detail",
+                Value::String("NIKA-EXEC-001 · exit 1".into()),
+            ))
+            .with_field(KeyValue::new("items", Value::String(items.to_string()))),
+    ];
+    let path = stage("peek-escaped-more.ndjson", &events);
+    let trace = path.to_string_lossy();
+    let out = peek(&trace, "fan", false, plain());
+    assert_eq!(out.code, exit::OK);
+    assert!(
+        !out.text.chars().any(|c| c.is_control() && c != '\n'),
+        "{:?}",
+        out.text
+    );
+    assert!(
+        out.text.contains("fan · exec · ./run\\u{1b}[2J"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains(&format!("{}     odd\\u{{1b}}[31m", "a".repeat(37))),
+        "the cut drops the partial escape and the status prints escaped: {}",
+        out.text
+    );
+    let (view, _) = load_view_and_events(&trace).expect("loads");
+    let table = render_outputs(&view, &trace, plain());
+    assert!(
+        !table.chars().any(|c| c.is_control() && c != '\n'),
+        "{table:?}"
+    );
+    assert!(table.contains("exec · ./run\\u{1b}[2J"), "{table}");
+}

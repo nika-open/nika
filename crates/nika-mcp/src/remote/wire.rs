@@ -91,8 +91,7 @@ const ERROR_TEXT_CHARS: usize = 1024;
 
 /// The forms of a session id masked in what a server sends, the longest
 /// first: with `"` written `\"`, `\` written `\\` and `/` written `\/`, then
-/// with `"` and `\` escaped alone, then as written. Any other escape of the
-/// id (`\u0041` for `A`) is not masked.
+/// with `"` and `\` escaped alone, then as written.
 fn session_id_forms(id: &str) -> Vec<String> {
     let escaped = id.replace('\\', "\\\\").replace('"', "\\\"");
     let slashed = escaped.replace('/', "\\/");

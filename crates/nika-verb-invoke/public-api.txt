@@ -43,6 +43,43 @@ pub fn nika_verb_invoke::mcp::McpPlane::as_any(&self) -> &(dyn core::any::Any + 
 pub nika_verb_invoke::mcp::McpRunScope::net_http: alloc::vec::Vec<alloc::string::String>
 impl nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::new(net_http: alloc::vec::Vec<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::clone(&self) -> nika_verb_invoke::mcp::McpRunScope
+impl core::cmp::Eq for nika_verb_invoke::mcp::McpRunScope
+impl core::cmp::PartialEq for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::eq(&self, other: &nika_verb_invoke::mcp::McpRunScope) -> bool
+impl core::default::Default for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::default() -> nika_verb_invoke::mcp::McpRunScope
+impl core::fmt::Debug for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_invoke::mcp::McpRunScope
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpRunScope
+impl<Q, K> hashbrown::Equivalent<K> for nika_verb_invoke::mcp::McpRunScope where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::From<T>
+pub fn nika_verb_invoke::mcp::McpRunScope::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::Into<T>
+pub type nika_verb_invoke::mcp::McpRunScope::Error = core::convert::Infallible
+pub fn nika_verb_invoke::mcp::McpRunScope::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::mcp::McpRunScope::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::mcp::McpRunScope::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::mcp::McpRunScope where T: core::clone::Clone
+pub type nika_verb_invoke::mcp::McpRunScope::Owned = T
+pub fn nika_verb_invoke::mcp::McpRunScope::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::mcp::McpRunScope::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::mcp::McpRunScope where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::mcp::McpRunScope where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::mcp::McpRunScope where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::mcp::McpRunScope where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::mcp::McpRunScope::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpRunScope where T: 'static
+pub fn nika_verb_invoke::mcp::McpRunScope::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_verb_invoke::mcp::StoppedCallSlot(_)
 impl nika_verb_invoke::mcp::StoppedCallSlot
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::child(&self) -> Self
@@ -426,9 +463,46 @@ pub fn nika_verb_invoke::McpPrice::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_verb_invoke::McpPrice where T: 'static
 pub fn nika_verb_invoke::McpPrice::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_invoke::McpRunScope
-pub nika_verb_invoke::mcp::McpRunScope::net_http: alloc::vec::Vec<alloc::string::String>
+pub nika_verb_invoke::McpRunScope::net_http: alloc::vec::Vec<alloc::string::String>
 impl nika_verb_invoke::mcp::McpRunScope
 pub fn nika_verb_invoke::mcp::McpRunScope::new(net_http: alloc::vec::Vec<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::clone(&self) -> nika_verb_invoke::mcp::McpRunScope
+impl core::cmp::Eq for nika_verb_invoke::mcp::McpRunScope
+impl core::cmp::PartialEq for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::eq(&self, other: &nika_verb_invoke::mcp::McpRunScope) -> bool
+impl core::default::Default for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::default() -> nika_verb_invoke::mcp::McpRunScope
+impl core::fmt::Debug for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_invoke::mcp::McpRunScope
+impl<D> owo_colors::OwoColorize for nika_verb_invoke::mcp::McpRunScope
+impl<Q, K> hashbrown::Equivalent<K> for nika_verb_invoke::mcp::McpRunScope where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::From<T>
+pub fn nika_verb_invoke::mcp::McpRunScope::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::Into<T>
+pub type nika_verb_invoke::mcp::McpRunScope::Error = core::convert::Infallible
+pub fn nika_verb_invoke::mcp::McpRunScope::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_invoke::mcp::McpRunScope where U: core::convert::TryFrom<T>
+pub type nika_verb_invoke::mcp::McpRunScope::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_invoke::mcp::McpRunScope::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_invoke::mcp::McpRunScope where T: core::clone::Clone
+pub type nika_verb_invoke::mcp::McpRunScope::Owned = T
+pub fn nika_verb_invoke::mcp::McpRunScope::clone_into(&self, target: &mut T)
+pub fn nika_verb_invoke::mcp::McpRunScope::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_invoke::mcp::McpRunScope where T: 'static + ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_invoke::mcp::McpRunScope where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_invoke::mcp::McpRunScope where T: ?core::marker::Sized
+pub fn nika_verb_invoke::mcp::McpRunScope::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_invoke::mcp::McpRunScope where T: core::clone::Clone
+pub unsafe fn nika_verb_invoke::mcp::McpRunScope::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_invoke::mcp::McpRunScope
+pub fn nika_verb_invoke::mcp::McpRunScope::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpRunScope where T: 'static
+pub fn nika_verb_invoke::mcp::McpRunScope::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_verb_invoke::StoppedCallSlot(_)
 impl nika_verb_invoke::mcp::StoppedCallSlot
 pub fn nika_verb_invoke::mcp::StoppedCallSlot::child(&self) -> Self

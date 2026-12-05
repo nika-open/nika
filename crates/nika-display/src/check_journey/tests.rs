@@ -770,3 +770,37 @@ fn journey_names_each_remote_mcp_server_and_its_credential() {
         ]
     );
 }
+
+/// A server whose connection the lane refused is marked as refused in JOURNEY, never as in
+/// order, and CONNECTIONS names why.
+#[test]
+fn journey_marks_a_refused_connection_as_refused() {
+    let yaml = "nika: remote\npermits:\n  tools: [\"mcp:search/query\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  find:\n    invoke: { tool: \"mcp:search/query\" }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "search":{"url":"https://mcp.example.com/mcp","connection":"ghost"}}}"#;
+    let project = nika_schema::types::project::parse(
+        "nika: p\nconnections:\n  api:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: env, key: API_TOKEN }\n    mcp: { header: Authorization }\n",
+    )
+    .expect("the project parses");
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::from_project("./nika.yaml", &project),
+    );
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "JOURNEY").into_iter())
+        .filter(|line| line.contains("MCP server"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            " ✖ JOURNEY task `find` reaches MCP server `search` at https://mcp.example.com/mcp · \
+          connection `ghost` is refused (see CONNECTIONS)"
+        ]
+    );
+}

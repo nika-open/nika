@@ -435,7 +435,8 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
     // mock and mistral while the machine lane knew locus, retention
     // and training). One dim row per distinct CLOUD provider, its
     // sourced facts beside it — an unknown stays the word `unknown`.
-    let mut rows: Vec<String> = Vec::new();
+    // Each row with whether it is in order: a refused connection is not.
+    let mut rows: Vec<(String, bool)> = Vec::new();
     for e in &j.model_endpoints {
         if e.locus != nika_check::EndpointLocus::Cloud {
             continue;
@@ -446,8 +447,8 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
             "cloud endpoint {} · task data leaves this machine · retention {retention} · training {trains}",
             e.provider
         );
-        if !rows.contains(&row) {
-            rows.push(row);
+        if !rows.iter().any(|(known, _)| *known == row) {
+            rows.push((row, true));
         }
     }
     // Then one row per remote MCP server a task reaches (ADR-158 §9).
@@ -463,11 +464,11 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
                 &format!("{summary} · no secret reaches an external destination")
             )
         );
-        for row in &rows {
+        for (row, ok) in &rows {
             let _ = writeln!(
                 out,
                 " {} {} {}",
-                mark(t, true),
+                mark(t, *ok),
                 t.paint(Role::Strong, "JOURNEY"),
                 t.paint(Role::Dim, row)
             );
@@ -499,11 +500,11 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
             t.paint(Role::Strong, "JOURNEY"),
         );
     }
-    for row in &rows {
+    for (row, ok) in &rows {
         let _ = writeln!(
             out,
             " {} {} {}",
-            mark(t, true),
+            mark(t, *ok),
             t.paint(Role::Strong, "JOURNEY"),
             t.paint(Role::Dim, row)
         );
@@ -512,8 +513,9 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
 
 /// One JOURNEY row per remote MCP server a task reaches (ADR-158 §9): its endpoint, then the
 /// binding the human reads before the run, or `no credential` for a server bound to no
-/// connection. A server whose connection the lane refused says so; CONNECTIONS names why.
-fn remote_mcp_rows(report: &CheckReport) -> Vec<String> {
+/// connection. A server whose connection the lane refused says so, marked as refused;
+/// CONNECTIONS names why.
+fn remote_mcp_rows(report: &CheckReport) -> Vec<(String, bool)> {
     let lane = &report.connections;
     (lane.mcp_reaches.iter())
         .map(|reach| {
@@ -521,15 +523,19 @@ fn remote_mcp_rows(report: &CheckReport) -> Vec<String> {
                 binding.task == reach.task
                     && binding.server.as_deref() == Some(reach.server.as_str())
             });
-            let credential = match (binding, &reach.connection) {
-                (Some(binding), _) => binding.line(),
-                (None, Some(name)) => format!("connection `{name}` is refused (see CONNECTIONS)"),
-                (None, None) => "no credential".to_owned(),
+            let (credential, ok) = match (binding, &reach.connection) {
+                (Some(binding), _) => (binding.line(), true),
+                (None, Some(name)) => (
+                    format!("connection `{name}` is refused (see CONNECTIONS)"),
+                    false,
+                ),
+                (None, None) => ("no credential".to_owned(), true),
             };
-            format!(
+            let row = format!(
                 "task `{}` reaches MCP server `{}` at {} · {credential}",
                 reach.task, reach.server, reach.endpoint
-            )
+            );
+            (row, ok)
         })
         .collect()
 }

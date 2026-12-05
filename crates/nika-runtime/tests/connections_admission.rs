@@ -912,5 +912,9 @@ async fn a_run_lends_its_plane_each_bound_servers_call_and_masks_the_credential(
     );
     let events = format!("{:?}", sink.events());
     assert!(!events.contains(KEY), "the credential reaches no event");
+    assert!(
+        events.contains("echo ***"),
+        "the answer reaches its event, the credential masked: {events}"
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }

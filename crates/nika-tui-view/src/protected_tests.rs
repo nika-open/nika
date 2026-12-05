@@ -171,7 +171,13 @@ fn a_key_the_shape_fact_decodes_is_cleaned_in_the_head() {
         !head.iter().any(|row| raw_marks(row)),
         "a raw mark in the head: {head:?}"
     );
-    assert!(head.iter().any(|row| row.contains("<U+202E>")), "{head:?}");
+    // The shape writes the key's override as a code point at its source (#2050): the head reads
+    // it escaped once, and the cell sanitizer does not rewrite the escape.
+    assert!(
+        head.iter().any(|row| row.contains("\\u{202e}evil")),
+        "{head:?}"
+    );
+    assert!(!head.iter().any(|row| row.contains("<U+202E>")), "{head:?}");
 }
 
 #[test]

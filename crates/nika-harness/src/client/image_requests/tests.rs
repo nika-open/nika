@@ -680,20 +680,6 @@ fn a_long_name_takes_its_slot_and_the_bound_stays_64() {
     assert_eq!((references.more(), references.outside()), (1 + 47 + 1, 0));
 }
 
-/// Work that does not answer within the session's idle deadline is not waited for: it is late,
-/// its thread still blocked; work that answers in time is done.
-#[tokio::test]
-async fn a_walk_past_the_idle_deadline_is_not_waited_for() {
-    let (release, wait) = std::sync::mpsc::channel::<()>();
-    let idle = std::time::Duration::from_millis(20);
-    let walked = super::off_the_executor(idle, move || wait.recv().is_ok()).await;
-    assert_eq!(walked, super::Walked::Late);
-    release.send(()).expect("the walk still waits");
-    let idle = std::time::Duration::from_secs(30);
-    let walked = super::off_the_executor(idle, || 7).await;
-    assert_eq!(walked, super::Walked::Done(7));
-}
-
 /// References that are not walked: each one to judge counts outside, none is listed, and those
 /// left out as named stay left out.
 #[test]
@@ -704,65 +690,96 @@ fn references_not_walked_count_outside_and_keep_those_left_out() {
     assert_eq!((unread.more(), unread.outside()), (1, 3));
 }
 
-/// A walk of the session's references that does not answer in time is late, and its
-/// references count outside; no other walk is started then: the references of each later
-/// request count outside at once, so a session waits one idle deadline at most, whatever the
-/// number of requests.
+/// The session's reads, its idle deadline `idle`.
+#[cfg(unix)]
+fn walks(idle: std::time::Duration) -> crate::client::walk::Walks {
+    crate::client::walk::Walks::new(idle)
+}
+
+/// A request of `requests` taken as the call `id` made it, its raw input `tool`.
+#[cfg(unix)]
+fn taken(requests: &mut ImageRequests, id: &str, tool: &Value) -> super::Taken {
+    let made = call(id, "Run generate_image", "completed");
+    requests.note(&made, tool);
+    requests.take(&made).expect("a request")
+}
+
+/// A walk of the session's references that does not answer in time counts them outside; no
+/// other walk is started then: the references of each later request count outside at once, so
+/// a session waits one idle deadline at most, whatever the number of requests.
 #[cfg(unix)]
 #[tokio::test]
 async fn after_a_late_walk_the_session_walks_no_more() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let idle = std::time::Duration::from_millis(20);
+    let mut walks = walks(std::time::Duration::from_millis(20));
     let mut requests = ImageRequests::new(Some("antigravity"));
     requests.open_in(std::path::Path::new("/nika-stall-test/project"));
     let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png", 4]}});
 
     let (release, wait) = std::sync::mpsc::channel::<()>();
-    let first = call("first", "Run generate_image", "completed");
-    requests.note(&first, &tool);
-    let taken = requests.take(&first).expect("a request");
     let walk = move |named: &super::Named, root: Option<&std::path::Path>| {
         let _ = wait.recv();
         named.judge(root)
     };
-    let judged = taken.walked_by(idle, walk).await;
-    assert!(judged.late, "the walk did not answer in time");
-    let request = requests.settle(judged);
+    let first = taken(&mut requests, "first", &tool);
+    let request = first.walked_by(&mut walks, walk).await;
     let references = request.references().expect("a list");
     assert_eq!(references.listed(), [] as [String; 0]);
     assert_eq!((references.more(), references.outside()), (0, 2));
 
     let started = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&started);
-    let second = call("second", "Run generate_image", "completed");
-    requests.note(&second, &tool);
-    let taken = requests.take(&second).expect("a request");
     let walk = move |named: &super::Named, root: Option<&std::path::Path>| {
         seen.store(true, Ordering::SeqCst);
         named.judge(root)
     };
-    let judged = taken.walked_by(idle, walk).await;
-    assert!(!judged.late, "not walked, so not late");
+    let second = taken(&mut requests, "second", &tool);
+    let request = second.walked_by(&mut walks, walk).await;
     assert!(!started.load(Ordering::SeqCst), "no walk started");
-    let request = requests.settle(judged);
     let references = request.references().expect("a list");
     assert_eq!(references.listed(), [] as [String; 0]);
     assert_eq!((references.more(), references.outside()), (0, 2));
     drop(release);
 }
 
-/// Work whose thread ends without answering has failed: it is neither done nor late, and
-/// nothing waits for the deadline.
+/// A walk whose thread ends without answering counts the references outside, as a read that
+/// failed, and does not stop the session's walks: the next request's walk starts and judges.
+#[cfg(unix)]
 #[tokio::test]
-async fn a_walk_that_ends_without_answering_has_failed() {
-    let idle = std::time::Duration::from_secs(30);
-    let walked = super::off_the_executor(idle, || -> u8 {
+async fn a_walk_that_ends_without_answering_does_not_stop_the_next() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use nika_kernel::ai::harness::ImageReferences;
+
+    let mut walks = walks(std::time::Duration::from_secs(30));
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-stall-test/project"));
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png", 4]}});
+
+    let walk = |_: &super::Named, _: Option<&std::path::Path>| -> ImageReferences {
         std::panic::resume_unwind(Box::new("no answer"))
-    })
-    .await;
-    assert_eq!(walked, super::Walked::Failed);
+    };
+    let first = taken(&mut requests, "first", &tool);
+    let request = first.walked_by(&mut walks, walk).await;
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), [] as [String; 0]);
+    assert_eq!((references.more(), references.outside()), (0, 2));
+
+    let started = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&started);
+    let walk = move |named: &super::Named, root: Option<&std::path::Path>| {
+        seen.store(true, Ordering::SeqCst);
+        named.judge(root)
+    };
+    let second = taken(&mut requests, "second", &tool);
+    let request = second.walked_by(&mut walks, walk).await;
+    assert!(started.load(Ordering::SeqCst), "the next walk started");
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), ["refs/a.png"]);
+    assert_eq!((references.more(), references.outside()), (0, 1));
 }
 
 /// A name of exactly 1,024 bytes is judged: read below the session directory, where a name

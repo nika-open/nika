@@ -37,18 +37,15 @@
 //! `ImageReferences::MAX_JUDGED` of them, and judged against the session directory (spec 17
 //! §Session paths) when the request is sent and its record written: lexically, a symbolic link
 //! or a failed read below it counting outside, never opened. A reference past those, or longer
-//! than `ImageReferences::MAX_NAMED_BYTES`, is counted, never read. The walk runs on a thread of
-//! its own within the session's idle deadline. Past it nothing waits for that thread, neither
-//! the session, nor the runtime as it shuts down, nor the process as it exits, and every
-//! reference it was to judge counts outside, as a read that failed. The session then walks no
-//! more: the references of its later requests count outside the same way, so a mount that never
-//! answers costs a session one deadline at most.
+//! than `ImageReferences::MAX_NAMED_BYTES`, is counted, never read. The walk is one of the
+//! session's reads (`walk.rs`): one that does not answer within the session's idle deadline, or
+//! is not started since an earlier read of the session did not, counts every reference it was
+//! to judge outside, as a read that failed.
 //!
 //! An image read from the session's folder names the request when the session sent exactly one
 //! (`folder.rs`): every call is sent by then, since each turn's end sends the calls still open.
 
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 
 use nika_kernel::ai::harness::{
     HarnessImageRequest, HarnessToolCall, ImageReference, ImageReferences, ImageRequestRecognizer,
@@ -57,6 +54,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Driver;
+use super::walk::{Walked, Walks};
 
 /// The title codex-acp gives a call of its image tool (`crate::media` reads the same title).
 const CODEX_TITLE: &str = "Image generation";
@@ -182,67 +180,21 @@ impl Named {
             .with_unjudged(self.unjudged)
     }
 
-    /// The references `walk` judges ([`Self::judge`] in a session), off the async executor,
-    /// within `idle`, and whether the walk did not answer in time. A walk that does not answer
-    /// (a mount that never does), or whose thread could not start or answer, gives
-    /// [`Self::unread`]; so does every walk once the session `stalled`, which starts none.
-    async fn judged<W>(
-        self,
-        root: Option<PathBuf>,
-        idle: Duration,
-        stalled: bool,
-        walk: W,
-    ) -> (ImageReferences, bool)
+    /// The references `walk` judges ([`Self::judge`] in a session), one of the session's reads
+    /// (`walk.rs`). A walk that does not answer in time, could not run, or is not started gives
+    /// [`Self::unread`].
+    async fn judged<W>(self, root: Option<PathBuf>, walks: &mut Walks, walk: W) -> ImageReferences
     where
         W: FnOnce(&Self, Option<&Path>) -> ImageReferences + Send + 'static,
     {
         if self.paths.is_empty() || root.is_none() {
-            return (self.judge(root.as_deref()), false);
+            return self.judge(root.as_deref());
         }
         let unread = self.unread();
-        if stalled {
-            return (unread, false);
+        match walks.run(move || walk(&self, root.as_deref())).await {
+            Walked::Done(references) => references,
+            Walked::Late | Walked::Failed | Walked::Skipped => unread,
         }
-        match off_the_executor(idle, move || walk(&self, root.as_deref())).await {
-            Walked::Done(references) => (references, false),
-            Walked::Late => (unread, true),
-            Walked::Failed => (unread, false),
-        }
-    }
-}
-
-/// How work run off the executor ended.
-#[derive(Debug, PartialEq, Eq)]
-enum Walked<T> {
-    /// It answered within the deadline.
-    Done(T),
-    /// It did not answer within the deadline.
-    Late,
-    /// Its thread could not start, or ended without answering.
-    Failed,
-}
-
-/// `work` on a thread of its own, its answer awaited within `idle`. A thread that has not
-/// answered by then is detached: nothing waits for it, neither this session, nor the runtime as
-/// it shuts down, nor the process as it exits, and its late answer is dropped.
-async fn off_the_executor<T: Send + 'static>(
-    idle: Duration,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Walked<T> {
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    let thread = std::thread::Builder::new()
-        .name("nika-image-references".to_owned())
-        .spawn(move || {
-            // The receiver is gone once the deadline passed: the answer is dropped then.
-            let _ = answer.send(work());
-        });
-    if thread.is_err() {
-        return Walked::Failed;
-    }
-    match tokio::time::timeout(idle, answered).await {
-        Ok(Ok(value)) => Walked::Done(value),
-        Ok(Err(_)) => Walked::Failed,
-        Err(_) => Walked::Late,
     }
 }
 
@@ -345,26 +297,16 @@ pub(super) struct Taken {
     request: HarnessImageRequest,
     named: Option<Named>,
     root: Option<PathBuf>,
-    /// Whether a walk of the session did not answer in time: no other is started then.
-    stalled: bool,
-}
-
-/// A request judged as its call is sent, and whether its walk did not answer in time; the
-/// session reads it back ([`ImageRequests::settle`]).
-#[derive(Debug)]
-pub(super) struct Judged {
-    request: HarnessImageRequest,
-    late: bool,
 }
 
 impl Taken {
-    /// The request, its references judged now, off the async executor, within `idle`.
-    pub(super) async fn judged(self, idle: Duration) -> Judged {
-        self.walked_by(idle, Named::judge).await
+    /// The request, its references judged now, one of the session's `walks`.
+    pub(super) async fn judged(self, walks: &mut Walks) -> HarnessImageRequest {
+        self.walked_by(walks, Named::judge).await
     }
 
     /// The same, its references walked by `walk`.
-    async fn walked_by<W>(self, idle: Duration, walk: W) -> Judged
+    async fn walked_by<W>(self, walks: &mut Walks, walk: W) -> HarnessImageRequest
     where
         W: FnOnce(&Named, Option<&Path>) -> ImageReferences + Send + 'static,
     {
@@ -372,17 +314,12 @@ impl Taken {
             mut request,
             named,
             root,
-            stalled,
         } = self;
-        let late = match named {
-            Some(named) => {
-                let (references, late) = named.judged(root, idle, stalled, walk).await;
-                request.set_references(Some(references));
-                late
-            }
-            None => false,
-        };
-        Judged { request, late }
+        if let Some(named) = named {
+            let references = named.judged(root, walks, walk).await;
+            request.set_references(Some(references));
+        }
+        request
     }
 
     /// The same, judged on the calling thread.
@@ -392,7 +329,6 @@ impl Taken {
             mut request,
             named,
             root,
-            ..
         } = self;
         if let Some(named) = named {
             request.set_references(Some(named.judge(root.as_deref())));
@@ -422,9 +358,6 @@ pub(super) struct ImageRequests {
     /// The bytes of request text the session's sent requests recorded, against the attempt's
     /// budget ([`HarnessImageRequest::MAX_ATTEMPT_PROMPT_BYTES`]).
     recorded: usize,
-    /// Whether a walk of the session's references did not answer within the idle deadline:
-    /// no other is started then, and the references of later requests count outside.
-    stalled: bool,
 }
 
 impl ImageRequests {
@@ -531,15 +464,7 @@ impl ImageRequests {
             request,
             named,
             root: self.root.clone(),
-            stalled: self.stalled,
         })
-    }
-
-    /// The request `judged` holds, the session stalled from now on when its walk did not answer
-    /// in time.
-    pub(super) fn settle(&mut self, judged: Judged) -> HarnessImageRequest {
-        self.stalled |= judged.late;
-        judged.request
     }
 
     /// The id of the session's one request, when it sent exactly one.

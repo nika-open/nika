@@ -380,9 +380,10 @@ keys cannot drift.
   a dangling one included, at most 40 hops; a missing component starts a missing
   tail; `..` pops that tail, else the canonical prefix. `out/link/../x` with
   `out/link` pointing outside lands beside the link's target and is judged there.
-  A walk that cannot complete (a loop, an unreadable component) yields a
-  `<unresolved>` location no grant admits: the ask pauses, never judged on the raw
-  `..` text. The lexical fold only names the displayed location;
+  A walk that cannot complete (a loop, an unreadable component), or that does
+  not answer within the session's idle deadline (a session's reads, below),
+  yields a `<unresolved>` location no grant admits: the ask pauses, never
+  judged on the raw `..` text. The lexical fold only names the displayed location;
 - a command is judged by its argv program against `permits.exec`; a shell-string
   command (codex-acp, claude-agent-acp) or an ask with no `rawInput` (gemini-cli)
   is admitted only by `exec: true` (the shell-form law's bridge twin);
@@ -689,8 +690,8 @@ from Antigravity's session folder names the request
 every request is sent by then, since each turn's end sends the calls still
 open.
 
-The image tool's references are the client's one new read of the filesystem
-(spec 17 §Session paths). The session directory is the `cwd` the client sent
+The client reads the filesystem to judge the image tool's references (spec
+17 §Session paths), one of a session's reads (below). The session directory is the `cwd` the client sent
 on `session/new`, when it is absolute; under a relative one every reference
 counts outside. The client keeps the references as named while the call is
 open, at most the first 64, a string longer than 1,024 bytes counted instead,
@@ -701,12 +702,25 @@ drops included, read with `symlink_metadata`. A symbolic link, or a read
 that fails for any reason but the path's absence, counts the reference
 outside and stops its walk. Nothing above the session directory is read,
 and no reference is ever opened, read or followed. When the walk does not
-answer within the deadline (a mount that never answers), nothing waits for
-its thread, neither the session, nor the runtime as it shuts down, nor the
-process as it exits. No path is listed then, and every reference it was to
-judge counts outside, those it had judged already included. The session
-then walks no more: the references of its later requests count outside the
-same way, so it waits one deadline at most.
+answer within the deadline (a mount that never answers), no path is listed,
+and every reference it was to judge counts outside, those it had judged
+already included.
+
+Every blocking read of the filesystem a session makes runs the same way
+(`client/walk.rs`): the listing of the session folder before the first
+prompt and its read after the last turn, the walk that anchors an ask's
+paths, and the walk that judges an image request's references. Each runs on
+a named thread of its own, never on Tokio's blocking pool, whose started
+tasks a runtime waits for as it shuts down, and is awaited within the
+session's idle deadline. Past it nothing waits for that thread, neither the
+session nor the runtime as it shuts down, and the read counts as one that
+failed: the folder read reports `unreadable`,
+each path of an ask gives its `<unresolved>` location and the ask pauses, a
+request's references count outside. Once a read of a session did not answer
+in time, the session starts no other: each later read fails the same way at
+once, so a session waits one deadline at most. The process holds at most 64
+such threads at once, those past their deadline included; past that, a read
+is not started and fails the same way.
 
 ## 8 · Non-goals (P3)
 

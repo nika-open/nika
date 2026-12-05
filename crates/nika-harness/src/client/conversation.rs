@@ -109,6 +109,7 @@ where
             image_requests: super::image_requests::ImageRequests::default(),
             session_folder: None,
             folder: None,
+            walks: super::walk::Walks::new(setup.allowance),
         };
         match driver.handshake(&setup, &offer, one_shot, &cwd).await {
             Err(error) => {

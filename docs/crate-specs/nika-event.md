@@ -258,12 +258,19 @@ defines the record.
 `AgentImageRequestObserved` / `agent_image_request_observed` adds a fifth
 diagnostic Agent-class kind: one frame per reported call that the recognizer of
 the seat's route reads as an image request (`codex.image_generation`,
-`antigravity.image_subagent`), written right after that call's
-`agent_tool_call_observed` row and only when the row is recorded. Its
-`harness_image_request` holds the text the seat reported for the call, bounded
-to 32 KiB as received (its `…` included, 256 KiB of request text per attempt)
-and masked by the run's sink, its size as sent, and whether it appears in a
-prompt the engine sent. It is evidence, never the prompt an image model
+`antigravity.image_subagent`, `antigravity.generate_image`), written right
+after that call's `agent_tool_call_observed` row and only when the row is
+recorded. Its `harness_image_request`
+(`nika/harness-image-request-observation@2`) holds the text the seat reported
+for the call, bounded to 32 KiB as received (its `…` included, 256 KiB of
+request text per attempt) and masked by the run's sink, its size as sent,
+whether it appears in a prompt the engine sent, whether as whole lines of one
+(`verbatim`) and how much of it one holds from a line's start
+(`matched_prefix_bytes`). For the image tool's call it also holds the
+reference images the call names in the session directory, as session paths
+masked by the sink (`references`), and the count of the others
+(`references_more`, `references_outside`); the three are `null` when the
+recognizer reads no references. It is evidence, never the prompt an image model
 received, and never part of a task's value. It is neither terminal nor a
 failure. The serde/slug mapping, ALL census and class partition include it. The
 runtime's agent observer adapter owns emission; spec 17 defines the record, its

@@ -192,10 +192,17 @@ where
     W: AsyncWrite + Unpin + Send,
 {
     /// Send each call, in order, each image request a call made right after it
-    /// (`image_requests.rs`); best effort, as every beat: a stream no one reads drops it.
+    /// (`image_requests.rs`), its references judged as its record is written; best effort, as
+    /// every beat: a stream no one reads drops it.
     pub(super) async fn send_tool_calls(&mut self, calls: Vec<HarnessToolCall>) {
         for call in calls {
-            let request = self.image_requests.take(&call);
+            let request = match self.image_requests.take(&call) {
+                Some(taken) => {
+                    let judged = taken.judged(self.idle).await;
+                    Some(self.image_requests.settle(judged))
+                }
+                None => None,
+            };
             let beat = HarnessEvent::ToolCallObserved {
                 call: Box::new(call),
             };

@@ -801,13 +801,51 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessStopReason
 pub fn nika_kernel_ai::harness::HarnessStopReason::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessStopReason where T: 'static
 pub fn nika_kernel_ai::harness::HarnessStopReason::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_kernel_ai::harness::ImageReference
+pub nika_kernel_ai::harness::ImageReference::Inside(alloc::string::String)
+pub nika_kernel_ai::harness::ImageReference::Outside
+impl core::clone::Clone for nika_kernel_ai::harness::ImageReference
+pub fn nika_kernel_ai::harness::ImageReference::clone(&self) -> nika_kernel_ai::harness::ImageReference
+impl core::cmp::Eq for nika_kernel_ai::harness::ImageReference
+impl core::cmp::PartialEq for nika_kernel_ai::harness::ImageReference
+pub fn nika_kernel_ai::harness::ImageReference::eq(&self, other: &nika_kernel_ai::harness::ImageReference) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::ImageReference
+pub fn nika_kernel_ai::harness::ImageReference::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::ImageReference
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::ImageReference
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::ImageReference where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::ImageReference::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::ImageReference where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::ImageReference::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::ImageReference::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::ImageReference where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::ImageReference::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::ImageReference::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::ImageReference where T: core::clone::Clone
+pub type nika_kernel_ai::harness::ImageReference::Owned = T
+pub fn nika_kernel_ai::harness::ImageReference::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::ImageReference::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::ImageReference where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReference::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::ImageReference where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReference::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::ImageReference where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReference::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::ImageReference where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::ImageReference::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::ImageReference
+pub fn nika_kernel_ai::harness::ImageReference::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::ImageReference where T: 'static
+pub fn nika_kernel_ai::harness::ImageReference::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_ai::harness::ImageRequestRecognizer
+pub nika_kernel_ai::harness::ImageRequestRecognizer::AntigravityGenerateImage
 pub nika_kernel_ai::harness::ImageRequestRecognizer::AntigravityImageSubagent
 pub nika_kernel_ai::harness::ImageRequestRecognizer::CodexImageGeneration
 impl nika_kernel_ai::harness::ImageRequestRecognizer
 pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::as_str(self) -> &'static str
 pub fn nika_kernel_ai::harness::ImageRequestRecognizer::parse(word: &str) -> core::option::Option<Self>
 pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::prompt_role(self) -> &'static str
+pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::reads_references(self) -> bool
 impl core::clone::Clone for nika_kernel_ai::harness::ImageRequestRecognizer
 pub fn nika_kernel_ai::harness::ImageRequestRecognizer::clone(&self) -> nika_kernel_ai::harness::ImageRequestRecognizer
 impl core::cmp::Eq for nika_kernel_ai::harness::ImageRequestRecognizer
@@ -1428,16 +1466,21 @@ pub const nika_kernel_ai::harness::HarnessImageRequest::MAX_RECORD_BYTES: usize
 pub const nika_kernel_ai::harness::HarnessImageRequest::SCHEMA: &'static str
 pub fn nika_kernel_ai::harness::HarnessImageRequest::clear_prompt(&mut self)
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::in_sent_prompt(&self) -> bool
+pub const fn nika_kernel_ai::harness::HarnessImageRequest::matched_prefix_bytes(&self) -> core::option::Option<u64>
 pub fn nika_kernel_ai::harness::HarnessImageRequest::new(call: &nika_kernel_ai::harness::HarnessToolCall, recognizer: nika_kernel_ai::harness::ImageRequestRecognizer) -> Self
 pub fn nika_kernel_ai::harness::HarnessImageRequest::prompt(&self) -> core::option::Option<&str>
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::prompt_bytes(&self) -> core::option::Option<u64>
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::prompt_cut(&self) -> bool
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::recognizer(&self) -> nika_kernel_ai::harness::ImageRequestRecognizer
 pub fn nika_kernel_ai::harness::HarnessImageRequest::record(&self) -> serde_json::value::Value
+pub const fn nika_kernel_ai::harness::HarnessImageRequest::references(&self) -> core::option::Option<&nika_kernel_ai::harness::ImageReferences>
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_prompt<'s>(&mut self, text: &str, sent: impl core::iter::traits::collect::IntoIterator<Item = &'s str>)
+pub fn nika_kernel_ai::harness::HarnessImageRequest::set_recognizer(&mut self, recognizer: nika_kernel_ai::harness::ImageRequestRecognizer)
+pub fn nika_kernel_ai::harness::HarnessImageRequest::set_references(&mut self, references: core::option::Option<nika_kernel_ai::harness::ImageReferences>)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_status(&mut self, status: nika_kernel_ai::harness::ToolCallStatus)
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::status(&self) -> nika_kernel_ai::harness::ToolCallStatus
 pub fn nika_kernel_ai::harness::HarnessImageRequest::tool_call_id(&self) -> &str
+pub const fn nika_kernel_ai::harness::HarnessImageRequest::verbatim(&self) -> bool
 pub fn nika_kernel_ai::harness::HarnessImageRequest::withhold_prompt(&mut self)
 impl core::clone::Clone for nika_kernel_ai::harness::HarnessImageRequest
 pub fn nika_kernel_ai::harness::HarnessImageRequest::clone(&self) -> nika_kernel_ai::harness::HarnessImageRequest
@@ -1898,6 +1941,52 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessToolCall
 pub fn nika_kernel_ai::harness::HarnessToolCall::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessToolCall where T: 'static
 pub fn nika_kernel_ai::harness::HarnessToolCall::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::ImageReferences
+impl nika_kernel_ai::harness::ImageReferences
+pub const nika_kernel_ai::harness::ImageReferences::MAX_JUDGED: usize
+pub const nika_kernel_ai::harness::ImageReferences::MAX_LISTED: usize
+pub const nika_kernel_ai::harness::ImageReferences::MAX_NAMED_BYTES: usize
+pub const nika_kernel_ai::harness::ImageReferences::MAX_PATH_BYTES: usize
+pub fn nika_kernel_ai::harness::ImageReferences::from_judged(references: impl core::iter::traits::collect::IntoIterator<Item = nika_kernel_ai::harness::ImageReference>) -> Self
+pub fn nika_kernel_ai::harness::ImageReferences::listed(&self) -> &[alloc::string::String]
+pub const fn nika_kernel_ai::harness::ImageReferences::more(&self) -> u64
+pub const fn nika_kernel_ai::harness::ImageReferences::outside(&self) -> u64
+pub const fn nika_kernel_ai::harness::ImageReferences::with_unjudged(self, unjudged: u64) -> Self
+impl core::clone::Clone for nika_kernel_ai::harness::ImageReferences
+pub fn nika_kernel_ai::harness::ImageReferences::clone(&self) -> nika_kernel_ai::harness::ImageReferences
+impl core::cmp::Eq for nika_kernel_ai::harness::ImageReferences
+impl core::cmp::PartialEq for nika_kernel_ai::harness::ImageReferences
+pub fn nika_kernel_ai::harness::ImageReferences::eq(&self, other: &nika_kernel_ai::harness::ImageReferences) -> bool
+impl core::default::Default for nika_kernel_ai::harness::ImageReferences
+pub fn nika_kernel_ai::harness::ImageReferences::default() -> nika_kernel_ai::harness::ImageReferences
+impl core::fmt::Debug for nika_kernel_ai::harness::ImageReferences
+pub fn nika_kernel_ai::harness::ImageReferences::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::ImageReferences
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::ImageReferences
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::ImageReferences where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::ImageReferences::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::ImageReferences where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::ImageReferences::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::ImageReferences::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::ImageReferences where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::ImageReferences::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::ImageReferences::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::ImageReferences where T: core::clone::Clone
+pub type nika_kernel_ai::harness::ImageReferences::Owned = T
+pub fn nika_kernel_ai::harness::ImageReferences::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::ImageReferences::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::ImageReferences where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReferences::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::ImageReferences where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReferences::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::ImageReferences where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::ImageReferences::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::ImageReferences where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::ImageReferences::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::ImageReferences
+pub fn nika_kernel_ai::harness::ImageReferences::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::ImageReferences where T: 'static
+pub fn nika_kernel_ai::harness::ImageReferences::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_kernel_ai::harness::PermissionReply
 impl nika_kernel_ai::harness::PermissionReply
 pub fn nika_kernel_ai::harness::PermissionReply::about(self, tool_call_id: &str) -> Self

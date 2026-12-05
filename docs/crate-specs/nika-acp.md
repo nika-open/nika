@@ -660,9 +660,21 @@ are closed and bound to the row the spawner launched (`StartJudge::adapter`),
 never to what the adapter says of itself: on `codex`, the call titled
 `Image generation` and its `rawOutput.revisedPrompt` (read from codex-acp's
 source, not yet measured); on `antigravity`, the call whose `rawInput` names
-`TypeName: "image-generator"` and its `Prompt` (measured on 1.5.22). The last
-raw value the call reports decides it: a later report that no longer names the
-image subagent drops the request, one that carries no text empties it. Each
+`TypeName: "image-generator"` and its `Prompt` (measured on 1.5.22), and the
+call titled `Run generate_image`, made by the seat's agent itself in a session
+opened with an agent profile, its `Prompt` and its `ImagePaths` (measured on
+1.5.24). The title alone decides the match a title names, read first on
+`antigravity`, and the last raw value a call reports (its raw output on
+`codex`, its raw input on `antigravity`) decides its text and its references,
+whatever recognizer reads it. So the client keeps, for each call it follows,
+what that last value said that a request could keep, and nothing else: its
+text, judged whole and bounded as a request's, whether it names the image
+subagent, and the references it names. A report that carries a title alone
+changes none of it. The recognizer is decided once, when the call is sent,
+from its last title and that state (`HarnessImageRequest::set_recognizer`): a
+call retitled away from the image tool and back keeps its text, and a later
+raw value that no longer names the image subagent leaves a call not titled for
+the image tool with no request; one that carries no text empties it. Each
 request is sent once, as `HarnessEvent::ImageRequestObserved` (a kernel
 `HarnessImageRequest`), right after its call's `ToolCallObserved`, with the
 call's last status. When the text is read it is judged, whole and as the seat
@@ -676,6 +688,25 @@ from Antigravity's session folder names the request
 (`HarnessFolderImage::request_tool_call_id`) when the session sent exactly one;
 every request is sent by then, since each turn's end sends the calls still
 open.
+
+The image tool's references are the client's one new read of the filesystem
+(spec 17 §Session paths). The session directory is the `cwd` the client sent
+on `session/new`, when it is absolute; under a relative one every reference
+counts outside. The client keeps the references as named while the call is
+open, at most the first 64, a string longer than 1,024 bytes counted instead,
+and judges them when the request is sent and its record written, on a
+thread of its own within the session's idle deadline: each lexically, then
+each of its components below the session directory, those a later `..`
+drops included, read with `symlink_metadata`. A symbolic link, or a read
+that fails for any reason but the path's absence, counts the reference
+outside and stops its walk. Nothing above the session directory is read,
+and no reference is ever opened, read or followed. When the walk does not
+answer within the deadline (a mount that never answers), nothing waits for
+its thread, neither the session, nor the runtime as it shuts down, nor the
+process as it exits. No path is listed then, and every reference it was to
+judge counts outside, those it had judged already included. The session
+then walks no more: the references of its later requests count outside the
+same way, so it waits one deadline at most.
 
 ## 8 · Non-goals (P3)
 

@@ -652,6 +652,42 @@ impl<T> core::clone::CloneToUninit for nika_vocab::project::EchoPolicy where T: 
 pub unsafe fn nika_vocab::project::EchoPolicy::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::project::EchoPolicy
 pub fn nika_vocab::project::EchoPolicy::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::project::McpEntryKind
+pub nika_vocab::project::McpEntryKind::Remote
+pub nika_vocab::project::McpEntryKind::Stdio
+impl core::clone::Clone for nika_vocab::project::McpEntryKind
+pub fn nika_vocab::project::McpEntryKind::clone(&self) -> nika_vocab::project::McpEntryKind
+impl core::cmp::Eq for nika_vocab::project::McpEntryKind
+impl core::cmp::PartialEq for nika_vocab::project::McpEntryKind
+pub fn nika_vocab::project::McpEntryKind::eq(&self, other: &nika_vocab::project::McpEntryKind) -> bool
+impl core::fmt::Debug for nika_vocab::project::McpEntryKind
+pub fn nika_vocab::project::McpEntryKind::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_vocab::project::McpEntryKind
+impl core::marker::StructuralPartialEq for nika_vocab::project::McpEntryKind
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::project::McpEntryKind where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryKind::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::project::McpEntryKind where U: core::convert::From<T>
+pub fn nika_vocab::project::McpEntryKind::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::project::McpEntryKind where U: core::convert::Into<T>
+pub type nika_vocab::project::McpEntryKind::Error = core::convert::Infallible
+pub fn nika_vocab::project::McpEntryKind::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::project::McpEntryKind where U: core::convert::TryFrom<T>
+pub type nika_vocab::project::McpEntryKind::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::project::McpEntryKind::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::project::McpEntryKind where T: core::clone::Clone
+pub type nika_vocab::project::McpEntryKind::Owned = T
+pub fn nika_vocab::project::McpEntryKind::clone_into(&self, target: &mut T)
+pub fn nika_vocab::project::McpEntryKind::to_owned(&self) -> T
+impl<T> core::any::Any for nika_vocab::project::McpEntryKind where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryKind::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::project::McpEntryKind where T: ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryKind::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::project::McpEntryKind where T: ?core::marker::Sized
+pub fn nika_vocab::project::McpEntryKind::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::project::McpEntryKind where T: core::clone::Clone
+pub unsafe fn nika_vocab::project::McpEntryKind::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::project::McpEntryKind
+pub fn nika_vocab::project::McpEntryKind::from(t: T) -> T
 #[non_exhaustive] pub enum nika_vocab::project::MissPolicy
 pub nika_vocab::project::MissPolicy::Rattraper
 pub nika_vocab::project::MissPolicy::RattraperDerniers(core::num::nonzero::NonZeroU32)
@@ -1331,11 +1367,13 @@ pub fn nika_vocab::project::folded_grants(permits: &nika_cap::permits::Permits, 
 pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::is_kebab_id(s: &str) -> bool
 pub fn nika_vocab::project::is_kept_header(name: &str) -> bool
+pub fn nika_vocab::project::is_mcp_server_id(name: &str) -> bool
 pub fn nika_vocab::project::is_mcp_transport_header(name: &str) -> bool
 pub fn nika_vocab::project::is_project_document(yaml: &str) -> bool
 pub fn nika_vocab::project::is_project_file_name(name: &str) -> bool
 pub fn nika_vocab::project::is_retired_version_tag(s: &str) -> bool
 pub fn nika_vocab::project::mcp_binding_refusal(name: &str, connection: &nika_vocab::project::Connection, url: &url::Url) -> core::option::Option<alloc::string::String>
+pub fn nika_vocab::project::mcp_entry_kind(name: &str, set: &[&str]) -> core::result::Result<nika_vocab::project::McpEntryKind, alloc::string::String>
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>

@@ -5,8 +5,8 @@
 
 use super::{
     Connection, ConnectionBinding, ConnectionCredential, ConnectionPathError, EchoPolicy,
-    Presentation, ProjectErrorKind, is_kept_header, is_mcp_transport_header, mcp_binding_refusal,
-    parse,
+    McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
+    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, parse,
 };
 
 const FULL: &str = r#"
@@ -478,4 +478,41 @@ fn the_binding_line_names_the_mcp_server() {
         "secret api (env API_TOKEN, ./nika.yaml) → https://api.example.com (Authorization) · \
          mcp:search"
     );
+}
+
+/// The one transport rule of an MCP registry entry, which the run's loader and the check share:
+/// exactly one of `command` and `url`, `args` and `network` beside `command` only, `connection`
+/// beside `url` only; a server id is `[a-z0-9][a-z0-9-]*`.
+#[test]
+fn an_mcp_entry_declares_exactly_one_transport() {
+    assert_eq!(
+        mcp_entry_kind("srv", &["command", "args", "network"]),
+        Ok(McpEntryKind::Stdio)
+    );
+    assert_eq!(
+        mcp_entry_kind("hosted", &["url", "connection"]),
+        Ok(McpEntryKind::Remote)
+    );
+    for (set, rule) in [
+        (&["command", "url"][..], "declares both `command` and `url`"),
+        (&[][..], "declares neither `command` nor `url`"),
+        (&["url", "args"][..], "sets `args` without `command`"),
+        (&["url", "network"][..], "sets `network` without `command`"),
+        (
+            &["command", "connection"][..],
+            "sets `connection` on a `command` entry",
+        ),
+    ] {
+        let refused = mcp_entry_kind("x", set).expect_err(rule);
+        assert!(
+            refused.starts_with(&format!("server `x` {rule}")),
+            "{refused}"
+        );
+    }
+    for id in ["srv", "0day", "my-server"] {
+        assert!(is_mcp_server_id(id), "{id}");
+    }
+    for id in ["", "-srv", "Srv", "doc*", "a_b", "é"] {
+        assert!(!is_mcp_server_id(id), "{id}");
+    }
 }

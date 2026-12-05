@@ -445,6 +445,16 @@ fn the_file_credential_rule_counts_only_what_may_be_a_stdio_server() {
         [detail("docs")],
         "an unreadable registry names no remote server"
     );
+    // The registry is read as the run's loader reads it: an entry that declares both transports
+    // is no remote server, and an entry the loader refuses (here a server id it does not admit)
+    // makes it refuse the whole registry, so every server counts.
+    let both = r#"{"mcp_servers_format":1,"servers":{
+        "docs":{"url":"https://mcp.example.com/docs","command":"srv"}}}"#;
+    assert_eq!(beside(&remote, both), [detail("docs")]);
+    let refused_id = r#"{"mcp_servers_format":1,"servers":{
+        "docs":{"url":"https://mcp.example.com/docs"},
+        "Docs":{"url":"https://mcp.example.com/docs"}}}"#;
+    assert_eq!(beside(&remote, refused_id), [detail("docs")]);
     let globbed = "nika: g\nmodel: mock/echo\npermits:\n  tools: [\"mcp:docs/read\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  t:\n    agent:\n      prompt: \"go\"\n      tools: [\"mcp:*\"]\n";
     assert_eq!(beside(globbed, REGISTRY), [detail("*")]);
 }

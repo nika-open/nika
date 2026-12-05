@@ -61,9 +61,9 @@ use std::time::Duration;
 pub use connection_map::{ConnectionMap, NotRead};
 pub use connection_rules::{
     ConnectionBinding, ConnectionFinding, ConnectionOffer, MCP_ENTRY_CODE, MCP_TRANSPORT_HEADERS,
-    STORE_CODE, Secrets, credential_paths, env_reaches, folded_grants, grant_reaches,
-    is_mcp_transport_header, mcp_binding_refusal, proc_grant_reaches, project_write_reaches,
-    secret_reaches,
+    McpEntryKind, STORE_CODE, Secrets, credential_paths, env_reaches, folded_grants,
+    grant_reaches, is_mcp_server_id, is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind,
+    proc_grant_reaches, project_write_reaches, secret_reaches,
 };
 pub use parse::parse;
 

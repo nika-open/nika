@@ -33,6 +33,58 @@ pub fn is_mcp_transport_header(name: &str) -> bool {
     MCP_TRANSPORT_HEADERS.contains(&name.as_str())
 }
 
+/// How one entry of `.nika/mcp_servers.json` reaches its server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum McpEntryKind {
+    /// `command` (with `args` and `network`): a process the engine spawns over stdio, in its jail.
+    Stdio,
+    /// `url` (with `connection`): a remote server, reached over HTTP.
+    Remote,
+}
+
+/// Whether `name` is a server id the MCP registry admits: `[a-z0-9][a-z0-9-]*`.
+#[must_use]
+pub fn is_mcp_server_id(name: &str) -> bool {
+    name.bytes()
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && (name.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// The transport one `.nika/mcp_servers.json` entry named `name` declares, from the fields it
+/// sets (`set`, among `command`, `url`, `args` when it holds an argument, `network` and
+/// `connection`), or why the registry refuses it: exactly one of `command` and `url`, `args` and
+/// `network` only beside `command`, `connection` only beside `url`. The run's loader refuses the
+/// whole registry for one such entry (`NIKA-MCP-004`), and the check reads that registry as the
+/// run does: both apply this one rule.
+///
+/// # Errors
+///
+/// Which rule the entry breaks.
+pub fn mcp_entry_kind(name: &str, set: &[&str]) -> Result<McpEntryKind, String> {
+    let has = |field: &str| set.contains(&field);
+    match (has("command"), has("url")) {
+        (true, true) => Err(format!(
+            "server `{name}` declares both `command` and `url` — exactly one transport per entry"
+        )),
+        (false, false) => Err(format!(
+            "server `{name}` declares neither `command` nor `url` — nothing to connect to"
+        )),
+        (false, true) if has("args") => Err(format!(
+            "server `{name}` sets `args` without `command` (a url entry takes no argv)"
+        )),
+        (false, true) if has("network") => Err(format!(
+            "server `{name}` sets `network` without `command` (the sandbox arms a spawned stdio server — a url entry has no child to confine)"
+        )),
+        (true, false) if has("connection") => Err(format!(
+            "server `{name}` sets `connection` on a `command` entry (a connection authenticates a remote `url` server — a spawned stdio server takes no credential from the transport)"
+        )),
+        (true, false) => Ok(McpEntryKind::Stdio),
+        (false, true) => Ok(McpEntryKind::Remote),
+    }
+}
+
 /// Why the connection `name` cannot authenticate the remote MCP server whose `url` is `url`, or
 /// `None` when it can (ADR-158 §1): it declares an `mcp` presentation, sets none of the headers
 /// the MCP transport sets ([`MCP_TRANSPORT_HEADERS`]), and its origin is the URL's. The check and

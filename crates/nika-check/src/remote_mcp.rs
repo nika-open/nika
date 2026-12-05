@@ -60,14 +60,23 @@ pub(crate) struct RemoteCall {
     connection: Option<String>,
 }
 
-/// The remote servers the registry names, with the host each `url` names.
-/// An entry whose `url` names no host is left out: the run refuses it before
-/// any request (`NIKA-MCP-007`).
+/// The remote servers the registry names, with the host each `url` names,
+/// read as the run's loader reads them: an entry is remote by the one
+/// transport rule ([`nika_vocab::project::mcp_entry_kind`]). The loader
+/// refuses the whole registry for one entry it refuses, so then no server is
+/// remote and each one counts as a stdio server, failing closed, as the run
+/// counts it. An entry whose `url` names no host is left out: the run
+/// refuses it before any request (`NIKA-MCP-007`).
 pub(crate) fn remote_servers(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> BTreeMap<String, RemoteServer> {
-    configured_servers(read)
+    let servers = configured_servers(read);
+    if servers.values().any(|entry| entry.kind.is_none()) {
+        return BTreeMap::new();
+    }
+    servers
         .into_iter()
+        .filter(|(_, entry)| entry.kind == Some(nika_vocab::project::McpEntryKind::Remote))
         .filter_map(|(name, entry)| {
             let raw = entry.url.as_deref()?;
             let host = url_host(raw)?;

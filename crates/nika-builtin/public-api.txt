@@ -685,7 +685,7 @@ impl<T> nika_error::traits::AsAny for nika_builtin::BuiltinFailure where T: 'sta
 pub fn nika_builtin::BuiltinFailure::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::BuiltinFailure
 pub type nika_builtin::BuiltinFailure::Output = T
-pub struct nika_builtin::ConnectionEcho
+pub struct nika_builtin::ConnectionEcho(_)
 impl nika_builtin::ConnectionEcho
 pub fn nika_builtin::ConnectionEcho::found(&self) -> bool
 pub fn nika_builtin::ConnectionEcho::mask_bytes(&self, bytes: &[u8]) -> core::option::Option<alloc::vec::Vec<u8>>

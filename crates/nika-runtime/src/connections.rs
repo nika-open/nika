@@ -378,6 +378,20 @@ impl WithheldStores {
     pub fn for_run(map: &ConnectionMap, roots: &[&Path]) -> Self {
         let mut stores = Self::of(map);
         stores.join(Self::around(roots));
+        // The MCP registry and pins the run's plane reads sit at its project root, one of the
+        // door's roots, which need not be the governing project's folder (a workflow run from a
+        // subfolder): beside any project that declares a connection, each root's are withheld
+        // too (ADR-158 §6).
+        if !stores.projects.is_empty() {
+            for root in roots {
+                for state in nika_vocab::project::MCP_STATE_FILES {
+                    let file = nika_builtin::WithheldFile::of(&root.join(state));
+                    if !stores.projects.contains(&file) {
+                        stores.projects.push(file);
+                    }
+                }
+            }
+        }
         stores
     }
 
@@ -1014,6 +1028,33 @@ mod tests {
                     .any(|file| file.is_reached_by(&dir.join(state))),
                 "{state}: {projects:?}"
             );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A workflow run from a subfolder of the project: its plane reads the MCP registry and pins
+    /// at the run's root, not the governing project's folder, and both places are withheld.
+    #[test]
+    fn the_mcp_state_files_are_withheld_at_each_root_of_a_run() {
+        let dir = std::env::temp_dir().join(format!("nika-mcp-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub/.nika")).expect("dirs");
+        let dir = std::fs::canonicalize(&dir).expect("canonical");
+        let project = "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    credential: { source: env, key: \"API_KEY\" }\n    http: { header: \"X-T\" }\n";
+        std::fs::write(dir.join("nika.yaml"), project).expect("the project file");
+        let sub = dir.join("sub");
+        let map = super::discover_for(&sub);
+        let projects = super::WithheldStores::for_run(&map, &[sub.as_path()]).projects();
+        for at in [&dir, &sub] {
+            for state in [".nika/mcp_pins.json", ".nika/mcp_servers.json"] {
+                assert!(
+                    projects
+                        .iter()
+                        .any(|file| file.is_reached_by(&at.join(state))),
+                    "{}: {projects:?}",
+                    at.join(state).display()
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

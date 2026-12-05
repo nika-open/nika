@@ -13,8 +13,8 @@
   (`NIKA-SEC-019`), at approve and at every connect; an echo in a call's
   answer becomes `***` with a warning, or fails the call under
   `on_echo: fail` (`NIKA-SEC-019`). A session id of 8 characters or more
-  becomes `***` in any text the server sends, as written or with the
-  escapes a JSON string gives it. `nika mcp approve` names the binding
+  becomes `***` in any text the server sends, as written and with `\"`,
+  `\\` and `\/`, longest first. `nika mcp approve` names the binding
   before any request (the connection, its store, its origin and its
   header, never the value), asks on a terminal or needs `--yes`, and only
   then reads the credential; its receipt reads `remote <url> · connection

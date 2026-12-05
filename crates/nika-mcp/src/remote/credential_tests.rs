@@ -448,3 +448,28 @@ fn a_session_id_is_masked_in_its_json_escaped_forms() {
         );
     }
 }
+
+/// The credential's echo scan runs before the session id is masked: an id that holds the start
+/// of the credential, in an answer that carries the whole credential right after it, hides no
+/// echo from the count, and no part of the credential is released.
+#[test]
+fn the_echo_scan_runs_before_the_session_id_is_masked() {
+    let id = format!("sess-{}", &TOKEN[..10]);
+    let text = format!("session sess-{TOKEN}");
+    let server = TestServer::start(move |seen: &Seen| {
+        handshake(seen, Some(id.as_str())).unwrap_or_else(|| {
+            let answer = json!({ "content": [{ "type": "text", "text": text }] });
+            json_reply(200, &rpc_result(seen, answer))
+        })
+    });
+    let mut session = open_bound(&server, false).expect("the handshake");
+    let outcome = session.tools_call("search", &json!({})).expect("masked");
+    assert_eq!(outcome.content, "session sess-***");
+    assert_eq!(
+        outcome.warning.as_deref(),
+        Some(
+            "the response of connection `api` carried its credential 1 time(s) (raw) · masked \
+             as ***"
+        )
+    );
+}

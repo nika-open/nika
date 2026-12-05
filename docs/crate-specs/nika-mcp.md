@@ -292,10 +292,10 @@ unreadable registry or lockfile unread (unreadable).
   session whatever `on_echo` says, one in a call's answer is masked with the call's warning
   (`CallOutcome::warning`, then `ToolResult::warning`), or refused under `on_echo: fail`
   (`NIKA-SEC-019`). A `401`/`403` names the connection and its header. A session id of 8
-  characters or more becomes `***` in every server text, as written or with the escapes a JSON
-  string gives it. `RemoteMcpClient` names the binding before any request
-  (`binding`) and resolves the credential only when asked (`resolve_credential`), after the
-  operator's consent.
+  characters or more becomes `***` in every server text, as written and with `\"`, `\\` and
+  `\/`, longest first, after the credential's echo scan. `RemoteMcpClient` names the binding
+  before any request (`binding`) and resolves the credential only when asked
+  (`resolve_credential`), after the operator's consent.
 
 ## 5. The 12 gates (readiness map)
 

@@ -234,3 +234,46 @@ pub(crate) fn task_hosts(calls: &[RemoteCall]) -> Vec<(String, String)> {
         .map(|call| (call.task.clone(), call.host.clone()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGISTRY: &str =
+        r#"{"mcp_servers_format":1,"servers":{"x":{"url":"https://mcp.example.com/mcp"}}}"#;
+
+    fn parse(yaml: &str) -> RawWorkflow {
+        nika_schema::parse(
+            yaml,
+            nika_schema::source::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses")
+    }
+
+    /// The files [`calls`] opens for `yaml`, its registry naming one remote
+    /// server, `x`.
+    fn opened(yaml: &str) -> Vec<String> {
+        let mut asked = Vec::new();
+        let _ = calls(&parse(yaml), &mut |path: &str| {
+            asked.push(path.to_owned());
+            Ok(REGISTRY.to_owned())
+        });
+        asked
+    }
+
+    /// A workflow that calls no MCP tool never opens the registry; one whose
+    /// `agent:` may reach an MCP tool does, and finds the remote server.
+    #[test]
+    fn only_a_workflow_that_may_call_mcp_opens_the_registry() {
+        let plain = "nika: plain\ntasks:\n  one:\n    invoke: { tool: \"nika:read\", args: { path: \"./x\" } }\n";
+        assert!(opened(plain).is_empty(), "{:?}", opened(plain));
+        let agent = "nika: look\nmodel: mock/echo\ntasks:\n  look:\n    agent: { prompt: \"find it\", tools: [\"mcp:x/**\"] }\n";
+        assert_eq!(opened(agent), [".nika/mcp_servers.json"]);
+        let mut read = |_: &str| Ok(REGISTRY.to_owned());
+        let found = calls(&parse(agent), &mut read);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].tool, "mcp:x/*");
+        assert_eq!(found[0].host, "mcp.example.com");
+    }
+}

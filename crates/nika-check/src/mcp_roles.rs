@@ -180,9 +180,6 @@ fn remote_is_egress(
     reachable: &BTreeSet<String>,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) {
-    if reachable.is_empty() {
-        return;
-    }
     let egress = McpToolRoles::new(false, true);
     for server in crate::remote_mcp::remote_servers(read).into_keys() {
         let pinned = (pins["servers"][server.as_str()]["tools"]

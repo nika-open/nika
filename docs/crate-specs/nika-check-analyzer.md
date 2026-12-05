@@ -87,6 +87,12 @@ module reads and which reads none of them back:
   runtime's 15k wall has room for the cleanup lane's money law;
   `nika-runtime` re-exports it at its historical path, and the run verb and
   the Service keep the gate and the re-check around it
+- `hint_catalog` · the teaching text of every hint identity `nika check`
+  prints in `[brackets]` (`hint_help`), which `nika explain` answers with.
+  Descended verbatim from `nika-check`'s `hints/catalog.rs` at its 25k wall
+  (ADR-154 · 2026-12-05) to give room to the remote MCP judgments;
+  `nika-check` re-exports `hint_help` at its historical path and keeps the
+  test that reads its hint modules' sources, which live there
 
 The boundary was measured, not themed · **33** edges point into this
 plane from the rest of `nika-check`, and **0** point back out.

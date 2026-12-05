@@ -17,6 +17,8 @@ use crate::{Args, BuiltinFailure, BuiltinOutcome, req_str, strict_bool, strict_u
 #[cfg(test)]
 mod glob_grep_tests;
 #[cfg(test)]
+mod project_file_tests;
+#[cfg(test)]
 mod read_tests;
 #[cfg(test)]
 mod remove_tests;
@@ -89,16 +91,6 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
             "NIKA-BUILTIN-READ-002",
             format!("`{path}`: the backend answered a bounded read this engine cannot read"),
         )),
-        // A withheld credential store refused by the judged reader keeps its own code.
-        Err(FsError::Io { reason }) if reason.starts_with(STORE_REFUSED) => {
-            Err(BuiltinFailure::new(
-                crate::permits::AUTH_STORE,
-                reason
-                    .strip_prefix(STORE_REFUSED)
-                    .unwrap_or(&reason)
-                    .to_owned(),
-            ))
-        }
         Err(FsError::SymlinkRefused { path: link }) => Err(BuiltinFailure::new(
             LINKED,
             format!(
@@ -106,13 +98,25 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
                  real directories only, never through a link"
             ),
         )),
-        Err(other) => Err(read_failure(other, path)),
+        // A withheld credential store refused by the judged reader keeps its own code; any
+        // other failure keeps `nika:read`'s.
+        Err(other) => Err(store_refusal(&other).unwrap_or_else(|| read_failure(other, path))),
     }
 }
 
-/// How the judged reader spells a credential-store refusal inside an `Io` error: its code, then
+/// How the judged view spells a `NIKA-AUTH-012` refusal inside an `Io` error: its code, then
 /// ` · `, then its message.
 const STORE_REFUSED: &str = "NIKA-AUTH-012 · ";
+
+/// A refusal the judged view carried inside an `Io` error, back under its own code: a withheld
+/// credential store read, or a project file written under any name (`NIKA-AUTH-012`).
+fn store_refusal(error: &FsError) -> Option<BuiltinFailure> {
+    let FsError::Io { reason } = error else {
+        return None;
+    };
+    let message = reason.strip_prefix(STORE_REFUSED)?;
+    Some(BuiltinFailure::new(crate::permits::AUTH_STORE, message))
+}
 
 fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
     match e {
@@ -207,7 +211,9 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
         FsError::AlreadyExists { .. } if !overwrite => {
             BuiltinFailure::new(C2, format!("`{path}` exists and overwrite: false"))
         }
-        other => BuiltinFailure::new(C1, format!("write failed: {other}")),
+        // A project file refused by the judged view keeps its own code.
+        other => store_refusal(&other)
+            .unwrap_or_else(|| BuiltinFailure::new(C1, format!("write failed: {other}"))),
     })?;
     Ok(serde_json::Value::String(path.to_owned()))
 }
@@ -375,7 +381,10 @@ pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> Buil
     };
     fs.write(Path::new(path), edited.as_bytes())
         .await
-        .map_err(|e| BuiltinFailure::new(C2, format!("write after edit failed: {e}")))?;
+        .map_err(|e| {
+            store_refusal(&e)
+                .unwrap_or_else(|| BuiltinFailure::new(C2, format!("write after edit failed: {e}")))
+        })?;
     Ok(serde_json::Value::String(path.to_owned()))
 }
 

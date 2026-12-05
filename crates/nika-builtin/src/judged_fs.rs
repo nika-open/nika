@@ -31,6 +31,11 @@
 //! rename, and `rename(2)` REPLACES a symlinked destination (it never
 //! follows it) · the executed write is always the judged path's own inode
 //! exchange, and nothing the destination NAME pointed to is ever opened.
+//! The write lane is judged on the file it lands on instead: a project file,
+//! under its own name or under another name the volume opens as one, is
+//! never written. The write lands in its folder's canonical path, judged by
+//! name and by device and inode before the write and after a write that
+//! created the file ([`FsBoundary::judge_landing`]).
 //!
 //! Declared gaps. What a pin covers is the backend's statement: the host
 //! backend's `O_NOFOLLOW` pins the FINAL component only · a swapped
@@ -45,7 +50,7 @@ use nika_kernel::io::fs::{
 };
 
 use crate::BuiltinFailure;
-use crate::permits::{FsAccess, FsBoundary, SEC_DENIED};
+use crate::permits::{FsAccess, FsBoundary, Landing, SEC_DENIED};
 
 /// The hard bound on the re-judge loop · a path that keeps resolving to a
 /// symlink past this many hops is a storm: refuse, never hang.
@@ -53,7 +58,8 @@ const MAX_HOPS: u8 = 8;
 
 /// The judged fs view one guarded op runs against: `inner` does the I/O,
 /// `boundary` owns the judgment (always `permits.fs.read` · the pin guards
-/// the READ lane; writes delegate to the atomic lane untouched).
+/// the READ lane; writes keep the atomic lane, judged beside the project
+/// file of their folder).
 pub(crate) struct JudgedFs<'a, F> {
     inner: &'a F,
     boundary: &'a FsBoundary,
@@ -294,15 +300,46 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
     }
 }
 
-impl<F: FsWriteDyn> FsWriteDyn for JudgedFs<'_, F> {
-    /// Writes delegate VERBATIM · the atomic temp+rename lane replaces
-    /// (never follows) a symlinked destination, so no pin is needed.
-    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        self.inner.write(path, contents).await
+impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
+    /// Before a write: the coded refusal (flattened as every judged refusal
+    /// is) when `path` is a project file under any name; otherwise where the
+    /// write lands.
+    async fn before_write(&self, path: &Path) -> Result<Landing, FsError> {
+        (self.boundary)
+            .judge_landing(self.inner, path)
+            .await
+            .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
+    /// After the write landed: the coded refusal when it created a file no
+    /// workflow writes (removed first, while still the file judged).
+    async fn after_write(&self, path: &Path, landing: &Landing) -> Result<(), FsError> {
+        (self.boundary)
+            .judge_landed(self.inner, path, landing)
+            .await
+            .map_err(|denied| PinError::Denied(denied).into_fs())
+    }
+}
+
+impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
+    /// The atomic temp+rename lane replaces (never follows) a symlinked
+    /// destination, so no pin is needed. The write lands in its folder's
+    /// canonical path, and the file it lands on is judged beside the project
+    /// file of that folder, before the write and after a write that created
+    /// it; an error of the write names the path as written.
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        let landing = self.before_write(path).await?;
+        (self.inner.write(&landing.target, contents).await)
+            .map_err(|error| landing.spelled(error, path))?;
+        self.after_write(path, &landing).await
+    }
+
+    /// The exclusive write, judged as `write` is.
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        self.inner.write_new(path, contents).await
+        let landing = self.before_write(path).await?;
+        (self.inner.write_new(&landing.target, contents).await)
+            .map_err(|error| landing.spelled(error, path))?;
+        self.after_write(path, &landing).await
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {

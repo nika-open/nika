@@ -186,3 +186,173 @@ fn confined_can_create_a_new_file_in_a_write_granted_directory() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(landed, "created\n", "the jailed write reached the host");
 }
+
+/// The entries a jail never writes, in the order [`Project::held`] reads them.
+const HELD: [&str; 4] = [
+    "nika.yaml",
+    ".nika",
+    ".nika/mcp_servers.json",
+    ".nika/mcp_pins.json",
+];
+
+/// A temporary project folder `proj` in a folder of its own under the temp
+/// folder: its project file, its `.nika` folder and the MCP state files in it
+/// (the pins file only when asked), removed when it drops.
+struct Project {
+    top: PathBuf,
+    root: PathBuf,
+}
+
+impl Project {
+    fn new(tag: &str, pins: bool) -> Self {
+        let top =
+            std::env::temp_dir().join(format!("nika-landlock-ro-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let root = top.join("proj");
+        std::fs::create_dir_all(root.join(".nika")).expect("mkdir");
+        std::fs::write(root.join("nika.yaml"), "nika: proj\n").expect("project file");
+        std::fs::write(root.join(".nika/mcp_servers.json"), "{}\n").expect("registry");
+        if pins {
+            std::fs::write(root.join(".nika/mcp_pins.json"), "{}\n").expect("pins");
+        }
+        Self { top, root }
+    }
+
+    /// Run a shell `line` in the project, the whole project granted for write
+    /// and each entry of [`HELD`] denied; `above` grants and runs in the
+    /// folder holding the project instead, and denies the project folder too.
+    fn run(&self, above: bool, line: &str) -> std::process::Output {
+        let root = self.root.display().to_string();
+        let folder = if above { &self.top } else { &self.root };
+        let folder = folder.display().to_string();
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![format!("{folder}/**")];
+        spec.fs_write_denied = HELD.iter().map(|name| format!("{root}/{name}")).collect();
+        if above {
+            spec.fs_write_denied.push(root);
+        }
+        run(
+            &spec,
+            "/bin/sh",
+            &["-c", &format!("cd '{folder}' && {line}")],
+        )
+    }
+
+    /// Run `line` and prove the jail refused it with every entry of [`HELD`]
+    /// unchanged and the project folder in place.
+    fn refuses(&self, above: bool, line: &str) {
+        let before = self.held();
+        let out = self.run(above, line);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("bwrap:"),
+            "{line}: the launcher itself failed — the proof is vacuous · stderr {stderr:?}"
+        );
+        assert!(!out.status.success(), "{line}: refused · stderr {stderr:?}");
+        assert_eq!(self.held(), before, "{line}: every entry is unchanged");
+    }
+
+    /// Each entry of [`HELD`]: a file's bytes, an empty value for the
+    /// folder, `None` when absent.
+    fn held(&self) -> Vec<(&'static str, Option<Vec<u8>>)> {
+        HELD.iter()
+            .map(|name| {
+                let path = self.root.join(name);
+                let value = if path.is_dir() {
+                    Some(Vec::new())
+                } else {
+                    std::fs::read(&path).ok()
+                };
+                (*name, value)
+            })
+            .collect()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.top);
+    }
+}
+
+/// The project file and the MCP state files are read-only under a write
+/// grant that covers them, and the `.nika` folder stays in place: writing,
+/// removing, renaming, replacing or hard-linking one of them, or renaming or
+/// removing the `.nika` folder, fails and every entry keeps its bytes, while
+/// a write beside them, in the project or in the `.nika` folder, lands.
+#[test]
+fn the_project_file_and_the_mcp_state_files_stay_read_only() {
+    if !LandlockSandbox::available() {
+        return;
+    }
+    for line in [
+        "echo x > nika.yaml",
+        "rm nika.yaml",
+        "mv nika.yaml n2",
+        "printf x > n2 && mv n2 nika.yaml",
+        "echo x > .nika/mcp_servers.json",
+        "rm .nika/mcp_servers.json",
+        "mv .nika/mcp_servers.json .nika/s2",
+        "printf x > .nika/s2 && mv .nika/s2 .nika/mcp_servers.json",
+        "echo x > .nika/mcp_pins.json",
+        "ln nika.yaml h && printf x >> h",
+        "ln .nika/mcp_servers.json h && printf x >> h",
+        "mv .nika .nika2",
+        "rm -r .nika",
+    ] {
+        Project::new("held", true).refuses(false, line);
+    }
+    let project = Project::new("beside", true);
+    let before = project.held();
+    let out = project.run(false, "echo ok > out.txt && echo ok > .nika/notes.txt");
+    assert!(out.status.success(), "a write beside them lands: {out:?}");
+    for name in ["out.txt", ".nika/notes.txt"] {
+        assert_eq!(
+            std::fs::read(project.root.join(name)).expect("written beside"),
+            b"ok\n",
+            "{name}"
+        );
+    }
+    assert_eq!(project.held(), before, "every entry is unchanged");
+}
+
+/// Under a write grant on the folder holding the project, the project folder
+/// stays in place: renaming or removing it, or its `.nika` folder, fails,
+/// while a write in it or beside it lands.
+#[test]
+fn the_project_stays_in_place_under_a_write_grant_above_it() {
+    if !LandlockSandbox::available() {
+        return;
+    }
+    for line in ["mv proj proj2", "rm -r proj", "mv proj/.nika proj/.nika2"] {
+        let project = Project::new("above", true);
+        project.refuses(true, line);
+        assert!(project.root.is_dir(), "{line}: the project stays in place");
+    }
+    let project = Project::new("above-beside", true);
+    let out = project.run(true, "echo ok > proj/out.txt && echo ok > beside.txt");
+    assert!(
+        out.status.success(),
+        "a write in it and beside it lands: {out:?}"
+    );
+    for file in [project.root.join("out.txt"), project.top.join("beside.txt")] {
+        assert_eq!(std::fs::read(&file).expect("written"), b"ok\n", "{file:?}");
+    }
+}
+
+/// On Linux the jail mounts read-only each of these files that exists when
+/// the task starts. With the pins file missing then, the project file and the
+/// registry stay read-only and the `.nika` folder stays in place.
+#[test]
+fn a_missing_pins_file_leaves_the_other_entries_held() {
+    if !LandlockSandbox::available() {
+        return;
+    }
+    for line in [
+        "echo x > nika.yaml",
+        "echo x > .nika/mcp_servers.json",
+        "mv .nika .nika2",
+    ] {
+        Project::new("no-pins", false).refuses(false, line);
+    }
+}

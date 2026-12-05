@@ -335,3 +335,209 @@ fn allowlist_fences_loopback_to_the_proxy_port() {
         "deny admits loopback outbound (the srt posture): {out:?}"
     );
 }
+
+/// A temporary project under the temp folder: its project file, its `.nika`
+/// folder and the MCP registry in it (no pins), removed when it drops.
+struct Project(PathBuf);
+
+/// The entries a jail never writes, in the order [`Project::held`] reads them.
+const HELD: [&str; 4] = [
+    "nika.yaml",
+    ".nika",
+    ".nika/mcp_servers.json",
+    ".nika/mcp_pins.json",
+];
+
+impl Project {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("nika-sbx-ro-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".nika")).expect("mkdir");
+        std::fs::write(dir.join("nika.yaml"), "nika: proj\n").expect("project file");
+        std::fs::write(dir.join(".nika/mcp_servers.json"), "{}\n").expect("registry");
+        Self(dir)
+    }
+
+    /// The whole project is granted for write, and each entry of [`HELD`]
+    /// denied.
+    fn spec(&self) -> SandboxSpec {
+        let root = self.0.display().to_string();
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![format!("{root}/**")];
+        spec.fs_write_denied = HELD.iter().map(|name| format!("{root}/{name}")).collect();
+        spec
+    }
+
+    /// Run a shell `line` in the project, confined by [`Self::spec`].
+    fn run(&self, line: &str) -> std::process::Output {
+        let mut cmd = ShellCommand::new(line);
+        cmd.shell = true;
+        cmd.cwd = Some(self.0.clone());
+        let w = SeatbeltSandbox::new()
+            .confine(&self.spec(), cmd)
+            .expect("confine");
+        let mut spawn = Command::new(&w.program);
+        spawn.args(&w.args);
+        if let Some(cwd) = &w.cwd {
+            spawn.current_dir(cwd);
+        }
+        spawn.output().expect("spawn sandbox-exec")
+    }
+
+    /// Each entry of [`HELD`]: a file's bytes, an empty value for the
+    /// folder, `None` when absent.
+    fn held(&self) -> Vec<(&'static str, Option<Vec<u8>>)> {
+        HELD.iter()
+            .map(|name| {
+                let path = self.0.join(name);
+                let value = if path.is_dir() {
+                    Some(Vec::new())
+                } else {
+                    std::fs::read(&path).ok()
+                };
+                (*name, value)
+            })
+            .collect()
+    }
+
+    /// Run `line`, and prove the jail refused it with every entry of [`HELD`]
+    /// unchanged.
+    fn refuses(&self, line: &str) {
+        let before = self.held();
+        let out = self.run(line);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{line}: refused · {out:?}");
+        assert!(
+            stderr.contains("Operation not permitted"),
+            "{line}: the jail refused it · {stderr}"
+        );
+        assert_eq!(self.held(), before, "{line}: every entry is unchanged");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The project file and the MCP state files are read-only under a write
+/// grant that covers them: writing, removing, renaming, replacing or
+/// hard-linking one, or renaming or removing the `.nika` folder, is refused
+/// and every entry keeps its bytes, while a write beside them, in the project
+/// or in the `.nika` folder, lands.
+#[test]
+fn the_project_file_and_the_mcp_state_files_stay_read_only() {
+    if !SeatbeltSandbox::available() {
+        return;
+    }
+    for (line, made) in [
+        ("echo x > nika.yaml", None),
+        ("rm nika.yaml", None),
+        ("mv nika.yaml n2", None),
+        ("printf x > n2 && mv n2 nika.yaml", Some("n2")),
+        ("ln nika.yaml h && printf x >> h", None),
+        ("echo x > .nika/mcp_servers.json", None),
+        ("rm .nika/mcp_servers.json", None),
+        ("ln .nika/mcp_servers.json h && printf x >> h", None),
+        ("mv .nika .nika2", None),
+        ("rm -r .nika", None),
+    ] {
+        let project = Project::new("held");
+        project.refuses(line);
+        if let Some(made) = made {
+            assert_eq!(
+                std::fs::read(project.0.join(made)).expect("the step before landed"),
+                b"x",
+                "{line}: only the last step was refused"
+            );
+        }
+    }
+    let project = Project::new("beside");
+    let before = project.held();
+    let out = project.run("echo ok > out.txt && echo ok > .nika/notes.txt");
+    assert!(out.status.success(), "a write beside them lands: {out:?}");
+    for name in ["out.txt", ".nika/notes.txt"] {
+        assert_eq!(
+            std::fs::read(project.0.join(name)).expect("written beside"),
+            b"ok\n",
+            "{name}"
+        );
+    }
+    assert_eq!(project.held(), before, "every entry is unchanged");
+}
+
+/// On a volume that treats names in another letter case as the same name,
+/// each spelling of the project file, the `.nika` folder and the MCP state
+/// files is held like the name itself, whether the entry exists or not.
+#[test]
+fn every_spelling_the_volume_reads_as_a_held_name_is_held() {
+    if !SeatbeltSandbox::available() {
+        return;
+    }
+    if !Project::new("case").0.join("NIKA.YAML").exists() {
+        return; // a volume that tells letter cases apart has one spelling per name
+    }
+    let kelvin = '\u{212A}';
+    let long_s = '\u{17F}';
+    for line in [
+        "echo x > NIKA.YAML".to_owned(),
+        format!("echo x > 'ni{kelvin}a.yaml'"),
+        "echo x > .NIKA/MCP_SERVERS.JSON".to_owned(),
+        format!("echo x > '.nika/mcp_{long_s}ervers.json'"),
+        "mv .NIKA .nika2".to_owned(),
+    ] {
+        Project::new("case").refuses(&line);
+    }
+    for (absent, line) in [
+        ("nika.yaml", "echo x > NIKA.YAML".to_owned()),
+        ("nika.yaml", format!("echo x > 'NI{kelvin}A.yaml'")),
+        (
+            ".nika/mcp_pins.json",
+            "echo x > .nika/MCP_PINS.JSON".to_owned(),
+        ),
+        (
+            ".nika/mcp_pins.json",
+            format!("echo x > '.nika/mcp_pin{long_s}.json'"),
+        ),
+        (".nika", "mkdir .NIKA".to_owned()),
+    ] {
+        let project = Project::new("case-absent");
+        let path = project.0.join(absent);
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).expect("remove the folder");
+        } else if path.exists() {
+            std::fs::remove_file(&path).expect("remove the file");
+        }
+        project.refuses(&line);
+    }
+}
+
+/// A project file or an MCP state file that does not exist cannot be created
+/// under a write grant that covers it, nor the `.nika` folder.
+#[test]
+fn a_missing_project_file_or_mcp_state_file_cannot_be_created() {
+    if !SeatbeltSandbox::available() {
+        return;
+    }
+    for (absent, line) in [
+        ("nika.yaml", "echo x > nika.yaml"),
+        ("nika.yaml", "printf x > n2 && mv n2 nika.yaml"),
+        (".nika/mcp_servers.json", "echo x > .nika/mcp_servers.json"),
+        (
+            ".nika/mcp_pins.json",
+            "mkdir -p .nika && echo x > .nika/mcp_pins.json",
+        ),
+        (".nika", "mkdir .nika"),
+        (".nika", "mkdir -p .nika && echo x > .nika/mcp_pins.json"),
+    ] {
+        let project = Project::new("absent");
+        let path = project.0.join(absent);
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).expect("remove the folder");
+        } else if path.exists() {
+            std::fs::remove_file(&path).expect("remove the file");
+        }
+        project.refuses(line);
+    }
+}

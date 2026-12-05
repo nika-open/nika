@@ -8,7 +8,9 @@
   host, where the bare `*` does not count (`NIKA-AUTH-012`). The URL rules
   judge every remote entry, bound to a connection or not: a `url` that does
   not parse, or that carries userinfo, a query or a fragment, is refused at
-  check as the run refuses it before any request (`NIKA-MCP-007`). The
+  check as the run refuses it before any request (`NIKA-MCP-007`), and the
+  refusal of the connection the entry names is reported beside it. An
+  agent that may reach a server whose entry is refused fails check. The
   CONNECTIONS panel shows the binding with the server after it: `secret api
   (env API_TOKEN, ./nika.yaml) → https://mcp.example.com (Authorization) ·
   mcp:search`. JOURNEY names each remote MCP server a task reaches, its

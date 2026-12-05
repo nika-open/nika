@@ -6,8 +6,9 @@
 //! The registry names a remote server by its `url` and, optionally, the project connection whose
 //! credential authenticates it. The composed check reads the registry and hands this lane one
 //! [`McpReach`] per task and server it reaches. Each one's `url` is judged by the URL rules
-//! first, bound to a connection or not (`NIKA-MCP-007`). For each one bound to a connection, the
-//! lane:
+//! first, bound to a connection or not (`NIKA-MCP-007`); a refused `url` does not hide the
+//! refusal of the connection the entry names, and binds nothing. For each one bound to a
+//! connection, the lane:
 //!
 //! - judges the entry as the run judges it before any request (`NIKA-MCP-007`): the connection
 //!   is declared, has an `mcp` presentation, sets none of the headers the MCP transport sets, and
@@ -108,10 +109,13 @@ const ENTRY_FIX: &str = "bind the server to a connection that shares its origin,
                          `mcp: { header, scheme }`, and sets none of Accept, Content-Type, \
                          MCP-Protocol-Version or Mcp-Session-Id in its headers:";
 
-/// Every refusal of a reach (its `url` by the URL rules, bound to a connection or not, then the
-/// connection it is bound to), and the binding of each one the connection can authenticate.
-/// `permitted` holds the hosts `permits.net.http` names exactly; it is `None` with no `permits:`
-/// block, where `NIKA-AUTH-006` refuses first.
+/// Every refusal of a reach, and the binding of each one the connection can authenticate: its
+/// `url` by the URL rules, bound to a connection or not; the connection it is bound to, whose
+/// own refusal (a refused or unread project file, a connection it does not declare) a refused
+/// `url` does not hide, both being reported; then what the binding would send (its origin,
+/// presentation and host grant), judged only beside a `url` the rules admit, since the run sends
+/// nothing to one they refuse. `permitted` holds the hosts `permits.net.http` names exactly; it
+/// is `None` with no `permits:` block, where `NIKA-AUTH-006` refuses first.
 pub(super) fn scan(
     map: &ConnectionMap,
     reaches: &[McpReach],
@@ -120,7 +124,8 @@ pub(super) fn scan(
     let mut findings = Vec::new();
     let mut bindings = Vec::new();
     for reach in reaches {
-        // The URL rules judge every remote entry, bound to a connection or not.
+        // The URL rules judge every remote entry, bound to a connection or not; the connection's
+        // own refusal does not depend on the `url`, so it is reported beside.
         if let Some(why) = &reach.url_refusal {
             findings.push(ConnectionFinding::at_task(
                 reach.task.clone(),
@@ -128,6 +133,11 @@ pub(super) fn scan(
                 format!("MCP server `{}`: {why}", reach.server),
                 URL_FIX.to_owned(),
             ));
+            if let Some(name) = reach.connection.as_deref()
+                && let Err(finding) = declared(map, reach, name)
+            {
+                findings.push(finding);
+            }
             continue;
         }
         let Some(name) = reach.connection.as_deref() else {
@@ -172,6 +182,30 @@ pub(super) fn scan(
 /// The connection `name` a reach is bound to, judged as the run judges the server's entry before
 /// any request, or the finding that says why it cannot authenticate the server.
 fn bound<'m>(
+    map: &'m ConnectionMap,
+    reach: &McpReach,
+    name: &str,
+) -> Result<(&'m str, &'m Connection), ConnectionFinding> {
+    let (key, connection) = declared(map, reach, name)?;
+    let refusal = url::Url::parse(&reach.endpoint).map_or_else(
+        |err| Some(format!("its `url` does not parse: {err}")),
+        |url| mcp_binding_refusal(key, connection, &url),
+    );
+    if let Some(why) = refusal {
+        return Err(ConnectionFinding::at_task(
+            reach.task.clone(),
+            MCP_ENTRY_CODE,
+            format!("MCP server `{}`: {why}", reach.server),
+            ENTRY_FIX.to_owned(),
+        ));
+    }
+    Ok((key, connection))
+}
+
+/// The connection `name` a reach is bound to, as the project gives it, or the finding that says
+/// why it cannot: its project file is refused or not read, or it does not declare the
+/// connection. This does not depend on the server's `url`.
+fn declared<'m>(
     map: &'m ConnectionMap,
     reach: &McpReach,
     name: &str,
@@ -222,17 +256,6 @@ fn bound<'m>(
             ),
         });
     };
-    let refusal = url::Url::parse(&reach.endpoint).map_or_else(
-        |err| Some(format!("its `url` does not parse: {err}")),
-        |url| mcp_binding_refusal(key, connection, &url),
-    );
-    if let Some(why) = refusal {
-        return Err(refuse(
-            MCP_ENTRY_CODE,
-            format!("MCP server `{}`: {why}", reach.server),
-            ENTRY_FIX,
-        ));
-    }
     Ok((key.as_str(), connection))
 }
 

@@ -377,6 +377,56 @@ fn a_bound_server_without_a_readable_project_file_is_refused() {
     );
 }
 
+/// A refused `url` does not hide the refusal of the connection the entry names: the two are
+/// independent, so a bound entry whose `url` and project file are both refused gets both
+/// findings, and so does one bound to a connection the project does not declare. Nothing binds.
+#[test]
+fn a_refused_url_does_not_hide_the_connections_refusal() {
+    let source = calling("mcp:s/query", "\"mcp.example.com\"");
+    let registry = |connection: &str| {
+        format!(
+            r#"{{"mcp_servers_format":1,"servers":{{"s":{{"url":"https://mcp.example.com/mcp?key=k","connection":"{connection}"}}}}}}"#
+        )
+    };
+    let url = (
+        "NIKA-MCP-007",
+        "t",
+        "MCP server `s`: its `url` carries a query: a credential reaches a server only through a \
+         connection",
+    );
+    let refused = judged(
+        &source,
+        &registry("api"),
+        &ConnectionMap::refused("./nika.yaml", "line 3: unknown key `links`"),
+    );
+    assert_eq!(
+        lane_findings(&refused),
+        [
+            url,
+            (
+                "NIKA-PARSE-029",
+                "t",
+                "MCP server `s` is bound to connection `api`, and the project file ./nika.yaml is \
+                 refused: line 3: unknown key `links`"
+            )
+        ]
+    );
+    assert!(refused.connections.connection_bindings.is_empty());
+    let undeclared = judged(&source, &registry("ghost"), &map_of(PROJECT));
+    assert_eq!(
+        lane_findings(&undeclared),
+        [
+            url,
+            (
+                "NIKA-MCP-007",
+                "t",
+                "MCP server `s` is bound to connection `ghost`, and ./nika.yaml does not declare it"
+            )
+        ]
+    );
+    assert!(undeclared.connections.connection_bindings.is_empty());
+}
+
 /// Leg ① of a tool on a server bound to a connection: with no declared role, the connection's
 /// `reads_private` decides (default `true`), so an inbox read through it and sent out through a
 /// remote relay is refused (`NIKA-SEC-009`). `reads_private: false` clears it, and so does a

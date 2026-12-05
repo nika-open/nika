@@ -35,10 +35,10 @@
 //! on a domain name (plain `http` only on an exact loopback host), with no
 //! userinfo, query or fragment, and an optional `connection` that names a
 //! project connection. `nika mcp approve` reads and pins a remote server
-//! with no connection ([`crate::remote::RemoteMcpClient`]); its pin identity is the URL in
-//! normal form, and a run reaches it under the run's own `permits.net.http`
-//! ([`crate::dispatch`]). A connection-bound server is refused honestly until
-//! its credential is sent ([`PinError::Unsupported`]).
+//! ([`crate::remote::RemoteMcpClient`]), with its connection's credential when
+//! it names one; its pin identity is the URL in normal form, never the
+//! connection, and a run reaches it under the run's own `permits.net.http`
+//! ([`crate::dispatch`]), with the credential the check bound to it.
 //!
 //! The `network` field is the per-server network arm for the spawned child
 //! (see [`crate::sandbox`]): ABSENT is deny (a local MCP server needs no
@@ -623,16 +623,15 @@ fn refuse_remote(config: &McpServerConfig) -> Result<(), PinError> {
 }
 
 /// What approval asks of a remote entry before any request: its URL obeys
-/// the URL rules ([`PinError::Refused`] · NIKA-MCP-007), and it names no
-/// connection, whose credential this build does not send yet. A stdio entry
-/// passes. The connection's own rules are judged by the client that reads
-/// the project file ([`crate::remote::RemoteMcpClient::for_project`]).
+/// the URL rules ([`PinError::Refused`] · NIKA-MCP-007). A stdio entry
+/// passes. The connection's own rules, and its credential, are the client's
+/// that reads the project file
+/// ([`crate::remote::RemoteMcpClient::for_project`]).
 fn admit_remote(config: &McpServerConfig) -> Result<(), PinError> {
     let Some(raw) = &config.url else {
         return Ok(());
     };
-    crate::remote::vet_url(&config.name, raw)?;
-    crate::remote::refuse_bound(config)
+    crate::remote::vet_url(&config.name, raw).map(|_| ())
 }
 
 /// The production `tools/list` seam over one configured server: opens a
@@ -916,8 +915,9 @@ mod tests {
 
     /// A refused URL is NIKA-MCP-007 before the client is asked anything,
     /// and the refusal never quotes the URL (a userinfo password, a query
-    /// key); a connection-bound server waits for its credential (MCP-001).
-    /// Nothing is pinned either way.
+    /// key): nothing is pinned. A connection-bound entry is admitted and
+    /// reaches its client, which sends the connection's credential, and its
+    /// identity stays the URL alone: the connection is the operator's grant.
     #[test]
     fn approval_refuses_a_bad_remote_entry_before_any_request() {
         struct Unreached;
@@ -938,12 +938,18 @@ mod tests {
             assert_eq!(err.code(), Some("NIKA-MCP-007"), "{url}: {err}");
             assert!(!err.to_string().contains("hunter2"), "{url}: {err}");
         }
+        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
         let bound =
             McpServerConfig::remote("hosted", "https://mcp.example.com/mcp").with_connection("api");
-        let err = approve_server(&bound, &Unreached, &dir, 1).expect_err("bound");
-        assert_eq!(err.code(), Some("NIKA-MCP-001"), "{err}");
-        assert!(err.to_string().contains("`api`"), "{err}");
-        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
+        let report = approve_server(&bound, &Mock::serving(tools()), &dir, 1).expect("bound");
+        assert_eq!(report.pins.len(), 2);
+        let text = std::fs::read_to_string(dir.join(PINS_PATH)).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            file["servers"]["hosted"]["identity"],
+            json!({"url": "https://mcp.example.com/mcp"}),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

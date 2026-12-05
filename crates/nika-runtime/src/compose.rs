@@ -52,7 +52,7 @@ use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
 use nika_verb_invoke::{InvokeVerb, McpRunScope};
-use secret_resolver::EnvFileSecretResolver;
+pub(crate) use secret_resolver::EnvFileSecretResolver;
 
 /// Surfaces `nika:log` / `nika:emit` onto STDERR (the operator's
 /// diagnostic channel · NEVER stdout, which carries the `--json` event

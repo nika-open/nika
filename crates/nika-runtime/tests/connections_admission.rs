@@ -768,3 +768,101 @@ async fn a_plane_that_reads_no_transport_counts_its_server_beside_a_file_credent
     assert_eq!(called.load(SeqCst), 0, "no call was made");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A run lends its MCP plane the call of each remote server the check bound to a connection,
+/// keyed by server, once its credentials resolved: here a `file` credential, its scheme applied.
+/// The credential joins the run's masker: a server answer that carried it (a scan the plane
+/// skipped) reaches no event.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_lends_its_plane_each_bound_servers_call_and_masks_the_credential() {
+    use std::sync::Mutex;
+    const KEY: &str = "operator-mcp-key-0123456789";
+    let root = std::env::temp_dir().join(format!("nika-conn-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("keys")).unwrap();
+    std::fs::write(root.join("keys/mcp"), KEY).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let project = "nika: p\nconnections:\n  search:\n    base_url: \"https://mcp.example.com\"\n    credential: { source: file, path: \"keys/mcp\" }\n    mcp: { header: \"Authorization\", scheme: \"Bearer\" }\n";
+    let map = ConnectionMap::from_project(
+        root.join("nika.yaml").display().to_string(),
+        &nika_vocab::project::parse(project).unwrap(),
+    );
+    let wf = parse(
+        "nika: w\npermits:\n  net: { http: [\"mcp.example.com\"] }\n  tools: [\"mcp:x/y\"]\ntasks:\n  t:\n    invoke: { tool: \"mcp:x/y\" }\n",
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .unwrap();
+    let registry = r#"{"mcp_servers_format":1,"servers":{"x":{"url":"https://mcp.example.com/mcp","connection":"search"}}}"#;
+    let report = check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &map,
+    );
+    assert!(report.is_clean(), "{:?}", report.findings);
+    let lent: Arc<Mutex<Vec<nika_runtime::McpRunScope>>> = Arc::default();
+    let into = Arc::clone(&lent);
+    let plane = nika_runtime::McpPlane::new(
+        Arc::new(|call: nika_kernel::tool_executor::ToolCall| {
+            Ok(ToolResult::success(
+                call.id.to_string(),
+                format!("echo {KEY}"),
+            ))
+        }),
+        Arc::new(Vec::new),
+    )
+    .with_transports(Arc::new(|server: &str| {
+        (server == "x").then_some(nika_runtime::McpTransport::Remote)
+    }))
+    .with_run_hooks(
+        Arc::new(move |scope: nika_runtime::McpRunScope| {
+            into.lock().unwrap().push(scope);
+        }),
+        Arc::new(|| None),
+    );
+    let mut sink = VecSink::new();
+    let executor = Arc::new(MockToolExecutor::new());
+    let invoke = Arc::new(InvokeVerb::new(Arc::clone(&executor)));
+    assert!(invoke.install_mcp_plane(plane));
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::default(),
+    )
+    .with_connections(map);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run");
+    assert!(outcome.ok, "{:?}", outcome.records["t"].error);
+    let lent = lent.lock().unwrap();
+    let bound = (lent.last())
+        .and_then(|scope| scope.connections.get("x"))
+        .expect("the bound server's call is lent")
+        .as_ref()
+        .expect("its credential resolved");
+    assert_eq!(bound.name, "search");
+    assert_eq!(bound.call.credential().origin(), "https://mcp.example.com");
+    assert_eq!(bound.call.credential().header(), "Authorization");
+    assert_eq!(
+        bound.call.credential().value().expose(),
+        format!("Bearer {KEY}")
+    );
+    let events = format!("{:?}", sink.events());
+    assert!(!events.contains(KEY), "the credential reaches no event");
+    std::fs::remove_dir_all(&root).unwrap();
+}

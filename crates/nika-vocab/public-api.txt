@@ -1408,7 +1408,7 @@ pub fn nika_vocab::project::discover_from_cwd() -> core::result::Result<core::op
 pub fn nika_vocab::project::discover_reachable(start: &std::path::Path) -> core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::env_reaches(map: &nika_vocab::project::ConnectionMap, names: &[alloc::string::String], child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::folded_grants(permits: &nika_cap::permits::Permits, home: core::option::Option<&str>) -> nika_cap::permits::Permits
-pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::is_kebab_id(s: &str) -> bool
 pub fn nika_vocab::project::is_kept_header(name: &str) -> bool
 pub fn nika_vocab::project::is_mcp_server_id(name: &str) -> bool
@@ -1420,8 +1420,8 @@ pub fn nika_vocab::project::mcp_binding_refusal(name: &str, connection: &nika_vo
 pub fn nika_vocab::project::mcp_entry_kind(name: &str, fields: nika_vocab::project::McpEntryFields) -> core::result::Result<nika_vocab::project::McpEntryKind, alloc::string::String>
 pub fn nika_vocab::project::mcp_entry_url(raw: &str) -> core::result::Result<url::Url, alloc::string::String>
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>
-pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
-pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
+pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::read_project_file(path: &std::path::Path) -> core::io::error::Result<alloc::string::String>
 pub fn nika_vocab::project::resolve_under(base_url: &url::Url, path: &str) -> core::result::Result<url::Url, nika_vocab::project::ConnectionPathError>
 pub fn nika_vocab::project::secret_reaches(map: &nika_vocab::project::ConnectionMap, secrets: &nika_vocab::project::Secrets, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>

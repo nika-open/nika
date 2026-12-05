@@ -483,7 +483,7 @@ toml_convert = { package = "toml", version = "1.1" }   # nika-builtin L1.5 — n
 csv      = "1.4"        # nika-builtin L1.5 — nika:convert csv leg (quoting-aware · spec-named reference impl)
 htmd          = "0.5"    # nika-extract L1.5 — mode markdown|article HTML→Markdown (Apache-2.0 · API source-verified 2026-06-12)
 dom_smoothie  = "0.18.1" # nika-extract L1.5 — mode article Readability (MIT · Article fields content+text_content verified docs.rs) · 0.18.1 is the first release that settles score ties in document order
-scraper       = "0.27"   # nika-extract L1.5 — modes text|selector|metadata|links CSS-select DOM (ISC)
+scraper       = "0.29"   # nika-extract L1.5 — modes text|selector|metadata|links CSS-select DOM (ISC)
 feed-rs       = "2.3"    # nika-extract L1.5 — mode feed RSS/Atom/JSON-Feed normalize (MIT)
 quick-xml     = "0.41"   # nika-extract L1.5 — mode sitemap urlset+index parse (MIT)
 encoding_rs   = "0.8"    # nika-builtin L1.5 — nika:fetch charset-aware decode for extraction modes (Apache-2.0/MIT/BSD-3 · the encoding the web actually uses · same crate reqwest text() uses)

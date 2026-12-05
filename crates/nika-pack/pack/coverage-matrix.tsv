@@ -456,6 +456,7 @@ authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/056-agent-i
 authority	(positive)	positive-check	conformance/connections/response-feeds-infer.nika
 authority	(positive)	positive-check	conformance/connections/public-api-not-private.nika
 authority	(positive)	positive-check	conformance/connections/host-case-passes.nika
+authority	(positive)	positive-check	conformance/connections/child-connection-fetch-passes.nika
 authority	(positive)	positive-check	conformance/connections/host-idna-passes.nika
 authority	NIKA-AUTH-012	check-reject	conformance/connections/permits-star-refused.nika
 authority	NIKA-AUTH-012	check-reject	conformance/connections/permits-other-host-refused.nika
@@ -486,6 +487,8 @@ authority	NIKA-AUTH-012	check-reject	conformance/connections/fs-read-covers-cred
 authority	NIKA-AUTH-012	check-reject	conformance/connections/fs-write-covers-credential-refused.nika
 authority	NIKA-AUTH-012	check-reject	conformance/connections/unbound-connection-store-refused.nika
 authority	NIKA-AUTH-012	check-reject	conformance/connections/env-passthrough-of-credential-refused.nika
+authority	NIKA-AUTH-012	check-reject	conformance/connections/agent-glob-beside-file-credential-refused.nika
+authority	NIKA-AUTH-012	check-reject	conformance/connections/child-binds-no-connection-refused.nika
 stdlib	NIKA-SEC-018	check-reject	conformance/connections/operator-header-overridden-refused.nika
 stdlib	NIKA-SEC-018	check-reject	conformance/connections/real-ip-header-refused.nika
 authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/003-agent-fetch-before-exec-violation
@@ -546,6 +549,9 @@ verbs	(remote-mcp-session)	transport-behavior	DECLARED-UNQUALIFIED (engine-runti
 verbs	NIKA-MCP-003	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §MCP approval and pins and §Remote MCP servers: on a stdio or a remote server, every connect compares the server's identity and live tool list with the pins, a pinned field of a tool changed (name, title, description, inputSchema, outputSchema or annotations, never _meta or icons), a tool added or removed, or the identity changed, its command and arguments or a remote server's URL in normal form, the WHATWG serialization, so host letter case, a default port written out or an empty path written as / is not drift; a credential that changes the tools a remote server serves is drift; the server is refused until approved again; needs a live server, owed to the engine runtime tests; the reference engine 0.126.1 pins a stdio tool's name, description and inputSchema only and 0.126.1 refuses every registry entry that names a URL)
 verbs	NIKA-MCP-006	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §MCP approval and pins: a call to a tool of a stdio or a remote server that was never approved, or to a tool outside its pins, is refused before the server is started or reached, nothing being pinned on first contact; no runtime fixture yet; the reference engine 0.126.1 refuses every registry entry that names a URL)
 authority	NIKA-SEC-009	check-reject	DECLARED-UNQUALIFIED (engine-check; 02 §MCP approval and pins: on a stdio or a remote server, a call to an mcp: tool whose approval declares a role that reads private data arms the private-data leg, a role that sends data out arms the external-egress leg, and a declared role the engine cannot read counts as both, failing closed; on a remote server a declared role decides only the private-data leg; the reference oracle reads no pins, so no case runs here)
+verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/013-mcp-dotted-tool-valid
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/verbs-shape/014-mcp-tool-outside-grammar-refused
+verbs	(mcp-listing)	approve-listing	DECLARED-UNQUALIFIED (engine-runtime; 02 §MCP approval and pins: a tool list that holds a dotted name such as files.read beside a name outside the reference tool segment such as café or search~v2 is read whole and pinned, nothing refused and the server's other tools kept; approval names each tool no workflow can name, and the dotted one is called as mcp:<server>/files.read)
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/034-item-seat-evidence-own-rows
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/035-item-seat-evidence-absent
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/036-item-seat-evidence-failed-after-prompt

@@ -45,7 +45,9 @@ pub use folder::{
 };
 
 mod image_request;
-pub use image_request::{HarnessImageRequest, ImageRequestRecognizer};
+pub use image_request::{
+    HarnessImageRequest, ImageReference, ImageReferences, ImageRequestRecognizer,
+};
 mod session;
 pub use session::HarnessSession;
 

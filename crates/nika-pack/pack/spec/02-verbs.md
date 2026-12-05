@@ -1298,7 +1298,10 @@ halftone:
   prompt its image model received, or the reference images it used. When a
   seat reports a call that made an image, with a text the engine recognizes,
   the trace keeps that text, masked and bounded, and says whether it appears
-  as is in a prompt the engine sent
+  as is in a prompt the engine sent, and whether as whole lines of it. When
+  the seat reports the reference images the call names, the trace keeps
+  those in the session's working directory, relative to it, and counts the
+  others
   ([17 §Harness image requests](./17-trace.md#harness-image-requests-additive)).
   The text stays in the trace. It never enters `.output`, where a later
   task's prompt would receive it.

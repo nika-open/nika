@@ -10,10 +10,16 @@
 //! - `codex`: the call titled `Image generation`; its text is `rawOutput.revisedPrompt`, the
 //!   image service's rewrite of the prompt (read from codex-acp's source, pending a
 //!   measurement). The last raw output the call reports decides it.
-//! - `antigravity`: the call whose raw input names `TypeName: "image-generator"` (measured on
-//!   1.5.22: `invoke_subagent`, titled `Run invoke_subagent`); its text is the raw input's
-//!   `Prompt`, the brief the seat's agent gave its image subagent. The last raw input the call
-//!   reports decides it.
+//! - `antigravity`, `antigravity.image_subagent`: the call whose raw input names
+//!   `TypeName: "image-generator"` (measured on 1.5.22: `invoke_subagent`, titled
+//!   `Run invoke_subagent`); its text is the raw input's `Prompt`, the brief the seat's agent
+//!   gave its image subagent. The last raw input the call reports decides it.
+//! - `antigravity`, `antigravity.generate_image`: the call titled `Run generate_image`
+//!   (measured on 1.5.24, in a session opened with an agent profile, where the seat's agent
+//!   calls its image tool itself); its text is the raw input's `Prompt`, and its references are
+//!   the paths the raw input lists as `ImagePaths`, each judged against the session directory
+//!   (spec 17 §Session paths): lexically, a symbolic link or a failed read below it counting
+//!   outside, never opened. The last raw input the call reports decides both.
 //!
 //! A text is read only from a call a recognizer recognizes, while it does: every other call
 //! keeps its row alone, the sizes of its raw values and never their content, and a raw output
@@ -27,7 +33,11 @@
 //! An image read from the session's folder names the request when the session sent exactly one
 //! (`folder.rs`): every call is sent by then, since each turn's end sends the calls still open.
 
-use nika_kernel::ai::harness::{HarnessImageRequest, HarnessToolCall, ImageRequestRecognizer};
+use std::path::{Component, Path, PathBuf};
+
+use nika_kernel::ai::harness::{
+    HarnessImageRequest, HarnessToolCall, ImageReference, ImageReferences, ImageRequestRecognizer,
+};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -37,6 +47,8 @@ use super::Driver;
 const CODEX_TITLE: &str = "Image generation";
 /// The subagent type Antigravity names in the raw input of a call to its image subagent.
 const ANTIGRAVITY_SUBAGENT: &str = "image-generator";
+/// The title Antigravity gives a call of its image tool, made by the seat's agent itself.
+const ANTIGRAVITY_IMAGE_TOOL: &str = "Run generate_image";
 
 /// A route with a recognizer, by the id of the row the spawner launched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,25 +66,29 @@ impl Route {
         }
     }
 
-    const fn recognizer(self) -> ImageRequestRecognizer {
-        match self {
-            Self::Codex => ImageRequestRecognizer::CodexImageGeneration,
-            Self::Antigravity => ImageRequestRecognizer::AntigravityImageSubagent,
-        }
-    }
-
     /// What `fields` (a creation, an update or an ask) say of `call`, folded with them.
     fn read<'f>(self, call: &HarnessToolCall, fields: &'f Value) -> Reading<'f> {
+        let codex = ImageRequestRecognizer::CodexImageGeneration;
+        let tool = ImageRequestRecognizer::AntigravityGenerateImage;
+        let subagent = ImageRequestRecognizer::AntigravityImageSubagent;
         match self {
             Self::Codex if call.title() != CODEX_TITLE => Reading::Not,
             Self::Codex => match raw(fields, "rawOutput") {
-                Some(output) => Reading::Text(output.get("revisedPrompt").and_then(Value::as_str)),
-                None => Reading::Request,
+                Some(output) => {
+                    Reading::Text(codex, output.get("revisedPrompt").and_then(Value::as_str))
+                }
+                None => Reading::Request(codex),
             },
+            Self::Antigravity if call.title() == ANTIGRAVITY_IMAGE_TOOL => {
+                match raw(fields, "rawInput") {
+                    Some(input) => Reading::Text(tool, input.get("Prompt").and_then(Value::as_str)),
+                    None => Reading::Request(tool),
+                }
+            }
             Self::Antigravity => match raw(fields, "rawInput") {
                 None => Reading::Silent,
                 Some(input) if names_the_image_subagent(input) => {
-                    Reading::Text(input.get("Prompt").and_then(Value::as_str))
+                    Reading::Text(subagent, input.get("Prompt").and_then(Value::as_str))
                 }
                 Some(_) => Reading::Not,
             },
@@ -90,16 +106,101 @@ fn names_the_image_subagent(input: &Value) -> bool {
     input.get("TypeName").and_then(Value::as_str) == Some(ANTIGRAVITY_SUBAGENT)
 }
 
+/// Each reference a raw input lists as `ImagePaths`, judged against the session directory
+/// `root`; `None` when it lists none (no `ImagePaths` array).
+fn references(input: &Value, root: Option<&Path>) -> Option<ImageReferences> {
+    let paths = input.get("ImagePaths").and_then(Value::as_array)?;
+    Some(ImageReferences::from_judged(paths.iter().map(
+        |path| match (path.as_str(), root) {
+            (Some(path), Some(root)) => session_path(root, path),
+            _ => ImageReference::Outside,
+        },
+    )))
+}
+
+/// `reference` as spec 17 §Session paths judges it against the session directory `root`, both
+/// taken lexically: its components in order, from `root` when it is relative, empty and `.`
+/// ones dropped, `..` dropping the one before it. It leaves `root` when a `..` brings the path
+/// so far above it, and counts outside then. Each component added below `root` is read without
+/// following a link, those a later `..` drops included, since the image tool resolves through
+/// them: a link, or a read that fails but for the path's absence, counts it outside. Nothing
+/// else of it is read: it is never opened, read or followed.
+fn session_path(root: &Path, reference: &str) -> ImageReference {
+    let root = lexical(root);
+    let path = Path::new(reference);
+    let below = if path.is_absolute() {
+        path.strip_prefix(&root).ok()
+    } else {
+        Some(path)
+    };
+    let Some(below) = below else {
+        return ImageReference::Outside;
+    };
+    let mut at = root.clone();
+    let mut kept: Vec<&str> = Vec::new();
+    for component in below.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if kept.pop().is_none() {
+                    return ImageReference::Outside;
+                }
+                at.pop();
+            }
+            Component::Normal(part) => {
+                let Some(part) = part.to_str() else {
+                    return ImageReference::Outside;
+                };
+                kept.push(part);
+                at.push(part);
+                if !absent_or_plain(&at) {
+                    return ImageReference::Outside;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return ImageReference::Outside,
+        }
+    }
+    if kept.is_empty() {
+        return ImageReference::Outside;
+    }
+    ImageReference::Inside(kept.join("/"))
+}
+
+/// `path` taken lexically: `.` components dropped, a `..` dropping the component before it.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Whether `path`, read without following a link (`lstat`), is absent or no link: a link, or a
+/// read that fails but for the path's absence (a permission refused, a component that is not a
+/// directory, a loop), is neither.
+fn absent_or_plain(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => !meta.file_type().is_symlink(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// What one report of a call says of it as an image request.
 enum Reading<'f> {
     /// Not one, or no longer one: any request kept for it is dropped.
     Not,
     /// Nothing that decides: a request kept for it stays as it is, and none is made.
     Silent,
-    /// One, its text unchanged (none yet when it is new).
-    Request,
-    /// One, with the text this report gives it (`None`: it reports none).
-    Text(Option<&'f str>),
+    /// One, by this recognizer, its text unchanged (none yet when it is new).
+    Request(ImageRequestRecognizer),
+    /// One, by this recognizer, with the text this report gives it (`None`: it reports none).
+    Text(ImageRequestRecognizer, Option<&'f str>),
 }
 
 /// The session's image requests: the open ones, the prompts sent, and the requests sent.
@@ -107,6 +208,8 @@ enum Reading<'f> {
 pub(super) struct ImageRequests {
     /// The route's recognizer, when it has one.
     route: Option<Route>,
+    /// The session directory: the working directory the client opened the session in.
+    root: Option<PathBuf>,
     /// Every prompt sent on the session, as sent, kept only on a route with a recognizer.
     sent: Vec<String>,
     /// The requests of calls still open, in the order they were recognized: at most one per
@@ -135,6 +238,14 @@ impl ImageRequests {
         self.route.is_some()
     }
 
+    /// The session directory, the working directory the client opens the session in: the root
+    /// its requests' references are judged against.
+    pub(super) fn open_in(&mut self, root: &Path) {
+        if self.recognizes() {
+            self.root = Some(root.to_path_buf());
+        }
+    }
+
     /// A prompt the client sends on the session, as it sends it.
     pub(super) fn sent(&mut self, prompt: &str) {
         if self.recognizes() {
@@ -149,28 +260,32 @@ impl ImageRequests {
         };
         let at = (self.open.iter()).position(|open| open.tool_call_id() == call.tool_call_id());
         let reading = route.read(call, fields);
-        match (&reading, at) {
+        let recognizer = match (&reading, at) {
             (Reading::Not, Some(at)) => {
                 self.open.remove(at);
                 return;
             }
-            (Reading::Not | Reading::Silent, _) | (Reading::Request, Some(_)) => return,
-            (Reading::Request | Reading::Text(_), _) => {}
-        }
+            (Reading::Not | Reading::Silent, _) | (Reading::Request(_), Some(_)) => return,
+            (Reading::Request(recognizer) | Reading::Text(recognizer, _), _) => *recognizer,
+        };
         let at = at.unwrap_or_else(|| {
-            self.open
-                .push(HarnessImageRequest::new(call, route.recognizer()));
+            self.open.push(HarnessImageRequest::new(call, recognizer));
             self.open.len() - 1
         });
         let Some(request) = self.open.get_mut(at) else {
             return;
         };
         match reading {
-            Reading::Text(Some(text)) => {
+            Reading::Text(_, Some(text)) => {
                 request.set_prompt(text, self.sent.iter().map(String::as_str));
             }
-            Reading::Text(None) => request.clear_prompt(),
-            Reading::Not | Reading::Silent | Reading::Request => {}
+            Reading::Text(_, None) => request.clear_prompt(),
+            Reading::Not | Reading::Silent | Reading::Request(_) => {}
+        }
+        if request.recognizer().reads_references()
+            && let Some(input) = raw(fields, "rawInput")
+        {
+            request.set_references(references(input, self.root.as_deref()));
         }
     }
 

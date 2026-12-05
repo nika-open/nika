@@ -198,6 +198,8 @@ where
         if let Some(meta) = meta {
             params["_meta"] = meta;
         }
+        // The project a request's references are judged against is the directory sent here.
+        self.image_requests.open_in(&request.cwd);
         self.send_request(ID_SESSION_NEW, wire::METHOD_SESSION_NEW, &params)
             .await?;
         let session: wire::NewSessionResult =

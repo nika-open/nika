@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The text a seat reported for a call that made an image (spec 17 §Harness image requests): the
-//! seat's own report, never proof of the prompt its image model received, nor of the reference
-//! images it used. A recognizer bound to the seat's route (the harness client's, closed per
+//! The text a seat reported for a call that made an image, and the reference images the call
+//! names when its recognizer reads them (spec 17 §Harness image requests): the seat's own report,
+//! never proof of the prompt its image model received, nor of the reference images it used. A recognizer bound to the seat's route (the harness client's, closed per
 //! minor) says which reported calls are image requests and which text a record keeps; every other
 //! call keeps its row alone ([`HarnessToolCall`]), and a row never holds a raw input.
 //!
 //! The text is RECEIVED text. It is judged whole against the prompts the engine sent on the
-//! session ([`HarnessImageRequest::in_sent_prompt`]), then bounded in bytes as received
+//! session ([`HarnessImageRequest::in_sent_prompt`], [`HarnessImageRequest::verbatim`],
+//! [`HarnessImageRequest::matched_prefix_bytes`]), then bounded in bytes as received
 //! ([`HarnessImageRequest::MAX_PROMPT_BYTES`]), and only its bounded head is kept. It is never
 //! folded, never cut for display and never digested: a digest of a text that held a secret would
 //! let a guess of the secret be checked. Whatever records it masks the run's secrets in it, and
@@ -30,15 +31,22 @@ pub enum ImageRequestRecognizer {
     /// `TypeName: "image-generator"` (measured on 1.5.22). Its text is the brief the seat's agent
     /// gave its image subagent, the raw input's `Prompt`.
     AntigravityImageSubagent,
+    /// `antigravity.generate_image`: on the `antigravity` route, the call titled
+    /// `Run generate_image` (measured on 1.5.24, in a session opened with an agent profile, where
+    /// the seat's agent calls its image tool itself). Its text is the prompt the agent gave the
+    /// tool, the raw input's `Prompt`; its references are the raw input's `ImagePaths`.
+    AntigravityGenerateImage,
 }
 
 impl ImageRequestRecognizer {
-    /// The spec's word: `codex.image_generation` or `antigravity.image_subagent`.
+    /// The spec's word: `codex.image_generation`, `antigravity.image_subagent` or
+    /// `antigravity.generate_image`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::CodexImageGeneration => "codex.image_generation",
             Self::AntigravityImageSubagent => "antigravity.image_subagent",
+            Self::AntigravityGenerateImage => "antigravity.generate_image",
         }
     }
 
@@ -48,17 +56,95 @@ impl ImageRequestRecognizer {
         match word {
             "codex.image_generation" => Some(Self::CodexImageGeneration),
             "antigravity.image_subagent" => Some(Self::AntigravityImageSubagent),
+            "antigravity.generate_image" => Some(Self::AntigravityGenerateImage),
             _ => None,
         }
     }
 
-    /// The role of the text it keeps: `revised_prompt` or `subagent_brief`.
+    /// The role of the text it keeps: `revised_prompt`, `subagent_brief` or `tool_prompt`.
     #[must_use]
     pub const fn prompt_role(self) -> &'static str {
         match self {
             Self::CodexImageGeneration => "revised_prompt",
             Self::AntigravityImageSubagent => "subagent_brief",
+            Self::AntigravityGenerateImage => "tool_prompt",
         }
+    }
+
+    /// Whether it reads the reference images a call names: only `antigravity.generate_image`.
+    #[must_use]
+    pub const fn reads_references(self) -> bool {
+        matches!(self, Self::AntigravityGenerateImage)
+    }
+}
+
+/// One reference image a call names, as the client judged it against the session directory
+/// (spec 17 §Session paths): a session path, or one counted outside and never written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ImageReference {
+    /// A session path: relative to the session directory, components joined by `/`, no leading
+    /// `./` and no trailing `/`.
+    Inside(String),
+    /// Not a session path: outside the session directory, through a symbolic link or a read that
+    /// failed below it, or not a path.
+    Outside,
+}
+
+/// The reference images a call names that a request records: at most
+/// [`ImageReferences::MAX_LISTED`] session paths, each of at most
+/// [`ImageReferences::MAX_PATH_BYTES`] bytes, in the order the call names them, and the count of
+/// those it leaves out and of those outside the session directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ImageReferences {
+    listed: Vec<String>,
+    more: u64,
+    outside: u64,
+}
+
+impl ImageReferences {
+    /// The most session paths a record lists.
+    pub const MAX_LISTED: usize = 16;
+    /// The longest session path a record lists, in bytes as judged, before the mask; a longer one
+    /// is left out.
+    pub const MAX_PATH_BYTES: usize = 512;
+
+    /// The references a call names, as judged, in its order.
+    #[must_use]
+    pub fn from_judged(references: impl IntoIterator<Item = ImageReference>) -> Self {
+        let mut kept = Self::default();
+        for reference in references {
+            match reference {
+                ImageReference::Outside => kept.outside = kept.outside.saturating_add(1),
+                ImageReference::Inside(path)
+                    if path.len() <= Self::MAX_PATH_BYTES
+                        && kept.listed.len() < Self::MAX_LISTED =>
+                {
+                    kept.listed.push(path);
+                }
+                ImageReference::Inside(_) => kept.more = kept.more.saturating_add(1),
+            }
+        }
+        kept
+    }
+
+    /// The session paths listed, in the order the call names them.
+    #[must_use]
+    pub fn listed(&self) -> &[String] {
+        &self.listed
+    }
+
+    /// How many session paths the list leaves out: past its 16th, or longer than 512 bytes.
+    #[must_use]
+    pub const fn more(&self) -> u64 {
+        self.more
+    }
+
+    /// How many references are not session paths.
+    #[must_use]
+    pub const fn outside(&self) -> u64 {
+        self.outside
     }
 }
 
@@ -74,19 +160,22 @@ pub struct HarnessImageRequest {
     prompt_bytes: Option<u64>,
     prompt_cut: bool,
     in_sent_prompt: bool,
+    verbatim: bool,
+    matched_prefix_bytes: Option<u64>,
+    references: Option<ImageReferences>,
     status: ToolCallStatus,
 }
 
 impl HarnessImageRequest {
-    /// The schema the recorded object names (`nika/harness-image-request-observation@1`).
-    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@1";
+    /// The schema the recorded object names (`nika/harness-image-request-observation@2`).
+    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@2";
     /// The most bytes of the text kept as received, its marker included.
     pub const MAX_PROMPT_BYTES: usize = 32_768;
     /// The last character of a text the receive bound cut ([`HarnessToolCall::MARKER`]).
     pub const MARKER: char = HarnessToolCall::MARKER;
     /// The longest `harness_image_request` text a reader accepts; a longer one is malformed. A
-    /// record holds under 200,000 bytes: each byte of its text grows to at most 6 in its JSON
-    /// text (`***` for a short hit, an escaped control character).
+    /// record holds under 250,000 bytes: each byte of its text and of its listed paths grows to
+    /// at most 6 in its JSON text (`***` for a short hit, an escaped control character).
     pub const MAX_RECORD_BYTES: usize = 262_144;
     /// The most bytes of request text one attempt records, across its requests: past it, a
     /// request records its size alone ([`Self::withhold_prompt`]).
@@ -103,20 +192,33 @@ impl HarnessImageRequest {
             prompt_bytes: None,
             prompt_cut: false,
             in_sent_prompt: false,
+            verbatim: false,
+            matched_prefix_bytes: None,
+            references: None,
             status: call.status(),
         }
     }
 
     /// The text the seat reported, which replaces an earlier one. It is judged first, whole and
-    /// as the harness sent it, against each prompt the engine sent on the session (`sent`): the
-    /// request is in a sent prompt when the text is not empty and appears byte for byte as one
-    /// contiguous part of one of them (an empty text is in none). Then the text is bounded to
-    /// [`Self::MAX_PROMPT_BYTES`] as received: a longer one keeps its longest head that ends on a
-    /// character boundary and leaves room for [`Self::MARKER`], then the marker, and the request
-    /// says it was cut. Its size as sent is kept ([`Self::prompt_bytes`]).
+    /// as the harness sent it, against each prompt the engine sent on the session (`sent`):
+    ///
+    /// - the request is in a sent prompt when the text is not empty and appears byte for byte as
+    ///   one contiguous part of one of them (an empty text is in none);
+    /// - it is verbatim when the text is not empty and appears unchanged, line-aligned, in one
+    ///   of them ([`Self::verbatim`]);
+    /// - its matched prefix is the longest prefix of the text one of them holds from a line's
+    ///   start ([`Self::matched_prefix_bytes`]).
+    ///
+    /// Then the text is bounded to [`Self::MAX_PROMPT_BYTES`] as received: a longer one keeps its
+    /// longest head that ends on a character boundary and leaves room for [`Self::MARKER`], then
+    /// the marker, and the request says it was cut. Its size as sent is kept
+    /// ([`Self::prompt_bytes`]).
     pub fn set_prompt<'s>(&mut self, text: &str, sent: impl IntoIterator<Item = &'s str>) {
-        self.in_sent_prompt = !text.is_empty() && sent.into_iter().any(|p| p.contains(text));
-        self.prompt_bytes = Some(u64::try_from(text.len()).unwrap_or(u64::MAX));
+        let sent: Vec<&str> = sent.into_iter().collect();
+        self.in_sent_prompt = !text.is_empty() && sent.iter().any(|p| p.contains(text));
+        self.verbatim = line_aligned(text, &sent);
+        self.matched_prefix_bytes = Some(to_u64(matched_prefix(text, &sent)));
+        self.prompt_bytes = Some(to_u64(text.len()));
         self.prompt_cut = text.len() > Self::MAX_PROMPT_BYTES;
         self.prompt = Some(bounded(text, Self::MAX_PROMPT_BYTES));
     }
@@ -138,6 +240,15 @@ impl HarnessImageRequest {
         self.prompt_bytes = None;
         self.prompt_cut = false;
         self.in_sent_prompt = false;
+        self.verbatim = false;
+        self.matched_prefix_bytes = None;
+    }
+
+    /// The reference images the call names, as judged, which replace earlier ones; `None` when
+    /// the call's report holds no list of them. A recognizer that reads no references never
+    /// sets any ([`ImageRequestRecognizer::reads_references`]).
+    pub fn set_references(&mut self, references: Option<ImageReferences>) {
+        self.references = references.filter(|_| self.recognizer.reads_references());
     }
 
     /// The call's last status, its row's.
@@ -183,18 +294,46 @@ impl HarnessImageRequest {
         self.in_sent_prompt
     }
 
+    /// Whether the text is whole lines of what the engine sent (spec 17 §Lines and bytes): its
+    /// lines, each with its trailing whitespace removed, equal in order a run of consecutive lines
+    /// of one prompt sent on the session, each with its trailing whitespace removed; a final line
+    /// feed opens no further line. `false` when the call reported none, or a text whose lines are
+    /// all blank. It never says the text was the image prompt a workflow meant: on the `codex`
+    /// route the text is the image service's revised prompt.
+    #[must_use]
+    pub const fn verbatim(&self) -> bool {
+        self.verbatim
+    }
+
+    /// The size in bytes of the longest prefix of the text, as the harness sent it, that one
+    /// prompt sent on the session holds byte for byte from the start of one of its lines, cut
+    /// back to a character boundary of the text; `None` when the call reported no text.
+    #[must_use]
+    pub const fn matched_prefix_bytes(&self) -> Option<u64> {
+        self.matched_prefix_bytes
+    }
+
+    /// The reference images the call names, as judged; `None` when its recognizer reads none
+    /// or its report holds no list of them.
+    #[must_use]
+    pub const fn references(&self) -> Option<&ImageReferences> {
+        self.references.as_ref()
+    }
+
     /// The call's last status.
     #[must_use]
     pub const fn status(&self) -> ToolCallStatus {
         self.status
     }
 
-    /// The record a trace keeps (`nika/harness-image-request-observation@1`), with exactly the
-    /// spec's keys, its text as received: the run's sink masks it, and the id by a row's id
-    /// rule, before any lane sees the record. The text is empty, its size `null`, when the call
-    /// reported none.
+    /// The record a trace keeps (`nika/harness-image-request-observation@2`), with exactly the
+    /// spec's keys, its text and its listed paths as received: the run's sink masks them, and
+    /// the id by a row's id rule, before any lane sees the record. The text is empty, its size
+    /// and its matched prefix `null`, when the call reported none; the references and both their
+    /// counts are `null` when the call reported no list of them.
     #[must_use]
     pub fn record(&self) -> serde_json::Value {
+        let references = self.references.as_ref();
         serde_json::json!({
             "schema": Self::SCHEMA,
             "source": "harness_reported",
@@ -206,8 +345,66 @@ impl HarnessImageRequest {
             "prompt_cut": self.prompt_cut,
             "in_sent_prompt": self.in_sent_prompt,
             "status": self.status.as_str(),
+            "verbatim": self.verbatim,
+            "matched_prefix_bytes": self.matched_prefix_bytes,
+            "references": references.map(ImageReferences::listed),
+            "references_more": references.map(ImageReferences::more),
+            "references_outside": references.map(ImageReferences::outside),
         })
     }
+}
+
+fn to_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// The lines of `text`, each ended by a line feed or the text's end (a final line feed ends the
+/// last line), each with its trailing spaces, tabs and carriage returns removed.
+fn trimmed_lines(text: &str) -> Vec<&str> {
+    text.split_terminator('\n')
+        .map(|line| line.trim_end_matches([' ', '\t', '\r']))
+        .collect()
+}
+
+/// Whether one of `text`'s trimmed lines is not empty and its trimmed lines equal, in order, a
+/// run of whole consecutive trimmed lines of one of `sent` (spec 17 §Lines and bytes).
+fn line_aligned(text: &str, sent: &[&str]) -> bool {
+    let want = trimmed_lines(text);
+    want.iter().any(|line| !line.is_empty())
+        && sent.iter().any(|prompt| {
+            let have = trimmed_lines(prompt);
+            have.windows(want.len()).any(|run| run == want.as_slice())
+        })
+}
+
+/// The size in bytes of the longest prefix of `text` that one of `sent` holds byte for byte from
+/// the start of one of its lines (its start, or the byte after a line feed), ending on a
+/// character boundary of `text`: two texts that differ inside a character share its lead byte,
+/// never the character.
+fn matched_prefix(text: &str, sent: &[&str]) -> usize {
+    let whole = text;
+    let text = text.as_bytes();
+    let mut best = 0;
+    for prompt in sent {
+        let prompt = prompt.as_bytes();
+        let starts = std::iter::once(0).chain(
+            (prompt.iter().enumerate())
+                .filter(|(_, byte)| **byte == b'\n')
+                .map(|(at, _)| at + 1),
+        );
+        for start in starts {
+            let rest = prompt.get(start..).unwrap_or_default();
+            let mut common = (text.iter().zip(rest)).take_while(|(a, b)| a == b).count();
+            while !whole.is_char_boundary(common) {
+                common -= 1;
+            }
+            best = best.max(common);
+            if best == text.len() {
+                return best;
+            }
+        }
+    }
+    best
 }
 
 /// `text` when it holds at most `max` bytes; otherwise its longest head that ends on a character
@@ -234,7 +431,7 @@ mod tests {
         call
     }
 
-    /// Spec 17 §Harness image requests · the record holds exactly the spec's ten keys, the
+    /// Spec 17 §Harness image requests · the record holds exactly the spec's fifteen keys, the
     /// recognizer's word and its role, the call's id and status, and the text as received with
     /// its line breaks (never folded). Without this type there is no record at all.
     #[test]
@@ -246,11 +443,13 @@ mod tests {
         request.set_prompt("A red paper boat,\nflat style", ["Draw a boat"]);
         assert_eq!(
             request.record(),
-            serde_json::json!({"schema": "nika/harness-image-request-observation@1",
+            serde_json::json!({"schema": "nika/harness-image-request-observation@2",
                 "source": "harness_reported", "tool_call_id": "call_img",
                 "recognizer": "codex.image_generation", "prompt_role": "revised_prompt",
                 "prompt": "A red paper boat,\nflat style", "prompt_bytes": 28,
-                "prompt_cut": false, "in_sent_prompt": false, "status": "completed"})
+                "prompt_cut": false, "in_sent_prompt": false, "status": "completed",
+                "verbatim": false, "matched_prefix_bytes": 0, "references": null,
+                "references_more": null, "references_outside": null})
         );
         let brief = HarnessImageRequest::new(
             &call("call_sub", "in_progress"),
@@ -266,7 +465,15 @@ mod tests {
             "a call that reported no text: empty, its size null"
         );
         assert_eq!(record["in_sent_prompt"], false);
-        assert_eq!(record.as_object().map(serde_json::Map::len), Some(10));
+        assert_eq!(
+            (
+                record["verbatim"].clone(),
+                record["matched_prefix_bytes"].clone()
+            ),
+            (serde_json::json!(false), serde_json::Value::Null),
+            "no text: never verbatim, no matched prefix"
+        );
+        assert_eq!(record.as_object().map(serde_json::Map::len), Some(15));
     }
 
     /// The recognizers' words and roles are closed: each word reads back as itself, any other
@@ -276,15 +483,205 @@ mod tests {
         for recognizer in [
             ImageRequestRecognizer::CodexImageGeneration,
             ImageRequestRecognizer::AntigravityImageSubagent,
+            ImageRequestRecognizer::AntigravityGenerateImage,
         ] {
             assert_eq!(
                 ImageRequestRecognizer::parse(recognizer.as_str()),
                 Some(recognizer)
             );
         }
-        for other in ["codex", "Codex.image_generation", "x.image_subagent", ""] {
+        for other in [
+            "codex",
+            "Codex.image_generation",
+            "x.image_subagent",
+            "antigravity.generate",
+            "",
+        ] {
             assert_eq!(ImageRequestRecognizer::parse(other), None, "{other:?}");
         }
+        let roles: Vec<(&str, bool)> = [
+            ImageRequestRecognizer::CodexImageGeneration,
+            ImageRequestRecognizer::AntigravityImageSubagent,
+            ImageRequestRecognizer::AntigravityGenerateImage,
+        ]
+        .map(|r| (r.prompt_role(), r.reads_references()))
+        .to_vec();
+        assert_eq!(
+            roles,
+            [
+                ("revised_prompt", false),
+                ("subagent_brief", false),
+                ("tool_prompt", true)
+            ]
+        );
+    }
+
+    /// `verbatim` is line-aligned: the text's lines, trailing whitespace removed, are a run of
+    /// whole consecutive lines of one sent prompt. A dropped sentence, a text inside a line, a
+    /// case change or lines from two prompts are not; trailing spaces, tabs, carriage returns
+    /// and a final line feed do not count. `matched_prefix_bytes` is how far the text matches
+    /// from a line's start, on the bytes as sent.
+    #[test]
+    fn verbatim_is_line_aligned_and_the_prefix_counts_from_a_line_start() {
+        let sent = "Draw one image.\n\nImage (3:2): a paper boat, soft light. Use the reference.\n\
+                    Boat on a pond\nmorning light  \r\nNo text.\n";
+        let mut request = HarnessImageRequest::new(
+            &call("c", "completed"),
+            ImageRequestRecognizer::CodexImageGeneration,
+        );
+        let judge = |request: &mut HarnessImageRequest, text: &str| {
+            request.set_prompt(text, [sent]);
+            (
+                request.in_sent_prompt(),
+                request.verbatim(),
+                request.matched_prefix_bytes(),
+            )
+        };
+        let dropped = "Image (3:2): a paper boat, soft light.";
+        assert_eq!(
+            judge(&mut request, dropped),
+            (true, false, Some(38)),
+            "a dropped sentence is inside the line, not the line"
+        );
+        assert_eq!(
+            judge(&mut request, "Boat on a pond\nmorning light\nNo text."),
+            (false, true, Some(28)),
+            "two lines and a third, trailing whitespace aside"
+        );
+        assert_eq!(
+            judge(&mut request, "Boat on a pond\nmorning light  \r\n"),
+            (true, true, Some(32)),
+            "a final line feed ends the last line"
+        );
+        assert_eq!(
+            judge(&mut request, "a paper boat, soft light."),
+            (true, false, Some(0)),
+            "inside a line, from no line's start"
+        );
+        assert_eq!(
+            judge(&mut request, "boat on a pond"),
+            (false, false, Some(0)),
+            "a case change is a change"
+        );
+        request.set_prompt("No text.\nDraw one image.", [sent, "Draw one image."]);
+        assert!(!request.verbatim(), "lines of two prompts are no run");
+        request.set_prompt("  \n", [sent, "  \n\n"]);
+        assert!(!request.verbatim(), "a blank text is verbatim nowhere");
+        request.set_prompt("abc\n", ["abc\nmore"]);
+        assert!(request.verbatim(), "a final line feed opens no line");
+        request.set_prompt("abc\n", ["abc"]);
+        assert_eq!(
+            (request.verbatim(), request.matched_prefix_bytes()),
+            (true, Some(3)),
+            "verbatim, yet not every byte held"
+        );
+        request.set_prompt("A small", ["A small boat"]);
+        assert_eq!(
+            (request.verbatim(), request.matched_prefix_bytes()),
+            (false, Some(7)),
+            "every byte held, yet not verbatim"
+        );
+        request.set_prompt("café", ["cafè"]);
+        assert_eq!(
+            request.matched_prefix_bytes(),
+            Some(3),
+            "a shared lead byte is not a shared character"
+        );
+        request.set_prompt("", [sent]);
+        assert_eq!(
+            (request.verbatim(), request.matched_prefix_bytes()),
+            (false, Some(0))
+        );
+        request.clear_prompt();
+        assert_eq!(
+            (request.verbatim(), request.matched_prefix_bytes()),
+            (false, None)
+        );
+    }
+
+    /// The largest record the kernel writes, a whole text and 16 paths of the longest whose every
+    /// byte JSON escapes to 6, holds under 250,000 bytes: under the reader's bound, with room for
+    /// the frame around it.
+    #[test]
+    fn the_largest_record_holds_under_the_bound_the_spec_names() {
+        let control = "\u{1}";
+        let mut request = HarnessImageRequest::new(
+            &call("c", "completed"),
+            ImageRequestRecognizer::AntigravityGenerateImage,
+        );
+        request.set_prompt(
+            &control.repeat(HarnessImageRequest::MAX_PROMPT_BYTES),
+            ["x"],
+        );
+        assert!(!request.prompt_cut(), "a whole text");
+        let path = control.repeat(ImageReferences::MAX_PATH_BYTES);
+        request.set_references(Some(ImageReferences::from_judged(
+            (0..ImageReferences::MAX_LISTED).map(|_| ImageReference::Inside(path.clone())),
+        )));
+        let written = request.record().to_string().len();
+        assert!(
+            written > 6 * 32_768 + 6 * 16 * 512,
+            "every byte escaped: {written}"
+        );
+        assert!(written < 250_000, "{written}");
+        assert!(written < HarnessImageRequest::MAX_RECORD_BYTES);
+    }
+
+    /// The references a request records: session paths in the call's order, at most 16 and each
+    /// of at most 512 bytes, the rest counted; references outside counted apart. Only a
+    /// recognizer that reads references keeps them, and the record says `null` for all three
+    /// when there are none to say.
+    #[test]
+    fn references_list_session_paths_and_count_the_rest() {
+        let mut judged: Vec<ImageReference> = (0..18)
+            .map(|n| ImageReference::Inside(format!("refs/{n}.png")))
+            .collect();
+        judged.insert(1, ImageReference::Outside);
+        judged.insert(2, ImageReference::Inside("x".repeat(513)));
+        judged.push(ImageReference::Outside);
+        let references = ImageReferences::from_judged(judged);
+        assert_eq!(references.listed().len(), 16);
+        assert_eq!(references.listed()[0], "refs/0.png");
+        assert_eq!(references.listed()[15], "refs/15.png");
+        assert_eq!((references.more(), references.outside()), (3, 2));
+
+        let mut request = HarnessImageRequest::new(
+            &call("g", "completed"),
+            ImageRequestRecognizer::AntigravityGenerateImage,
+        );
+        request.set_references(Some(ImageReferences::from_judged([
+            ImageReference::Inside("style/boat.png".to_owned()),
+            ImageReference::Outside,
+        ])));
+        let record = request.record();
+        assert_eq!(record["references"], serde_json::json!(["style/boat.png"]));
+        assert_eq!(
+            (
+                record["references_more"].clone(),
+                record["references_outside"].clone()
+            ),
+            (serde_json::json!(0), serde_json::json!(1))
+        );
+        request.set_references(Some(ImageReferences::from_judged([])));
+        assert_eq!(request.record()["references"], serde_json::json!([]));
+        request.set_references(None);
+        assert_eq!(
+            request.record()["references_outside"],
+            serde_json::Value::Null
+        );
+
+        let mut brief = HarnessImageRequest::new(
+            &call("b", "completed"),
+            ImageRequestRecognizer::AntigravityImageSubagent,
+        );
+        brief.set_references(Some(ImageReferences::from_judged([
+            ImageReference::Outside,
+        ])));
+        assert_eq!(
+            brief.references(),
+            None,
+            "a recognizer that reads no references keeps none"
+        );
     }
 
     /// `in_sent_prompt` is judged on the whole text, before the bound: a text past 32 KiB that the

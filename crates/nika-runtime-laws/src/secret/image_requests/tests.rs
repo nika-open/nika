@@ -4,8 +4,9 @@
 //! The sink on a seat's image requests (spec 17 §Harness image requests): every run secret in the
 //! text is masked, whatever its length, as written, JSON-escaped and across line feeds; the head
 //! of one the receive bound cut is masked from 4 bytes; nothing cuts the text after; the id is
-//! masked as a row's, so the request still joins its row and its images; a record the sink
-//! cannot read is withheld whole, on every run.
+//! masked as a row's, so the request still joins its row and its images; each session path of
+//! the references is masked and never cut; a record the sink cannot read is withheld whole, on
+//! every run.
 
 #![allow(clippy::expect_used, clippy::panic)] // REASON: test fixtures
 
@@ -13,7 +14,8 @@ use std::collections::BTreeMap;
 
 use nika_event::EventKind;
 use nika_kernel::ai::harness::{
-    HarnessFolderImage, HarnessImage, HarnessImageRequest, HarnessToolCall, ImageRequestRecognizer,
+    HarnessFolderImage, HarnessImage, HarnessImageRequest, HarnessToolCall, ImageReference,
+    ImageReferences, ImageRequestRecognizer,
 };
 use nika_types::resource::{KeyValue, Value as Field};
 use serde_json::{Value, json};
@@ -81,6 +83,49 @@ fn request(recognizer: ImageRequestRecognizer, id: &str, text: &str) -> HarnessI
 /// An Antigravity request of the call `id`.
 fn brief(id: &str, text: &str) -> Value {
     request(ImageRequestRecognizer::AntigravityImageSubagent, id, text).record()
+}
+
+/// An Antigravity image tool request of the call `id`, naming the session paths `paths` and one
+/// reference outside the session directory.
+fn tool_prompt(id: &str, text: &str, paths: &[&str]) -> Value {
+    let mut request = request(ImageRequestRecognizer::AntigravityGenerateImage, id, text);
+    let judged = (paths.iter()).map(|path| ImageReference::Inside((*path).to_owned()));
+    let outside = std::iter::once(ImageReference::Outside);
+    request.set_references(Some(ImageReferences::from_judged(judged.chain(outside))));
+    request.record()
+}
+
+/// Every run secret in a session path is masked by the text's rule, the path never cut; the
+/// counts and the rest of the record stay as written. Without the path rule a secret in a file
+/// name would reach the journal.
+#[test]
+fn every_run_secret_in_a_reference_path_is_masked_and_the_path_never_cut() {
+    let long = format!("refs/{}/a.png", "xy".repeat(200));
+    let original = tool_prompt(
+        "call_1",
+        "a red paper boat",
+        &["style/planted-7c3a9e1f5b2d.png", "refs/4417/sea.png", &long],
+    );
+    let masked = journaled(
+        &[("api", PLANTED), ("pin", "4417"), ("one", "x")],
+        &original,
+    );
+    let grown = format!("refs/{}/a.png", "***y".repeat(200));
+    assert_eq!(
+        masked["references"],
+        json!(["style/***.png", "refs/***/sea.png", grown])
+    );
+    let mut expected = original.clone();
+    expected["references"] = masked["references"].clone();
+    expected["tool_call_id"] = masked["tool_call_id"].clone();
+    assert_eq!(
+        masked, expected,
+        "only the paths change, and the id by its rule"
+    );
+    assert_eq!(
+        (&masked["references_more"], &masked["references_outside"]),
+        (&json!(0), &json!(1))
+    );
 }
 
 /// A record that holds no secret is journaled byte for byte as written, with secrets or none.
@@ -163,54 +208,24 @@ fn the_masked_text_is_never_cut() {
     assert_eq!(masked["prompt_role"], "revised_prompt");
 }
 
-/// A record the sink cannot read is withheld whole, as `***`, with secrets or none: not JSON,
-/// not an object, a key missing or more, a role that is not its recognizer's, a text or an id
-/// past its receive bound, a cut text without the bound's marker, a word or a size of another
-/// shape, and a record past the reader's bound.
-#[test]
-fn a_record_the_sink_cannot_read_is_withheld_whole() {
-    let record = brief("call_1", "a boat");
-    let with = |key: &str, value: Value| {
-        let mut changed = record.clone();
-        changed[key] = value;
-        changed.to_string()
-    };
-    let mut without_status = record.clone();
-    let removed = (without_status.as_object_mut()).and_then(|fields| fields.remove("status"));
-    assert_eq!(removed, Some(json!("completed")));
-    let cases = [
-        ("not JSON", "a boat".to_owned()),
-        ("not an object", json!(["a boat"]).to_string()),
-        ("a key missing", without_status.to_string()),
-        ("a key more", with("raw_input", json!({"Prompt": "a boat"}))),
-        ("another role", with("prompt_role", json!("revised_prompt"))),
-        (
-            "another recognizer",
-            with("recognizer", json!("gemini.image")),
-        ),
-        (
-            "a text past the bound",
-            with("prompt", json!("a".repeat(32_769))),
-        ),
-        (
-            "an id past the bound",
-            with("tool_call_id", json!("c".repeat(257))),
-        ),
-        (
-            "a cut text without its marker",
-            with("prompt_cut", json!(true)),
-        ),
-        ("another status", with("status", json!("done"))),
-        ("another schema", with("schema", json!("nika/other@1"))),
-        ("a size of another shape", with("prompt_bytes", json!(-1))),
-        (
-            "past the reader's bound",
-            format!(
-                "{record}{}",
-                " ".repeat(HarnessImageRequest::MAX_RECORD_BYTES)
-            ),
-        ),
-    ];
+/// `record` with `key` set to `value`, as JSON text.
+fn with(record: &Value, key: &str, value: Value) -> String {
+    let mut changed = record.clone();
+    changed[key] = value;
+    changed.to_string()
+}
+
+/// `record` with `paths` as its references and both counts `0`, as JSON text.
+fn reported(record: &Value, paths: Value) -> String {
+    let mut changed = record.clone();
+    changed["references"] = paths;
+    changed["references_more"] = json!(0);
+    changed["references_outside"] = json!(0);
+    changed.to_string()
+}
+
+/// Each case's text is journaled as `***`, with a run secret or none.
+fn withheld<const N: usize>(cases: [(&str, String); N]) {
     let kind = EventKind::AgentImageRequestObserved;
     let none: &[(&str, &str)] = &[];
     for (case, text) in cases {
@@ -222,6 +237,123 @@ fn a_record_the_sink_cannot_read_is_withheld_whole() {
             );
         }
     }
+}
+
+/// A record the sink cannot read is withheld whole, as `***`, with secrets or none: not JSON,
+/// not an object, a key missing or more, a role that is not its recognizer's, a text or an id
+/// past its receive bound, a cut text without the bound's marker, a word or a size of another
+/// shape, another schema (the earlier one included), and a record past the reader's bound.
+#[test]
+fn a_record_the_sink_cannot_read_is_withheld_whole() {
+    let record = brief("call_1", "a boat");
+    let mut without_status = record.clone();
+    let removed = (without_status.as_object_mut()).and_then(|fields| fields.remove("status"));
+    assert_eq!(removed, Some(json!("completed")));
+    let earlier = json!("nika/harness-image-request-observation@1");
+    withheld([
+        ("not JSON", "a boat".to_owned()),
+        ("not an object", json!(["a boat"]).to_string()),
+        ("a key missing", without_status.to_string()),
+        (
+            "a key more",
+            with(&record, "raw_input", json!({"Prompt": "a boat"})),
+        ),
+        (
+            "another role",
+            with(&record, "prompt_role", json!("revised_prompt")),
+        ),
+        (
+            "another recognizer",
+            with(&record, "recognizer", json!("gemini.image")),
+        ),
+        (
+            "a text past the bound",
+            with(&record, "prompt", json!("a".repeat(32_769))),
+        ),
+        (
+            "an id past the bound",
+            with(&record, "tool_call_id", json!("c".repeat(257))),
+        ),
+        (
+            "a cut text without its marker",
+            with(&record, "prompt_cut", json!(true)),
+        ),
+        ("another status", with(&record, "status", json!("done"))),
+        (
+            "another schema",
+            with(&record, "schema", json!("nika/other@1")),
+        ),
+        ("the earlier schema", with(&record, "schema", earlier)),
+        (
+            "a size of another shape",
+            with(&record, "prompt_bytes", json!(-1)),
+        ),
+        (
+            "past the reader's bound",
+            format!(
+                "{record}{}",
+                " ".repeat(HarnessImageRequest::MAX_RECORD_BYTES)
+            ),
+        ),
+    ]);
+}
+
+/// The keys `@2` adds are read as the kernel writes them: 16 paths of its shape pass; a verbatim
+/// of another shape, a matched prefix the size does not hold, references a recognizer does not
+/// read or apart from their counts, and a path or a list past its bound are withheld whole.
+#[test]
+fn a_record_whose_later_keys_the_sink_cannot_read_is_withheld_whole() {
+    let record = brief("call_1", "a boat");
+    let tool = tool_prompt("call_1", "a boat", &["a.png"]);
+    let sixteen = reported(&tool, json!(vec!["a.png"; 16]));
+    assert_eq!(
+        through_the_sink(
+            &[],
+            EventKind::AgentImageRequestObserved,
+            FIELD,
+            sixteen.clone()
+        ),
+        sixteen,
+        "16 paths of the kernel's shape are read"
+    );
+    withheld([
+        (
+            "a verbatim of another shape",
+            with(&record, "verbatim", json!("yes")),
+        ),
+        (
+            "a matched prefix past the size",
+            with(&record, "matched_prefix_bytes", json!(7)),
+        ),
+        (
+            "a matched prefix without a size",
+            with(&record, "prompt_bytes", Value::Null),
+        ),
+        (
+            "references from a recognizer that reads none",
+            reported(&record, json!(["a.png"])),
+        ),
+        (
+            "references without their counts",
+            with(&record, "references", json!(["a.png"])),
+        ),
+        (
+            "a count without its references",
+            with(&record, "references_outside", json!(1)),
+        ),
+        (
+            "a path that is no string",
+            reported(&tool, json!(["a.png", 7])),
+        ),
+        (
+            "a path past its bound",
+            reported(&tool, json!(["p".repeat(513)])),
+        ),
+        (
+            "a list past its bound",
+            reported(&tool, json!(vec!["a.png"; 17])),
+        ),
+    ]);
 }
 
 /// Under a secret of one byte, the request, its call's row, the image the call carried and the

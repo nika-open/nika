@@ -16,7 +16,7 @@ fn doctor_teaches_access_classes_and_live_seat_pins() {
 #[cfg(feature = "access-harness")]
 #[test]
 fn doctor_lists_every_agentic_cli_runtime() {
-    let findings = super::harness_findings();
+    let findings = super::harness_probe().0;
     assert_eq!(findings.len(), 9, "{findings:?}");
     let text: String = findings
         .iter()
@@ -53,8 +53,15 @@ fn codex_without_acp_still_names_the_direct_infer_path() {
         super::harness_finding_from_parts("codex", None, None, "codex-acp package", true, None);
 
     assert!(
-        finding.detail.contains("usable for `infer:`"),
+        finding
+            .detail
+            .contains("`infer:` rides `codex exec`, told in the next row"),
         "{}",
+        finding.detail
+    );
+    assert!(
+        !finding.detail.contains("usable for"),
+        "the runtime row claims a route it did not read: {}",
         finding.detail
     );
     assert!(
@@ -194,7 +201,7 @@ fn a_runtime_the_host_switch_hides_says_it_was_not_looked_for() {
     .map(|row| row.adapter.id)
     .collect();
     assert!(!ids.is_empty(), "the registry lists no runtime");
-    let findings = super::harness_findings();
+    let findings = super::harness_probe().0;
     assert_eq!(findings.len(), ids.len(), "{findings:?}");
     for (finding, id) in findings.iter().zip(&ids) {
         assert!(

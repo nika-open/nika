@@ -274,6 +274,35 @@ fn an_entry_its_connection_cannot_authenticate_is_mcp_007() {
     }
 }
 
+/// A bound entry is judged by the URL rules too, as the run judges it before any request: a
+/// `url` with userinfo and a query is `NIKA-MCP-007` at check, and nothing the check says quotes
+/// the URL as written.
+#[test]
+fn a_bound_entry_breaking_the_url_rules_is_mcp_007() {
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "s":{"url":"https://user:hunter2@mcp.example.com/mcp?key=hunter2","connection":"api"}}}"#;
+    let report = judged(
+        &calling("mcp:s/query", "\"mcp.example.com\""),
+        registry,
+        &map_of(PROJECT),
+    );
+    assert_eq!(
+        lane_findings(&report),
+        [(
+            "NIKA-MCP-007",
+            "t",
+            "MCP server `s`: its `url` carries userinfo: a credential reaches a server only \
+             through a connection"
+        )]
+    );
+    assert!(report.connections.connection_bindings.is_empty());
+    assert!(
+        !format!("{:?}", report.connections).contains("hunter2"),
+        "{:?}",
+        report.connections
+    );
+}
+
 /// A surface that reads no project file binds no connection, so a bound server is refused with
 /// the surface's own reason; a refused project file refuses it as that file's code.
 #[test]

@@ -38,6 +38,8 @@ pub(crate) struct RemoteServer {
     host: String,
     /// The origin and path of its `url` (no userinfo, query or fragment).
     endpoint: String,
+    /// Why the URL rules refuse its `url`, when they do.
+    url_refusal: Option<String>,
     /// The project connection it is bound to, if any.
     connection: Option<String>,
 }
@@ -56,6 +58,8 @@ pub(crate) struct RemoteCall {
     host: String,
     /// The origin and path of the server's `url`.
     endpoint: String,
+    /// Why the URL rules refuse the server's `url`, when they do.
+    url_refusal: Option<String>,
     /// The project connection the server is bound to, if any.
     connection: Option<String>,
 }
@@ -82,10 +86,12 @@ pub(crate) fn remote_servers(
             let host = url_host(raw)?;
             let url = url::Url::parse(raw).ok()?;
             let endpoint = format!("{}{}", url.origin().ascii_serialization(), url.path());
+            let url_refusal = nika_vocab::project::mcp_entry_url(raw).err();
             let connection = entry.connection;
             let server = RemoteServer {
                 host,
                 endpoint,
+                url_refusal,
                 connection,
             };
             Some((name, server))
@@ -116,6 +122,7 @@ pub(crate) fn calls(
             tool,
             host: remote.host.clone(),
             endpoint: remote.endpoint.clone(),
+            url_refusal: remote.url_refusal.clone(),
             connection: remote.connection.clone(),
         };
         match &task.value.action {
@@ -274,6 +281,7 @@ pub(crate) fn reaches(
             task: call.task.clone(),
             server: call.server.clone(),
             endpoint: call.endpoint.clone(),
+            url_refusal: call.url_refusal.clone(),
             connection: call.connection.clone(),
             roles_declared: roles_declared(wf, call, &pins),
         })

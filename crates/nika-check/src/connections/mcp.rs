@@ -38,6 +38,10 @@ pub struct McpReach {
     /// Where the server's requests go: the origin and path of its `url`, never its userinfo,
     /// query or fragment.
     pub endpoint: String,
+    /// Why the URL rules refuse the server's `url` (`NIKA-MCP-007` before any request), when they
+    /// do: the rule, never the URL as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url_refusal: Option<String>,
     /// The project connection the server's entry names, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
@@ -124,6 +128,14 @@ fn bound<'m>(
                 map.project_file().unwrap_or("nika.yaml")
             ),
             "fix nika.yaml, then check again",
+        ));
+    }
+    if let Some(why) = &reach.url_refusal {
+        return Err(refuse(
+            MCP_ENTRY_CODE,
+            format!("MCP server `{}`: {why}", reach.server),
+            "fix the entry's `url` in .nika/mcp_servers.json: an https URL on a domain name \
+             (plain http only on an exact loopback host), with no userinfo, query or fragment",
         ));
     }
     let Some((key, connection)) = map.connections().get_key_value(name) else {

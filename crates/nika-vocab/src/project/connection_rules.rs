@@ -85,6 +85,68 @@ pub fn mcp_entry_kind(name: &str, set: &[&str]) -> Result<McpEntryKind, String> 
     }
 }
 
+/// The `url` of a remote MCP server's registry entry, judged before any request (ADR-158 §1 ·
+/// `NIKA-MCP-007`): an `https` URL whose host is a domain name, or plain `http` on an exact
+/// loopback host; no other IP literal, no `.localhost` name, no userinfo, query or fragment. The
+/// run and the check apply this one rule.
+///
+/// # Errors
+///
+/// The broken rule, naming the host once the URL is known to carry no userinfo, never the URL as
+/// written.
+pub fn mcp_entry_url(raw: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(raw).map_err(|_| "its `url` is not an absolute URL".to_owned())?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return Err(
+            "its `url` is not https: a remote server is reached over https (plain http \
+                    only on an exact loopback host)"
+                .to_owned(),
+        );
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(
+            "its `url` carries userinfo: a credential reaches a server only through a connection"
+                .to_owned(),
+        );
+    }
+    if url.query().is_some() {
+        return Err(
+            "its `url` carries a query: a credential reaches a server only through a connection"
+                .to_owned(),
+        );
+    }
+    if url.fragment().is_some() {
+        return Err("its `url` carries a fragment".to_owned());
+    }
+    let host = match url.host() {
+        Some(url::Host::Domain(domain)) => domain.trim_end_matches('.').to_owned(),
+        Some(url::Host::Ipv4(address)) => address.to_string(),
+        Some(url::Host::Ipv6(address)) => address.to_string(),
+        None => return Err("its `url` names no host".to_owned()),
+    };
+    let loopback = nika_types::net::is_exact_loopback_literal(&host);
+    let literal = matches!(url.host(), Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)));
+    if literal && !loopback {
+        return Err(format!(
+            "its host `{host}` is an IP literal: a remote server is named by a domain name (an \
+             exact loopback address excepted)"
+        ));
+    }
+    if !loopback && host.to_ascii_lowercase().ends_with(".localhost") {
+        return Err(format!(
+            "its host `{host}` is a `.localhost` name: only the exact loopback host `localhost` \
+             is admitted"
+        ));
+    }
+    if url.scheme() == "http" && !loopback {
+        return Err(format!(
+            "its `url` is plain http on `{host}`: plain http is admitted only on an exact \
+             loopback host"
+        ));
+    }
+    Ok(url)
+}
+
 /// Why the connection `name` cannot authenticate the remote MCP server whose `url` is `url`, or
 /// `None` when it can (ADR-158 §1): it declares an `mcp` presentation, sets none of the headers
 /// the MCP transport sets ([`MCP_TRANSPORT_HEADERS`]), and its origin is the URL's. The check and

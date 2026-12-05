@@ -89,58 +89,11 @@ const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 ///
 /// [`PinError::Refused`] naming the broken rule.
 pub(crate) fn vet_url(server: &str, raw: &str) -> Result<url::Url, PinError> {
-    let refused = |why: String| PinError::Refused {
+    // The one URL rule, which the check applies too.
+    nika_schema::types::project::mcp_entry_url(raw).map_err(|why| PinError::Refused {
         server: server.to_owned(),
         why,
-    };
-    let url =
-        url::Url::parse(raw).map_err(|_| refused("its `url` is not an absolute URL".to_owned()))?;
-    if !matches!(url.scheme(), "https" | "http") {
-        return Err(refused(
-            "its `url` is not https: a remote server is reached over https (plain http only on \
-             an exact loopback host)"
-                .to_owned(),
-        ));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(refused(
-            "its `url` carries userinfo: a credential reaches a server only through a connection"
-                .to_owned(),
-        ));
-    }
-    if url.query().is_some() {
-        return Err(refused(
-            "its `url` carries a query: a credential reaches a server only through a connection"
-                .to_owned(),
-        ));
-    }
-    if url.fragment().is_some() {
-        return Err(refused("its `url` carries a fragment".to_owned()));
-    }
-    let Some(host) = host_of(&url) else {
-        return Err(refused("its `url` names no host".to_owned()));
-    };
-    let loopback = nika_types::net::is_exact_loopback_literal(&host);
-    let literal = matches!(url.host(), Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)));
-    if literal && !loopback {
-        return Err(refused(format!(
-            "its host `{host}` is an IP literal: a remote server is named by a domain name (an \
-             exact loopback address excepted)"
-        )));
-    }
-    if !loopback && host.to_ascii_lowercase().ends_with(".localhost") {
-        return Err(refused(format!(
-            "its host `{host}` is a `.localhost` name: only the exact loopback host `localhost` \
-             is admitted"
-        )));
-    }
-    if url.scheme() == "http" && !loopback {
-        return Err(refused(format!(
-            "its `url` is plain http on `{host}`: plain http is admitted only on an exact \
-             loopback host"
-        )));
-    }
-    Ok(url)
+    })
 }
 
 /// The connect host of a URL, written as `permits.net.http` writes it (the

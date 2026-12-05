@@ -2047,6 +2047,7 @@ pub nika_check::McpReach::endpoint: alloc::string::String
 pub nika_check::McpReach::roles_declared: bool
 pub nika_check::McpReach::server: alloc::string::String
 pub nika_check::McpReach::task: alloc::string::String
+pub nika_check::McpReach::url_refusal: core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_check::McpReach
 pub fn nika_check::McpReach::clone(&self) -> nika_check::McpReach
 impl core::cmp::Eq for nika_check::McpReach

@@ -6,7 +6,7 @@
 use super::{
     Connection, ConnectionBinding, ConnectionCredential, ConnectionPathError, EchoPolicy,
     McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
-    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, parse,
+    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, mcp_entry_url, parse,
 };
 
 const FULL: &str = r#"
@@ -514,5 +514,33 @@ fn an_mcp_entry_declares_exactly_one_transport() {
     }
     for id in ["", "-srv", "Srv", "doc*", "a_b", "é"] {
         assert!(!is_mcp_server_id(id), "{id}");
+    }
+}
+
+/// The URL rule of a remote MCP server's entry, which the run and the check share: an https URL
+/// on a domain name, plain http only on an exact loopback host, no userinfo, query or fragment;
+/// a refusal never quotes the URL as written.
+#[test]
+fn a_remote_mcp_url_obeys_the_url_rules() {
+    for ok in [
+        "https://mcp.example.com/mcp",
+        "http://127.0.0.1:8931/mcp",
+        "http://localhost/mcp",
+    ] {
+        assert!(mcp_entry_url(ok).is_ok(), "{ok}");
+    }
+    for (raw, rule) in [
+        ("mcp.example.com/mcp", "is not an absolute URL"),
+        ("ftp://mcp.example.com/", "is not https"),
+        ("https://u:hunter2@mcp.example.com/", "carries userinfo"),
+        ("https://mcp.example.com/?key=hunter2", "carries a query"),
+        ("https://mcp.example.com/#hunter2", "carries a fragment"),
+        ("https://10.0.0.7/mcp", "is an IP literal"),
+        ("https://api.localhost/mcp", "is a `.localhost` name"),
+        ("http://mcp.example.com/mcp", "is plain http"),
+    ] {
+        let refused = mcp_entry_url(raw).expect_err(raw);
+        assert!(refused.contains(rule), "{raw}: {refused}");
+        assert!(!refused.contains("hunter2"), "{raw}: {refused}");
     }
 }

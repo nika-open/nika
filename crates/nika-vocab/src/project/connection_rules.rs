@@ -542,10 +542,10 @@ pub const MCP_STATE_FILES: &[&str] = &[".nika/mcp_servers.json", ".nika/mcp_pins
 
 /// The `permits.fs.write` grants that cover a project file declaring connections, the governing
 /// one or one above it, as a file builtin writes or as an `exec:` jail binds: each is refused
-/// (ADR-157). A write grant over the governing project's MCP files ([`MCP_STATE_FILES`]) is
-/// refused too, as one over the project file is (ADR-158 §6). Spelled as the store rule reads a
-/// credential file (relative to the governing project's folder, absolute, `~/`, any letter
-/// case). One finding per file covered.
+/// (ADR-157). A write grant over the MCP files ([`MCP_STATE_FILES`]) beside each such project
+/// file is refused too, as one over the project file is (ADR-158 §6). Spelled as the store rule
+/// reads a credential file (relative to the governing project's folder, absolute, `~/`, any
+/// letter case). One finding per file covered.
 #[must_use]
 pub fn project_write_reaches(
     permits: &nika_cap::Permits,
@@ -564,29 +564,48 @@ pub fn project_write_reaches(
             .unwrap_or_default()
     };
     // The governing file counts when it declares a connection itself; a project file above it
-    // that declares one counts whatever the governing file declares.
-    let mut files = Vec::new();
+    // that declares one counts whatever the governing file declares. The MCP files beside each
+    // count with it. Each entry: the file as a finding names it, its spellings, and whether it
+    // is an MCP file.
+    let mut files: Vec<(String, Vec<String>, bool)> = Vec::new();
     if !map.connections().is_empty() {
-        files.push((governing, credential_paths(map, &name(governing))));
+        files.push((
+            governing.to_owned(),
+            credential_paths(map, &name(governing)),
+            false,
+        ));
         for state in MCP_STATE_FILES {
-            files.push((*state, credential_paths(map, state)));
+            files.push(((*state).to_owned(), credential_paths(map, state), true));
         }
     }
     for parent in map.parent_projects() {
-        let mut spellings = vec![nika_cap::lexically_normalize(parent)];
-        // From the governing project's folder, `../nika.yaml` and so on up.
         let folder = std::path::Path::new(parent).parent();
-        if let (true, Some(folder)) = (base.is_absolute(), folder) {
-            let depth = base
-                .components()
-                .count()
-                .saturating_sub(folder.components().count());
-            spellings.push(format!("{}{}", "../".repeat(depth), name(parent)));
+        // From the governing project's folder, `../` once per folder the parent sits above it.
+        let up = match (base.is_absolute(), folder) {
+            (true, Some(folder)) => {
+                let depth = base
+                    .components()
+                    .count()
+                    .saturating_sub(folder.components().count());
+                Some("../".repeat(depth))
+            }
+            _ => None,
+        };
+        let mut spellings = vec![nika_cap::lexically_normalize(parent)];
+        spellings.extend(up.as_ref().map(|up| format!("{up}{}", name(parent))));
+        files.push((parent.clone(), spellings, false));
+        for state in MCP_STATE_FILES {
+            let beside = folder.map_or_else(
+                || (*state).to_owned(),
+                |folder| folder.join(state).display().to_string(),
+            );
+            let mut spellings = vec![nika_cap::lexically_normalize(&beside)];
+            spellings.extend(up.as_ref().map(|up| format!("{up}{state}")));
+            files.push((beside, spellings, true));
         }
-        files.push((parent.as_str(), spellings));
     }
     let mut out = Vec::new();
-    for (file, spellings) in files {
+    for (file, spellings, mcp) in files {
         let covered = (spellings.iter())
             .map(|spelling| spelling.to_lowercase())
             .any(|spelling| {
@@ -596,7 +615,7 @@ pub fn project_write_reaches(
             out.push(ConnectionFinding::at_site(
                 "permits.fs.write".to_owned(),
                 STORE_CODE,
-                if MCP_STATE_FILES.contains(&file) {
+                if mcp {
                     format!(
                         "permits.fs.write covers `{file}`, one of the project's MCP files, \
                          which no workflow writes, as the project file"

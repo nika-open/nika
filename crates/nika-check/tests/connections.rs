@@ -726,6 +726,66 @@ fn a_parent_project_file_is_kept_under_a_governing_one_that_declares_none() {
     );
 }
 
+/// A write grant over the project's MCP files (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`)
+/// is refused as one over the project file is, in any spelling the operator's machine reads, and
+/// so is one over the MCP files beside a project file above that declares a connection. A grant
+/// beside them passes.
+#[test]
+fn a_write_grant_over_the_mcp_files_is_refused_in_any_spelling() {
+    let workflow = |grant: &str| {
+        format!(
+            "nika: w\npermits:\n  fs: {{ write: [\"{grant}\"] }}\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:write\"\n      args: {{ path: \"out/a.md\", content: \"a\" }}\n"
+        )
+    };
+    // The MCP files a report refuses a write grant over, as its findings name them.
+    let covered = |report: &CheckReport| -> Vec<String> {
+        (report.connections.connection_findings.iter())
+            .filter(|f| f.code == "NIKA-AUTH-012")
+            .filter_map(|f| f.detail.strip_prefix("permits.fs.write covers `"))
+            .filter_map(|rest| rest.split_once('`'))
+            .filter(|(_, tail)| tail.starts_with(", one of the project's MCP files"))
+            .map(|(file, _)| file.to_owned())
+            .collect()
+    };
+    let project = nika_vocab::project::parse(PROJECT).expect("the project parses");
+    let map = ConnectionMap::from_project("/home/op/proj/nika.yaml", &project).with_operator(
+        Some("/home/op".to_owned()),
+        std::collections::BTreeMap::new(),
+    );
+    let both = [".nika/mcp_servers.json", ".nika/mcp_pins.json"];
+    for (grant, refused) in [
+        ("**", &both[..]),
+        (".nika", &both[..]),
+        (".NIKA/*.json", &both[..]),
+        ("sub/../.nika/mcp_pins.json", &both[1..]),
+        ("/home/op/proj/.nika/mcp_pins.json", &both[1..]),
+        (".nika/traces/**", &[][..]),
+    ] {
+        assert_eq!(covered(&judged(&workflow(grant), &map)), refused, "{grant}");
+    }
+    // A project file above the governing one that declares a connection keeps its MCP files too.
+    let nested =
+        nika_vocab::project::parse("nika: nested\n").expect("a project without connections");
+    let map = ConnectionMap::from_project("/home/op/proj/nested/nika.yaml", &nested)
+        .with_operator(
+            Some("/home/op".to_owned()),
+            std::collections::BTreeMap::new(),
+        )
+        .with_parent_projects(vec!["/home/op/proj/nika.yaml".to_owned()]);
+    let above = [
+        "/home/op/proj/.nika/mcp_servers.json",
+        "/home/op/proj/.nika/mcp_pins.json",
+    ];
+    for (grant, refused) in [
+        ("../.nika", &above[..]),
+        ("../.nika/mcp_servers.json", &above[..1]),
+        ("/home/op/proj/.nika/mcp_pins.json", &above[1..]),
+        ("out/**", &[][..]),
+    ] {
+        assert_eq!(covered(&judged(&workflow(grant), &map)), refused, "{grant}");
+    }
+}
+
 /// While a connection reads its credential from the environment, an `exec:` whose jail would bind
 /// `/proc` (or an ancestor of it, or a folder under it) could read the engine's environment
 /// through `/proc/<ppid>/environ`: refused (`NIKA-AUTH-012`) at the grant.

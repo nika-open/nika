@@ -1579,3 +1579,45 @@ async fn the_file_builtins_never_reach_a_connection_credential_file() -> TestRes
     );
     Ok(())
 }
+
+/// A child's write to an MCP state file the root run guards fails the root run: the child's own
+/// task succeeds, and the root settles `failed` · `refused` with NIKA-1713. The child writes
+/// through an `exec:` (a builtin write refuses an MCP state file's name).
+#[tokio::test]
+async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> TestResult<()> {
+    use nika_event::settlement::RunCause;
+    let directory = tempfile::tempdir()?;
+    std::fs::create_dir_all(directory.path().join(".nika"))?;
+    // An `exec:` runs in the process's folder: the file is named whole.
+    let state = std::fs::canonicalize(directory.path())?.join(".nika");
+    let state = state.display();
+    let grant = format!(
+        "permits:\n  exec: [\"touch\"]\n  fs: {{ read: [\"{state}/**\"], write: [\"{state}/**\"] }}\n"
+    );
+    let root = format!(
+        "nika: root\n{grant}tasks:\n  call:\n    invoke: {{ workflow: \"./writer.nika\" }}\n"
+    );
+    let writer = format!(
+        "nika: writer\n{grant}tasks:\n  pin:\n    exec: {{ command: [\"touch\", \"{state}/mcp_pins.json\"] }}\n"
+    );
+    let driver = project_driver(
+        &directory,
+        &[("root.nika", &root), ("writer.nika", &writer)],
+    )?;
+    let result = driver.execute(ServiceExecutionOptions::new()).await?;
+    assert!(
+        directory.path().join(".nika/mcp_pins.json").is_file(),
+        "the child wrote the file: {:?}",
+        result.error()
+    );
+    assert_eq!(result.status(), ServiceExecutionStatus::Failed);
+    let settlement = result.settlement().ok_or("the run settled")?;
+    assert_eq!(
+        (settlement.state, settlement.cause),
+        (RunState::Failed, RunCause::Refused)
+    );
+    let code = settlement.error.as_ref().map(|error| error.code.as_str());
+    assert_eq!(code, Some("NIKA-1713"));
+    assert_eq!(result.error().map(|(code, _)| code), Some("NIKA-1713"));
+    Ok(())
+}

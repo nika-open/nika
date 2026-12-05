@@ -1322,6 +1322,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_boot_access_fields(self, fi
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_cancel(self, cancel: nika_types::cancel::CancelCtx) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_child_closures(self, closures: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_connections(self, connections: nika_vocab::project::connection_map::ConnectionMap) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_guarded_roots(self, roots: &[&std::path::Path]) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_harness_seat_id(self, id: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_input_origins(self, origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_inspect(self, cell: alloc::sync::Arc<nika_builtin::live::LiveInspect>) -> Self

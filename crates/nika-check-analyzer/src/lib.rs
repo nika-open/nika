@@ -50,6 +50,7 @@ pub mod exec_read_path;
 pub mod gates;
 pub mod hint_catalog;
 mod jq_lint;
+mod mcp_cost;
 mod media_quote;
 pub mod model_scope;
 pub mod native_first;
@@ -76,9 +77,12 @@ use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::source::Spanned;
 use nika_schema::types::AfterPredicate;
 
-pub use builtin_floor::{floor_calls, priced_builtin_floor, unpriced_cloud_seat};
+pub use builtin_floor::{floor_calls, iteration_count, priced_builtin_floor, unpriced_cloud_seat};
 pub use capacity::{CapacityFinding, capacity_findings};
 pub use edges::{Edge, EdgeKind, RecoveryRead, Route, SettledState, role_of_field, witness_routes};
+pub use mcp_cost::{
+    McpCalls, McpCatalogLookup, McpCost, McpCostClass, McpPriceData, McpRegistryEntry, mcp_costs,
+};
 pub use media_quote::{
     MediaCapRefusal, MediaFloor, MediaQuote, media_call_provider, media_call_template,
     media_cap_hold, media_cap_refusal, media_cap_remedy, media_quote, media_spend_unpriced,

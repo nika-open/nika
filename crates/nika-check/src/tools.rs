@@ -707,6 +707,9 @@ pub(crate) struct ConfiguredServer {
     /// The catalog entry the entry binds for its price (`catalog`, by id or
     /// alias · ADR-159).
     pub(crate) catalog: Option<String>,
+    /// The entry grants its server no network: its `network` is absent,
+    /// `null` or `"deny"`, the arm the run's loader reads as deny.
+    pub(crate) denies_network: bool,
     /// The transport the entry declares, as the run's loader reads it; `None` for an entry the
     /// loader refuses, which makes it refuse the whole registry.
     pub(crate) kind: Option<nika_vocab::project::McpEntryKind>,
@@ -747,10 +750,20 @@ fn parse_configured_servers(text: &str) -> BTreeMap<String, ConfiguredServer> {
                             .and_then(serde_json::Value::as_str)
                             .map(str::to_owned)
                     };
+                    // The arm the run's loader reads as deny: absent, `null`, `"deny"`, or the
+                    // arm as a one-key map (`{"deny": null}`).
+                    let denies_network = match entry.get("network") {
+                        None | Some(serde_json::Value::Null) => true,
+                        Some(serde_json::Value::Object(arm)) => {
+                            arm.len() == 1 && arm.contains_key("deny")
+                        }
+                        Some(network) => network.as_str() == Some("deny"),
+                    };
                     let server = ConfiguredServer {
                         url: field("url"),
                         connection: field("connection"),
                         catalog: field("catalog"),
+                        denies_network,
                         kind: entry_kind(name, entry),
                     };
                     (name.clone(), server)
@@ -762,12 +775,16 @@ fn parse_configured_servers(text: &str) -> BTreeMap<String, ConfiguredServer> {
 
 /// The transport the registry entry `name` declares, by the one rule the run's loader applies
 /// ([`nika_vocab::project::mcp_entry_kind`]): `None` for an entry it refuses, a server id it does
-/// not admit and a `catalog` that is neither a string nor `null` included.
+/// not admit, a `catalog` that is neither a string nor `null` and a `network` it does not admit
+/// ([`network_admitted`]) included.
 fn entry_kind(name: &str, entry: &serde_json::Value) -> Option<nika_vocab::project::McpEntryKind> {
     if !nika_vocab::project::is_mcp_server_id(name) {
         return None;
     }
     if (entry.get("catalog")).is_some_and(|catalog| !(catalog.is_string() || catalog.is_null())) {
+        return None;
+    }
+    if !network_admitted(entry.get("network")) {
         return None;
     }
     let set = |key: &str| match entry.get(key) {
@@ -782,6 +799,31 @@ fn entry_kind(name: &str, entry: &serde_json::Value) -> Option<nika_vocab::proje
     fields.network = set("network");
     fields.connection = set("connection");
     nika_vocab::project::mcp_entry_kind(name, fields).ok()
+}
+
+/// Whether the run's loader may admit the `network` field `network`. Only a
+/// value it surely refuses, which makes it refuse the whole registry, reads
+/// `false`: an arm string other than `"deny"` or `"allow"`, a boolean or a
+/// number, and an `allowlist` that is empty or holds a bare `*`, an empty host
+/// or a non-string. Any other shape is left to the run, so the check never
+/// sets aside a registry the run loads.
+fn network_admitted(network: Option<&serde_json::Value>) -> bool {
+    use serde_json::Value;
+    match network {
+        Some(Value::String(arm)) => arm == "deny" || arm == "allow",
+        Some(Value::Bool(_) | Value::Number(_)) => false,
+        Some(Value::Object(fields)) => match fields.get("allowlist") {
+            Some(Value::Array(hosts)) => {
+                !hosts.is_empty()
+                    && hosts.iter().all(|host| {
+                        host.as_str()
+                            .is_some_and(|host| host != "*" && !host.trim().is_empty())
+                    })
+            }
+            _ => true,
+        },
+        _ => true,
+    }
 }
 
 #[cfg(test)]

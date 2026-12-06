@@ -140,6 +140,22 @@ was priced on rides the frame as `mcp_catalog`. An agent's priced call that cost
 cap leaves is fed back to the loop as `NIKA-1704`; `NIKA-AGENT-008` stays for an unpriced call
 alone. Both land after the binding.
 
+### 8. The check floor
+
+A check that reads the project's registry lists each `mcp:` call a task makes in the cost
+envelope (`cost.mcp`): its task, tool and binding, its class (priced, declared free, no network
+grant, unpriced), its count (literal, per item, decided at run) and its price, source and date. A
+stdio server granted no network reads local where the sandbox leaves it no network, else by its
+binding's row as §5 reads it; only the run knows which, so its row keeps that price and floors at
+nothing. A fan over an expression reads per item, an empty default included, and a literal fan
+longer than its cap, refused whole, floors at nothing. The
+rows stay outside the token totals, as paid media does: the launch floor adds each priced call's
+floor (its price times the calls the launch floor counts, none behind a `when:` gate) beside the
+cheapest-path total, read from the admitted report, and the card prints it as a floor,
+`mcp ≥ $F`, beside `est out`, never inside the output range. Every other call is named, never read
+as `$0`. A composed child's calls have no row, and the card keeps naming `mcp` unpriced beside a
+child.
+
 ## Consequences
 
 ### Positive
@@ -187,6 +203,11 @@ alone. Both land after the binding.
 - `crates/nika-check/src/remote_mcp.rs`, `crates/nika-check/src/connections/mcp.rs` and
   `crates/nika-check/src/mcp_catalog.rs` · the check's refusal and its advice.
 - `crates/nika-runtime/src/admit/mcp_cost.rs` (`unpriced_words`) · the remedies under a cap.
+- `crates/nika-check-analyzer/src/mcp_cost.rs` (`McpCost`, `McpPriceData`, `mcp_costs`) · the
+  check floor's rows and the one price lookup the plane reads too, re-exported by `nika-check`,
+  whose `crates/nika-check/src/mcp_cost.rs` reads the registry and adds the rows to the envelope;
+  `crates/nika-runtime/src/admit.rs` (`mcp_floor`) · the floor at launch;
+  `crates/nika-display/src/check_render/cost/mcp.rs` · the row and the floor beside `est out`.
 - `crates/nika-mcp/src/dispatch/tests/binding.rs`, `crates/nika-mcp/src/dispatch/tests/readings.rs`,
   `crates/nika-mcp/src/catalog_binding/tests.rs` and `crates/nika-check/tests/remote_mcp_catalog.rs`
   · the binding under approval, the readings, the vet and the check.

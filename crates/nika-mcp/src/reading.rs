@@ -19,6 +19,8 @@
 //!    ([`crate::catalog_binding`]), never by its registry name. A remote
 //!    server reads a price only while that entry's remote URLs include its
 //!    URL, and a row that holds for one remote URL prices a call to it alone.
+//!    The lookup is the one `nika check` prices the cost envelope with
+//!    ([`nika_check::McpPriceData::row`]).
 //! 4. **unpriced** — any other call: no binding, an entry the catalog does
 //!    not hold, or no row for the tool. A remote server's reads unpriced too
 //!    ([`McpReading::UnpricedRemote`]), so that a refusal under a cap names
@@ -30,49 +32,43 @@
 //! ([`McpToolPlane::with_prices`](crate::dispatch::McpToolPlane::with_prices)),
 //! which the tests feed with a test catalog and a test table.
 
-use nika_catalog::McpToolPrice;
+use nika_check::McpPriceData;
 use nika_runtime::{McpPrice, McpReading};
 
-use crate::catalog_binding::{CatalogLookup, bound_entry, remote_of};
 use crate::client::McpServerConfig;
 use crate::session::McpConnectDyn;
 
 /// The price data an `mcp:` call's reading reads: the catalog the registry's
 /// bindings resolve in, and the dated per-call price table.
 pub(crate) struct McpPrices {
-    table: &'static [McpToolPrice],
-    catalog: CatalogLookup,
+    data: McpPriceData,
 }
 
 impl McpPrices {
     /// What the engine ships: its catalog and its price table (empty: no MCP
     /// price is sourced yet).
-    pub(crate) fn shipped() -> Self {
+    pub(crate) const fn shipped() -> Self {
         Self {
-            table: nika_catalog::MCP_TOOL_PRICES,
-            catalog: nika_catalog::find_mcp_server,
+            data: McpPriceData::shipped(),
         }
     }
 
     /// Price data over `table`, the bindings resolved in `catalog`.
     #[cfg(test)]
-    pub(crate) fn fixture(table: &'static [McpToolPrice], catalog: CatalogLookup) -> Self {
-        Self { table, catalog }
+    pub(crate) const fn fixture(
+        table: &'static [nika_catalog::McpToolPrice],
+        catalog: crate::catalog_binding::CatalogLookup,
+    ) -> Self {
+        Self {
+            data: McpPriceData::new(table, catalog),
+        }
     }
 
     /// The price the data holds for `tool` on the registry entry `config`: the
     /// row of the catalog entry it is bound to, at the remote URL it is
     /// reached at for a remote server, when the rules admit that row.
     fn price(&self, config: &McpServerConfig, tool: &str) -> Option<McpPrice> {
-        let entry = bound_entry(config, self.catalog)?;
-        let remote = match &config.url {
-            None => None,
-            Some(raw) => {
-                let url = nika_schema::types::project::mcp_entry_url(raw).ok()?;
-                Some(remote_of(entry, &url)?)
-            }
-        };
-        let row = nika_catalog::find_mcp_tool_price_at(self.table, entry.id, tool, remote)?;
+        let row = (self.data).row(config.catalog.as_deref(), config.url.as_deref(), tool)?;
         Some(McpPrice::new(row.priced_usd()?, row.source, row.as_of))
     }
 }

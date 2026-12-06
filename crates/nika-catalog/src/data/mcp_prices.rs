@@ -42,7 +42,7 @@ pub struct McpToolPrice {
     pub tool: &'static str,
     /// Nano-USD (10⁻⁹ USD) per request sent, a retried one included.
     pub nano_usd_per_call: u64,
-    /// The same price in USD; zero declares the tool free.
+    /// The same price in USD, zero when the row is declared free or is refused.
     pub usd_per_call: f64,
     /// Whether the source declares the tool free: a rate of zero holds only
     /// with it, and it holds only with a rate of zero.

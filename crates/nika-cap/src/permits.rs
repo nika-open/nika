@@ -84,6 +84,21 @@ impl Permits {
         }
     }
 
+    /// Whether the declared `tools:` globs admit every tool id that the agent
+    /// whitelist entry `pattern` may admit. A tool id reads as with
+    /// [`Self::allows_tool`]; a glob fits only when one grant contains its
+    /// whole family: `nika:*` covers `nika:read` and `nika:r*`, never
+    /// `nika:**` nor `nika:connectome/*`.
+    #[must_use]
+    pub fn covers_tool_pattern(&self, pattern: &str) -> bool {
+        match &self.tools {
+            None => false,
+            Some(globs) => globs
+                .iter()
+                .any(|g| crate::subsume::tool_glob_contains(g, pattern)),
+        }
+    }
+
     /// Whether the engine variable `name` is declared for child passthrough.
     ///
     /// Exact-name match (NEP-0005 · no globs). The dangerous-name floor
@@ -370,6 +385,41 @@ mod tests {
         p.tools = Some(vec!["nika:*".into()]);
         assert!(p.allows_tool("nika:read"));
         assert!(!p.allows_tool("nika:connectome/recall"));
+    }
+
+    /// An agent whitelist entry fits `permits.tools` only inside one grant,
+    /// and a tool id reads as it does for an `invoke:`.
+    #[test]
+    fn an_agent_whitelist_entry_fits_only_inside_a_grant() {
+        let mut p = Permits::new();
+        p.tools = Some(vec!["nika:*".into(), "mcp:browser/*".into()]);
+        for fits in [
+            "nika:read",
+            "nika:r*",
+            "nika:*",
+            "mcp:browser/navigate",
+            "mcp:browser/*",
+        ] {
+            assert!(p.covers_tool_pattern(fits), "{fits}");
+        }
+        for wider in [
+            "nika:**",
+            "nika:connectome/*",
+            "**",
+            "mcp:*",
+            "mcp:**",
+            "mcp:browser/**",
+        ] {
+            assert!(!p.covers_tool_pattern(wider), "{wider}");
+        }
+        for id in [
+            "nika:read",
+            "nika:connectome/recall",
+            "mcp:browser/navigate",
+        ] {
+            assert_eq!(p.covers_tool_pattern(id), p.allows_tool(id), "{id}");
+        }
+        assert!(!Permits::new().covers_tool_pattern("nika:read"));
     }
 
     /// Every idiom the spec teaches and the corpus writes puts the `*`

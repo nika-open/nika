@@ -251,7 +251,7 @@ fn check_action(
                 {
                     continue;
                 }
-                if permits.allows_tool(&tool.value) {
+                if permits.covers_tool_pattern(&tool.value) {
                     check_agent_fs(id, &tool.value, permits, out);
                 } else {
                     escapes_tool(id, "agent", &tool.value, out);

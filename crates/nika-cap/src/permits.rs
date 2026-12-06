@@ -107,9 +107,13 @@ impl Permits {
         } else {
             format!("{prefix}x/x")
         };
-        globs
-            .iter()
-            .any(|g| g.ends_with('*') && glob_matches(g, &reach))
+        // The grant's own text before its star must lead the entry's: a
+        // grant `nika:x*` admits `nika:x` only, never every name `nika:*` may.
+        globs.iter().any(|g| {
+            g.ends_with('*')
+                && prefix.starts_with(g.trim_end_matches('*'))
+                && glob_matches(g, &reach)
+        })
     }
 
     /// Whether the engine variable `name` is declared for child passthrough.
@@ -450,6 +454,9 @@ mod tests {
             ("mcp:*", "mcp:**d"),
             ("nika:fx", "nika:f*"),
             ("mcp:files/*", "mcp:files/*.read"),
+            ("nika:x*", "nika:*"),
+            ("mcp:x/*", "mcp:**"),
+            ("mcp:files/files.x*", "mcp:files/files.*"),
         ] {
             assert!(
                 !grants(&[grant]).covers_tool_pattern(entry),

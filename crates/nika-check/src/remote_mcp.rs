@@ -191,7 +191,7 @@ pub(crate) fn calls(
 /// Whether a task of `wf` may call an MCP tool: an `invoke:` of one, or an
 /// `agent:` whose whitelist may admit one. A workflow that calls none never
 /// reads the registry.
-fn reaches_mcp(wf: &RawWorkflow) -> bool {
+pub(crate) fn reaches_mcp(wf: &RawWorkflow) -> bool {
     wf.tasks.iter().any(|task| match &task.value.action {
         RawAction::Invoke(invoke) => invoke
             .tool()

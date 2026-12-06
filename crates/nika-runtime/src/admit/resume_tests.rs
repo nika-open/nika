@@ -406,6 +406,57 @@ fn a_resumed_floor_prices_only_the_work_still_to_run() {
     assert!(short.contains("floor $0.000600"), "{short}");
 }
 
+/// The launch floor counts the priced `mcp:` calls still to run beside the
+/// token envelope, as it counts paid media: a finished task's call leaves it,
+/// one still to run adds its floor (two calls · $0.002) and never joins the
+/// token totals. A `--model` override re-checks without the registry, so the
+/// floor reads the calls from the admitted report.
+#[test]
+fn a_resumed_floor_counts_the_mcp_calls_still_to_run() {
+    let (wf, mut report) = parsed(GATED);
+    let priced = |task: &str| {
+        nika_check::McpCost::new(
+            task.to_owned(),
+            "mcp:search/query".to_owned(),
+            nika_check::McpCostClass::Priced,
+            nika_check::McpCalls::Literal(2),
+        )
+        .with_price(1_000_000, "https://vendor.example/pricing", "2026-12-04")
+        .with_attempts(3)
+    };
+    report.cost.mcp = vec![priced("draft"), priced("log")];
+    let settled = BTreeSet::from(["draft".to_owned()]);
+    let rest = remaining_cost(&report.cost, &settled);
+    let left: Vec<&str> = rest.mcp.iter().map(|call| call.task.as_str()).collect();
+    assert_eq!(left, ["log"]);
+    assert!((rest.min_path_total_usd - 0.0006).abs() < 1e-12, "{rest:?}");
+    let none = BTreeMap::new();
+    let probes = Vec::new();
+    for model in [None, Some("openai/gpt-4o-mini")] {
+        let refused = budget_floor_refusal_remaining(
+            &wf,
+            &report,
+            Some(0.002),
+            (model, &none),
+            false,
+            &probes,
+            &settled,
+        );
+        let refused = floor_words(refused).expect("the call still to run joins the floor");
+        assert!(refused.contains("floor $0.002600"), "{model:?}: {refused}");
+        let admitted = budget_floor_refusal_remaining(
+            &wf,
+            &report,
+            Some(0.003),
+            (model, &none),
+            false,
+            &probes,
+            &settled,
+        );
+        assert_eq!(floor_words(admitted), None, "{model:?}");
+    }
+}
+
 /// A paused leg that spent its whole ceiling leaves $0: a step it finished
 /// with no token ceiling no longer refuses the zero budget, a step still to
 /// run does.

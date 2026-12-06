@@ -443,6 +443,10 @@ pub(crate) fn check_with(
             call.gated,
         );
     }
+    // The `mcp:` calls' cost needs the registry too: each call is read in the spec's order, its
+    // floor kept outside the token totals, as paid media is (ADR-159).
+    let prices = crate::McpPriceData::shipped();
+    crate::mcp_cost::fold_mcp_costs(&mut report.cost, wf, read, &prices);
     // C04 — MCP server presence needs the injected reader (L0, zero I/O).
     report
         .unknown_tools

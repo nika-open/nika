@@ -755,7 +755,7 @@ fn est_clause(report: &CheckReport, wf: &RawWorkflow, t: Theme) -> String {
     // speech call read that way (#1846). Its floor counts calls as the
     // launch gate does (a fan-out multiplies, a gate may skip).
     let mut clause = vec![figure];
-    clause.extend(cost::media_beside_estimate(&report.cost.media, wf));
+    clause.extend(cost::beside_estimate(&report.cost, wf, t));
     clause.join(" + ")
 }
 

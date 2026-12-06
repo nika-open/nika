@@ -7,6 +7,11 @@ pub use nika_check::ConnectionMap
 pub use nika_check::ConnectionOffer
 pub use nika_check::ERROR_DOCS_BASE
 pub use nika_check::MIN_REASONING_MAX_TOKENS
+pub use nika_check::McpCalls
+pub use nika_check::McpCatalogLookup
+pub use nika_check::McpCost
+pub use nika_check::McpCostClass
+pub use nika_check::McpPriceData
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
 pub use nika_check::SchemaLintFinding
 pub use nika_check::SchemaTypeFinding
@@ -1273,6 +1278,7 @@ pub fn nika_check::ConsentFinding::as_any(&self) -> &(dyn core::any::Any + 'stat
 pub nika_check::CostCeiling::bounded_total_usd: f64
 pub nika_check::CostCeiling::composed: alloc::vec::Vec<nika_check::ComposedCost>
 pub nika_check::CostCeiling::has_unbounded: bool
+pub nika_check::CostCeiling::mcp: alloc::vec::Vec<nika_check_analyzer::mcp_cost::McpCost>
 pub nika_check::CostCeiling::media: alloc::vec::Vec<nika_check::MediaCost>
 pub nika_check::CostCeiling::min_path_total_usd: f64
 pub nika_check::CostCeiling::tasks: alloc::vec::Vec<nika_check::TaskCost>

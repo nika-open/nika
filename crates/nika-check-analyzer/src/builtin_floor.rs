@@ -95,6 +95,38 @@ pub fn floor_calls(task: &RawTask) -> u64 {
     }
 }
 
+/// How many times `task` runs at most: its `for_each` fan-out multiplier, the
+/// count the cost envelope multiplies a call by (`None` = statically unknown).
+/// A literal list is its length; an expression source is unknown, except a
+/// bare `${{ <authority>.<name> }}` over a literal array, whose length is
+/// known ([`crate::static_literal_of`]). A `max_items` cap bounds both: the
+/// run refuses the item past the cap before the first runs.
+#[must_use]
+pub fn iteration_count(wf: &RawWorkflow, task: &RawTask) -> Option<u64> {
+    let iterations = match task.for_each.as_ref().map(|f| &f.value) {
+        None => Some(1),
+        Some(ForEachValue::List(arr)) => Some(arr.as_array().map_or(1, Vec::len) as u64),
+        Some(ForEachValue::Expression(expr)) => crate::static_literal_of(wf, expr)
+            .and_then(serde_json::Value::as_array)
+            .map(|a| a.len() as u64),
+        #[allow(
+            clippy::unreachable,
+            reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
+        )]
+        other => unreachable!("unknown for_each form: {other:?}"),
+    };
+    // A known count above the cap spends nothing (refused before the first
+    // item), and an unknown one at most the cap, so `min` stays a ceiling.
+    match (
+        iterations,
+        task.max_items.as_ref().map(|m| u64::from(m.value)),
+    ) {
+        (Some(n), Some(cap)) => Some(n.min(cap)),
+        (None, cap) => cap,
+        (n, None) => n,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{floor_calls, priced_builtin_floor};

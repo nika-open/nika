@@ -8,8 +8,11 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
+use nika_catalog::{McpServer, McpToolPrice};
+use nika_check::McpPriceData;
+
+use super::catalog_refusal;
 use super::test_catalog::{VENDOR_REMOTE, lookup};
-use super::{bound_entry, catalog_refusal, remote_of};
 use crate::client::{
     McpServerConfig, SERVERS_PATH, ToolsListDyn, approve_server, load_server_configs,
 };
@@ -116,35 +119,45 @@ fn a_catalog_that_is_not_a_string_refuses_the_registry() {
 }
 
 /// A binding resolves by id or alias, in any letter case; no binding, or an
-/// id the catalog does not hold, resolves to no entry. A remote URL of the
-/// entry is found in normal form and keyed as the entry writes it.
+/// id the catalog does not hold, resolves to no entry. A row that holds for
+/// one remote URL of the entry prices a call to that URL, in any spelling of
+/// its normal form, and to no other way the server is reached.
 #[test]
 fn a_binding_resolves_by_id_or_alias_and_a_remote_by_normal_form() {
-    let stdio = |id: &str| McpServerConfig::stdio("srv", "srv", Vec::new()).with_catalog(id);
-    let id_of = |config: &McpServerConfig| bound_entry(config, lookup).map(|entry| entry.id);
-    assert_eq!(id_of(&stdio("vendor-search")), Some("vendor-search"));
-    assert_eq!(id_of(&stdio("VSearch")), Some("vendor-search"));
-    assert_eq!(id_of(&stdio("local-tools")), Some("local-tools"));
-    assert_eq!(id_of(&stdio("no-such-entry")), None);
+    const AT_REMOTE: &[McpToolPrice] = &[McpToolPrice::priced(
+        "vendor-search",
+        "deep",
+        9_000_000,
+        "https://vendor.example/pricing",
+        "2026-12-04",
+    )
+    .at_remote(VENDOR_REMOTE)];
+    let data = McpPriceData::new(AT_REMOTE, lookup);
+    let id_of = |catalog: Option<&str>| data.entry(catalog).map(|entry| entry.id);
+    assert_eq!(id_of(Some("vendor-search")), Some("vendor-search"));
+    assert_eq!(id_of(Some("VSearch")), Some("vendor-search"));
+    assert_eq!(id_of(Some("local-tools")), Some("local-tools"));
+    assert_eq!(id_of(Some("no-such-entry")), None);
+    assert_eq!(id_of(None), None);
+    let rate = |catalog: &str, url: Option<&str>| {
+        data.row(Some(catalog), url, "deep")
+            .map(|row| row.nano_usd_per_call)
+    };
     assert_eq!(
-        id_of(&McpServerConfig::stdio("srv", "srv", Vec::new())),
+        rate("vendor-search", Some("https://mcp.example.com/mcp")),
+        Some(9_000_000)
+    );
+    assert_eq!(
+        rate("VSEARCH", Some("HTTPS://MCP.EXAMPLE.COM:443/mcp")),
+        Some(9_000_000)
+    );
+    assert_eq!(
+        rate("vendor-search", Some("https://mcp.example.com/v2/mcp")),
         None
     );
-    let vendor = lookup("vendor-search").unwrap();
-    let url = |text: &str| url::Url::parse(text).unwrap();
+    assert_eq!(rate("vendor-search", None), None, "no row for every way");
     assert_eq!(
-        remote_of(vendor, &url("https://mcp.example.com/mcp")),
-        Some(VENDOR_REMOTE)
-    );
-    assert_eq!(
-        remote_of(vendor, &url("https://mcp.example.com/v2/mcp")),
-        None
-    );
-    assert_eq!(
-        remote_of(
-            lookup("local-tools").unwrap(),
-            &url("https://mcp.example.com/mcp")
-        ),
+        rate("local-tools", Some("https://mcp.example.com/mcp")),
         None
     );
 }
@@ -162,8 +175,13 @@ fn no_remote_url_of_the_shipped_catalog_is_two_entries() {
         for remote in entry.remotes {
             let url = url::Url::parse(remote.url)
                 .unwrap_or_else(|err| panic!("`{}` · {}: {err}", entry.id, remote.url));
+            let remotes = |entry: &McpServer| -> Vec<&'static str> {
+                entry.remotes.iter().map(|remote| remote.url).collect()
+            };
             let bound: Vec<&str> = (entries.iter())
-                .filter(|&other| remote_of(other, &url).is_some())
+                .filter(|other| {
+                    nika_schema::types::project::mcp_catalog_remote(&url, &remotes(other)).is_some()
+                })
                 .map(|other| other.id)
                 .collect();
             assert_eq!(bound, [entry.id], "{} ({url})", remote.url);

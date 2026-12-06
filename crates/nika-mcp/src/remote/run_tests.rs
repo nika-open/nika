@@ -317,9 +317,9 @@ async fn a_host_outside_the_runs_boundary_is_refused_at_run_before_any_request()
 }
 
 /// Under a cost cap, a remote call reads unpriced (no price is held for
-/// it), so the run is refused before any task (NIKA-1709), naming a price
-/// row as the remedy, never a local run: no event, and nothing reaches the
-/// server.
+/// it), so the run is refused before any task (NIKA-1709), naming a catalog
+/// binding that prices it as the remedy, never a local run: no event, and
+/// nothing reaches the server.
 #[tokio::test]
 async fn under_a_cost_cap_a_remote_call_refuses_the_run_before_any_request() {
     let server = scripted(listing);
@@ -336,12 +336,64 @@ async fn under_a_cost_cap_a_remote_call_refuses_the_run_before_any_request() {
         "{message}"
     );
     assert!(
-        message.contains("Add a price row for the server, or run without a cost cap"),
+        message.contains(
+            "Bind the server to a catalog entry whose remotes include its URL and that prices \
+             this tool, or run without a cost cap."
+        ),
         "a remote server's remedy: {message}"
     );
-    assert!(!message.contains("run the server local"), "{message}");
+    assert!(!message.contains("run it local"), "{message}");
     assert!(sink.events().is_empty(), "refused before any event");
     assert_eq!(server.seen().len(), before, "nothing reached the server");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A remote entry bound to a catalog entry whose remote URLs do not include
+/// its URL, or to an id the engine's catalog does not hold, is refused when
+/// the run reaches it (NIKA-MCP-007, never transient), before any request: a
+/// paid server never reads as a free one. The plane judges the entry as it is
+/// now, even one approved before its binding was written, or before the
+/// engine's catalog changed under it.
+#[test]
+fn a_remote_bound_to_an_entry_without_its_url_is_refused_before_any_request() {
+    let server = scripted(listing);
+    let url = server.url("/mcp");
+    let dir = project_with(
+        "catalog",
+        &[("hosted", url.as_str()), ("stray", url.as_str())],
+    );
+    for name in ["hosted", "stray"] {
+        let config = McpServerConfig::remote(name, url.as_str());
+        approve_server(&config, &Listed, &dir, 1).expect("approved unbound");
+    }
+    let registry = json!({ "mcp_servers_format": 1, "servers": {
+        "hosted": { "url": url, "catalog": "exa" },
+        "stray": { "url": url, "catalog": "no-such-entry" },
+    } });
+    std::fs::write(dir.join(SERVERS_PATH), registry.to_string()).expect("the registry");
+    let plane = bound_plane(&dir);
+    for (name, why) in [
+        (
+            "hosted",
+            "it binds catalog entry `exa` for its price, whose remote URLs \
+             (https://mcp.exa.ai/mcp) do not include its `url`",
+        ),
+        (
+            "stray",
+            "it binds catalog entry `no-such-entry` for its price, and the engine's catalog \
+             holds no such entry",
+        ),
+    ] {
+        let refused = plane.call(&search_on(name, "tc-1")).expect("a result");
+        assert!(refused.is_error, "{name}");
+        assert_eq!(code(&refused), Some("NIKA-MCP-007"), "{}", refused.content);
+        assert!(!transient(&refused), "{name}");
+        let opening =
+            format!("[NIKA-MCP-007] MCP server `{name}` is refused before any request: {why}\n");
+        assert!(refused.content.starts_with(&opening), "{}", refused.content);
+    }
+    assert_eq!(server.seen().len(), 0, "nothing reached the server");
+    plane.end_run();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -10,7 +10,7 @@ affects_crates: ["nika-mcp", "nika-http", "nika-kernel-core", "nika-builtin", "n
 affects_layers: []
 supersedes: []
 superseded_by: []
-related: ["ADR-080", "ADR-092", "ADR-157"]
+related: ["ADR-080", "ADR-092", "ADR-157", "ADR-159"]
 requires: ["ADR-157"]
 enables: []
 amends: []
@@ -19,7 +19,7 @@ inv: []
 shadow_zones: []
 nika_codes: ["NIKA-MCP-001", "NIKA-MCP-002", "NIKA-MCP-003", "NIKA-MCP-006", "NIKA-MCP-007", "NIKA-SEC-004", "NIKA-SEC-005", "NIKA-SEC-017", "NIKA-SEC-018", "NIKA-SEC-019", "NIKA-AUTH-006", "NIKA-AUTH-012", "NIKA-VAR-001"]
 timeline: "v0.127"
-follow_ups: ["the sessionless MCP revision (2026-07-28) for the stdio and HTTP clients together", "OAuth connections that mint and refresh their own token", "parallel calls on one remote server session", "the stdio client's failure class once a request is sent", "negotiating down to an older handshake-era revision", "the price of an MCP call, which the pricing record decides", "a remote MCP server for a workflow run outside a project"]
+follow_ups: ["the sessionless MCP revision (2026-07-28) for the stdio and HTTP clients together", "OAuth connections that mint and refresh their own token", "parallel calls on one remote server session", "the stdio client's failure class once a request is sent", "negotiating down to an older handshake-era revision", "the price of an MCP call, which ADR-159 decides", "a remote MCP server for a workflow run outside a project"]
 ---
 
 # ADR-158: Reach a remote MCP server over Streamable HTTP, authenticated through a project connection
@@ -328,7 +328,7 @@ ADR-157 §5 applies to every text a remote server sends before the engine releas
   (`crates/nika-vocab/src/project/connection_rules.rs`), and JOURNEY carries the same line.
 - **JOURNEY** names each remote server a task reaches, its endpoint, and either its binding or
   "no credential".
-- **COST** keeps a remote call "unpriced" until the pricing record lands.
+- **COST** keeps a remote call "unpriced" until a price for its tool is sourced (ADR-159).
 - **TRIFECTA** shows the legs of §6, with the role or connection default that armed leg ①.
 
 ### 10. The pricing seam
@@ -344,7 +344,8 @@ This record prices nothing. It fixes what a priced call can rely on.
 - **No price from the transport.** The remote transport reads no price and adds no
   price-bearing field to a result.
 - **The server's own `cost_usd`.** It never reaches the run's ledger: an MCP call costs its
-  catalog price, as the MCP pricing record decides.
+  catalog price, as ADR-159 decides (the registry's `catalog` binding and the sourced price
+  rows).
 
 ### 11. Codes
 
@@ -537,7 +538,7 @@ New or amended, as the spec change (S1) records them:
 - **Codes.** `NIKA-MCP-007` is new; `NIKA-MCP-001`, `NIKA-MCP-002`, `NIKA-AUTH-012` and
   `NIKA-SEC-019` are amended; `NIKA-MCP-006` gets its canon row.
 - **Cost.** A server's own `cost_usd` never reaches the ledger: an MCP call costs its catalog
-  price, as the MCP pricing record decides.
+  price, as ADR-159 decides.
 - **Failure class.** A request that has left is never retried automatically; a failure after it
   is `NIKA-MCP-002`, not transient, recorded as "sent, result unknown". Only a failure before any
   byte is sent may be transient.
@@ -552,6 +553,7 @@ New or amended, as the spec change (S1) records them:
   is that carve-out.
 - ADR-092 · the flow analysis, which the credential never enters.
 - ADR-157 · connections, the `mcp` presentation, the echo scan and the binding rule.
+- ADR-159 · the price of an MCP call: the registry's `catalog` binding and the sourced rows.
 
 ## Notes
 

@@ -6,7 +6,8 @@
 use super::{
     Connection, ConnectionBinding, ConnectionCredential, ConnectionPathError, EchoPolicy,
     McpEntryFields, McpEntryKind, Presentation, ProjectErrorKind, is_kept_header, is_mcp_server_id,
-    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, mcp_entry_url, parse,
+    is_mcp_transport_header, mcp_binding_refusal, mcp_catalog_refusal, mcp_catalog_remote,
+    mcp_entry_kind, mcp_entry_url, parse,
 };
 
 const FULL: &str = r#"
@@ -553,4 +554,77 @@ fn a_remote_mcp_url_obeys_the_url_rules() {
         assert!(refused.contains(rule), "{raw}: {refused}");
         assert!(!refused.contains("hunter2"), "{raw}: {refused}");
     }
+}
+
+/// The catalog binding of a remote MCP server, which the run and the check share: the bound
+/// entry's remote URLs include the server's, compared in normal form (letter case, a default
+/// port written out, an empty path written `/`); an entry whose remote URLs do not, one that
+/// names none and an id the catalog does not hold are each refused in their own words, which
+/// name the catalog's URLs, never the server's.
+#[test]
+fn a_catalog_binding_prices_a_remote_server_only_at_one_of_its_urls() {
+    let url = |text: &str| url::Url::parse(text).expect("a URL");
+    let remotes = [
+        "https://MCP.Vendor.example:443/mcp",
+        "https://vendor.example",
+    ];
+    for (at, remote) in [
+        (
+            "https://mcp.vendor.example/mcp",
+            "https://MCP.Vendor.example:443/mcp",
+        ),
+        (
+            "HTTPS://mcp.VENDOR.example/mcp",
+            "https://MCP.Vendor.example:443/mcp",
+        ),
+        ("https://vendor.example/", "https://vendor.example"),
+        ("https://vendor.example:443", "https://vendor.example"),
+    ] {
+        assert_eq!(
+            mcp_catalog_remote(&url(at), &remotes),
+            Some(remote),
+            "{at}: the remote as the entry writes it"
+        );
+        assert_eq!(
+            mcp_catalog_refusal("vendor", &url(at), Some(&remotes)),
+            None,
+            "{at}"
+        );
+    }
+    let elsewhere = url("https://mcp.vendor.example/v2/mcp");
+    assert_eq!(mcp_catalog_remote(&elsewhere, &remotes), None);
+    assert_eq!(
+        mcp_catalog_remote(
+            &url("https://vendor.example/"),
+            &["not a url", "https://vendor.example"]
+        ),
+        Some("https://vendor.example"),
+        "a remote that does not parse matches nothing, and the next one still does"
+    );
+    assert_eq!(
+        mcp_catalog_refusal("vendor", &elsewhere, Some(&remotes)).as_deref(),
+        Some(
+            "it binds catalog entry `vendor` for its price, whose remote URLs \
+             (https://MCP.Vendor.example:443/mcp, https://vendor.example) do not include its `url`"
+        )
+    );
+    assert_eq!(
+        mcp_catalog_refusal("local-only", &elsewhere, Some(&[])).as_deref(),
+        Some("it binds catalog entry `local-only` for its price, which names no remote URL")
+    );
+    assert_eq!(
+        mcp_catalog_refusal("ghost", &elsewhere, None).as_deref(),
+        Some(
+            "it binds catalog entry `ghost` for its price, and the engine's catalog holds no \
+             such entry"
+        )
+    );
+    assert_eq!(
+        mcp_catalog_refusal("gh\u{7}ost", &elsewhere, None).as_deref(),
+        Some(
+            "it binds catalog entry `gh\\u{7}ost` for its price, and the engine's catalog holds no \
+             such entry"
+        ),
+        "a control character in the id is never written raw"
+    );
 }

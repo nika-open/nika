@@ -1418,6 +1418,8 @@ pub fn nika_vocab::project::is_project_document(yaml: &str) -> bool
 pub fn nika_vocab::project::is_project_file_name(name: &str) -> bool
 pub fn nika_vocab::project::is_retired_version_tag(s: &str) -> bool
 pub fn nika_vocab::project::mcp_binding_refusal(name: &str, connection: &nika_vocab::project::Connection, url: &url::Url) -> core::option::Option<alloc::string::String>
+pub fn nika_vocab::project::mcp_catalog_refusal(id: &str, url: &url::Url, remotes: core::option::Option<&[&str]>) -> core::option::Option<alloc::string::String>
+pub fn nika_vocab::project::mcp_catalog_remote<'r>(url: &url::Url, remotes: &[&'r str]) -> core::option::Option<&'r str>
 pub fn nika_vocab::project::mcp_entry_kind(name: &str, fields: nika_vocab::project::McpEntryFields) -> core::result::Result<nika_vocab::project::McpEntryKind, alloc::string::String>
 pub fn nika_vocab::project::mcp_entry_url(raw: &str) -> core::result::Result<url::Url, alloc::string::String>
 pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab::project::Project, nika_vocab::project::ProjectError>

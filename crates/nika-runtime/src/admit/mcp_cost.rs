@@ -21,10 +21,11 @@ use nika_verb_invoke::{McpReading, McpUnread};
 use crate::errors::RuntimeError;
 
 /// Why a call reads unpriced, and what an operator does about it under a cap.
-/// Only a stdio server the engine read and could not price is advised to run
-/// local; a remote server is advised a price row: a run with no plane, a plane
-/// with no readings, a server the registry does not name and a registry or
-/// lockfile that could not be read each name their own remedy.
+/// A server the engine read and could not price is advised a catalog binding
+/// that prices the tool (ADR-159), and only a stdio one is advised to run
+/// local; a remote one's binding must name its URL. A run with no plane, a
+/// plane with no readings, a server the registry does not name and a registry
+/// or lockfile that could not be read each name their own remedy.
 fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
     match reading {
         McpReading::Unread(McpUnread::NoPlane) => (
@@ -47,14 +48,16 @@ fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
         ),
         McpReading::UnpricedRemote => (
             "its server is a remote one, and the engine holds no price for the tool",
-            "Add a price row for the server, or run without a cost cap",
+            "Bind the server to a catalog entry whose remotes include its URL and that prices \
+             this tool, or run without a cost cap",
         ),
         _ => (
             "the engine neither runs its server local, jailed with no network at all, nor \
              holds a price for the tool",
-            "Run with no cap, or run the server local: a stdio entry with no `network` grant in \
-             `.nika/mcp_servers.json`, on a host whose sandbox leaves it no network at all \
-             (bubblewrap on Linux; the macOS seatbelt keeps loopback)",
+            "Bind the server to a catalog entry that prices this tool (`\"catalog\": \"<id>\"` \
+             in `.nika/mcp_servers.json`), run it local (no `network` grant, on a host whose \
+             sandbox leaves no network at all: bubblewrap on Linux; the macOS seatbelt keeps \
+             loopback), or run without a cost cap",
         ),
     }
 }
@@ -226,15 +229,19 @@ mod tests {
                     .expect("an unread call is refused under a cap");
             assert!(words.contains(why), "{unread:?}: {words}");
             assert!(words.contains(remedy), "{unread:?}: {words}");
-            assert!(
-                !words.contains("run the server local"),
-                "{unread:?}: {words}"
-            );
+            assert!(!words.contains("run it local"), "{unread:?}: {words}");
+            assert!(!words.contains("catalog entry"), "{unread:?}: {words}");
         }
         let stdio = mcp_dispatch_refusal("mcp:s/t", Some(&McpReading::Unpriced), Some(1.0))
             .expect("refused");
-        assert!(stdio.contains("run the server local"), "{stdio}");
-        assert!(stdio.contains("seatbelt keeps loopback"), "{stdio}");
+        assert_eq!(
+            stdio,
+            format!(
+                "refused before the MCP request: `mcp:s/t` reads unpriced ({STDIO_WHY}), so \
+                 --max-cost-usd ($1.000000 left) cannot bound its spend. {STDIO_REMEDY}. \
+                 Nothing was sent."
+            )
+        );
         let wf = workflow(TWO_SERVERS);
         let unread = |tool: &str| {
             tool.starts_with("mcp:")
@@ -254,23 +261,41 @@ mod tests {
             message.contains("task `near` (`mcp:jailed/t`)"),
             "{message}"
         );
-        assert!(!message.contains("run the server local"), "{message}");
+        assert!(!message.contains("run it local"), "{message}");
     }
 
-    /// A remote server that reads unpriced is advised a price row, never a
-    /// local run, before its request and at the run door alike; a stdio
-    /// server keeps its own advice.
+    /// Why a stdio server the engine read reads unpriced.
+    const STDIO_WHY: &str = "the engine neither runs its server local, jailed with no network \
+                             at all, nor holds a price for the tool";
+
+    /// What a stdio server that reads unpriced is advised: a catalog binding
+    /// that prices the tool, a local run, or no cap.
+    const STDIO_REMEDY: &str = "Bind the server to a catalog entry that prices this tool \
+                                (`\"catalog\": \"<id>\"` in `.nika/mcp_servers.json`), run it \
+                                local (no `network` grant, on a host whose sandbox leaves no \
+                                network at all: bubblewrap on Linux; the macOS seatbelt keeps \
+                                loopback), or run without a cost cap";
+
+    /// What a remote server that reads unpriced is advised: a catalog binding
+    /// whose remotes include its URL, or no cap; never a local run.
+    const REMOTE_REMEDY: &str = "Bind the server to a catalog entry whose remotes include its \
+                                 URL and that prices this tool, or run without a cost cap";
+
+    /// A remote server that reads unpriced is advised a catalog binding that
+    /// names its URL, never a local run, before its request and at the run
+    /// door alike; a stdio server keeps its own advice.
     #[test]
-    fn a_remote_server_is_advised_a_price_row_never_a_local_run() {
-        const ROW: &str = "Add a price row for the server, or run without a cost cap";
+    fn a_remote_server_is_advised_a_binding_never_a_local_run() {
         let at_dispatch =
             mcp_dispatch_refusal("mcp:hosted/t", Some(&McpReading::UnpricedRemote), Some(1.0))
                 .expect("an unpriced remote call is refused under a cap");
-        assert!(at_dispatch.contains(ROW), "{at_dispatch}");
-        assert!(at_dispatch.contains("remote"), "{at_dispatch}");
-        assert!(
-            !at_dispatch.contains("run the server local"),
-            "{at_dispatch}"
+        assert_eq!(
+            at_dispatch,
+            format!(
+                "refused before the MCP request: `mcp:hosted/t` reads unpriced (its server is a \
+                 remote one, and the engine holds no price for the tool), so --max-cost-usd \
+                 ($1.000000 left) cannot bound its spend. {REMOTE_REMEDY}. Nothing was sent."
+            )
         );
         let wf = workflow(TWO_SERVERS);
         let remote = |tool: &str| {
@@ -290,11 +315,19 @@ mod tests {
         let far = (message.lines())
             .find(|line| line.contains("task `far`"))
             .expect("the remote task's line");
-        assert!(far.contains(ROW), "{far}");
-        assert!(!far.contains("run the server local"), "{far}");
+        assert_eq!(
+            far,
+            format!(
+                "  task `far` (`mcp:remote/t`) reads unpriced: its server is a remote one, and \
+                 the engine holds no price for the tool. {REMOTE_REMEDY}."
+            )
+        );
         let near = (message.lines())
             .find(|line| line.contains("task `near`"))
             .expect("the stdio task's line");
-        assert!(near.contains("run the server local"), "{near}");
+        assert_eq!(
+            near,
+            format!("  task `near` (`mcp:jailed/t`) reads unpriced: {STDIO_WHY}. {STDIO_REMEDY}.")
+        );
     }
 }

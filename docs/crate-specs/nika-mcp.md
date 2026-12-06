@@ -205,12 +205,27 @@ engine's own selection (one injected through `StdioConnector::with_sandbox`
 is never trusted, whatever it calls itself) and in the allow-list
 `sandbox::OFFLINE_JAIL_BACKENDS`, today bubblewrap (`--unshare-all`) only,
 since the macOS seatbelt keeps loopback under its deny. Any other server reads its price from the catalog table
-(`nika_catalog::MCP_TOOL_PRICES`, keyed by the catalog entry a server is
-bound to), which ships empty with no registry binding yet, so it reads
-unpriced. A remote server reads unpriced as `McpReading::UnpricedRemote`, so
-that a refusal under a cap advises a price row for the server, never a local
-run. A bad ref or an unknown server reads unread (unknown server), an
-unreadable registry or lockfile unread (unreadable).
+(`nika_catalog::MCP_TOOL_PRICES`, in nano-USD per call, keyed by the catalog
+entry the registry's `catalog` field binds the server to · ADR-159): a
+non-zero row reads priced, a declared free one declared free, and a row
+`nika_catalog::mcp_price_row_refusal` refuses is never read. A remote server
+reads a price only while its entry's remote URLs include its URL, and a row
+for one remote URL prices a call to it alone. The table ships empty, so a
+bound server reads unpriced too. A remote server reads unpriced as
+`McpReading::UnpricedRemote`, so that a refusal under a cap advises a binding
+whose remotes include its URL, never a local run. A bad ref or an unknown
+server reads unread (unknown server), an unreadable registry or lockfile
+unread (unreadable).
+
+- **`catalog_binding`** · the registry's additive `catalog` field (either
+  kind of entry, by id or alias) is not identity: the approval of the
+  server's whole entry holds it, so a changed binding refuses that server
+  (`NIKA-MCP-006`) until it is approved again. A remote entry's binding is
+  judged before any request (`NIKA-MCP-007`) at approval, by the approve
+  client and on every connect of a run: the entry must be one the engine's
+  catalog holds, its remote URLs including the server's URL in normal form
+  (`nika_vocab::project::mcp_catalog_refusal`, which the check applies too).
+  A `catalog` that is not a string refuses the registry (`NIKA-MCP-004`).
 
 ---
 
@@ -218,7 +233,8 @@ unreadable registry or lockfile unread (unreadable).
 
 - **`remote`** · a registry entry may name a server by `url`. Before any request it is checked
   (`NIKA-MCP-007`): `https`, or plain `http` on an exact loopback host; no other IP literal, no
-  name under `.localhost`, no userinfo, query or fragment; a named `connection` must exist in
+  name under `.localhost`, no userinfo, query or fragment; a bound `catalog` entry must be one
+  the engine's catalog holds whose remote URLs include the URL; a named `connection` must exist in
   the project, declare an `mcp` presentation, share the URL's origin and set none of the headers
   the MCP transport owns. `nika mcp approve` prints the endpoint before contacting it, and asks
   on a terminal (or needs `--yes`) when its host is loopback.

@@ -14,7 +14,7 @@
   it was sent) counts nothing. When a task's spend has several unpriced
   reasons, its frame names the first a USD cap meters, whatever the order of
   the calls. A priced or declared free reading needs a sourced price for the
-  tool and a registry field that binds a server to its catalog entry; the
-  engine ships neither yet, so no MCP call reads priced today. Once the
-  run's cap is crossed, a cleanup that calls an MCP server which does not
-  read local no longer starts.
+  tool on the catalog entry the registry's `catalog` field binds the server
+  to; the engine ships no such price yet, so no MCP call reads priced today.
+  Once the run's cap is crossed, a cleanup that calls an MCP server which
+  does not read local no longer starts.

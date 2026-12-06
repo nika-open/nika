@@ -6,9 +6,10 @@
 //! The registry names a remote server by its `url` and, optionally, the project connection whose
 //! credential authenticates it. The composed check reads the registry and hands this lane one
 //! [`McpReach`] per task and server it reaches. Each one's `url` is judged by the URL rules
-//! first, bound to a connection or not (`NIKA-MCP-007`); a refused `url` does not hide the
-//! refusal of the connection the entry names, and binds nothing. For each one bound to a
-//! connection, the lane:
+//! first, bound to a connection or not (`NIKA-MCP-007`), then the catalog entry it binds for its
+//! price, whose remote URLs must include it (`NIKA-MCP-007` · ADR-159); a refused entry does not
+//! hide the refusal of the connection the entry names, and binds nothing. For each one bound to
+//! a connection, the lane:
 //!
 //! - judges the entry as the run judges it before any request (`NIKA-MCP-007`): the connection
 //!   is declared, has an `mcp` presentation, sets none of the headers the MCP transport sets, and
@@ -45,6 +46,11 @@ pub struct McpReach {
     /// do: the rule, never the URL as written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url_refusal: Option<String>,
+    /// Why the catalog entry the server's entry binds for its price cannot price it at its `url`
+    /// (`NIKA-MCP-007` before any request · ADR-159), when it cannot: an entry the engine's
+    /// catalog does not hold, or one whose remote URLs do not include the `url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog_refusal: Option<String>,
     /// The project connection the server's entry names, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
@@ -56,8 +62,8 @@ pub struct McpReach {
 
 impl McpReach {
     /// A reach of `task` to the remote server `server` at `endpoint`, bound to no connection, its
-    /// tools' roles undeclared, its `url` admitted (INV-019 · `new()` on every
-    /// `#[non_exhaustive]` struct).
+    /// tools' roles undeclared, its `url` and its catalog binding admitted (INV-019 · `new()` on
+    /// every `#[non_exhaustive]` struct).
     #[must_use]
     pub fn new(
         task: impl Into<String>,
@@ -69,6 +75,7 @@ impl McpReach {
             server: server.into(),
             endpoint: endpoint.into(),
             url_refusal: None,
+            catalog_refusal: None,
             connection: None,
             roles_declared: false,
         }
@@ -97,6 +104,14 @@ impl McpReach {
         self.url_refusal = refusal;
         self
     }
+
+    /// The same reach, `refusal` saying why the catalog entry the server's entry binds cannot
+    /// price it at its `url` (`None`: it binds none, or one that can).
+    #[must_use]
+    pub fn with_catalog_refusal(mut self, refusal: Option<String>) -> Self {
+        self.catalog_refusal = refusal;
+        self
+    }
 }
 
 /// The fix of an entry whose `url` the URL rules refuse.
@@ -104,18 +119,23 @@ const URL_FIX: &str = "fix the entry's `url` in .nika/mcp_servers.json: an https
                        name (plain http only on an exact loopback host), with no userinfo, query \
                        or fragment";
 
+/// The fix of an entry whose catalog binding cannot price it.
+const CATALOG_FIX: &str = "bind the entry's `catalog` in .nika/mcp_servers.json to a catalog entry \
+                           whose remote URLs include its `url`, or remove the field: the server \
+                           then reads unpriced";
+
 /// The fix of an entry the connection cannot authenticate.
 const ENTRY_FIX: &str = "bind the server to a connection that shares its origin, declares \
                          `mcp: { header, scheme }`, and sets none of Accept, Content-Type, \
                          MCP-Protocol-Version or Mcp-Session-Id in its headers:";
 
 /// Every refusal of a reach, and the binding of each one the connection can authenticate: its
-/// `url` by the URL rules, bound to a connection or not; the connection it is bound to, whose
-/// own refusal (a refused or unread project file, a connection it does not declare) a refused
-/// `url` does not hide, both being reported; then what the binding would send (its origin,
-/// presentation and host grant), judged only beside a `url` the rules admit, since the run sends
-/// nothing to one they refuse. `permitted` holds the hosts `permits.net.http` names exactly; it
-/// is `None` with no `permits:` block, where `NIKA-AUTH-006` refuses first.
+/// `url` by the URL rules, bound to a connection or not, then its catalog binding; the connection
+/// it is bound to, whose own refusal (a refused or unread project file, a connection it does not
+/// declare) a refused entry does not hide, both being reported; then what the binding would send
+/// (its origin, presentation and host grant), judged only beside an entry the rules admit, since
+/// the run sends nothing to one they refuse. `permitted` holds the hosts `permits.net.http` names
+/// exactly; it is `None` with no `permits:` block, where `NIKA-AUTH-006` refuses first.
 pub(super) fn scan(
     map: &ConnectionMap,
     reaches: &[McpReach],
@@ -124,14 +144,17 @@ pub(super) fn scan(
     let mut findings = Vec::new();
     let mut bindings = Vec::new();
     for reach in reaches {
-        // The URL rules judge every remote entry, bound to a connection or not; the connection's
-        // own refusal does not depend on the `url`, so it is reported beside.
-        if let Some(why) = &reach.url_refusal {
+        // The URL rules, then the catalog binding, judge every remote entry, bound to a
+        // connection or not; the connection's own refusal does not depend on either, so it is
+        // reported beside.
+        let refused = (reach.url_refusal.as_ref().map(|why| (why, URL_FIX)))
+            .or_else(|| (reach.catalog_refusal.as_ref()).map(|why| (why, CATALOG_FIX)));
+        if let Some((why, fix)) = refused {
             findings.push(ConnectionFinding::at_task(
                 reach.task.clone(),
                 MCP_ENTRY_CODE,
                 format!("MCP server `{}`: {why}", reach.server),
-                URL_FIX.to_owned(),
+                fix.to_owned(),
             ));
             if let Some(name) = reach.connection.as_deref()
                 && let Err(finding) = declared(map, reach, name)

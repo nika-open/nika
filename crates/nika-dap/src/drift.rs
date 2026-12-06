@@ -627,6 +627,7 @@ fn push_unused_permits(
             }
         }
     }
+    push_literal_star_drift(permits, out);
     // A harness bridge may judge asks against exec and fs: no claim there.
     let bridge = bridged && usage.has_bridge_agent;
     if !bridge {
@@ -672,6 +673,56 @@ fn push_exec_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &m
     }
 }
 
+/// Whether a `permits.tools` entry holds a `*` the grant matcher reads as a
+/// literal character: [`nika_cap::glob_matches`] reads one trailing `**`, or
+/// else one trailing `*`, as a glob, and any other `*` as itself.
+fn holds_literal_star(entry: &str) -> bool {
+    entry
+        .strip_suffix("**")
+        .or_else(|| entry.strip_suffix('*'))
+        .unwrap_or(entry)
+        .contains('*')
+}
+
+/// How to name the tools an entry with a literal `*` stands for. Each
+/// spelling grants no more than it says: one entry per tool, or the stated
+/// family of one server, one group or the single-segment builtins.
+fn literal_star_fix(entry: &str) -> String {
+    match entry.split_once(':') {
+        Some(("mcp", _)) => "name each server and tool it stands for (`mcp:<server>/<tool>`), or \
+             `mcp:<server>/*` for every tool of one server"
+            .to_owned(),
+        Some(("nika", path)) if path.contains('/') => "name each group and tool it stands for \
+             (`nika:<group>/<tool>`), or `nika:<group>/*` for every tool of one group"
+            .to_owned(),
+        Some(("nika", _)) => "name each builtin it stands for (`nika:<name>`), or `nika:*` for \
+             every single-segment builtin"
+            .to_owned(),
+        _ => "name each tool it stands for (`nika:<name>` or `mcp:<server>/<tool>`)".to_owned(),
+    }
+}
+
+/// The row for a `permits.tools` entry that holds a literal `*`.
+fn literal_star_row(entry: &str) -> String {
+    format!(
+        "`permits.tools` entry `{entry}` holds a `*` before its end, which the grant reads as a \
+         literal character, so it admits no tool — {}",
+        literal_star_fix(entry)
+    )
+}
+
+/// `tools:` — an entry with a `*` before its end admits no tool, whatever the
+/// body: [`nika_cap::glob_matches`] reads only a trailing `*` or `**` as a
+/// glob. The row names the entry and the spellings that reach the family.
+fn push_literal_star_drift(permits: &Permits, out: &mut Vec<String>) {
+    for entry in permits.tools.iter().flatten() {
+        if !holds_literal_star(entry) {
+            continue;
+        }
+        out.push(literal_star_row(entry));
+    }
+}
+
 /// `tools:` — per entry, through the ONE glob matcher (`nika_cap`).
 /// Silent when an agent whitelist dispatches dynamically.
 fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mut Vec<String>) {
@@ -683,7 +734,8 @@ fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &
     }
     let held_tools = held.tools.as_deref().unwrap_or_default();
     for glob in globs {
-        if !usage.tools.iter().any(|t| nika_cap::glob_matches(glob, t))
+        if !holds_literal_star(glob)
+            && !usage.tools.iter().any(|t| nika_cap::glob_matches(glob, t))
             && !held_tools.contains(glob)
         {
             out.push(format!(
@@ -837,6 +889,58 @@ mod tests {
     fn drifted(yaml: &str) -> Vec<String> {
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
         scan(&wf)
+    }
+
+    /// A `*` before the end of a `permits.tools` entry is a literal character:
+    /// the entry admits no tool, the row says so once with the spellings that
+    /// reach the family, and an agent whitelist does not hide it.
+    #[test]
+    fn a_tools_entry_with_a_star_before_its_end_admits_no_tool() {
+        let invoke = "    invoke:\n      tool: mcp:files/read\n";
+        let agent = "    agent:\n      prompt: go\n      tools: [\"nika:read\"]\n";
+        let mcp_family = "name each server and tool it stands for (`mcp:<server>/<tool>`), or \
+                          `mcp:<server>/*` for every tool of one server";
+        for (entry, body, fix) in [
+            ("mcp:*/*", invoke, mcp_family.to_owned()),
+            ("mcp:files/***", invoke, mcp_family.to_owned()),
+            (
+                "nika:*/recall",
+                agent,
+                "name each group and tool it stands for (`nika:<group>/<tool>`), or \
+                 `nika:<group>/*` for every tool of one group"
+                    .to_owned(),
+            ),
+            (
+                "nika:re*d",
+                agent,
+                "name each builtin it stands for (`nika:<name>`), or `nika:*` for every \
+                 single-segment builtin"
+                    .to_owned(),
+            ),
+        ] {
+            let rows = drifted(&format!(
+                "nika: literal-star\npermits:\n  tools: [\"{entry}\", \"nika:read\"]\ntasks:\n  t:\n{body}"
+            ));
+            let named: Vec<&String> = rows
+                .iter()
+                .filter(|r| r.contains(&format!("`{entry}`")))
+                .collect();
+            let expected = format!(
+                "`permits.tools` entry `{entry}` holds a `*` before its end, which the grant \
+                 reads as a literal character, so it admits no tool — {fix}"
+            );
+            assert_eq!(named, vec![&expected], "{rows:?}");
+        }
+        assert_eq!(
+            literal_star_fix("***"),
+            "name each tool it stands for (`nika:<name>` or `mcp:<server>/<tool>`)"
+        );
+        for flagged in ["***", "mcp:files/***", "mcp:*/*", "*:read"] {
+            assert!(holds_literal_star(flagged), "{flagged}");
+        }
+        for clean in ["mcp:**", "mcp:files/*", "nika:*", "**", "*"] {
+            assert!(!holds_literal_star(clean), "{clean}");
+        }
     }
 
     /// The `permits.net.http` entry a remote MCP server needs is a use: the

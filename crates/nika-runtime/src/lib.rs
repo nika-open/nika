@@ -310,6 +310,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// may match (BOTH hashes · §1). Empty by default (a fresh run
     /// executes every task — `task.cache_hit` fires only under resume).
     resume_plan: resume::ResumePlan,
+    /// Whether a resume plan was handed to this run, even an empty one: the
+    /// run continues a recorded one (a standing consent record never applies).
+    resumed_by_plan: bool,
     /// ADR-099 rider — pause (instead of failing) on a blocking
     /// `nika:prompt` with no usable `default:`. The composer enables it
     /// for non-interactive machine surfaces (`--json` · `--output json`
@@ -319,6 +322,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// task=value`): bound as the prompt's `default:` at dispatch (the
     /// answered branch), never part of the task's resume identity.
     prompt_answers: BTreeMap<String, Value>,
+    /// The standing consent this run may use, handed over by the door that
+    /// starts it; `None` (the default) asks every gate as before.
+    standing: Option<approval::standing::StandingConsent>,
     /// The composer's `--model` override (#409 · ADR-099): the EFFECTIVE
     /// default a model-less infer/agent task runs on is `override ||
     /// envelope model:` — resume identity must cover it, or a model swap
@@ -465,8 +471,10 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             var_overrides: BTreeMap::new(),
             input_origins: BTreeMap::new(),
             resume_plan: resume::ResumePlan::new(),
+            resumed_by_plan: false,
             pause_on_prompt: false,
             prompt_answers: BTreeMap::new(),
+            standing: None,
             model_override: None,
             source_sha256: None,
             source_sha256_lf: None,
@@ -787,6 +795,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     /// re-runs, and so does one whose output withholds opaque bytes.
     #[must_use]
     pub fn with_resume_plan(mut self, plan: resume::ResumePlan) -> Self {
+        self.resumed_by_plan = true;
         self.resume_plan = resume::servable(plan);
         self
     }
@@ -869,6 +878,17 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_prompt_answers(mut self, answers: BTreeMap<String, Value>) -> Self {
         self.prompt_answers = answers;
+        self
+    }
+
+    /// Hand this run the standing consent it may use (spec 10 §standing
+    /// consent): a confirm gate with no supplied answer and no `default:`, in
+    /// a run that is not resumed, asks it before pausing, and a record that
+    /// applies decides the gate, attested as such. One value per run, never
+    /// process-wide: only the door that starts the run hands it over.
+    #[must_use]
+    pub fn with_standing(mut self, standing: Option<approval::standing::StandingConsent>) -> Self {
+        self.standing = standing;
         self
     }
 

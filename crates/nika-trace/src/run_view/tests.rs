@@ -77,6 +77,100 @@ fn the_run_card_reads_in_french() {
     );
 }
 
+/// A gate a standing consent record let through says nobody was asked, names the record and how
+/// long it had left, in both languages; a reuse frame that never came says the record was not
+/// recorded.
+#[test]
+fn a_gate_passed_on_a_standing_consent_says_nobody_was_asked() {
+    let root = Path::new(".");
+    let run = r#""execution":{"uuid":"01a1489f-a9d7-71f0-a44b-dc8a90d7db7c"}"#;
+    let frames = [
+        format!(r#"{{"kind":"workflow_started",{run},"fields":[{{"key":"workflow","value":"w"}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"go"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"standing"}}]}}"#),
+        format!(r#"{{"kind":"consent_reused",{run},"fields":[{{"key":"task","value":"go"}},{{"key":"record","value":"0123456789abcdef0123"}},{{"key":"expiry","value":"set"}},{{"key":"expires_in_seconds","value":2678400}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"send"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"standing"}}]}}"#),
+        format!(r#"{{"kind":"consent_reused",{run},"fields":[{{"key":"task","value":"send"}},{{"key":"record","value":"fedcba9876543210fedc"}},{{"key":"expiry","value":"none"}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"lost"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"standing"}}]}}"#),
+        format!(r#"{{"kind":"workflow_completed",{run},"fields":[{{"key":"status","value":"succeeded"}}]}}"#),
+    ]
+    .join("\n");
+    let facts = RunFacts::of(Path::new("t.ndjson"), &frames).expect("facts");
+    let en = facts.result_in(root, Path::new("w.nika"), false);
+    assert!(
+        en.contains("approved by a standing consent · nobody was asked · `go` · record 01234567…0123 · expires in 31 d"),
+        "{en}"
+    );
+    assert!(
+        en.contains("approved by a standing consent · nobody was asked · `send` · record fedcba98…fedc · no expiry"),
+        "{en}"
+    );
+    assert!(
+        en.contains(
+            "approved by a standing consent · nobody was asked · `lost` · record not recorded"
+        ),
+        "{en}"
+    );
+    assert!(
+        !en.contains("your answer let it go on"),
+        "never a fresh answer: {en}"
+    );
+    let fr = facts.result_in(root, Path::new("w.nika"), true);
+    assert!(
+        fr.contains("approuvé par un consentement permanent · personne n'a été interrogé · `go` · fiche 01234567…0123 · expire dans 31 j"),
+        "{fr}"
+    );
+    assert!(
+        fr.contains("· `send` · fiche fedcba98…fedc · sans expiration"),
+        "{fr}"
+    );
+    assert!(fr.contains("· `lost` · fiche non enregistrée"), "{fr}");
+    assert!(!fr.contains("votre réponse"), "{fr}");
+}
+
+/// A refusal is never worded as a standing consent's, a reuse frame binds only to a decision taken
+/// from a record, and `/proof` names the record's whole digest.
+#[test]
+fn only_a_standing_allow_reads_as_a_reuse_and_the_proof_names_the_whole_digest() {
+    let run = r#""execution":{"uuid":"01a1489f-a9d7-71f0-a44b-dc8a90d7db7c"}"#;
+    let frames = [
+        format!(r#"{{"kind":"workflow_started",{run},"fields":[{{"key":"workflow","value":"w"}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"no"}},{{"key":"decision","value":"deny"}},{{"key":"source","value":"standing"}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"go"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"standing"}}]}}"#),
+        format!(r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"go"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"resume"}}]}}"#),
+        format!(r#"{{"kind":"consent_reused",{run},"fields":[{{"key":"task","value":"go"}},{{"key":"record","value":"0123456789abcdef0123"}},{{"key":"expiry","value":"none"}}]}}"#),
+        format!(r#"{{"kind":"workflow_completed",{run},"fields":[{{"key":"status","value":"succeeded"}}]}}"#),
+    ]
+    .join("\n");
+    let facts = RunFacts::of(Path::new("t.ndjson"), &frames).expect("facts");
+    assert!(
+        facts.approvals[1].standing.is_some(),
+        "the reuse binds to the standing decision"
+    );
+    assert!(
+        facts.approvals[2].standing.is_none(),
+        "never to a fresh one after it"
+    );
+    let en = facts.result_in(Path::new("."), Path::new("w.nika"), false);
+    assert!(
+        en.contains("refused · your answer stopped it there · `no`"),
+        "{en}"
+    );
+    assert!(!en.contains("`no` · record"), "{en}");
+    let root = tempdir("standing-proof");
+    let proof = facts.proof(root.path());
+    assert!(
+        proof.contains("approval · `go` · allow · source standing · record 0123456789abcdef0123"),
+        "{proof}"
+    );
+}
+
+/// A record id from a trace is cut by characters, never bytes.
+#[test]
+fn a_record_id_is_cut_by_characters() {
+    assert_eq!(super::short_id("ééééééééééééééééé"), "éééééééé…éééé");
+    assert_eq!(super::short_id("abc"), "abc");
+}
+
 /// A run its ceiling stopped says so, what it spent against the ceiling and what never ran, in
 /// the person's language, and never asks for a repair of the workflow (live gauntlet r09).
 #[test]

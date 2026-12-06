@@ -244,6 +244,15 @@ pub enum EventKind {
     /// is bound by its digest. Lands BEFORE the seal, so an unsigned run's
     /// journal still records it and a signed run's seal covers it.
     QuarantineRecorded,
+    // ── additive · standing consent (spec 10 §The two judges that remain) ──
+    /// A gate's affirmative decision was taken from a standing consent record
+    /// (`task` + `record` (the record's digest) + `shown_hash` + `world_hash` +
+    /// `effect_level` (`reads_only` · `writes_inside` · `writes_outside` ·
+    /// `sends_out` · `launches_programs`) + `expiry` (`set` · `none`) +
+    /// `expires_in_seconds` when `expiry` is `set`). Emitted right after the `approval_decided` frame whose
+    /// `source` is `standing`, in the same chain, so no reader takes the
+    /// reuse for a fresh decision.
+    ConsentReused,
 }
 
 impl EventKind {
@@ -296,6 +305,7 @@ impl EventKind {
             Self::NotifyDelivered => "notify_delivered",
             Self::NotifyFailed => "notify_failed",
             Self::QuarantineRecorded => "quarantine_recorded",
+            Self::ConsentReused => "consent_reused",
         }
     }
 
@@ -374,6 +384,7 @@ impl EventKind {
             Self::PermitChecked
             | Self::Declassify
             | Self::ApprovalDecided
+            | Self::ConsentReused
             | Self::MemoryEntryRejected
             | Self::MemoryRejectionsSummary => EventClass::Security,
             Self::AgentToolsSelected
@@ -475,6 +486,7 @@ mod tests {
         EventKind::NotifyDelivered,
         EventKind::NotifyFailed,
         EventKind::QuarantineRecorded,
+        EventKind::ConsentReused,
     ];
 
     #[test]
@@ -523,10 +535,11 @@ mod tests {
                 | EventKind::MemoryRejectionsSummary
                 | EventKind::NotifyDelivered
                 | EventKind::NotifyFailed
-                | EventKind::QuarantineRecorded => {}
+                | EventKind::QuarantineRecorded
+                | EventKind::ConsentReused => {}
             }
         }
-        assert_eq!(ALL.len(), 40, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 41, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -608,6 +621,7 @@ mod tests {
                 "permit_checked"
                 | "declassify"
                 | "approval_decided"
+                | "consent_reused"
                 | "memory_entry_rejected"
                 | "memory_rejections_summary" => Some(EventClass::Security),
                 // ADR-111 · delivery evidence rides beside the pause it
@@ -667,6 +681,17 @@ mod tests {
         assert!(!k.is_failure(), "{k:?} must not be a lifecycle failure");
         assert_eq!(k.class(), EventClass::Security);
         assert_eq!(k.as_str(), "memory_rejections_summary");
+    }
+
+    #[test]
+    fn consent_reused_is_diagnostic_security_evidence() {
+        // Standing consent: the reuse is attested beside the decision it
+        // supplied, never a lifecycle state of its own.
+        let k = EventKind::ConsentReused;
+        assert!(!k.is_terminal(), "{k:?} must not be terminal");
+        assert!(!k.is_failure(), "{k:?} must not be a lifecycle failure");
+        assert_eq!(k.class(), EventClass::Security);
+        assert_eq!(k.as_str(), "consent_reused");
     }
 
     #[test]

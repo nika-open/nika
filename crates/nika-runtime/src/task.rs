@@ -407,15 +407,19 @@ where
         // ── F-P4 · the approval ticket (NEP-0013) — mint BEFORE the
         //    ask · dedup + rate-limit · the resumed `--answer` validated
         //    against the shown hash BEFORE it binds. ──
-        let gated = match self.approval_gated_task(task, records, inputs, consts, resume_ctx) {
-            Ok(gated) => gated,
-            Err(refusal) => return *refusal,
-        };
+        let (gated, standing) =
+            match self.approval_gated_task(task, records, inputs, consts, resume_ctx) {
+                Ok(gated) => gated,
+                Err(refusal) => return *refusal,
+            };
         let task = &*gated;
 
-        // ── `for_each:` fan-out or the single lane ──────────────────
-        let mut settle = self
-            .run_lanes(
+        // ── `for_each:` fan-out or the single lane; a gate a standing
+        //    consent record decided settles without asking anyone ──────
+        let mut settle = if standing {
+            standing_settle()
+        } else {
+            self.run_lanes(
                 task,
                 wf,
                 boundary_with,
@@ -427,7 +431,8 @@ where
                 &integrity,
                 run_start,
             )
-            .await;
+            .await
+        };
         // F-P4 · the ask RESOLVED (or not) — the attestation assembles
         // here and the settle spine journals it (`approval_decided`).
         let approval = self
@@ -492,10 +497,11 @@ where
         inputs: &BTreeMap<String, Value>,
         consts: &BTreeMap<String, Value>,
         resume_ctx: &crate::resume::ResumeContext,
-    ) -> Result<std::borrow::Cow<'a, RawTask>, Box<Finish>> {
+    ) -> Result<(std::borrow::Cow<'a, RawTask>, bool), Box<Finish>> {
         match self.approval_gate(task, records, inputs, consts, resume_ctx) {
-            crate::approval::Gate::NotPrompt => Ok(std::borrow::Cow::Borrowed(task)),
-            crate::approval::Gate::Run(bound) => Ok(std::borrow::Cow::Owned(*bound)),
+            crate::approval::Gate::NotPrompt => Ok((std::borrow::Cow::Borrowed(task), false)),
+            crate::approval::Gate::Run(bound) => Ok((std::borrow::Cow::Owned(*bound), false)),
+            crate::approval::Gate::Standing => Ok((std::borrow::Cow::Borrowed(task), true)),
             crate::approval::Gate::Refused(refusal) => Err(Box::new(approval_refusal_finish(
                 task.id.value.clone(),
                 task,
@@ -1185,6 +1191,33 @@ fn with_error_finish(id: String, task: &RawTask, err: &crate::errors::RuntimeErr
 /// task never starts (the capability was refused before dispatch), the
 /// typed `NIKA-SEC-010` cascades, and the deny attestation rides to the
 /// settle spine. Semantics unchanged.
+/// The settle of a gate a standing consent record decided: `true`, with no
+/// dispatch, so no prompter is asked and no tool is invoked.
+fn standing_settle() -> SettleAs {
+    SettleAs::Ran(Box::new(RanTask {
+        note: "invoke · nika:prompt · standing consent".to_owned(),
+        retries: Vec::new(),
+        agent_events: Vec::new(),
+        decisions: Vec::new(),
+        cleanup_declassified: Vec::new(),
+        evidence: None,
+        duration_ms: 0,
+        items: None,
+        usage: None,
+        result: RunResult::Success {
+            value: Value::Bool(true),
+            tokens: None,
+            recovered_from: None,
+            warning: None,
+            child: None,
+            cost_usd: None,
+            cost_unpriced: None,
+            model: None,
+            access: None,
+        },
+    }))
+}
+
 fn approval_refusal_finish(
     id: String,
     task: &RawTask,

@@ -157,9 +157,9 @@ fn a_scalar_invoke_teaches_a_tool_reference_the_parser_accepts() {
     .unwrap_or_else(|err| panic!("the taught form must parse: {err}"));
 }
 
-/// #2126 · a scalar `invoke:` naming a known builtin is taught with every argument that builtin
-/// requires, so the taught call is refused for nothing else; a tool that requires none, or whose
-/// arguments this layer cannot know (an `mcp:` tool, an unknown name), keeps `{ … }`.
+/// #2126 · a scalar `invoke:` naming a known builtin is taught with the keys that builtin
+/// requires unconditionally; a tool that requires none, or whose arguments this layer cannot
+/// know (an `mcp:` tool, an unknown name), keeps `{ … }`.
 #[test]
 fn a_scalar_invoke_teaches_the_arguments_the_tool_requires() {
     let or_child = " (a tool), or `invoke: { workflow: ./child.nika }` (a child workflow)";

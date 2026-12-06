@@ -52,10 +52,10 @@ fn tool_reference(target: &str) -> Option<String> {
     nika_catalog::find_builtin(target).map(|builtin| format!("nika:{}", builtin.name))
 }
 
-/// The `args:` mapping a taught `tool:` needs (#2126): every key its catalog entry requires
-/// unconditionally, as `{ key: …, … }`, so one repair is enough. `{ … }` when the tool requires
-/// none, or when this layer cannot know them (an `mcp:` tool, a `nika:` name the catalog does
-/// not hold).
+/// The `args:` mapping taught for a `tool:` (#2126): the keys its catalog entry requires
+/// unconditionally, as `{ key: …, … }`. A key another argument makes necessary (an `op`'s own
+/// keys) is not named. `{ … }` when the tool requires none unconditionally, or when this layer
+/// cannot know them (an `mcp:` tool, a `nika:` name the catalog does not hold).
 fn args_skeleton(tool: &str) -> String {
     let builtin = tool
         .strip_prefix("nika:")

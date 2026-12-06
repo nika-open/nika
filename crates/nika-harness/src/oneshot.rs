@@ -508,11 +508,11 @@ fn claude_error(answer: &Value, result: &str) -> String {
                 "{subtype} (its answer did not fit the requested format after its own retries)"
             ),
             "error_max_turns" => format!("{subtype} (it stopped at its turn limit)"),
-            other => other.to_owned(),
+            other => crate::quote::quoted(other),
         });
     }
     if let Some(reason) = field("terminal_reason") {
-        parts.push(format!("terminal reason {reason}"));
+        parts.push(format!("terminal reason {}", crate::quote::quoted(reason)));
     }
     let errors: Vec<String> = (answer.get("errors").and_then(Value::as_array))
         .into_iter()
@@ -1079,5 +1079,66 @@ mod tests {
             "spawn-time attestation of `claude`: `--version` answered 2.1 without naming \
              `Claude Code` (\"2.1.280 (key …)\") — this binary is not the seat it claims to be"
         );
+    }
+
+    /// Every field of a Claude error answer is quoted: the subtype, the terminal reason and
+    /// the error list lose their keys, and the list is bounded like any reason.
+    #[test]
+    fn every_field_of_a_claude_error_answer_is_quoted() {
+        let answer = serde_json::json!({
+            "subtype": "sk-abcdefghijklmnopqrstuvwxyz0123",
+            "terminal_reason": "aborted_by_key_ghp_abcdefghijklmnopqrstuvwxyz",
+            "errors": ["key sk-ant-abcdefghijklmnopqrstuvwxyz0123 refused"],
+            "num_turns": 1,
+        });
+        assert_eq!(
+            claude_error(&answer, ""),
+            "claude answered an error without a message · … · terminal reason … · key … \
+             refused · after 1 turn(s)"
+        );
+        let long = serde_json::json!({"errors": ["word ".repeat(100)]});
+        assert_eq!(
+            claude_error(&long, ""),
+            format!(
+                "claude answered an error without a message · {}",
+                "word ".repeat(48)
+            )
+        );
+    }
+
+    /// A Grok stop reason is quoted: a short one whole, a key-like one masked.
+    #[test]
+    fn a_grok_stop_reason_is_quoted() {
+        for (reason, shown) in [
+            ("max_tokens", "max_tokens"),
+            ("stop_by_key_sk-abcdefghijklmnopqrstuv", "…"),
+        ] {
+            let answer = format!(r#"{{"text":"x","stopReason":"{reason}","num_turns":1}}"#);
+            let err = read_grok(answer.as_bytes(), false)
+                .err()
+                .expect("not end_turn");
+            assert_eq!(
+                err.witness(),
+                format!("grok-build infer-grade run stopped on `{shown}`, not end_turn")
+            );
+        }
+    }
+
+    /// A Copilot tool event kind is quoted: a short one whole, a key-like one masked.
+    #[test]
+    fn a_copilot_tool_event_kind_is_quoted() {
+        for (kind, shown) in [
+            ("tool.execution_start", "tool.execution_start"),
+            ("tool_request_sk-abcdefghijklmnopqrstuvwxyz", "…"),
+        ] {
+            let events = format!("{{\"type\":\"{kind}\"}}\n");
+            let err = read_copilot(events.as_bytes()).err().expect("a tool event");
+            assert_eq!(
+                err.witness(),
+                format!(
+                    "copilot infer-grade run emitted a tool event `{shown}` with no tool available"
+                )
+            );
+        }
     }
 }

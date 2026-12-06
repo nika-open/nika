@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8564
+  classified_files: 8568
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5305
+    authored: 5309
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -151,8 +151,8 @@ patterns:
     - "cargo-public-api 0.51.0"
 - glob: "crates/**/src/**"
   class: authored
-  match_count: 2675
-  aggregate_sha256: fef93dbeaa8253f9fcf45b84316db0754b654c37e3b3a1a46516f546614fd6c7
+  match_count: 2677
+  aggregate_sha256: 1d4e1ab5811df19276f83be7a30b84c4a9d62020aaa8a8d550068c19e9a3e837
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: d8b2e7ca18a613c89e70b677467544ca70fe74b98404e1753a90f02a4202fba6
+  aggregate_sha256: 6d9ba3bc6481bc37ed8fa9bc6702b8055c864b4d889c5f806ab85891673392e3
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 55
-  aggregate_sha256: 4e32d532af9216d77718966542d05afae7f5007c0e84d3150c454ab3c3c43852
+  match_count: 57
+  aggregate_sha256: 01d246284d979f5dfc1f93fdaf36e97cf21a8de83ad8920994ec39c776a435e0
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

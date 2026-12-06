@@ -63,8 +63,8 @@ pub use connection_rules::{
     ConnectionBinding, ConnectionFinding, ConnectionOffer, MCP_ENTRY_CODE, MCP_STATE_FILES,
     MCP_TRANSPORT_HEADERS, McpEntryFields, McpEntryKind, STORE_CODE, Secrets, credential_paths,
     engine_folder_write_reaches, env_reaches, folded_grants, grant_reaches, is_mcp_server_id,
-    is_mcp_transport_header, mcp_binding_refusal, mcp_entry_kind, mcp_entry_url,
-    proc_grant_reaches, project_write_reaches, secret_reaches,
+    is_mcp_transport_header, mcp_binding_refusal, mcp_catalog_refusal, mcp_catalog_remote,
+    mcp_entry_kind, mcp_entry_url, proc_grant_reaches, project_write_reaches, secret_reaches,
 };
 pub use parse::parse;
 

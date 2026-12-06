@@ -73,6 +73,8 @@ pub use types::*;
 // Lookup functions are feature-gated on their respective content catalogs.
 #[cfg(feature = "embeddings")]
 pub use lookup::find_embedding;
+#[cfg(all(feature = "mcp", feature = "serde"))]
+pub use lookup::mcp_pricing_record;
 #[cfg(all(feature = "builtins-transforms", feature = "serde"))]
 pub use lookup::media_pricing_record;
 #[cfg(feature = "capabilities")]
@@ -86,8 +88,8 @@ pub use lookup::{
 };
 #[cfg(feature = "mcp")]
 pub use lookup::{
-    MCP_TOOL_PRICES, McpToolPrice, find_mcp_server, find_mcp_tool_price, is_known_mcp_server,
-    resolve_mcp_name,
+    MCP_PRICING_SCHEMA, MCP_TOOL_PRICES, McpToolPrice, find_mcp_server, find_mcp_tool_price,
+    is_known_mcp_server, mcp_price_row_refusal, resolve_mcp_name,
 };
 #[cfg(feature = "pricing")]
 pub use lookup::{

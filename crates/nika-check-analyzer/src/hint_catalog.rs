@@ -357,6 +357,16 @@ const ROWS: &[(&str, &str)] = &[
          approve <server>`. Advisory (`is_clean` ignores it)",
     ),
     (
+        "mcp-catalog",
+        "a stdio MCP server whose `catalog` in `.nika/mcp_servers.json` names \
+         an entry the engine's MCP catalog does not hold, by id or alias. Its \
+         calls then read unpriced unless the engine runs the server local, and \
+         a cost cap refuses such a call (NIKA-1709). Bind it to an entry \
+         `nika catalog --mcp` lists, or remove the field. A remote server's \
+         binding is refused instead (NIKA-MCP-007). Advisory (`is_clean` \
+         ignores it)",
+    ),
+    (
         "mcp-roles",
         "an approved MCP tool with no declared role. A tool reads and sends on \
          its server, outside `permits:`, so the TRIFECTA row (NIKA-SEC-009) \

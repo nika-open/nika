@@ -2002,8 +2002,25 @@
       "affects_layers": [],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-080","ADR-092","ADR-157"],
+      "related": ["ADR-080","ADR-092","ADR-157","ADR-159"],
       "requires": ["ADR-157"],
+      "enables": [],
+      "amends": []
+    }
+    ,
+    {
+      "id": "ADR-159",
+      "title": "An MCP call costs its catalog price, never its own word",
+      "status": "proposed",
+      "date": "2026-12-06",
+      "filename": "adr-159-an-mcp-call-costs-its-catalog-price-never-its-own-word.md",
+      "tags": ["mcp","cost","pricing","catalog","cost-cap","approval","registry"],
+      "affects_crates": ["nika-catalog","nika-vocab","nika-mcp","nika-check","nika-check-analyzer","nika-runtime","nika-display"],
+      "affects_layers": [],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-158"],
+      "requires": ["ADR-158"],
       "enables": [],
       "amends": []
     }

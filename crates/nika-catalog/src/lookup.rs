@@ -19,8 +19,12 @@ pub use crate::data::generated::find_embedding;
 pub use crate::data::generated::find_mcp_server;
 #[cfg(feature = "providers")]
 pub use crate::data::generated::{find_provider, model_facts};
+#[cfg(all(feature = "mcp", feature = "serde"))]
+pub use crate::data::mcp_prices::mcp_pricing_record;
 #[cfg(feature = "mcp")]
-pub use crate::data::mcp_prices::{MCP_TOOL_PRICES, McpToolPrice, find_mcp_tool_price};
+pub use crate::data::mcp_prices::{
+    MCP_PRICING_SCHEMA, MCP_TOOL_PRICES, McpToolPrice, find_mcp_tool_price, mcp_price_row_refusal,
+};
 #[cfg(all(feature = "builtins-transforms", feature = "serde"))]
 pub use crate::data::media_prices::media_pricing_record;
 #[cfg(feature = "builtins-transforms")]

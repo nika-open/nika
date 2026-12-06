@@ -51,6 +51,7 @@
 //! session and never interpreting one.
 
 pub mod approvals;
+mod catalog_binding;
 pub mod client;
 pub mod conversation;
 pub mod dispatch;

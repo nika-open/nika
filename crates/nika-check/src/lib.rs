@@ -145,6 +145,7 @@ mod flow;
 mod hints;
 mod lift;
 mod literal_credential;
+mod mcp_catalog;
 pub mod mcp_roles;
 pub mod native_first;
 mod order;

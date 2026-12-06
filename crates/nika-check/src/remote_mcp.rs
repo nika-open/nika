@@ -14,7 +14,11 @@
 //! A server bound to a connection is judged the same way, and the connection
 //! lane judges its connection besides ([`reaches`] hands it each server a
 //! task reaches): the entry (`NIKA-MCP-007`), an exact grant of the host
-//! (`NIKA-AUTH-012`), the binding and the private-read leg.
+//! (`NIKA-AUTH-012`), the binding and the private-read leg. The entry's
+//! catalog binding is judged there too (`NIKA-MCP-007` · ADR-159): the bound
+//! entry must be one the engine's catalog holds, whose remote URLs include
+//! the server's URL, by the rule the run applies
+//! ([`nika_vocab::project::mcp_catalog_refusal`]).
 //!
 //! The registry is read through the injected reader (this crate reads no
 //! file): an unreadable registry names no remote server, and a call to a
@@ -39,6 +43,9 @@ pub(crate) struct RemoteServer {
     endpoint: String,
     /// Why the URL rules refuse its `url`, when they do.
     url_refusal: Option<String>,
+    /// Why its catalog binding cannot price it at its `url`, when it cannot
+    /// (judged once the URL rules admit the `url`).
+    catalog_refusal: Option<String>,
     /// The project connection it is bound to, if any.
     connection: Option<String>,
 }
@@ -66,6 +73,8 @@ pub(crate) struct RemoteCall {
     endpoint: String,
     /// Why the URL rules refuse the server's `url`, when they do.
     url_refusal: Option<String>,
+    /// Why the server's catalog binding cannot price it, when it cannot.
+    catalog_refusal: Option<String>,
     /// The project connection the server is bound to, if any.
     connection: Option<String>,
 }
@@ -78,7 +87,8 @@ pub(crate) struct RemoteCall {
 /// failing closed, as the run counts it. Every remote entry is kept, its
 /// `url` judged by the URL rules: one they refuse (`NIKA-MCP-007` before any
 /// request) carries why, and one with no host is judged by its refusal
-/// alone.
+/// alone. A `url` they admit has its catalog binding judged next, and a
+/// binding that cannot price the server carries why.
 pub(crate) fn remote_servers(
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> BTreeMap<String, RemoteServer> {
@@ -98,17 +108,31 @@ pub(crate) fn remote_servers(
                 Ok(url) => format!("{}{}", url.origin().ascii_serialization(), url.path()),
                 Err(_) => String::new(),
             };
-            let url_refusal = nika_vocab::project::mcp_entry_url(raw).err();
+            let (url_refusal, catalog_refusal) = match nika_vocab::project::mcp_entry_url(raw) {
+                Ok(url) => (None, catalog_refusal(entry.catalog.as_deref(), &url)),
+                Err(why) => (Some(why), None),
+            };
             let connection = entry.connection;
             let server = RemoteServer {
                 host,
                 endpoint,
                 url_refusal,
+                catalog_refusal,
                 connection,
             };
             Some((name, server))
         })
         .collect()
+}
+
+/// Why the catalog entry `id`, which a remote entry binds for its price,
+/// cannot price it at `url`, read against the engine's catalog; `None` with
+/// no binding.
+fn catalog_refusal(id: Option<&str>, url: &url::Url) -> Option<String> {
+    let id = id?;
+    let remotes: Option<Vec<&str>> = nika_catalog::find_mcp_server(id)
+        .map(|entry| entry.remotes.iter().map(|remote| remote.url).collect());
+    nika_vocab::project::mcp_catalog_refusal(id, url, remotes.as_deref())
 }
 
 /// Every call of `wf` that reaches a remote server: an `invoke:` of one of
@@ -135,6 +159,7 @@ pub(crate) fn calls(
             host: remote.host.clone(),
             endpoint: remote.endpoint.clone(),
             url_refusal: remote.url_refusal.clone(),
+            catalog_refusal: remote.catalog_refusal.clone(),
             connection: remote.connection.clone(),
         };
         match &task.value.action {
@@ -281,6 +306,7 @@ pub(crate) fn reaches(
                 .bound_to(call.connection.clone())
                 .with_roles_declared(roles_declared(wf, call, &pins))
                 .with_url_refusal(call.url_refusal.clone())
+                .with_catalog_refusal(call.catalog_refusal.clone())
         })
         .collect()
 }

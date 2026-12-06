@@ -2042,6 +2042,7 @@ pub fn nika_check::LiteralCredential::__clone_box(&self, _: dyn_clone::sealed::P
 impl<T> nika_error::traits::AsAny for nika_check::LiteralCredential where T: 'static
 pub fn nika_check::LiteralCredential::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::McpReach
+pub nika_check::McpReach::catalog_refusal: core::option::Option<alloc::string::String>
 pub nika_check::McpReach::connection: core::option::Option<alloc::string::String>
 pub nika_check::McpReach::endpoint: alloc::string::String
 pub nika_check::McpReach::roles_declared: bool
@@ -2051,6 +2052,7 @@ pub nika_check::McpReach::url_refusal: core::option::Option<alloc::string::Strin
 impl nika_check::McpReach
 pub fn nika_check::McpReach::bound_to(self, connection: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_check::McpReach::new(task: impl core::convert::Into<alloc::string::String>, server: impl core::convert::Into<alloc::string::String>, endpoint: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_check::McpReach::with_catalog_refusal(self, refusal: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_check::McpReach::with_roles_declared(self, declared: bool) -> Self
 pub fn nika_check::McpReach::with_url_refusal(self, refusal: core::option::Option<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_check::McpReach

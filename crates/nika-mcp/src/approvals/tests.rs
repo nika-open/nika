@@ -131,6 +131,30 @@ fn a_file_digests_each_entry_apart_from_the_rest() {
     );
 }
 
+/// The read-only verdict the static doors ask: on record once approved, refused again once a
+/// file changes, and refused with no home.
+#[test]
+fn the_read_only_verdict_follows_the_record() {
+    let project = Project::new("unrecorded");
+    let home = project.home();
+    assert_eq!(
+        unrecorded(&project.root(), Some(&home), "alpha").as_deref(),
+        Some("no approval of it is on record for this project")
+    );
+    project.approve("alpha");
+    assert_eq!(unrecorded(&project.root(), Some(&home), "alpha"), None);
+    assert_eq!(
+        unrecorded(&project.root(), None, "alpha").as_deref(),
+        Some("the operator's home folder is not known")
+    );
+    project.pins(&json!({"mcp_pins_format": 1, "servers": {
+        "alpha": {"tools": {"a": 2}}, "beta": {"tools": {"b": 1}}}}));
+    assert_eq!(
+        unrecorded(&project.root(), Some(&home), "alpha").as_deref(),
+        Some("its entry in `.nika/mcp_pins.json` changed since it was approved")
+    );
+}
+
 /// No known home, or no record, reaches no server; a library plane decides by the pins alone.
 #[test]
 fn nothing_on_record_reaches_no_server() {

@@ -351,10 +351,12 @@ const ROWS: &[(&str, &str)] = &[
     ),
     (
         "mcp-pins",
-        "a call to an MCP server that is registered but not approved, or to a \
-         tool its approved pins do not hold — the run refuses it before any \
-         spawn (NIKA-MCP-006). Review the server's tools, then `nika mcp \
-         approve <server>`. Advisory (`is_clean` ignores it)",
+        "a call to an MCP server that is registered but not approved, to a \
+         tool its approved pins do not hold, or to a server pinned in \
+         `.nika/mcp_pins.json` whose approval is not on record for the project \
+         — the run refuses it before any spawn (NIKA-MCP-006). Review the \
+         server's tools, then `nika mcp approve <server>`. Advisory (`is_clean` \
+         ignores it)",
     ),
     (
         "mcp-catalog",

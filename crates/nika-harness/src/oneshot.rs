@@ -389,10 +389,10 @@ impl OneShotExec {
             // The CLI's own words are the witness: stderr when it spoke there, else what its
             // stdout answer said (a `claude -p` error rides `result` on a zero exit too).
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = match stderr.trim() {
+            let witness = crate::quote::quoted(&match stderr.trim() {
                 "" => read.err().map_or_else(String::new, |e| e.to_string()),
                 said => said.to_owned(),
-            };
+            });
             return Err(self.execution(format!(
                 "{} exited {} · {witness}",
                 self.cli.command(),
@@ -444,7 +444,7 @@ fn judge_identity(cli: Cli, command: &Path, answer: &str) -> Result<(u32, u32), 
             seen.0,
             seen.1,
             cli.product(),
-            answer.lines().next().unwrap_or("").trim()
+            crate::quote::quoted_first_line(answer)
         )));
     }
     Ok(seen)
@@ -484,9 +484,6 @@ fn single_model(usage: Option<&Value>) -> Option<String> {
         .flatten()
 }
 
-/// The longest `errors` text an error witness carries.
-const MAX_ERRORS_CHARS: usize = 400;
-
 /// The words of a `claude -p` error answer. Its `result` is the message when there is one; a
 /// run that stopped before answering ends with an empty `result`, and is said by its
 /// `subtype`, `terminal_reason`, `errors` and turn count — never as an empty « answered an
@@ -494,7 +491,7 @@ const MAX_ERRORS_CHARS: usize = 400;
 fn claude_error(answer: &Value, result: &str) -> String {
     let said = result.trim();
     if !said.is_empty() {
-        return format!("claude answered an error: {said}");
+        return format!("claude answered an error: {}", crate::quote::quoted(said));
     }
     let field = |key: &str| {
         answer
@@ -511,11 +508,11 @@ fn claude_error(answer: &Value, result: &str) -> String {
                 "{subtype} (its answer did not fit the requested format after its own retries)"
             ),
             "error_max_turns" => format!("{subtype} (it stopped at its turn limit)"),
-            other => other.to_owned(),
+            other => crate::quote::quoted(other),
         });
     }
     if let Some(reason) = field("terminal_reason") {
-        parts.push(format!("terminal reason {reason}"));
+        parts.push(format!("terminal reason {}", crate::quote::quoted(reason)));
     }
     let errors: Vec<String> = (answer.get("errors").and_then(Value::as_array))
         .into_iter()
@@ -528,7 +525,7 @@ fn claude_error(answer: &Value, result: &str) -> String {
         })
         .collect();
     if !errors.is_empty() {
-        parts.push(errors.join(" · ").chars().take(MAX_ERRORS_CHARS).collect());
+        parts.push(crate::quote::quoted(&errors.join(" · ")));
     }
     if let Some(turns) = answer.get("num_turns").and_then(Value::as_u64) {
         parts.push(format!("after {turns} turn(s)"));
@@ -605,7 +602,8 @@ fn read_grok(bytes: &[u8], with_schema: bool) -> Result<Read, InferGradeError> {
         Some("end_turn") | None => {}
         Some(other) => {
             return Err(refused(format!(
-                "grok-build infer-grade run stopped on `{other}`, not end_turn"
+                "grok-build infer-grade run stopped on `{}`, not end_turn",
+                crate::quote::quoted(other)
             )));
         }
     }
@@ -662,7 +660,8 @@ fn read_copilot(bytes: &[u8]) -> Result<Read, InferGradeError> {
         let data = event.get("data");
         if kind.starts_with("tool") || kind.contains("tool_request") {
             return Err(refused(format!(
-                "copilot infer-grade run emitted a tool event `{kind}` with no tool available"
+                "copilot infer-grade run emitted a tool event `{}` with no tool available",
+                crate::quote::quoted(kind)
             )));
         }
         match kind {
@@ -1032,6 +1031,113 @@ mod tests {
             assert!(
                 marker.exists(),
                 "{cli:?}: the same stub runs when hosts start"
+            );
+        }
+    }
+
+    /// A failed turn's stderr is quoted on one line, its key masked and its path dropped.
+    #[tokio::test]
+    async fn a_failed_turn_quotes_its_stderr_without_a_key_or_a_path() {
+        let body = "cat >/dev/null\n\
+                    printf '%s\\n' 'error: invalid key sk-ant-abcdefghijklmnopqrstuvwxyz0123' \
+                    '  read from /Users/someone/.claude/auth.json' >&2\n\
+                    exit 2";
+        let (_dir, bin) = scripted("claude", "2.1.280 (Claude Code)", body);
+        let err = OneShotExec::with_command(Cli::Claude, &bin)
+            .run(HarnessInferRequest::new("q", "claude-code/default"))
+            .await
+            .expect_err("exit 2 refuses");
+        assert_eq!(
+            err.witness(),
+            "claude exited exit status: 2 · error: invalid key … read from"
+        );
+    }
+
+    /// The CLI's own error answer is quoted with its key masked.
+    #[tokio::test]
+    async fn an_error_answer_is_quoted_without_a_key() {
+        let body = r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"bad key sk-ant-abcdefghijklmnopqrstuvwxyz0123","usage":{},"modelUsage":{}}'"#;
+        let (_dir, bin) = scripted("claude", "2.1.280 (Claude Code)", body);
+        let err = OneShotExec::with_command(Cli::Claude, &bin)
+            .run(HarnessInferRequest::new("q", "claude-code/default"))
+            .await
+            .expect_err("the CLI's own error is the witness");
+        assert_eq!(err.witness(), "claude answered an error: bad key …");
+    }
+
+    /// A version line that does not name the product is quoted with its key masked.
+    #[test]
+    fn a_version_line_without_the_product_is_quoted_without_a_key() {
+        let err = judge_identity(
+            Cli::Claude,
+            Path::new("claude"),
+            "2.1.280 (key abcdefghijklmnopqrstuvwxyz0123)\n",
+        )
+        .expect_err("no product name");
+        assert_eq!(
+            err.witness(),
+            "spawn-time attestation of `claude`: `--version` answered 2.1 without naming \
+             `Claude Code` (\"2.1.280 (key …)\") — this binary is not the seat it claims to be"
+        );
+    }
+
+    /// Every field of a Claude error answer is quoted: the subtype, the terminal reason and
+    /// the error list lose their keys, and the list is bounded like any reason.
+    #[test]
+    fn every_field_of_a_claude_error_answer_is_quoted() {
+        let answer = serde_json::json!({
+            "subtype": "sk-abcdefghijklmnopqrstuvwxyz0123",
+            "terminal_reason": "aborted_by_key_ghp_abcdefghijklmnopqrstuvwxyz",
+            "errors": ["key sk-ant-abcdefghijklmnopqrstuvwxyz0123 refused"],
+            "num_turns": 1,
+        });
+        assert_eq!(
+            claude_error(&answer, ""),
+            "claude answered an error without a message · … · terminal reason … · key … \
+             refused · after 1 turn(s)"
+        );
+        let long = serde_json::json!({"errors": ["word ".repeat(100)]});
+        assert_eq!(
+            claude_error(&long, ""),
+            format!(
+                "claude answered an error without a message · {}",
+                "word ".repeat(48)
+            )
+        );
+    }
+
+    /// A Grok stop reason is quoted: a short one whole, a key-like one masked.
+    #[test]
+    fn a_grok_stop_reason_is_quoted() {
+        for (reason, shown) in [
+            ("max_tokens", "max_tokens"),
+            ("stop_by_key_sk-abcdefghijklmnopqrstuv", "…"),
+        ] {
+            let answer = format!(r#"{{"text":"x","stopReason":"{reason}","num_turns":1}}"#);
+            let err = read_grok(answer.as_bytes(), false)
+                .err()
+                .expect("not end_turn");
+            assert_eq!(
+                err.witness(),
+                format!("grok-build infer-grade run stopped on `{shown}`, not end_turn")
+            );
+        }
+    }
+
+    /// A Copilot tool event kind is quoted: a short one whole, a key-like one masked.
+    #[test]
+    fn a_copilot_tool_event_kind_is_quoted() {
+        for (kind, shown) in [
+            ("tool.execution_start", "tool.execution_start"),
+            ("tool_request_sk-abcdefghijklmnopqrstuvwxyz", "…"),
+        ] {
+            let events = format!("{{\"type\":\"{kind}\"}}\n");
+            let err = read_copilot(events.as_bytes()).err().expect("a tool event");
+            assert_eq!(
+                err.witness(),
+                format!(
+                    "copilot infer-grade run emitted a tool event `{shown}` with no tool available"
+                )
             );
         }
     }

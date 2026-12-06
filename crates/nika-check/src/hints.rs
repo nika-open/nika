@@ -227,6 +227,15 @@ impl Hint {
         hint("agent-profile", "-", advice)
     }
 
+    /// The `mcp-pins` hint a door composes from the operator's approval record: an MCP server
+    /// whose tool the project's pins approve, but whose approval a run would not find on record
+    /// for the project. The static scan reads the pins only (it reads no folder) and mints the
+    /// other `mcp-pins` rows.
+    #[must_use]
+    pub fn mcp_pins(task: &str, advice: String) -> Self {
+        hint("mcp-pins", task, advice)
+    }
+
     /// Whether this hint is in the paid-run family.
     #[must_use]
     pub fn is_paid_run(&self) -> bool {

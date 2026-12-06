@@ -154,7 +154,7 @@ jobs:
           shared-key: diamond
       - name: Install cargo-nextest (tests leg)
         if: matrix.job == 'tests'
-        uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
       - name: Install bubblewrap (tests + funnel legs · the landlock jail proof RUNS · the funnel's consent leg runs a permits workflow)
@@ -273,7 +273,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # cargo-deny
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # cargo-deny
         with:
           tool: cargo-deny
       - run: cargo deny --all-features check
@@ -301,7 +301,7 @@ jobs:
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond
-      - uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # cargo-hack
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # cargo-hack
         with:
           tool: cargo-hack
       - name: check feature powerset (no dev deps)
@@ -380,7 +380,7 @@ jobs:
       # runner's to own; a production mutex to pass a test would be the wrong
       # owner, and `--test-threads=1` would serialize 1039 tests to hide one.
       - name: Install cargo-nextest (the process-per-test runner)
-        uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest
       # Same install as the rust tests/funnel legs. This job runs nika-cli
@@ -441,7 +441,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # cargo-machete
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # cargo-machete
         with:
           tool: cargo-machete
       - name: check for unused dependencies
@@ -464,7 +464,7 @@ jobs:
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond-semver
-      - uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2
+      - uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2
         with:
           package: nika-error,nika-catalog,nika-kernel
           baseline-rev: origin/main
@@ -474,7 +474,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: crate-ci/typos@276087d9a4f06398b3e04825487805e2d7375888 # master
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # master
 
   # The declared rust-version is a public contract (consumers pin against
   # it), so it gets its own named gate: the workspace must build with

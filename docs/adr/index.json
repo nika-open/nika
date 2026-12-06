@@ -1994,7 +1994,7 @@
     {
       "id": "ADR-158",
       "title": "Reach a remote MCP server over Streamable HTTP, authenticated through a project connection",
-      "status": "proposed",
+      "status": "accepted",
       "date": "2026-12-04",
       "filename": "adr-158-reach-a-remote-mcp-server-over-streamable-http.md",
       "tags": ["security","mcp","http","streamable-http","connections","secrets","trifecta","pinning"],

@@ -74,7 +74,7 @@ A **type expression** is one of ·
 | Form | Meaning |
 |---|---|
 | `null` · `bool` · `integer` · `number` · `string` · `bytes` · `uri` · `path` · `duration` · `timestamp` | the **10** primitives (`null` may be written as the bare YAML null scalar or the string) |
-| `PascalName` | a reference to a declared named type |
+| `PascalName` | refused: the name environment is empty since the `types:` block was retired (`NIKA-TYPE-001`) |
 | `{ array: T }` | homogeneous list |
 | `{ map: T }` | string-keyed map with homogeneous values |
 | `{ object: { field: T, … } }` | **closed** record — see §closed objects |
@@ -183,6 +183,16 @@ of a disjoint meet) and `Unknown` (absence of static information — the
 gradual type). There is no authorable `Any`: the permissive role is
 `Unknown`'s, and a lattice top has no v1 use case. Contradictions are
 DIAGNOSTICS (refusals), never a type.
+
+The laws hold over reference-free types: every type a file can write,
+the internal `Unknown` and `Never`, and the types built from them. A file cannot write a reference:
+the name environment is empty since the `types:` block was retired, so
+`NIKA-TYPE-001` refuses every `PascalName` before a relation sees it. An
+implementation whose IR still carries references (a second evaluator's
+`ref`, an engine's `Ref`) is held to the laws only on the reference-free
+form it reaches by resolving each of them. The laws say nothing of the
+references themselves: a reference never equals what it resolves to, and
+one that resolves to `Unknown`, to nothing or through a cycle breaks them.
 
 `A ⊑ B` (« every A value is a B value ») is decidable and total ·
 
@@ -305,7 +315,7 @@ meaning, per verb ·
 | `exec:` | asserts the **decoded** value: `Type(decoded) ⊑ returns` at run time (`NIKA-TYPE-101` on violation) | explicit `decode:` — see below |
 | `invoke:` | the tool's canonical contract stays the truth; `returns:` **refines** it (statically checked against a builtin's declared output shape when the engine knows one · otherwise asserted at run time like `exec:`) | tool-defined |
 
-- `returns:` takes a named type or an inline type expression.
+- `returns:` takes an inline type expression; a name is refused (`NIKA-TYPE-001`).
 - **One contract per task** · `returns:` and a verb-level `schema:` on
   the same task is `NIKA-TYPE-003` (two spellings of one contract — the
   one-obvious-way law). `schema:` alone stays legal: it is the

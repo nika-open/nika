@@ -217,6 +217,7 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
             );
         }
     };
+    let warning = not_offered_warning(&out.tools_not_offered);
     // A seat that reported no counts leaves the tokens unknown, never a counted zero.
     let reported = (out.seat.as_ref()).is_none_or(|seat| seat.usage_source.is_some());
     let tokens = reported.then(|| i64::try_from(out.total_tokens).unwrap_or(i64::MAX));
@@ -261,7 +262,7 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
         note,
         value,
         tokens,
-        None,
+        warning,
         cost_usd,
         out.model_resolved.clone(),
         unpriced,
@@ -272,6 +273,18 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
         ok.unpriced_inner_calls = u32::try_from(out.tools_unpriced.len()).unwrap_or(u32::MAX);
     }
     dispatched
+}
+
+/// The task's own warning for the `mcp:` tools its loop offered to no model (spec 02 §MCP
+/// approval and pins): one clause per tool, joined; `None` when none was left out. It is the
+/// task's diagnostic, never a message any model reads.
+fn not_offered_warning(tools: &[String]) -> Option<String> {
+    let clauses: Vec<String> = (tools.iter())
+        .map(|tool| {
+            format!("tool `{tool}` offered to no model: its name is outside the MCP tool-name set")
+        })
+        .collect();
+    (!clauses.is_empty()).then(|| clauses.join(" · "))
 }
 
 /// The spend of a failed dispatch: its known USD, the model that priced it, why part of it is
@@ -517,5 +530,61 @@ mod proven_refusal_tests {
         };
         let row = proven_seat_refusal("gemini-cli", &miss, None).expect("a miss");
         assert_eq!(row.class, None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod not_offered_tests {
+    use nika_verb_agent::{AgentOutput, AgentValue};
+
+    /// Each `mcp:` tool the loop offered to no model adds one clause to the task's own warning,
+    /// in the exact words a reader sees, joined in the order the loop left them out.
+    #[test]
+    fn each_tool_offered_to_no_model_adds_one_clause_to_the_task_warning() {
+        let out = AgentOutput::new(
+            AgentValue::Text("done".into()),
+            nika_kernel::runtime::agent::AgentStopReason::Completed,
+            1,
+            0,
+        )
+        .with_tools_not_offered(vec!["mcp:files/café".to_owned()]);
+        let Ok(ok) = super::agent_success(out, None).result else {
+            panic!("success");
+        };
+        assert_eq!(
+            ok.warning.as_deref(),
+            Some(
+                "tool `mcp:files/café` offered to no model: its name is outside the MCP tool-name \
+                 set"
+            )
+        );
+        let two = AgentOutput::new(
+            AgentValue::Text("done".into()),
+            nika_kernel::runtime::agent::AgentStopReason::Completed,
+            1,
+            0,
+        )
+        .with_tools_not_offered(vec!["mcp:a/x~1".to_owned(), "mcp:b/y z".to_owned()]);
+        let Ok(ok) = super::agent_success(two, None).result else {
+            panic!("success");
+        };
+        assert_eq!(
+            ok.warning.as_deref(),
+            Some(
+                "tool `mcp:a/x~1` offered to no model: its name is outside the MCP tool-name set \
+                 · tool `mcp:b/y z` offered to no model: its name is outside the MCP tool-name set"
+            )
+        );
+        let none = AgentOutput::new(
+            AgentValue::Text("done".into()),
+            nika_kernel::runtime::agent::AgentStopReason::Completed,
+            1,
+            0,
+        );
+        let Ok(ok) = super::agent_success(none, None).result else {
+            panic!("success");
+        };
+        assert_eq!(ok.warning, None);
     }
 }

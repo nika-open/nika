@@ -8,10 +8,11 @@
 //! - **The entry is judged before any request** ([`PinError::Refused`] ·
 //!   NIKA-MCP-007): an `https` URL whose host is a domain name, or plain
 //!   `http` on an exact loopback host; no other IP literal, no `.localhost`
-//!   name, no userinfo, query or fragment. A named connection must be
-//!   declared by the project file, declare an `mcp` presentation, set none
-//!   of the headers the transport owns and sit on the URL's origin. A
-//!   refusal never quotes the URL as written.
+//!   name, no userinfo, query or fragment. A bound catalog entry must be one
+//!   the engine's catalog holds, whose remote URLs include the URL (ADR-159).
+//!   A named connection must be declared by the project file, declare an
+//!   `mcp` presentation, set none of the headers the transport owns and sit
+//!   on the URL's origin. A refusal never quotes the URL as written.
 //! - **One client.** Every request goes through `nika-http`'s
 //!   [`ReqwestHttp`]: the SSRF floor, the declared host boundary on every
 //!   hop, no ambient proxy, one physical request per message (no protocol
@@ -107,6 +108,20 @@ pub(crate) fn vet_url(server: &str, raw: &str) -> Result<url::Url, PinError> {
     })
 }
 
+/// Judge a remote entry's endpoint before any request (NIKA-MCP-007): its
+/// `url` at `raw` ([`vet_url`]), then its catalog binding, whose entry's
+/// remote URLs must include that URL
+/// ([`crate::catalog_binding::vet_catalog`]).
+///
+/// # Errors
+///
+/// [`PinError::Refused`] naming the broken rule.
+pub(crate) fn vet_endpoint(config: &McpServerConfig, raw: &str) -> Result<url::Url, PinError> {
+    let url = vet_url(&config.name, raw)?;
+    crate::catalog_binding::vet_catalog(config, &url)?;
+    Ok(url)
+}
+
 /// The connect host of a URL, written as `permits.net.http` writes it (the
 /// form `nika-http` judges its boundary on): an IPv6 address without
 /// brackets, a domain without its trailing dot.
@@ -118,9 +133,10 @@ fn host_of(url: &url::Url) -> Option<String> {
     }
 }
 
-/// Judge a remote entry whole before any request (NIKA-MCP-007): its URL
-/// ([`vet_url`]), then the connection it names, against the connections of
-/// the project file that governs the call (`connections`).
+/// Judge a remote entry whole before any request (NIKA-MCP-007): its URL and
+/// its catalog binding ([`vet_endpoint`]), then the connection it names,
+/// against the connections of the project file that governs the call
+/// (`connections`).
 ///
 /// # Errors
 ///
@@ -136,7 +152,7 @@ pub(crate) fn vet_entry(
             why: "it names no `url`: it is not a remote server".to_owned(),
         });
     };
-    let url = vet_url(&config.name, raw)?;
+    let url = vet_endpoint(config, raw)?;
     if let Some(name) = &config.connection {
         vet_connection(&config.name, &url, name, connections)?;
     }
@@ -346,7 +362,7 @@ impl RemoteConnector {
                     .to_owned(),
             });
         };
-        let url = vet_url(&config.name, raw)?;
+        let url = vet_endpoint(config, raw)?;
         let connection = self.credential_for(config, &url)?;
         let http = match &self.run_net {
             None => client_for(&config.name, &url)?,
@@ -438,9 +454,9 @@ impl RemoteMcpClient {
     ///
     /// # Errors
     ///
-    /// [`PinError::Refused`] (NIKA-MCP-007) for an entry the URL or
-    /// connection rules refuse · [`PinError::Unsupported`] for an entry with
-    /// no `url`.
+    /// [`PinError::Refused`] (NIKA-MCP-007) for an entry the URL, catalog
+    /// binding or connection rules refuse · [`PinError::Unsupported`] for an
+    /// entry with no `url`.
     pub fn for_project(config: &McpServerConfig, project_dir: &Path) -> Result<Self, PinError> {
         let connections = if config.connection.is_some() {
             nika_runtime::connections::discover_for(project_dir)

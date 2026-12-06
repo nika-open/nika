@@ -170,6 +170,7 @@ impl<T> typenum::type_operators::Same for nika_mcp::client::ApproveReport
 pub type nika_mcp::client::ApproveReport::Output = T
 #[non_exhaustive] pub struct nika_mcp::client::McpServerConfig
 pub nika_mcp::client::McpServerConfig::args: alloc::vec::Vec<alloc::string::String>
+pub nika_mcp::client::McpServerConfig::catalog: core::option::Option<alloc::string::String>
 pub nika_mcp::client::McpServerConfig::command: core::option::Option<alloc::string::String>
 pub nika_mcp::client::McpServerConfig::connection: core::option::Option<alloc::string::String>
 pub nika_mcp::client::McpServerConfig::name: alloc::string::String
@@ -178,6 +179,7 @@ pub nika_mcp::client::McpServerConfig::url: core::option::Option<alloc::string::
 impl nika_mcp::client::McpServerConfig
 pub fn nika_mcp::client::McpServerConfig::remote(name: impl core::convert::Into<alloc::string::String>, url: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_mcp::client::McpServerConfig::stdio(name: impl core::convert::Into<alloc::string::String>, command: impl core::convert::Into<alloc::string::String>, args: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_mcp::client::McpServerConfig::with_catalog(self, id: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_mcp::client::McpServerConfig::with_connection(self, name: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_mcp::client::McpServerConfig::with_network(self, network: nika_kernel_core::io::process::NetPolicy) -> Self
 impl nika_mcp::client::McpServerConfig

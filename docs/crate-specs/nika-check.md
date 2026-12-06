@@ -123,6 +123,17 @@ depend on without pulling the CLI:
   both roles (fail-closed). The runtime trust gate re-derives the lane with
   the roles the report carries. A plain `check()` reads no lockfile and
   carries no role.
+- **MCP catalog bindings** (`remote_mcp`, `connections::mcp`, `mcp_catalog`)
+  — a registry entry's `catalog` binds its server to the catalog entry whose
+  price its calls read (ADR-159). A remote entry whose `url` the URL rules
+  admit has its binding judged next, by the rule the run applies
+  (`nika_vocab::project::mcp_catalog_refusal`): an entry the engine's catalog
+  does not hold, or one whose remote URLs do not include the `url` in normal
+  form, is `NIKA-MCP-007` in the connection lane, carried on
+  `McpReach::catalog_refusal` and marked in JOURNEY. A stdio entry bound to
+  an id the catalog does not hold gets the advisory `mcp-catalog` hint. A
+  `catalog` that is neither a string nor `null` makes the run refuse the
+  registry whole, so the check reads no entry of it as remote.
 - **the file channel** (`file_channel`, inside the content-taint pass) —
   under a declared `fs.read`, a task that reads a file a tainted write
   left carries that content on: an `exec:` whatever the file, once an

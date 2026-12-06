@@ -24,10 +24,20 @@
 //!     "postgres": { "command": "npx", "args": ["-y", "@mcp/postgres"] },
 //!     "github":   { "command": "gh-mcp", "network": "allow" },
 //!     "web":      { "command": "web-mcp", "network": { "allowlist": ["api.example.com"] } },
-//!     "remote":   { "url": "https://mcp.example.com/mcp" }
+//!     "remote":   { "url": "https://mcp.example.com/mcp" },
+//!     "search":   { "url": "https://mcp.exa.ai/mcp", "catalog": "exa" }
 //!   }
 //! }
 //! ```
+//!
+//! The additive `catalog` field, on either kind of entry, binds the server to
+//! the catalog entry whose price its calls read (ADR-159). It is not
+//! identity: changing it re-points
+//! nothing and changes no pin, but it changes the server's entry, so a run
+//! refuses the server until `nika mcp approve` records that entry again
+//! ([`crate::approvals`]). A remote entry bound to a catalog entry whose
+//! remote URLs do not include its `url` is refused before any request
+//! (NIKA-MCP-007).
 //!
 //! A `url` server is a remote one (ADR-158 · spec 02 §Remote MCP servers),
 //! reached over Streamable HTTP ([`crate::remote`]). Its entry is judged
@@ -94,6 +104,10 @@ pub struct McpServerConfig {
     /// registry's additive `connection` field · `url` entries only). It is
     /// the operator's local grant, never identity.
     pub connection: Option<String>,
+    /// The catalog entry the server is bound to for its price, by id or
+    /// alias (the registry's additive `catalog` field · either kind of
+    /// entry). Never identity: the approval of the server's entry holds it.
+    pub catalog: Option<String>,
 }
 
 impl McpServerConfig {
@@ -107,6 +121,7 @@ impl McpServerConfig {
             url: None,
             network: NetPolicy::Deny,
             connection: None,
+            catalog: None,
         }
     }
 
@@ -120,6 +135,7 @@ impl McpServerConfig {
             url: Some(url.into()),
             network: NetPolicy::Deny,
             connection: None,
+            catalog: None,
         }
     }
 
@@ -139,11 +155,21 @@ impl McpServerConfig {
         self
     }
 
+    /// Bind the entry to the catalog entry `id` for its price (the registry
+    /// `catalog` field's in-memory form).
+    #[must_use]
+    pub fn with_catalog(mut self, id: impl Into<String>) -> Self {
+        self.catalog = Some(id.into());
+        self
+    }
+
     /// The lockfile identity (what a re-point changes). The `network` arm
     /// and the `connection` are NOT identity: they are the operator's local
     /// grants, not properties of the server — changing one re-points nothing
-    /// and needs no re-pin. A remote server's identity is its URL in normal
-    /// form ([`normal_url`]), so a spelling of the same URL is not drift.
+    /// and needs no re-pin. Nor is the `catalog` binding: the approval of the
+    /// server's whole entry holds it ([`crate::approvals`]). A remote
+    /// server's identity is its URL in normal form ([`normal_url`]), so a
+    /// spelling of the same URL is not drift.
     pub(crate) fn identity(&self) -> ServerIdentity {
         ServerIdentity {
             command: self.command.clone(),
@@ -185,6 +211,12 @@ struct ServerEntry {
     /// format-1 extension): ABSENT is a server reached with no credential.
     #[serde(default)]
     connection: Option<String>,
+    /// The additive catalog binding (ADR-159 · the format-1 extension):
+    /// ABSENT is a server bound to no catalog entry, whose calls read
+    /// unpriced unless the engine runs it local. A value that is not a string
+    /// refuses the registry (NIKA-MCP-004).
+    #[serde(default)]
+    catalog: Option<String>,
 }
 
 /// The `network` field's wire shape: a bare arm string (`"deny"` ·
@@ -356,6 +388,7 @@ pub(crate) fn parse_server_configs(
             url: entry.url,
             network,
             connection: entry.connection,
+            catalog: entry.catalog,
         });
     }
     Ok(out)
@@ -581,7 +614,9 @@ pub fn connect_verified<C: ToolsListDyn + ?Sized>(
 /// [`PinError::Transport`] / [`PinError::Malformed`] when the server cannot
 /// be vetted · [`PinError::Sandbox`] when the OS sandbox refuses the spawn
 /// (no process is started) · [`PinError::Refused`] for a remote entry whose
-/// URL is refused · [`PinError::Unsupported`] for a remote entry bound to a
+/// URL is refused, or whose `catalog` binds an entry the engine's catalog
+/// does not hold or one whose remote URLs do not include its `url` (nothing
+/// is asked) · [`PinError::Unsupported`] for a remote entry bound to a
 /// connection · [`PinError::Corrupt`] / [`PinError::Io`] on the lockfile.
 pub fn approve_server<C: ToolsListDyn + ?Sized>(
     config: &McpServerConfig,
@@ -679,7 +714,8 @@ fn refuse_remote(config: &McpServerConfig) -> Result<(), PinError> {
 }
 
 /// What approval asks of a remote entry before any request: its URL obeys
-/// the URL rules ([`PinError::Refused`] · NIKA-MCP-007). A stdio entry
+/// the URL rules, and the catalog entry it binds for its price has remote
+/// URLs that include it ([`PinError::Refused`] · NIKA-MCP-007). A stdio entry
 /// passes. The connection's own rules, and its credential, are the client's
 /// that reads the project file
 /// ([`crate::remote::RemoteMcpClient::for_project`]).
@@ -687,7 +723,7 @@ fn admit_remote(config: &McpServerConfig) -> Result<(), PinError> {
     let Some(raw) = &config.url else {
         return Ok(());
     };
-    crate::remote::vet_url(&config.name, raw).map(|_| ())
+    crate::remote::vet_endpoint(config, raw).map(|_| ())
 }
 
 /// The production `tools/list` seam over one configured server: opens a

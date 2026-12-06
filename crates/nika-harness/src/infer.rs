@@ -18,8 +18,10 @@
 //! product and sit inside `CODEX_VERSION_PIN` and on a minor where the
 //! empty-tools profile was measured, and `codex <profile> features list`
 //! must show every disabled feature effectively off, before any prompt is
-//! written to its stdin. PATH presence admits a seat, it never proves one — a shim
-//! that only speaks the event shape is refused here, not believed.
+//! written to its stdin. A minor whose profile carries a model catalog has
+//! the catalog in effect read back the same way (`catalog`). PATH presence
+//! admits a seat, it never proves one — a shim that only speaks the event
+//! shape is refused here, not believed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +33,11 @@ use std::io::Write as _;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
+mod catalog;
+mod route;
 pub(crate) mod tool_free;
+
+pub use route::codex_preflight_sync;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
@@ -94,7 +100,7 @@ impl InferGradeAttestation {
             no_implicit_tools: true,
             structured_output: StructuredOutputGrade::JsonSchema,
             model_identity_observable: true,
-            proof: "measured codex-cli 0.160.1 and 0.162.1 pre-execution empty-tools profile (no command, web or file tool ran; code-mode exec refused at the router) · spawn-time --version identity on a measured minor · effective features list · scripted fake codex · one turn · tool-event refusal · schema argv · terminal usage",
+            proof: "measured codex-cli 0.160.1 and 0.162.1 pre-execution empty-tools profile (no command, web or file tool ran; code-mode exec refused at the router) · measured codex-cli 0.174.0 profile with its model catalog made neutral (no tool shown, none routed) · spawn-time --version identity on a measured minor · effective features list · scripted fake codex · one turn · tool-event refusal · schema argv · terminal usage",
         }
     }
 
@@ -308,11 +314,13 @@ impl CodexExec {
     /// and a deadline; the answer is judged by [`judge_identity`], then the
     /// version must be a minor where [`tool_free`] was measured, and the
     /// profile's effective feature states are read back from the same
-    /// binary. Nothing of the request reaches the child before this passes.
-    async fn probe_identity(&self) -> Result<(u32, u32), InferGradeError> {
+    /// binary. A minor whose profile carries a model catalog is handed it
+    /// under `control`, and the catalog in effect is read back too. Nothing
+    /// of the request reaches the child before this passes.
+    async fn probe_identity(&self, control: &Path) -> Result<Attested, InferGradeError> {
         let (_, answer) = self.answer(&["--version".to_owned()], "--version").await?;
-        let seen = judge_identity(&self.command, &answer)?;
-        tool_free::admit_version(seen)?;
+        let version = judge_identity(&self.command, &answer)?;
+        let profile = tool_free::admit_version(version)?;
         let mut args = tool_free::args();
         args.extend(["features".to_owned(), "list".to_owned()]);
         let (success, listing) = self.answer(&args, "features list").await?;
@@ -324,13 +332,40 @@ impl CodexExec {
                 listing.trim().lines().next().unwrap_or_default()
             )));
         }
-        tool_free::judge_features(&listing)?;
-        Ok(seen)
+        tool_free::judge_features_on(&listing, profile)?;
+        let catalog = match profile {
+            tool_free::Profile::Flags => None,
+            tool_free::Profile::FlagsAndCatalog => Some(catalog::hand_over(self, control).await?),
+        };
+        Ok(Attested {
+            version,
+            profile,
+            catalog,
+        })
     }
 
     /// One bounded, prompt-free probe of the binary: exit success and the
     /// combined stdout + stderr.
     async fn answer(&self, args: &[String], what: &str) -> Result<(bool, String), InferGradeError> {
+        let output = self.probe(args, what, MAX_PROBE_BYTES).await?;
+        Ok((
+            output.status.success(),
+            format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        ))
+    }
+
+    /// One bounded, prompt-free run of the binary: the composed env, a
+    /// null stdin, a deadline, and at most `most` bytes on each stream.
+    async fn probe(
+        &self,
+        args: &[String],
+        what: &str,
+        most: usize,
+    ) -> Result<std::process::Output, InferGradeError> {
         self.admit(&format!("{} {what}", self.command.display()))?;
         let child = tokio::process::Command::new(&self.command)
             .args(args)
@@ -358,27 +393,25 @@ impl CodexExec {
                 ),
             })?
             .map_err(|e| execution(format!("{what} probe wait: {e}")))?;
-        if output.stdout.len() > MAX_PROBE_BYTES || output.stderr.len() > MAX_PROBE_BYTES {
+        if output.stdout.len() > most || output.stderr.len() > most {
             return Err(refused(format!(
-                "spawn-time attestation of `{}`: `{what}` printed more than {MAX_PROBE_BYTES} bytes",
+                "spawn-time attestation of `{}`: `{what}` printed more than {most} bytes",
                 self.command.display()
             )));
         }
-        Ok((
-            output.status.success(),
-            format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        ))
+        Ok(output)
     }
 
     async fn run(
         &self,
         request: HarnessInferRequest,
     ) -> Result<HarnessInferOutcome, InferGradeError> {
-        let attested_version = self.probe_identity().await?;
+        // What the profile hands the seat sits beside its working directory,
+        // never in it.
+        let control = control_dir()?;
+        let attested = self.probe_identity(control.path()).await?;
+        let model = codex_model_arg(&request.requested_model);
+        attested.admit_model(model)?;
         let scratch = tempfile::tempdir().map_err(|e| execution(format!("scratch dir: {e}")))?;
         let schema_path = write_schema(scratch.path(), request.schema.as_ref())?;
         self.admit(&self.command.display().to_string())?;
@@ -394,10 +427,12 @@ impl CodexExec {
             .arg("--skip-git-repo-check")
             .arg("--color")
             .arg("never")
-            .args(tool_free::args())
-            .arg("-C")
-            .arg(scratch.path());
-        if let Some(model) = codex_model_arg(&request.requested_model) {
+            .args(tool_free::args());
+        if let Some(handed) = attested.catalog.as_ref() {
+            command.arg("-c").arg(handed.arg());
+        }
+        command.arg("-C").arg(scratch.path());
+        if let Some(model) = model {
             command.arg("--model").arg(model);
         }
         if let Some(path) = schema_path.as_deref() {
@@ -453,15 +488,61 @@ impl CodexExec {
                 output.status
             )));
         }
-        let observed = parse_events(&output.stdout)?;
+        let observed = parse_events(&output.stdout, attested.profile)?;
         Ok(HarnessInferOutcome {
             output: observed.final_text,
             requested_model: request.requested_model,
             usage_observed: true,
-            attested_version,
+            attested_version: attested.version,
             observed_model: None,
         })
     }
+}
+
+/// What the spawn-time attestation established: the version, the form of
+/// the profile measured on it, and the catalog handed over when that form
+/// carries one.
+struct Attested {
+    version: (u32, u32),
+    profile: tool_free::Profile,
+    catalog: Option<catalog::Handed>,
+}
+
+impl Attested {
+    /// A model the catalog handed to the seat does not list would run on
+    /// an entry nobody read back: it is refused before the prompt. A
+    /// profile with no catalog, or a request that names no Codex model,
+    /// has nothing to refuse here.
+    fn admit_model(&self, model: Option<&str>) -> Result<(), InferGradeError> {
+        let Some(handed) = self.catalog.as_ref() else {
+            return Ok(());
+        };
+        match model.filter(|slug| !handed.lists(slug)) {
+            None => Ok(()),
+            Some(model) => Err(refused(format!(
+                "codex-cli {}.{}: the model `{model}` is not in the catalog handed to the \
+                 seat, so what it would be shown was not read back; no prompt is sent; no \
+                 provider fallback",
+                self.version.0, self.version.1
+            ))),
+        }
+    }
+}
+
+/// The directory that holds what a profile hands the seat, open to its
+/// owner alone (0700): no other account of the machine can put a file in
+/// it or swap one between the reading back and the one-shot.
+fn control_dir() -> Result<tempfile::TempDir, InferGradeError> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("nika-codex-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|e| execution(format!("control dir: {e}")))
 }
 
 /// The admitted one-shot adapters: `codex exec --json` (the P4 original) and the CLIs
@@ -621,6 +702,13 @@ fn write_schema(dir: &Path, schema: Option<&Value>) -> Result<Option<PathBuf>, I
     let path = dir.join("output-schema.json");
     let bytes = serde_json::to_vec(schema)
         .map_err(|e| execution(format!("output schema serialization: {e}")))?;
+    write_private(&path, &bytes, "output schema")?;
+    Ok(Some(path))
+}
+
+/// A new file only the seat's owner can read (0600): what the run hands
+/// the seat never widens to the other accounts of the machine.
+fn write_private(path: &Path, bytes: &[u8], what: &str) -> Result<(), InferGradeError> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -629,11 +717,10 @@ fn write_schema(dir: &Path, schema: Option<&Value>) -> Result<Option<PathBuf>, I
         options.mode(0o600);
     }
     let mut file = options
-        .open(&path)
-        .map_err(|e| execution(format!("output schema write: {e}")))?;
-    file.write_all(&bytes)
-        .map_err(|e| execution(format!("output schema write: {e}")))?;
-    Ok(Some(path))
+        .open(path)
+        .map_err(|e| execution(format!("{what} write: {e}")))?;
+    file.write_all(bytes)
+        .map_err(|e| execution(format!("{what} write: {e}")))
 }
 
 /// The seat's refusal text from its JSONL stdout — the LAST `error`
@@ -701,7 +788,7 @@ struct Observed {
     final_text: String,
 }
 
-fn parse_events(bytes: &[u8]) -> Result<Observed, InferGradeError> {
+fn parse_events(bytes: &[u8], profile: tool_free::Profile) -> Result<Observed, InferGradeError> {
     let text =
         std::str::from_utf8(bytes).map_err(|e| execution(format!("stdout is not utf-8: {e}")))?;
     let mut turns_started = 0_u32;
@@ -752,12 +839,17 @@ fn parse_events(bytes: &[u8]) -> Result<Observed, InferGradeError> {
                     }
                     "reasoning" => {}
                     // The disabled code-mode host announces that it fails
-                    // closed; only that exact notice is accepted.
-                    "error"
-                        if item
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .is_some_and(|m| m.starts_with(tool_free::CODE_MODE_FAIL_CLOSED)) => {}
+                    // closed; only that exact notice is accepted, and only
+                    // where the profile leaves a model in code mode.
+                    "error" if code_mode_notice(item) && profile.accepts_code_mode_notice() => {}
+                    "error" if code_mode_notice(item) => {
+                        return Err(InferGradeError::Refused {
+                            witness: "codex infer-grade run announced code mode: the model \
+                                      catalog handed to the seat was not in effect, so its \
+                                      answer is not kept"
+                                .to_owned(),
+                        });
+                    }
                     other => {
                         return Err(InferGradeError::Refused {
                             witness: format!(
@@ -792,6 +884,13 @@ fn parse_events(bytes: &[u8]) -> Result<Observed, InferGradeError> {
     Ok(Observed { final_text })
 }
 
+/// Whether `item` is the startup notice of a disabled code-mode host.
+fn code_mode_notice(item: &serde_json::Map<String, Value>) -> bool {
+    item.get("message")
+        .and_then(Value::as_str)
+        .is_some_and(|m| m.starts_with(tool_free::CODE_MODE_FAIL_CLOSED))
+}
+
 fn read_terminal_usage(event: &Value) -> Result<bool, InferGradeError> {
     let usage = event
         .get("usage")
@@ -814,6 +913,9 @@ fn read_terminal_usage(event: &Value) -> Result<bool, InferGradeError> {
     }
     Ok(true)
 }
+
+#[cfg(test)]
+mod catalog_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -853,7 +955,7 @@ mod tests {
         scripted_codex_with(&version_prelude(), body)
     }
 
-    fn scripted_codex_with(prelude: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn scripted_codex_with(prelude: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join("codex");
         std::fs::write(&bin, format!("#!/bin/sh\nset -eu\n{prelude}\n{body}\n")).expect("script");

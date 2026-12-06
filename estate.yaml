@@ -18,11 +18,11 @@ classes:
   testimonial: "captured evidence — fixtures, corpora, traces, receipts: proves behavior; neither shipped source nor regenerable output"
   foreign: "pointer to a third-party sovereign source"
 summary:
-  classified_files: 8567
+  classified_files: 8568
   file_rows: 11
   pattern_rows: 24
   by_class:
-    authored: 5308
+    authored: 5309
     authored-pin: 2
     generated: 284
     pinned-copy: 266
@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2677
-  aggregate_sha256: 1f25bc95035f210a4867e5990a5f0726182c6c14894855ad8608395a56ea1ed8
+  aggregate_sha256: 1d4e1ab5811df19276f83be7a30b84c4a9d62020aaa8a8d550068c19e9a3e837
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored
@@ -183,7 +183,7 @@ patterns:
 - glob: "docs/**"
   class: authored
   match_count: 150
-  aggregate_sha256: d8b2e7ca18a613c89e70b677467544ca70fe74b98404e1753a90f02a4202fba6
+  aggregate_sha256: 6d9ba3bc6481bc37ed8fa9bc6702b8055c864b4d889c5f806ab85891673392e3
   evidence: "crate-specs · architecture prose · perf notes — no generation markers at file heads"
 - glob: "scripts/**"
   class: authored
@@ -241,8 +241,8 @@ patterns:
   evidence: "examples/README.md — a pointer README (the runnable examples live in the vendored pack + the spec repo)"
 - glob: "changelog.d/**"
   class: authored
-  match_count: 56
-  aggregate_sha256: 4b1a71bdc5701caab29b5c2af0fc47a9356e9dcb11049e6c800764d4ac9b8360
+  match_count: 57
+  aggregate_sha256: 01d246284d979f5dfc1f93fdaf36e97cf21a8de83ad8920994ec39c776a435e0
   evidence: "changelog.d/README.md — one hand-written bullet per change, authored by whoever makes the change; scripts/release/changelog-assemble.sh only CONSUMES them (--fold splices and deletes) and never writes one"
   note: "the README is permanent by design: a rule matching nothing is a coverage hole, and every fragment is deleted at fold time"
 - glob: "*"

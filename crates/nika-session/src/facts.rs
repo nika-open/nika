@@ -93,18 +93,21 @@ fn vocabulary(asked: &[&'static str]) -> Option<String> {
 
 /// The ONE facade's verdict on a workflow the snapshot holds.
 fn verdict(root: &Path, snapshot: &ProjectSnapshot, rel: &str) -> String {
+    // Canonical: a relative root would prefix its own segments twice on the child paths.
+    let root = &std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let path = root.join(rel);
     let Ok(source) = std::fs::read_to_string(&path) else {
         return format!("`{rel}` could not be read");
     };
     let base = path.parent().map(Path::to_path_buf);
-    let mut read = |p: &str| std::fs::read_to_string(p).map_err(|e| e.to_string());
+    // Project paths resolve against the root, never the process's working directory.
+    let mut read = |p: &str| std::fs::read_to_string(root.join(p)).map_err(|e| e.to_string());
     match nika_cli_host::oracle::audit_source(
         &source,
         &path.display().to_string(),
         Some(&mut read),
         base.as_deref(),
-        nika_cli_host::oracle::AuditOptions::default(),
+        nika_cli_host::oracle::AuditOptions::default().with_project_root(root),
     ) {
         Ok(audit) => {
             let v = &audit.verdict;
@@ -190,6 +193,44 @@ mod tests {
         )
         .expect("c");
         dir
+    }
+
+    /// A workflow's facts read the project's files at its root, which is not the process's
+    /// working directory: its registry names the server (the verdict is clean, with no unknown
+    /// server), and the approval lookup is asked at that root.
+    #[test]
+    fn a_verdict_reads_the_project_at_its_root() {
+        static SEEN: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+        let dir = tempfile::tempdir().expect("project");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical root");
+        assert_ne!(std::env::current_dir().expect("cwd"), root);
+        std::fs::create_dir_all(root.join(".nika")).expect(".nika");
+        std::fs::write(
+            root.join(".nika/mcp_servers.json"),
+            r#"{"mcp_servers_format":1,"servers":{"sandbox":{"command":["true"]}}}"#,
+        )
+        .expect("registry");
+        std::fs::write(
+            root.join(".nika/mcp_pins.json"),
+            r#"{"mcp_pins_format":1,"servers":{"sandbox":{"tools":{"echo":{}}}}}"#,
+        )
+        .expect("pins");
+        std::fs::write(
+            root.join("mcp.nika"),
+            "nika: mcp\npermits:\n  tools: [\"mcp:sandbox/echo\"]\ntasks:\n  call:\n    invoke:\n      \
+             tool: \"mcp:sandbox/echo\"\n      args: { text: hi }\n",
+        )
+        .expect("workflow");
+        let installed = nika_cli_host::oracle::install_approval_lookup(std::sync::Arc::new(
+            |at: &Path, _server: &str, _tool: &str| {
+                SEEN.lock().expect("seen").push(at.to_path_buf());
+                None
+            },
+        ));
+        assert!(installed, "the one lookup of this test binary");
+        let reply = verdict(&root, &ProjectSnapshot::observe(&root), "mcp.nika");
+        assert!(reply.starts_with("`mcp.nika` · clean ·"), "{reply}");
+        assert!(SEEN.lock().expect("seen").contains(&root), "{reply}");
     }
 
     /// A closed engine question is still answered for zero tokens, however

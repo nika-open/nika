@@ -47,6 +47,10 @@ pub struct AuditOptions<'a> {
     pub model_override: Option<&'a str>,
     /// `--access <pin>` — the frozen plan is resolved under it.
     pub access_pin: Option<&'a str>,
+    /// The project root the door's reader resolves a project path against: where the MCP state
+    /// files and the operator's approval record of the project are read. `None`: no approval
+    /// hint ([`approval_hints`]).
+    pub project_root: Option<&'a std::path::Path>,
 }
 
 impl<'a> AuditOptions<'a> {
@@ -56,7 +60,15 @@ impl<'a> AuditOptions<'a> {
         Self {
             model_override,
             access_pin,
+            project_root: None,
         }
+    }
+
+    /// [`Self`] with the project root the door's reader resolves a project path against.
+    #[must_use]
+    pub fn with_project_root(mut self, root: &'a std::path::Path) -> Self {
+        self.project_root = Some(root);
+        self
     }
 }
 
@@ -686,6 +698,10 @@ pub fn audit_source(
             (wf, report, false, false)
         }
     };
+    // The approval record a run reads, beside the pins the static scan read through the reader.
+    if let (true, Some(root)) = (composition, opts.project_root) {
+        (report.hints).extend(approval_hints(&wf, root));
+    }
     report.workflow_semantic =
         nika_runtime::proof::ir::semantic_ir_hash(&wf).map(|h| h.as_hex().to_owned());
     let (skills, skills_judged) = match skills_base {
@@ -1705,6 +1721,10 @@ mod network;
 
 #[cfg(test)]
 mod network_tests;
+
+/// The approval record a run reads, asked through a lookup the binary installs.
+mod approvals;
+pub use approvals::{ApprovalLookup, approval_hints, install_approval_lookup};
 
 /// A declared Antigravity profile the project defines no agent for (#2031).
 mod agent_profile;

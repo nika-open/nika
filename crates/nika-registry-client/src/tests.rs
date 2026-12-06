@@ -529,10 +529,118 @@ fn tampered_cache_refuses_with_the_record_law() {
 
 #[test]
 fn unknown_index_schema_refuses() {
-    let mock = MockHttp::new().enqueue_ok(200, r#"{ "index_schema": 2, "artifacts": [] }"#);
+    for schema in [0, 3] {
+        let index = format!(r#"{{ "index_schema": {schema}, "artifacts": [] }}"#);
+        let mock = MockHttp::new().enqueue_ok(200, index);
+        let (client, _dir) = client(mock);
+        let err = resolve(&client, "registry:acme/greet@0.1.0").expect_err("must refuse");
+        assert_eq!(
+            kind_code(&err),
+            Some("NIKA-REG-005"),
+            "index_schema {schema}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains(&format!(
+                "index_schema {schema} — this engine speaks schemas 1 and 2"
+            )),
+            "teaches what it speaks: {text}"
+        );
+    }
+}
+
+/// An index in the registry's published schema-2 shape: a certificate
+/// summary whose unanalysed capabilities are `null`, beside the top-level
+/// `registry` and `verify` recipe. The recipe's raw template and the
+/// artifact's `entry` point elsewhere on purpose: the engine never reads
+/// them.
+fn index_v2_json(digest: &str, advisories: &[&str]) -> String {
+    let mut art = artifact_json("acme", "greet", "0.1.0", "workflow", digest, advisories);
+    art["entry"] = serde_json::json!("registry/workflows/elsewhere/greet/0.1.0.toml");
+    art["cert"] = serde_json::json!("certs/acme/greet/0.1.0.json");
+    art["cert_summary"] = serde_json::json!({
+        "analysis_status": "parse_refused",
+        "broad": null,
+        "clean": false,
+        "cost_usd_bounded": null,
+        "exec": null,
+        "finding_codes": ["NIKA-PARSE-005"],
+        "llm_calls": null,
+        "secret_leaks": null,
+    });
+    serde_json::json!({
+        "index_schema": 2,
+        "registry": "acme/registry",
+        "verify": {
+            "how": "fetch source.repo@source.rev:source.path",
+            "never": "trust this index over your own hash check",
+            "raw_template": "https://example.invalid/{source.repo}/{source.path}",
+        },
+        "artifacts": [art],
+    })
+    .to_string()
+}
+
+#[test]
+fn a_schema_2_index_resolves_through_the_same_chain() {
+    let digest = sha256_hex(BODY);
+    let mock = MockHttp::new()
+        .enqueue_ok(200, index_v2_json(&digest, &[]))
+        .enqueue_ok(200, entry_toml("acme", "greet", "0.1.0", &digest))
+        .enqueue_ok(200, BODY.to_vec());
+    let (client, _dir) = client(mock.clone());
+
+    let got = resolve(&client, "registry:acme/greet@0.1.0").expect("resolves");
+    assert!(got.fetched);
+    assert_eq!(got.coordinate, "acme/greet@0.1.0");
+    assert_eq!(got.sha256, digest);
+    assert_eq!(
+        std::fs::read(&got.path).expect("cached artifact readable"), // seam-bypass-ok: test harness disk fixtures
+        BODY,
+    );
+    let urls: Vec<String> = mock.sent_requests().into_iter().map(|r| r.url).collect();
+    assert_eq!(
+        urls,
+        vec![
+            format!("{INDEX_BASE}/index.json"),
+            format!("{INDEX_BASE}/registry/workflows/acme/greet/0.1.0.toml"),
+            format!("{RAW_BASE}/acme/flows/{REV}/flows/greet.nika"),
+        ],
+        "schema-2 fields never steer a URL"
+    );
+}
+
+#[test]
+fn a_schema_2_index_still_refuses_bytes_off_its_digest() {
+    let digest = sha256_hex(BODY);
+    let mock = MockHttp::new()
+        .enqueue_ok(200, index_v2_json(&digest, &[]))
+        .enqueue_ok(200, entry_toml("acme", "greet", "0.1.0", &digest))
+        .enqueue_ok(200, b"nika: v1\n# other bytes\n".to_vec());
     let (client, _dir) = client(mock);
+
     let err = resolve(&client, "registry:acme/greet@0.1.0").expect_err("must refuse");
-    assert_eq!(kind_code(&err), Some("NIKA-REG-005"));
+    assert_eq!(kind_code(&err), Some("NIKA-REG-003"));
+    assert!(
+        !client.cache_root.join("acme/greet").exists(),
+        "a refused artifact leaves no cache residue"
+    );
+}
+
+#[test]
+fn a_schema_2_index_still_refuses_an_advised_artifact() {
+    let digest = sha256_hex(BODY);
+    let mock = MockHttp::new().enqueue_ok(200, index_v2_json(&digest, &["NIKA-ADV-2026-0001"]));
+    let (client, _dir) = client(mock.clone());
+
+    let err = resolve(&client, "registry:acme/greet@0.1.0").expect_err("must refuse");
+    assert_eq!(kind_code(&err), Some("NIKA-REG-002"));
+    assert!(err.to_string().contains("NIKA-ADV-2026-0001"));
+    assert_eq!(
+        mock.sent_requests().len(),
+        1,
+        "the advisory refuses before the entry or the bytes are fetched"
+    );
 }
 
 #[test]

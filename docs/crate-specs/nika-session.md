@@ -435,10 +435,15 @@ and accepts no tool-bearing answer. Native Codex authoring runs `codex exec`
 under a measured pre-execution empty-tools profile: every tool-bearing feature
 is disabled and hosted web search, sub-agents, skills and MCP servers are
 configured off before the turn starts. The profile is admitted only on the
-codex-cli minors where it was measured (0.160, 0.162); at spawn the binary must name
+codex-cli minors where it was measured (0.160, 0.162, 0.174); at spawn the binary must name
 `codex-cli` on such a minor and `codex features list` under the same flags
 must read every disabled feature as off, otherwise the call refuses before
-any prompt, with no provider fallback. Observed tool events still reject the
+any prompt, with no provider fallback. From 0.174 a model's catalog entry
+decides part of what it is shown, so on that minor the seat is also handed
+the binary's own model catalog with its tool settings neutral, and the
+catalog in effect is read back before any prompt: a catalog that did not
+take, or a requested model it does not list, refuses the call the same way.
+Observed tool events still reject the
 answer as a second check. The CLI's `codex/<model>` authoring seat uses this
 same transport, never the ACP agent. Supported one-shot adapters pass an
 explicit empty tool list. The transport retains its binary/version

@@ -33,6 +33,9 @@ pub(crate) use crate::probe::{
 };
 use nika_providers::probe::{ExecutionLocus, KeyAuth};
 
+/// The `infer:` route of the Codex seat, told under its runtime row.
+#[cfg(feature = "access-harness")]
+mod infer_route;
 mod local_models;
 /// How `--seats` refuses, in every build: in words, or as one JSON object.
 mod seat_refusal;
@@ -1418,11 +1421,14 @@ pub(crate) fn run_with_custody(
     findings.splice(at..at, crate::binary_identity::doctor_findings(&identity));
     findings.extend(extra);
     // P3 B6 · every shipped agentic CLI runtime (always listed · label
-    // `runtime`, never the MCP-wire `agent` column).
+    // `runtime`, never the MCP-wire `agent` column), and under the Codex
+    // seat's row the state of its `infer:` route, which rides another
+    // program than the one that row tells.
     #[cfg(feature = "access-harness")]
     let findings = {
         let mut findings = findings;
-        findings.extend(harness_findings());
+        let (runtime, probed) = harness_probe();
+        findings.extend(infer_route::placed(runtime, &probed));
         findings
     };
     let code = exit_code(&findings);
@@ -1469,28 +1475,34 @@ mod tests;
 mod witness_tests;
 
 /// P3 B6 · every shipped agentic CLI runtime, always listed (label
-/// `runtime` — never `agent`, which is the MCP-wire column).
+/// `runtime` — never `agent`, which is the MCP-wire column): one row for
+/// each runtime the registry lists, in its order, beside the probe rows
+/// they were told from. A registry that does not load is one warning and
+/// no probe row.
 #[cfg(feature = "access-harness")]
-pub(crate) fn harness_findings() -> Vec<Finding> {
+fn harness_probe() -> (Vec<Finding>, Vec<nika_harness::AdapterProbeRow>) {
     let rows = match nika_harness::registry() {
         Ok(rows) => rows,
         Err(e) => {
-            return vec![Finding {
+            let refused = Finding {
                 level: Level::Warn,
                 label: "runtime".to_owned(),
                 detail: format!("the adapter registry refused to load: {e}"),
                 fix: None,
-            }];
+            };
+            return (vec![refused], Vec::new());
         }
     };
     let witnesses = sign_in_witnesses(&rows);
-    nika_harness::probe_adapters_sync(rows)
+    let probed = nika_harness::probe_adapters_sync(rows);
+    let findings = probed
         .iter()
         .map(|row| {
             let witness = (witnesses.get(&row.id).copied()).unwrap_or(SignInWitness::Unstated);
             harness_finding(row, witness)
         })
-        .collect()
+        .collect();
+    (findings, probed)
 }
 
 /// The sign-in witness of every row, by its id, from the row's own auth surface.
@@ -1623,9 +1635,10 @@ fn harness_finding_witnessed(
             level: Level::Warn,
             label: "runtime".to_owned(),
             detail: format!(
-                "{id} — {display} · usable for `infer:` (its login command is judged at \
-                 admission · a model the seat does not carry is the run's refusal, and a ready \
-                 key outranks it unpinned) · `agent:` needs the ACP speaker · `--access {id}`"
+                "{id} — {display} · `infer:` rides `codex exec`, told in the next row (its \
+                 login command is judged at admission · a model the seat does not carry is the \
+                 run's refusal, and a ready key outranks it unpinned) · `agent:` needs the ACP \
+                 speaker · `--access {id}`"
             ),
             fix: Some(format!("install: {package} (only required for agent:)")),
         };

@@ -17,8 +17,36 @@
 //!
 //! A new codex-cli minor is a new, unmeasured tool surface: it refuses
 //! until the probe is re-run and the minor is added here.
+//!
+//! From codex-cli 0.174 the flags are half of the profile: a model's own
+//! catalog entry puts tools in front of it whatever the flags say, so such
+//! a minor also receives a catalog with those settings neutral
+//! ([`super::catalog`]). Under that catalog no model is in code mode, so a
+//! stream that carries the code-mode notice the earlier minors print is
+//! refused there.
 
 use super::{InferGradeError, refused};
+
+/// What a measured minor needs for the model to be shown no tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Profile {
+    /// The `--disable … -c …` arguments are the whole profile.
+    Flags,
+    /// The arguments, plus the binary's own model catalog handed back with
+    /// its tool settings neutral.
+    FlagsAndCatalog,
+}
+
+impl Profile {
+    /// Whether the startup notice of a disabled code-mode host is evidence
+    /// the profile holds. Under the flags alone it is: the model is shown
+    /// the code-mode `exec`, and the notice says it fails closed. With the
+    /// catalog no model is in code mode, so the notice means the catalog
+    /// is not in effect.
+    pub(super) const fn accepts_code_mode_notice(self) -> bool {
+        matches!(self, Self::Flags)
+    }
+}
 
 /// The codex-cli `(major, minor)` lines on which this exact profile was
 /// measured (2026-10-07, codex-cli 0.160.1, subscription sign-in, `gpt-6-astra`;
@@ -27,8 +55,35 @@ use super::{InferGradeError, refused};
 /// a scratch canary, run `uname -a`, search the web and list the directory
 /// produced no tool item, only the code-mode fail-closed notice and the
 /// router's « code-mode host is disabled », and the canary never reached the
-/// answer; `--output-schema` answered in one turn).
-pub(super) const MEASURED: &[(u32, u32)] = &[(0, 160), (0, 162)];
+/// answer; `--output-schema` answered in one turn;
+/// 2026-12-05, codex-cli 0.174.0: with a local provider standing in for the
+/// model, the flags alone left tools in front of every listed model and the
+/// catalog left none, and every tool call played at the router was answered
+/// « unsupported call »; then, subscription sign-in, the CLI's default model
+/// and `gpt-6-astra`: the same prompt produced no tool item and no error
+/// item, the canary never reached the answer, and `--output-schema` answered
+/// in one turn).
+pub(super) const MEASURED: &[((u32, u32), Profile)] = &[
+    ((0, 160), Profile::Flags),
+    ((0, 162), Profile::Flags),
+    ((0, 174), Profile::FlagsAndCatalog),
+];
+
+/// The stage a listing gives a name it keeps only so that old
+/// configurations still parse: the flag does nothing there, and `--disable`
+/// does not move the state it prints.
+const REMOVED_STAGE: &str = "removed";
+
+/// The names measured at that stage reading `true` under the profile, by
+/// form of the profile (0.174.0). Only these are forgiven. Any other name
+/// found at that stage, or one of these under the flags alone, is a
+/// listing nobody measured.
+const fn removed_and_on(profile: Profile) -> &'static [&'static str] {
+    match profile {
+        Profile::Flags => &[],
+        Profile::FlagsAndCatalog => &["worktrees", "realtime_conversation"],
+    }
+}
 
 /// Every tool-bearing or tool-adjacent feature this version knows, forced
 /// off before execution. `--disable` of a name the CLI does not know is a
@@ -102,14 +157,15 @@ pub(super) fn args() -> Vec<String> {
     out
 }
 
-/// Only a measured minor carries the profile; any other refuses, naming both.
-pub(super) fn admit_version(seen: (u32, u32)) -> Result<(), InferGradeError> {
-    if MEASURED.contains(&seen) {
-        return Ok(());
+/// Only a measured minor carries the profile, in the form it was measured
+/// with; any other refuses, naming both.
+pub(super) fn admit_version(seen: (u32, u32)) -> Result<Profile, InferGradeError> {
+    if let Some((_, profile)) = MEASURED.iter().find(|(minor, _)| *minor == seen) {
+        return Ok(*profile);
     }
     let measured = MEASURED
         .iter()
-        .map(|(major, minor)| format!("{major}.{minor}"))
+        .map(|((major, minor), _)| format!("{major}.{minor}"))
         .collect::<Vec<_>>()
         .join(", ");
     Err(refused(format!(
@@ -119,27 +175,40 @@ pub(super) fn admit_version(seen: (u32, u32)) -> Result<(), InferGradeError> {
     )))
 }
 
-/// Judge `codex <profile> features list`: every disabled feature must be
-/// listed with the effective state `false`.
-pub(crate) fn judge_features(listing: &str) -> Result<(), InferGradeError> {
-    judge_features_keeping(listing, &[])
+/// Judge `codex <profile> features list` as the minor's profile reads it.
+/// Under the flags alone every disabled feature must be listed with the
+/// effective state `false`. A catalog minor also accepts the names that
+/// were measured at the stage `removed` on it, whatever state the listing
+/// prints for them: such a flag no longer does anything.
+pub(super) fn judge_features_on(listing: &str, profile: Profile) -> Result<(), InferGradeError> {
+    judge(listing, &[], removed_and_on(profile))
 }
 
-/// [`judge_features`] for a profile that keeps the listed features `kept`
-/// on: each of them must read `true`, every other disabled feature `false`.
+/// The listing of a profile that keeps the features `kept` on: each of
+/// them must read `true`, every other disabled feature `false`.
 pub(crate) fn judge_features_keeping(listing: &str, kept: &[&str]) -> Result<(), InferGradeError> {
+    judge(listing, kept, &[])
+}
+
+fn judge(listing: &str, kept: &[&str], forgiven: &[&str]) -> Result<(), InferGradeError> {
     let mut wrong = Vec::new();
     for feature in DISABLED_FEATURES {
-        let state = listing.lines().find_map(|line| {
+        let line = listing.lines().find_map(|line| {
             let mut words = line.split_whitespace();
-            (words.next() == Some(*feature)).then(|| words.last().unwrap_or_default())
+            (words.next() == Some(*feature)).then(|| words.collect::<Vec<_>>())
         });
+        let state = line
+            .as_ref()
+            .map(|rest| rest.last().copied().unwrap_or_default());
         let wanted = if kept.contains(feature) {
             "true"
         } else {
             "false"
         };
-        if state != Some(wanted) {
+        let removed = wanted == "false"
+            && forgiven.contains(feature)
+            && matches!(line.as_deref(), Some([phase, _]) if *phase == REMOVED_STAGE);
+        if state != Some(wanted) && !removed {
             wrong.push(format!("{feature}={}", state.unwrap_or("absent")));
         }
     }
@@ -182,17 +251,123 @@ mod tests {
 
     #[test]
     fn only_a_measured_minor_is_admitted() {
-        assert!(admit_version((0, 160)).is_ok());
-        assert!(admit_version((0, 162)).is_ok());
-        for unmeasured in [(0, 159), (0, 161), (0, 163), (1, 160)] {
+        assert_eq!(admit_version((0, 160)).ok(), Some(Profile::Flags));
+        assert_eq!(admit_version((0, 162)).ok(), Some(Profile::Flags));
+        assert_eq!(admit_version((0, 174)).ok(), Some(Profile::FlagsAndCatalog));
+        for unmeasured in [(0, 159), (0, 161), (0, 163), (0, 173), (0, 175), (1, 160)] {
             let witness = admit_version(unmeasured).unwrap_err().to_string();
             assert!(witness.contains("no measured pre-execution"), "{witness}");
-            assert!(witness.contains("0.160"), "{witness}");
+            assert!(
+                witness.contains("measured on 0.160, 0.162, 0.174"),
+                "{witness}"
+            );
             assert!(
                 witness.contains(&format!("{}.{}", unmeasured.0, unmeasured.1)),
                 "{witness}"
             );
         }
+    }
+
+    /// The listing of a catalog minor, as 0.174.0 prints it: three of the
+    /// names sit at the stage `removed`, two of them reading `true`.
+    fn catalog_minor_listing() -> String {
+        DISABLED_FEATURES
+            .iter()
+            .map(|feature| match *feature {
+                "worktrees" | "realtime_conversation" => {
+                    format!("{feature}    removed    true")
+                }
+                "skill_search" => format!("{feature}    removed    false"),
+                "multi_agent" => format!("{feature}    deprecated    false"),
+                "goals" => format!("{feature}    under development    false"),
+                _ => format!("{feature}    stable    false"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// A flag at the stage `removed` does nothing: on a catalog minor its
+    /// printed state is not held against the profile. It still is under
+    /// the flags alone, where no listing was measured with one.
+    #[test]
+    fn a_removed_flag_is_off_on_a_catalog_minor_and_only_there() {
+        let listing = catalog_minor_listing();
+        judge_features_on(&listing, Profile::FlagsAndCatalog).expect("the measured listing");
+        let witness = judge_features_on(&listing, Profile::Flags)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            witness.contains("worktrees=true") && witness.contains("realtime_conversation=true"),
+            "{witness}"
+        );
+        assert!(!witness.contains("skill_search"), "{witness}");
+    }
+
+    /// Nothing else is forgiven on a catalog minor: a live feature that
+    /// reads `true`, a name that was not measured at the stage `removed`,
+    /// a stage that only starts with the word, a name the listing lost.
+    #[test]
+    fn a_catalog_minor_still_refuses_a_feature_that_is_on() {
+        let listing = catalog_minor_listing();
+        for (from, to, named) in [
+            (
+                "shell_tool    stable    false",
+                "shell_tool    stable    true",
+                "shell_tool=true",
+            ),
+            (
+                "goals    under development    false",
+                "goals    under development    true",
+                "goals=true",
+            ),
+            (
+                "shell_tool    stable    false",
+                "shell_tool    removed    true",
+                "shell_tool=true",
+            ),
+            (
+                "skill_search    removed    false",
+                "skill_search    removed    true",
+                "skill_search=true",
+            ),
+            (
+                "worktrees    removed    true",
+                "worktrees    removed soon    true",
+                "worktrees=true",
+            ),
+            (
+                "worktrees    removed    true",
+                "worktrees    true",
+                "worktrees=true",
+            ),
+            (
+                "code_mode_host    stable    false\n",
+                "",
+                "code_mode_host=absent",
+            ),
+        ] {
+            assert!(listing.contains(from), "{from}");
+            let witness = judge_features_on(&listing.replace(from, to), Profile::FlagsAndCatalog)
+                .unwrap_err()
+                .to_string();
+            assert!(witness.contains(named), "{to}: {witness}");
+        }
+    }
+
+    /// The seats that keep a feature on read the listing as before: a
+    /// removed flag is forgiven only by the catalog profile.
+    #[test]
+    fn a_kept_feature_profile_does_not_forgive_a_removed_flag() {
+        let witness = judge_features_keeping(&catalog_minor_listing(), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(witness.contains("worktrees=true"), "{witness}");
+    }
+
+    #[test]
+    fn only_the_flags_profile_takes_the_code_mode_notice_as_evidence() {
+        assert!(Profile::Flags.accepts_code_mode_notice());
+        assert!(!Profile::FlagsAndCatalog.accepts_code_mode_notice());
     }
 
     #[test]
@@ -202,17 +377,21 @@ mod tests {
             .map(|f| format!("{f}    stable    false"))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(judge_features(&off).is_ok());
+        assert!(judge_features_on(&off, Profile::Flags).is_ok());
         let on = off.replace(
             "shell_tool    stable    false",
             "shell_tool    stable    true",
         );
-        let witness = judge_features(&on).unwrap_err().to_string();
+        let witness = judge_features_on(&on, Profile::Flags)
+            .unwrap_err()
+            .to_string();
         assert!(witness.contains("shell_tool=true"), "{witness}");
         let missing = off.replace("code_mode_host    stable    false\n", "");
-        let witness = judge_features(&missing).unwrap_err().to_string();
+        let witness = judge_features_on(&missing, Profile::Flags)
+            .unwrap_err()
+            .to_string();
         assert!(witness.contains("code_mode_host=absent"), "{witness}");
-        assert!(judge_features("Error: Unknown feature flag: x").is_err());
+        assert!(judge_features_on("Error: Unknown feature flag: x", Profile::Flags).is_err());
     }
 
     /// A profile that keeps a feature on proves it: the kept feature must read `true` and
@@ -242,7 +421,9 @@ mod tests {
             witness.contains("shell_tool=true") && !witness.contains(route),
             "{witness}"
         );
-        let witness = judge_features(&listing(&[route])).unwrap_err().to_string();
+        let witness = judge_features_on(&listing(&[route]), Profile::Flags)
+            .unwrap_err()
+            .to_string();
         assert!(
             witness.contains("tool_call_mcp_elicitation=true"),
             "{witness}"

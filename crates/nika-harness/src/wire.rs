@@ -209,12 +209,14 @@ pub fn parse_line(line: &str) -> Result<Incoming, WireError> {
                             .or_else(|| d.as_str().map(str::to_owned))
                     })
                     .or_else(|| report::quota_words(err.get("data")));
-                let message = match details {
+                // Quoted as every seat's words are: one bounded line, no path, no control
+                // character, no run that could be a key or a token.
+                let message = crate::quote::quoted(&match details {
                     Some(details) if !details.is_empty() && details != msg => {
                         format!("{msg} — {details} (jsonrpc {code})")
                     }
                     _ => format!("{msg} (jsonrpc {code})"),
-                };
+                });
                 // codex-acp names its kind under `codexErrorInfo`: a word, or an object for an
                 // upstream HTTP failure, which names none.
                 let kind = err.get("data").and_then(|d| {
@@ -1728,5 +1730,18 @@ mod tests {
             turn_failure(&login),
             Some(HarnessError::Unavailable { .. })
         ));
+    }
+
+    /// An agent's error words are quoted: the key masked, the path dropped, one line.
+    #[test]
+    fn an_agent_error_message_is_quoted_without_a_key_or_a_path() {
+        let line = r#"{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"Internal error","data":{"details":"bad key sk-ant-abcdefghijklmnopqrstuvwxyz0123\n read from /Users/someone/.claude/settings.json"}}}"#;
+        let Ok(Incoming::ErrorResponse { message, .. }) = parse_line(line) else {
+            panic!("an id+error line is an error response");
+        };
+        assert_eq!(
+            message,
+            "Internal error — bad key … read from (jsonrpc -32603)"
+        );
     }
 }

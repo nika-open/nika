@@ -503,7 +503,11 @@ pub fn judge(
     }
     let bridged = nika_dap::drift::declares_harness_access(wf) || !seated.is_empty();
     // A grant a child call holds is never dead (NIK-273): the composed report lists them.
-    let drift = nika_dap::drift::scan_composed(wf, bridged, &report.composed_calls);
+    // A check with a reader read the MCP registry and its reaches; plain check read none.
+    let reaches = judged
+        .composition
+        .then_some(report.connections.mcp_reaches.as_slice());
+    let drift = nika_dap::drift::scan_reaching(wf, bridged, &report.composed_calls, reaches);
     let harness = harness_hints(wf, &seated);
     let children = child_references(wf);
     Verdict {
@@ -934,6 +938,25 @@ mod tests {
     /// The same shape WITH something that dials, whose model is only
     /// known at run time — the access question that really is open.
     const RUN_TIME_MODEL: &str = "nika: tmpl\ninputs:\n  seat: { type: string, required: true }\ntasks:\n  think:\n    infer: { prompt: hi, max_tokens: 10, model: \"${{ inputs.seat }}\" }\n";
+
+    /// A door that reads no project file never advises removing the
+    /// `permits.net.http` entry a remote MCP call may need (#2101).
+    #[test]
+    fn a_door_without_files_makes_no_net_claim_beside_an_mcp_call() {
+        let audit = audit(
+            "nika: remote-mcp\npermits:\n  tools: [\"mcp:deepwiki/read_wiki_structure\"]\n  net:\n    http: [\"mcp.deepwiki.com\"]\ntasks:\n  structure:\n    invoke:\n      tool: mcp:deepwiki/read_wiki_structure\n      args:\n        repoName: facebook/react\n",
+        );
+        assert!(!audit.verdict.judged.composition);
+        assert!(
+            !audit
+                .verdict
+                .drift
+                .iter()
+                .any(|row| row.contains("permits.net.http")),
+            "{:?}",
+            audit.verdict.drift
+        );
+    }
 
     #[test]
     fn a_workflow_that_never_dials_is_run_ready_not_unjudged() {

@@ -139,9 +139,25 @@ pub fn scan_composed(
     bridged: bool,
     calls: &[nika_check::ComposedCall],
 ) -> Vec<String> {
+    scan_reaching(wf, bridged, calls, None)
+}
+
+/// [`scan_composed`] that also reads the remote MCP servers the tasks reach.
+/// With `Some(reaches)` (`ConnectionLane::mcp_reaches` of a check that read
+/// the project's MCP registry) the host of each one is a host the body
+/// reaches, so the `permits.net.http` entry a remote MCP call needs (02
+/// §Remote MCP servers) is never drift. With `None` (a door that read no
+/// registry) a body with an `mcp:` call makes no `permits.net.http` claim.
+#[must_use]
+pub fn scan_reaching(
+    wf: &RawWorkflow,
+    bridged: bool,
+    calls: &[nika_check::ComposedCall],
+    reaches: Option<&[nika_check::McpReach]>,
+) -> Vec<String> {
     let mut out = Vec::new();
     push_unused_declarations(wf, &UsedNames::collect(wf), &mut out);
-    push_unused_permits(wf, bridged, &held_by_calls(wf, calls), &mut out);
+    push_unused_permits(wf, bridged, &held_by_calls(wf, calls), reaches, &mut out);
     out.sort();
     out
 }
@@ -586,11 +602,32 @@ impl BodyUsage {
 /// Declared `permits:` entries no task effect can use — per category,
 /// per entry where the used set is fully static. An entry a child call
 /// holds (`held`) is used.
-fn push_unused_permits(wf: &RawWorkflow, bridged: bool, held: &Permits, out: &mut Vec<String>) {
+fn push_unused_permits(
+    wf: &RawWorkflow,
+    bridged: bool,
+    held: &Permits,
+    reaches: Option<&[nika_check::McpReach]>,
+    out: &mut Vec<String>,
+) {
     let Some(permits) = wf.permits.as_ref().map(|p| &p.value) else {
         return;
     };
-    let usage = BodyUsage::collect(wf);
+    let mut usage = BodyUsage::collect(wf);
+    match reaches {
+        // A remote MCP server's host is reached by the task that calls it.
+        Some(reaches) => {
+            for reach in reaches {
+                offer(&mut usage.hosts, url_host(&reach.endpoint));
+            }
+        }
+        // Unread registry: an `mcp:` call may reach a host this pass cannot name.
+        None => {
+            if usage.tools.iter().any(|tool| tool.starts_with("mcp:")) {
+                usage.hosts = None;
+            }
+        }
+    }
+    push_literal_star_drift(permits, out);
     // A harness bridge may judge asks against exec and fs: no claim there.
     let bridge = bridged && usage.has_bridge_agent;
     if !bridge {
@@ -636,6 +673,56 @@ fn push_exec_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &m
     }
 }
 
+/// Whether a `permits.tools` entry holds a `*` the grant matcher reads as a
+/// literal character: [`nika_cap::glob_matches`] reads one trailing `**`, or
+/// else one trailing `*`, as a glob, and any other `*` as itself.
+fn holds_literal_star(entry: &str) -> bool {
+    entry
+        .strip_suffix("**")
+        .or_else(|| entry.strip_suffix('*'))
+        .unwrap_or(entry)
+        .contains('*')
+}
+
+/// How to name the tools an entry with a literal `*` stands for. Each
+/// spelling grants no more than it says: one entry per tool, or the stated
+/// family of one server, one group or the single-segment builtins.
+fn literal_star_fix(entry: &str) -> String {
+    match entry.split_once(':') {
+        Some(("mcp", _)) => "name each server and tool it stands for (`mcp:<server>/<tool>`), or \
+             `mcp:<server>/*` for every tool of one server"
+            .to_owned(),
+        Some(("nika", path)) if path.contains('/') => "name each group and tool it stands for \
+             (`nika:<group>/<tool>`), or `nika:<group>/*` for every tool of one group"
+            .to_owned(),
+        Some(("nika", _)) => "name each builtin it stands for (`nika:<name>`), or `nika:*` for \
+             every single-segment builtin"
+            .to_owned(),
+        _ => "name each tool it stands for (`nika:<name>` or `mcp:<server>/<tool>`)".to_owned(),
+    }
+}
+
+/// The row for a `permits.tools` entry that holds a literal `*`.
+fn literal_star_row(entry: &str) -> String {
+    format!(
+        "`permits.tools` entry `{entry}` holds a `*` before its end, which the grant reads as a \
+         literal character, so it admits no tool — {}",
+        literal_star_fix(entry)
+    )
+}
+
+/// `tools:` — an entry with a `*` before its end admits no tool, whatever the
+/// body: [`nika_cap::glob_matches`] reads only a trailing `*` or `**` as a
+/// glob. The row names the entry and the spellings that reach the family.
+fn push_literal_star_drift(permits: &Permits, out: &mut Vec<String>) {
+    for entry in permits.tools.iter().flatten() {
+        if !holds_literal_star(entry) {
+            continue;
+        }
+        out.push(literal_star_row(entry));
+    }
+}
+
 /// `tools:` — per entry, through the ONE glob matcher (`nika_cap`).
 /// Silent when an agent whitelist dispatches dynamically.
 fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mut Vec<String>) {
@@ -647,7 +734,8 @@ fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &
     }
     let held_tools = held.tools.as_deref().unwrap_or_default();
     for glob in globs {
-        if !usage.tools.iter().any(|t| nika_cap::glob_matches(glob, t))
+        if !holds_literal_star(glob)
+            && !usage.tools.iter().any(|t| nika_cap::glob_matches(glob, t))
             && !held_tools.contains(glob)
         {
             out.push(format!(
@@ -801,6 +889,89 @@ mod tests {
     fn drifted(yaml: &str) -> Vec<String> {
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
         scan(&wf)
+    }
+
+    /// A `*` before the end of a `permits.tools` entry is a literal character:
+    /// the entry admits no tool, the row says so once with the spellings that
+    /// reach the family, and an agent whitelist does not hide it.
+    #[test]
+    fn a_tools_entry_with_a_star_before_its_end_admits_no_tool() {
+        let invoke = "    invoke:\n      tool: mcp:files/read\n";
+        let agent = "    agent:\n      prompt: go\n      tools: [\"nika:read\"]\n";
+        let mcp_family = "name each server and tool it stands for (`mcp:<server>/<tool>`), or \
+                          `mcp:<server>/*` for every tool of one server";
+        for (entry, body, fix) in [
+            ("mcp:*/*", invoke, mcp_family.to_owned()),
+            ("mcp:files/***", invoke, mcp_family.to_owned()),
+            (
+                "nika:*/recall",
+                agent,
+                "name each group and tool it stands for (`nika:<group>/<tool>`), or \
+                 `nika:<group>/*` for every tool of one group"
+                    .to_owned(),
+            ),
+            (
+                "nika:re*d",
+                agent,
+                "name each builtin it stands for (`nika:<name>`), or `nika:*` for every \
+                 single-segment builtin"
+                    .to_owned(),
+            ),
+        ] {
+            let rows = drifted(&format!(
+                "nika: literal-star\npermits:\n  tools: [\"{entry}\", \"nika:read\"]\ntasks:\n  t:\n{body}"
+            ));
+            let named: Vec<&String> = rows
+                .iter()
+                .filter(|r| r.contains(&format!("`{entry}`")))
+                .collect();
+            let expected = format!(
+                "`permits.tools` entry `{entry}` holds a `*` before its end, which the grant \
+                 reads as a literal character, so it admits no tool — {fix}"
+            );
+            assert_eq!(named, vec![&expected], "{rows:?}");
+        }
+        assert_eq!(
+            literal_star_fix("***"),
+            "name each tool it stands for (`nika:<name>` or `mcp:<server>/<tool>`)"
+        );
+        for flagged in ["***", "mcp:files/***", "mcp:*/*", "*:read"] {
+            assert!(holds_literal_star(flagged), "{flagged}");
+        }
+        for clean in ["mcp:**", "mcp:files/*", "nika:*", "**", "*"] {
+            assert!(!holds_literal_star(clean), "{clean}");
+        }
+    }
+
+    /// The `permits.net.http` entry a remote MCP server needs is a use: the
+    /// host of the server a task reaches counts, and an entry for another
+    /// host is still drift.
+    #[test]
+    fn a_remote_mcp_server_host_is_a_host_the_body_reaches() {
+        let yaml = "nika: remote-mcp\npermits:\n  tools: [\"mcp:deepwiki/read_wiki_structure\"]\n  net:\n    http: [\"mcp.deepwiki.com\", \"api.example.com\"]\ntasks:\n  structure:\n    invoke:\n      tool: mcp:deepwiki/read_wiki_structure\n      args:\n        repoName: facebook/react\n";
+        let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        let reach =
+            nika_check::McpReach::new("structure", "deepwiki", "https://mcp.deepwiki.com/mcp");
+        let unused = |host: &str| {
+            format!(
+                "`permits.net.http` entry `{host}` matches no host the body reaches \
+                 — remove the entry"
+            )
+        };
+        assert_eq!(
+            scan_reaching(&wf, false, &[], Some(&[reach])),
+            vec![unused("api.example.com")]
+        );
+        assert_eq!(
+            scan_reaching(&wf, false, &[], Some(&[])),
+            vec![unused("api.example.com"), unused("mcp.deepwiki.com")],
+            "a read registry with no remote reach leaves the body's own hosts"
+        );
+        assert_eq!(
+            scan(&wf),
+            Vec::<String>::new(),
+            "an unread registry makes no net.http claim beside an `mcp:` call"
+        );
     }
 
     // ─── namespace declarations (vars · env · secrets) ───────────────

@@ -162,7 +162,7 @@ patterns:
 - glob: "crates/**"
   class: authored
   match_count: 716
-  aggregate_sha256: 267937d9f04290cdac3b3e8dc960b696b34cb7fdc2dbbd4d72d62c82964ce022
+  aggregate_sha256: a01092a1eee29e4802831d5f40f53bef44db67f64b45bb1f80de1a3ec3ba843f
   evidence: "the remaining crate surface — Cargo.toml manifests · build.rs · benches · READMEs · hand-curated data catalogs (llm-providers · mcp-servers · embeddings · model-capabilities, probed daily by catalog-verify.yml); the pricing snapshot is excepted in files:"
   note: "scripts/sync-pack.sh is the ONE vendoring lane; the divergent crate-local duplicate was retired"
 - glob: "fuzz/**"

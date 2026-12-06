@@ -22,7 +22,18 @@
 # manifest cannot hide, it is author-fixable at the moment it appears,
 # and it is the reason the manifest exists at all.
 #
-# Exit: 0 the commit may proceed · 1 a coverage hole the author must fix.
+# AN AUTHORED PULL REQUEST NEVER CARRIES THE MANIFEST (2026-12-06). GitHub
+# ignores the `merge=ours` driver below, so two pull requests that both stage
+# estate.yaml conflict the moment one of them merges, and each repair costs a
+# full gate. Release prep stages it and says so with NIKA_ESTATE_WRITE=1
+# (RELEASING.md step 3); the spec-pin-heal and clients-resync bots write it in
+# their own heal pull requests, in Actions, where this hook does not run. A
+# staged copy also passes when it equals the merged-in branch's during a merge,
+# or the fork point's: that is the repair taking the manifest back out of a
+# pull request.
+#
+# Exit: 0 the commit may proceed · 1 a coverage hole the author must fix, or
+# a staged manifest outside release prep.
 set -uo pipefail
 
 # Self-installing. `.gitattributes` marks estate.yaml `merge=ours`, and
@@ -34,6 +45,26 @@ if [ "$(git config --get merge.ours.driver 2>/dev/null)" != "true" ]; then
   git config merge.ours.driver true 2>/dev/null || true
 fi
 
+staged_manifest_allowed() {
+  [ -z "$(git diff --cached --name-only -- estate.yaml)" ] && return 0
+  [ "${NIKA_ESTATE_WRITE:-}" = "1" ] && return 0
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
+    && git diff --cached --quiet MERGE_HEAD -- estate.yaml; then
+    return 0
+  fi
+  local fork
+  fork="$(git merge-base HEAD origin/main 2>/dev/null)" || fork=""
+  [ -n "$fork" ] && git diff --cached --quiet "$fork" -- estate.yaml
+}
+if ! staged_manifest_allowed; then
+  printf 'estate: estate.yaml is staged, and an authored pull request never carries it.\n' >&2
+  printf '  Unstage it: git restore --staged estate.yaml && git restore estate.yaml\n' >&2
+  printf '  In an open pull request, restore it from the merge base in a new commit:\n' >&2
+  # shellcheck disable=SC2016 # the command is shown, never run here
+  printf '    git checkout "$(git merge-base HEAD origin/main)" -- estate.yaml\n' >&2
+  printf '  Release prep stages it with NIKA_ESTATE_WRITE=1 (RELEASING.md step 3).\n' >&2
+  exit 1
+fi
 out="$(python3 scripts/estate.py --check 2>&1)"
 rc=$?
 
@@ -46,8 +77,8 @@ case "$rc" in
     printf 'estate: the manifest is behind the tree (freshness only).\n' >&2
     printf '  Nothing to do — it is regenerated and PROVEN at tag time\n' >&2
     printf '  (RELEASING.md step 2 · release.yml refuses a tag whose\n' >&2
-    printf '  manifest does not match). Run `python3 scripts/estate.py\n' >&2
-    printf '  --write` yourself only if you WANT this commit to carry it.\n' >&2
+    printf '  manifest does not match). An authored commit does not carry\n' >&2
+    printf '  it: release prep regenerates it (RELEASING.md step 3).\n' >&2
     exit 0
     ;;
   3)

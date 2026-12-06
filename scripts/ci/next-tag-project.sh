@@ -201,7 +201,7 @@ if [ -f "$ENGINE/estate.yaml" ] && [ -f "$ENGINE/scripts/estate.py" ]; then
   if ! (cd "$ENGINE" && python3 scripts/estate.py --check >/dev/null 2>&1); then
     ESTATE_STALE=1
     UNPROVEN=$((UNPROVEN + 1))
-    UNPROVEN_ROWS="${UNPROVEN_ROWS}estate.yaml does not describe the tree · python3 scripts/estate.py --write && git add estate.yaml · in the LAST commit before the tag"$'\n'
+    UNPROVEN_ROWS="${UNPROVEN_ROWS}estate.yaml does not describe the tree · python3 scripts/estate.py --write && git add estate.yaml && NIKA_ESTATE_WRITE=1 git commit · in the LAST commit before the tag"$'\n'
   fi
 fi
 

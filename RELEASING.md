@@ -82,7 +82,14 @@ without an explicit operator decision.
 
    ```sh
    python3 scripts/estate.py --write && git add estate.yaml
+   NIKA_ESTATE_WRITE=1 git commit   # the pre-commit hook refuses a staged manifest without it
    ```
+
+   This is the one authored commit that carries the manifest: an authored
+   pull request never stages `estate.yaml`, since GitHub ignores its
+   `merge=ours` driver and two pull requests carrying it conflict as soon as
+   one merges. The spec-pin-heal and clients-resync bots write it in their
+   own heal pull requests.
 
    The manifest is a WHOLE-TREE projection, so requiring it per-commit made
    every pair of concurrent branches collide on a file neither had edited —

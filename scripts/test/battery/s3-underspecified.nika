@@ -26,5 +26,4 @@ tasks:
 outputs:
   note:
     value: ${{ tasks.note.output }}
-    type: object
     description: "any object — the ADR-098 fallback path"

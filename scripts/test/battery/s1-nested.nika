@@ -36,5 +36,4 @@ tasks:
 outputs:
   profile:
     value: ${{ tasks.subject.output }}
-    type: object
     description: "the schema-validated profile"

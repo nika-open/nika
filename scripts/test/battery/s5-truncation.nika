@@ -31,5 +31,4 @@ tasks:
 outputs:
   bio:
     value: ${{ tasks.bio.output }}
-    type: object
     description: "never reached — the task fails on truncation"

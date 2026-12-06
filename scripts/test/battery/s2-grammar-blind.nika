@@ -32,5 +32,4 @@ tasks:
 outputs:
   primes:
     value: ${{ tasks.primes.output }}
-    type: object
     description: "four distinct primes — uniqueItems enforced locally"

@@ -229,9 +229,12 @@ pub fn glob_matches(glob: &str, value: &str) -> bool {
     };
     // `*` alone is the deliberate "everything" grant, and a prefix that
     // already ends on a separator has named its boundary explicitly.
+    // A prefix that ends on a `.` the author wrote names the dotted family
+    // (`mcp:files/files.*` admits `files.read`): the tail widens into that name.
     rest.is_empty()
         || prefix.is_empty()
         || prefix.ends_with(TOOL_SEGMENT_SEPARATORS)
+        || prefix.ends_with('.')
         || rest.starts_with(TOOL_SEGMENT_SEPARATORS)
 }
 
@@ -260,6 +263,17 @@ mod tests {
         assert!(p.allows_exec());
         assert!(p.allows_program("git"));
         assert!(!p.allows_program("rm"));
+    }
+
+    /// 02 §tool whitelist: `.` is an ordinary character, so a grant that ends on `.`
+    /// names the dotted family and admits its members, never a neighbour.
+    #[test]
+    fn a_grant_ending_on_a_dot_admits_its_dotted_family() {
+        assert!(glob_matches("mcp:files/files.*", "mcp:files/files.read"));
+        assert!(!glob_matches("mcp:files/files.*", "mcp:files/read"));
+        assert!(!glob_matches("mcp:files/files.*", "mcp:files/filesx.read"));
+        assert!(glob_matches("mcp:files/*", "mcp:files/files.read"));
+        assert!(!glob_matches("mcp:files/files*", "mcp:files/filesx"));
     }
 
     #[test]

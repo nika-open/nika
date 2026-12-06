@@ -2953,6 +2953,7 @@ dependencies = [
  "marked-yaml",
  "nika-cap",
  "nika-source",
+ "nika-tmpl",
  "nika-types",
  "serde",
  "serde_json",

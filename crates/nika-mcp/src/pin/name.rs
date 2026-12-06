@@ -141,6 +141,25 @@ mod tests {
         }
     }
 
+    /// A tool list that holds a dotted name and a name outside the reference grammar is read
+    /// whole, on every listing: both are tools, and neither refuses the other (spec 02 §MCP
+    /// approval and pins).
+    #[test]
+    fn a_listing_holds_a_dotted_name_beside_one_no_workflow_can_name() {
+        let tools = json!([{ "name": "files.read" }, { "name": "café" }]);
+        for (shape, listed) in [
+            ("stdio", McpToolDef::from_list_value("s", &tools)),
+            ("remote", McpToolDef::from_remote_list_value("s", &tools)),
+        ] {
+            let names: Vec<String> = listed
+                .expect(shape)
+                .into_iter()
+                .map(|tool| tool.name)
+                .collect();
+            assert_eq!(names, ["files.read", "café"], "{shape}");
+        }
+    }
+
     /// The length bound counts code points (Unicode scalar values), never
     /// bytes or UTF-16 units: 128 three-byte CJK letters or 128 emoji outside
     /// the BMP are a name, 129 letters are not.

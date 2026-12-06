@@ -2124,6 +2124,7 @@ pub nika_vocab::tool_ref::ToolRefDefect::ControlChar
 pub nika_vocab::tool_ref::ToolRefDefect::EmptyPath
 pub nika_vocab::tool_ref::ToolRefDefect::ExtraColon
 pub nika_vocab::tool_ref::ToolRefDefect::McpNeedsSlash
+pub nika_vocab::tool_ref::ToolRefDefect::McpToolName
 pub nika_vocab::tool_ref::ToolRefDefect::MissingNamespace
 pub nika_vocab::tool_ref::ToolRefDefect::Padding
 pub nika_vocab::tool_ref::ToolRefDefect::UnknownNamespace
@@ -2202,6 +2203,7 @@ pub unsafe fn nika_vocab::tool_ref::ToolRef<'a>::clone_to_uninit(&self, dest: *m
 impl<T> core::convert::From<T> for nika_vocab::tool_ref::ToolRef<'a>
 pub fn nika_vocab::tool_ref::ToolRef<'a>::from(t: T) -> T
 pub fn nika_vocab::tool_ref::glob_namespace(glob: &str) -> core::result::Result<core::option::Option<nika_vocab::tool_ref::ToolNamespace>, nika_vocab::tool_ref::ToolRefDefect>
+pub fn nika_vocab::tool_ref::is_mcp_tool_name(name: &str) -> bool
 pub fn nika_vocab::tool_ref::parse(tool: &str) -> core::result::Result<nika_vocab::tool_ref::ToolRef<'_>, nika_vocab::tool_ref::ToolRefDefect>
 pub mod nika_vocab::type_expr
 pub fn nika_vocab::type_expr::coerce_declared(type_expr: &serde_json::value::Value, type_names: &alloc::collections::btree::set::BTreeSet<alloc::string::String>, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>, raw: &str) -> core::result::Result<serde_json::value::Value, alloc::string::String>

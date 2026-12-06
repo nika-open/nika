@@ -704,6 +704,13 @@ pub fn compare_journals(recorded: &str, fresh: &str) -> Result<JournalComparison
     {
         warnings.push(format!("WARNING — {note}"));
     }
+    // So does a journal with frames this build could not read.
+    for note in [rec.skipped_note(recorded), new.skipped_note(fresh)]
+        .into_iter()
+        .flatten()
+    {
+        warnings.push(format!("WARNING — {note}"));
+    }
     for (label, raw) in [("recorded", &rec_raw), ("fresh", &new_raw)] {
         if let crate::chain::Verdict::Broken { line, .. } = crate::chain::walk(raw) {
             warnings.push(format!(

@@ -160,6 +160,9 @@ fn recover_events(raw: &str, label: &str) -> Result<Vec<nika_event::Event>, Stri
     if let Some(note) = &recovered.truncated_note {
         eprintln!("nika trace: {note} — rendering the recovered prefix");
     }
+    if let Some(note) = recovered.skipped_note(label) {
+        eprintln!("nika trace: {note}");
+    }
     Ok(recovered.events)
 }
 

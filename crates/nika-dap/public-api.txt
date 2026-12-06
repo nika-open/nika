@@ -1280,6 +1280,8 @@ pub nika_dap::continuation::ResumeNotice::NoKeys
 pub nika_dap::continuation::ResumeNotice::SeatChanged
 pub nika_dap::continuation::ResumeNotice::SeatChanged::declared: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::SeatChanged::recorded: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::Skipped
+pub nika_dap::continuation::ResumeNotice::Skipped::note: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::SourceChanged
 pub nika_dap::continuation::ResumeNotice::Truncated
 pub nika_dap::continuation::ResumeNotice::Truncated::note: alloc::string::String
@@ -3797,9 +3799,12 @@ impl<T> typenum::type_operators::Same for nika_dap::recover::RecoverError
 pub type nika_dap::recover::RecoverError::Output = T
 #[non_exhaustive] pub struct nika_dap::recover::RecoveredTrace
 pub nika_dap::recover::RecoveredTrace::events: alloc::vec::Vec<nika_event::event::Event>
+pub nika_dap::recover::RecoveredTrace::skipped_kinds: alloc::collections::btree::map::BTreeMap<alloc::string::String, usize>
 pub nika_dap::recover::RecoveredTrace::truncated_note: core::option::Option<alloc::string::String>
 impl nika_dap::recover::RecoveredTrace
 pub fn nika_dap::recover::RecoveredTrace::new(events: alloc::vec::Vec<nika_event::event::Event>, truncated_note: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_dap::recover::RecoveredTrace::skipped_note(&self, label: &str) -> core::option::Option<alloc::string::String>
+pub fn nika_dap::recover::RecoveredTrace::with_skipped_kinds(self, skipped_kinds: alloc::collections::btree::map::BTreeMap<alloc::string::String, usize>) -> Self
 impl core::fmt::Debug for nika_dap::recover::RecoveredTrace
 pub fn nika_dap::recover::RecoveredTrace::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_dap::recover::RecoveredTrace
@@ -3828,6 +3833,8 @@ impl<T> tracing::instrument::Instrument for nika_dap::recover::RecoveredTrace
 impl<T> tracing::instrument::WithSubscriber for nika_dap::recover::RecoveredTrace
 impl<T> typenum::type_operators::Same for nika_dap::recover::RecoveredTrace
 pub type nika_dap::recover::RecoveredTrace::Output = T
+pub const nika_dap::recover::MAX_SKIPPED_KINDS: usize
+pub const nika_dap::recover::OTHER_KINDS: &str
 pub fn nika_dap::recover::first_wire_code(detail: &str) -> core::option::Option<&str>
 pub fn nika_dap::recover::load_events(trace: &str) -> core::result::Result<alloc::vec::Vec<nika_event::event::Event>, alloc::string::String>
 pub fn nika_dap::recover::recover_events(raw: &str, label: &str) -> core::result::Result<nika_dap::recover::RecoveredTrace, nika_dap::recover::RecoverError>
@@ -5232,6 +5239,7 @@ pub mod nika_dap::store
 pub nika_dap::store::DoubtWhy::ConflictingIdentity
 pub nika_dap::store::DoubtWhy::NoOpeningFrame
 pub nika_dap::store::DoubtWhy::NoRunIdentity
+pub nika_dap::store::DoubtWhy::SkippedFrames(alloc::string::String)
 pub nika_dap::store::DoubtWhy::TornSuffix(alloc::string::String)
 impl core::clone::Clone for nika_dap::store::DoubtWhy
 pub fn nika_dap::store::DoubtWhy::clone(&self) -> nika_dap::store::DoubtWhy

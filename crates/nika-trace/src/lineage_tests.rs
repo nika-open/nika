@@ -513,6 +513,36 @@ fn u2_a_torn_continuation_never_settles() {
     );
 }
 
+/// U2b · LN12's settled chain, its continuation carrying one whole frame of a kind this build does
+/// not read: the store names the skip in its own words, and the chain no longer settles.
+#[test]
+fn u2b_a_continuation_with_an_unread_frame_never_settles() {
+    let dir = store("u2b");
+    let mut lines = S1_COMPLETED.1.lines();
+    let first = lines.next().expect("an opening frame");
+    let mut unread: serde_json::Value = serde_json::from_str(first).expect("a frame");
+    unread["kind"] = serde_json::Value::String("a_later_kind".to_owned());
+    let mut body = format!("{first}\n{unread}\n");
+    for line in lines {
+        body.push_str(line);
+        body.push('\n');
+    }
+    let paths = stage(&dir, &[S1_PAUSED, (S1_COMPLETED.0, &body)]);
+    let note = format!(
+        "{}: 1 frame(s) of a kind this build does not read were skipped (a_later_kind ×1)",
+        S1_COMPLETED.0
+    );
+    assert!(
+        matches!(
+            reasons(&lineage_of(&dir, &paths[0])),
+            [Undecided::Doubtful { path, why: DoubtWhy::SkippedFrames(said) }]
+                if path == &paths[1] && said == &note
+        ),
+        "{:?}",
+        lineage_of(&dir, &paths[0])
+    );
+}
+
 /// U3 · an unrelated torn journal (its link names no run of this lineage)
 /// does not block; the survey still says its doubt.
 #[test]

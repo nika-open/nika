@@ -618,10 +618,12 @@ fn composed_runtime(
                 // F-P13 · the input origins (NEP-0014 law 2), journaled on the boot manifest.
                 .with_input_origins(origins)
                 .with_max_cost_usd(max_cost_usd)
-                // #1575 · the MCP plane: `mcp:<server>/<tool>` resolves against
-                // the project registry + approved pins (run lane only) at the ONE root.
+                // #1575 · the MCP plane: `mcp:<server>/<tool>` resolves against the project
+                // registry + approved pins (run lane only) at the ONE root, each server reached
+                // only while its approval is on record under the home the run holds under.
                 .with_mcp_plane(nika_mcp::dispatch::run_plane(
                     execution_adapter::mcp_project_root(),
+                    world.driver.guard_home().cloned(),
                 ))
                 // ADR-099 rider — ALWAYS armed: a blocked `nika:prompt`
                 // pauses durably on EVERY lane; the old `json ||
@@ -646,28 +648,36 @@ fn composed_runtime(
                 // D-2026-08-04-N1 · the `--access` pin: unsatisfied refuses BEFORE the prologue.
                 .with_access_pin(plan.pin.clone())
                 .with_boot_access_fields(boot_access);
-            // One Door · wave 1: the runtime EXECUTES the frozen plan —
-            // the seat comes from it (never from the pin's spelling), the
-            // admission belt judges it, every lane routes by it.
-            let rt = match rt.with_access_plan(plan.clone()) {
-                Ok(rt) => rt,
-                Err(e) => {
-                    return Err(epilogue::env_refusal(
-                        &format!("environment: {e}"),
-                        output_json,
-                    ));
-                }
-            };
-            Ok(match resume_plan {
-                Some(plan) => rt.with_resume_plan(plan),
-                None => rt,
-            })
+            with_frozen_plan(rt, plan, resume_plan, output_json)
         }
         Err(e) => Err(epilogue::env_refusal(
             &format!("environment: {e}"),
             output_json,
         )),
     }
+}
+
+/// `rt` executing the frozen `plan` (One Door · wave 1: the seat comes from
+/// it, never from the pin's spelling, the admission belt judges it, every
+/// lane routes by it), then continuing the leg `resume_plan` names, when a
+/// `--resume` folded one.
+///
+/// # Errors
+///
+/// The ENV-class refusal of a plan whose seat cannot be built, printed and
+/// enveloped here.
+fn with_frozen_plan(
+    rt: AuthorizedRuntime,
+    plan: &nika_providers::ExecutionAccessPlan,
+    resume_plan: Option<nika_runtime::resume::ResumePlan>,
+    output_json: bool,
+) -> Result<AuthorizedRuntime, u8> {
+    let rt = (rt.with_access_plan(plan.clone()))
+        .map_err(|e| epilogue::env_refusal(&format!("environment: {e}"), output_json))?;
+    Ok(match resume_plan {
+        Some(plan) => rt.with_resume_plan(plan),
+        None => rt,
+    })
 }
 
 /// The run's runtime config. F-P3 · the `run:` declaration rides the SAME
@@ -1454,7 +1464,9 @@ async fn drive(
 /// envelope: the launch refusals (a missing input · the `--access` gate
 /// D-2026-08-04-N1), and a project or MCP state file that changed while a run
 /// ran that a schedule breach ended (NIKA-1713; every terminal frame settles
-/// the same code instead, with the same exit: [`guarded_file_changed`]).
+/// the same code instead, with the same exit: [`guarded_file_changed`]), or a
+/// project file still as a refused run held it (the same code, before any
+/// event).
 fn operator_can_fix(err: &RuntimeError) -> bool {
     matches!(
         err,

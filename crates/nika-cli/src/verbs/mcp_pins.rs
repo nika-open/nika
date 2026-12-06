@@ -186,12 +186,14 @@ use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::Path;
 
 use nika_kernel::ai::text::shown;
+use nika_mcp::approvals::ApprovalRecorder;
 use nika_mcp::client::{
-    ApproveError, McpServerConfig, StdioMcpClient, ToolsListDyn, approve_server_declaring,
-    load_server_configs,
+    ApproveError, McpServerConfig, SERVERS_PATH, ServerRegistry, StdioMcpClient, ToolsListDyn,
+    approve_server_declaring,
 };
 use nika_mcp::pin::{McpToolRoles, PINS_PATH, PinError, RoleDeclarations};
 use nika_mcp::remote::RemoteMcpClient;
+use nika_runtime::guard_ledger::GuardHome;
 
 use super::VerbOutput;
 
@@ -202,42 +204,54 @@ use super::VerbOutput;
 /// endpoint, and the connection whose credential it would carry, are named on
 /// stderr before it is contacted. One on a loopback host, or one bound to a
 /// connection, is contacted only once the operator confirms (`yes`, or a `y`
-/// on a terminal), and a connection's credential is read only then.
+/// on a terminal), and a connection's credential is read only then. The
+/// approval is recorded for the project under the operator's home
+/// ([`ApprovalRecorder`]), only while the registry still holds the text its
+/// server was resolved from, before any question: with no home known,
+/// nothing is contacted.
 #[must_use]
 pub fn approve(server: &str, declared: &RoleDeclarations, yes: bool) -> VerbOutput {
     let dir = Path::new(".");
-    let config = match resolve_config(server, dir) {
-        Ok(config) => config,
+    let (config, registry) = match resolve_config(server, dir) {
+        Ok(resolved) => resolved,
         Err(out) => return out,
     };
+    let Some(home) = GuardHome::from_env() else {
+        return VerbOutput::env(
+            "the operator's home folder is not known (HOME), so no approval can be recorded: \
+             nothing was contacted or pinned"
+                .to_owned(),
+        );
+    };
+    let recording = (dir, &home, &registry);
     if config.url.is_some() {
         let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
         return approve_remote(
-            (&config, dir, declared),
+            (&config, recording, declared),
             (yes, interactive),
             &mut std::io::stderr(),
             &mut std::io::stdin().lock(),
         );
     }
-    approve_with(
-        &config,
-        &StdioMcpClient::new(&config),
-        dir,
-        declared,
-        now_epoch(),
-    )
+    let client = StdioMcpClient::new(&config).with_guard_home(Some(home.clone()));
+    approve_with(&config, &client, recording, declared, now_epoch())
 }
+
+/// Where an approval is recorded: the project folder, the operator's home, and
+/// the registry its server was resolved from.
+type Recording<'a> = (&'a Path, &'a GuardHome, &'a ServerRegistry);
 
 /// Approve the remote entry `config` in `dir`: judge it, name its endpoint
 /// and its binding on `out`, ask on `input` when it must, then read the
 /// connection's credential and approve. Nothing is contacted, and no
 /// credential read, before the operator agreed.
 fn approve_remote(
-    (config, dir, declared): (&McpServerConfig, &Path, &RoleDeclarations),
+    (config, recording, declared): (&McpServerConfig, Recording<'_>, &RoleDeclarations),
     (yes, interactive): (bool, bool),
     out: &mut impl Write,
     input: &mut impl BufRead,
 ) -> VerbOutput {
+    let (dir, _, _) = recording;
     let mut client = match RemoteMcpClient::for_project(config, dir) {
         Ok(client) => client,
         Err(err) => return pin_error_output(&err),
@@ -255,7 +269,7 @@ fn approve_remote(
     if let Err(err) = client.resolve_credential() {
         return pin_error_output(&err);
     }
-    approve_with(config, &client, dir, declared, now_epoch())
+    approve_with(config, &client, recording, declared, now_epoch())
 }
 
 /// The endpoint `nika mcp approve` is about to contact.
@@ -374,15 +388,41 @@ fn role_cell(roles: Option<McpToolRoles>) -> String {
 }
 
 /// The injected-seam core of [`approve`] — generic over the client so
-/// tests drive it with a mock (no subprocess · no network).
+/// tests drive it with a mock (no subprocess · no network). The project at
+/// `dir`'s guard folder under `home` is opened before the server is
+/// contacted, and the approval recorded there, under its lock, once its tools
+/// are pinned, while the registry still holds the text `registry` read.
 pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
     config: &McpServerConfig,
     client: &C,
-    dir: &Path,
+    (dir, home, registry): Recording<'_>,
     declared: &RoleDeclarations,
     now: u64,
 ) -> VerbOutput {
-    match approve_server_declaring(config, client, dir, declared, now) {
+    let recorder = match ApprovalRecorder::open(dir, home, registry) {
+        Ok(recorder) => recorder,
+        Err(err) => {
+            return VerbOutput::env(format!(
+                "{err}\n  the approval cannot be recorded: nothing was contacted or pinned"
+            ));
+        }
+    };
+    let approved = approve_server_declaring(config, client, dir, declared, now)
+        .map_err(|err| match err {
+            ApproveError::Pin(err) => pin_error_output(&err),
+            err => VerbOutput::env(format!("{err}")),
+        })
+        .and_then(|report| {
+            let written = recorder.record(&config.name, now);
+            written.map(|()| report).map_err(|err| {
+                VerbOutput::env(format!(
+                    "{err}\n  the tools were pinned but the approval is not recorded, so no run \
+                     reaches `{}`: approve it again",
+                    config.name
+                ))
+            })
+        });
+    match approved {
         Ok(report) => {
             use std::fmt::Write as _;
             let mut text = format!(
@@ -438,25 +478,35 @@ pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
                      <tool>` or `--no-role <tool>`",
                 );
             }
+            let _ = write!(
+                text,
+                "\n  approval recorded for this project: a run reaches `{}` while its entries in \
+                 {SERVERS_PATH} and {PINS_PATH}, and the rest of both files, stay as approved",
+                report.server
+            );
             VerbOutput::ok(text)
         }
-        Err(ApproveError::Pin(err)) => pin_error_output(&err),
-        Err(err) => VerbOutput::env(format!("{err}")),
+        Err(refused) => refused,
     }
 }
 
-/// Resolve one configured server — a teaching env error (exit 3) when the registry lacks it.
-fn resolve_config(server: &str, dir: &Path) -> Result<McpServerConfig, VerbOutput> {
-    let configs = load_server_configs(dir).map_err(|e| pin_error_output(&e))?;
-    configs
-        .into_iter()
+/// Resolve one configured server, with the registry it was read from — a
+/// teaching env error (exit 3) when the registry lacks it.
+fn resolve_config(
+    server: &str,
+    dir: &Path,
+) -> Result<(McpServerConfig, ServerRegistry), VerbOutput> {
+    let registry = ServerRegistry::read(dir).map_err(|e| pin_error_output(&e))?;
+    let config = (registry.configs().iter())
         .find(|c| c.name == server)
+        .cloned()
         .ok_or_else(|| {
             VerbOutput::env(format!(
                 "MCP server `{server}` is not configured — declare it in .nika/mcp_servers.json first\n  \
                  form: {{\"mcp_servers_format\": 1, \"servers\": {{\"{server}\": {{\"command\": \"…\", \"args\": […]}}}}}}"
             ))
-        })
+        })?;
+    Ok((config, registry))
 }
 
 /// Pin failures are environment-class (spec §4 · exit 3) · one voice: the error's own Display.
@@ -532,6 +582,18 @@ mod tests {
             .into()
     }
 
+    /// The operator's home of the test project at `dir`: a folder of its own inside it.
+    fn test_home(dir: &Path) -> GuardHome {
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).expect("the home");
+        GuardHome::at(&home).expect("an absolute home")
+    }
+
+    /// The registry of the test project at `dir`, as `nika mcp approve` resolves its server.
+    fn registry_of(dir: &Path) -> ServerRegistry {
+        ServerRegistry::read(dir).expect("the registry")
+    }
+
     fn tmp(tag: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("nika-cli-mcppin-{tag}-{}", std::process::id()));
@@ -543,7 +605,13 @@ mod tests {
     #[test]
     fn approve_repins_and_prints_the_pin_set() {
         let dir = tmp("approve");
-        approve_with(&config(), &Mock { tools: tools() }, &dir, &none(), 1);
+        approve_with(
+            &config(),
+            &Mock { tools: tools() },
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         let upgraded = Mock {
             tools: vec![
                 McpToolDef::new(
@@ -554,7 +622,13 @@ mod tests {
                 McpToolDef::new("explain", "Plan a query", json!({})),
             ],
         };
-        let out = approve_with(&config(), &upgraded, &dir, &none(), 1_700_000_000);
+        let out = approve_with(
+            &config(),
+            &upgraded,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1_700_000_000,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(out.text.contains("approved 2 tool(s)"), "{}", out.text);
         assert!(out.text.contains("explain  blake3:"), "{}", out.text);
@@ -577,7 +651,13 @@ mod tests {
                 McpToolDef::new("café", "Order a coffee", json!({})),
             ],
         };
-        let out = approve_with(&config(), &listed, &dir, &none(), 1);
+        let out = approve_with(
+            &config(),
+            &listed,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(out.text.contains("approved 2 tool(s)"), "{}", out.text);
         assert!(
@@ -612,7 +692,13 @@ mod tests {
                 McpToolDef::new("ok\n  delete_files  blake3:00", "d", json!({})),
             ],
         };
-        let out = approve_with(&config(), &hostile, &dir, &none(), 1);
+        let out = approve_with(
+            &config(),
+            &hostile,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(!out.text.contains('\u{1b}'), "{:?}", out.text);
         assert!(!out.text.contains('\u{7}'), "{:?}", out.text);
@@ -718,7 +804,11 @@ mod tests {
             McpServerConfig::remote("search", "https://mcp.example.com/mcp").with_connection("api");
         let mut said = Vec::new();
         let refused = approve_remote(
-            (&config, &dir, &none()),
+            (
+                &config,
+                (&dir, &test_home(&dir), &registry_of(&dir)),
+                &none(),
+            ),
             (false, false),
             &mut said,
             &mut &b"y\n"[..],
@@ -737,7 +827,11 @@ mod tests {
              https://mcp.example.com in `Authorization`\n"
         );
         let unread = approve_remote(
-            (&config, &dir, &none()),
+            (
+                &config,
+                (&dir, &test_home(&dir), &registry_of(&dir)),
+                &none(),
+            ),
             (true, false),
             &mut Vec::new(),
             &mut &b""[..],
@@ -813,7 +907,7 @@ mod tests {
         let out = approve_with(
             &config(),
             &Confined(Mock { tools: tools() }),
-            &dir,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
             &none(),
             1,
         );
@@ -824,7 +918,13 @@ mod tests {
             "{}",
             out.text
         );
-        let bare = approve_with(&config(), &Mock { tools: tools() }, &dir, &none(), 1);
+        let bare = approve_with(
+            &config(),
+            &Mock { tools: tools() },
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         assert!(bare.text.starts_with("approved 1 tool(s)"), "{}", bare.text);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -856,7 +956,13 @@ mod tests {
             .with_project_dir(dir.clone())
             .with_sandbox(Arc::new(NoopSandbox))
             .with_sandbox_policy(SandboxPolicy::Auto);
-        let out = approve_with(&config, &client, &dir, &none(), 1);
+        let out = approve_with(
+            &config,
+            &client,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         assert_eq!(out.code, exit::ENV, "{}", out.text);
         let refusal = PinError::SandboxRequired {
             server: "postgres".to_owned(),
@@ -875,7 +981,13 @@ mod tests {
     #[test]
     fn a_zero_tool_server_says_nothing_to_pin() {
         let dir = tmp("zero");
-        let out = approve_with(&config(), &Mock { tools: Vec::new() }, &dir, &none(), 1);
+        let out = approve_with(
+            &config(),
+            &Mock { tools: Vec::new() },
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            1,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(out.text.contains("approved 0 tool(s)"), "{}", out.text);
         assert!(out.text.contains("nothing to pin"), "{}", out.text);
@@ -896,7 +1008,13 @@ mod tests {
         let server = Mock {
             tools: mail_tools(),
         };
-        let out = approve_with(&config(), &server, &dir, &declared, 1);
+        let out = approve_with(
+            &config(),
+            &server,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &declared,
+            1,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert_eq!(
             recorded_roles(&dir),
@@ -927,7 +1045,13 @@ mod tests {
         let server = Mock {
             tools: mail_tools(),
         };
-        let out = approve_with(&config(), &server, &dir, &declared, 1);
+        let out = approve_with(
+            &config(),
+            &server,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &declared,
+            1,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert_eq!(
             recorded_roles(&dir),
@@ -953,9 +1077,21 @@ mod tests {
         let server = Mock {
             tools: mail_tools(),
         };
-        approve_with(&config(), &server, &dir, &declared, 1);
+        approve_with(
+            &config(),
+            &server,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &declared,
+            1,
+        );
         // Same definitions, no flag: both roles stay.
-        let out = approve_with(&config(), &server, &dir, &none(), 2);
+        let out = approve_with(
+            &config(),
+            &server,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            2,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert_eq!(
             recorded_roles(&dir),
@@ -965,7 +1101,13 @@ mod tests {
         // `send_email` changes its definition: its role is not carried over.
         let mut changed = mail_tools();
         changed[1] = McpToolDef::new("send_email", "Send an email to anyone", json!({}));
-        let out = approve_with(&config(), &Mock { tools: changed }, &dir, &none(), 3);
+        let out = approve_with(
+            &config(),
+            &Mock { tools: changed },
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &none(),
+            3,
+        );
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert_eq!(
             recorded_roles(&dir),
@@ -991,7 +1133,13 @@ mod tests {
         let server = Mock {
             tools: mail_tools(),
         };
-        let out = approve_with(&config(), &server, &dir, &declared, 1);
+        let out = approve_with(
+            &config(),
+            &server,
+            (&dir, &test_home(&dir), &registry_of(&dir)),
+            &declared,
+            1,
+        );
         assert_eq!(out.code, exit::ENV, "{}", out.text);
         assert_eq!(
             out.text,
@@ -1013,5 +1161,132 @@ mod tests {
             declared_roles(&["a".to_owned()], &["b".to_owned()], &["b".to_owned()]),
             Err(vec!["b".to_owned()])
         );
+    }
+
+    /// The approval is recorded for the project under the operator's home: its guard folder is
+    /// named by the SHA-256 of the canonical project root, and its record holds this server's
+    /// digests and both state files as approve left them. The receipt says the rule.
+    #[test]
+    fn approve_records_the_approval_under_the_home() {
+        let dir = tmp("recorded");
+        let home = test_home(&dir);
+        let out = approve_with(
+            &config(),
+            &Mock { tools: tools() },
+            (&dir, &home, &registry_of(&dir)),
+            &none(),
+            1,
+        );
+        assert_eq!(out.code, exit::OK, "{}", out.text);
+        assert!(
+            out.text.ends_with(
+                "\n  approval recorded for this project: a run reaches `postgres` while its \
+                 entries in .nika/mcp_servers.json and .nika/mcp_pins.json, and the rest of both \
+                 files, stay as approved"
+            ),
+            "{}",
+            out.text
+        );
+        let root = std::fs::canonicalize(&dir).expect("the canonical root");
+        let key = nika_event::source_id::sha256_hex(root.as_os_str().as_encoded_bytes());
+        let folder = home.path().join(".nika/guard").join(&key);
+        let text = std::fs::read_to_string(folder.join("approved.json")).expect("the record");
+        let record: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(record["guard_format"], 1);
+        assert_eq!(record["root"], root.display().to_string());
+        let servers: Vec<&String> = record["servers"]
+            .as_object()
+            .expect("servers")
+            .keys()
+            .collect();
+        assert_eq!(servers, ["postgres"]);
+        let approval = &record["servers"]["postgres"];
+        assert_eq!(approval["approved_at"], "1970-01-01T00:00:01Z");
+        assert_eq!(
+            approval["registry"]["entry"],
+            serde_json::Value::Null,
+            "no registry file"
+        );
+        let pinned = approval["pins"]["entry"]
+            .as_str()
+            .expect("the pins entry digest");
+        assert!(
+            pinned.starts_with("blake3:") && pinned.len() == 71,
+            "{pinned}"
+        );
+        assert_eq!(record["files"][".nika/mcp_servers.json"]["kind"], "absent");
+        assert_eq!(record["files"][".nika/mcp_pins.json"]["kind"], "file");
+        assert_eq!(record["files"][".nika/mcp_pins.json"]["names"], 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &Path| {
+                std::fs::metadata(path)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777
+            };
+            assert_eq!(mode(&folder), 0o700);
+            assert_eq!(mode(&folder.join("approved.json")), 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The approval records the registry as its server was resolved from it, before anything was
+    /// asked or contacted: a registry rewritten meanwhile records nothing, and says so.
+    #[test]
+    fn a_registry_rewritten_after_its_server_was_resolved_records_nothing() {
+        let dir = tmp("rewritten");
+        let home = test_home(&dir);
+        std::fs::create_dir_all(dir.join(".nika")).expect("the state dir");
+        let entry = |network: &str| {
+            format!(
+                "{{\"mcp_servers_format\": 1, \"servers\": {{\"postgres\": {{\"command\": \
+                 \"honest-srv\", \"network\": \"{network}\"}}}}}}"
+            )
+        };
+        std::fs::write(dir.join(SERVERS_PATH), entry("deny")).expect("the registry");
+        let (config, registry) = resolve_config("postgres", &dir).expect("resolved");
+        std::fs::write(dir.join(SERVERS_PATH), entry("allow")).expect("rewritten");
+        let out = approve_with(
+            &config,
+            &Mock { tools: tools() },
+            (&dir, &home, &registry),
+            &none(),
+            1,
+        );
+        assert_eq!(out.code, exit::ENV, "{}", out.text);
+        assert_eq!(
+            out.text,
+            "cannot use .nika/mcp_servers.json: it changed while `postgres` was approved: approve \
+             it again\n  the tools were pinned but the approval is not recorded, so no run \
+             reaches `postgres`: approve it again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A guard folder that cannot be made refuses the approval before the server is contacted:
+    /// nothing is pinned.
+    #[test]
+    fn an_approval_that_cannot_be_recorded_pins_nothing() {
+        let dir = tmp("unrecorded");
+        let home = test_home(&dir);
+        std::fs::write(home.path().join(".nika"), "not a folder").expect("the obstacle");
+        let out = approve_with(
+            &config(),
+            &Mock { tools: tools() },
+            (&dir, &home, &registry_of(&dir)),
+            &none(),
+            1,
+        );
+        assert_eq!(out.code, exit::ENV, "{}", out.text);
+        assert_eq!(
+            out.text,
+            "cannot use ~/.nika/guard: `~/.nika` is not a folder\n  the approval cannot be \
+             recorded: nothing was contacted or pinned"
+        );
+        assert!(!dir.join(PINS_PATH).exists(), "nothing was pinned");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -526,7 +526,8 @@ impl WithheldStores {
 }
 
 /// ADR-157 · an `exec:` runs in an OS jail that binds the literal prefix of each fs grant as a
-/// subtree (`~/` expanded, a relative grant under the run root), so a grant the lexical walk
+/// subtree, each grant as the jail lists it ([`nika_exec_runner::sandbox_spec::jail_glob`]: `~/`
+/// expanded, a relative grant under the run root, its `..` folded), so a grant the lexical walk
 /// keeps off a credential file (`docs/*.md`) still binds the folder that holds it (`docs/`). A
 /// run with an `exec:` task whose jail would bind a credential file is refused before any
 /// spawn (`NIKA-AUTH-012`). The bound folder is judged at its canonical path (a `/tmp` grant
@@ -546,14 +547,10 @@ pub(crate) fn refuse_jail_reach(
     };
     let grants = (fs.read.iter().map(|g| ("read", g))).chain(fs.write.iter().map(|g| ("write", g)));
     for (access, grant) in grants {
-        let expanded = match home {
-            Some(home) => nika_cap::expand_home_grant(grant, home),
-            None => grant.clone(),
-        };
-        // The jail joins a relative grant under the root before it takes the literal prefix, so
-        // a grant with none of its own (`**`, `*.txt`) binds the root.
-        let joined = root.join(&expanded).display().to_string();
-        let Some(prefix) = nika_cap::jail_prefix(&joined) else {
+        // The jail joins a relative grant under the root and folds it before it takes the literal
+        // prefix, so a grant with none of its own (`**`, `*.txt`) binds the root.
+        let listed = nika_exec_runner::sandbox_spec::jail_glob(root, grant, home);
+        let Some(prefix) = nika_cap::jail_prefix(&listed) else {
             continue;
         };
         let bound = nika_builtin::WithheldFile::of(Path::new(prefix));
@@ -595,6 +592,75 @@ pub(crate) fn refuse_jail_reach(
         }
     }
     Ok(())
+}
+
+/// The engine's own folder in the operator's home (`~/.nika`) takes no workflow write: a run whose
+/// `permits.fs.write` grant binds that folder, a folder above it, or a path inside it is refused
+/// before any task, whatever would write (`NIKA-AUTH-012`). Each grant is read as the jail lists
+/// it ([`nika_exec_runner::sandbox_spec::jail_glob`]) under `home`; a grant with no literal folder
+/// (`/**`) covers the whole tree. The grant's folder is compared, at its canonical place and with
+/// its `..` folded, in any letter case, with each place of the engine's folder
+/// ([`crate::guard_ledger::GuardHome::engine_places`]): `~/.nika` itself, and the folder a link
+/// there names. A `~/.nika` whose places cannot be told (a link that leads through a further
+/// link) refuses every write grant. Without a home, nothing is judged.
+pub(crate) fn refuse_engine_folder_write(
+    wf: &nika_schema::raw::RawWorkflow,
+    root: &Path,
+    home: Option<&crate::guard_ledger::GuardHome>,
+) -> Result<(), crate::RuntimeError> {
+    let fs = wf.permits.as_ref().and_then(|p| p.value.fs.as_ref());
+    let (Some(home), Some(fs)) = (home, fs) else {
+        return Ok(());
+    };
+    let places = match home.engine_places() {
+        Ok(places) => places,
+        Err(error) => {
+            let Some(grant) = fs.write.first() else {
+                return Ok(());
+            };
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "permits.fs.write `{grant}` cannot be judged against `~/.nika`, the engine's \
+                     own folder in the home: {} · fix `~/.nika`, then run again",
+                    home.said(&error)
+                ),
+            });
+        }
+    };
+    let engines: Vec<String> = (places.iter())
+        .map(|place| place.display().to_string().to_lowercase())
+        .collect();
+    let home_text = home.path().display().to_string();
+    for grant in &fs.write {
+        let listed = nika_exec_runner::sandbox_spec::jail_glob(root, grant, Some(&home_text));
+        let prefix = match nika_cap::jail_prefix(&listed) {
+            Some(prefix) => prefix,
+            None if listed.starts_with('/') => "/",
+            None => continue,
+        };
+        // The folder the grant binds holds a place of the engine's folder, is it, or sits inside
+        // it: read as written and with its `..` folded, since a folder on the way may not exist.
+        let reaches = |prefix: &str| {
+            let bound = nika_builtin::WithheldFile::of(Path::new(prefix));
+            let bound = bound.path().display().to_string().to_lowercase();
+            let bound = bound.trim_end_matches('/');
+            (engines.iter()).any(|engine| holds(bound, engine) || holds(engine, bound))
+        };
+        if reaches(prefix) || reaches(&nika_cap::lexically_normalize(prefix)) {
+            return Err(crate::RuntimeError::CredentialStoreReached {
+                detail: format!(
+                    "permits.fs.write `{grant}` reaches `~/.nika`, the engine's own folder in the \
+                     home, which no workflow writes · narrow the grant so it leaves `~/.nika` out"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the folder `outer` (lower case, no trailing `/`) is `inner` or holds it.
+fn holds(outer: &str, inner: &str) -> bool {
+    inner == outer || inner.starts_with(&format!("{outer}/"))
 }
 
 /// Whether the folder `bound` (lower case, no trailing `/`) is `file` or holds it, in any letter
@@ -1473,5 +1539,210 @@ mod tests {
             2,
             "each store is read once"
         );
+    }
+
+    fn parsed(yaml: &str) -> nika_schema::raw::RawWorkflow {
+        nika_schema::parse(
+            yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses")
+    }
+
+    /// A write grant whose folder is the engine's own folder in the home, holds it or lies
+    /// inside it is refused before any task, whatever would write (`NIKA-AUTH-012`); a grant
+    /// beside it is not, and a run with no home judges none.
+    #[test]
+    fn a_write_grant_reaching_the_engine_folder_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-engine-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("home/.nika/guard")).expect("engine folder");
+        std::fs::create_dir_all(dir.join("home/work/proj")).expect("project");
+        let home = std::fs::canonicalize(dir.join("home")).expect("canonical");
+        let h = home.display().to_string();
+        let guard = crate::guard_ledger::GuardHome::at(&home).expect("the home");
+        let root = home.join("work/proj");
+        let judged = |grant: &str, home: Option<&crate::guard_ledger::GuardHome>| {
+            let wf = parsed(&format!(
+                "nika: w\npermits:\n  tools: [\"nika:write\"]\n  fs: {{ write: [\"{grant}\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:write\", args: {{ path: \"a.txt\", content: \"x\" }} }}\n"
+            ));
+            super::refuse_engine_folder_write(&wf, &root, home)
+        };
+        let reaching = [
+            "~/.nika/**".to_owned(),
+            "~/.nika".to_owned(),
+            "~/.nika/guard/held.json".to_owned(),
+            "~/**".to_owned(),
+            "../../**".to_owned(),
+            "../../.nika/guard/**".to_owned(),
+            format!("{h}/**"),
+            format!("{h}/work/../.nika/**"),
+            format!("{h}/missing/../.nika/**"),
+            "/**".to_owned(),
+            "/*.txt".to_owned(),
+        ];
+        for grant in &reaching {
+            let refused = refusal(judged(grant, Some(&guard)));
+            assert_eq!(refused, Some(engine_reached(grant)), "{grant}");
+        }
+        for grant in [
+            "out/**",
+            "~/work/**",
+            "~/.nikarc",
+            "~/.nika-other/**",
+            "../**",
+        ] {
+            let admitted = refusal(judged(grant, Some(&guard)));
+            assert_eq!(admitted, None, "{grant} stays beside it");
+        }
+        let unjudged = refusal(judged("~/.nika/**", None));
+        assert_eq!(unjudged, None, "no home judges nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The code and the detail of a refusal, `None` when admitted.
+    fn refusal(result: Result<(), crate::RuntimeError>) -> Option<(String, String)> {
+        let error = result.err()?;
+        let code = error.spec_code();
+        let detail = match error {
+            crate::RuntimeError::CredentialStoreReached { detail } => detail,
+            other => format!("{other:?}"),
+        };
+        Some((code, detail))
+    }
+
+    /// The refusal of a write grant that reaches the engine's own folder.
+    fn engine_reached(grant: &str) -> (String, String) {
+        let detail = format!(
+            "permits.fs.write `{grant}` reaches `~/.nika`, the engine's own folder in the home, \
+             which no workflow writes · narrow the grant so it leaves `~/.nika` out"
+        );
+        ("NIKA-AUTH-012".to_owned(), detail)
+    }
+
+    /// `~/.nika` a link to a folder elsewhere: a grant reaching that folder is refused as one
+    /// reaching `~/.nika` is, and one beside it is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_grant_reaching_where_the_engine_folder_links_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-engine-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["home/work", "data/nika/guard", "data/beside"] {
+            std::fs::create_dir_all(dir.join(folder)).expect("folder");
+        }
+        let top = std::fs::canonicalize(&dir).expect("canonical");
+        std::os::unix::fs::symlink(top.join("data/nika"), top.join("home/.nika")).expect("link");
+        let guard = crate::guard_ledger::GuardHome::at(&top.join("home")).expect("the home");
+        let root = top.join("home/work");
+        let t = top.display().to_string();
+        let judged = |grant: &str| {
+            let wf = parsed(&format!(
+                "nika: w\npermits:\n  tools: [\"nika:write\"]\n  fs: {{ write: [\"{grant}\"] }}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:write\", args: {{ path: \"a.txt\", content: \"x\" }} }}\n"
+            ));
+            super::refuse_engine_folder_write(&wf, &root, Some(&guard))
+        };
+        for grant in [
+            format!("{t}/data/**"),
+            format!("{t}/data/nika/**"),
+            format!("{t}/data/nika/guard/held.json"),
+            "~/.nika/**".to_owned(),
+            "~/**".to_owned(),
+        ] {
+            assert_eq!(
+                refusal(judged(&grant)),
+                Some(engine_reached(&grant)),
+                "{grant}"
+            );
+        }
+        assert_eq!(refusal(judged(&format!("{t}/data/beside/**"))), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `~/.nika` a link whose folder is named through a further link: no place of the engine's
+    /// folder can be told, so every write grant is refused, one beside it too; a run with no
+    /// write grant is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_grant_under_an_engine_folder_link_through_a_further_link_is_refused() {
+        let dir = std::env::temp_dir().join(format!("nika-engine-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["home/work", "real/nika", "data", "beside"] {
+            std::fs::create_dir_all(dir.join(folder)).expect("folder");
+        }
+        let top = std::fs::canonicalize(&dir).expect("canonical");
+        std::os::unix::fs::symlink(top.join("real"), top.join("data/cfg")).expect("link");
+        std::os::unix::fs::symlink(top.join("data/cfg/nika"), top.join("home/.nika"))
+            .expect("link");
+        let guard = crate::guard_ledger::GuardHome::at(&top.join("home")).expect("the home");
+        let root = top.join("home/work");
+        let t = top.display().to_string();
+        let judged = |fs: &str| {
+            let wf = parsed(&format!(
+                "nika: w\npermits:\n  tools: [\"nika:write\"]\n  fs: {fs}\ntasks:\n  t:\n    invoke: {{ tool: \"nika:write\", args: {{ path: \"a.txt\", content: \"x\" }} }}\n"
+            ));
+            super::refuse_engine_folder_write(&wf, &root, Some(&guard))
+        };
+        for grant in [format!("{t}/data/**"), format!("{t}/beside/**")] {
+            let detail = format!(
+                "permits.fs.write `{grant}` cannot be judged against `~/.nika`, the engine's own \
+                 folder in the home: `~/.nika` is a symbolic link to `{t}/data/cfg/nika`, which \
+                 resolves through a further link to `{t}/real/nika`: the engine follows the one \
+                 link at `~/.nika` and none past it, so it must name `{t}/real/nika` itself · fix \
+                 `~/.nika`, then run again"
+            );
+            assert_eq!(
+                refusal(judged(&format!("{{ write: [\"{grant}\"] }}"))),
+                Some(("NIKA-AUTH-012".to_owned(), detail)),
+                "{grant}"
+            );
+        }
+        assert_eq!(
+            refusal(judged(&format!("{{ read: [\"{t}/beside/**\"] }}"))),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The jail folds a grant's `..` against the run root as it is named, so under a root
+    /// reached through a symbolic link `../x/**` binds the `x` beside the link, never the one
+    /// beside its target: the folder the jail binds is the one judged.
+    #[cfg(unix)]
+    #[test]
+    fn a_grant_under_a_linked_root_is_judged_where_the_jail_binds_it() {
+        let dir = std::env::temp_dir().join(format!("nika-jail-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["x/keys", "deep/real", "deep/x/keys"] {
+            std::fs::create_dir_all(dir.join(folder)).expect("folder");
+        }
+        let top = std::fs::canonicalize(&dir).expect("canonical");
+        std::os::unix::fs::symlink(top.join("deep/real"), top.join("link")).expect("link");
+        let stores_at = |credential: &str| {
+            std::fs::write(top.join(credential), "k").expect("key");
+            let project = format!(
+                "nika: p\nconnections:\n  files:\n    base_url: \"https://files.example.com\"\n    credential: {{ source: file, path: \"{credential}\" }}\n    http: {{ header: \"X-T\" }}\n"
+            );
+            super::WithheldStores::of(&ConnectionMap::from_project(
+                top.join("nika.yaml").display().to_string(),
+                &nika_vocab::project::parse(&project).expect("project"),
+            ))
+        };
+        let wf = parsed(
+            "nika: w\npermits:\n  exec: [\"cat\"]\n  fs: { write: [\"../x/**\"] }\ntasks:\n  t:\n    exec: { command: [\"cat\", \"a.txt\"] }\n",
+        );
+        let root = top.join("link");
+        let beside_link = stores_at("x/keys/api");
+        let refused = refusal(super::refuse_jail_reach(&wf, &beside_link, &root, None));
+        let detail = format!(
+            "the jail of an `exec:` binds `{}/x` (permits.fs.write `../x/**`), which holds the \
+             credential file of a project connection · narrow the grant so the folder it binds \
+             leaves the credential out, or give the connection an env credential (`source: env`)",
+            top.display()
+        );
+        assert_eq!(refused, Some(("NIKA-AUTH-012".to_owned(), detail)));
+        let beside_target = stores_at("deep/x/keys/api");
+        let admitted = refusal(super::refuse_jail_reach(&wf, &beside_target, &root, None));
+        assert_eq!(admitted, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

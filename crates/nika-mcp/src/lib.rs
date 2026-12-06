@@ -50,6 +50,7 @@
 //! conversation, its bearer minted for it alone, relaying each call to the
 //! session and never interpreting one.
 
+pub mod approvals;
 pub mod client;
 pub mod conversation;
 pub mod dispatch;

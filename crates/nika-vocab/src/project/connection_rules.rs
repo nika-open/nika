@@ -633,6 +633,61 @@ pub fn project_write_reaches(
     out
 }
 
+/// The `permits.fs.write` grants (of the workflow, or of the child `child` when not empty) whose
+/// literal folder is the engine's own folder in the operator's home (`~/.nika`), a folder above
+/// it, or a path inside it: no workflow writes there, so each is refused (`NIKA-AUTH-012`). A
+/// grant is read as the jail lists it: `~/` against the operator's home, a relative grant from the
+/// governing project file's folder, `.` and `..` folded, any letter case; a grant with no literal
+/// folder (`/**`) covers the whole tree. Without the operator's home, or a relative grant without
+/// a project file, nothing is judged here: the run judges each grant at its canonical place.
+#[must_use]
+pub fn engine_folder_write_reaches(
+    permits: &nika_cap::Permits,
+    map: &ConnectionMap,
+    child: &str,
+) -> Vec<ConnectionFinding> {
+    let (Some(home), Some(fs)) = (map.home(), permits.fs.as_ref()) else {
+        return Vec::new();
+    };
+    let engine = nika_cap::lexically_normalize(&format!("{home}/.nika")).to_lowercase();
+    let base = (map.project_file())
+        .and_then(|file| std::path::Path::new(file).parent())
+        .filter(|folder| folder.is_absolute());
+    let site = child_site("permits.fs.write", child);
+    let mut out = Vec::new();
+    for grant in &fs.write {
+        let expanded = nika_cap::expand_home_grant(grant, home);
+        let absolute = if expanded.starts_with('/') {
+            expanded
+        } else if expanded.starts_with('~') || expanded.starts_with('$') {
+            // `~user` and `$HOMEDIR` are not this operator's home: the launchers refuse them.
+            continue;
+        } else if let Some(base) = base {
+            base.join(&expanded).display().to_string()
+        } else {
+            continue;
+        };
+        let folded = nika_cap::lexically_normalize(&absolute).to_lowercase();
+        let prefix = nika_cap::jail_prefix(&folded).unwrap_or("");
+        let prefix = prefix.trim_end_matches('/');
+        let reaches = engine == prefix
+            || engine.starts_with(&format!("{prefix}/"))
+            || prefix.starts_with(&format!("{engine}/"));
+        if reaches {
+            out.push(ConnectionFinding::at_site(
+                site.clone(),
+                STORE_CODE,
+                format!(
+                    "{site} `{grant}` reaches `~/.nika`, the engine's own folder in the home, \
+                     which no workflow writes"
+                ),
+                format!("narrow {site} to paths that leave out `~/.nika`"),
+            ));
+        }
+    }
+    out
+}
+
 /// From the absolute folder `base`, the `../` that reaches `folder` above it, once per folder, or
 /// `None` when `folder` does not hold `base` once both are lexically normalized.
 fn climb(base: &std::path::Path, folder: &std::path::Path) -> Option<String> {

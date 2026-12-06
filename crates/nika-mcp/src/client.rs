@@ -58,6 +58,7 @@ use std::time::Duration;
 use nika_kernel::ai::text::shown;
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{EgressAllowlist, NetPolicy};
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::sandbox_select::SandboxPolicy;
 use serde::Deserialize;
 
@@ -257,19 +258,78 @@ impl NetEntry {
 /// [`PinError::Corrupt`] on malformed JSON, an unknown format version, or
 /// an invalid entry · [`PinError::Io`] when the file cannot be read.
 pub fn load_server_configs(project_dir: &Path) -> Result<Vec<McpServerConfig>, PinError> {
-    let path = project_dir.join(SERVERS_PATH);
-    let text = match std::fs::read_to_string(&path) {
-        // seam-bypass-ok: L4 crate — the .nika state files are read directly (run_stdio precedent)
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => {
-            return Err(PinError::Io {
-                path,
-                why: e.to_string(),
-            });
-        }
+    ServerRegistry::read(project_dir).map(|registry| registry.configs)
+}
+
+/// `.nika/mcp_servers.json` read once: its text and the servers parsed from it. `nika mcp
+/// approve` resolves its server here, before anything is asked or contacted, and records the
+/// approval only while the file still holds this very text
+/// ([`crate::approvals::ApprovalRecorder`]).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ServerRegistry {
+    text: Option<String>,
+    configs: Vec<McpServerConfig>,
+}
+
+impl ServerRegistry {
+    /// The registry under `project_dir`, as [`load_server_configs`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// As [`load_server_configs`].
+    pub fn read(project_dir: &Path) -> Result<Self, PinError> {
+        let path = project_dir.join(SERVERS_PATH);
+        let text = read_state_file(&path)?;
+        let configs = parse_server_configs(&path, text.as_deref())?;
+        Ok(Self { text, configs })
+    }
+
+    /// The configured servers.
+    #[must_use]
+    pub fn configs(&self) -> &[McpServerConfig] {
+        &self.configs
+    }
+
+    /// The text they were parsed from, `None` when the file is missing.
+    pub(crate) fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+}
+
+/// The text of the MCP state file at `path`, `None` when it is missing: the one read each file
+/// gets, so what is parsed and what is digested are the same bytes.
+///
+/// # Errors
+///
+/// [`PinError::Io`] when the file exists but cannot be read.
+pub(crate) fn read_state_file(path: &Path) -> Result<Option<String>, PinError> {
+    let read = std::fs::read_to_string(path); // seam-bypass-ok: L4 crate, the .nika state files
+    match read {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(PinError::Io {
+            path: path.to_path_buf(),
+            why: e.to_string(),
+        }),
+    }
+}
+
+/// [`load_server_configs`] over `text`, the registry at `path` as read (`None`: missing, the
+/// clean empty state).
+///
+/// # Errors
+///
+/// As [`load_server_configs`], the read aside.
+pub(crate) fn parse_server_configs(
+    path: &Path,
+    text: Option<&str>,
+) -> Result<Vec<McpServerConfig>, PinError> {
+    let Some(text) = text else {
+        return Ok(Vec::new());
     };
-    let file: ServersFile = serde_json::from_str(&text).map_err(|e| PinError::Corrupt {
+    let path = path.to_path_buf();
+    let file: ServersFile = serde_json::from_str(text).map_err(|e| PinError::Corrupt {
         path: path.clone(),
         why: format!("not valid JSON for mcp_servers_format {SERVERS_FORMAT}: {e}"),
     })?;
@@ -676,11 +736,22 @@ impl StdioMcpClient {
         self
     }
 
+    /// Judge the project folder against the operator's `home` before the
+    /// server starts (NIKA-MCP-005 ·
+    /// [`StdioConnector::with_guard_home`]): `nika mcp approve` passes the home
+    /// it records the approval under.
+    #[must_use]
+    pub fn with_guard_home(mut self, home: Option<GuardHome>) -> Self {
+        self.connector = self.connector.with_guard_home(home);
+        self
+    }
+
     /// Re-anchor the filesystem boundary at the project dir the registry was
-    /// loaded from (when it is not the process cwd).
+    /// loaded from (when it is not the process cwd), keeping every setting
+    /// made before: its backend, its policy, its home and its timeouts.
     #[must_use]
     pub fn with_project_dir(mut self, project_dir: impl Into<PathBuf>) -> Self {
-        self.connector = StdioConnector::new(project_dir);
+        self.connector = self.connector.with_project_dir(project_dir);
         self
     }
 
@@ -742,6 +813,26 @@ mod tests {
 
     fn config() -> McpServerConfig {
         McpServerConfig::stdio("postgres", "honest-srv", vec!["--stdio".to_owned()])
+    }
+
+    /// A client re-anchored at its project folder keeps what was set before: a home set first
+    /// still refuses a project folder that holds `~/.nika` (NIKA-MCP-005), before any process.
+    #[test]
+    fn a_client_re_anchored_keeps_its_guard_home() {
+        let home = std::fs::canonicalize(tmp("re-anchored")).expect("canonical");
+        let client = StdioMcpClient::new(&config())
+            .with_sandbox_policy(SandboxPolicy::Auto)
+            .with_guard_home(GuardHome::at(&home))
+            .with_project_dir(home.clone());
+        let reached = PinError::Sandbox {
+            server: "postgres".to_owned(),
+            why: "its project folder holds `~/.nika`, the engine's own folder in the home, or \
+                  sits inside it, so its boundary would reach a folder no server writes · start \
+                  it from a project folder that leaves `~/.nika` out"
+                .to_owned(),
+        };
+        assert_eq!(client.tools_list().err(), Some(reached));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     fn tmp(tag: &str) -> PathBuf {

@@ -123,6 +123,15 @@ pub fn spec_of_with_home(
     Ok(spec)
 }
 
+/// One declared fs grant as the jail lists it for a run rooted at `root`: `~/` · `$HOME/` ·
+/// `${HOME}/` expanded against `home`, a relative grant joined under `root` with its `.` and
+/// `..` folded textually, an absolute grant as written. [`spec_of_with_home`] lists each grant
+/// this way; a caller that judges what a jail binds reads the same form.
+#[must_use]
+pub fn jail_glob(root: &Path, glob: &str, home: Option<&str>) -> String {
+    absolutize(root, glob, home)
+}
+
 /// The paths under `folder` that no jail writes: each project file name, the
 /// folder of the MCP state files and the MCP state files themselves
 /// (`nika.yaml`, `.nika`, `.nika/mcp_servers.json`, `.nika/mcp_pins.json`).

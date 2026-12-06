@@ -33,6 +33,7 @@ mod media;
 pub mod offer;
 mod oneshot;
 pub mod probe;
+mod quote;
 pub mod registry;
 pub mod run_acp;
 mod session_folder;

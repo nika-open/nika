@@ -375,6 +375,8 @@ mod tests {
             ("mcp:browser/*", true),
             ("mcp:browser/**", false),
             ("mcp:**", false),
+            ("nika:f*", true),
+            ("nika:**l", false),
         ] {
             let tools = vec![nika_schema::Spanned::new(
                 name.to_owned(),
@@ -387,6 +389,16 @@ mod tests {
                 "{name}"
             );
         }
+        let mut narrow = Permits::default();
+        narrow.tools = Some(vec!["nika:f*".to_owned()]);
+        let tools = vec![nika_schema::Spanned::new(
+            "nika:f*".to_owned(),
+            nika_schema::Span::default(),
+        )];
+        assert!(
+            check_agent_tools_permits(Some(&narrow), &tools, &PermitWitness::new()).is_some(),
+            "a whitelist `nika:f*` reaches past what the grant `nika:f*` admits"
+        );
     }
 
     /// The run half of the per-call exemption. Its check twin lives in

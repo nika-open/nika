@@ -86,17 +86,30 @@ impl Permits {
 
     /// Whether the declared `tools:` globs admit every tool id that the agent
     /// whitelist entry `pattern` may admit. A tool id reads as with
-    /// [`Self::allows_tool`]; a glob fits only when one grant contains its
-    /// whole family: `nika:*` covers `nika:read` and `nika:r*`, never
-    /// `nika:**` nor `nika:connectome/*`.
+    /// [`Self::allows_tool`]. A glob is read with the whitelist's reach: a
+    /// single trailing `*` widens within one name, and any other star (`**`,
+    /// or a star inside the name) may cross a `/`. It fits only when one
+    /// starred grant admits a name of that reach after the text before its
+    /// first star: `nika:*` covers `nika:read`, `nika:r*` and `nika:f*`, never
+    /// `nika:**`, `nika:**l` nor `nika:connectome/*`, and `nika:f*` covers no
+    /// glob.
     #[must_use]
     pub fn covers_tool_pattern(&self, pattern: &str) -> bool {
-        match &self.tools {
-            None => false,
-            Some(globs) => globs
-                .iter()
-                .any(|g| crate::subsume::tool_glob_contains(g, pattern)),
-        }
+        let Some(globs) = &self.tools else {
+            return false;
+        };
+        let Some(star) = pattern.find('*') else {
+            return globs.iter().any(|g| glob_matches(g, pattern));
+        };
+        let (prefix, stars) = pattern.split_at(star);
+        let reach = if stars == "*" {
+            format!("{prefix}x")
+        } else {
+            format!("{prefix}x/x")
+        };
+        globs
+            .iter()
+            .any(|g| g.ends_with('*') && glob_matches(g, &reach))
     }
 
     /// Whether the engine variable `name` is declared for child passthrough.
@@ -420,6 +433,40 @@ mod tests {
             assert_eq!(p.covers_tool_pattern(id), p.allows_tool(id), "{id}");
         }
         assert!(!Permits::new().covers_tool_pattern("nika:read"));
+    }
+
+    /// A whitelist glob keeps its own reach: a star inside a name widens it,
+    /// and a `**` anywhere may cross a `/`.
+    #[test]
+    fn an_agent_glob_is_read_with_the_whitelist_reach() {
+        let grants = |tools: &[&str]| {
+            let mut p = Permits::new();
+            p.tools = Some(tools.iter().map(|t| (*t).to_owned()).collect());
+            p
+        };
+        for (grant, entry) in [
+            ("nika:f*", "nika:f*"),
+            ("nika:*", "nika:**l"),
+            ("mcp:*", "mcp:**d"),
+            ("nika:fx", "nika:f*"),
+            ("mcp:files/*", "mcp:files/*.read"),
+        ] {
+            assert!(
+                !grants(&[grant]).covers_tool_pattern(entry),
+                "{entry} beyond {grant}"
+            );
+        }
+        for (grant, entry) in [
+            ("nika:*", "nika:f*"),
+            ("nika:**", "nika:**l"),
+            ("mcp:**", "mcp:**d"),
+            ("**", "mcp:files/*.read"),
+        ] {
+            assert!(
+                grants(&[grant]).covers_tool_pattern(entry),
+                "{entry} within {grant}"
+            );
+        }
     }
 
     /// Every idiom the spec teaches and the corpus writes puts the `*`

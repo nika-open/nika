@@ -817,7 +817,9 @@ fn boundary_violations(
     }
     if let Some(tools) = &needs.tools {
         for tool in tools {
-            out.extend(refusal(format!("tool `{tool}`"), &|b| b.allows_tool(tool)));
+            out.extend(refusal(format!("tool `{tool}`"), &|b| {
+                b.covers_tool_pattern(tool)
+            }));
         }
     }
     out

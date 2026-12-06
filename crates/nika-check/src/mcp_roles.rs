@@ -492,7 +492,9 @@ tasks:
             McpToolRoles::new(true, false)
         );
         assert_eq!(of_grants(&roles, ["mcp:calc/*"]), McpToolRoles::default());
-        assert_eq!(of_grants(&roles, ["mcp:*"]), McpToolRoles::new(true, true));
+        // A single `*` stops at `/`, so `mcp:*` admits no MCP tool; `mcp:**` admits every one.
+        assert_eq!(of_grants(&roles, ["mcp:*"]), McpToolRoles::default());
+        assert_eq!(of_grants(&roles, ["mcp:**"]), McpToolRoles::new(true, true));
     }
 
     #[test]

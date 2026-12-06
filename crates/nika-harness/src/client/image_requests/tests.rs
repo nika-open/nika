@@ -744,6 +744,40 @@ async fn after_a_late_walk_the_session_walks_no_more() {
     drop(release);
 }
 
+/// A folder read of the session that does not answer in time leaves its walks of references:
+/// the next request's walk starts and judges.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_late_folder_read_leaves_the_walks_of_references() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::client::walk::{Reach, Walked};
+
+    let mut walks = walks(std::time::Duration::from_millis(20));
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let late = walks.run(Reach::Folder, move || wait.recv().is_ok()).await;
+    assert_eq!(late, Walked::Late);
+    walks.set_idle(std::time::Duration::from_secs(30));
+
+    let mut requests = ImageRequests::new(Some("antigravity"));
+    requests.open_in(std::path::Path::new("/nika-stall-test/project"));
+    let tool = json!({"rawInput":{"Prompt":"a boat","ImagePaths":["refs/a.png", 4]}});
+    let started = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&started);
+    let walk = move |named: &super::Named, root: Option<&std::path::Path>| {
+        seen.store(true, Ordering::SeqCst);
+        named.judge(root)
+    };
+    let first = taken(&mut requests, "first", &tool);
+    let request = first.walked_by(&mut walks, walk).await;
+    assert!(started.load(Ordering::SeqCst), "the walk started");
+    let references = request.references().expect("a list");
+    assert_eq!(references.listed(), ["refs/a.png"]);
+    assert_eq!((references.more(), references.outside()), (0, 1));
+    drop(release);
+}
+
 /// A walk whose thread ends without answering counts the references outside, as a read that
 /// failed, and does not stop the session's walks: the next request's walk starts and judges.
 #[cfg(unix)]

@@ -530,8 +530,7 @@ impl Attested {
 }
 
 /// The directory that holds what a profile hands the seat, open to its
-/// owner alone (0700): no other account of the machine can put a file in
-/// it or swap one between the reading back and the one-shot.
+/// owner alone (0700).
 fn control_dir() -> Result<tempfile::TempDir, InferGradeError> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("nika-codex-");

@@ -575,7 +575,7 @@ other call keeps its row alone, and a row never holds a raw input
 
 | `recognizer` | the call, as its adapter reports it | `prompt_role` | the text kept |
 |---|---|---|---|
-| `codex.image_generation` | on the `codex` route, the call titled `Image generation` (read from the adapter's source, pending a measurement) | `revised_prompt` | the prompt as the image service rewrote it, which the call's end reports as `revisedPrompt` |
+| `codex.image_generation` | on the `codex` route, the call titled `Image generation` (measured on codex-acp 1.13.1 with codex-cli 0.174.0) | `revised_prompt` | the prompt as the image service rewrote it, which the call's end reports as `revisedPrompt` |
 | `antigravity.image_subagent` | on the `antigravity` route, the call whose raw input names `TypeName: "image-generator"` | `subagent_brief` | the brief the seat's agent gave its image subagent, the raw input's `Prompt` |
 | `antigravity.generate_image` | on the `antigravity` route, the call titled `Run generate_image` | `tool_prompt` | the prompt the seat's agent gave its image tool, the raw input's `Prompt` |
 

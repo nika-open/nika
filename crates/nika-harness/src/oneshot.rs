@@ -1101,7 +1101,7 @@ mod tests {
             claude_error(&long, ""),
             format!(
                 "claude answered an error without a message · {}",
-                "word ".repeat(48)
+                "word ".repeat(48).trim_end()
             )
         );
     }

@@ -47,7 +47,7 @@ fn masked(text: &str) -> String {
 /// All of `text` as a refusal quotes it: masked, then folded to one
 /// bounded line with no path.
 pub(crate) fn quoted(text: &str) -> String {
-    public_reason(&masked(text))
+    public_reason(&masked(text)).trim_end().to_owned()
 }
 
 /// The first line of `text` that holds anything, as [`quoted`] shows it.
@@ -123,7 +123,7 @@ mod tests {
     /// at the bound of a reason.
     #[test]
     fn a_long_stream_stays_bounded() {
-        assert_eq!(quoted(&"word ".repeat(400)), "word ".repeat(48));
+        assert_eq!(quoted(&"word ".repeat(400)), "word ".repeat(48).trim_end());
         assert_eq!("word ".repeat(48).len(), crate::offer::MAX_REASON_BYTES);
     }
 }

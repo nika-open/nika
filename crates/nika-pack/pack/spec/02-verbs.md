@@ -515,6 +515,26 @@ a changed identity, a changed definition, or a tool added or removed
 is drift, and the server is refused until its operator approves it
 again (`NIKA-MCP-003`).
 
+Approval is also kept on record outside the project. `nika mcp
+approve <server>` records the server's entries in
+`.nika/mcp_servers.json` and `.nika/mcp_pins.json`, the rest of both
+files, and each file as it left it, and it records them only while
+`.nika/mcp_servers.json` still holds the text it read before asking
+or contacting anything. It contacts nothing when the operator's home
+is not known or the record cannot be written. The record lives in the
+engine's own folder in the operator's home
+([10 §The engine's own folder](./10-authority.md#the-engines-own-folder-normative)),
+one per project root, and only its owner can read or write it. A run
+calls a server's tool only while all of these still match. A change
+to the server's entry refuses that server. Any other change to either
+file, or to the file itself (replaced, linked elsewhere, given another
+hard link), refuses every server, and so does a record folder that
+cannot be read. A run for which the operator's home is not known
+refuses every server. The refusal (`NIKA-MCP-006`) comes before any
+process starts or any request leaves, and the server's tools are not
+offered. A project approved before the record existed approves each
+server once more.
+
 A server's tool list is read whole, page by page as the server
 offers it (`nextCursor`), before anything is pinned or compared. A
 list the engine cannot read whole is refused (`NIKA-MCP-002`), for a

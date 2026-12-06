@@ -329,7 +329,7 @@ impl CodexExec {
                 "spawn-time attestation of `{}`: the empty-tools profile was refused by \
                  `features list` ({:?}); no prompt is sent",
                 self.command.display(),
-                listing.trim().lines().next().unwrap_or_default()
+                crate::quote::quoted_first_line(&listing)
             )));
         }
         tool_free::judge_features_on(&listing, profile)?;
@@ -479,10 +479,10 @@ impl CodexExec {
             // supported when using Codex with a ChatGPT account » rode a
             // 400 the run rendered as `exited 1 · `).
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = match stderr.trim() {
+            let witness = crate::quote::quoted(&match stderr.trim() {
                 "" => refusal_from_events(&output.stdout).unwrap_or_default(),
                 said => said.to_owned(),
-            };
+            });
             return Err(execution(format!(
                 "codex exec exited {} · {witness}",
                 output.status
@@ -686,7 +686,7 @@ fn judge_identity(command: &Path, answer: &str) -> Result<(u32, u32), InferGrade
             command.display(),
             seen.0,
             seen.1,
-            answer.lines().next().unwrap_or("").trim()
+            crate::quote::quoted_first_line(answer)
         )));
     }
     Ok(seen)
@@ -852,7 +852,8 @@ fn parse_events(bytes: &[u8], profile: tool_free::Profile) -> Result<Observed, I
                     other => {
                         return Err(InferGradeError::Refused {
                             witness: format!(
-                                "codex infer-grade run emitted implicit tool item `{other}`"
+                                "codex infer-grade run emitted implicit tool item `{}`",
+                                crate::quote::quoted(other)
                             ),
                         });
                     }
@@ -860,7 +861,10 @@ fn parse_events(bytes: &[u8], profile: tool_free::Profile) -> Result<Observed, I
             }
             Some(other) => {
                 return Err(InferGradeError::Refused {
-                    witness: format!("codex infer-grade run emitted unrecognized event `{other}`"),
+                    witness: format!(
+                        "codex infer-grade run emitted unrecognized event `{}`",
+                        crate::quote::quoted(other)
+                    ),
                 });
             }
             None => return Err(execution(format!("JSONL line {}: type absent", index + 1))),
@@ -915,6 +919,9 @@ fn read_terminal_usage(event: &Value) -> Result<bool, InferGradeError> {
 
 #[cfg(test)]
 mod catalog_tests;
+
+#[cfg(test)]
+mod quote_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

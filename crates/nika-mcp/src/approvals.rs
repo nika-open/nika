@@ -191,6 +191,20 @@ impl Approvals {
     }
 }
 
+/// Why a run would not reach `server` of the project at `project_dir`, its approval read from
+/// files only under `home` (`None`: not known): no folder is made, nothing is written and no
+/// server is contacted. `None` while its approval is on record and both MCP state files still
+/// hold what was approved; a state file that cannot be read is said so.
+#[must_use]
+pub fn unrecorded(project_dir: &Path, home: Option<&GuardHome>, server: &str) -> Option<String> {
+    let read = |file: &str| read_state_file(&project_dir.join(file));
+    let (registry, pins) = match (read(SERVERS_PATH), read(PINS_PATH)) {
+        (Ok(registry), Ok(pins)) => (registry, pins),
+        (Err(error), _) | (_, Err(error)) => return Some(error.to_string()),
+    };
+    Approvals::load(project_dir, home, (registry.as_deref(), pins.as_deref())).refusal(server)
+}
+
 /// Records `nika mcp approve`'s approval of a server for one project, in the operator's guard
 /// folder ([`nika_runtime::guard_ledger`]).
 ///

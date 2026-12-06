@@ -1174,7 +1174,8 @@ fn mcp_registered(dir: &std::path::Path) {
 }
 
 /// The operator's approval of `abench`, as `nika mcp approve` records it: each tool's snapshot
-/// beside its own pin, which the lockfile's reader checks again, under the registry's identity.
+/// beside its own pin, which the lockfile's reader checks again, under the registry's identity,
+/// and the approval on record in the served process's home (`dir/home`, see `native_serve`).
 #[cfg(unix)]
 fn mcp_approved(dir: &std::path::Path) {
     let schema = serde_json::json!({"type": "object", "properties": {"query": {"type": "string"}},
@@ -1187,7 +1188,14 @@ fn mcp_approved(dir: &std::path::Path) {
         "pinned_at": "2026-10-13T08:00:00Z",
         "tools": {"gmail_find_email": {"pin": pin, "description": "Find an email",
             "inputSchema": schema}}}}});
+    let registry = nika_mcp::client::ServerRegistry::read(dir).expect("the registry");
+    let home = nika_runtime::guard_ledger::GuardHome::at(&dir.join("home")).expect("the home");
+    let recorder =
+        nika_mcp::approvals::ApprovalRecorder::open(dir, &home, &registry).expect("the recorder");
     std::fs::write(dir.join(".nika/mcp_pins.json"), pins.to_string()).expect("the pins");
+    recorder
+        .record("abench", 1)
+        .expect("the approval on record");
 }
 
 /// A served candidate's `mcp:` step meets the pin lookup the binary installs, through the

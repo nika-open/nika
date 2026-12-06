@@ -139,9 +139,25 @@ pub fn scan_composed(
     bridged: bool,
     calls: &[nika_check::ComposedCall],
 ) -> Vec<String> {
+    scan_reaching(wf, bridged, calls, None)
+}
+
+/// [`scan_composed`] that also reads the remote MCP servers the tasks reach.
+/// With `Some(reaches)` (`ConnectionLane::mcp_reaches` of a check that read
+/// the project's MCP registry) the host of each one is a host the body
+/// reaches, so the `permits.net.http` entry a remote MCP call needs (02
+/// §Remote MCP servers) is never drift. With `None` (a door that read no
+/// registry) a body with an `mcp:` call makes no `permits.net.http` claim.
+#[must_use]
+pub fn scan_reaching(
+    wf: &RawWorkflow,
+    bridged: bool,
+    calls: &[nika_check::ComposedCall],
+    reaches: Option<&[nika_check::McpReach]>,
+) -> Vec<String> {
     let mut out = Vec::new();
     push_unused_declarations(wf, &UsedNames::collect(wf), &mut out);
-    push_unused_permits(wf, bridged, &held_by_calls(wf, calls), &mut out);
+    push_unused_permits(wf, bridged, &held_by_calls(wf, calls), reaches, &mut out);
     out.sort();
     out
 }
@@ -586,11 +602,31 @@ impl BodyUsage {
 /// Declared `permits:` entries no task effect can use — per category,
 /// per entry where the used set is fully static. An entry a child call
 /// holds (`held`) is used.
-fn push_unused_permits(wf: &RawWorkflow, bridged: bool, held: &Permits, out: &mut Vec<String>) {
+fn push_unused_permits(
+    wf: &RawWorkflow,
+    bridged: bool,
+    held: &Permits,
+    reaches: Option<&[nika_check::McpReach]>,
+    out: &mut Vec<String>,
+) {
     let Some(permits) = wf.permits.as_ref().map(|p| &p.value) else {
         return;
     };
-    let usage = BodyUsage::collect(wf);
+    let mut usage = BodyUsage::collect(wf);
+    match reaches {
+        // A remote MCP server's host is reached by the task that calls it.
+        Some(reaches) => {
+            for reach in reaches {
+                offer(&mut usage.hosts, url_host(&reach.endpoint));
+            }
+        }
+        // Unread registry: an `mcp:` call may reach a host this pass cannot name.
+        None => {
+            if usage.tools.iter().any(|tool| tool.starts_with("mcp:")) {
+                usage.hosts = None;
+            }
+        }
+    }
     // A harness bridge may judge asks against exec and fs: no claim there.
     let bridge = bridged && usage.has_bridge_agent;
     if !bridge {
@@ -801,6 +837,37 @@ mod tests {
     fn drifted(yaml: &str) -> Vec<String> {
         let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
         scan(&wf)
+    }
+
+    /// The `permits.net.http` entry a remote MCP server needs is a use: the
+    /// host of the server a task reaches counts, and an entry for another
+    /// host is still drift.
+    #[test]
+    fn a_remote_mcp_server_host_is_a_host_the_body_reaches() {
+        let yaml = "nika: remote-mcp\npermits:\n  tools: [\"mcp:deepwiki/read_wiki_structure\"]\n  net:\n    http: [\"mcp.deepwiki.com\", \"api.example.com\"]\ntasks:\n  structure:\n    invoke:\n      tool: mcp:deepwiki/read_wiki_structure\n      args:\n        repoName: facebook/react\n";
+        let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        let reach =
+            nika_check::McpReach::new("structure", "deepwiki", "https://mcp.deepwiki.com/mcp");
+        let unused = |host: &str| {
+            format!(
+                "`permits.net.http` entry `{host}` matches no host the body reaches \
+                 — remove the entry"
+            )
+        };
+        assert_eq!(
+            scan_reaching(&wf, false, &[], Some(&[reach])),
+            vec![unused("api.example.com")]
+        );
+        assert_eq!(
+            scan_reaching(&wf, false, &[], Some(&[])),
+            vec![unused("api.example.com"), unused("mcp.deepwiki.com")],
+            "a read registry with no remote reach leaves the body's own hosts"
+        );
+        assert_eq!(
+            scan(&wf),
+            Vec::<String>::new(),
+            "an unread registry makes no net.http claim beside an `mcp:` call"
+        );
     }
 
     // ─── namespace declarations (vars · env · secrets) ───────────────

@@ -662,8 +662,9 @@ fn ollama_fixture() -> (nika_schema::raw::RawWorkflow, nika_check::CheckReport) 
 /// 0.111.0 on `nika compile snippets/hello-ai`, unedited.
 #[test]
 fn dry_run_plan_names_the_overridden_model() {
-    let (wf, _) = ollama_fixture();
-    let (wf, report) = dry_run_swap(&wf, "mock/echo").expect("mock/echo resolves in this binary");
+    let (wf, admitted) = ollama_fixture();
+    let (wf, report) =
+        dry_run_swap(&wf, "mock/echo", &admitted).expect("mock/echo resolves in this binary");
     let p = nika_check::plan::payload("hello-ai.nika", &wf, &report);
     let model = p["cost"]["tasks"][0]["model"]
         .as_str()
@@ -679,8 +680,8 @@ fn dry_run_plan_names_the_overridden_model() {
 /// of `check` / `run` / `run --dry-run` that could not see the flag.
 #[test]
 fn dry_run_refuses_a_model_that_does_not_resolve() {
-    let (wf, _) = ollama_fixture();
-    let refused = dry_run_swap(&wf, "nonexistent/model");
+    let (wf, admitted) = ollama_fixture();
+    let refused = dry_run_swap(&wf, "nonexistent/model", &admitted);
     assert!(
         refused.is_err(),
         "a swap to an unresolvable provider must not render a plan"

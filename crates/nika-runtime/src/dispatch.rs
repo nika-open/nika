@@ -958,8 +958,9 @@ where
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
-        #[allow(clippy::disallowed_methods)] // dispatch-owned absolute HOME for issue 1025
-        let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+        // The home the door passed, else an absolute `HOME` (issue 1025): the one the write
+        // grants were judged against.
+        let home = self.operator_home();
         match nika_exec_runner::sandbox_spec::spec_of_with_home(permits, &root, home.as_deref()) {
             Ok(spec) => {
                 for grant in spec.fs_read.iter().chain(spec.fs_write.iter()) {

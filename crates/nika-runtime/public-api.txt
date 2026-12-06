@@ -706,6 +706,308 @@ pub use nika_runtime::cost_choice::CostReview
 pub use nika_runtime::cost_choice::CostRoute
 pub use nika_runtime::cost_choice::monetary_default
 pub use nika_runtime::cost_choice::native_catalog_price_known
+pub mod nika_runtime::guard_ledger
+#[non_exhaustive] pub enum nika_runtime::guard_ledger::LedgerError
+#[non_exhaustive] pub nika_runtime::guard_ledger::LedgerError::Corrupt
+pub nika_runtime::guard_ledger::LedgerError::Corrupt::path: std::path::PathBuf
+pub nika_runtime::guard_ledger::LedgerError::Corrupt::why: alloc::string::String
+#[non_exhaustive] pub nika_runtime::guard_ledger::LedgerError::Io
+pub nika_runtime::guard_ledger::LedgerError::Io::path: std::path::PathBuf
+pub nika_runtime::guard_ledger::LedgerError::Io::why: alloc::string::String
+impl core::clone::Clone for nika_runtime::guard_ledger::LedgerError
+pub fn nika_runtime::guard_ledger::LedgerError::clone(&self) -> nika_runtime::guard_ledger::LedgerError
+impl core::cmp::Eq for nika_runtime::guard_ledger::LedgerError
+impl core::cmp::PartialEq for nika_runtime::guard_ledger::LedgerError
+pub fn nika_runtime::guard_ledger::LedgerError::eq(&self, other: &nika_runtime::guard_ledger::LedgerError) -> bool
+impl core::error::Error for nika_runtime::guard_ledger::LedgerError
+impl core::fmt::Debug for nika_runtime::guard_ledger::LedgerError
+pub fn nika_runtime::guard_ledger::LedgerError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_runtime::guard_ledger::LedgerError
+pub fn nika_runtime::guard_ledger::LedgerError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::guard_ledger::LedgerError
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::LedgerError
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::guard_ledger::LedgerError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::guard_ledger::LedgerError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::LedgerError where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::LedgerError::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::LedgerError where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::LedgerError::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::LedgerError::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::LedgerError where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::LedgerError::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::LedgerError::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::guard_ledger::LedgerError where T: core::clone::Clone
+pub type nika_runtime::guard_ledger::LedgerError::Owned = T
+pub fn nika_runtime::guard_ledger::LedgerError::clone_into(&self, target: &mut T)
+pub fn nika_runtime::guard_ledger::LedgerError::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_runtime::guard_ledger::LedgerError where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_runtime::guard_ledger::LedgerError where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::LedgerError where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::LedgerError where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::guard_ledger::LedgerError where T: core::clone::Clone
+pub unsafe fn nika_runtime::guard_ledger::LedgerError::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::LedgerError
+pub fn nika_runtime::guard_ledger::LedgerError::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::guard_ledger::LedgerError where T: core::clone::Clone
+pub fn nika_runtime::guard_ledger::LedgerError::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> iri_string::format::ToStringFallible for nika_runtime::guard_ledger::LedgerError where T: core::fmt::Display
+pub fn nika_runtime::guard_ledger::LedgerError::try_to_string(&self) -> core::result::Result<alloc::string::String, alloc::collections::TryReserveError>
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::LedgerError where T: 'static
+pub fn nika_runtime::guard_ledger::LedgerError::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::LedgerError where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::LedgerError::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::LedgerError::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::LedgerError
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::LedgerError
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::LedgerError
+pub type nika_runtime::guard_ledger::LedgerError::Output = T
+#[non_exhaustive] pub enum nika_runtime::guard_ledger::SealKind
+pub nika_runtime::guard_ledger::SealKind::Absent
+pub nika_runtime::guard_ledger::SealKind::File
+pub nika_runtime::guard_ledger::SealKind::Folder
+pub nika_runtime::guard_ledger::SealKind::Link
+pub nika_runtime::guard_ledger::SealKind::Other
+pub nika_runtime::guard_ledger::SealKind::Unreadable
+impl core::clone::Clone for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::clone(&self) -> nika_runtime::guard_ledger::SealKind
+impl core::cmp::Eq for nika_runtime::guard_ledger::SealKind
+impl core::cmp::PartialEq for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::eq(&self, other: &nika_runtime::guard_ledger::SealKind) -> bool
+impl core::fmt::Debug for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_runtime::guard_ledger::SealKind
+impl core::marker::StructuralPartialEq for nika_runtime::guard_ledger::SealKind
+impl serde_core::ser::Serialize for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::SealKind
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::guard_ledger::SealKind where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::guard_ledger::SealKind where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::SealKind where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::SealKind::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::SealKind where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::SealKind::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::SealKind::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::SealKind where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::SealKind::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::SealKind::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::guard_ledger::SealKind where T: core::clone::Clone
+pub type nika_runtime::guard_ledger::SealKind::Owned = T
+pub fn nika_runtime::guard_ledger::SealKind::clone_into(&self, target: &mut T)
+pub fn nika_runtime::guard_ledger::SealKind::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::guard_ledger::SealKind where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::SealKind where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::SealKind where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::guard_ledger::SealKind where T: core::clone::Clone
+pub unsafe fn nika_runtime::guard_ledger::SealKind::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::SealKind
+pub fn nika_runtime::guard_ledger::SealKind::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::guard_ledger::SealKind where T: core::clone::Clone
+pub fn nika_runtime::guard_ledger::SealKind::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::SealKind where T: 'static
+pub fn nika_runtime::guard_ledger::SealKind::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_runtime::guard_ledger::SealKind where T: core::marker::Copy
+pub fn nika_runtime::guard_ledger::SealKind::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> serde_core::de::DeserializeOwned for nika_runtime::guard_ledger::SealKind where T: for<'de> serde_core::de::Deserialize<'de>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::SealKind where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealKind::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::SealKind::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::SealKind
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::SealKind
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::SealKind
+pub type nika_runtime::guard_ledger::SealKind::Output = T
+#[non_exhaustive] pub struct nika_runtime::guard_ledger::GuardFolder
+impl nika_runtime::guard_ledger::GuardFolder
+pub fn nika_runtime::guard_ledger::GuardFolder::approved<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardFolder::lock(&self) -> core::result::Result<nika_runtime::guard_ledger::GuardLock, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardFolder::path(&self) -> &std::path::Path
+pub fn nika_runtime::guard_ledger::GuardFolder::root(&self) -> &std::path::Path
+pub fn nika_runtime::guard_ledger::GuardFolder::write_approved<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime::guard_ledger::LedgerError>
+impl core::fmt::Debug for nika_runtime::guard_ledger::GuardFolder
+pub fn nika_runtime::guard_ledger::GuardFolder::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::GuardFolder
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::GuardFolder where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::GuardFolder::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::GuardFolder where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::GuardFolder::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::GuardFolder::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::GuardFolder where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::GuardFolder::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::GuardFolder::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_runtime::guard_ledger::GuardFolder where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardFolder::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::GuardFolder where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardFolder::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::GuardFolder where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardFolder::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::GuardFolder
+pub fn nika_runtime::guard_ledger::GuardFolder::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::GuardFolder where T: 'static
+pub fn nika_runtime::guard_ledger::GuardFolder::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::GuardFolder where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardFolder::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::GuardFolder::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::GuardFolder
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::GuardFolder
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::GuardFolder
+pub type nika_runtime::guard_ledger::GuardFolder::Output = T
+#[non_exhaustive] pub struct nika_runtime::guard_ledger::GuardHome
+impl nika_runtime::guard_ledger::GuardHome
+pub fn nika_runtime::guard_ledger::GuardHome::at(home: &std::path::Path) -> core::option::Option<Self>
+pub fn nika_runtime::guard_ledger::GuardHome::engine_folder(&self) -> std::path::PathBuf
+pub fn nika_runtime::guard_ledger::GuardHome::engine_places(&self) -> core::result::Result<alloc::vec::Vec<std::path::PathBuf>, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardHome::existing(&self, root: &std::path::Path) -> core::result::Result<core::option::Option<nika_runtime::guard_ledger::GuardFolder>, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardHome::from_env() -> core::option::Option<Self>
+pub fn nika_runtime::guard_ledger::GuardHome::open(&self, root: &std::path::Path) -> core::result::Result<nika_runtime::guard_ledger::GuardFolder, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardHome::path(&self) -> &std::path::Path
+pub fn nika_runtime::guard_ledger::GuardHome::said(&self, error: &nika_runtime::guard_ledger::LedgerError) -> alloc::string::String
+impl core::clone::Clone for nika_runtime::guard_ledger::GuardHome
+pub fn nika_runtime::guard_ledger::GuardHome::clone(&self) -> nika_runtime::guard_ledger::GuardHome
+impl core::cmp::Eq for nika_runtime::guard_ledger::GuardHome
+impl core::cmp::PartialEq for nika_runtime::guard_ledger::GuardHome
+pub fn nika_runtime::guard_ledger::GuardHome::eq(&self, other: &nika_runtime::guard_ledger::GuardHome) -> bool
+impl core::fmt::Debug for nika_runtime::guard_ledger::GuardHome
+pub fn nika_runtime::guard_ledger::GuardHome::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::guard_ledger::GuardHome
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::GuardHome
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::guard_ledger::GuardHome where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::guard_ledger::GuardHome where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::GuardHome where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::GuardHome::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::GuardHome where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::GuardHome::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::GuardHome::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::GuardHome where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::GuardHome::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::GuardHome::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::guard_ledger::GuardHome where T: core::clone::Clone
+pub type nika_runtime::guard_ledger::GuardHome::Owned = T
+pub fn nika_runtime::guard_ledger::GuardHome::clone_into(&self, target: &mut T)
+pub fn nika_runtime::guard_ledger::GuardHome::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::guard_ledger::GuardHome where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::GuardHome where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::GuardHome where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::guard_ledger::GuardHome where T: core::clone::Clone
+pub unsafe fn nika_runtime::guard_ledger::GuardHome::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::GuardHome
+pub fn nika_runtime::guard_ledger::GuardHome::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::guard_ledger::GuardHome where T: core::clone::Clone
+pub fn nika_runtime::guard_ledger::GuardHome::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::GuardHome where T: 'static
+pub fn nika_runtime::guard_ledger::GuardHome::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::GuardHome where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardHome::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::GuardHome::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::GuardHome
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::GuardHome
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::GuardHome
+pub type nika_runtime::guard_ledger::GuardHome::Output = T
+#[non_exhaustive] pub struct nika_runtime::guard_ledger::GuardLock
+impl core::fmt::Debug for nika_runtime::guard_ledger::GuardLock
+pub fn nika_runtime::guard_ledger::GuardLock::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::GuardLock
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::GuardLock where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::GuardLock::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::GuardLock where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::GuardLock::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::GuardLock::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::GuardLock where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::GuardLock::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::GuardLock::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_runtime::guard_ledger::GuardLock where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardLock::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::GuardLock where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardLock::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::GuardLock where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardLock::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::GuardLock
+pub fn nika_runtime::guard_ledger::GuardLock::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::GuardLock where T: 'static
+pub fn nika_runtime::guard_ledger::GuardLock::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::GuardLock where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::GuardLock::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::GuardLock::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::GuardLock
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::GuardLock
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::GuardLock
+pub type nika_runtime::guard_ledger::GuardLock::Output = T
+#[non_exhaustive] pub struct nika_runtime::guard_ledger::SealRecord
+pub nika_runtime::guard_ledger::SealRecord::blake3: core::option::Option<alloc::string::String>
+pub nika_runtime::guard_ledger::SealRecord::kind: nika_runtime::guard_ledger::SealKind
+pub nika_runtime::guard_ledger::SealRecord::names: u64
+pub nika_runtime::guard_ledger::SealRecord::size: u64
+pub nika_runtime::guard_ledger::SealRecord::target: core::option::Option<alloc::string::String>
+impl nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::node_change(&self, now: &Self) -> core::option::Option<&'static str>
+pub fn nika_runtime::guard_ledger::SealRecord::of(path: &std::path::Path) -> Self
+impl core::clone::Clone for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::clone(&self) -> nika_runtime::guard_ledger::SealRecord
+impl core::cmp::Eq for nika_runtime::guard_ledger::SealRecord
+impl core::cmp::PartialEq for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::eq(&self, other: &nika_runtime::guard_ledger::SealRecord) -> bool
+impl core::fmt::Debug for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::guard_ledger::SealRecord
+impl serde_core::ser::Serialize for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::SealRecord
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::guard_ledger::SealRecord where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::guard_ledger::SealRecord where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::guard_ledger::SealRecord where U: core::convert::From<T>
+pub fn nika_runtime::guard_ledger::SealRecord::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::guard_ledger::SealRecord where U: core::convert::Into<T>
+pub type nika_runtime::guard_ledger::SealRecord::Error = core::convert::Infallible
+pub fn nika_runtime::guard_ledger::SealRecord::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::guard_ledger::SealRecord where U: core::convert::TryFrom<T>
+pub type nika_runtime::guard_ledger::SealRecord::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::guard_ledger::SealRecord::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::guard_ledger::SealRecord where T: core::clone::Clone
+pub type nika_runtime::guard_ledger::SealRecord::Owned = T
+pub fn nika_runtime::guard_ledger::SealRecord::clone_into(&self, target: &mut T)
+pub fn nika_runtime::guard_ledger::SealRecord::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::guard_ledger::SealRecord where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::guard_ledger::SealRecord where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::guard_ledger::SealRecord where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::guard_ledger::SealRecord where T: core::clone::Clone
+pub unsafe fn nika_runtime::guard_ledger::SealRecord::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::guard_ledger::SealRecord
+pub fn nika_runtime::guard_ledger::SealRecord::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::guard_ledger::SealRecord where T: core::clone::Clone
+pub fn nika_runtime::guard_ledger::SealRecord::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::guard_ledger::SealRecord where T: 'static
+pub fn nika_runtime::guard_ledger::SealRecord::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> serde_core::de::DeserializeOwned for nika_runtime::guard_ledger::SealRecord where T: for<'de> serde_core::de::Deserialize<'de>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::guard_ledger::SealRecord where T: ?core::marker::Sized
+pub fn nika_runtime::guard_ledger::SealRecord::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::guard_ledger::SealRecord::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::guard_ledger::SealRecord
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::guard_ledger::SealRecord
+impl<T> typenum::type_operators::Same for nika_runtime::guard_ledger::SealRecord
+pub type nika_runtime::guard_ledger::SealRecord::Output = T
 pub mod nika_runtime::proof
 pub use nika_runtime::proof::FORMAT_VERSION
 pub use nika_runtime::proof::HashDomain
@@ -1322,6 +1624,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_boot_access_fields(self, fi
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_cancel(self, cancel: nika_types::cancel::CancelCtx) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_child_closures(self, closures: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_connections(self, connections: nika_vocab::project::connection_map::ConnectionMap) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_guarded_roots(self, roots: &[&std::path::Path]) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_harness_seat_id(self, id: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_input_origins(self, origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>) -> Self

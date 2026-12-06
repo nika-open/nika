@@ -67,7 +67,7 @@ pub use def::McpToolDef;
 pub use drift::{ServerDrift, ToolDrift};
 pub use error::PinError;
 pub use nika_check::mcp_roles::McpToolRoles;
-pub(crate) use store::{PinStore, ServerIdentity, Verify};
+pub(crate) use store::{PinStore, ServerIdentity, Verify, rfc3339_utc};
 pub use store::{PinVerdict, pinned_tool};
 
 /// The roles an operator declares at approval, by tool name. Defined here, at the module's

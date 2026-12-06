@@ -57,7 +57,8 @@ pub enum RuntimeError {
     /// Every terminal frame the run writes settles `failed` · `refused` with this code in place of
     /// its own end: its close, a pause, a budget stop, an operator's stop. Only a run a schedule
     /// breach ended, which writes no terminal frame, returns it as its error, naming the breach's
-    /// code. Engine wire form: no spec-plane row exists for it.
+    /// code; and a run whose project file is still as a refused run held it returns it before any
+    /// event. Engine wire form: no spec-plane row exists for it.
     #[error("NIKA-1713 · {detail}")]
     #[diagnostic(code(nika::runtime::guarded_file_changed))]
     GuardedFileChanged {

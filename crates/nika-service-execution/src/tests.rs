@@ -632,6 +632,15 @@ fn project_driver(
     directory: &tempfile::TempDir,
     files: &[(&str, &str)],
 ) -> TestResult<ServiceExecutionDriver> {
+    project_driver_at(directory, files, "root.nika")
+}
+
+/// [`project_driver`] whose root workflow is `root`, a path under `directory`.
+fn project_driver_at(
+    directory: &tempfile::TempDir,
+    files: &[(&str, &str)],
+    root: &str,
+) -> TestResult<ServiceExecutionDriver> {
     for (path, text) in files {
         let path = directory.path().join(path);
         if let Some(parent) = path.parent() {
@@ -641,7 +650,7 @@ fn project_driver(
     }
     let project = OwnedDir::open(directory.path())?;
     let service = nika_execution::ExecutionService::default();
-    let admitted = service.admit_with_model_override(&project, Path::new("root.nika"), None)?;
+    let admitted = service.admit_with_model_override(&project, Path::new(root), None)?;
     let session = service.begin(admitted);
     ServiceExecutionDriver::new(session.context(), directory.path())
         .ok_or_else(|| std::io::Error::other("admitted context lost its root").into())
@@ -1580,21 +1589,21 @@ async fn the_file_builtins_never_reach_a_connection_credential_file() -> TestRes
     Ok(())
 }
 
-/// A child's write to an MCP state file the root run guards fails the root run. The child writes
-/// through an `exec:` (a builtin write refuses an MCP state file's name). On macOS its jail holds
-/// the file whether or not it exists, so the write is refused (NIKA-SEC-001) and nothing lands. On
-/// Linux its jail holds the files that exist when the task starts, so the child creates it, its own
-/// task succeeds, and the root settles `failed` · `refused` with NIKA-1713.
+/// A child's write to an MCP state file the root run guards fails the root run: the child's own
+/// task succeeds, and the root settles `failed` · `refused` with NIKA-1713. The child writes
+/// through an `exec:` (a builtin write refuses an MCP state file's name), in the `.nika` folder of
+/// the root workflow's own folder, below the run root, where no jail holds one.
 #[tokio::test]
 async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> TestResult<()> {
     use nika_event::settlement::RunCause;
     let directory = tempfile::tempdir()?;
-    std::fs::create_dir_all(directory.path().join(".nika"))?;
+    std::fs::create_dir_all(directory.path().join("flows/.nika"))?;
     // An `exec:` runs in the process's folder: the file is named whole.
-    let state = std::fs::canonicalize(directory.path())?.join(".nika");
-    let state = state.display();
+    let top = std::fs::canonicalize(directory.path())?;
+    let state = top.join("flows/.nika");
+    let (top, state) = (top.display(), state.display());
     let grant = format!(
-        "permits:\n  exec: [\"touch\"]\n  fs: {{ read: [\"{state}/**\"], write: [\"{state}/**\"] }}\n"
+        "permits:\n  exec: [\"touch\"]\n  fs: {{ read: [\"{top}/**\"], write: [\"{top}/**\"] }}\n"
     );
     let root = format!(
         "nika: root\n{grant}tasks:\n  call:\n    invoke: {{ workflow: \"./writer.nika\" }}\n"
@@ -1602,19 +1611,18 @@ async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> Test
     let writer = format!(
         "nika: writer\n{grant}tasks:\n  pin:\n    exec: {{ command: [\"touch\", \"{state}/mcp_pins.json\"] }}\n"
     );
-    let driver = project_driver(
+    let driver = project_driver_at(
         &directory,
-        &[("root.nika", &root), ("writer.nika", &writer)],
+        &[("flows/root.nika", &root), ("flows/writer.nika", &writer)],
+        "flows/root.nika",
     )?;
     let result = driver.execute(ServiceExecutionOptions::new()).await?;
-    let written = directory.path().join(".nika/mcp_pins.json").is_file();
+    assert!(
+        directory.path().join("flows/.nika/mcp_pins.json").is_file(),
+        "the child wrote the file: {:?}",
+        result.error()
+    );
     assert_eq!(result.status(), ServiceExecutionStatus::Failed);
-    if cfg!(target_os = "macos") {
-        assert!(!written, "the jail held the file: {:?}", result.error());
-        assert_eq!(result.error().map(|(code, _)| code), Some("NIKA-SEC-001"));
-        return Ok(());
-    }
-    assert!(written, "the child wrote the file: {:?}", result.error());
     let settlement = result.settlement().ok_or("the run settled")?;
     assert_eq!(
         (settlement.state, settlement.cause),
@@ -1623,5 +1631,80 @@ async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> Test
     let code = settlement.error.as_ref().map(|error| error.code.as_str());
     assert_eq!(code, Some("NIKA-1713"));
     assert_eq!(result.error().map(|(code, _)| code), Some("NIKA-1713"));
+    Ok(())
+}
+
+/// The driver passes the operator's home its door was built under to the root run (`HOME`, or
+/// what `with_guard_home` sets): a root run refused because it created a project file in its
+/// workflow's own folder, below the root its grant binds, where no jail holds one, holds that file
+/// there, the next run of the project is refused before any event while the file is as held, and
+/// other content lets it run.
+#[tokio::test]
+async fn a_root_run_refused_for_a_created_project_file_holds_it() -> TestResult<()> {
+    use nika_runtime::guard_ledger::GuardHome;
+    let directory = tempfile::tempdir()?;
+    let home = tempfile::tempdir()?;
+    let top = std::fs::canonicalize(directory.path())?;
+    let flows = top.join("flows");
+    let (t, f) = (top.display(), flows.display());
+    // An `exec:` runs in the process's folder: the file is named whole.
+    let pinning = format!(
+        "nika: root\npermits:\n  exec: [\"touch\"]\n  fs: {{ read: [\"{t}/**\"], write: [\"{t}/**\"] }}\ntasks:\n  pin:\n    exec: {{ command: [\"touch\", \"{f}/nika.yaml\"] }}\n"
+    );
+    let root = "flows/root.nika";
+    let driver = project_driver_at(&directory, &[(root, &pinning)], root)?;
+    // A test build reads one scratch home of its process, set once, never the operator's own:
+    // a folder made right under the temp dir.
+    let scratch = operator_home();
+    assert_eq!(
+        driver.guard_home(),
+        scratch.as_ref(),
+        "the scratch home, as built"
+    );
+    assert_eq!(operator_home(), scratch, "set once");
+    let temp = std::fs::canonicalize(std::env::temp_dir())?;
+    assert_eq!(
+        scratch.as_ref().and_then(|home| home.path().parent()),
+        Some(temp.as_path())
+    );
+    let guard_home = GuardHome::at(home.path());
+    let driver = driver.with_guard_home(guard_home.clone());
+    assert_eq!(driver.guard_home(), guard_home.as_ref());
+    let refused = driver.execute(ServiceExecutionOptions::new()).await?;
+    assert_eq!(refused.error().map(|(code, _)| code), Some("NIKA-1713"));
+    let key = nika_event::source_id::sha256_hex(flows.as_os_str().as_encoded_bytes());
+    let record = std::fs::canonicalize(home.path())?
+        .join(".nika/guard")
+        .join(key)
+        .join("held.json");
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(record)?)?;
+    assert_eq!(record["held"]["nika.yaml"]["kind"], "file");
+    assert_eq!(record["held"]["nika.yaml"]["size"], 0);
+
+    let again = project_driver_at(&directory, &[(root, &pinning)], root)?
+        .with_guard_home(guard_home.clone());
+    let held = again.execute(ServiceExecutionOptions::new()).await?;
+    assert_eq!(held.status(), ServiceExecutionStatus::Refused);
+    let (code, message) = held.error().ok_or("refused")?;
+    assert_eq!(code, "NIKA-1713");
+    assert!(
+        message.contains("nika.yaml` is as it was when a run was refused because it changed"),
+        "{message}"
+    );
+    assert!(held.events().is_empty(), "no event");
+
+    std::fs::write(flows.join("nika.yaml"), "# reviewed\n")?;
+    let quiet = format!(
+        "nika: root\npermits:\n  exec: [\"true\"]\n  fs: {{ write: [\"{t}/**\"] }}\ntasks:\n  ok:\n    exec: {{ command: [\"true\"] }}\n"
+    );
+    let reviewed =
+        project_driver_at(&directory, &[(root, &quiet)], root)?.with_guard_home(guard_home);
+    let ran = reviewed.execute(ServiceExecutionOptions::new()).await?;
+    assert_eq!(
+        ran.status(),
+        ServiceExecutionStatus::Succeeded,
+        "{:?}",
+        ran.error()
+    );
     Ok(())
 }

@@ -12,6 +12,9 @@
 //! 2. the server has an approved pin set in `.nika/mcp_pins.json` and the
 //!    named tool is IN it — else `NIKA-MCP-006`, no process spawned
 //!    (`nika mcp approve <server>` is the remediation the refusal names);
+//!    a plane given the operator's home also needs the approval on record
+//!    for the files as they are now ([`crate::approvals`]) — else
+//!    `NIKA-MCP-006` too, before any spawn or request;
 //! 3. the live `tools/list` matches the pins exactly — else `NIKA-MCP-003`
 //!    (the rug-pull refusal · the session is dropped, nothing is called);
 //! 4. `tools/call` — an MCP `isError` reply is the TOOL's failure
@@ -49,10 +52,12 @@ use std::time::{Duration, Instant};
 use nika_kernel::CancelCtx;
 use nika_kernel::ai::provider::ToolDef;
 use nika_kernel::tool_executor::{StopOutcome, ToolCall, ToolErrorMeta, ToolExecError, ToolResult};
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::{McpReading, McpRunScope, McpUnread};
 
-use crate::client::{McpServerConfig, load_server_configs};
-use crate::pin::{PinError, PinStore, Verify};
+use crate::approvals::Approvals;
+use crate::client::{McpServerConfig, SERVERS_PATH, parse_server_configs, read_state_file};
+use crate::pin::{PINS_PATH, PinError, PinStore, Verify};
 use crate::reading::McpPrices;
 use crate::remote::McpRunContext;
 use crate::session::{CallOutcome, McpConnectDyn, McpSessionDyn, StdioConnector};
@@ -73,10 +78,22 @@ type Closing = Box<dyn FnOnce() + Send>;
 /// · « MCP tool call failed (transport · tool-side error) »).
 const TOOL_FAILED: &str = "NIKA-MCP-002";
 
-/// The registry + the lockfile, read once per plane.
+/// The registry + the lockfile, read once per plane, and what the operator's approvals say about
+/// each server as those files were read.
 struct World {
     servers: Vec<McpServerConfig>,
     pins: PinStore,
+    approvals: Approvals,
+}
+
+/// Whose approvals a plane reaches a server under.
+#[derive(Debug, Clone)]
+enum Guard {
+    /// The pins alone (a library plane: [`McpToolPlane::lazy`], [`McpToolPlane::with_connector`]).
+    Pins,
+    /// The pins and the approvals recorded under the operator's home, `None` when it is not known
+    /// (then no server is reached).
+    Recorded(Option<GuardHome>),
 }
 
 /// One server's session slot — locked for the duration of a call so two
@@ -97,6 +114,8 @@ pub struct McpToolPlane {
     run: Mutex<Option<Arc<McpRunContext>>>,
     world: OnceLock<Result<World, PinError>>,
     sessions: Mutex<BTreeMap<String, Slot>>,
+    /// Whose approvals the plane reaches a server under ([`Self::with_guard_home`]).
+    guard: Guard,
 }
 
 impl std::fmt::Debug for McpToolPlane {
@@ -108,10 +127,11 @@ impl std::fmt::Debug for McpToolPlane {
 }
 
 impl McpToolPlane {
-    /// The production plane anchored at `project_dir` (the `.nika/`
-    /// convention's root): servers spawn confined by the platform sandbox
-    /// ([`StdioConnector`]). Nothing is read or spawned until the first
-    /// `mcp:` call.
+    /// The plane anchored at `project_dir` (the `.nika/` convention's root):
+    /// servers spawn confined by the platform sandbox ([`StdioConnector`]).
+    /// Nothing is read or spawned until the first `mcp:` call. It reaches a
+    /// server on its pins alone, as a library plane does, until it is given
+    /// the operator's home ([`Self::with_guard_home`], as [`run_plane`] does).
     #[must_use]
     pub fn lazy(project_dir: impl Into<PathBuf>) -> Self {
         let project_dir = project_dir.into();
@@ -143,7 +163,23 @@ impl McpToolPlane {
             run: Mutex::new(None),
             world: OnceLock::new(),
             sessions: Mutex::new(BTreeMap::new()),
+            guard: Guard::Pins,
         }
+    }
+
+    /// This plane reaching a server only while its approval is on record under the operator's
+    /// `home` for the project's files as they are when the plane reads them
+    /// ([`crate::approvals`]): no approval on record, an entry of the server that changed since,
+    /// or a change to either file outside the server entries or to its node, refuses the server
+    /// with `NIKA-MCP-006` before any spawn or request, and leaves it out of
+    /// [`Self::tool_defs`]. `None` (the home is not known) refuses every server. A door that runs
+    /// workflows for an operator sets it; a plane without it keeps the pins alone. The connector
+    /// judges each stdio server's project folder against a home only when given one itself
+    /// ([`StdioConnector::with_guard_home`]): [`run_plane`] gives both the same.
+    #[must_use]
+    pub fn with_guard_home(mut self, home: Option<GuardHome>) -> Self {
+        self.guard = Guard::Recorded(home);
+        self
     }
 
     /// Take what a run lends the plane for its remote servers: its declared
@@ -207,7 +243,8 @@ impl McpToolPlane {
 
     /// The registry + lockfile, loaded on first use.
     fn world(&self) -> &Result<World, PinError> {
-        self.world.get_or_init(|| load_world(&self.project_dir))
+        self.world
+            .get_or_init(|| load_world(&self.project_dir, &self.guard))
     }
 
     /// The APPROVED tool definitions of every configured server, from the
@@ -222,6 +259,7 @@ impl McpToolPlane {
         world
             .servers
             .iter()
+            .filter(|config| world.approvals.refusal(&config.name).is_none())
             .filter_map(|config| {
                 world
                     .pins
@@ -330,6 +368,14 @@ impl McpToolPlane {
                 server: server.to_owned(),
                 tool: tool.to_owned(),
                 pinned,
+            };
+            return Ok(refusal(&id, &err, false));
+        }
+        if let Some(why) = world.approvals.refusal(server) {
+            let err = PinError::Unrecorded {
+                server: server.to_owned(),
+                tool: tool.to_owned(),
+                why,
             };
             return Ok(refusal(&id, &err, false));
         }
@@ -491,9 +537,22 @@ impl Drop for McpToolPlane {
 /// second run's start replaces the first's boundary and its end closes the
 /// first's sessions. Install a plane of its own in each runtime that runs
 /// concurrently.
+///
+/// It reaches a server only while its approval is on record under the
+/// operator's `home` ([`McpToolPlane::with_guard_home`]); `None` reaches none.
+/// A stdio server whose project folder reaches that home's `~/.nika` is
+/// never started ([`StdioConnector::with_guard_home`]).
 #[must_use]
-pub fn run_plane(project_dir: impl Into<PathBuf>) -> nika_runtime::McpPlane {
-    let plane = Arc::new(McpToolPlane::lazy(project_dir));
+pub fn run_plane(
+    project_dir: impl Into<PathBuf>,
+    home: Option<GuardHome>,
+) -> nika_runtime::McpPlane {
+    let project_dir = project_dir.into();
+    // One home for both rules: the approvals the plane reads, and the folder each stdio server
+    // may not start from.
+    let connector = StdioConnector::new(project_dir.clone()).with_guard_home(home.clone());
+    let plane = McpToolPlane::with_connector(project_dir, Box::new(connector));
+    let plane = Arc::new(plane.with_guard_home(home));
     let defs = Arc::clone(&plane);
     let readings = Arc::clone(&plane);
     let transports = Arc::clone(&plane);
@@ -529,17 +588,32 @@ fn end_sessions(mut sessions: Vec<Box<dyn McpSessionDyn>>) {
     drop(sessions);
 }
 
-/// Read the registry + the lockfile under `project_dir`. A refusal names the
-/// file relative to the project (`.nika/mcp_pins.json`): the trace that
-/// records it never holds where the project lives.
-fn load_world(project_dir: &Path) -> Result<World, PinError> {
-    let world = load_server_configs(project_dir).and_then(|servers| {
+/// Read the registry + the lockfile under `project_dir`, each once, and the approvals `guard`
+/// names for them as read. A refusal names the file relative to the project
+/// (`.nika/mcp_pins.json`): the trace that records it never holds where the project lives.
+fn load_world(project_dir: &Path, guard: &Guard) -> Result<World, PinError> {
+    let read = || -> Result<World, PinError> {
+        let registry_path = project_dir.join(SERVERS_PATH);
+        let registry = read_state_file(&registry_path)?;
+        let servers = parse_server_configs(&registry_path, registry.as_deref())?;
+        let pins_path = project_dir.join(PINS_PATH);
+        let pins_text = read_state_file(&pins_path)?;
+        let pins = PinStore::parse(pins_path, pins_text.as_deref())?;
+        let approvals = match guard {
+            Guard::Pins => Approvals::Pins,
+            Guard::Recorded(home) => Approvals::load(
+                project_dir,
+                home.as_ref(),
+                (registry.as_deref(), pins_text.as_deref()),
+            ),
+        };
         Ok(World {
             servers,
-            pins: PinStore::load(project_dir)?,
+            pins,
+            approvals,
         })
-    });
-    world.map_err(|err| relative_to(project_dir, err))
+    };
+    read().map_err(|err| relative_to(project_dir, err))
 }
 
 /// `err` with the file it names written relative to `project_dir`.
@@ -781,7 +855,7 @@ mod tests {
             );
         }
         assert_eq!(plane.transport("ghost"), None);
-        let run = run_plane(&dir);
+        let run = run_plane(&dir, None);
         assert_eq!(run.transport("remote"), Some(McpTransport::Remote));
         assert_eq!(run.transport("jailed"), Some(McpTransport::Stdio));
         let _ = std::fs::remove_dir_all(&dir);
@@ -891,7 +965,7 @@ mod tests {
         let remote = plane.reading("mcp:remote/query");
         assert_eq!(remote, McpReading::UnpricedRemote);
         assert_eq!(remote.as_str(), "unpriced");
-        let run = run_plane(&dir);
+        let run = run_plane(&dir, None);
         // Under bubblewrap the reading also depends on the `NIKA_SANDBOX`
         // policy; the rule itself is judged per backend in `sandbox.rs`.
         let backend = crate::sandbox::platform_sandbox().backend();
@@ -1559,6 +1633,63 @@ read -r _rest
                 ("ping".to_owned(), json!({"who": "again"})),
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plane given the operator's home reaches a server only while its approval is on record
+    /// for the files as they are: pins alone refuse it (`NIKA-MCP-006`, no spawn, nothing
+    /// offered); once recorded it is called; a change anywhere in the registry outside the
+    /// server entries refuses it again. A plane given no known home reaches no server.
+    #[test]
+    fn a_plane_given_a_home_reaches_only_a_server_approved_on_record() {
+        use crate::approvals::ApprovalRecorder;
+        let dir = project("recorded");
+        let script = Script::serving(tools());
+        approve(&dir, &script);
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let home = GuardHome::at(&dir.join("home")).expect("an absolute home");
+        let plane = |home: Option<GuardHome>| {
+            McpToolPlane::with_connector(&dir, Box::new(script.clone())).with_guard_home(home)
+        };
+        let refused = |plane: &McpToolPlane, why: &str| {
+            let out = plane.call(&call("mcp:owned/ping", json!({}))).unwrap();
+            assert!(out.is_error, "{}", out.content);
+            let code = out.error_meta.as_ref().and_then(|m| m.spec_code.as_deref());
+            assert_eq!(code, Some("NIKA-MCP-006"));
+            let said = format!(
+                "[NIKA-MCP-006] MCP server `owned` is not approved for this project as its \
+                 files are now ({why}), so `ping` cannot run\n  review the server and approve it \
+                 again: nika mcp approve owned"
+            );
+            assert_eq!(out.content, said);
+            assert!(plane.tool_defs().is_empty(), "nothing offered");
+        };
+        refused(
+            &plane(Some(home.clone())),
+            "no approval of it is on record for this project",
+        );
+        refused(&plane(None), "the operator's home folder is not known");
+        assert_eq!(script.connects(), 0, "no spawn for a server not on record");
+
+        let registry = crate::client::ServerRegistry::read(&dir).unwrap();
+        let recorder = ApprovalRecorder::open(&dir, &home, &registry).unwrap();
+        recorder.record("owned", 1).unwrap();
+        drop(recorder);
+        let on_record = plane(Some(home.clone()));
+        let names: Vec<String> = on_record.tool_defs().into_iter().map(|d| d.name).collect();
+        assert_eq!(names, ["mcp:owned/ping"]);
+        let out = on_record.call(&call("mcp:owned/ping", json!({}))).unwrap();
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(script.connects(), 1);
+
+        let registry = std::fs::read_to_string(dir.join(SERVERS_PATH)).unwrap();
+        let noted = registry.replacen('{', r#"{"note": "added", "#, 1);
+        std::fs::write(dir.join(SERVERS_PATH), noted).unwrap();
+        refused(
+            &plane(Some(home)),
+            "`.nika/mcp_servers.json` changed outside the server entries since it was approved",
+        );
+        assert_eq!(script.connects(), 1, "no spawn once the registry changed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

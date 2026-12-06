@@ -30,7 +30,10 @@
 //! - **(e) the failure path** — a writer admitted by `after: failure`
 //!   writes the record of the failure: its file stays.
 //! - **(f) a refused run** — a run refused because a guarded file changed
-//!   (`NIKA-1713`) is not resumed: nothing comes back from its quarantine.
+//!   (`NIKA-1713`) is not resumed: nothing comes back from its quarantine. The
+//!   project file it left is held under the operator's home: no run starts
+//!   while it holds that content, and other content lifts the hold; with no
+//!   home known, no hold is kept.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -38,8 +41,15 @@ use std::process::{Command, Output};
 #[path = "support/hostless.rs"]
 mod hostless;
 
+/// A `nika` under a scratch operator's home of this test process, the keychain left alone: no
+/// run of this suite reads or writes the operator's own guard folders. A test that needs a home
+/// of its own sets it on top ([`scratch_home`]).
 fn bin() -> Command {
-    hostless::command(env!("CARGO_BIN_EXE_nika"))
+    static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let home = HOME.get_or_init(|| tempfile::tempdir().expect("a scratch home"));
+    let mut command = hostless::command(env!("CARGO_BIN_EXE_nika"));
+    command.envs(scratch_home(home.path()));
+    command
 }
 
 /// A hermetic run-signing key pair on disk (minisign is a dev-dep): the
@@ -1019,23 +1029,24 @@ fn resuming_a_crashed_run_settles_then_puts_its_files_back() {
     );
 }
 
-/// A run that writes `semi.txt`, then creates a project file at the top of
-/// the folder its `out/**` grant binds (an `exec:`: a builtin write refuses a
-/// project file's name), then pauses at a gate: the gate finds the guarded
-/// file changed, so the run is refused (`NIKA-1713`) instead of paused, and
-/// the file its builtin wrote moves to quarantine.
+/// A run that writes `semi.txt`, then creates a project file in its own
+/// folder (`flows/`), below the run root its `**` grant binds, where no jail
+/// holds one (an `exec:`: a builtin write refuses a project file's name),
+/// then pauses at a gate: the gate finds the guarded file changed, so the run
+/// is refused (`NIKA-1713`) instead of paused, and the file its builtin wrote
+/// moves to quarantine.
 const GUARDED_WF: &str = r#"
 nika: guarded-resume-e2e
 permits:
   tools: ["nika:write", "nika:prompt"]
-  fs: { write: ["semi.txt", "out/**"] }
+  fs: { write: ["semi.txt", "**"] }
   exec: ["touch"]
 tasks:
   first:
     invoke: { tool: "nika:write", args: { path: "semi.txt", content: "written before the gate" } }
   pin:
     after: { first: success }
-    exec: { command: ["touch", "out/nika.yaml"] }
+    exec: { command: ["touch", "flows/nika.yaml"] }
   ask:
     after: { pin: success }
     invoke: { tool: "nika:prompt", args: { mode: "input", message: "go on?" } }
@@ -1047,9 +1058,11 @@ tasks:
 #[test]
 fn a_run_refused_for_a_changed_guarded_file_is_not_resumed() {
     let dir = tempfile::tempdir().expect("tmpdir");
-    std::fs::write(dir.path().join("w.nika"), GUARDED_WF).expect("workflow");
-    std::fs::create_dir_all(dir.path().join("out")).expect("out");
-    let first = nika_run(dir.path(), "w.nika", &[]);
+    std::fs::create_dir_all(dir.path().join("flows")).expect("flows");
+    std::fs::write(dir.path().join("flows/w.nika"), GUARDED_WF).expect("workflow");
+    // The hold this refusal records lands in a home of the test's own.
+    let home = tempfile::tempdir().expect("home");
+    let first = nika_run(dir.path(), "flows/w.nika", &scratch_home(home.path()));
     let stderr = String::from_utf8_lossy(&first.stderr);
     assert_eq!(first.status.code(), Some(3), "the refused run: {stderr}");
     let trace = journal(dir.path());
@@ -1063,14 +1076,25 @@ fn a_run_refused_for_a_changed_guarded_file_is_not_resumed() {
         "written before the gate"
     );
     assert!(!dir.path().join("semi.txt").exists(), "quarantined");
-    assert!(dir.path().join("out/nika.yaml").exists(), "the exec's file");
+    assert!(
+        dir.path().join("flows/nika.yaml").exists(),
+        "the exec's file"
+    );
     let before = artifact_list(dir.path());
 
     let resumed = bin()
-        .args(["run", "w.nika", "--json", "--color", "never", "--resume"])
+        .args([
+            "run",
+            "flows/w.nika",
+            "--json",
+            "--color",
+            "never",
+            "--resume",
+        ])
         .arg(&trace)
         .args(["--answer", "ask=yes"])
         .current_dir(dir.path())
+        .envs(scratch_home(home.path()))
         .output()
         .expect("binary runs");
     let stderr = String::from_utf8_lossy(&resumed.stderr);
@@ -1086,4 +1110,127 @@ fn a_run_refused_for_a_changed_guarded_file_is_not_resumed() {
     assert!(!dir.path().join("semi.txt").exists(), "nothing is restored");
     assert_eq!(artifact_list(dir.path()), before, "nothing moved");
     assert_eq!(journals(dir.path()), [trace], "no run started");
+}
+
+/// The environment of a run whose operator's home is `home`, the keychain left alone.
+fn scratch_home(home: &Path) -> [(String, String); 2] {
+    [
+        ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+        ("NIKA_KEYCHAIN".to_owned(), "off".to_owned()),
+    ]
+}
+
+/// A run that only creates a project file in its own folder (`flows/`), below the run root its
+/// `**` grant binds, where no jail holds one.
+const PINNING_WF: &str = r#"
+nika: guarded-hold-e2e
+permits:
+  fs: { write: ["**"] }
+  exec: ["touch"]
+tasks:
+  pin:
+    exec: { command: ["touch", "flows/nika.yaml"] }
+"#;
+
+/// A run from the same folder, which guards that project file.
+const NOTE_WF: &str = r#"
+nika: guarded-note-e2e
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["out/**"] }
+tasks:
+  note:
+    invoke: { tool: "nika:write", args: { path: "out/a.txt", content: "a" } }
+"#;
+
+/// `nika run` keeps its holds under the operator's home (`HOME`): a run refused because it
+/// created a project file holds it in the guard folder of that file's folder, the next run that
+/// would guard it is refused before it starts while the file is unchanged, and once the file
+/// holds other content that run completes.
+#[test]
+fn a_refused_run_holds_the_project_file_until_it_holds_other_content() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::create_dir_all(dir.path().join("flows")).expect("flows");
+    std::fs::write(dir.path().join("flows/pin.nika"), PINNING_WF).expect("workflow");
+    std::fs::write(dir.path().join("flows/note.nika"), NOTE_WF).expect("workflow");
+    std::fs::create_dir_all(dir.path().join("out")).expect("out");
+    let home = tempfile::tempdir().expect("home");
+    let env = scratch_home(home.path());
+    let said = |out: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let refused = nika_run(dir.path(), "flows/pin.nika", &env);
+    assert_eq!(refused.status.code(), Some(3), "{}", said(&refused));
+    let flows = std::fs::canonicalize(dir.path().join("flows")).expect("canonical flows");
+    let key = nika_event::source_id::sha256_hex(flows.as_os_str().as_encoded_bytes());
+    let home_dir = std::fs::canonicalize(home.path()).expect("canonical home");
+    let record = home_dir.join(".nika/guard").join(key).join("held.json");
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).expect("the hold")).expect("JSON");
+    assert_eq!(record["root"], flows.display().to_string());
+    assert_eq!(record["held"]["nika.yaml"]["kind"], "file");
+    assert_eq!(record["held"]["nika.yaml"]["size"], 0);
+
+    let held = nika_run(dir.path(), "flows/note.nika", &env);
+    assert_eq!(held.status.code(), Some(3), "{}", said(&held));
+    assert!(
+        said(&held).contains("nika.yaml` is as it was when a run was refused because it changed"),
+        "{}",
+        said(&held)
+    );
+    assert!(!dir.path().join("out/a.txt").exists(), "no task ran");
+
+    std::fs::write(dir.path().join("flows/nika.yaml"), "# reviewed\n").expect("reviewed");
+    let ran = nika_run(dir.path(), "flows/note.nika", &env);
+    assert_eq!(ran.status.code(), Some(0), "{}", said(&ran));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/a.txt")).expect("written"),
+        "a"
+    );
+}
+
+/// With no operator's home known (`HOME` unset), `nika run` keeps no hold: the run that created
+/// a project file is refused as ever, and the next one starts.
+#[test]
+fn a_run_with_no_home_known_keeps_no_hold() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::create_dir_all(dir.path().join("flows")).expect("flows");
+    std::fs::write(dir.path().join("flows/pin.nika"), PINNING_WF).expect("workflow");
+    std::fs::write(dir.path().join("flows/note.nika"), NOTE_WF).expect("workflow");
+    std::fs::create_dir_all(dir.path().join("out")).expect("out");
+    let unhomed = |wf: &str| {
+        let out = bin()
+            .args(["run", wf, "--json", "--color", "never"])
+            .current_dir(dir.path())
+            .env_remove("HOME")
+            .output()
+            .expect("binary runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code(), said)
+    };
+    let (code, said) = unhomed("flows/pin.nika");
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("`flows/nika.yaml` was created · review the change, then run again"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("the hold on"),
+        "no hold was attempted: {said}"
+    );
+    let (code, said) = unhomed("flows/note.nika");
+    assert_eq!(code, Some(0), "no hold refuses the next run: {said}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/a.txt")).expect("written"),
+        "a"
+    );
 }

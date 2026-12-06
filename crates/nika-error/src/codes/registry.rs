@@ -984,8 +984,10 @@ pub const NIKA_1712: NikaCode = NikaCode {
 /// (created, removed, rewritten, replaced, given another hard link, or no longer readable). Every
 /// terminal frame the run writes (its close, a pause, a budget stop, an operator's stop) settles
 /// `failed` with cause `refused` and this code; only a run a schedule breach ended, which writes no
-/// terminal frame, returns it as its error. Engine wire form: it judges the run, never a task, so
-/// no spec-plane row exists for it.
+/// terminal frame, returns it as its error. A project file such a run left with content is held
+/// under the operator's home: a later run is refused with this code before any event while the
+/// file holds that content. Engine wire form: it judges the run, never a task, so no spec-plane
+/// row exists for it.
 pub const NIKA_1713: NikaCode = NikaCode {
     num: 1713,
     category: Category::Runtime,

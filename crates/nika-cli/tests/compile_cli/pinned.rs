@@ -55,13 +55,27 @@ fn registered_as(room: &Path, launcher: &str) {
 }
 
 /// The operator's approval of `abench`, as `nika mcp approve` records it: each tool's snapshot
-/// beside its own pin, which the lockfile's reader checks again.
+/// beside its own pin, which the lockfile's reader checks again, and the approval on record in
+/// the binary's home (`HOME` is the room, see `command`).
 fn approve(room: &Path) {
     approve_as(room, "abench.sh");
 }
 
 /// [`approve`] of `abench` launching `launcher`: the identity the approval records.
 fn approve_as(room: &Path, launcher: &str) {
+    let registry = nika_mcp::client::ServerRegistry::read(room).expect("the registry");
+    let home = nika_runtime::guard_ledger::GuardHome::at(room).expect("the home");
+    let recorder =
+        nika_mcp::approvals::ApprovalRecorder::open(room, &home, &registry).expect("the recorder");
+    pin_as(room, launcher);
+    recorder
+        .record("abench", 1)
+        .expect("the approval on record");
+}
+
+/// The pins `nika mcp approve` writes for `abench` launching `launcher`, with no approval on
+/// record: what a project approved before the record existed holds.
+fn pin_as(room: &Path, launcher: &str) {
     let schema = json!({"type": "object", "properties": {"query": {"type": "string"}},
         "required": ["query"]});
     let pin = nika_mcp::pin::McpToolDef::new("gmail_find_email", "Find an email", schema.clone())
@@ -114,6 +128,15 @@ fn the_binary_judges_a_pinned_mcp_step_and_holds_an_unapproved_one() {
         "{doc}"
     );
 
+    // Pinned, with no approval on record: still held, with the same approval command.
+    pin_as(room.path(), "abench.sh");
+    let (code, doc) = compile(room.path());
+    assert_eq!(code, Some(2), "held, never READY: {doc}");
+    let held = verdict(&doc);
+    assert_eq!(held["verdict"], "held", "{doc}");
+    let reason = held["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("nika mcp approve abench"), "{doc}");
+
     // Approved between rounds: the pins are read again, and the step is judged.
     approve(room.path());
     let (code, doc) = compile(room.path());
@@ -160,5 +183,43 @@ fn a_repointed_registry_keeps_the_hold_until_approved_again() {
     assert_eq!(code, Some(0), "{doc}");
     assert_eq!(verdict(&doc)["verdict"], "judged", "{doc}");
 
+    assert!(!room.path().join("spawned").exists(), "no server started");
+}
+
+/// `nika check` reads the approval record a run reads, in the binary's home (`HOME` is the room):
+/// a tool the pins hold is advised until its approval is on record.
+#[test]
+fn the_check_advises_a_pinned_tool_until_its_approval_is_on_record() {
+    let room = tempfile::tempdir().expect("room");
+    registered(room.path());
+    pin_as(room.path(), "abench.sh");
+    std::fs::write(
+        room.path().join("checked.nika"),
+        "nika: checked\npermits:\n  tools: [\"mcp:abench/gmail_find_email\"]\ntasks:\n  find:\n    \
+         invoke:\n      tool: mcp:abench/gmail_find_email\n      args: { query: inbox }\n",
+    )
+    .expect("the workflow");
+    let advice = || -> Vec<String> {
+        let out = command(room.path())
+            .args(["check", "checked.nika", "--json"])
+            .output()
+            .expect("CLI");
+        let payload: Value = serde_json::from_slice(&out.stdout).expect("the check's JSON");
+        (payload["hints"].as_array().into_iter().flatten())
+            .filter(|hint| hint["kind"] == "mcp-pins")
+            .filter_map(|hint| hint["advice"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let before = advice();
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(
+        before[0].starts_with("MCP server `abench` is pinned in `.nika/mcp_pins.json`")
+            && before[0].contains("no approval of it is on record for this project")
+            && before[0].contains("`nika mcp approve abench`"),
+        "{}",
+        before[0]
+    );
+    approve(room.path());
+    assert_eq!(advice(), Vec::<String>::new());
     assert!(!room.path().join("spawned").exists(), "no server started");
 }

@@ -34,7 +34,6 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 mod catalog;
-mod quote;
 mod route;
 pub(crate) mod tool_free;
 
@@ -330,7 +329,7 @@ impl CodexExec {
                 "spawn-time attestation of `{}`: the empty-tools profile was refused by \
                  `features list` ({:?}); no prompt is sent",
                 self.command.display(),
-                quote::quoted_first_line(&listing)
+                crate::quote::quoted_first_line(&listing)
             )));
         }
         tool_free::judge_features_on(&listing, profile)?;
@@ -480,7 +479,7 @@ impl CodexExec {
             // supported when using Codex with a ChatGPT account » rode a
             // 400 the run rendered as `exited 1 · `).
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = quote::quoted(&match stderr.trim() {
+            let witness = crate::quote::quoted(&match stderr.trim() {
                 "" => refusal_from_events(&output.stdout).unwrap_or_default(),
                 said => said.to_owned(),
             });
@@ -687,7 +686,7 @@ fn judge_identity(command: &Path, answer: &str) -> Result<(u32, u32), InferGrade
             command.display(),
             seen.0,
             seen.1,
-            quote::quoted_first_line(answer)
+            crate::quote::quoted_first_line(answer)
         )));
     }
     Ok(seen)
@@ -853,7 +852,8 @@ fn parse_events(bytes: &[u8], profile: tool_free::Profile) -> Result<Observed, I
                     other => {
                         return Err(InferGradeError::Refused {
                             witness: format!(
-                                "codex infer-grade run emitted implicit tool item `{other}`"
+                                "codex infer-grade run emitted implicit tool item `{}`",
+                                crate::quote::quoted(other)
                             ),
                         });
                     }
@@ -861,7 +861,10 @@ fn parse_events(bytes: &[u8], profile: tool_free::Profile) -> Result<Observed, I
             }
             Some(other) => {
                 return Err(InferGradeError::Refused {
-                    witness: format!("codex infer-grade run emitted unrecognized event `{other}`"),
+                    witness: format!(
+                        "codex infer-grade run emitted unrecognized event `{}`",
+                        crate::quote::quoted(other)
+                    ),
                 });
             }
             None => return Err(execution(format!("JSONL line {}: type absent", index + 1))),

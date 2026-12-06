@@ -24,8 +24,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::quote::quoted_first_line;
 use super::{CodexExec, InferGradeError, refused, tool_free, write_private};
+use crate::offer::public_reason;
+use crate::quote::quoted_first_line;
 
 /// The settings of a catalog entry that put a tool in front of the model
 /// by themselves: the tool mode (code-mode `exec`, `wait` and the nested
@@ -327,11 +328,14 @@ fn models_mut(catalog: &mut Value) -> Result<&mut Vec<Value>, InferGradeError> {
         .ok_or_else(|| not_effective("the model catalog holds no `models` list"))
 }
 
+/// The names a refusal lists, read from the catalog's structured fields
+/// (a slug, a key): shown whole, as a reason shows a word, with no token
+/// mask, since a model name is the fact the refusal exists to tell.
 fn named(entries: &[String]) -> String {
     let shown = entries
         .iter()
         .take(NAMED)
-        .map(String::as_str)
+        .map(|entry| public_reason(entry))
         .collect::<Vec<_>>()
         .join(", ");
     match entries.len().saturating_sub(NAMED) {
@@ -603,6 +607,23 @@ mod tests {
         let (bytes, slugs) = neutral(&rendered).expect("measured keys only");
         assert_eq!(slugs, ["gpt-a"]);
         judge(&String::from_utf8(bytes).expect("utf-8"), &slugs).expect("neutral");
+    }
+
+    /// A model name is shown whole in a refusal, however long: it is read
+    /// from the structured list, not quoted from free text.
+    #[test]
+    fn a_long_model_name_is_shown_whole() {
+        let slug = "gpt-daybreak-blue-latest-x";
+        assert_eq!(slug.len(), 26);
+        let effective =
+            json!({"models": [{"slug": slug, "tool_mode": "code_mode_only"}]}).to_string();
+        let refusal = judge(&effective, &[slug.to_owned()])
+            .expect_err("a live setting")
+            .to_string();
+        assert!(
+            refusal.contains("the catalog in effect keeps gpt-daybreak-blue-latest-x.tool_mode;"),
+            "{refusal}"
+        );
     }
 
     #[test]

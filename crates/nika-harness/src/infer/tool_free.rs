@@ -209,7 +209,8 @@ fn judge(listing: &str, kept: &[&str], forgiven: &[&str]) -> Result<(), InferGra
             && forgiven.contains(feature)
             && matches!(line.as_deref(), Some([phase, _]) if *phase == REMOVED_STAGE);
         if state != Some(wanted) && !removed {
-            wrong.push(format!("{feature}={}", state.unwrap_or("absent")));
+            let shown = state.map_or_else(|| "absent".to_owned(), crate::quote::quoted);
+            wrong.push(format!("{feature}={shown}"));
         }
     }
     if wrong.is_empty() {

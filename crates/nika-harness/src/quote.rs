@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! What a refusal of the Codex seat quotes of the binary's own words.
+//! What a refusal quotes of a program's own words.
 //!
-//! A refusal may quote what `codex` printed: a version line, a feature
-//! listing, a catalog rendering, the error of a turn. Those words reach the
-//! run's events and its trace, so they are quoted on one bounded line with
-//! no path, no control character ([`public_reason`]) and no run of
-//! characters that could be a key or a token ([`masked`]).
+//! A refusal may quote what a seat's program printed: a version line, a
+//! feature listing, a catalog rendering, an event name, the error of a
+//! turn. Those words reach the run's events and its trace, so they are
+//! quoted on one bounded line with no path, no control character
+//! ([`public_reason`]) and no run of characters that could be a key or a
+//! token ([`masked`]).
 
 use crate::offer::public_reason;
 
@@ -15,10 +16,14 @@ use crate::offer::public_reason;
 const TOKEN_RUN: usize = 20;
 
 /// `text` with every run of [`TOKEN_RUN`] or more token characters (ASCII
-/// letters and digits, `_ + / = -`) replaced by `…`.
+/// letters and digits, `_ + / = -`) replaced by `…`. A run that opens on
+/// `/` keeps it, so a masked path still reads as a path and is dropped.
 fn masked(text: &str) -> String {
     fn flush(out: &mut String, run: &mut String) {
         if run.chars().count() >= TOKEN_RUN {
+            if run.starts_with('/') {
+                out.push('/');
+            }
             out.push('…');
         } else {
             out.push_str(run);
@@ -41,12 +46,12 @@ fn masked(text: &str) -> String {
 
 /// All of `text` as a refusal quotes it: masked, then folded to one
 /// bounded line with no path.
-pub(super) fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     public_reason(&masked(text))
 }
 
 /// The first line of `text` that holds anything, as [`quoted`] shows it.
-pub(super) fn quoted_first_line(text: &str) -> String {
+pub(crate) fn quoted_first_line(text: &str) -> String {
     quoted(text.trim().lines().next().unwrap_or_default())
 }
 
@@ -96,10 +101,29 @@ mod tests {
         assert_eq!(quoted_first_line(""), "");
     }
 
-    /// However long the stream, the quote stays bounded.
+    /// A path whose first run is masked keeps its leading `/`, so it is
+    /// still read as a path and dropped.
+    #[test]
+    fn a_masked_path_is_still_dropped() {
+        assert_eq!(
+            masked("/Users/christopher-alexander/.codex/auth.json"),
+            "/….codex/auth.json"
+        );
+        assert_eq!(
+            quoted("read from /Users/christopher-alexander/.codex/auth.json"),
+            "read from"
+        );
+        assert_eq!(
+            quoted("read from `~/christopher-alexander-home/x`"),
+            "read from"
+        );
+    }
+
+    /// However long the stream, the quote stays bounded: the cut falls
+    /// at the bound of a reason.
     #[test]
     fn a_long_stream_stays_bounded() {
-        let long = "word ".repeat(400);
-        assert!(quoted(&long).len() <= crate::offer::MAX_REASON_BYTES);
+        assert_eq!(quoted(&"word ".repeat(400)), "word ".repeat(48));
+        assert_eq!("word ".repeat(48).len(), crate::offer::MAX_REASON_BYTES);
     }
 }

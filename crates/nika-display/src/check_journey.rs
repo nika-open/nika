@@ -513,8 +513,9 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
 
 /// One JOURNEY row per remote MCP server a task reaches (ADR-158 §9): its endpoint, then the
 /// binding the human reads before the run, or `no credential` for a server bound to no
-/// connection. A server whose entry the lane refused says which part, its `url` or its
-/// connection, marked as refused; CONNECTIONS names why. A refused `url` names no endpoint.
+/// connection. A server whose entry the lane refused says which part, its `url`, its `catalog`
+/// binding or its connection, marked as refused; CONNECTIONS names why. A refused `url` names no
+/// endpoint.
 fn remote_mcp_rows(report: &CheckReport) -> Vec<(String, bool)> {
     let lane = &report.connections;
     (lane.mcp_reaches.iter())
@@ -526,6 +527,15 @@ fn remote_mcp_rows(report: &CheckReport) -> Vec<(String, bool)> {
             if reach.url_refusal.is_some() {
                 return (
                     format!("{head} · its `url` is refused (see CONNECTIONS)"),
+                    false,
+                );
+            }
+            if reach.catalog_refusal.is_some() {
+                return (
+                    format!(
+                        "{head} at {} · its `catalog` binding is refused (see CONNECTIONS)",
+                        reach.endpoint
+                    ),
                     false,
                 );
             }

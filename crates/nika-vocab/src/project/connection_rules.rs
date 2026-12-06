@@ -4,8 +4,8 @@
 //! What a project's connections refuse, as pure data and rules (ADR-157): a finding, a binding, an
 //! offer, and the store rules that need no workflow (a secret, an env passthrough, an fs grant, an
 //! exec jail over `/proc`). The check composes them with the rules that read the workflow itself.
-//! The entry rules of a remote MCP server bound to a connection live here too (ADR-158 §1): the
-//! check and the run judge the same entry.
+//! The entry rules of a remote MCP server bound to a connection live here too (ADR-158 §1), and
+//! the rule of its catalog binding (ADR-159): the check and the run judge the same entry.
 
 use super::ConnectionMap;
 
@@ -211,6 +211,46 @@ pub fn mcp_binding_refusal(
             connection.origin()
         )
     })
+}
+
+/// Why the catalog entry `id`, which a remote MCP server's registry entry binds for its price,
+/// cannot price that server at `url`, or `None` when it can (spec 02 §Remote MCP servers ·
+/// `NIKA-MCP-007` · ADR-159): the entry's remote URLs must include `url`, each compared in its
+/// normal form (the WHATWG serialization), so that a paid server never reads as a free one.
+/// `remotes` are the remote URLs of the entry the engine's catalog holds under `id`, `None` when it
+/// holds none. The check and the run apply this one rule; reading the catalog is the caller's. The
+/// refusal names the catalog's URLs, never the server's as written.
+#[must_use]
+pub fn mcp_catalog_refusal(id: &str, url: &url::Url, remotes: Option<&[&str]>) -> Option<String> {
+    let bound = format!(
+        "it binds catalog entry `{}` for its price",
+        id.escape_debug()
+    );
+    let Some(remotes) = remotes else {
+        return Some(format!(
+            "{bound}, and the engine's catalog holds no such entry"
+        ));
+    };
+    if mcp_catalog_remote(url, remotes).is_some() {
+        return None;
+    }
+    Some(if remotes.is_empty() {
+        format!("{bound}, which names no remote URL")
+    } else {
+        format!(
+            "{bound}, whose remote URLs ({}) do not include its `url`",
+            remotes.join(", ")
+        )
+    })
+}
+
+/// The remote URL of `remotes` (a catalog entry's, as the entry writes them) that `url` is,
+/// compared in normal form (the WHATWG serialization), or `None` when it is none of them: the one
+/// comparison [`mcp_catalog_refusal`] judges a binding by and a price row's remote URL is found by.
+#[must_use]
+pub fn mcp_catalog_remote<'r>(url: &url::Url, remotes: &[&'r str]) -> Option<&'r str> {
+    (remotes.iter().copied())
+        .find(|raw| url::Url::parse(raw).is_ok_and(|normal| normal.as_str() == url.as_str()))
 }
 
 /// One refusal of a connection fetch.

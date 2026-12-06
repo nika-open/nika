@@ -384,11 +384,13 @@ fn mcp_pin_help(code: &str) -> Option<String> {
              userinfo, a query or a fragment; or the connection it names is not declared by the project \
              file, declares no `mcp` presentation, sets a header the MCP transport owns in its \
              `headers:` (`Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept`, `Content-Type`), \
-             or sits on another origin than the URL",
+             or sits on another origin than the URL; or its `catalog` binds a catalog entry the \
+             engine's catalog does not hold, or one whose remote URLs do not include its `url`",
             "write an https URL on a domain name with no userinfo, query or fragment; a \
              credential reaches a server only through a project connection with an `mcp` \
-             presentation on the URL's origin; then review the server's tools: `nika mcp \
-             approve <server>`",
+             presentation on the URL's origin; a `catalog` names an entry whose remote URLs \
+             include the `url` (`nika catalog --mcp` lists them), or is removed and the server \
+             reads unpriced; then review the server's tools: `nika mcp approve <server>`",
         ),
         "NIKA-MCP-003" => (
             "security_error",
@@ -1666,6 +1668,16 @@ mod tests {
             ),
             ("MCP-007", "NIKA-MCP-007", "`mcp` presentation"),
             ("NIKA-MCP-007", "NIKA-MCP-007", "a name under `.localhost`"),
+            (
+                "NIKA-MCP-007",
+                "NIKA-MCP-007",
+                "its `catalog` binds a catalog entry the engine's catalog does not hold",
+            ),
+            (
+                "MCP-007",
+                "NIKA-MCP-007",
+                "a `catalog` names an entry whose remote URLs include the `url`",
+            ),
             ("NIKA-MCP-003", "NIKA-MCP-003", "output schema, annotations"),
         ] {
             for door in [Door::Cli, Door::Oracle] {

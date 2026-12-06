@@ -121,7 +121,9 @@ pub enum PinError {
     },
     /// A remote server's registry entry is refused before any request
     /// (NIKA-MCP-007 · spec 02 §Remote MCP servers): its `url` breaks the
-    /// URL rules, or the connection it names is missing, has no `mcp`
+    /// URL rules, the catalog entry it binds for its price is not one the
+    /// engine's catalog holds or has remote URLs that do not include its
+    /// `url` (ADR-159), or the connection it names is missing, has no `mcp`
     /// presentation, sets a header the MCP transport owns, or sits on
     /// another origin. `why` never quotes the URL as written: a refused one
     /// may carry userinfo or a query.
@@ -445,7 +447,8 @@ impl RemoteWords<'_> {
                 "[NIKA-MCP-007] MCP server `{server}` is refused before any request: {why}\n  \
                  fix its entry in .nika/mcp_servers.json, or its connection in nika.yaml: an https \
                  URL on a domain name (plain http only on an exact loopback host) with no userinfo, \
-                 query or fragment · a credential reaches a server only through a connection"
+                 query or fragment · a credential reaches a server only through a connection · a \
+                 `catalog` names an entry whose remote URLs include the `url`"
             ),
             Self::Unauthorized {
                 server,

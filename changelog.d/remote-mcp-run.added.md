@@ -23,8 +23,9 @@
   never the project's absolute path. The trifecta counts every remote tool
   as egress, whatever role was declared for it at approve. Under
   `--max-cost-usd` a remote call reads unpriced, so the run is refused
-  before it starts (`NIKA-1709`), and the refusal advises a price row for
-  the server, never a local run. A server that answers another revision, a
+  before it starts (`NIKA-1709`), and the refusal advises a binding to a
+  catalog entry whose remotes include its URL and that prices the tool,
+  never a local run. A server that answers another revision, a
   redirect, or `400`, `404` or `405` at `initialize` is now refused for
   good (`NIKA-MCP-001`, never transient), and a call that never left the
   machine is recorded as not sent.

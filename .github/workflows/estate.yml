@@ -59,6 +59,8 @@ jobs:
       # in release.yml, which is where a true manifest is the deliverable.
       - name: The estate covers the tree (coverage blocks · freshness reports)
         run: bash scripts/hooks/estate-gate.sh
+      - name: The estate gate refuses a staged manifest outside release prep
+        run: bash scripts/hooks/test-estate-gate.sh
 
   mirror:
     name: The estate tool is the shared one

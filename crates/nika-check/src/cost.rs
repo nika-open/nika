@@ -22,7 +22,9 @@
 //! the floor of your *exposure*, not of the actual spend.
 
 use nika_check_analyzer::{MediaFloor, MediaQuote};
-use nika_schema::raw::{ForEachValue, RawAction, RawTask, RawWorkflow};
+use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
+
+use crate::McpCost;
 
 /// `Some(refusal)` when the `--max-cost-usd` floor exceeds the budget —
 /// pure, so the operator-facing gate is unit-testable. A floor AT the
@@ -118,6 +120,13 @@ pub struct CostCeiling {
     /// folded into the totals; `--max-cost-usd` refuses an unpriced one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<MediaCost>,
+    /// The `mcp:` calls, each read in the spec's order ([`McpCost`]). They stay
+    /// outside both totals, as paid media does: the launch floor adds each
+    /// priced call's floor beside the cheapest-path total. Only a door that
+    /// reads the project's registry fills it: the reader-less [`crate::check`]
+    /// makes no claim about an `mcp:` call's price.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<McpCost>,
 }
 
 /// One paid-media builtin call (`nika:image_generate` · `nika:tts_generate`
@@ -327,7 +336,7 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
         };
         let model = model_override.or_else(|| default_model.clone());
 
-        let iterations = iteration_count(wf, &task.value);
+        let iterations = nika_check_analyzer::iteration_count(wf, &task.value);
         // every retry attempt can spend the full per-call budget
         let attempts = task
             .value
@@ -380,6 +389,7 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
         has_unbounded,
         composed: Vec::new(),
         media: media_costs(wf),
+        mcp: Vec::new(),
     }
 }
 
@@ -391,7 +401,7 @@ fn media_costs(wf: &RawWorkflow) -> Vec<MediaCost> {
     wf.tasks
         .iter()
         .map(|task| &task.value)
-        .filter(|task| iteration_count(wf, task) != Some(0))
+        .filter(|task| nika_check_analyzer::iteration_count(wf, task) != Some(0))
         .flat_map(|task| match &task.action {
             RawAction::Invoke(invoke) => invoke_media(task, invoke).into_iter().collect(),
             RawAction::Agent(agent) => {
@@ -529,41 +539,6 @@ fn agent_media(
             draw_max: None,
         })
         .collect()
-}
-
-/// A task's `for_each` fan-out multiplier — the count the pricing arm
-/// multiplies the per-call budget by (`None` = statically unknown →
-/// [`UnboundedReason::UnknownIterations`]).
-fn iteration_count(wf: &RawWorkflow, task: &RawTask) -> Option<u64> {
-    // `for_each` fan-out: a literal list is N calls (known multiplier);
-    // an expression source is an unknown count → unbounded.
-    let iterations = match task.for_each.as_ref().map(|f| &f.value) {
-        None => Some(1),
-        Some(ForEachValue::List(arr)) => Some(arr.as_array().map_or(1, Vec::len) as u64),
-        // An expression source is unknown EXCEPT when it is a bare
-        // `${{ <authority>.<name> }}` over a literal array — that count is
-        // statically known, so the cost is bounded (parity with a List).
-        Some(ForEachValue::Expression(expr)) => static_vars_array_len(wf, expr),
-        #[allow(
-            clippy::unreachable,
-            reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
-        )]
-        other => unreachable!("unknown for_each form: {other:?}"),
-    };
-    // `for_each.max_items` (#1510): the fan's declared ceiling. An
-    // unknown count becomes the cap (the run refuses the (cap+1)th
-    // item before the first runs, so no more than `cap` calls can
-    // ever spend); a known count above the cap spends nothing at all
-    // (refused before the first item), so `min` stays a ceiling on
-    // both sides.
-    match (
-        iterations,
-        task.max_items.as_ref().map(|m| u64::from(m.value)),
-    ) {
-        (Some(n), Some(cap)) => Some(n.min(cap)),
-        (None, cap) => cap,
-        (n, None) => n,
-    }
 }
 
 /// Output price (USD per million tokens) for a `<provider>/<model>` string.

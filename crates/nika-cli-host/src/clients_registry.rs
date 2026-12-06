@@ -328,5 +328,5 @@ mod tests {
     // opens ONE heal PR on drift — the 12-gate CI judges the new
     // snapshot. Manual heal when the PR can't wait:
     //   cp <agents>/repo/clients.yaml crates/nika-cli-host/data/clients.registry.yaml
-    //   python3 scripts/estate.py --write
+    // (an authored pull request leaves estate.yaml to release prep).
 }

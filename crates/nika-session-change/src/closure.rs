@@ -216,6 +216,56 @@ mod tests {
         assert!(audit.closure.is_some());
     }
 
+    /// A project whose registry names the stdio server `sandbox` and whose pins hold `echo`,
+    /// with a workflow calling it, in its own temporary folder.
+    fn mcp_project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("project");
+        std::fs::create_dir_all(dir.path().join(".nika")).expect(".nika");
+        std::fs::write(
+            dir.path().join(".nika/mcp_servers.json"),
+            "{\"mcp_servers_format\":1,\"servers\":{\"sandbox\":{\"command\":[\"true\"]}}}",
+        )
+        .expect("registry");
+        std::fs::write(
+            dir.path().join(".nika/mcp_pins.json"),
+            "{\"mcp_pins_format\":1,\"servers\":{\"sandbox\":{\"tools\":{\"echo\":{}}}}}",
+        )
+        .expect("pins");
+        std::fs::write(
+            dir.path().join("mcp.nika"),
+            "nika: mcp\npermits:\n  tools: [\"mcp:sandbox/echo\"]\ntasks:\n  call:\n    invoke:\n      tool: \"mcp:sandbox/echo\"\n      args: { text: hi }\n",
+        )
+        .expect("workflow");
+        dir
+    }
+
+    /// The check asks the operator's approval record of the project at the session's root, which
+    /// is not the process's working directory: the hint follows that project, and another project
+    /// holding the same files gets none.
+    #[test]
+    fn the_approval_hint_follows_the_project_root() {
+        static PROJECT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let project = mcp_project();
+        let other = mcp_project();
+        let cwd = std::env::current_dir().expect("cwd");
+        assert!(cwd != project.path() && cwd != other.path());
+        let root = PROJECT.get_or_init(|| project.path().to_path_buf()).clone();
+        let installed = nika_cli_host::oracle::install_approval_lookup(std::sync::Arc::new(
+            |at: &Path, server: &str, _tool: &str| {
+                (Some(at) == PROJECT.get().map(PathBuf::as_path) && server == "sandbox")
+                    .then(|| "no approval of it is on record for this project".to_owned())
+            },
+        ));
+        assert!(installed, "the one lookup of this test binary");
+        let advised = |dir: &Path| {
+            (check_on_disk(dir, Path::new("mcp.nika")).hints.into_iter())
+                .filter(|hint| hint.contains("MCP server `sandbox` is pinned in"))
+                .count()
+        };
+        assert_eq!(advised(&root), 1);
+        assert_eq!(advised(other.path()), 0);
+    }
+
     /// A child naming a skill the run's admission refuses (no frontmatter) is not clean at the
     /// check either: the check judges the world with the admission's own validators.
     #[test]

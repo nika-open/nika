@@ -24,7 +24,8 @@ and every refusal names its remedy.
   "servers": {
     "owned":  { "command": "python3", "args": ["mcp/server.py"] },
     "github": { "command": "./node_modules/.bin/gh-mcp", "network": "allow" },
-    "web":    { "command": "./bin/web-mcp", "network": { "allowlist": ["api.example.com"] } }
+    "web":    { "command": "./bin/web-mcp", "network": { "allowlist": ["api.example.com"] } },
+    "search": { "url": "https://mcp.exa.ai/mcp", "catalog": "exa" }
   }
 }
 ```
@@ -47,6 +48,17 @@ and every refusal names its remedy.
   that needs a local service beside its hosts takes `"allow"`. A refused
   host prints ``nika:egress REFUSED host:port (not in the `web` MCP
   server's network allowlist)`` on stderr.
+- `catalog` binds the server to the entry of the engine's MCP catalog whose
+  price its calls read (ADR-159), by id or alias, on either kind of entry. A
+  price binds to that entry, never to the server's name in this file or in a
+  workflow. The binding is not pinned: changing it changes the server's
+  entry, so a run refuses that server (`NIKA-MCP-006`) until `nika mcp
+  approve <server>` records it again. A remote server's binding must name an
+  entry the catalog holds whose remote URLs include its `url`, compared in
+  normal form, or the server is refused before any request (`NIKA-MCP-007`,
+  at check and at run): a paid server never reads as a free one. A `catalog`
+  that is not a string refuses the file (`NIKA-MCP-004`). The engine ships no
+  MCP price yet, so a bound server reads unpriced too.
 - A workflow naming `mcp:<server>/…` whose server is not in this file fails
   `nika check` with `NIKA-INVOKE-001` (the C04 verdict), before any run.
 
@@ -134,6 +146,8 @@ them beside the pin, as `"roles": ["private-read", "egress"]` (`[]` for
 | no OS sandbox backend on this host, `NIKA_SANDBOX` is `auto` (the default) or `require` | `NIKA-1710` · no process started · `NIKA_SANDBOX=off` is the waiver | approve and run |
 | `NIKA_SANDBOX` holds anything but `auto`, `require` or `off` | `NIKA-1711` · no process started | approve and run |
 | the OS sandbox cannot confine the spawn | `NIKA-MCP-005` · no process started | approve and run |
+| a remote server's `catalog` names an entry the catalog does not hold, or one whose remote URLs do not include its `url` | `NIKA-MCP-007` · names the binding · no request sent | check, approve and run |
+| a server's `catalog` binding changed since it was approved | `NIKA-MCP-006` · `nika mcp approve <server>` | run, before any spawn or request |
 | a remote server's host is outside `permits.net.http` | `NIKA-SEC-004` (`NIKA-AUTH-006` with no `permits:` block · `NIKA-SEC-005` for a loopback host not declared exactly) · names the grant | check, and run before any request |
 | a remote server answers another protocol revision, a redirect, or `400`/`404`/`405` at `initialize` | `NIKA-MCP-001` · never transient | run, before any call |
 | a remote server is unreachable | `NIKA-MCP-001` · transient | run, before any call |
@@ -174,7 +188,10 @@ reads the credential only then. A call's JSON-RPC error reaches the model and th
 1024 characters, its control and invisible characters shown as U+FFFD.
 Under `--max-cost-usd` a remote call reads unpriced (no price is held for
 it), so the run is refused before it starts (`NIKA-1709`); the refusal
-advises a price row for the server, or a run without a cost cap.
+advises a binding to a catalog entry whose remotes include its URL and that
+prices the tool, or a run without a cost cap. A stdio server that reads
+unpriced is advised the same binding, a local run (no `network` grant, on a
+host whose sandbox leaves no network at all), or a run without a cost cap.
 
 A tool's `structuredContent` becomes the task's typed output
 (`${{ tasks.X.output }}` navigates it); the text blocks are the model-facing

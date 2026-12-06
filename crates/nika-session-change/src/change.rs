@@ -817,14 +817,14 @@ pub fn check_with_access(root: &Path, path: &Path, pin: Option<&str>) -> Workflo
             let base = on_disk.parent().map(Path::to_path_buf);
             let mut read = |p: &str| match &world {
                 Ok(world) => crate::closure::served(world, root, p),
-                Err(_) => std::fs::read_to_string(p).map_err(|e| e.to_string()),
+                Err(_) => std::fs::read_to_string(root.join(p)).map_err(|e| e.to_string()),
             };
             let judged = audit_source(
                 &source,
                 &on_disk.display().to_string(),
                 Some(&mut read),
                 base.as_deref(),
-                AuditOptions::new(None, pin),
+                AuditOptions::new(None, pin).with_project_root(root),
             );
             let blocked = judged
                 .as_ref()

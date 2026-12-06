@@ -687,6 +687,103 @@ impl<T> nika_error::traits::AsAny for nika_check_analyzer::edges::EdgeKind where
 pub fn nika_check_analyzer::edges::EdgeKind::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> outref::AsOut<T> for nika_check_analyzer::edges::EdgeKind where T: core::marker::Copy
 pub fn nika_check_analyzer::edges::EdgeKind::as_out(&mut self) -> outref::Out<'_, T>
+#[non_exhaustive] pub enum nika_check_analyzer::McpCalls
+pub nika_check_analyzer::McpCalls::Literal(u64)
+pub nika_check_analyzer::McpCalls::PerItem
+pub nika_check_analyzer::McpCalls::RunDecided
+impl core::clone::Clone for nika_check_analyzer::McpCalls
+pub fn nika_check_analyzer::McpCalls::clone(&self) -> nika_check_analyzer::McpCalls
+impl core::cmp::Eq for nika_check_analyzer::McpCalls
+impl core::cmp::PartialEq for nika_check_analyzer::McpCalls
+pub fn nika_check_analyzer::McpCalls::eq(&self, other: &nika_check_analyzer::McpCalls) -> bool
+impl core::fmt::Debug for nika_check_analyzer::McpCalls
+pub fn nika_check_analyzer::McpCalls::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_check_analyzer::McpCalls
+impl core::marker::StructuralPartialEq for nika_check_analyzer::McpCalls
+impl serde_core::ser::Serialize for nika_check_analyzer::McpCalls
+pub fn nika_check_analyzer::McpCalls::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::McpCalls
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::McpCalls where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCalls::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::McpCalls where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCalls::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::McpCalls where U: core::convert::From<T>
+pub fn nika_check_analyzer::McpCalls::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::McpCalls where U: core::convert::Into<T>
+pub type nika_check_analyzer::McpCalls::Error = core::convert::Infallible
+pub fn nika_check_analyzer::McpCalls::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::McpCalls where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::McpCalls::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::McpCalls::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::McpCalls where T: core::clone::Clone
+pub type nika_check_analyzer::McpCalls::Owned = T
+pub fn nika_check_analyzer::McpCalls::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::McpCalls::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::McpCalls where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCalls::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::McpCalls where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCalls::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::McpCalls where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCalls::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::McpCalls where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::McpCalls::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::McpCalls
+pub fn nika_check_analyzer::McpCalls::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::McpCalls where T: core::clone::Clone
+pub fn nika_check_analyzer::McpCalls::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::McpCalls where T: 'static
+pub fn nika_check_analyzer::McpCalls::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_check_analyzer::McpCalls where T: core::marker::Copy
+pub fn nika_check_analyzer::McpCalls::as_out(&mut self) -> outref::Out<'_, T>
+#[non_exhaustive] pub enum nika_check_analyzer::McpCostClass
+pub nika_check_analyzer::McpCostClass::DeclaredFree
+pub nika_check_analyzer::McpCostClass::Local
+pub nika_check_analyzer::McpCostClass::Priced
+pub nika_check_analyzer::McpCostClass::Unpriced
+impl core::clone::Clone for nika_check_analyzer::McpCostClass
+pub fn nika_check_analyzer::McpCostClass::clone(&self) -> nika_check_analyzer::McpCostClass
+impl core::cmp::Eq for nika_check_analyzer::McpCostClass
+impl core::cmp::PartialEq for nika_check_analyzer::McpCostClass
+pub fn nika_check_analyzer::McpCostClass::eq(&self, other: &nika_check_analyzer::McpCostClass) -> bool
+impl core::fmt::Debug for nika_check_analyzer::McpCostClass
+pub fn nika_check_analyzer::McpCostClass::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_check_analyzer::McpCostClass
+impl core::marker::StructuralPartialEq for nika_check_analyzer::McpCostClass
+impl serde_core::ser::Serialize for nika_check_analyzer::McpCostClass
+pub fn nika_check_analyzer::McpCostClass::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::McpCostClass
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::McpCostClass where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCostClass::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::McpCostClass where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCostClass::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::McpCostClass where U: core::convert::From<T>
+pub fn nika_check_analyzer::McpCostClass::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::McpCostClass where U: core::convert::Into<T>
+pub type nika_check_analyzer::McpCostClass::Error = core::convert::Infallible
+pub fn nika_check_analyzer::McpCostClass::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::McpCostClass where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::McpCostClass::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::McpCostClass::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::McpCostClass where T: core::clone::Clone
+pub type nika_check_analyzer::McpCostClass::Owned = T
+pub fn nika_check_analyzer::McpCostClass::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::McpCostClass::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::McpCostClass where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCostClass::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::McpCostClass where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCostClass::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::McpCostClass where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCostClass::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::McpCostClass where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::McpCostClass::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::McpCostClass
+pub fn nika_check_analyzer::McpCostClass::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::McpCostClass where T: core::clone::Clone
+pub fn nika_check_analyzer::McpCostClass::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::McpCostClass where T: 'static
+pub fn nika_check_analyzer::McpCostClass::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_check_analyzer::McpCostClass where T: core::marker::Copy
+pub fn nika_check_analyzer::McpCostClass::as_out(&mut self) -> outref::Out<'_, T>
 #[non_exhaustive] pub enum nika_check_analyzer::MediaCapRefusal<'a>
 pub nika_check_analyzer::MediaCapRefusal::NothingLeft
 pub nika_check_analyzer::MediaCapRefusal::NothingLeft::model: core::option::Option<&'a str>
@@ -1015,6 +1112,152 @@ impl<T> dyn_clone::DynClone for nika_check_analyzer::edges::Edge where T: core::
 pub fn nika_check_analyzer::edges::Edge::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::edges::Edge where T: 'static
 pub fn nika_check_analyzer::edges::Edge::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::McpCost
+pub nika_check_analyzer::McpCost::as_of: core::option::Option<alloc::string::String>
+pub nika_check_analyzer::McpCost::attempts: u64
+pub nika_check_analyzer::McpCost::calls: nika_check_analyzer::McpCalls
+pub nika_check_analyzer::McpCost::catalog: core::option::Option<alloc::string::String>
+pub nika_check_analyzer::McpCost::class: nika_check_analyzer::McpCostClass
+pub nika_check_analyzer::McpCost::floor_calls: u64
+pub nika_check_analyzer::McpCost::gated: bool
+pub nika_check_analyzer::McpCost::nano_usd_per_call: core::option::Option<u64>
+pub nika_check_analyzer::McpCost::source: core::option::Option<alloc::string::String>
+pub nika_check_analyzer::McpCost::task: alloc::string::String
+pub nika_check_analyzer::McpCost::tool: alloc::string::String
+impl nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::ceiling_nano_usd(&self) -> u64
+pub fn nika_check_analyzer::McpCost::ceiling_usd(&self) -> f64
+pub fn nika_check_analyzer::McpCost::floor_nano_usd(&self) -> u64
+pub fn nika_check_analyzer::McpCost::floor_usd(&self) -> f64
+pub const fn nika_check_analyzer::McpCost::new(task: alloc::string::String, tool: alloc::string::String, class: nika_check_analyzer::McpCostClass, calls: nika_check_analyzer::McpCalls) -> Self
+pub fn nika_check_analyzer::McpCost::with_attempts(self, attempts: u64) -> Self
+pub fn nika_check_analyzer::McpCost::with_catalog(self, catalog: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_check_analyzer::McpCost::with_floor_calls(self, floor_calls: u64) -> Self
+pub fn nika_check_analyzer::McpCost::with_gate(self, gated: bool) -> Self
+pub fn nika_check_analyzer::McpCost::with_price(self, nano_usd_per_call: u64, source: impl core::convert::Into<alloc::string::String>, as_of: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::clone(&self) -> nika_check_analyzer::McpCost
+impl core::cmp::Eq for nika_check_analyzer::McpCost
+impl core::cmp::PartialEq for nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::eq(&self, other: &nika_check_analyzer::McpCost) -> bool
+impl core::fmt::Debug for nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::McpCost
+impl serde_core::ser::Serialize for nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::McpCost
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::McpCost where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCost::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::McpCost where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCost::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::McpCost where U: core::convert::From<T>
+pub fn nika_check_analyzer::McpCost::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::McpCost where U: core::convert::Into<T>
+pub type nika_check_analyzer::McpCost::Error = core::convert::Infallible
+pub fn nika_check_analyzer::McpCost::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::McpCost where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::McpCost::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::McpCost::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::McpCost where T: core::clone::Clone
+pub type nika_check_analyzer::McpCost::Owned = T
+pub fn nika_check_analyzer::McpCost::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::McpCost::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::McpCost where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::McpCost::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::McpCost where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCost::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::McpCost where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpCost::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::McpCost where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::McpCost::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::McpCost
+pub fn nika_check_analyzer::McpCost::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::McpCost where T: core::clone::Clone
+pub fn nika_check_analyzer::McpCost::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::McpCost where T: 'static
+pub fn nika_check_analyzer::McpCost::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::McpPriceData
+impl nika_check_analyzer::McpPriceData
+pub fn nika_check_analyzer::McpPriceData::entry(&self, catalog: core::option::Option<&str>) -> core::option::Option<&'static nika_catalog::types::mcp_server::McpServer>
+pub const fn nika_check_analyzer::McpPriceData::new(table: &'static [nika_catalog::data::mcp_prices::McpToolPrice], catalog: nika_check_analyzer::McpCatalogLookup) -> Self
+pub fn nika_check_analyzer::McpPriceData::row(&self, catalog: core::option::Option<&str>, url: core::option::Option<&str>, tool: &str) -> core::option::Option<&'static nika_catalog::data::mcp_prices::McpToolPrice>
+pub const fn nika_check_analyzer::McpPriceData::shipped() -> Self
+impl core::clone::Clone for nika_check_analyzer::McpPriceData
+pub fn nika_check_analyzer::McpPriceData::clone(&self) -> nika_check_analyzer::McpPriceData
+impl core::fmt::Debug for nika_check_analyzer::McpPriceData
+pub fn nika_check_analyzer::McpPriceData::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_check_analyzer::McpPriceData
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::McpPriceData
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::McpPriceData where U: core::convert::From<T>
+pub fn nika_check_analyzer::McpPriceData::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::McpPriceData where U: core::convert::Into<T>
+pub type nika_check_analyzer::McpPriceData::Error = core::convert::Infallible
+pub fn nika_check_analyzer::McpPriceData::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::McpPriceData where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::McpPriceData::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::McpPriceData::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::McpPriceData where T: core::clone::Clone
+pub type nika_check_analyzer::McpPriceData::Owned = T
+pub fn nika_check_analyzer::McpPriceData::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::McpPriceData::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::McpPriceData where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::McpPriceData::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::McpPriceData where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpPriceData::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::McpPriceData where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpPriceData::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::McpPriceData where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::McpPriceData::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::McpPriceData
+pub fn nika_check_analyzer::McpPriceData::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::McpPriceData where T: core::clone::Clone
+pub fn nika_check_analyzer::McpPriceData::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::McpPriceData where T: 'static
+pub fn nika_check_analyzer::McpPriceData::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_check_analyzer::McpPriceData where T: core::marker::Copy
+pub fn nika_check_analyzer::McpPriceData::as_out(&mut self) -> outref::Out<'_, T>
+#[non_exhaustive] pub struct nika_check_analyzer::McpRegistryEntry
+impl nika_check_analyzer::McpRegistryEntry
+pub const fn nika_check_analyzer::McpRegistryEntry::new(kind: core::option::Option<nika_vocab::project::connection_rules::McpEntryKind>, url: core::option::Option<alloc::string::String>, catalog: core::option::Option<alloc::string::String>, denies_network: bool) -> Self
+impl core::clone::Clone for nika_check_analyzer::McpRegistryEntry
+pub fn nika_check_analyzer::McpRegistryEntry::clone(&self) -> nika_check_analyzer::McpRegistryEntry
+impl core::cmp::Eq for nika_check_analyzer::McpRegistryEntry
+impl core::cmp::PartialEq for nika_check_analyzer::McpRegistryEntry
+pub fn nika_check_analyzer::McpRegistryEntry::eq(&self, other: &nika_check_analyzer::McpRegistryEntry) -> bool
+impl core::fmt::Debug for nika_check_analyzer::McpRegistryEntry
+pub fn nika_check_analyzer::McpRegistryEntry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::McpRegistryEntry
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::McpRegistryEntry
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::McpRegistryEntry where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpRegistryEntry::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::McpRegistryEntry where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::McpRegistryEntry::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::McpRegistryEntry where U: core::convert::From<T>
+pub fn nika_check_analyzer::McpRegistryEntry::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::McpRegistryEntry where U: core::convert::Into<T>
+pub type nika_check_analyzer::McpRegistryEntry::Error = core::convert::Infallible
+pub fn nika_check_analyzer::McpRegistryEntry::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::McpRegistryEntry where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::McpRegistryEntry::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::McpRegistryEntry::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::McpRegistryEntry where T: core::clone::Clone
+pub type nika_check_analyzer::McpRegistryEntry::Owned = T
+pub fn nika_check_analyzer::McpRegistryEntry::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::McpRegistryEntry::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::McpRegistryEntry where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::McpRegistryEntry::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::McpRegistryEntry where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpRegistryEntry::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::McpRegistryEntry where T: ?core::marker::Sized
+pub fn nika_check_analyzer::McpRegistryEntry::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::McpRegistryEntry where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::McpRegistryEntry::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::McpRegistryEntry
+pub fn nika_check_analyzer::McpRegistryEntry::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::McpRegistryEntry where T: core::clone::Clone
+pub fn nika_check_analyzer::McpRegistryEntry::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::McpRegistryEntry where T: 'static
+pub fn nika_check_analyzer::McpRegistryEntry::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check_analyzer::RecoveryRead
 pub nika_check_analyzer::RecoveryRead::from: usize
 pub nika_check_analyzer::RecoveryRead::to: usize
@@ -1154,7 +1397,9 @@ pub fn nika_check_analyzer::catalog_knows(provider: &str, name: &str, judged: &s
 pub fn nika_check_analyzer::effective_workflow(wf: &nika_schema::raw::workflow::RawWorkflow, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
 pub fn nika_check_analyzer::floor_calls(task: &nika_schema::raw::task::RawTask) -> u64
 pub fn nika_check_analyzer::images_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn nika_check_analyzer::iteration_count(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> core::option::Option<u64>
 pub fn nika_check_analyzer::lowered_returns(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn nika_check_analyzer::mcp_costs(wf: &nika_schema::raw::workflow::RawWorkflow, servers: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_check_analyzer::McpRegistryEntry>, prices: &nika_check_analyzer::McpPriceData) -> alloc::vec::Vec<nika_check_analyzer::McpCost>
 pub fn nika_check_analyzer::media_call_provider<'a>(tool: &str, args: &'a serde_json::value::Value) -> core::option::Option<&'a str>
 pub fn nika_check_analyzer::media_call_template<'a>(tool: &str, args: &'a serde_json::value::Value) -> core::option::Option<&'a str>
 pub fn nika_check_analyzer::media_cap_hold<'a>(tool: &str, args: &'a serde_json::value::Value, remaining_usd: f64, unread: bool) -> core::result::Result<core::option::Option<f64>, nika_check_analyzer::MediaCapRefusal<'a>>
@@ -1176,3 +1421,4 @@ pub fn nika_check_analyzer::thinking_findings(wf: &nika_schema::raw::workflow::R
 pub fn nika_check_analyzer::unpriced_cloud_seat(model: &str) -> bool
 pub fn nika_check_analyzer::with_model_override(wf: &nika_schema::raw::workflow::RawWorkflow, model: &str) -> nika_schema::raw::workflow::RawWorkflow
 pub fn nika_check_analyzer::witness_routes(edges: &[nika_check_analyzer::edges::Edge], nodes: usize, source: usize) -> alloc::vec::Vec<nika_check_analyzer::edges::Route>
+pub type nika_check_analyzer::McpCatalogLookup = fn(&str) -> core::option::Option<&'static nika_catalog::types::mcp_server::McpServer>

@@ -7,6 +7,9 @@
 
 use super::*;
 
+mod mcp;
+use mcp::{cost_mcp_row, mcp_floor_clause, mcp_named_apart};
+
 /// The paid media calls the inference figure leaves out, by how they bill:
 /// the floored calls the launch floor counts, with the least they cost
 /// together (each call's floor, its COST row's `from $X`, times the calls its
@@ -56,6 +59,20 @@ pub(super) fn media_beside_estimate(
     if unpriced > 0 {
         beside.push(crate::vocab::count(unpriced, "unpriced paid media call"));
     }
+    beside
+}
+
+/// What rides beside the inference figure of the audited line: the paid media
+/// calls ([`media_beside_estimate`]), then the least the priced `mcp:` calls
+/// cost (`mcp ≥ $F`), a floor kept outside `est out ≤` as the launch floor
+/// keeps it outside the token totals.
+pub(super) fn beside_estimate(
+    cost: &nika_check::CostCeiling,
+    wf: &RawWorkflow,
+    t: Theme,
+) -> Vec<String> {
+    let mut beside = media_beside_estimate(&cost.media, wf);
+    beside.extend(mcp_floor_clause(&cost.mcp, t));
     beside
 }
 
@@ -118,6 +135,7 @@ fn cost_composed_only(out: &mut String, report: &CheckReport, t: Theme) {
         );
     }
     cost_media_rows(out, report, t);
+    cost_mcp_row(out, report, t);
 }
 
 /// The COST arm for a workflow with NO own inference task — the `$0.00`
@@ -135,10 +153,21 @@ fn cost_empty_arm(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: T
     // `✔ COST no inference tasks · $0.00` and
     // `✔ audited · est ≤$0.0000`. A paid media call is a provider's meter
     // too (C-D3): it is counted here and named on its own row; the host
-    // voice's local compute is named unpriced, never free.
+    // voice's local compute is named unpriced, never free. Once the check has
+    // read the `mcp:` calls, they get their own row, which states what they
+    // cost; the `$0.00` beside no paid media would then claim their bill too.
+    let spend = match (media_summary(report), mcp_named_apart(report)) {
+        (Some(media), _) => format!(" · {media}"),
+        (None, false) => " · $0.00".to_owned(),
+        (None, true) => String::new(),
+    };
+    let unpriced = if mcp_named_apart(report) {
+        "exec"
+    } else {
+        "exec + mcp"
+    };
     let summary = format!(
-        "no infer/agent tasks · {} · exec + mcp spend unpriced{}",
-        media_summary(report).unwrap_or_else(|| "$0.00".to_owned()),
+        "no infer/agent tasks{spend} · {unpriced} spend unpriced{}",
         voice_clause(wf)
     );
     let unpriced = unpriced_media(report) > 0;
@@ -150,6 +179,7 @@ fn cost_empty_arm(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: T
         t.paint(if unpriced { Role::Warn } else { Role::Dim }, &summary)
     );
     cost_media_rows(out, report, t);
+    cost_mcp_row(out, report, t);
 }
 
 /// The paid media calls this workflow makes, unpriced ones first:
@@ -403,16 +433,21 @@ pub(super) fn cost(
         " {cost_mark} {}     {} {bound} {}",
         t.paint(Role::Strong, "COST"),
         t.paint(Role::Strong, &money),
-        t.paint(Role::Dim, &priced_tail(wf, media_unpriced)),
+        t.paint(
+            Role::Dim,
+            &priced_tail(wf, media_unpriced, mcp_named_apart(report))
+        ),
     );
     cost_task_rows(out, report, t);
     cost_media_rows(out, report, t);
+    cost_mcp_row(out, report, t);
 }
 
 /// The dim tail of the priced COST rung: what its ceiling does not price
-/// (`media_unpriced` paid media calls among them), and the date of the price
-/// table it does.
-fn priced_tail(wf: &RawWorkflow, media_unpriced: usize) -> String {
+/// (`media_unpriced` paid media calls among them, and the `mcp:` calls unless
+/// their own row names them all, `mcp_named_apart`), and the date of
+/// the price table it does.
+fn priced_tail(wf: &RawWorkflow, media_unpriced: usize, mcp_named_apart: bool) -> String {
     // The price table's date rides WITH the number. A ceiling is a
     // promise, and a promise computed against prices that have since
     // moved is a promise about the past — the `--json` lane has carried
@@ -431,10 +466,15 @@ fn priced_tail(wf: &RawWorkflow, media_unpriced: usize) -> String {
     // bill missing — and the ✔ does not say so. An unpriced paid media
     // call is counted beside them (C-D3), and the host voice's local work
     // is named last.
-    let unpriced = match media_unpriced {
-        0 => "prompts, exec + mcp".to_owned(),
-        n => format!(
+    let unpriced = match (media_unpriced, mcp_named_apart) {
+        (0, false) => "prompts, exec + mcp".to_owned(),
+        (0, true) => "prompts, exec".to_owned(),
+        (n, false) => format!(
             "prompts, exec, mcp + {}",
+            crate::vocab::count(n, "paid media call")
+        ),
+        (n, true) => format!(
+            "prompts, exec + {}",
             crate::vocab::count(n, "paid media call")
         ),
     };

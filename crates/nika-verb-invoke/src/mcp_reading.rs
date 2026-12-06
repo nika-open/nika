@@ -60,7 +60,9 @@ pub enum McpReading {
     Unpriced,
     /// A remote server's call the price data holds no price for: unpriced in
     /// every respect, as [`Self::Unpriced`] is. Apart only so that a refusal
-    /// names a remote server's remedy (a price row), never a local run.
+    /// names a remote server's remedy (bind the server to a catalog entry
+    /// whose remote URLs include its URL and that prices this tool), never a
+    /// local run.
     UnpricedRemote,
     /// The engine could not read its facts about the server ([`McpUnread`]
     /// says why). Unpriced in every respect: no figure, refused under a cap,

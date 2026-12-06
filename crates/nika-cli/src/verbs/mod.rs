@@ -10,7 +10,6 @@
 //! then. The bin (`main.rs`) stays a thin dispatcher so every surface is
 //! testable as a library call.
 
-mod approval_hints;
 pub mod arm;
 pub mod check;
 pub mod context;
@@ -109,12 +108,7 @@ pub(crate) fn check_project_workflow(wf: &RawWorkflow, path: &str) -> (RawWorkfl
     // The approval record a run reads, which the static scan cannot (it reads no folder). The
     // check reads the MCP state files from the working directory, the run's project root.
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let home = nika_runtime::guard_ledger::GuardHome::from_env();
-    (report.hints).extend(approval_hints::unrecorded_approval_hints(
-        &wf,
-        &root,
-        home.as_ref(),
-    ));
+    (report.hints).extend(nika_cli_host::oracle::approval_hints(&wf, &root));
     stamp_judged_semantic(&wf, &mut report);
     (wf, report)
 }

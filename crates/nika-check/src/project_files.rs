@@ -443,12 +443,18 @@ pub(crate) fn check_with(
             call.gated,
         );
     }
+    // The `mcp:` calls' cost needs the registry too: each call is read in the spec's order, its
+    // floor kept outside the token totals, as paid media is (ADR-159).
+    let prices = crate::McpPriceData::shipped();
+    crate::mcp_cost::fold_mcp_costs(&mut report.cost, wf, read, &prices);
     // C04 — MCP server presence needs the injected reader (L0, zero I/O).
     report
         .unknown_tools
         .extend(tools::scan_mcp_against_registry(wf, read));
-    // Beside it, advice that never blocks: a registered server whose pins the run would refuse.
+    // Beside it, advice that never blocks: a registered server whose pins the run would refuse,
+    // and a stdio server bound to a catalog entry the engine's catalog does not hold (ADR-159).
     report.hints.extend(tools::scan_mcp_against_pins(wf, read));
+    (report.hints).extend(crate::mcp_catalog::scan_unknown_entries(wf, read));
     // A remote MCP server's host is a `net.http` effect of every call that reaches it (ADR-158
     // §6), judged as a literal fetch to that host is.
     (report.capability_escapes).extend(crate::remote_mcp::escapes(wf, &remote));

@@ -840,6 +840,36 @@ fn journey_names_a_refused_url_as_the_cause() {
     assert!(!out.contains("connection `api` is refused"), "{out}");
 }
 
+/// A server whose `catalog` binding the lane refused (its entry's remote URLs do not include the
+/// server's `url`) is marked as refused in JOURNEY with that cause, at its endpoint.
+#[test]
+fn journey_names_a_refused_catalog_binding_as_the_cause() {
+    let yaml = "nika: remote\npermits:\n  tools: [\"mcp:search/query\"]\n  net: { http: [\"mcp.example.com\"] }\ntasks:\n  find:\n    invoke: { tool: \"mcp:search/query\" }\n";
+    let registry = r#"{"mcp_servers_format":1,"servers":{
+        "search":{"url":"https://mcp.example.com/mcp","catalog":"exa"}}}"#;
+    let wf = parsed(yaml);
+    let report = nika_check::check_composed_connected(
+        &wf,
+        "w.nika",
+        &mut |path: &str| match path {
+            ".nika/mcp_servers.json" => Ok(registry.to_owned()),
+            other => Err(format!("absent: {other}")),
+        },
+        &nika_check::ConnectionMap::new(),
+    );
+    let out = console_of(&report, &wf, yaml);
+    let rows: Vec<&str> = (rung(&out, "JOURNEY").into_iter())
+        .filter(|line| line.contains("MCP server"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            " ✖ JOURNEY task `find` reaches MCP server `search` at https://mcp.example.com/mcp · \
+             its `catalog` binding is refused (see CONNECTIONS)"
+        ]
+    );
+}
+
 /// TRIFECTA names what armed the private-read leg (ADR-158 §9): here the default of the
 /// connection a remote MCP server is bound to, its tool declaring no role.
 #[test]

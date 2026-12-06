@@ -2,9 +2,9 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! What an `mcp:<server>/<tool>` call costs, as the engine reads it (spec 02
-//! §The cost of an MCP call): from its own facts about the server, never
-//! from what the call reports about itself. The readings are judged in the
-//! spec's order, and the first that applies is the call's:
+//! §The cost of an MCP call · ADR-159): from its own facts about the server,
+//! never from what the call reports about itself. The readings are judged in
+//! the spec's order, and the first that applies is the call's:
 //!
 //! 1. **local** — the engine runs the server in a jail it enforces with no
 //!    network grant: a stdio server whose registry `network` arm is absent
@@ -14,62 +14,62 @@
 //!    loopback), or one that would run unconfined under the
 //!    `NIKA_SANDBOX=off` waiver, is never local.
 //! 2. **priced** / 3. **declared free** — the price data holds a non-zero, or
-//!    a zero, sourced and dated price per call for the tool, keyed by the
-//!    catalog entry the server is bound to, never by its registry name.
-//! 4. **unpriced** — any other call. A remote server's reads unpriced too
+//!    a declared free, sourced and dated price per call for the tool, keyed
+//!    by the catalog entry the registry's `catalog` field binds the server to
+//!    ([`crate::catalog_binding`]), never by its registry name. A remote
+//!    server reads a price only while that entry's remote URLs include its
+//!    URL, and a row that holds for one remote URL prices a call to it alone.
+//!    The lookup is the one `nika check` prices the cost envelope with
+//!    ([`nika_check::McpPriceData::row`]).
+//! 4. **unpriced** — any other call: no binding, an entry the catalog does
+//!    not hold, or no row for the tool. A remote server's reads unpriced too
 //!    ([`McpReading::UnpricedRemote`]), so that a refusal under a cap names
-//!    its remedy, a price row, never a local run.
+//!    its remedy, a binding that prices the tool, never a local run.
 //!
-//! The registry has no field yet that binds a server to its catalog entry,
-//! and the shipped price table is empty, so in production a call reads local
-//! or unpriced. The price data reaches the plane through one internal
-//! constructor ([`McpToolPlane::with_prices`](crate::dispatch::McpToolPlane::with_prices)),
-//! which the tests feed with a fixture table.
+//! The shipped price table is empty, so in production a call reads local or
+//! unpriced, a bound server's included. The price data reaches the plane
+//! through one internal constructor
+//! ([`McpToolPlane::with_prices`](crate::dispatch::McpToolPlane::with_prices)),
+//! which the tests feed with a test catalog and a test table.
 
-use std::collections::BTreeMap;
-
-use nika_catalog::McpToolPrice;
+use nika_check::McpPriceData;
 use nika_runtime::{McpPrice, McpReading};
 
 use crate::client::McpServerConfig;
 use crate::session::McpConnectDyn;
 
-/// The price data an `mcp:` call's reading reads: the catalog entry each
-/// registry server is bound to, and the dated per-call price table.
+/// The price data an `mcp:` call's reading reads: the catalog the registry's
+/// bindings resolve in, and the dated per-call price table.
 pub(crate) struct McpPrices {
-    /// Registry server name → the catalog id of the server it is.
-    bindings: BTreeMap<String, String>,
-    table: &'static [McpToolPrice],
+    data: McpPriceData,
 }
 
 impl McpPrices {
-    /// What the engine ships: no binding (the registry has no field for one
-    /// yet) and the catalog's table (empty: no MCP price is sourced yet).
-    pub(crate) fn shipped() -> Self {
+    /// What the engine ships: its catalog and its price table (empty: no MCP
+    /// price is sourced yet).
+    pub(crate) const fn shipped() -> Self {
         Self {
-            bindings: BTreeMap::new(),
-            table: nika_catalog::MCP_TOOL_PRICES,
+            data: McpPriceData::shipped(),
         }
     }
 
-    /// Price data with these `bindings` (registry name, catalog id) over
-    /// `table`.
+    /// Price data over `table`, the bindings resolved in `catalog`.
     #[cfg(test)]
-    pub(crate) fn fixture(bindings: &[(&str, &str)], table: &'static [McpToolPrice]) -> Self {
+    pub(crate) const fn fixture(
+        table: &'static [nika_catalog::McpToolPrice],
+        catalog: crate::catalog_binding::CatalogLookup,
+    ) -> Self {
         Self {
-            bindings: bindings
-                .iter()
-                .map(|(server, id)| ((*server).to_owned(), (*id).to_owned()))
-                .collect(),
-            table,
+            data: McpPriceData::new(table, catalog),
         }
     }
 
-    /// The price the data holds for `tool` on registry server `server`.
-    fn price(&self, server: &str, tool: &str) -> Option<McpPrice> {
-        let id = self.bindings.get(server)?;
-        let row = nika_catalog::find_mcp_tool_price(self.table, id, tool)?;
-        Some(McpPrice::new(row.usd_per_call, row.source, row.as_of))
+    /// The price the data holds for `tool` on the registry entry `config`: the
+    /// row of the catalog entry it is bound to, at the remote URL it is
+    /// reached at for a remote server, when the rules admit that row.
+    fn price(&self, config: &McpServerConfig, tool: &str) -> Option<McpPrice> {
+        let row = (self.data).row(config.catalog.as_deref(), config.url.as_deref(), tool)?;
+        Some(McpPrice::new(row.priced_usd()?, row.source, row.as_of))
     }
 }
 
@@ -84,7 +84,7 @@ pub(crate) fn reading(
     if config.stdio_without_network() && connector.jails_offline() {
         return McpReading::Local;
     }
-    match McpReading::of_price(prices.price(&config.name, tool)) {
+    match McpReading::of_price(prices.price(config, tool)) {
         McpReading::Unpriced if config.url.is_some() => McpReading::UnpricedRemote,
         read => read,
     }

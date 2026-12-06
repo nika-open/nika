@@ -196,7 +196,7 @@ pub fn parse_line(line: &str) -> Result<Incoming, WireError> {
                     .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or("unnamed error");
-                // The agent's own words ride verbatim: an adapter puts the reason under
+                // The agent's own words are quoted: an adapter puts the reason under
                 // `error.data.details` (measured 2026-09-22: `Internal error` carried
                 // `Invalid permissions.defaultMode: auto.`), a CLI under `error.data` itself,
                 // and codex-acp the words of an exhausted quota under `error.data.message`.
@@ -209,11 +209,20 @@ pub fn parse_line(line: &str) -> Result<Incoming, WireError> {
                             .or_else(|| d.as_str().map(str::to_owned))
                     })
                     .or_else(|| report::quota_words(err.get("data")));
-                let message = match details {
+                // The agent's words are quoted as every seat's are (one bounded line, no path,
+                // no control character, no run that could be a key or a token); the code is
+                // Nika's own and rides after them whole.
+                let words = match details {
                     Some(details) if !details.is_empty() && details != msg => {
-                        format!("{msg} — {details} (jsonrpc {code})")
+                        format!("{msg} — {details}")
                     }
-                    _ => format!("{msg} (jsonrpc {code})"),
+                    _ => msg.to_owned(),
+                };
+                let shown = crate::quote::quoted(&words);
+                let message = if shown.is_empty() {
+                    format!("(jsonrpc {code})")
+                } else {
+                    format!("{shown} (jsonrpc {code})")
                 };
                 // codex-acp names its kind under `codexErrorInfo`: a word, or an object for an
                 // upstream HTTP failure, which names none.
@@ -809,7 +818,7 @@ pub(crate) fn escalated_command(tool_call: &Value, meta: Option<&Value>) -> Opti
 
 // ─── Client capabilities and turn failures (NIK-275) ────────────────
 
-/// The most text a turn failure carries into the task's error.
+/// The most text of an exhausted quota's words ([`report::quota_words`]) before the quote.
 const MAX_FAILURE: usize = 1_000;
 
 /// The client capabilities a prompt session advertises on `initialize`: no `fs` and no
@@ -831,8 +840,8 @@ pub(crate) fn client_capabilities() -> Value {
 
 /// The failure a `session/prompt` result reports for its turn: the Air `sessionFailure` under
 /// the result's `_meta`, which codex-acp 1.13.1 and claude-agent-acp 0.81.1 put there only when
-/// the turn did not complete. `None` when the result carries none. The adapter's own words ride
-/// verbatim, on one line and bounded: its title (the error message), severity and category.
+/// the turn did not complete. `None` when the result carries none. The adapter's own words are
+/// quoted ([`crate::quote`]): its title (the error message), severity and category.
 /// The classification is the adapter's, never read from the title. A failure whose actions
 /// offer `login` (`auth_required`: a 401 or a revoked sign-in) is the lost sign-in a typed
 /// error kind reports on the other path ([`crate::client`]'s signed-out harness, in our words:
@@ -863,9 +872,9 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
         failure
             .get(key)
             .and_then(Value::as_str)
-            .map(one_line)
+            .map(crate::quote::quoted)
             .filter(|text| !text.is_empty())
-            .map_or_else(|| absent.to_owned(), |text| bounded_to(&text, MAX_FAILURE))
+            .unwrap_or_else(|| absent.to_owned())
     };
     let category = match failure.get("category").and_then(Value::as_str) {
         Some("limit") => TurnFailureCategory::Limit,
@@ -1526,12 +1535,13 @@ mod tests {
                               is not supported when using Codex with a ChatGPT account.\",\
                               \"code\":\"model_not_found\"}}";
         let model = failed("service", rejected_model, serde_json::json!(["retry"]));
+        let shown = rejected_model.replace("invalid_request_error", "…");
         assert_eq!(
             read(&model),
             (
                 TurnFailureCategory::Service,
                 true,
-                format!("the harness reported a failed turn (error · service): {rejected_model}")
+                format!("the harness reported a failed turn (error · service): {shown}")
             )
         );
         let refused = failed(
@@ -1728,5 +1738,56 @@ mod tests {
             turn_failure(&login),
             Some(HarnessError::Unavailable { .. })
         ));
+    }
+
+    /// An agent's error words are quoted: the key masked, the path dropped, one line.
+    #[test]
+    fn an_agent_error_message_is_quoted_without_a_key_or_a_path() {
+        let line = r#"{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"Internal error","data":{"details":"bad key sk-ant-abcdefghijklmnopqrstuvwxyz0123\n read from /Users/someone/.claude/settings.json"}}}"#;
+        let Ok(Incoming::ErrorResponse { message, .. }) = parse_line(line) else {
+            panic!("an id+error line is an error response");
+        };
+        assert_eq!(
+            message,
+            "Internal error — bad key … read from (jsonrpc -32603)"
+        );
+    }
+
+    /// However long the agent's words, the code Nika adds after them stays whole.
+    #[test]
+    fn a_long_agent_error_message_keeps_its_code() {
+        let line = format!(
+            r#"{{"jsonrpc":"2.0","id":9,"error":{{"code":-32603,"message":"{}"}}}}"#,
+            "word ".repeat(100)
+        );
+        let Ok(Incoming::ErrorResponse { message, .. }) = parse_line(&line) else {
+            panic!("an id+error line is an error response");
+        };
+        assert_eq!(
+            message,
+            format!("{} (jsonrpc -32603)", "word ".repeat(48).trim_end())
+        );
+        let path_only =
+            r#"{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"/Users/someone/x"}}"#;
+        let Ok(Incoming::ErrorResponse { message, .. }) = parse_line(path_only) else {
+            panic!("an id+error line is an error response");
+        };
+        assert_eq!(message, "(jsonrpc -32603)");
+    }
+
+    /// A typed turn failure's title is quoted: its key masked.
+    #[test]
+    fn a_turn_failure_title_is_quoted_without_a_key() {
+        let result = serde_json::json!({"stopReason": "end_turn", "_meta": {
+            "jetbrains": {"air": {"version": 1, "sessionFailure": {
+                "category": "request", "severity": "error",
+                "title": "bad key sk-ant-abcdefghijklmnopqrstuvwxyz0123", "actions": []}}}}});
+        let Some(HarnessError::TurnFailed { reason, .. }) = turn_failure(&result) else {
+            panic!("a failed turn");
+        };
+        assert_eq!(
+            reason,
+            "the harness reported a failed turn (error · request): bad key …"
+        );
     }
 }

@@ -145,6 +145,8 @@ mod flow;
 mod hints;
 mod lift;
 mod literal_credential;
+mod mcp_catalog;
+mod mcp_cost;
 pub mod mcp_roles;
 pub mod native_first;
 mod order;
@@ -201,6 +203,7 @@ pub use hints::{
 pub use lift::LiftFinding;
 pub use literal_credential::LiteralCredential;
 pub use nika_check_analyzer::read_paths::static_read_paths;
+pub use nika_check_analyzer::{McpCalls, McpCatalogLookup, McpCost, McpCostClass, McpPriceData};
 pub use order::OrderFinding;
 pub use permit_taint::{PermitTaint, PermitTaintKind};
 pub use permits_fit::CapabilityEscape;

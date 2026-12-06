@@ -70,6 +70,12 @@ const RAW_BASE: &str = "https://raw.githubusercontent.com";
 const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
 /// Index size cap (22 artifacts ≈ 30 KiB today; generous headroom).
 pub const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
+/// The `index_schema` values this engine reads. Schema 2 changed only the
+/// certificate summary (an unanalysed capability is `null`, not `false`
+/// or `0`, beside an analysis status and its finding codes), which the engine
+/// never reads; every field it reads keeps its shape and is still
+/// re-verified against the entry and the bytes. Any other value refuses.
+const INDEX_SCHEMAS: [u64; 2] = [1, 2];
 /// The closed set of entry top-level keys (contract §1) — an unknown
 /// field is a smuggling channel and refuses the whole entry.
 const ENTRY_KEYS: [&str; 12] = [
@@ -668,10 +674,10 @@ impl<H: HttpGetDyn> RegistryClient<H> {
                 why: format!("index.json does not parse: {e}"),
             })
         })?;
-        if index.index_schema != 1 {
+        if !INDEX_SCHEMAS.contains(&index.index_schema) {
             return Err(RegistryError::new(ErrKind::IndexShape {
                 why: format!(
-                    "index_schema {} — this engine speaks schema 1",
+                    "index_schema {} — this engine speaks schemas 1 and 2",
                     index.index_schema
                 ),
             }));

@@ -21,7 +21,7 @@
 use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
 use serde_json::Value;
 
-use super::{MAX_FAILURE, bounded_to, one_line};
+use super::one_line;
 
 /// The id of the row that launches Antigravity's ACP server (`registry.rs`).
 const SEAT: &str = "antigravity";
@@ -31,9 +31,6 @@ const AGENT: &str = "Antigravity ACP Server";
 
 /// The release this reading was measured on.
 const MEASURED_ON: &str = "1.5.22";
-
-/// The most bytes of a reported release the reason shows.
-const MAX_RELEASE: usize = 64;
 
 /// A turn as its prompt's answer leaves it: who answered, with what, after which text.
 #[derive(Debug, Clone, Copy)]
@@ -69,22 +66,28 @@ pub(crate) fn unreported_failure(ended: &EndedTurn<'_>) -> Option<HarnessError> 
     if !antigravity || !finished || counted {
         return None;
     }
-    let text = one_line(ended.text);
-    let left = if text.is_empty() {
+    // What the quote leaves empty (a path alone) is said as no text at all.
+    let shown = crate::quote::quoted(&one_line(ended.text));
+    let left = if shown.is_empty() {
         "it left no text".to_owned()
     } else {
-        format!("its text: \"{}\"", bounded_to(&text, MAX_FAILURE))
+        format!("its text: \"{shown}\"")
     };
     let carried = match ended.release.map(one_line).filter(|r| !r.is_empty()) {
         Some(release) if release == MEASURED_ON => String::new(),
-        Some(release) => format!(
-            " (this reading was measured on Antigravity {MEASURED_ON}; the adapter reports {})",
-            bounded_to(&release, MAX_RELEASE)
-        ),
-        None => format!(
-            " (this reading was measured on Antigravity {MEASURED_ON}; the adapter reports no \
-             release)"
-        ),
+        release => match release
+            .map(|r| crate::quote::quoted(&r))
+            .filter(|r| !r.is_empty())
+        {
+            Some(shown) => format!(
+                " (this reading was measured on Antigravity {MEASURED_ON}; the adapter reports \
+                 {shown})"
+            ),
+            None => format!(
+                " (this reading was measured on Antigravity {MEASURED_ON}; the adapter reports \
+                 no release)"
+            ),
+        },
     };
     Some(HarnessError::TurnFailed {
         category: TurnFailureCategory::Unknown,

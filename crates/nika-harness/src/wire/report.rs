@@ -113,7 +113,7 @@ pub(crate) fn is_tool_call(update: &Value) -> bool {
 }
 
 /// codex-acp's own words for an exhausted quota: `error.data.message` beside its
-/// `usageLimitExceeded` kind, on one line and bounded like a turn failure's title. `None` for
+/// `usageLimitExceeded` kind, on one line and bounded to [`MAX_FAILURE`]. `None` for
 /// any other error, or when the adapter gave no words: the JSON-RPC code alone names no quota.
 pub(crate) fn quota_words(data: Option<&Value>) -> Option<String> {
     let data = data?;

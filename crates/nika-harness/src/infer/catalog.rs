@@ -617,12 +617,11 @@ mod tests {
         assert_eq!(slug.len(), 26);
         let effective =
             json!({"models": [{"slug": slug, "tool_mode": "code_mode_only"}]}).to_string();
-        let refusal = judge(&effective, &[slug.to_owned()])
-            .expect_err("a live setting")
-            .to_string();
-        assert!(
-            refusal.contains("the catalog in effect keeps gpt-daybreak-blue-latest-x.tool_mode;"),
-            "{refusal}"
+        let refusal = judge(&effective, &[slug.to_owned()]).expect_err("a live setting");
+        assert_eq!(
+            refusal.witness(),
+            "codex pre-execution empty-tools profile not effective: the catalog in effect keeps \
+             gpt-daybreak-blue-latest-x.tool_mode; no prompt is sent; no provider fallback"
         );
     }
 

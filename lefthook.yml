@@ -88,7 +88,7 @@ pre-commit:
       # (four PRs, four conflicts, 2026-08-20). Freshness is proven where
       # it is the guarantee — at tag time, in release.yml.
       run: bash scripts/hooks/estate-gate.sh
-      fail_text: 'estate: a path no rule classifies, or a rule matching nothing. Fix the glob in scripts/estate_rules.py (freshness alone no longer refuses — the tag gate owns it).'
+      fail_text: 'estate: a path no rule classifies, a rule matching nothing (fix the glob in scripts/estate_rules.py), or estate.yaml staged in an authored commit (release prep sets NIKA_ESTATE_WRITE=1, RELEASING.md step 3).'
 
     block-private-paths:
       run: bash scripts/hooks/block-private-paths.sh

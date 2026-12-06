@@ -867,7 +867,13 @@ fn scoped_clean_gate(
         );
         return Err(refuse(&wf, &report, &skills));
     }
-    let (wf, report) = apply_task_scope(wf, report, task_filter, output_json || json)?;
+    let (wf, report) = apply_task_scope(
+        wf,
+        report,
+        task_filter,
+        source.logical_path(),
+        output_json || json,
+    )?;
     // The scoped report and `skills:` gate (#473) share one resolution.
     let resolved = crate::verbs::resolve_workflow_skills(
         &wf,
@@ -889,6 +895,7 @@ fn apply_task_scope(
     wf: RawWorkflow,
     report: CheckReport,
     task_filter: Option<&str>,
+    path: &str,
     output_json: bool,
 ) -> Result<(RawWorkflow, CheckReport), u8> {
     let Some(target) = task_filter else {
@@ -896,7 +903,8 @@ fn apply_task_scope(
     };
     match scope_to_task(wf, target) {
         Ok(sub) => {
-            let mut sub_report = nika_check::check(&sub);
+            // The same file context as `nika check` (the MCP registry and its reaches included).
+            let mut sub_report = crate::verbs::check_workflow(&sub, path);
             // F-P2 · the scoped report is judged over the CONE — stamp
             // the cone's semantic hash so the trust gate binds it.
             crate::verbs::stamp_judged_semantic(&sub, &mut sub_report);

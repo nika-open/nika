@@ -147,6 +147,18 @@ impl HarnessSeat {
         self
     }
 
+    /// The image channel the seat's application brings of its own, on a seat the engine serves
+    /// no tool of its own: such a seat refuses `images.draw:` before the first prompt, naming
+    /// the channel when it has one.
+    #[must_use]
+    pub fn with_image_channel(
+        mut self,
+        image_channel: Option<nika_types::access::SeatImageChannel>,
+    ) -> Self {
+        self.image_channel = image_channel;
+        self
+    }
+
     /// Say how a served draw reads a reference under a witness of its own ([`ReadWitness`]),
     /// so each read's decision is journaled when the reference is judged. A seat built without
     /// saying so leaves the decision to the attempt's witness, journaled when the task settles.
@@ -262,6 +274,7 @@ pub(crate) async fn run_on_harness_drawing(
         spent: crate::harness_turn::SessionSpent::default(),
         closing: false,
         draw,
+        said: String::new(),
     };
     // Once the stop is asked no session opens: the attempt fails at once (`harness_stop`).
     if crate::harness_stop::asked(&input) {
@@ -316,9 +329,18 @@ struct Session<'a> {
     /// The engine's image tool, served for this attempt when the task declares `images.draw:`;
     /// dropping it stops the server.
     draw: Option<draw::DrawDesk<'a>>,
+    /// The text the seat sent in its current turn, whole (the turn bounds it, and a cut could
+    /// leave part of a secret the masker no longer knows): the last assistant message, the
+    /// `partial_output` of a failure a draw call ends the task with. A turn's end clears it.
+    said: String,
 }
 
 impl Session<'_> {
+    /// Keep `text`, the seat's next chunk, after what it sent before in this turn.
+    fn note_said(&mut self, text: &str) {
+        self.said.push_str(text);
+    }
+
     /// Read the session's beats to the task's output or its failure.
     async fn read(
         &mut self,
@@ -338,15 +360,7 @@ impl Session<'_> {
                     unasked,
                 })) => {
                     observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
-                    // The session opened on a seat whose `initialize` advertised image prompts
-                    // (the client refuses any other before `session/new`), and its first
-                    // prompt is next: each `vision:` image it carries is said sent here,
-                    // before any beat of the turn (spec 17 §Agent vision records).
-                    for image in &input.vision {
-                        observer.on_event(&AgentEvent::VisionSent {
-                            vision_image: image.record.clone(),
-                        });
-                    }
+                    vision_sent(input, observer);
                 }
                 Some(Ok(HarnessEvent::SessionOpened { session })) => {
                     observer.on_event(&AgentEvent::HarnessSessionOpened { session });
@@ -373,9 +387,17 @@ impl Session<'_> {
                 Some(Ok(HarnessEvent::ImageFolderRead { read })) => {
                     self.folder_read(*read, observer)?;
                 }
-                Some(Ok(HarnessEvent::MessageChunk { .. })) => self.spent.prompted(),
-                Some(Ok(HarnessEvent::TurnFailed { outcome })) => self.spent.turn(&outcome, input),
+                Some(Ok(HarnessEvent::MessageChunk { text })) => {
+                    self.spent.prompted();
+                    self.note_said(&text);
+                }
+                Some(Ok(HarnessEvent::TurnFailed { outcome })) => {
+                    // A turn's end: the next turn's text is the last assistant message.
+                    self.said.clear();
+                    self.spent.turn(&outcome, input);
+                }
                 Some(Ok(HarnessEvent::TurnEnded { outcome, follow_up })) => {
+                    self.said.clear();
                     self.spent.turn(&outcome, input);
                     if crate::harness_stop::asked(input) {
                         // No repair after a stop: the lane drops, and the session closes before
@@ -593,6 +615,17 @@ pub(crate) fn confinement_for(permits: Option<&nika_schema::types::Permits>) -> 
 /// and what it still does without asking. `confine` when the client selected a
 /// measured mode and read it back; `unmeasured` when only the harness's own
 /// mode could be observed — the residual then names that nothing is selected.
+/// The session opened on a seat whose `initialize` advertised image prompts (the client refuses
+/// any other before `session/new`), and its first prompt is next: each `vision:` image it carries
+/// is said sent, before any beat of the turn (spec 17 §Agent vision records).
+fn vision_sent(input: &AgentInput, observer: &dyn AgentObserver) {
+    for image in &input.vision {
+        observer.on_event(&AgentEvent::VisionSent {
+            vision_image: image.record.clone(),
+        });
+    }
+}
+
 fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> AgentEvent {
     AgentEvent::PermissionJudged {
         plane: "agent",

@@ -127,6 +127,25 @@ impl ImageKeys {
     }
 }
 
+/// The refusal of a `nika:image_generate` call that carries the engine-only argument of a
+/// served draw ([`nika_types::media::ENGINE_DRAW_ARG`]) and is not the engine's own call: an
+/// argument error, so a workflow's or a model's arguments cannot carry it.
+pub(crate) fn engine_only_refused(
+    call: &nika_kernel::runtime::tool_executor::ToolCall,
+) -> Option<BuiltinFailure> {
+    let key = nika_types::media::ENGINE_DRAW_ARG;
+    let carried = call.name == "nika:image_generate" && call.input.get(key).is_some();
+    (carried && !call.engine_served()).then(|| {
+        BuiltinFailure::new(
+            types::C_ARGS,
+            format!(
+                "`{key}` is given by the engine alone, on a draw it serves a seat: a workflow or \
+                 a model cannot give it"
+            ),
+        )
+    })
+}
+
 /// Catalog USD floor for one `nika:image_generate` call on a provider priced
 /// whatever the model.
 ///
@@ -1036,6 +1055,31 @@ mod tests {
         0x00, 0x00, 0x00, 0x82, 0x00, 0x81, 0xda, 0x45, 0x08, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x49,
         0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
     ];
+
+    /// The engine-only argument is an argument error on any call but the engine's own; the
+    /// engine's call, another builtin, and a call without it are not this refusal's.
+    #[test]
+    fn the_engine_only_argument_is_refused_on_a_call_the_engine_did_not_make() {
+        use nika_kernel::runtime::tool_executor::ToolCall;
+        let key = nika_types::media::ENGINE_DRAW_ARG;
+        let carried = serde_json::json!({"provider": "mock", "n": 1, key: {}});
+        let call = ToolCall::new("c1", "nika:image_generate", carried.clone());
+        let refused = engine_only_refused(&call).expect("refused");
+        assert_eq!(refused.code, types::C_ARGS);
+        assert!(
+            refused.message.contains("engine alone"),
+            "{}",
+            refused.message
+        );
+        let served =
+            ToolCall::new("c2", "nika:image_generate", carried.clone()).with_engine_served();
+        assert!(engine_only_refused(&served).is_none());
+        let other = ToolCall::new("c3", "nika:image_fx", carried);
+        assert!(engine_only_refused(&other).is_none());
+        let plain = serde_json::json!({"provider": "mock", "n": 1});
+        let without = ToolCall::new("c4", "nika:image_generate", plain);
+        assert!(engine_only_refused(&without).is_none());
+    }
 
     /// A call the engine serves returns each image's bytes, type and digest, and names no
     /// path, folder or manifest; its references become edit inputs named by position only.

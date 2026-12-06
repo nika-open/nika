@@ -746,24 +746,32 @@ admission ceremony full (new crate).
 ## 7septies · The engine's image tool (2026-12-05)
 
 `DrawServer` (`draw_server.rs`) implements the kernel's `EngineToolServer`:
-one MCP server per attempt of a task that declares `images.draw:`, Streamable
+one MCP server per attempt of a task that declares `images.draw:`, named
+`nika_draw_` and 16 lowercase hexadecimal digits from a version 4 UUID of its
+own (never the bearer's), Streamable
 HTTP on `127.0.0.1` at a port the system picks, behind a bearer drawn for
 each attempt (two version 4 UUIDs from the system's generator, 244 random
 bits) and compared in constant time (`subtle`). It runs on a thread of its
 own (`nika-draw-server`), on a current-thread runtime of its own with its IO
 and time drivers on, so it serves whatever runtime its caller runs on and
 every start failure is a typed `HarnessError::Session`; a failed start shuts
-that runtime down without waiting. It answers
-one request per connection, read under a 30 s deadline, a 16 KiB head and a
-256 KiB body (a chunked body is refused). In order: a path other than `/mcp`
-is refused `404`, a `Host` or `Origin` other than this loopback port `403`, a
-missing or wrong bearer `401`, a method other than `POST` `405`. It serves
+that runtime down without waiting. It serves at most 8 connections at once
+(the next waits in the listener's backlog) and answers one request per
+connection, its head read within 5 s and the whole request within 30 s, a
+16 KiB head and a 256 KiB body (a chunked body is refused). The head is judged before any byte of the body is
+read, in order: a path other than `/mcp` is refused `404`, a `Host` or
+`Origin` other than this loopback port `403`, a missing or wrong bearer
+`401`, a method other than `POST` `405`. Once a connection is answered, what its
+client still sends is read and dropped for up to 2 s (at most a body's
+bound), so the refusal of a request whose body fits that bound is not lost
+to a reset. It serves
 `initialize`, `ping`, `tools/list` (the one tool, `draw_image`, its input
 schema strict: `prompt` required, `size` `WxH` with edges 16 to 8192 or
 `auto`, `references` 1 to 8 strings, nothing else) and `tools/call`. A call's
 references are judged as session paths on a session read thread
-(`client/walk.rs`); the call then reaches the engine on a bounded lane and
-waits for its answer, which goes back as image content and one line of text,
+(`client/walk.rs`, one walk of named paths); the call then reaches the
+engine on a bounded lane and waits for its answer, which goes back as image
+content and one line of text,
 or as a tool error stating the rule. A call the engine drops unanswered, or
 one after the attempt ended, is a tool error too. Dropping the session's
 calls closes its stop lane: the accept loop, every connection, the runtime
@@ -771,8 +779,17 @@ and the thread end with it. The bearer is in no rendering, error or answer.
 The crate's Tokio gains `net`, and the crate gains `uuid` and `subtle`
 (workspace dependencies already in the graph) for it.
 
+An ask is about the engine's own tool (`conversation::engine_tool_ask`) exactly
+when its `toolCall` carries `_meta.claudeCode.mcpServer.name` equal to the
+attempt's server name and `_meta.claudeCode.toolName` equal to
+`mcp__<name>__draw_image`, the two keys claude-agent-acp 0.81.1 forwards on an
+ask about an MCP tool (read from its source, not measured live); any other ask,
+one without both included, is the bridge's. The looser `nika_tool` still
+follows the calls a session reports, to hold its idle deadline off.
 On an ask about the engine's own tool (`client/mount.rs`), the client answers
 `allow_once` itself and sends `HarnessEvent::EngineToolAllowed` with the ask's
-call id and the tool, before the call's row; the ask never reaches the bridge
-and is never forwarded as a permission or escalation ask. A foreign ask is
-unchanged.
+call id and the tool, before the call's row; the ask never reaches the bridge,
+so no `PermissionAsked` beat of any kind is sent for it. A foreign ask is
+unchanged. The client mounts the server on a `claude-code` session alone
+(`HarnessRuntime::serves_engine_tools`); the runtime gives every other seat
+no server, so such a seat refuses a draw before the first prompt.

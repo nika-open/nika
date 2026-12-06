@@ -4,10 +4,10 @@
 //! The engine's own image tool on a seat session (spec 02 §Harness images, `draw:`).
 //!
 //! Before the session: a task that declares `images.draw:` on a seat whose application brings
-//! an image channel of its own is refused `NIKA-INFER-006`, and one on a seat that serves no
-//! tool of the engine's is refused as a session that cannot carry the request; otherwise the
-//! seat's server is opened for this attempt and its mount rides the session's request. The
-//! desk lives as long as the attempt: dropping it stops the server.
+//! an image channel of its own, or on one given no server (the runtime gives one to the
+//! `claude-code` seat alone), is refused `NIKA-INFER-006`; otherwise the seat's server is
+//! opened for this attempt and its mount rides the session's request. The desk lives as long
+//! as the attempt: dropping it stops the server.
 //!
 //! During the session, each call of the tool is served on the session's own read, in the order
 //! the calls arrive, so its frames fall among the session's and its image is delivered in order
@@ -22,9 +22,10 @@
 //!    judged, before the call's record (on a seat that witnesses its reads); 8 MiB together;
 //!    each a PNG, JPEG or WebP read from its bytes, since the builtin's `edit` mode takes no
 //!    GIF. A refused reference refuses the call before any request: nothing past it is read
-//!    and nothing is drawn.
+//!    and nothing is drawn. A reference outside `permits.fs.read` fails the task instead
+//!    (`NIKA-SEC-004`).
 //! 3. The call is admitted under a hold of its quote against the run's ceiling, the agent loop's
-//!    own C-D3 allowance; refused, nothing is sent.
+//!    own C-D3 allowance; refused, nothing is sent, and the task fails `NIKA-AGENT-008`.
 //! 4. `nika:image_generate` runs once, `n: 1`, on the declared model (`edit` with the
 //!    references), with the engine's own argument: it writes no file and no manifest and returns
 //!    the bytes, within about ten minutes. A call the builtin refuses before its request (its
@@ -34,8 +35,11 @@
 //!    output or its failure.
 //!
 //! Each call answered writes one `nika.draw` request record (`nika-draw-<n>`), and each image
-//! drawn one `engine_draw` observation after it. Every tool error states the rule alone: no
-//! path the agent named or the engine resolved, and no words of the provider's.
+//! drawn one `engine_draw` observation after it; each record says whether its request was sent.
+//! Every tool error states the rule alone: no path the agent named or the engine resolved, and
+//! no words of the provider's. A refusal that fails the task (a cost cap, a read boundary) is no
+//! tool error: the call's lane drops unanswered, so the seat hears only that the call was not
+//! served, never the cap or the boundary.
 //!
 //! The client answers an ask about the tool itself; its decision reaches the verb as a beat,
 //! journaled here as the ask's `permit_checked` frame (`allowed`; `refused` for an ask after
@@ -104,6 +108,10 @@ const AFTER_THE_TURN: &str = "a call after the task's last turn is refused; noth
 const AFTER_THE_STOP: &str = "a call after the task's stop was asked is refused; nothing was drawn";
 /// A call in flight when the task's stop was asked: cut, its bill unknown.
 const STOPPED: &str = "a call in flight when the task's stop was asked is cut; nothing was drawn";
+/// A call whose image was drawn, its bill spent, and that the task's store refused: the task
+/// fails.
+const NOT_KEPT: &str = "the image was drawn and could not be kept with the task's images; the \
+                        task fails";
 /// A call the builtin refuses as written (`nika:image_generate` code 001), before its request.
 const NOT_TAKEN: &str =
     "a call the image model cannot take as written is refused; nothing was drawn";
@@ -161,10 +169,28 @@ pub(super) fn refused(tool_call_id: Option<String>) -> AgentEvent {
     }
 }
 
+/// The failure a refusal of a call ends the task with, when it is one that does (spec 02
+/// §Harness images): a call the run's cost cap cannot admit fails it `NIKA-AGENT-008`, with the
+/// seat's text so far as its `partial_output`; a reference outside `permits.fs.read`
+/// `NIKA-SEC-004`. Every other refusal is a tool error.
+fn fails_the_task(rule: &str, said: &str) -> Option<VerbAgentError> {
+    if rule == CEILING {
+        return Some(VerbAgentError::DrawCostCapped {
+            partial_output: said.to_owned(),
+            spend: Box::default(),
+        });
+    }
+    (rule == OUTSIDE_READ).then(|| VerbAgentError::SecurityBoundary {
+        tool: READ.to_owned(),
+        code: "NIKA-SEC-004".to_owned(),
+        spend: Box::default(),
+    })
+}
+
 /// The server for this attempt, and its desk, when the task declares `images.draw:`; `None`
-/// otherwise. Refused before any session: a seat with an image channel of its own
-/// (`NIKA-INFER-006`), a seat or verb that serves no tool of the engine's, or a server that
-/// could not start.
+/// otherwise. Refused before any session: a seat with an image channel of its own, or one the
+/// engine serves no tool of its own (`NIKA-INFER-006`), a verb that runs no builtin, or a
+/// server that could not start.
 pub(super) fn open<'a>(
     seat: &HarnessSeat,
     input: &'a AgentInput,
@@ -183,12 +209,17 @@ pub(super) fn open<'a>(
             ),
         });
     }
+    let Some(server) = seat.draw_server.as_ref() else {
+        return Err(VerbAgentError::DrawRoute {
+            detail: "the engine serves its image tool on the claude-code seat alone: run the \
+                     task there, or drop `images.draw` (nothing was sent)"
+                .to_owned(),
+        });
+    };
     let typed = input.requirement.is_some();
-    let (Some(server), Some(tools), Some((provider, name))) =
-        (seat.draw_server.as_ref(), tools, draw.provider_model())
-    else {
-        let reason = "this seat is served no image tool of the engine's: `images.draw` needs the \
-                      claude-code seat over HTTP MCP (nothing was sent)";
+    let (Some(tools), Some((provider, name))) = (tools, draw.provider_model()) else {
+        let reason = "this verb runs no builtin for the engine's image tool, or the draw names \
+                      no model (nothing was sent)";
         let refused = HarnessError::Refused {
             reason: reason.to_owned(),
         };
@@ -336,6 +367,7 @@ impl DrawDesk<'_> {
             self.recorded_bytes = self.recorded_bytes.saturating_add(bytes);
         }
         record.set_references(request.references.clone());
+        let sent_before = self.sent;
         let drawn = match refused {
             Some(rule) => Err(rule),
             None => self.drawn(&id, request, observer).await,
@@ -343,6 +375,8 @@ impl DrawDesk<'_> {
         if drawn.is_ok() {
             record.set_status(ToolCallStatus::Completed);
         }
+        // Whether its request went out: the record says so, and `max:` counts it.
+        record.set_request_sent(self.sent > sent_before);
         observer.on_event(&AgentEvent::HarnessImageRequestObserved {
             request: Box::new(record),
         });
@@ -379,6 +413,7 @@ impl DrawDesk<'_> {
         call.args = args;
         call.call_id = Some(id.to_owned());
         call.timeout = Some(DRAW_TIMEOUT);
+        call.engine_served = true;
         call.secrets = self.input.secrets.clone();
         // The attempt's slot, as the agent loop gives its calls: a call the attempt's drop cuts
         // is named on the task's terminal frame.
@@ -430,6 +465,8 @@ impl DrawDesk<'_> {
             let mut call = InvokeInput::new(READ);
             call.args = json!({"path": path, "binary": true, CONTAINED_READ_ARG: IMAGE_MAX_BYTES});
             let output = (self.witnessed(call, observer).await).map_err(|error| {
+                // `nika:read` reports one boundary, the declared `permits.fs.read`
+                // (`NIKA-SEC-004`); the network floor (`NIKA-SEC-005`) is none of a read's.
                 match crate::security_boundary_code(&error) {
                     Some(_) => OUTSIDE_READ,
                     None => UNREADABLE,
@@ -617,16 +654,29 @@ impl Session<'_> {
             None => Err(AFTER_THE_TURN),
         };
         let answer = match served {
-            Err(rule) => DrawAnswer::Refused {
-                text: rule.to_owned(),
-            },
+            Err(rule) => {
+                // A cost cap and a security boundary are no negotiation material: the task
+                // fails, and the seat hears only that the call was not served (its lane drops
+                // unanswered), never the cap or the boundary.
+                if let Some(failure) = fails_the_task(rule, &self.said) {
+                    return Err(failure);
+                }
+                DrawAnswer::Refused {
+                    text: rule.to_owned(),
+                }
+            }
             Ok(image) => {
                 let bytes = image.data.clone().unwrap_or_default();
                 let mime_type = image.mime_type.clone().unwrap_or_default();
                 let index = self.received.len();
-                // A store that refuses the bytes fails the task: the lane drops unanswered, and
-                // the server tells the seat the call was not served.
-                self.image(image, observer).await?;
+                // A store that refuses the bytes fails the task; the seat is told the image was
+                // drawn and not kept, since its bill is spent.
+                if let Err(error) = self.image(image, observer).await {
+                    reply.answer(DrawAnswer::Refused {
+                        text: NOT_KEPT.to_owned(),
+                    });
+                    return Err(error);
+                }
                 DrawAnswer::Image {
                     bytes,
                     mime_type,

@@ -16,10 +16,12 @@
 //! - **The mount.** `session/new` names exactly this one server, in the entry a conversation
 //!   sends Claude Code (`crate::conversation::mounts`): `type: http`, the server's name, its URL
 //!   and the bearer in an `Authorization` header. The bearer goes nowhere else.
-//! - **Asks.** A `session/request_permission` of this session whose call names one of the
-//!   offered tools on this server, read by the conversation's own law
-//!   (`crate::conversation::nika_tool`: Claude Code names it `mcp__<server>__<tool>` on every
-//!   frame), is answered by the client with the first `allow_once` option the harness offers,
+//! - **Asks.** A `session/request_permission` of this session about one of the offered tools,
+//!   read exactly (`crate::conversation::engine_tool_ask`: its `_meta.claudeCode.mcpServer.name`
+//!   is this attempt's server name and its `_meta.claudeCode.toolName` is
+//!   `mcp__<server>__<tool>`, the two keys claude-agent-acp 0.81.1 sets; an ask without both is
+//!   any other ask), is answered by the client with the first `allow_once` option the harness
+//!   offers,
 //!   `cancelled` when it offers none, never `allow_always` (`crate::conversation::answer`). The
 //!   ask is not handed to the caller and no permits bridge judges it: the client sends the
 //!   caller its decision instead, one `HarnessEvent::EngineToolAllowed` naming the call the ask
@@ -29,7 +31,8 @@
 //!   like every ask then, and is still not handed over: the client sends its refusal instead,
 //!   one `HarnessEvent::EngineToolRefused`, before the call's row, so that row too joins a
 //!   decision.
-//! - **Idle.** While a call of an offered tool is open (reported by a `tool_call`, neither
+//! - **Idle.** While a call of an offered tool is open (reported by a `tool_call` the looser
+//!   `crate::conversation::nika_tool` reads as one, neither
 //!   `completed` nor `failed` since), the next frame read waits up to `OPEN_CALL_WAIT` instead
 //!   of the session's idle deadline, when that deadline is shorter: a render takes minutes and
 //!   the seat may send nothing meanwhile. The server bounds each call itself; the ceiling only
@@ -85,9 +88,10 @@ impl Mount {
         law::mounts(&self.offer, Transport::Http, Profile::ClaudeCode)
     }
 
-    /// Whether `ask` is this session's and its call names one of the offered tools.
+    /// Whether `ask` is this session's and about one of the offered tools, read exactly
+    /// ([`law::engine_tool_ask`]): its `_meta` names this attempt's server and the tool.
     fn serves(&self, ask: &PermissionRequestIn, session_id: &str) -> bool {
-        ask.session_id == session_id && law::nika_tool(&ask.tool_call, &self.offer).is_some()
+        ask.session_id == session_id && law::engine_tool_ask(&ask.tool_call, &self.offer).is_some()
     }
 
     /// Follow the call a session update reports: a call that names an offered tool is open
@@ -292,7 +296,7 @@ where
         let tool_call_id = tool_calls::id_of(&ask.tool_call)
             .map(|call| HarnessToolCall::new(call).tool_call_id().to_owned());
         let tool = (self.mount.as_ref())
-            .and_then(|mount| law::nika_tool(&ask.tool_call, &mount.offer))
+            .and_then(|mount| law::engine_tool_ask(&ask.tool_call, &mount.offer))
             .unwrap_or_default();
         (tool_call_id, tool)
     }

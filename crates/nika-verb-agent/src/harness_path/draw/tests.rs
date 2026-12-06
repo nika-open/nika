@@ -29,8 +29,8 @@ use nika_verb_invoke::{InvokeInput, InvokeOutput, VerbInvokeError};
 use serde_json::{Value, json};
 
 use super::{
-    AFTER_THE_STOP, CEILING, DrawTools, NOT_EDITABLE, NOT_SESSION_PATH, NOT_TAKEN, OUTSIDE_READ,
-    PAST_MAX, REFUSED_AFTER_THE_STOP, SERVES_THE_TOOL, STOPPED, TOOL,
+    AFTER_THE_STOP, DrawTools, NOT_EDITABLE, NOT_KEPT, NOT_SESSION_PATH, NOT_TAKEN, PAST_MAX,
+    REFUSED_AFTER_THE_STOP, SERVES_THE_TOOL, STOPPED, TOOL,
 };
 use crate::harness_images::HarnessRun;
 use crate::harness_path::{BuiltinCall, HarnessSeat};
@@ -129,6 +129,8 @@ impl EngineToolServer for Server {
 #[derive(Default)]
 struct Tools {
     calls: Mutex<Vec<(String, Value)>>,
+    /// Whether each `nika:image_generate` call was marked as the engine's own.
+    served: Mutex<Vec<bool>>,
     stop_on_draw: Mutex<Option<HarnessStop>>,
 }
 
@@ -149,6 +151,9 @@ impl DrawTools for Tools {
     ) -> Pin<Box<dyn Future<Output = Result<InvokeOutput, VerbInvokeError>> + Send + '_>> {
         let named = (call.tool.clone(), call.args.clone());
         self.calls.lock().unwrap().push(named);
+        if call.tool == TOOL {
+            self.served.lock().unwrap().push(call.engine_served);
+        }
         if call.tool == TOOL
             && let Some(stop) = self.stop_on_draw.lock().unwrap().clone()
         {
@@ -313,6 +318,29 @@ impl crate::spill::SpillStoreDyn for Store {
     }
 }
 
+/// A store refusing every put.
+struct FullStore;
+
+impl crate::spill::SpillStoreDyn for FullStore {
+    fn put(
+        &self,
+        _data: bytes::Bytes,
+        _mime: &'static str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<nika_kernel::BlobMetadata, nika_kernel::BlobError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async {
+            Err(nika_kernel::BlobError::Io {
+                reason: "the store is full".to_owned(),
+            })
+        })
+    }
+}
+
 /// A task drawing with `model`, at most `max` images, `prompt` its text.
 fn drawing(model: &str, max: u8, prompt: &str) -> AgentInput {
     let mut input = AgentInput::new(prompt);
@@ -334,6 +362,33 @@ async fn attempt(
 fn served_seat(backend: &Arc<Backend>, server: &Arc<Server>) -> HarnessSeat {
     let server: Arc<dyn EngineToolServer> = server.clone();
     HarnessSeat::new(backend.clone(), "/work/project").serving_draw(server, None)
+}
+
+/// An image drawn that the task's store refuses fails the task, and the seat is told the image
+/// was drawn and could not be kept, never that nothing was drawn.
+#[tokio::test]
+async fn an_image_the_store_refuses_is_answered_drawn_and_not_kept() {
+    let answers = Answers::default();
+    let server = Server::with(vec![call(DrawRequest::new(BOAT, None, None), &answers)]);
+    let backend = answered_then(&answers, 1, vec![completed("never")]);
+    let (tools, events) = (Tools::default(), Events::default());
+    let seat = served_seat(&backend, &server);
+    let store: Arc<dyn crate::spill::SpillStoreDyn> = Arc::new(FullStore);
+    let input = drawing("mock/mock-image-1", 1, SENT);
+    let outcome =
+        super::super::run_on_harness_drawing(&seat, input, &events, Some(&store), Some(&tools))
+            .await;
+    let error = outcome.expect_err("the task fails");
+    assert!(
+        error.to_string().contains("could not be stored"),
+        "the store's refusal fails the task: {error}"
+    );
+    let answers = answers.lock().unwrap().clone();
+    let [DrawAnswer::Refused { text }] = answers.as_slice() else {
+        panic!("one refusal answered, got {answers:?}");
+    };
+    assert_eq!(text, NOT_KEPT);
+    assert_eq!(tools.named(TOOL).len(), 1, "the image was drawn");
 }
 
 /// Fixture 043 · one call drawn: its image delivered and answered as image 0, its record and
@@ -379,7 +434,7 @@ async fn a_draw_is_delivered_recorded_and_billed() {
             json!({"in_sent_prompt": true, "matched_prefix_bytes": 62, "prompt": BOAT,
             "prompt_bytes": 62, "prompt_cut": false, "prompt_role": "tool_prompt",
             "recognizer": "nika.draw", "references": null, "references_more": null,
-            "references_outside": null,
+            "references_outside": null, "request_sent": true,
             "schema": "nika/harness-image-request-observation@3", "source": "engine_served",
             "status": "completed", "tool_call_id": "nika-draw-1", "verbatim": true})
         ]
@@ -406,6 +461,11 @@ async fn a_draw_is_delivered_recorded_and_billed() {
             json!({"provider": "mock", "model": "mock-image-1", "prompt": BOAT, "n": 1,
             "timeout_ms": 600_000, "engine_draw": {}})
         ]
+    );
+    assert_eq!(
+        *tools.served.lock().unwrap(),
+        [true],
+        "the draw is the engine's own call"
     );
     let requests = backend.requests.lock().unwrap();
     let mount = requests[0]
@@ -470,23 +530,27 @@ async fn a_call_past_max_is_refused_and_recorded() {
         (json!("nika-draw-2"), json!("failed"))
     );
     assert_eq!(records[1]["in_sent_prompt"], false);
+    assert_eq!(
+        (
+            records[0]["request_sent"].clone(),
+            records[1]["request_sent"].clone()
+        ),
+        (json!(true), json!(false)),
+        "the drawn call's request went out, the one past max did not"
+    );
 }
 
-/// Fixture 041 · a reference that is no session path refuses the call before any read; one
-/// outside `permits.fs.read` is refused by the read's own judgment (which writes its frame);
-/// neither draws, and neither tool error names a path.
+/// Fixture 041 · a reference that is no session path refuses the call before any read, with a
+/// tool error that names no path, and the turn goes on.
 #[tokio::test]
-async fn a_reference_outside_is_refused_with_a_rule_only_text() {
+async fn a_reference_that_is_no_session_path_is_refused_with_a_rule_only_text() {
     let answers = Answers::default();
     let elsewhere = ImageReferences::from_judged([ImageReference::Outside]);
-    let outside_reads =
-        ImageReferences::from_judged([ImageReference::Inside("refs/outside.png".to_owned())]);
-    let calls = vec![
-        call(DrawRequest::new(BOAT, None, Some(elsewhere)), &answers),
-        call(DrawRequest::new(BOAT, None, Some(outside_reads)), &answers),
-    ];
-    let server = Server::with(calls);
-    let backend = answered_then(&answers, 2, vec![completed("no boat")]);
+    let server = Server::with(vec![call(
+        DrawRequest::new(BOAT, None, Some(elsewhere)),
+        &answers,
+    )]);
+    let backend = answered_then(&answers, 1, vec![completed("no boat")]);
     let (tools, events) = (Tools::default(), Events::default());
     let run = attempt(
         &served_seat(&backend, &server),
@@ -498,26 +562,15 @@ async fn a_reference_outside_is_refused_with_a_rule_only_text() {
     .unwrap();
     assert!(run.received.is_empty());
     assert!(tools.named(TOOL).is_empty(), "nothing drawn");
-    assert_eq!(
-        tools.named("nika:read").len(),
-        1,
-        "the session path alone was read"
-    );
+    assert!(tools.named("nika:read").is_empty(), "nothing read");
     let answers = answers.lock().unwrap().clone();
     assert_eq!(
         answers,
-        vec![
-            DrawAnswer::Refused {
-                text: NOT_SESSION_PATH.to_owned()
-            },
-            DrawAnswer::Refused {
-                text: OUTSIDE_READ.to_owned()
-            },
-        ]
+        vec![DrawAnswer::Refused {
+            text: NOT_SESSION_PATH.to_owned()
+        }]
     );
-    for answer in &answers {
-        assert!(!format!("{answer:?}").contains("refs/") && !format!("{answer:?}").contains('/'));
-    }
+    assert!(!format!("{:?}", answers[0]).contains('/'));
     let records = events.records();
     assert_eq!(
         (
@@ -526,32 +579,125 @@ async fn a_reference_outside_is_refused_with_a_rule_only_text() {
         ),
         (json!([]), json!(1))
     );
-    assert_eq!(records[0]["status"], "failed");
-    assert_eq!(records[1]["references"], json!(["refs/outside.png"]));
+    assert_eq!(
+        (
+            records[0]["status"].clone(),
+            records[0]["request_sent"].clone()
+        ),
+        (json!("failed"), json!(false))
+    );
 }
 
-/// A call the remaining ceiling cannot admit is refused before its request: nothing is sent,
-/// nothing drawn, its record written.
+/// Fixture 044 · a reference outside `permits.fs.read` is a security boundary: the read's own
+/// judgment refuses it, the call's record is written with no request sent, nothing is drawn,
+/// and the task fails `NIKA-SEC-004`; no rule is fed back to the seat.
 #[tokio::test]
-async fn a_call_the_ceiling_refuses_sends_nothing() {
+async fn a_reference_outside_the_read_grant_fails_the_task() {
+    let answers = Answers::default();
+    let outside_reads =
+        ImageReferences::from_judged([ImageReference::Inside("refs/outside.png".to_owned())]);
+    let server = Server::with(vec![call(
+        DrawRequest::new(BOAT, None, Some(outside_reads)),
+        &answers,
+    )]);
+    let backend = answered_then(&answers, 1, vec![completed("never")]);
+    let (tools, events) = (Tools::default(), Events::default());
+    let error = attempt(
+        &served_seat(&backend, &server),
+        drawing("mock/m", 4, SENT),
+        &tools,
+        &events,
+    )
+    .await
+    .expect_err("the task fails");
+    assert_eq!(error.spec_code(), "NIKA-SEC-004");
+    assert!(matches!(error, VerbAgentError::SecurityBoundary { .. }));
+    assert!(tools.named(TOOL).is_empty(), "nothing drawn");
+    assert_eq!(tools.named("nika:read").len(), 1, "the read was judged");
+    assert!(answers.lock().unwrap().is_empty(), "no rule is fed back");
+    let records = events.records();
+    assert_eq!(records[0]["references"], json!(["refs/outside.png"]));
+    assert_eq!(
+        (
+            records[0]["status"].clone(),
+            records[0]["request_sent"].clone()
+        ),
+        (json!("failed"), json!(false))
+    );
+}
+
+/// A call the cost cap cannot admit is refused before its request: nothing is sent or drawn,
+/// its record is written, and the task fails `NIKA-AGENT-008`; the cap is never fed back to the
+/// seat as a tool error.
+#[tokio::test]
+async fn a_call_the_cost_cap_refuses_fails_the_task() {
     let answers = Answers::default();
     let server = Server::with(vec![call(DrawRequest::new(BOAT, None, None), &answers)]);
-    let backend = answered_then(&answers, 1, vec![completed("no boat")]);
+    // The seat said something before its call: that text is the failure's partial output.
+    let said = HarnessEvent::MessageChunk {
+        text: "Drawing the boat now.".to_owned(),
+    };
+    let backend = taped(
+        vec![said],
+        vec![completed("never")],
+        Some((Arc::clone(&answers), 1)),
+    );
     let (tools, events) = (Tools::default(), Events::default());
     let mut input = drawing("openai/gpt-image-2", 1, SENT);
     input.cost_remaining_usd = Some(0.000_001);
-    let run = attempt(&served_seat(&backend, &server), input, &tools, &events)
+    let error = attempt(&served_seat(&backend, &server), input, &tools, &events)
         .await
-        .unwrap();
-    assert!(run.received.is_empty());
+        .expect_err("the task fails");
+    assert_eq!(error.spec_code(), "NIKA-AGENT-008");
+    let VerbAgentError::DrawCostCapped { partial_output, .. } = &error else {
+        panic!("a draw cost cap, got {error:?}");
+    };
+    assert_eq!(partial_output, "Drawing the boat now.");
     assert!(tools.named(TOOL).is_empty(), "nothing sent");
+    assert!(answers.lock().unwrap().is_empty(), "no rule is fed back");
     assert_eq!(
-        answers.lock().unwrap().clone(),
-        vec![DrawAnswer::Refused {
-            text: CEILING.to_owned()
-        }]
+        (
+            events.records()[0]["status"].clone(),
+            events.records()[0]["request_sent"].clone()
+        ),
+        (json!("failed"), json!(false))
     );
-    assert_eq!(events.records()[0]["status"], "failed");
+}
+
+/// The partial output of a cost cap's failure is the last assistant message: the text of the
+/// turn that made the call, never the text of a turn before it (a repair turn draws here).
+#[tokio::test]
+async fn a_cost_cap_keeps_only_the_turn_that_drew_as_its_partial_output() {
+    let answers = Answers::default();
+    let server = Server::with(vec![call(DrawRequest::new(BOAT, None, None), &answers)]);
+    let chunk = |text: &str| HarnessEvent::MessageChunk {
+        text: text.to_owned(),
+    };
+    let first_turn = HarnessEvent::TurnEnded {
+        outcome: Box::new(HarnessOutcome::new("not the shape asked")),
+        follow_up: nika_kernel::ai::harness::FollowUpReply::new(Box::new(|_| {})),
+    };
+    let backend = taped(
+        vec![
+            chunk("The first turn's words."),
+            first_turn,
+            chunk("The repair turn draws."),
+        ],
+        vec![completed("never")],
+        Some((Arc::clone(&answers), 1)),
+    );
+    let (tools, events) = (Tools::default(), Events::default());
+    let mut input = drawing("openai/gpt-image-2", 1, SENT);
+    input.schema = Some(json!({"type": "object", "required": ["title"],
+        "properties": {"title": {"type": "string"}}}));
+    input.cost_remaining_usd = Some(0.000_001);
+    let error = attempt(&served_seat(&backend, &server), input, &tools, &events)
+        .await
+        .expect_err("the task fails");
+    let VerbAgentError::DrawCostCapped { partial_output, .. } = &error else {
+        panic!("a draw cost cap, got {error:?}");
+    };
+    assert_eq!(partial_output, "The repair turn draws.");
 }
 
 /// A seat whose application brings an image channel of its own (`codex` · `antigravity`) is
@@ -578,8 +724,8 @@ async fn a_seat_with_an_image_channel_of_its_own_is_refused_before_the_first_pro
     }
 }
 
-/// A seat built without a server refuses a draw before any session, `NIKA-INFER-001` with or
-/// without an authored access requirement (the harness's own class under one).
+/// A seat built without a server (one the engine serves no tool of its own) refuses a draw
+/// before any session, `NIKA-INFER-006`, with or without an authored access requirement.
 #[tokio::test]
 async fn a_seat_that_serves_no_tool_refuses_a_draw_before_the_session() {
     for typed in [false, true] {
@@ -593,8 +739,8 @@ async fn a_seat_that_serves_no_tool_refuses_a_draw_before_the_session() {
         let error = attempt(&seat, input, &tools, &events)
             .await
             .expect_err("refused");
-        assert_eq!(error.spec_code(), "NIKA-INFER-001");
-        assert_eq!(matches!(error, VerbAgentError::Harness { .. }), typed);
+        assert_eq!(error.spec_code(), "NIKA-INFER-006", "typed: {typed}");
+        assert!(matches!(error, VerbAgentError::DrawRoute { .. }));
         assert!(backend.requests.lock().unwrap().is_empty(), "no session");
     }
 }
@@ -725,9 +871,13 @@ async fn each_judged_read_is_journaled_before_the_calls_record() {
     let backend = answered_then(&answers, 2, vec![completed("one boat")]);
     let seat = served_seat(&backend, &server).witnessing_reads(Arc::new(judged_read));
     let (tools, events) = (Tools::default(), Events::default());
-    attempt(&seat, drawing("mock/m", 2, SENT), &tools, &events)
-        .await
-        .unwrap();
+    let failed = attempt(&seat, drawing("mock/m", 2, SENT), &tools, &events).await;
+    assert_eq!(
+        failed
+            .expect_err("the denied read fails the task")
+            .spec_code(),
+        "NIKA-SEC-004"
+    );
     let order: Vec<String> = (events.all().iter())
         .filter_map(|event| match event {
             AgentEvent::PermissionJudged {
@@ -877,6 +1027,14 @@ async fn a_call_refused_before_its_request_does_not_use_up_max() {
         .map(|record| record["status"].clone())
         .collect();
     assert_eq!(statuses, [json!("failed"), json!("completed")]);
+    let sent: Vec<Value> = (events.records().iter())
+        .map(|record| record["request_sent"].clone())
+        .collect();
+    assert_eq!(
+        sent,
+        [json!(false), json!(true)],
+        "the refused call sent nothing"
+    );
 }
 
 /// Once the task's stop is asked, a call is refused with the rule alone, its record written,
@@ -907,6 +1065,7 @@ async fn a_call_after_the_stop_is_refused_and_recorded() {
         ),
         (json!("nika-draw-1"), json!("failed"))
     );
+    assert_eq!(records[0]["request_sent"], false, "nothing was sent");
 }
 
 /// A call in flight when the task's stop is asked is cut at once, never waited for: refused
@@ -938,6 +1097,11 @@ async fn a_call_in_flight_when_the_stop_is_asked_is_cut_and_its_spend_kept() {
         }]
     );
     assert_eq!(events.records()[0]["status"], "failed");
+    assert_eq!(
+        events.records()[0]["request_sent"],
+        true,
+        "the cut call's request went out"
+    );
     let (usd, unpriced) = spend_of(&ran);
     assert_eq!(usd, None);
     let [reason] = unpriced.as_slice() else {

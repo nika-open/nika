@@ -882,6 +882,9 @@ where
     W: WorkflowIntrospect,
 {
     async fn execute(&self, call: ToolCall) -> Result<ToolResult, ToolExecError> {
+        if let Some(refused) = image::engine_only_refused(&call) {
+            return Ok(render(call.id.as_str(), Err(refused)));
+        }
         let jq_clock = call.run_start().map_or(self.jq_clock, |run_start| {
             JqClock::at(nika_types::timestamp::Timestamp::from_unix_ns(
                 run_start.unix_ns(),

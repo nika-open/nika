@@ -883,7 +883,7 @@
           "$ref": "#/$defs/schemaContract"
         },
         "images": {
-          "description": "The images an agent application delivers during its turn, as a value of the task: `.output` becomes `{ message, images }`, each image `{ index, path, sha256, size_bytes, mime_type, width, height }`. Only bytes received on this task's own session count; a path the application reports is never opened. A task that runs on a seat (`run.access.protocol: acp`) only (spec/02-verbs.md §Harness images).",
+          "description": "The images an agent application delivers during its turn, and those the engine draws for it (`draw`), as a value of the task: `.output` becomes `{ message, images }`, each image `{ index, path, sha256, size_bytes, mime_type, width, height }`. Only bytes received on this task's own session count; a path the application reports is never opened. A task that runs on a seat (`run.access.protocol: acp`) only (spec/02-verbs.md §Harness images).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -891,6 +891,26 @@
               "description": "Where the engine writes the received bytes: the first image at this path, image n (n >= 2) with `-n` before its extension. Judged against `permits.fs.write` before any byte is written; `${{ }}` allowed. No image received fails NIKA-AGENT-007.",
               "type": "string",
               "minLength": 1
+            },
+            "draw": {
+              "description": "An image tool the engine serves the seat's session: one MCP tool, `draw_image`, that runs `nika:image_generate` on `model` once per call, at most `max` calls per attempt. A drawn image is delivered when the engine answers its call. Requires `permits.tools` to admit `nika:image_generate`, and the `claude-code` seat: on any other declared route it is refused (NIKA-INFER-006 · spec/02-verbs.md §Harness images).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["model"],
+              "properties": {
+                "model": {
+                  "description": "`<provider>/<model>`, a provider `nika:image_generate` takes; a literal, never `${{ }}`. The provider list is projected from canon/model-providers.yaml (scripts/canon-projectors.py), never edited here.",
+                  "type": "string",
+                  "pattern": "^(local|openai|gemini|xai|mock)/[^\\s$]+$"
+                },
+                "max": {
+                  "description": "The most images the agent may draw on one attempt; 1 when absent.",
+                  "type": "integer",
+                  "default": 1,
+                  "minimum": 1,
+                  "maximum": 4
+                }
+              }
             }
           }
         },

@@ -203,12 +203,17 @@ pub struct HarnessImageRequest {
     matched_prefix_bytes: Option<u64>,
     references: Option<ImageReferences>,
     status: ToolCallStatus,
+    /// Whether a served call's request was sent (`nika.draw` alone); `None` for a seat's.
+    request_sent: Option<bool>,
 }
 
 impl HarnessImageRequest {
-    /// The schema the recorded object names (`nika/harness-image-request-observation@3`): the
-    /// keys of `@2`, and the one schema that admits `nika.draw` and `engine_served`.
-    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@3";
+    /// The schema a record a harness reported names (`nika/harness-image-request-observation@2`).
+    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@2";
+    /// The schema a `nika.draw` record names (`nika/harness-image-request-observation@3`): the
+    /// keys of `@2` and `request_sent`, the one schema that admits `nika.draw` and
+    /// `engine_served` (spec 17 §Harness image requests).
+    pub const SERVED_SCHEMA: &'static str = "nika/harness-image-request-observation@3";
     /// The most bytes of the text kept as received, its marker included.
     pub const MAX_PROMPT_BYTES: usize = 32_768;
     /// The last character of a text the receive bound cut ([`HarnessToolCall::MARKER`]).
@@ -236,6 +241,7 @@ impl HarnessImageRequest {
             matched_prefix_bytes: None,
             references: None,
             status: call.status(),
+            request_sent: None,
         }
     }
 
@@ -255,7 +261,14 @@ impl HarnessImageRequest {
             matched_prefix_bytes: None,
             references: None,
             status: ToolCallStatus::Failed,
+            request_sent: Some(false),
         }
+    }
+
+    /// Say whether the served call's request was sent to the image model (`request_sent`, a
+    /// `nika.draw` record's alone): a call then counts against `max:`.
+    pub const fn set_request_sent(&mut self, sent: bool) {
+        self.request_sent = Some(sent);
     }
 
     /// The text the seat reported, which replaces an earlier one. It is judged first, whole and
@@ -396,16 +409,23 @@ impl HarnessImageRequest {
         self.status
     }
 
-    /// The record a trace keeps (`nika/harness-image-request-observation@3`), with exactly the
-    /// spec's keys, its text and its listed paths as received: the run's sink masks them, and
+    /// The record a trace keeps ([`Self::SCHEMA`], a `nika.draw` record [`Self::SERVED_SCHEMA`]
+    /// with `request_sent`), with exactly the spec's keys, its text and its listed paths as
+    /// received: the run's sink masks them, and
     /// the id by a row's id rule, before any lane sees the record. The text is empty, its size
     /// and its matched prefix `null`, when the call reported none; the references and both their
     /// counts are `null` when the call reported no list of them.
     #[must_use]
     pub fn record(&self) -> serde_json::Value {
         let references = self.references.as_ref();
-        serde_json::json!({
-            "schema": Self::SCHEMA,
+        let served = self.recognizer == ImageRequestRecognizer::NikaDraw;
+        let schema = if served {
+            Self::SERVED_SCHEMA
+        } else {
+            Self::SCHEMA
+        };
+        let mut record = serde_json::json!({
+            "schema": schema,
             "source": self.recognizer.source(),
             "tool_call_id": self.tool_call_id,
             "recognizer": self.recognizer.as_str(),
@@ -420,7 +440,12 @@ impl HarnessImageRequest {
             "references": references.map(ImageReferences::listed),
             "references_more": references.map(ImageReferences::more),
             "references_outside": references.map(ImageReferences::outside),
-        })
+        });
+        // Written when the record holds it, from `served` on: never a "not sent" it was not told.
+        if let Some(sent) = self.request_sent {
+            record["request_sent"] = serde_json::Value::Bool(sent);
+        }
+        record
     }
 }
 
@@ -617,11 +642,18 @@ mod tests {
         request.set_prompt(prompt, [sent.as_str()]);
         request.set_status(ToolCallStatus::Completed);
         assert_eq!(
+            request.record()["request_sent"],
+            false,
+            "not sent until said"
+        );
+        request.set_request_sent(true);
+        assert_eq!(
             request.record(),
             serde_json::json!({"in_sent_prompt": true, "matched_prefix_bytes": 62,
                 "prompt": prompt, "prompt_bytes": 62, "prompt_cut": false,
                 "prompt_role": "tool_prompt", "recognizer": "nika.draw", "references": null,
                 "references_more": null, "references_outside": null,
+                "request_sent": true,
                 "schema": "nika/harness-image-request-observation@3",
                 "source": "engine_served", "status": "completed",
                 "tool_call_id": "nika-draw-1", "verbatim": true})
@@ -649,7 +681,7 @@ mod tests {
         request.set_prompt("A red paper boat,\nflat style", ["Draw a boat"]);
         assert_eq!(
             request.record(),
-            serde_json::json!({"schema": "nika/harness-image-request-observation@3",
+            serde_json::json!({"schema": "nika/harness-image-request-observation@2",
                 "source": "harness_reported", "tool_call_id": "call_img",
                 "recognizer": "codex.image_generation", "prompt_role": "revised_prompt",
                 "prompt": "A red paper boat,\nflat style", "prompt_bytes": 28,

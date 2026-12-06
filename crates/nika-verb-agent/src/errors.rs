@@ -347,6 +347,24 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
+    /// Under a cost cap, a call of the image tool the engine serves the seat (`images.draw`)
+    /// reads unpriced or carries a quote the cap cannot admit (NIKA-473 · wire
+    /// `NIKA-AGENT-008` · spec 02 §Harness images): it is refused before its request and the
+    /// task fails, as an agent loop's cost-cap refusal does, never fed back as a tool error.
+    #[error(
+        "a call of the image tool the engine serves the seat was refused before its request: \
+         under the run's cost cap it reads unpriced or its quote does not fit what the cap \
+         leaves — raise or drop the cap, or declare a model the engine prices in images.draw"
+    )]
+    #[diagnostic(code(nika::verb::agent_draw_cost_cap))]
+    DrawCostCapped {
+        /// The last assistant message (the spec's `partial_output`): the text the seat sent in
+        /// the turn that made the call, whole; empty when it sent none before the call.
+        partial_output: String,
+        /// The spend the attempt had already incurred.
+        spend: Box<SpendOnFailure>,
+    },
+
     /// The task declares `images: { save: }` and its harness session delivered no image
     /// bytes (NIKA-471 · wire `NIKA-AGENT-007` · spec 02 §Harness images): none was
     /// generated, or the harness only REPORTED a saved path, which is never opened. The
@@ -494,6 +512,7 @@ impl VerbAgentError {
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
             | Self::McpCostCapped { spend, .. }
+            | Self::DrawCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -528,6 +547,7 @@ impl VerbAgentError {
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
             | Self::McpCostCapped { spend, .. }
+            | Self::DrawCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -571,6 +591,7 @@ impl VerbAgentError {
             Self::MaxTurns { partial_output, .. }
             | Self::MaxTokens { partial_output, .. }
             | Self::McpCostCapped { partial_output, .. }
+            | Self::DrawCostCapped { partial_output, .. }
                 if !partial_output.is_empty() =>
             {
                 Some(serde_json::json!({ "partial_output": partial_output }))
@@ -686,7 +707,7 @@ impl NikaErrorCode for VerbAgentError {
             Self::FinalCut { .. } => NIKA_470,
             Self::NoImage { .. } | Self::ImageDelivery { .. } => NIKA_471,
             Self::ImageType { .. } => NIKA_472,
-            Self::McpCostCapped { .. } => NIKA_473,
+            Self::McpCostCapped { .. } | Self::DrawCostCapped { .. } => NIKA_473,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
             Self::Inference { .. }
@@ -739,7 +760,7 @@ impl NikaErrorCode for VerbAgentError {
             Self::ImageType { .. } | Self::VisionRoute { .. } | Self::DrawRoute { .. } => {
                 "NIKA-INFER-006".to_owned()
             }
-            Self::McpCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
+            Self::McpCostCapped { .. } | Self::DrawCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
             Self::Inference { .. }
@@ -772,6 +793,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::ImageDelivery { .. }
             | Self::ImageType { .. }
             | Self::McpCostCapped { .. }
+            | Self::DrawCostCapped { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }
             | Self::SchemaValidation { .. }

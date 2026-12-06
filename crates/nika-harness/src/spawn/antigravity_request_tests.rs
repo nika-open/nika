@@ -182,7 +182,7 @@ async fn a_folder_image_names_the_one_request_its_attempt_made() {
     };
     assert_eq!(
         request.record(),
-        serde_json::json!({"schema": "nika/harness-image-request-observation@3",
+        serde_json::json!({"schema": "nika/harness-image-request-observation@2",
             "source": "harness_reported", "tool_call_id": "call_boat",
             "recognizer": "antigravity.image_subagent", "prompt_role": "subagent_brief",
             "prompt": "a red paper boat", "prompt_bytes": 16, "prompt_cut": false,

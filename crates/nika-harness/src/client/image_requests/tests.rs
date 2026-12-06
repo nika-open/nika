@@ -232,7 +232,7 @@ fn record(
     in_sent_prompt: bool,
     status: &str,
 ) -> Value {
-    json!({"schema":"nika/harness-image-request-observation@3","source":"harness_reported",
+    json!({"schema":"nika/harness-image-request-observation@2","source":"harness_reported",
         "tool_call_id":id,"recognizer":recognizer,"prompt_role":role,
         "prompt":prompt.unwrap_or_default(),"prompt_bytes":prompt.map(str::len),
         "prompt_cut":false,"in_sent_prompt":in_sent_prompt,"status":status,

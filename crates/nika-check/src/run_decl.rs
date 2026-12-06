@@ -42,11 +42,13 @@
 //! launch: the run refuses before the first request, never this lane.
 //!
 //! It judges an agent's `images.draw` the same way (spec 02 §Harness images):
-//! a seat keeps one image path, so on a route whose application brings an
-//! image channel of its own (the route registry's `image_channel`: `codex`
-//! sends image bytes on the session, `antigravity` keeps a session folder)
-//! the engine's image tool is `NIKA-INFER-006` when the file declares the
-//! route (`run.access.via`). A route the launch resolves is the run's.
+//! the engine serves its image tool on the `claude-code` seat alone (the
+//! route registry's `serves_engine_tools`), and a seat keeps one image path,
+//! so on any other seat, and first on one whose application brings an image
+//! channel of its own (the registry's `image_channel`: `codex` sends image
+//! bytes on the session, `antigravity` keeps a session folder), the draw is
+//! `NIKA-INFER-006` when the file declares the route (`run.access.via`). A
+//! route the launch resolves is the run's.
 
 use nika_schema::raw::{RawAction, RawWorkflow, VisionInput};
 use nika_schema::types::RunEntropy;
@@ -103,23 +105,58 @@ pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
 }
 
 /// An agent's `images.draw` against the declared `run.access.via` (spec 02
-/// §Harness images, module docs): a seat whose application brings an image
-/// channel of its own keeps that one path, so the engine's image tool is
-/// refused there. A declared `protocol: api` seats no agent (the run refuses
-/// `images:` there, a refusal of its own), and a route only the launch
-/// resolves is the run's. One finding per task.
+/// §Harness images, module docs): every declared route but `claude-code`
+/// refuses it, whatever it names and whatever its protocol (a seat whose
+/// application brings an image channel of its own keeps that one path; a
+/// declared `protocol: api` seats no session; any other seat is served no
+/// tool of the engine's). On `claude-code` a declared `protocol: api` is the
+/// `images:` refusal's, not this lane's. A route only the launch resolves is
+/// the run's. One finding per task.
 fn scan_draw_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
     let Some(access) = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref()) else {
         return Vec::new();
     };
-    if access.protocol == Some(AccessProtocol::Api) {
-        return Vec::new();
-    }
-    let Some(seat) = access.via.as_deref().and_then(HarnessRuntime::lookup) else {
+    // Any declared route but the served seat refuses the draw, one the registry does not know
+    // and a declared `protocol: api` included: this judges `draw:` alone and keeps no list of
+    // routes (01 fixes none).
+    let Some(via) = access.via.as_deref() else {
         return Vec::new();
     };
-    let Some(channel) = seat.image_channel else {
-        return Vec::new();
+    let seat = HarnessRuntime::lookup(via);
+    let api = access.protocol == Some(AccessProtocol::Api);
+    let (detail, fix) = match seat.and_then(|seat| seat.image_channel) {
+        _ if api && !seat.is_some_and(|seat| seat.serves_engine_tools) => (
+            format!(
+                "`run.access: {{ via: {via}, protocol: api }}` seats no agent session, and \
+                 `images.draw` is served on the `claude-code` seat's session alone — the run \
+                 refuses it before the first prompt, nothing sent"
+            ),
+            "run the task on the `claude-code` seat (`run.access: { via: claude-code, \
+             protocol: acp }`), or drop `images.draw:`",
+        ),
+        Some(channel) => (
+            format!(
+                "`run.access.via: {}` runs this `agent:` on a seat whose application brings an \
+                 image channel of its own ({}), and a seat keeps one image path: \
+                 `images.draw` would serve it a second one — the run refuses it before the \
+                 first prompt, nothing sent",
+                via,
+                channel.describe()
+            ),
+            "run the task on a seat that brings no image channel of its own \
+             (`run.access: { via: claude-code, protocol: acp }`), or drop `images.draw:` \
+             and keep the channel the seat has",
+        ),
+        None if !seat.is_some_and(|seat| seat.serves_engine_tools) => (
+            format!(
+                "`run.access.via: {via}` runs this `agent:` on a seat the engine serves no tool \
+                 of its own: `images.draw` is served on the `claude-code` seat alone — the run \
+                 refuses it before the first prompt, nothing sent"
+            ),
+            "run the task on the `claude-code` seat (`run.access: { via: claude-code, \
+             protocol: acp }`), or drop `images.draw:`",
+        ),
+        None => return Vec::new(),
     };
     let mut out = Vec::new();
     for task in &wf.tasks {
@@ -133,18 +170,8 @@ fn scan_draw_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
         out.push(RunDeclFinding {
             task: task.value.id.value.clone(),
             source: "images draw",
-            detail: format!(
-                "`run.access.via: {}` runs this `agent:` on a seat whose application brings an \
-                 image channel of its own ({}), and a seat keeps one image path: \
-                 `images.draw` would serve it a second one — the run refuses it before the \
-                 first prompt, nothing sent",
-                seat.id,
-                channel.describe()
-            ),
-            fix: "run the task on a seat that brings no image channel of its own \
-                  (`run.access: { via: claude-code, protocol: acp }`), or drop `images.draw:` \
-                  and keep the channel the seat has"
-                .to_owned(),
+            detail: detail.clone(),
+            fix: fix.to_owned(),
             code: VISION_ROUTE_CODE,
         });
     }
@@ -389,15 +416,56 @@ mod tests {
         }
     }
 
-    /// A seat that brings no image channel of its own takes the draw; a declared `api`
-    /// protocol seats no agent (its `images:` refusal is the run's own), and an undeclared
-    /// route resolves at launch: neither is this lane's.
+    /// A declared seat the engine serves no tool of its own refuses the draw at check,
+    /// `NIKA-INFER-006`, the finding naming the one seat that takes it.
+    #[test]
+    fn a_draw_on_a_declared_seat_the_engine_does_not_serve_is_refused() {
+        for via in [
+            "gemini-cli",
+            "qwen-code",
+            "kimi-code",
+            "opencode",
+            "copilot",
+            "grok-build",
+            "acme-agent",
+        ] {
+            let f = draw_findings(&format!(
+                "run:\n  access: {{ via: {via}, protocol: acp }}\n"
+            ));
+            assert_eq!(f.len(), 1, "{via}: {f:?}");
+            assert_eq!(f[0].wire_code(), "NIKA-INFER-006");
+            assert_eq!((f[0].task.as_str(), f[0].source), ("banner", "images draw"));
+            assert!(
+                f[0].detail.contains("`claude-code` seat alone"),
+                "{}",
+                f[0].detail
+            );
+            assert!(f[0].fix.contains("drop `images.draw:`"), "{}", f[0].fix);
+        }
+    }
+
+    /// The `claude-code` seat takes the draw, and an undeclared route resolves at launch: neither
+    /// is this lane's. A declared `protocol: api` refuses it on any other route, with a message
+    /// that names no seat's image channel.
     #[test]
     fn a_draw_elsewhere_is_not_this_lanes() {
         for run in [
-            "run:\n  access: { via: claude-code, protocol: acp }\n",
-            "run:\n  access: { via: gemini-cli }\n",
             "run:\n  access: { via: codex, protocol: api }\n",
+            "run:\n  access: { via: openai, protocol: api }\n",
+        ] {
+            let api = draw_findings(run);
+            assert_eq!(api.len(), 1, "{run}: {api:?}");
+            assert_eq!(api[0].wire_code(), "NIKA-INFER-006");
+            assert!(
+                api[0].detail.contains("seats no agent session"),
+                "{}",
+                api[0].detail
+            );
+        }
+        for run in [
+            "run:\n  access: { via: claude-code, protocol: acp }\n",
+            // `protocol: api` on the served seat is the `images:` refusal's, not this lane's.
+            "run:\n  access: { via: claude-code, protocol: api }\n",
             "run:\n  entropy: ambient\n",
             "",
         ] {

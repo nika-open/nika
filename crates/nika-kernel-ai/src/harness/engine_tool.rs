@@ -17,8 +17,10 @@ use futures_core::Stream;
 
 use super::{HarnessError, HarnessToolMount, ImageReferences};
 
-/// The MCP server name the agent sees: Claude Code names its tool `mcp__nika__draw_image`.
-pub const DRAW_SERVER: &str = "nika";
+/// The start of the MCP server name the agent sees: each attempt's server is this prefix and 16
+/// lowercase hexadecimal digits drawn for that attempt, so no server the seat already has bears
+/// its name; Claude Code names its tool `mcp__<name>__draw_image` (spec 02 §Harness images).
+pub const DRAW_SERVER_PREFIX: &str = "nika_draw_";
 
 /// The one tool the server serves.
 pub const DRAW_TOOL: &str = "draw_image";

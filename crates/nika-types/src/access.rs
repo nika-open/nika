@@ -159,6 +159,10 @@ pub struct HarnessRuntime {
     /// ([`SeatImageChannel`]). Static, so `check` reads it from a declared `run.access.via`
     /// without reaching the seat's adapter.
     pub image_channel: Option<SeatImageChannel>,
+    /// Whether the engine serves this seat's agent sessions a tool of its own (`images.draw`):
+    /// `true` only on the seat the engine mounts its tool server on (`claude-code`). Static, so
+    /// `check` refuses a draw on any other declared `run.access.via` without reaching the seat.
+    pub serves_engine_tools: bool,
 }
 
 impl HarnessRuntime {
@@ -170,6 +174,7 @@ impl HarnessRuntime {
         acp_bin: "gemini",
         not_installed: "Gemini CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -179,6 +184,7 @@ impl HarnessRuntime {
         acp_bin: "qwen",
         not_installed: "Qwen Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -188,6 +194,7 @@ impl HarnessRuntime {
         acp_bin: "kimi",
         not_installed: "Kimi Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -197,6 +204,7 @@ impl HarnessRuntime {
         acp_bin: "opencode",
         not_installed: "OpenCode is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -206,6 +214,7 @@ impl HarnessRuntime {
         acp_bin: "codex-acp",
         not_installed: "Codex is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionBytes),
+        serves_engine_tools: false,
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -215,6 +224,7 @@ impl HarnessRuntime {
         acp_bin: "copilot",
         not_installed: "GitHub Copilot CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -224,6 +234,7 @@ impl HarnessRuntime {
         acp_bin: "grok",
         not_installed: "Grok Build is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: false,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -233,6 +244,7 @@ impl HarnessRuntime {
         acp_bin: "agy",
         not_installed: "Antigravity is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionFolder),
+        serves_engine_tools: false,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -242,6 +254,7 @@ impl HarnessRuntime {
         acp_bin: "claude-agent-acp",
         not_installed: "Claude Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
+        serves_engine_tools: true,
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model
@@ -1170,6 +1183,18 @@ mod tests {
                 row.display
             );
         }
+    }
+
+    /// Spec 02 §Harness images `draw:` · the engine serves its own tool server on the
+    /// `claude-code` seat alone, which brings no image channel of its own.
+    #[test]
+    fn only_claude_code_is_served_the_engines_tools() {
+        let served: alloc::vec::Vec<&str> = (HarnessRuntime::ALL.iter())
+            .filter(|row| row.serves_engine_tools)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(served, ["claude-code"]);
+        assert_eq!(HarnessRuntime::CLAUDE_CODE.image_channel, None);
     }
 
     /// Spec 02 §Harness images `draw:` · the routes whose application brings an image channel

@@ -33,9 +33,9 @@ use std::time::Duration;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_core::Stream;
 use nika_kernel::ai::harness::{
-    DRAW_MAX_REFERENCES, DRAW_SERVER, DRAW_TOOL, DrawAnswer, DrawCall, DrawReply, DrawRequest,
-    EngineToolServer, EngineToolSession, HarnessError, HarnessToolMount, ImageReference,
-    ImageReferences,
+    DRAW_MAX_REFERENCES, DRAW_SERVER_PREFIX, DRAW_TOOL, DrawAnswer, DrawCall, DrawReply,
+    DrawRequest, EngineToolServer, EngineToolSession, HarnessError, HarnessToolMount,
+    ImageReference, ImageReferences,
 };
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq as _;
@@ -51,10 +51,20 @@ mod tests;
 
 /// How long a request may take to arrive whole, and its answer to leave.
 const IO_DEADLINE: Duration = Duration::from_secs(30);
+/// How long a request's line and headers may take to arrive: a connection that sends no head
+/// in time is answered `408` and frees its place among the [`MAX_CONNECTIONS`].
+const HEAD_DEADLINE: Duration = Duration::from_secs(5);
+/// How long, once a connection is answered, the bytes its client still sends are read and
+/// dropped: a request refused from its head leaves its body unread, and closing over unread
+/// bytes resets the connection before the client reads the answer.
+const DRAIN_DEADLINE: Duration = Duration::from_secs(2);
 /// The most bytes of a request's line and headers.
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 /// The most bytes of a request's body: a prompt and eight references fit many times over.
 const MAX_BODY_BYTES: usize = 256 * 1024;
+/// The most connections the server serves at once; a further one waits in the listener's
+/// backlog until one of them ends.
+const MAX_CONNECTIONS: usize = 8;
 /// The protocol versions the server speaks, newest first; another asked is answered with the
 /// newest.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -120,7 +130,7 @@ impl EngineToolServer for DrawServer {
             .spawn(move || serve(&runtime, listener, served, stopped))
             .map_err(|_| failed("its thread could not start"))?;
         let url = format!("http://127.0.0.1:{port}/mcp");
-        let mount = HarnessToolMount::new(DRAW_SERVER, vec![DRAW_TOOL.to_owned()], url, bearer);
+        let mount = HarnessToolMount::new(server_name(), vec![DRAW_TOOL.to_owned()], url, bearer);
         let calls = Calls {
             received,
             _stop: stop,
@@ -185,6 +195,14 @@ fn serve(
     }
 }
 
+/// The attempt's server name: [`DRAW_SERVER_PREFIX`] and 16 lowercase hexadecimal digits from
+/// a version 4 UUID of its own, never from the bearer. Only ASCII letters, digits and `_`, so
+/// Claude Code names the tool `mcp__<name>__draw_image` with the name as it is.
+fn server_name() -> String {
+    let drawn = uuid::Uuid::new_v4().simple().to_string();
+    format!("{DRAW_SERVER_PREFIX}{}", &drawn[..16])
+}
+
 /// The attempt's bearer: two version 4 UUIDs from the system's generator, 244 random bits, as
 /// 64 hexadecimal digits.
 fn mint() -> String {
@@ -192,26 +210,35 @@ fn mint() -> String {
     format!("{one}{two}")
 }
 
-/// Accept connections until the server stops, each served on its own task, all owned here.
+/// Accept connections until the server stops, each served on its own task, all owned here, at
+/// most [`MAX_CONNECTIONS`] at once: the next is accepted once one of them has ended.
 async fn accept_loop(listener: TcpListener, served: Arc<Served>) {
+    let open = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let mut connections = JoinSet::new();
     loop {
-        tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    connections.spawn(connection(stream, Arc::clone(&served)));
-                }
-                // Out of descriptors, or a connection reset before it was taken: a beat, again.
-                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
-            },
-            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        let Ok(permit) = Arc::clone(&open).acquire_owned().await else {
+            return;
+        };
+        while connections.try_join_next().is_some() {}
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let served = Arc::clone(&served);
+                connections.spawn(async move {
+                    // Held until the connection ends.
+                    let _permit = permit;
+                    connection(stream, served).await;
+                });
+            }
+            // Out of descriptors, or a connection reset before it was taken: a beat, again.
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
 }
 
 /// One request read, answered, and the connection closed.
 async fn connection(mut stream: TcpStream, served: Arc<Served>) {
-    let answer = match tokio::time::timeout(IO_DEADLINE, read_request(&mut stream)).await {
+    let read = read_request(&mut stream, &served);
+    let answer = match tokio::time::timeout(IO_DEADLINE, read).await {
         Ok(Ok(request)) => answer(request, &served).await,
         Ok(Err(status)) => Reply::status(status),
         Err(_) => Reply::status(408),
@@ -222,6 +249,23 @@ async fn connection(mut stream: TcpStream, served: Arc<Served>) {
         let _ = stream.shutdown().await;
     })
     .await;
+    // The answer is decided and sent: what the client still sends is read and dropped, at most
+    // a body's bound and for a short while, so the close does not reset the answer.
+    let _ = tokio::time::timeout(DRAIN_DEADLINE, drain(&mut stream)).await;
+}
+
+/// Read and drop what `stream` still brings until its client closes, [`MAX_BODY_BYTES`] at
+/// most in all: no byte read here is parsed, kept or judged.
+async fn drain(stream: &mut TcpStream) {
+    let mut left = MAX_BODY_BYTES;
+    let mut chunk = [0u8; 4096];
+    while left > 0 {
+        let room = left.min(chunk.len());
+        match stream.read(&mut chunk[..room]).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => left = left.saturating_sub(read),
+        }
+    }
 }
 
 /// One request as read: its method, its target, the headers this server reads, its body. No
@@ -236,25 +280,19 @@ struct Request {
     body: Vec<u8>,
 }
 
-/// The request on `stream`, or the status that refuses it: past a bound, malformed, or cut.
-async fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
+/// The request on `stream`, or the status that refuses it: past a bound, malformed, or cut,
+/// or refused from its head alone ([`refused`]) before any byte of its body is read.
+async fn read_request(stream: &mut TcpStream, served: &Served) -> Result<Request, u16> {
     let mut buffer = Vec::with_capacity(4096);
-    let head_end = loop {
-        if let Some(at) = find(&buffer, b"\r\n\r\n") {
-            break at;
-        }
-        if buffer.len() > MAX_HEAD_BYTES {
-            return Err(431);
-        }
-        let mut chunk = [0u8; 4096];
-        let read = stream.read(&mut chunk).await.map_err(|_| 400_u16)?;
-        if read == 0 {
-            return Err(400);
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    };
+    let head = read_head(stream, &mut buffer);
+    let head_end = tokio::time::timeout(HEAD_DEADLINE, head)
+        .await
+        .map_err(|_| 408_u16)??;
     let head = std::str::from_utf8(&buffer[..head_end]).map_err(|_| 400_u16)?;
     let mut request = parse_head(head).ok_or(400_u16)?;
+    if let Some(status) = refused(&request, served) {
+        return Err(status);
+    }
     let length = content_length(head)?;
     if length > MAX_BODY_BYTES {
         return Err(413);
@@ -271,6 +309,25 @@ async fn read_request(stream: &mut TcpStream) -> Result<Request, u16> {
     body.truncate(length);
     request.body = body;
     Ok(request)
+}
+
+/// `stream` read into `buffer` until the request's head ends: where it ends, or the status
+/// that refuses it (past the head's bound, or cut).
+async fn read_head(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<usize, u16> {
+    loop {
+        if let Some(at) = find(buffer, b"\r\n\r\n") {
+            return Ok(at);
+        }
+        if buffer.len() > MAX_HEAD_BYTES {
+            return Err(431);
+        }
+        let mut chunk = [0u8; 4096];
+        let read = stream.read(&mut chunk).await.map_err(|_| 400_u16)?;
+        if read == 0 {
+            return Err(400);
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
 }
 
 /// Where `needle` starts in `haystack`.
@@ -374,24 +431,26 @@ impl Reply {
     }
 }
 
-/// The answer to one request: the gates first (the endpoint, the host and origin, the bearer),
-/// then the JSON-RPC message.
-async fn answer(request: Request, served: &Served) -> Reply {
+/// The status that refuses `request` from its head alone, before its body is read: the
+/// endpoint, the host and origin, the bearer, then the method.
+fn refused(request: &Request, served: &Served) -> Option<u16> {
     let path = request.target.split('?').next().unwrap_or_default();
     if path != "/mcp" {
-        return Reply::status(404);
+        return Some(404);
     }
     if !loopback_named(request.host.as_deref(), served.port, false)
         || !loopback_named(request.origin.as_deref(), served.port, true)
     {
-        return Reply::status(403);
+        return Some(403);
     }
     if !bearer_matches(request.authorization.as_deref(), &served.bearer) {
-        return Reply::status(401);
+        return Some(401);
     }
-    if request.method != "POST" {
-        return Reply::status(405);
-    }
+    (request.method != "POST").then_some(405)
+}
+
+/// The answer to one request whose head passed the gates ([`refused`]): the JSON-RPC message.
+async fn answer(request: Request, served: &Served) -> Reply {
     let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
         return Reply::json(rpc_error(&Value::Null, -32700, "the body is not JSON"));
     };
@@ -457,7 +516,7 @@ fn initialized(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
-        "serverInfo": {"name": DRAW_SERVER, "version": env!("CARGO_PKG_VERSION")},
+        "serverInfo": {"name": "nika", "version": env!("CARGO_PKG_VERSION")},
     })
 }
 

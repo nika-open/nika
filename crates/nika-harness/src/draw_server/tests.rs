@@ -116,6 +116,169 @@ async fn the_bearer_is_required_whole_and_the_origin_is_this_port() {
     );
 }
 
+/// Each attempt's server is named `nika_draw_` and 16 lowercase hexadecimal digits drawn for it
+/// alone, never taken from its bearer, so no server the seat already has bears its name.
+#[tokio::test]
+async fn each_attempt_s_server_has_a_name_of_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let one = DrawServer::new().open(root.path()).unwrap();
+    let two = DrawServer::new().open(root.path()).unwrap();
+    for session in [&one, &two] {
+        let digits = (session.mount.server.strip_prefix("nika_draw_")).expect("the prefix");
+        assert_eq!(digits.len(), 16);
+        assert!(
+            digits
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert!(
+            !session.mount.bearer().contains(digits),
+            "the name is drawn apart from the bearer"
+        );
+    }
+    assert_ne!(one.mount.server, two.mount.server);
+}
+
+/// A request refused from its head is answered at once: a body its head announces and never
+/// sends does not hold the answer, since no byte of it is read before the bearer is.
+#[tokio::test]
+async fn a_request_without_the_bearer_is_refused_before_its_body_is_read() {
+    let root = tempfile::tempdir().unwrap();
+    let session = DrawServer::new().open(root.path()).unwrap();
+    let port = port(&session);
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("the port listens");
+    let head = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+         Content-Length: 200000\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut answer));
+    read.await.expect("answered without the body").unwrap();
+    let answer = String::from_utf8(answer).expect("an HTTP text answer");
+    assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+}
+
+/// A connection that sends no head within its deadline is answered `408` and closed, so an
+/// idle client cannot hold its place for the whole request deadline.
+#[tokio::test]
+async fn a_connection_that_sends_no_head_is_answered_408_in_time() {
+    let root = tempfile::tempdir().unwrap();
+    let session = DrawServer::new().open(root.path()).unwrap();
+    let mut stream = TcpStream::connect(("127.0.0.1", port(&session)))
+        .await
+        .expect("the port listens");
+    let started = std::time::Instant::now();
+    let mut answer = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(15), stream.read_to_end(&mut answer));
+    read.await
+        .expect("answered before the request deadline")
+        .unwrap();
+    let answer = String::from_utf8(answer).expect("an HTTP text answer");
+    assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+    assert!(
+        started.elapsed() < super::IO_DEADLINE,
+        "the head's deadline, not the request's"
+    );
+}
+
+/// The server serves at most its cap of connections at once: one more waits in the backlog
+/// until one of them ends, and is answered then.
+#[tokio::test]
+async fn a_connection_past_the_cap_waits_for_one_to_end() {
+    let root = tempfile::tempdir().unwrap();
+    let session = DrawServer::new().open(root.path()).unwrap();
+    let (port, key) = (port(&session), session.mount.bearer().to_owned());
+    let mut idle = Vec::new();
+    for _ in 0..super::MAX_CONNECTIONS {
+        let stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("the port listens");
+        idle.push(stream);
+    }
+    let list = rpc(1, "tools/list", json!({}));
+    let waiting = tokio::spawn(async move { send(port, Some(key.as_str()), None, &list).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "the connection past the cap waits");
+    drop(idle.pop());
+    let answered = tokio::time::timeout(Duration::from_secs(10), waiting).await;
+    let (status, _) = answered.expect("answered once one ended").unwrap();
+    assert_eq!(status, 200);
+}
+
+/// A connection refused from its head keeps its place while the server drains what its client
+/// may still send, and gives it back at the drain's deadline: the drain counts within the cap.
+#[tokio::test]
+async fn a_draining_connection_holds_its_place_until_its_deadline() {
+    let root = tempfile::tempdir().unwrap();
+    let session = DrawServer::new().open(root.path()).unwrap();
+    let (port, key) = (port(&session), session.mount.bearer().to_owned());
+    let head =
+        format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 10\r\n\r\n");
+    let mut draining = Vec::new();
+    let mut first_refused = None;
+    for _ in 0..super::MAX_CONNECTIONS {
+        let mut stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("the port listens");
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut answer));
+        read.await.expect("answered from the head").unwrap();
+        assert!(
+            answer.starts_with(b"HTTP/1.1 401 "),
+            "refused from the head"
+        );
+        first_refused.get_or_insert_with(std::time::Instant::now);
+        // Left open and silent: the server drains it until its deadline.
+        draining.push(stream);
+    }
+    let list = rpc(1, "tools/list", json!({}));
+    let bound = super::DRAIN_DEADLINE + Duration::from_secs(10);
+    let answered = tokio::time::timeout(bound, send(port, Some(key.as_str()), None, &list)).await;
+    let (status, _) = answered.expect("answered once a drain ended");
+    assert_eq!(status, 200);
+    let waited = first_refused.expect("eight refusals").elapsed();
+    assert!(
+        waited >= super::DRAIN_DEADLINE.saturating_sub(Duration::from_millis(100)),
+        "the ninth waited for a drain to end: {waited:?}"
+    );
+    drop(draining);
+}
+
+/// The drain reads what its client sends until a body's bound in all, then returns while the
+/// client still holds the connection open: one byte short of the bound it is still reading.
+#[tokio::test]
+async fn the_drain_returns_at_a_body_s_bound() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(address).await.unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    let draining = tokio::spawn(async move {
+        let mut server = server;
+        super::drain(&mut server).await;
+        server
+    });
+    client
+        .write_all(&b"x".repeat(super::MAX_BODY_BYTES - 1))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!draining.is_finished(), "one byte short of the bound");
+    client.write_all(b"x").await.unwrap();
+    let returned = tokio::time::timeout(Duration::from_secs(5), draining).await;
+    drop(
+        returned
+            .expect("returned at the bound, the client still open")
+            .unwrap(),
+    );
+    drop(client);
+}
+
 /// `initialize` answers the version asked, and `tools/list` the one tool: `prompt` required,
 /// `size` and `references` (1 to 8) optional, nothing else.
 #[tokio::test]

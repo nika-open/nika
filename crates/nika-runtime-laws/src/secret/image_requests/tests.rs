@@ -230,6 +230,15 @@ fn with(record: &Value, key: &str, value: Value) -> String {
     changed.to_string()
 }
 
+/// `record` without `key`, as JSON text.
+fn without(record: &Value, key: &str) -> String {
+    let mut changed = record.clone();
+    if let Some(fields) = changed.as_object_mut() {
+        fields.remove(key);
+    }
+    changed.to_string()
+}
+
 /// `record` with `paths` as its references and both counts `0`, as JSON text.
 fn reported(record: &Value, paths: Value) -> String {
     let mut changed = record.clone();
@@ -408,6 +417,11 @@ fn the_engine_served_record_is_journaled_and_no_other_source_mix_is() {
     served.set_status(ToolCallStatus::Completed);
     let record = served.record();
     assert_eq!(record["schema"], "nika/harness-image-request-observation@3");
+    assert_eq!(record["request_sent"], false);
+    assert_eq!(
+        brief("call_1", "a boat")["schema"],
+        "nika/harness-image-request-observation@2"
+    );
     assert_eq!(record["source"], "engine_served");
     assert_eq!(record["recognizer"], "nika.draw");
     assert_eq!(journaled(&[], &record), record);
@@ -433,6 +447,22 @@ fn the_engine_served_record_is_journaled_and_no_other_source_mix_is() {
                 "schema",
                 json!("nika/harness-image-request-observation@2"),
             ),
+        ),
+        (
+            "the engine's record without request_sent",
+            without(&record, "request_sent"),
+        ),
+        (
+            "a seat's record under the engine's schema",
+            with(
+                &brief("call_1", "a boat"),
+                "schema",
+                json!("nika/harness-image-request-observation@3"),
+            ),
+        ),
+        (
+            "a seat's record with request_sent",
+            with(&brief("call_1", "a boat"), "request_sent", json!(true)),
         ),
     ]);
 }

@@ -1186,12 +1186,7 @@ where
         ctx: &DispatchCtx<'_>,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> Dispatched {
-        // NIKA-SEC-004: the declared `tools:` universe must FIT
-        // `permits.tools` — refused before any render or provider call,
-        // one refusal for the whole task.
-        if let Some(denial) =
-            permits::check_agent_tools_permits(scope.permits(), &action.tools, ctx.witness)
-        {
+        if let Some(denial) = agent_permits_refusal(action, scope, ctx) {
             return denial;
         }
         let prompt = match expr::render(&action.prompt.value, scope) {
@@ -1336,6 +1331,33 @@ where
         }
         Ok(docs)
     }
+}
+
+/// NIKA-SEC-004 before any render, seat or provider call, one refusal for the whole task: the
+/// declared `tools:` universe must FIT `permits.tools`, and so must `nika:image_generate` when
+/// the task declares `images.draw` (spec 02 §Harness images `draw:`: every call of the image
+/// tool the engine serves the seat runs that builtin, judged as an `invoke:` of it is).
+fn agent_permits_refusal(
+    action: &nika_schema::raw::RawAgentAction,
+    scope: &Scope<'_>,
+    ctx: &DispatchCtx<'_>,
+) -> Option<Dispatched> {
+    if let Some(denial) =
+        permits::check_agent_tools_permits(scope.permits(), &action.tools, ctx.witness)
+    {
+        return Some(denial);
+    }
+    let draws = (action.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
+    if !draws {
+        return None;
+    }
+    permits::check_tool_permits(
+        scope.permits(),
+        "agent · images.draw",
+        nika_schema::raw::RawAgentDraw::TOOL,
+        None,
+        ctx.witness,
+    )
 }
 
 /// The agent fields rendered before the task's lane is known: `model:` (the same render seam

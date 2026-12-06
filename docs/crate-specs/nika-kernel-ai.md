@@ -221,8 +221,13 @@ stop was asked (answered `cancelled`), journaled as a `deny` decision.
 `HarnessImageRequest::served(id)` is the engine's own record of a call of its
 tool: recognizer `nika.draw`, `prompt_role` `tool_prompt`, `source`
 `engine_served` (every recognizer of a seat's own tool keeps
-`harness_reported`: `ImageRequestRecognizer::source`). The record's schema is
-`nika/harness-image-request-observation@3`, the same fifteen keys as `@2`.
-`HarnessImage::drawn_by` names the model of an image the engine drew; its
-observation then has `source: engine_draw`, `reported_saved_path: null`,
-`file_verified: false` and `model`.
+`harness_reported`: `ImageRequestRecognizer::source`). Its record is
+`HarnessImageRequest::SERVED_SCHEMA`
+(`nika/harness-image-request-observation@3`): the fifteen keys of `@2` and
+`request_sent` (`set_request_sent`); every other record stays
+`HarnessImageRequest::SCHEMA` (`@2`). `HarnessImage::drawn_by` names the model
+of an image the engine drew; its observation is then
+`nika/harness-image-observation@2`, with `source: engine_draw`,
+`reported_saved_path: null`, `file_verified: false` and `model`. The engine's
+server is named `DRAW_SERVER_PREFIX` (`nika_draw_`) and 16 hexadecimal digits
+drawn per attempt.

@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHal
 
 use super::{Mount, NO_HTTP, NOT_THIS_SEAT, admit};
 use crate::authoring::acp::agent_meta;
+use crate::conversation::{self as law, ToolOffer};
 
 /// The server's key in these scripts: named so that no rule on secret names reads it, and
 /// asserted absent from every beat and refusal.
@@ -29,12 +30,14 @@ const KEY_TEXT: &str = "9c2e4b71d05a4f3e8b6a1c7d2e9f0a3b";
 const URL: &str = "http://127.0.0.1:4242/mcp";
 const CLAUDE: &str = "@agentclientprotocol/claude-agent-acp";
 const SESSION: &str = "s-mount";
+/// The attempt's server name, as the engine draws one.
+const SERVER: &str = "nika_draw_0123456789abcdef";
 /// The engine's tool as Claude Code names it.
-const DRAW: &str = "mcp__nika__draw_image";
+const DRAW: &str = "mcp__nika_draw_0123456789abcdef__draw_image";
 const FAST_IDLE: Duration = Duration::from_millis(80);
 
 fn mount() -> HarnessToolMount {
-    HarnessToolMount::new("nika", vec!["draw_image".to_owned()], URL, KEY_TEXT)
+    HarnessToolMount::new(SERVER, vec!["draw_image".to_owned()], URL, KEY_TEXT)
 }
 
 fn initialized(name: &str, http: bool) -> Value {
@@ -42,7 +45,8 @@ fn initialized(name: &str, http: bool) -> Value {
         "agentCapabilities": {"mcpCapabilities": {"http": http, "sse": false}}})
 }
 
-/// A call frame as Claude Code reports it, naming `tool` when given.
+/// A call frame as Claude Code reports it, naming `tool` when given and, for an MCP tool
+/// (`mcp__<server>__<tool>`), its server, as claude-agent-acp 0.81.1 does in `_meta`.
 fn call(update: &str, id: &str, status: Option<&str>, tool: Option<&str>) -> Value {
     let mut frame = json!({"sessionUpdate": update, "toolCallId": id});
     if let Some(status) = status {
@@ -50,6 +54,10 @@ fn call(update: &str, id: &str, status: Option<&str>, tool: Option<&str>) -> Val
     }
     if let Some(tool) = tool {
         frame["_meta"] = json!({"claudeCode": {"toolName": tool}});
+        let server = (tool.strip_prefix("mcp__")).and_then(|rest| rest.split_once("__"));
+        if let Some((server, _)) = server {
+            frame["_meta"]["claudeCode"]["mcpServer"] = json!({"name": server, "source": "user"});
+        }
     }
     frame
 }
@@ -236,7 +244,7 @@ async fn a_claude_code_session_mounts_the_server_and_allows_its_tool_once() {
     let (new, outcome) = script.await.expect("the script ends");
 
     let header = json!({"name": "Authorization", "value": format!("Bearer {KEY_TEXT}")});
-    let mounted = json!([{"type": "http", "name": "nika", "url": URL, "headers": [header]}]);
+    let mounted = json!([{"type": "http", "name": SERVER, "url": URL, "headers": [header]}]);
     assert_eq!(new["mcpServers"], mounted);
     assert_eq!(Some(new["_meta"].clone()), agent_meta("claude-code"));
     assert_eq!(
@@ -302,7 +310,8 @@ async fn any_other_session_refuses_the_mount_before_session_new() {
 }
 
 /// Every other ask still reaches the caller: another MCP server's tool, the engine's tool
-/// asked by another session, a command. The caller's refusal is what the agent hears.
+/// asked by another session, a command, the tool's name without the server's `_meta`, and a
+/// tool of the seat's own server named `nika`. The caller's refusal is what the agent hears.
 #[tokio::test]
 async fn every_other_ask_is_still_handed_to_the_caller() {
     let (mut peer, stream) = run(Some("claude-code"), drawing(), FAST_IDLE * 50);
@@ -317,10 +326,20 @@ async fn every_other_ask_is_still_handed_to_the_caller() {
         let elsewhere = call("tool_call", "toolu_3", Some("pending"), Some(DRAW));
         let command = json!({"toolCallId": "toolu_4", "title": "run `ls`", "kind": "execute",
             "rawInput": {"command": ["ls"]}});
+        let unnamed = json!({"toolCallId": "toolu_5", "title": DRAW,
+            "_meta": {"claudeCode": {"toolName": DRAW}}});
+        let plugin = call(
+            "tool_call",
+            "toolu_6",
+            Some("pending"),
+            Some("mcp__nika__draw_image"),
+        );
         let outcomes = vec![
             peer.ask("ask-2", SESSION, foreign).await,
             peer.ask("ask-3", "s-other", elsewhere).await,
             peer.ask("ask-4", SESSION, command).await,
+            peer.ask("ask-5", SESSION, unnamed).await,
+            peer.ask("ask-6", SESSION, plugin).await,
         ];
         peer.reply(&prompt["id"], json!({"stopReason": "end_turn"}))
             .await;
@@ -329,8 +348,8 @@ async fn every_other_ask_is_still_handed_to_the_caller() {
     let seen = watch(stream).await;
     let outcomes = script.await.expect("the script ends");
     let refused = json!({"outcome": "selected", "optionId": "reject"});
-    assert_eq!(outcomes, vec![refused.clone(), refused.clone(), refused]);
-    assert_eq!(seen.asks.len(), 3, "each ask reached the caller");
+    assert_eq!(outcomes, vec![refused; 5]);
+    assert_eq!(seen.asks.len(), 5, "each ask reached the caller");
     assert!(
         seen.allowed.is_empty(),
         "no decision of the client's own for them"
@@ -515,4 +534,38 @@ fn a_call_of_the_engine_tool_is_open_until_it_ends() {
     ));
     held.track(&json!({"sessionUpdate": "agent_message_chunk", "toolCallId": "f"}));
     assert!(!held.holds_open_call(), "nothing else opens a call");
+}
+
+/// An ask is the engine's only with both keys naming this attempt's server and the offered tool:
+/// never without `_meta`, never on the tool's name or the server's alone, never for another tool
+/// of the server, another attempt's server, the seat's own server named `nika`, or a server
+/// whose name merely starts the same way.
+#[test]
+fn an_ask_is_the_engine_s_only_with_both_keys_naming_this_server_and_tool() {
+    let offer = ToolOffer::new(SERVER, vec!["draw_image".to_owned()]);
+    let ask = |meta: Value| json!({"toolCallId": "t", "title": DRAW, "_meta": meta});
+    let named = |tool: &str, server: &str| {
+        ask(json!({"claudeCode": {"toolName": tool, "mcpServer": {"name": server}}}))
+    };
+    assert_eq!(
+        law::engine_tool_ask(&named(DRAW, SERVER), &offer).as_deref(),
+        Some("draw_image")
+    );
+    let other_tool = format!("mcp__{SERVER}__other");
+    let longer = format!("{SERVER}0");
+    let foreign = [
+        json!({"toolCallId": "t", "title": DRAW}),
+        ask(json!({"claudeCode": {"toolName": DRAW}})),
+        ask(json!({"claudeCode": {"mcpServer": {"name": SERVER}}})),
+        named(&other_tool, SERVER),
+        named(
+            "mcp__nika_draw_ffffffffffffffff__draw_image",
+            "nika_draw_ffffffffffffffff",
+        ),
+        named("mcp__nika__draw_image", "nika"),
+        named(DRAW, &longer),
+    ];
+    for frame in foreign {
+        assert_eq!(law::engine_tool_ask(&frame, &offer), None, "{frame}");
+    }
 }

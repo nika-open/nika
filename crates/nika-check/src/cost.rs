@@ -414,18 +414,51 @@ fn invoke_media(task: &RawTask, invoke: &nika_schema::raw::RawInvokeAction) -> O
 /// An `agent:` task's `images.draw` (spec 02 §Harness images): its image tool
 /// runs `nika:image_generate` on the declared model, one image per call and
 /// at most `max` calls per attempt, so it is priced as an `invoke:` of that
-/// builtin asking `max` images of the same provider and model. A local or
-/// mock model is not listed, as such an invoke is not; a paid model the
-/// catalog does not price reads unpriced, which a cap refuses at launch.
+/// builtin asking `max` images of the same provider and model, each at the
+/// dearest size the model is billed at, since the seat's call picks the size
+/// at run. A local or mock model is not listed, as such an invoke is not; a
+/// paid model the catalog does not price reads unpriced, which a cap refuses
+/// at launch.
 fn draw_media(task: &RawTask, agent: &nika_schema::raw::RawAgentAction) -> Option<MediaCost> {
     let draw = &agent.images.as_ref()?.value.draw.as_ref()?.value;
     let (provider, model) = draw.provider_model()?;
     let max = draw.max_images();
     let args = serde_json::json!({ "provider": provider, "model": model, "n": max });
     let tool = nika_schema::raw::RawAgentDraw::TOOL;
-    let mut row = media_row(task, tool, nika_check_analyzer::media_quote(tool, &args))?;
+    let quote = nika_check_analyzer::media_quote(tool, &args);
+    let mut row = media_row(task, tool, dearest_size(tool, quote, max))?;
     row.draw_max = Some(max);
     Some(row)
+}
+
+/// `quote` for `max` images at the dearest size the dated table bills the
+/// model at, when it prices the model per image; any other quote as it is
+/// (xAI's one price whatever the size, a model priced from usage).
+fn dearest_size<'a>(tool: &str, quote: MediaQuote<'a>, max: u8) -> MediaQuote<'a> {
+    let MediaQuote::Priced {
+        provider,
+        model,
+        floor: MediaFloor::Usd { rate: Some(_), .. },
+    } = quote
+    else {
+        return quote;
+    };
+    let nika_catalog::MediaPrice::Rated(rated) =
+        nika_catalog::builtin_media_price(tool, provider, model)
+    else {
+        return quote;
+    };
+    match rated.image_ceiling(&nika_catalog::ImageRequest::new()) {
+        Some(rate) => MediaQuote::Priced {
+            provider,
+            model,
+            floor: MediaFloor::Usd {
+                usd: rate.usd * f64::from(max),
+                rate: Some(rate),
+            },
+        },
+        None => quote,
+    }
 }
 
 /// The row of one paid-media call `tool` of `task`, from its quote: `None`
@@ -847,13 +880,21 @@ tasks:
                 ),
             ]
         );
-        // The same model's quote for one image, as an `invoke:` of the builtin reads it.
+        // One image of the model at its dearest size: the seat's call picks the size at run.
+        let nika_catalog::MediaPrice::Rated(rated) =
+            nika_catalog::builtin_media_price(tool, "openai", Some("gpt-image-2"))
+        else {
+            panic!("gpt-image-2 is priced per image");
+        };
+        let ceiling = rated.image_ceiling(&nika_catalog::ImageRequest::new());
+        let per_image = ceiling.expect("a per-image row").usd;
+        // An `invoke:` of the builtin at the default size costs no more.
         let one_image = serde_json::json!({ "provider": "openai", "model": "gpt-image-2" });
         let quote = nika_check_analyzer::media_quote(tool, &one_image);
         let MediaQuote::Priced { floor, .. } = quote else {
             panic!("gpt-image-2 is priced per image: {quote:?}");
         };
-        let per_image = floor.usd().expect("a per-image quote");
+        assert!(floor.usd().expect("a per-image quote") <= per_image);
         let two = c.media[0].usd_per_call.expect("priced");
         let one = c.media[1].usd_per_call.expect("priced");
         assert!(

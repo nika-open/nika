@@ -1492,11 +1492,51 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::RawAgentAction
 pub fn nika_schema::raw::action::RawAgentAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawAgentAction where T: 'static
 pub fn nika_schema::raw::action::RawAgentAction::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_schema::raw::action::RawAgentDraw
+pub nika_schema::raw::action::RawAgentDraw::max: core::option::Option<nika_source::span::Spanned<u8>>
+pub nika_schema::raw::action::RawAgentDraw::model: nika_source::span::Spanned<alloc::string::String>
+impl nika_schema::raw::action::RawAgentDraw
+pub const nika_schema::raw::action::RawAgentDraw::TOOL: &'static str
+pub fn nika_schema::raw::action::RawAgentDraw::max_images(&self) -> u8
+pub fn nika_schema::raw::action::RawAgentDraw::new(model: nika_source::span::Spanned<alloc::string::String>) -> Self
+pub fn nika_schema::raw::action::RawAgentDraw::provider_model(&self) -> core::option::Option<(&str, &str)>
+pub fn nika_schema::raw::action::RawAgentDraw::with_max(self, max: nika_source::span::Spanned<u8>) -> Self
+impl core::clone::Clone for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::clone(&self) -> nika_schema::raw::action::RawAgentDraw
+impl core::fmt::Debug for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::RawAgentDraw
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::From<T>
+pub fn nika_schema::raw::action::RawAgentDraw::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::Into<T>
+pub type nika_schema::raw::action::RawAgentDraw::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::RawAgentDraw::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::RawAgentDraw::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::RawAgentDraw::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::RawAgentDraw where T: core::clone::Clone
+pub type nika_schema::raw::action::RawAgentDraw::Owned = T
+pub fn nika_schema::raw::action::RawAgentDraw::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::RawAgentDraw::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::RawAgentDraw where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::RawAgentDraw where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::RawAgentDraw where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::RawAgentDraw where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::RawAgentDraw::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawAgentDraw where T: 'static
+pub fn nika_schema::raw::action::RawAgentDraw::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::action::RawAgentImages
+pub nika_schema::raw::action::RawAgentImages::draw: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::RawAgentDraw>>
 pub nika_schema::raw::action::RawAgentImages::save: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 impl nika_schema::raw::action::RawAgentImages
 pub fn nika_schema::raw::action::RawAgentImages::new() -> Self
 pub fn nika_schema::raw::action::RawAgentImages::saved_at(save: nika_source::span::Spanned<alloc::string::String>) -> Self
+pub fn nika_schema::raw::action::RawAgentImages::with_draw(self, draw: nika_source::span::Spanned<nika_schema::raw::action::RawAgentDraw>) -> Self
 impl core::clone::Clone for nika_schema::raw::action::RawAgentImages
 pub fn nika_schema::raw::action::RawAgentImages::clone(&self) -> nika_schema::raw::action::RawAgentImages
 impl core::default::Default for nika_schema::raw::action::RawAgentImages
@@ -1687,6 +1727,7 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::Thinking
 pub fn nika_schema::raw::action::Thinking::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::Thinking where T: 'static
 pub fn nika_schema::raw::action::Thinking::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_schema::raw::action::DRAW_MAX_IMAGES: u8
 pub mod nika_schema::raw::task
 #[non_exhaustive] pub enum nika_schema::raw::task::ForEachValue
 pub nika_schema::raw::task::ForEachValue::Expression(alloc::string::String)
@@ -2233,11 +2274,51 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::RawAgentAction
 pub fn nika_schema::raw::action::RawAgentAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawAgentAction where T: 'static
 pub fn nika_schema::raw::action::RawAgentAction::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_schema::raw::RawAgentDraw
+pub nika_schema::raw::RawAgentDraw::max: core::option::Option<nika_source::span::Spanned<u8>>
+pub nika_schema::raw::RawAgentDraw::model: nika_source::span::Spanned<alloc::string::String>
+impl nika_schema::raw::action::RawAgentDraw
+pub const nika_schema::raw::action::RawAgentDraw::TOOL: &'static str
+pub fn nika_schema::raw::action::RawAgentDraw::max_images(&self) -> u8
+pub fn nika_schema::raw::action::RawAgentDraw::new(model: nika_source::span::Spanned<alloc::string::String>) -> Self
+pub fn nika_schema::raw::action::RawAgentDraw::provider_model(&self) -> core::option::Option<(&str, &str)>
+pub fn nika_schema::raw::action::RawAgentDraw::with_max(self, max: nika_source::span::Spanned<u8>) -> Self
+impl core::clone::Clone for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::clone(&self) -> nika_schema::raw::action::RawAgentDraw
+impl core::fmt::Debug for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::RawAgentDraw
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::From<T>
+pub fn nika_schema::raw::action::RawAgentDraw::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::Into<T>
+pub type nika_schema::raw::action::RawAgentDraw::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::RawAgentDraw::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::RawAgentDraw where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::RawAgentDraw::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::RawAgentDraw::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::RawAgentDraw where T: core::clone::Clone
+pub type nika_schema::raw::action::RawAgentDraw::Owned = T
+pub fn nika_schema::raw::action::RawAgentDraw::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::RawAgentDraw::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::RawAgentDraw where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::RawAgentDraw where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::RawAgentDraw where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::RawAgentDraw::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::RawAgentDraw where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::RawAgentDraw::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::RawAgentDraw
+pub fn nika_schema::raw::action::RawAgentDraw::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawAgentDraw where T: 'static
+pub fn nika_schema::raw::action::RawAgentDraw::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::RawAgentImages
+pub nika_schema::raw::RawAgentImages::draw: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::RawAgentDraw>>
 pub nika_schema::raw::RawAgentImages::save: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 impl nika_schema::raw::action::RawAgentImages
 pub fn nika_schema::raw::action::RawAgentImages::new() -> Self
 pub fn nika_schema::raw::action::RawAgentImages::saved_at(save: nika_source::span::Spanned<alloc::string::String>) -> Self
+pub fn nika_schema::raw::action::RawAgentImages::with_draw(self, draw: nika_source::span::Spanned<nika_schema::raw::action::RawAgentDraw>) -> Self
 impl core::clone::Clone for nika_schema::raw::action::RawAgentImages
 pub fn nika_schema::raw::action::RawAgentImages::clone(&self) -> nika_schema::raw::action::RawAgentImages
 impl core::default::Default for nika_schema::raw::action::RawAgentImages
@@ -2521,6 +2602,7 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::Thinking
 pub fn nika_schema::raw::action::Thinking::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::Thinking where T: 'static
 pub fn nika_schema::raw::action::Thinking::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_schema::raw::DRAW_MAX_IMAGES: u8
 pub mod nika_schema::skill
 #[non_exhaustive] pub enum nika_schema::skill::SkillDefect
 pub nika_schema::skill::SkillDefect::FrontmatterNotAMapping

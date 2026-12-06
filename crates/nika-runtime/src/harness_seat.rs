@@ -21,21 +21,27 @@ pub(crate) fn seat_from_env() -> Result<Seat, nika_kernel::HttpError> {
         .map_err(nika_harness::seat_http_err)
 }
 
-/// The seat with the engine's image tool server (`images.draw:`), the image channel its
-/// application brings of its own, as the route registry names it for the seat `id`, and the
-/// witness each reference read of a draw runs under ([`witnessed_read`]).
+/// The seat with the engine's image tool server (`images.draw:`) when the route registry
+/// serves the seat `id` the engine's tools (`claude-code`), the image channel its application
+/// brings of its own as the registry names it, and the witness each reference read of a draw
+/// runs under ([`witnessed_read`]). Any other seat is given no server, so it refuses a draw
+/// before the first prompt.
 #[cfg(feature = "access-harness")]
 fn drawing(
     seat: nika_verb_agent::harness_path::HarnessSeat,
     id: Option<&str>,
 ) -> nika_verb_agent::harness_path::HarnessSeat {
-    let channel =
-        (id.and_then(nika_types::access::HarnessRuntime::lookup)).and_then(|row| row.image_channel);
-    seat.serving_draw(
-        std::sync::Arc::new(nika_harness::DrawServer::new()),
-        channel,
-    )
-    .witnessing_reads(std::sync::Arc::new(witnessed_read))
+    let row = id.and_then(nika_types::access::HarnessRuntime::lookup);
+    let channel = row.and_then(|row| row.image_channel);
+    let seat = if row.is_some_and(|row| row.serves_engine_tools) {
+        seat.serving_draw(
+            std::sync::Arc::new(nika_harness::DrawServer::new()),
+            channel,
+        )
+    } else {
+        seat.with_image_channel(channel)
+    };
+    seat.witnessing_reads(std::sync::Arc::new(witnessed_read))
 }
 
 /// One builtin call of a served draw with `witness` as its fs boundary's collector, the

@@ -74,3 +74,26 @@ fn a_draw_on_a_seat_with_its_own_image_channel_is_not_run_ready() {
         );
     }
 }
+
+#[test]
+fn a_draw_on_a_seat_the_engine_does_not_serve_is_not_run_ready() {
+    for via in ["gemini-cli", "opencode"] {
+        let judged = audit(&banner(&format!(
+            "run:\n  access:\n    via: {via}\n    protocol: acp\n"
+        )));
+        let blockers = seat_blockers(&judged);
+        assert_eq!(blockers.len(), 1, "{via}: {blockers:?}");
+        assert!(
+            blockers[0].contains("`banner` is an agent:")
+                && blockers[0].contains("`claude-code` seat alone")
+                && blockers[0].contains("NIKA-INFER-006")
+                && blockers[0].contains("drop `images.draw:`"),
+            "{}",
+            blockers[0]
+        );
+        assert!(
+            !judged.report.is_clean(),
+            "{via}: the declared route is refused by check itself"
+        );
+    }
+}

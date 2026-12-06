@@ -22,9 +22,11 @@
 //! - `vision:` on an `agent:` rides a seat only, in its `source: file` entries: the plan that
 //!   seats no agent refuses the field, and a seat refuses a `source: url` entry, both before
 //!   anything is sent (NIKA-INFER-006);
-//! - `images.draw` on an `agent:` asks for the image tool the engine serves, and a seat whose
+//! - `images.draw` on an `agent:` asks for the image tool the engine serves, which it serves on
+//!   the `claude-code` seat alone (the registry's `serves_engine_tools`), and a seat whose
 //!   application brings an image channel of its own (the registry's `image_channel`) keeps
-//!   that one path: the run refuses the draw before the first prompt (NIKA-INFER-006).
+//!   that one path: on any other seat the run refuses the draw before the first prompt
+//!   (NIKA-INFER-006).
 //!
 //! The tasks a seat serves are also returned: their `[cost]` hints, which push
 //! `max_tokens`/`max_tokens_total`, would make the run refuse or price the seat as an API.
@@ -105,7 +107,7 @@ pub(super) fn judge(
                 out.seated.insert(id.to_owned());
                 out.blockers.extend(agent_unapplied(id, seat, agent));
                 out.blockers.extend(vision_url_on_seat(id, seat, agent));
-                out.blockers.extend(draw_on_own_channel(id, seat, agent));
+                out.blockers.extend(draw_refused_on(id, seat, agent));
             }
             (RawAction::Agent(agent), None) => {
                 if agent.images.is_some() {
@@ -148,19 +150,30 @@ fn vision_url_on_seat(id: &str, seat: &str, agent: &RawAgentAction) -> Option<St
 }
 
 /// The blocker of an `agent:` on `seat` whose `images.draw` asks for the engine's image tool
-/// when the seat's application brings an image channel of its own: a seat keeps one image path,
-/// so the run refuses the draw before the first prompt (spec 02 §Harness images ·
-/// NIKA-INFER-006).
-fn draw_on_own_channel(id: &str, seat: &str, agent: &RawAgentAction) -> Option<String> {
+/// where the run refuses it before the first prompt (spec 02 §Harness images ·
+/// NIKA-INFER-006): a seat whose application brings an image channel of its own keeps that one
+/// path, and the engine serves its tool on the `claude-code` seat alone.
+fn draw_refused_on(id: &str, seat: &str, agent: &RawAgentAction) -> Option<String> {
     let draws = (agent.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
-    let channel = HarnessRuntime::lookup(seat)?.image_channel?;
-    draws.then(|| {
-        format!(
+    let row = HarnessRuntime::lookup(seat)?;
+    if !draws {
+        return None;
+    }
+    if let Some(channel) = row.image_channel {
+        return Some(format!(
             "seat · `{id}` is an agent: on `{seat}` whose `images.draw` asks for Nika's image \
              tool, and `{seat}` brings an image channel of its own ({}): a seat keeps one image \
              path, so the run refuses the draw before the first prompt (NIKA-INFER-006) — run \
              the task on a seat that brings none (`claude-code`), or drop `images.draw:`",
             channel.describe()
+        ));
+    }
+    (!row.serves_engine_tools).then(|| {
+        format!(
+            "seat · `{id}` is an agent: on `{seat}` whose `images.draw` asks for Nika's image \
+             tool, which the engine serves on the `claude-code` seat alone: the run refuses the \
+             draw before the first prompt (NIKA-INFER-006) — run the task on `claude-code`, or \
+             drop `images.draw:`"
         )
     })
 }

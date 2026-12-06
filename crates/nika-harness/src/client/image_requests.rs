@@ -38,9 +38,9 @@
 //! §Session paths) when the request is sent and its record written: lexically, a symbolic link
 //! or a failed read below it counting outside, never opened. A reference past those, or longer
 //! than `ImageReferences::MAX_NAMED_BYTES`, is counted, never read. The walk is one of the
-//! session's reads (`walk.rs`): one that does not answer within the session's idle deadline, or
-//! is not started since an earlier read of the session did not, counts every reference it was
-//! to judge outside, as a read that failed.
+//! session's walks of named paths (`walk.rs`): one that does not answer within the session's
+//! idle deadline, or is not started, counts every reference it was to judge outside, as a read
+//! that failed.
 //!
 //! An image read from the session's folder names the request when the session sent exactly one
 //! (`folder.rs`): every call is sent by then, since each turn's end sends the calls still open.
@@ -54,7 +54,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Driver;
-use super::walk::{Walked, Walks};
+use super::walk::{Reach, Walked, Walks};
 
 /// The title codex-acp gives a call of its image tool (`crate::media` reads the same title).
 const CODEX_TITLE: &str = "Image generation";
@@ -191,9 +191,12 @@ impl Named {
             return self.judge(root.as_deref());
         }
         let unread = self.unread();
-        match walks.run(move || walk(&self, root.as_deref())).await {
+        match walks
+            .run(Reach::Named, move || walk(&self, root.as_deref()))
+            .await
+        {
             Walked::Done(references) => references,
-            Walked::Late | Walked::Failed | Walked::Skipped => unread,
+            Walked::Late | Walked::Failed | Walked::Skipped(_) => unread,
         }
     }
 }

@@ -380,10 +380,10 @@ keys cannot drift.
   a dangling one included, at most 40 hops; a missing component starts a missing
   tail; `..` pops that tail, else the canonical prefix. `out/link/../x` with
   `out/link` pointing outside lands beside the link's target and is judged there.
-  A walk that cannot complete (a loop, an unreadable component), or that does
-  not answer within the session's idle deadline (a session's reads, below),
-  yields a `<unresolved>` location no grant admits: the ask pauses, never
-  judged on the raw `..` text. The lexical fold only names the displayed location;
+  A walk that cannot complete (a loop, an unreadable component), that does not
+  answer within the session's idle deadline, or that is not started (a
+  session's reads, below) yields a `<unresolved>` location no grant admits,
+  its marker naming why: the ask pauses, never judged on the raw `..` text. The lexical fold only names the displayed location;
 - a command is judged by its argv program against `permits.exec`; a shell-string
   command (codex-acp, claude-agent-acp) or an ask with no `rawInput` (gemini-cli)
   is admitted only by `exec: true` (the shell-form law's bridge twin);
@@ -707,20 +707,24 @@ and every reference it was to judge counts outside, those it had judged
 already included.
 
 Every blocking read of the filesystem a session makes runs the same way
-(`client/walk.rs`): the listing of the session folder before the first
-prompt and its read after the last turn, the walk that anchors an ask's
-paths, and the walk that judges an image request's references. Each runs on
-a named thread of its own, never on Tokio's blocking pool, whose started
-tasks a runtime waits for as it shuts down, and is awaited within the
-session's idle deadline. Past it nothing waits for that thread, neither the
-session nor the runtime as it shuts down, and the read counts as one that
-failed: the folder read reports `unreadable`,
-each path of an ask gives its `<unresolved>` location and the ask pauses, a
-request's references count outside. Once a read of a session did not answer
-in time, the session starts no other: each later read fails the same way at
-once, so a session waits one deadline at most. The process holds at most 64
-such threads at once, those past their deadline included; past that, a read
-is not started and fails the same way.
+(`client/walk.rs`). The reads are of two kinds: the session folder's reads
+(its listing before the first prompt, its read after the last turn), and the
+walks of paths the agent names (the walk that anchors an ask's paths, the
+walk that judges an image request's references). Each read runs on a named
+thread of its own, never on Tokio's blocking pool, whose started tasks a
+runtime waits for as it shuts down, and is awaited within the session's idle
+deadline. Past it nothing waits for that thread, neither the session nor the
+runtime as it shuts down, and the read counts as one that failed: the folder
+read reports `unreadable`, each path of an ask gives its `<unresolved>`
+location and the ask pauses, a request's references count outside.
+
+Each kind has its own stall and its own bound. Once a read of a kind did not
+answer in time, the session starts no other read of that kind: each later
+one fails the same way at once, so a session waits one deadline per kind at
+most, two in all, and the other kind reads on. The process runs at most 16
+folder reads and 48 walks of named paths at once, those past their deadline
+included; past that, a read of that kind is not started and fails the same
+way. An ask's marker says why its walk was not started.
 
 ## 8 · Non-goals (P3)
 

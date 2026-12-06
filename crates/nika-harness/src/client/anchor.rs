@@ -19,9 +19,10 @@
 //! location to fit (the NEP-0009 identity law, harness side). A walk that cannot complete (a
 //! symlink loop, an unreadable component, a component that is not a directory) yields a
 //! location no grant can admit, so the ask pauses: never a fallback to the raw text. The walk
-//! is one of the session's reads (`walk.rs`): one that does not answer within the session's
-//! idle deadline, or is not started since an earlier read of the session did not, is a walk that
-//! cannot complete.
+//! is one of the session's walks of named paths (`walk.rs`): one that does not answer within
+//! the session's idle deadline is a walk that cannot complete, and one that is not started (an
+//! earlier walk of the session did not answer in time, or the process already runs its walks of
+//! named paths) pauses the ask the same way, its marker naming why.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -30,7 +31,7 @@ use std::path::{Component, Path, PathBuf};
 
 use nika_types::access::HARNESS_UNRESOLVED_PATH;
 
-use super::walk::{Walked, Walks};
+use super::walk::{Reach, Walked, Walks};
 
 /// The most symlinks one location may traverse (the Linux `MAXSYMLINKS`, the `ELOOP` bound).
 const MAX_LINK_HOPS: u32 = 40;
@@ -197,18 +198,22 @@ pub(super) async fn anchor(locations: Vec<String>, root: &Path, walks: &mut Walk
     }
     let root = root.to_path_buf();
     let named = locations.clone();
-    match walks.run(move || anchor_now(&locations, &root)).await {
-        Walked::Done(anchored) => anchored,
-        // The walk did not answer in time, could not run, or was not started: no identity is
-        // resolved, every location pauses.
-        Walked::Late | Walked::Failed | Walked::Skipped => named
-            .into_iter()
-            .flat_map(|named| {
-                let marker = unresolved(&named, "the walk did not complete");
-                [named, marker]
-            })
-            .collect(),
-    }
+    let why = match walks
+        .run(Reach::Named, move || anchor_now(&locations, &root))
+        .await
+    {
+        Walked::Done(anchored) => return anchored,
+        Walked::Late | Walked::Failed => "the walk did not complete",
+        Walked::Skipped(unstarted) => unstarted.walk_words(),
+    };
+    // No identity is resolved: every location pauses, its marker naming why.
+    named
+        .into_iter()
+        .flat_map(|named| {
+            let marker = unresolved(&named, why);
+            [named, marker]
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -222,18 +227,20 @@ mod tests {
         anchor(locations, root, &mut Walks::new(Duration::from_secs(30))).await
     }
 
-    /// Once a read of the session did not answer within its idle deadline, as on a mount that
-    /// never does, an ask's walk is not started: no identity is resolved, and every location
-    /// pauses with its marker.
+    /// Once a walk of named paths in the session did not answer within its idle deadline, as on
+    /// a mount that never does, an ask's walk is not started: no identity is resolved, and every
+    /// location pauses with a marker that says why.
     #[tokio::test]
-    async fn after_a_late_read_every_location_pauses() {
+    async fn after_a_late_walk_every_location_pauses_and_says_why() {
         let mut walks = Walks::new(Duration::from_millis(20));
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        assert_eq!(walks.run(move || wait.recv().is_ok()).await, Walked::Late);
+        let late = walks.run(Reach::Named, move || wait.recv().is_ok()).await;
+        assert_eq!(late, Walked::Late);
         let root = Path::new("/nika-anchor-test-root/project");
         let named = vec!["out/report.md".to_owned(), "/elsewhere/x".to_owned()];
         let got = anchor(named, root, &mut walks).await;
-        let marker = |named: &str| unresolved(named, "the walk did not complete");
+        let why = crate::client::walk::Unstarted::Stalled.walk_words();
+        let marker = |named: &str| unresolved(named, why);
         assert_eq!(
             got,
             [
@@ -243,6 +250,20 @@ mod tests {
                 marker("/elsewhere/x"),
             ]
         );
+        drop(release);
+    }
+
+    /// A folder read of the session that did not answer in time leaves its asks anchored.
+    #[tokio::test]
+    async fn a_late_folder_read_leaves_the_asks_anchored() {
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let late = walks.run(Reach::Folder, move || wait.recv().is_ok()).await;
+        assert_eq!(late, Walked::Late);
+        walks.set_idle(Duration::from_secs(30));
+        let root = Path::new("/nika-anchor-test-root/project");
+        let named = vec!["/nika-anchor-test-root/project/out/report.md".to_owned()];
+        assert_eq!(anchor(named, root, &mut walks).await, ["out/report.md"]);
         drop(release);
     }
 

@@ -17,10 +17,11 @@
 //!   (failed, stopped, or ended otherwise than `end_turn`) reads nothing and sends the frame
 //!   `turn_not_run`, and its own failure stays the task's.
 //!
-//! The listing and the read are blocking file I/O, each one of the session's reads (`walk.rs`):
-//! one that does not answer within the session's idle deadline, could not finish, or is not
-//! started since an earlier read of the session did not, reads as `unreadable`. Every beat is
-//! best effort, as every beat: a stream no one reads drops them.
+//! The listing and the read are blocking file I/O, the session's folder reads (`walk.rs`): one
+//! that does not answer within the session's idle deadline, could not finish, or is not started
+//! (an earlier folder read of the session did not answer in time, or the process already runs
+//! its folder reads) reads as `unreadable`. A walk of the paths the agent names does not stop
+//! them. Every beat is best effort, as every beat: a stream no one reads drops them.
 
 use nika_kernel::ai::harness::{
     DeclaredImages, FolderReadState, HarnessError, HarnessEvent, HarnessFolderRead, HarnessImage,
@@ -29,7 +30,7 @@ use nika_kernel::ai::harness::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Driver;
-use super::walk::Walks;
+use super::walk::{Reach, Walks};
 use crate::session_folder::{Before, SessionFolder, plain_component};
 
 /// A session whose folder is read after its turns.
@@ -47,7 +48,10 @@ impl FolderWatch {
     /// turns refuses.
     async fn list(&mut self, walks: &mut Walks) {
         let (folder, id) = (self.folder.clone(), self.session_id.clone());
-        self.before = walks.run(move || folder.before(&id)).await.done();
+        self.before = walks
+            .run(Reach::Folder, move || folder.before(&id))
+            .await
+            .done();
     }
 
     /// What reading the folder after the turns found, and the images it took, the read one of
@@ -72,7 +76,8 @@ impl FolderWatch {
         };
         let (folder, id, declared) = (self.folder, self.session_id, self.declared);
         let read = move || folder.read(&id, &before, declared, &delivered, &prompt_images);
-        (walks.run(read).await.done()).unwrap_or_else(|| unread(FolderReadState::Unreadable))
+        let found = walks.run(Reach::Folder, read).await.done();
+        found.unwrap_or_else(|| unread(FolderReadState::Unreadable))
     }
 }
 
@@ -185,7 +190,7 @@ mod tests {
     use nika_kernel::ai::harness::{DeclaredImages, FolderReadState, HarnessFolderRead};
 
     use super::FolderWatch;
-    use crate::client::walk::{Walked, Walks};
+    use crate::client::walk::{Reach, Walked, Walks};
     use crate::session_folder::SessionFolder;
 
     /// A watch on session `s1`'s folder below `home`, the folder created, not yet listed.
@@ -203,12 +208,32 @@ mod tests {
         }
     }
 
-    /// Make one read of `walks` late, as on a mount that never answers; `drop` the sender it
-    /// returns to let that read's thread end.
-    async fn stall(walks: &mut Walks) -> std::sync::mpsc::Sender<()> {
+    /// Make one read of kind `reach` late, as on a mount that never answers; `drop` the sender
+    /// it returns to let that read's thread end.
+    async fn stall(walks: &mut Walks, reach: Reach) -> std::sync::mpsc::Sender<()> {
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        assert_eq!(walks.run(move || wait.recv().is_ok()).await, Walked::Late);
+        assert_eq!(
+            walks.run(reach, move || wait.recv().is_ok()).await,
+            Walked::Late
+        );
         release
+    }
+
+    /// A walk of the paths the agent names that did not answer in time leaves the folder
+    /// reads: the folder is listed, and read after the turns.
+    #[tokio::test]
+    async fn a_late_walk_of_named_paths_leaves_the_folder_read() {
+        let home = tempfile::tempdir().expect("a home");
+        let mut walks = Walks::new(Duration::from_millis(20));
+        let release = stall(&mut walks, Reach::Named).await;
+        walks.set_idle(Duration::from_secs(30));
+        let mut watch = watch(home.path());
+        watch.list(&mut walks).await;
+        assert!(watch.before.is_some(), "listed");
+        let (read, images) = watch.read(&mut walks, true, Vec::new(), Vec::new()).await;
+        assert_eq!(read.state, FolderReadState::Read);
+        assert!(images.is_empty(), "the folder holds no image");
+        drop(release);
     }
 
     /// Listed and read within the session's idle deadline, the folder reads.
@@ -224,13 +249,13 @@ mod tests {
         assert!(images.is_empty(), "the folder holds no image");
     }
 
-    /// Once a read of the session did not answer in time, the listing before the first prompt
-    /// is not started: there is no listing, and the read after the turns is `unreadable`.
+    /// Once a folder read of the session did not answer in time, the listing before the first
+    /// prompt is not started: there is no listing, and the read after the turns is `unreadable`.
     #[tokio::test]
     async fn after_a_late_read_the_folder_is_not_listed_and_reads_unreadable() {
         let home = tempfile::tempdir().expect("a home");
         let mut walks = Walks::new(Duration::from_millis(20));
-        let release = stall(&mut walks).await;
+        let release = stall(&mut walks, Reach::Folder).await;
         let mut watch = watch(home.path());
         watch.list(&mut walks).await;
         assert!(watch.before.is_none(), "not listed");
@@ -241,8 +266,8 @@ mod tests {
         drop(release);
     }
 
-    /// Listed in time, then a read of the session did not answer in time: the read after the
-    /// turns is not started, and is `unreadable`.
+    /// Listed in time, then a folder read of the session did not answer in time: the read after
+    /// the turns is not started, and is `unreadable`.
     #[tokio::test]
     async fn a_listed_folder_reads_unreadable_after_a_late_read() {
         let home = tempfile::tempdir().expect("a home");
@@ -250,7 +275,7 @@ mod tests {
         let mut watch = watch(home.path());
         watch.list(&mut walks).await;
         assert!(watch.before.is_some(), "listed");
-        let release = stall(&mut walks).await;
+        let release = stall(&mut walks, Reach::Folder).await;
         let (read, images) = watch.read(&mut walks, true, Vec::new(), Vec::new()).await;
         let unread = HarnessFolderRead::unread("antigravity", FolderReadState::Unreadable);
         assert_eq!(read, unread);

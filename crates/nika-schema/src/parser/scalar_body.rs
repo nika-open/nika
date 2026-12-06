@@ -19,8 +19,9 @@ pub(super) fn scalar_body_teaching(verb: &str, scalar: Option<&str>) -> String {
             let tool = target
                 .and_then(tool_reference)
                 .unwrap_or_else(|| "nika:<name>".to_owned());
+            let args = args_skeleton(&tool);
             format!(
-                "`invoke: {{ tool: {tool}, args: {{ … }} }}` (a tool), or \
+                "`invoke: {{ tool: {tool}, args: {args} }}` (a tool), or \
                  `invoke: {{ workflow: ./child.nika }}` (a child workflow)"
             )
         }
@@ -49,6 +50,22 @@ fn tool_reference(target: &str) -> Option<String> {
         return Some(target.to_owned());
     }
     nika_catalog::find_builtin(target).map(|builtin| format!("nika:{}", builtin.name))
+}
+
+/// The `args:` mapping a taught `tool:` needs (#2126): every key its catalog entry requires
+/// unconditionally, as `{ key: …, … }`, so one repair is enough. `{ … }` when the tool requires
+/// none, or when this layer cannot know them (an `mcp:` tool, a `nika:` name the catalog does
+/// not hold).
+fn args_skeleton(tool: &str) -> String {
+    let builtin = tool
+        .strip_prefix("nika:")
+        .and_then(nika_catalog::find_builtin);
+    let required = match builtin {
+        Some(builtin) if !builtin.required.is_empty() => builtin.required,
+        _ => return "{ … }".to_owned(),
+    };
+    let keys: Vec<String> = required.iter().map(|key| format!("{key}: …")).collect();
+    format!("{{ {} }}", keys.join(", "))
 }
 
 /// A child workflow's target: a `.nika` path or a pinned `registry:` reference.

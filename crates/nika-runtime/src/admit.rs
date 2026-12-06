@@ -455,16 +455,19 @@ pub fn budget_floor_refusal_remaining(
     if !seated_on_harness && let Some(message) = cost.zero_budget_refusal(budget) {
         return Some(RuntimeError::BudgetFloor { message });
     }
-    let floor = cost.min_path_total_usd + priced_builtin_floor(&unsettled(wf, settled));
+    let floor = cost.min_path_total_usd
+        + priced_builtin_floor(&unsettled(wf, settled))
+        + mcp_floor(report, settled);
     let message = floor_refusal(floor, budget)?;
     Some(RuntimeError::BudgetFloor { message })
 }
 
 /// The cost envelope of the work still to run: `cost` without the tasks in
 /// `settled` (a resumed journal's successes, cache hits that spend nothing)
-/// and without the composed children they call. Its cheapest-path total is
-/// summed over what remains; the per-task rows, the floor and the zero-budget
-/// judgment read it. `cost` itself, unchanged, when nothing is settled.
+/// and without the composed children, paid media and `mcp:` calls they make.
+/// Its cheapest-path total is summed over what remains; the per-task rows, the
+/// floor and the zero-budget judgment read it. `cost` itself, unchanged, when
+/// nothing is settled.
 #[must_use]
 pub fn remaining_cost<'c>(
     cost: &'c CostCeiling,
@@ -477,6 +480,7 @@ pub fn remaining_cost<'c>(
     rest.tasks.retain(|task| !settled.contains(&task.task));
     rest.composed.retain(|call| !settled.contains(&call.task));
     rest.media.retain(|call| !settled.contains(&call.task));
+    rest.mcp.retain(|call| !settled.contains(&call.task));
     let tasks: f64 = rest.tasks.iter().filter_map(|task| task.min_path_usd).sum();
     let composed: f64 = rest
         .composed
@@ -494,6 +498,30 @@ pub fn remaining_cost<'c>(
     rest.has_unbounded = rest.tasks.iter().any(|task| task.usd.is_none())
         || rest.composed.iter().any(|call| call.has_unbounded);
     Cow::Owned(rest)
+}
+
+/// The least the priced `mcp:` calls still to run cost, in USD: each call's
+/// floor (spec 02 §The cost of an MCP call), beside the token envelope as a
+/// paid media call's is. Read from the admitted `report`, whose rows read the
+/// project's registry: a re-check under a model override reads none, and no
+/// row depends on the model.
+fn mcp_floor(report: &CheckReport, settled: &BTreeSet<String>) -> f64 {
+    let nano = (report.cost.mcp.iter())
+        .filter(|call| !settled.contains(&call.task))
+        .map(nika_check::McpCost::floor_nano_usd)
+        .fold(0_u64, u64::saturating_add);
+    usd_of_nano(nano)
+}
+
+/// `nano` nano-USD in USD, converted once from the integer sum, as the card
+/// converts it.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a sum past 2⁵³ nano-USD (about $9 million) is far beyond any cap a run is judged \
+              against"
+)]
+fn usd_of_nano(nano: u64) -> f64 {
+    nano as f64 / 1_000_000_000.0
 }
 
 /// `wf` without the tasks in `settled` — the priced builtins still to run.

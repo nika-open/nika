@@ -34,16 +34,7 @@ mod tests;
 /// How the engine finds a catalog entry by id or alias:
 /// [`nika_catalog::find_mcp_server`] in production, a test catalog in the
 /// tests.
-pub(crate) type CatalogLookup = fn(&str) -> Option<&'static McpServer>;
-
-/// The catalog entry `config` is bound to, `None` when it binds none or one
-/// `lookup` does not hold.
-pub(crate) fn bound_entry(
-    config: &McpServerConfig,
-    lookup: CatalogLookup,
-) -> Option<&'static McpServer> {
-    lookup(config.catalog.as_deref()?)
-}
+pub(crate) type CatalogLookup = nika_check::McpCatalogLookup;
 
 /// Why the catalog binding of the remote entry `config`, reached at `url` (a
 /// URL the URL rules admitted), cannot price it, or `None` when it binds no
@@ -72,14 +63,6 @@ pub(crate) fn vet_catalog(config: &McpServerConfig, url: &url::Url) -> Result<()
         }),
         None => Ok(()),
     }
-}
-
-/// The remote URL of `entry` that `url` is, written as the entry writes it:
-/// the key a price row that holds for one remote URL is found by. Compared by
-/// the one comparison [`catalog_refusal`] judges a binding by
-/// (`nika_vocab::project::mcp_catalog_remote`).
-pub(crate) fn remote_of(entry: &'static McpServer, url: &url::Url) -> Option<&'static str> {
-    nika_schema::types::project::mcp_catalog_remote(url, &remotes_of(entry))
 }
 
 /// The remote URLs of `entry`, as the entry writes them.

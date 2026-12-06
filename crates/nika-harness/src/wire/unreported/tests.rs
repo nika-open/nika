@@ -63,11 +63,22 @@ fn the_text_is_quoted_and_decides_nothing() {
         "the harness ended the turn as finished and counted no token for it, where a turn it \
          ran reports its counts, so the turn did not run; it left no text"
     );
-    let long = "x".repeat(MAX_FAILURE + 1);
-    let told = reason(&ended(Some("1.5.22"), &result, &long));
-    assert!(
-        told.ends_with(&format!("{}…\"", "x".repeat(MAX_FAILURE))),
-        "{told}"
+    assert_eq!(
+        reason(&ended(Some("1.5.22"), &result, &"word ".repeat(300))),
+        format!(
+            "the harness ended the turn as finished and counted no token for it, where a turn it \
+             ran reports its counts, so the turn did not run; its text: \"{}\"",
+            "word ".repeat(48).trim_end()
+        )
+    );
+    assert_eq!(
+        reason(&ended(
+            Some("1.5.22"),
+            &result,
+            "token sk-ant-abcdefghijklmnopqrstuvwxyz0123 here"
+        )),
+        "the harness ended the turn as finished and counted no token for it, where a turn it \
+         ran reports its counts, so the turn did not run; its text: \"token … here\""
     );
 }
 
@@ -190,6 +201,22 @@ fn another_release_says_what_was_measured() {
     }
     let long = format!("9.9\n{}", "z".repeat(200));
     let told = reason(&ended(Some(&long), &result, ""));
-    assert!(!told.contains('\n'), "{told}");
-    assert!(told.ends_with(&format!("{}…)", "z".repeat(60))), "{told}");
+    assert!(
+        told.ends_with(
+            "(this reading was measured on Antigravity 1.5.22; the adapter reports 9.9 …)"
+        ),
+        "{told}"
+    );
+    // A text or a release that is a path alone quotes to nothing, and is said as none.
+    let told = reason(&ended(
+        Some("/opt/agy/bin"),
+        &result,
+        "/Users/someone/notes.md",
+    ));
+    assert_eq!(
+        told,
+        "the harness ended the turn as finished and counted no token for it, where a turn it \
+         ran reports its counts, so the turn did not run; it left no text (this reading was \
+         measured on Antigravity 1.5.22; the adapter reports no release)"
+    );
 }

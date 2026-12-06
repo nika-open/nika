@@ -608,7 +608,7 @@ async fn a_rejected_codex_model_fails_the_agent_task() {
     assert!(
         message.contains(
             "the harness reported a failed turn (error · service): {\"type\":\"error\",\
-             \"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The \
+             \"status\":400,\"error\":{\"type\":\"…\",\"message\":\"The \
              'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.\",\
              \"code\":\"model_not_found\"}}"
         ),

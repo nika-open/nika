@@ -1580,9 +1580,11 @@ async fn the_file_builtins_never_reach_a_connection_credential_file() -> TestRes
     Ok(())
 }
 
-/// A child's write to an MCP state file the root run guards fails the root run: the child's own
-/// task succeeds, and the root settles `failed` · `refused` with NIKA-1713. The child writes
-/// through an `exec:` (a builtin write refuses an MCP state file's name).
+/// A child's write to an MCP state file the root run guards fails the root run. The child writes
+/// through an `exec:` (a builtin write refuses an MCP state file's name). On macOS its jail holds
+/// the file whether or not it exists, so the write is refused (NIKA-SEC-001) and nothing lands. On
+/// Linux its jail holds the files that exist when the task starts, so the child creates it, its own
+/// task succeeds, and the root settles `failed` · `refused` with NIKA-1713.
 #[tokio::test]
 async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> TestResult<()> {
     use nika_event::settlement::RunCause;
@@ -1605,12 +1607,14 @@ async fn a_childs_write_to_a_guarded_mcp_state_file_fails_the_root_run() -> Test
         &[("root.nika", &root), ("writer.nika", &writer)],
     )?;
     let result = driver.execute(ServiceExecutionOptions::new()).await?;
-    assert!(
-        directory.path().join(".nika/mcp_pins.json").is_file(),
-        "the child wrote the file: {:?}",
-        result.error()
-    );
+    let written = directory.path().join(".nika/mcp_pins.json").is_file();
     assert_eq!(result.status(), ServiceExecutionStatus::Failed);
+    if cfg!(target_os = "macos") {
+        assert!(!written, "the jail held the file: {:?}", result.error());
+        assert_eq!(result.error().map(|(code, _)| code), Some("NIKA-SEC-001"));
+        return Ok(());
+    }
+    assert!(written, "the child wrote the file: {:?}", result.error());
     let settlement = result.settlement().ok_or("the run settled")?;
     assert_eq!(
         (settlement.state, settlement.cause),

@@ -18,7 +18,7 @@
 //! read as a price here.
 //!
 //! Every row meets [`mcp_price_row_refusal`], and a row it refuses is never
-//! read as a price ([`McpToolPrice::usd_per_call`]). The table ships empty: no
+//! read as a price ([`McpToolPrice::priced_usd`]). The table ships empty: no
 //! MCP tool price is sourced yet, so every `mcp:` call the engine does not run
 //! local reads unpriced, a bound server's included.
 
@@ -33,7 +33,7 @@ const MAX_NANO_USD_PER_CALL: u64 = 100_000_000_000;
 const NANO_USD_PER_USD: f64 = 1_000_000_000.0;
 
 /// One MCP tool's price per call, as the engine read it from its source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct McpToolPrice {
     /// The catalog id of the server the price binds to.
@@ -42,6 +42,8 @@ pub struct McpToolPrice {
     pub tool: &'static str,
     /// Nano-USD (10⁻⁹ USD) per request sent, a retried one included.
     pub nano_usd_per_call: u64,
+    /// The same price in USD; zero declares the tool free.
+    pub usd_per_call: f64,
     /// Whether the source declares the tool free: a rate of zero holds only
     /// with it, and it holds only with a rate of zero.
     pub declared_free: bool,
@@ -56,11 +58,43 @@ pub struct McpToolPrice {
 }
 
 impl McpToolPrice {
+    /// `tool` on the catalog entry `server` at `usd_per_call` USD per request,
+    /// read at `source` on `as_of`: kept for the USD form, its rate held in
+    /// nano-USD rounded to the nearest. Exactly zero declares the tool free
+    /// ([`Self::free`]); any other rate is [`Self::priced`]. A negative, NaN or
+    /// sub-nano rate holds zero without declaring the tool free, so
+    /// [`mcp_price_row_refusal`] refuses the row, as it refuses a rate above
+    /// $100. Write a row with [`Self::priced`] or [`Self::free`].
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a negative or NaN rate saturates to zero, which the row rules refuse; a rate past \
+                  u64 saturates far above the $100 they admit"
+    )]
+    pub const fn new(
+        server: &'static str,
+        tool: &'static str,
+        usd_per_call: f64,
+        source: &'static str,
+        as_of: &'static str,
+    ) -> Self {
+        if usd_per_call == 0.0 {
+            return Self::free(server, tool, source, as_of);
+        }
+        let nano_usd_per_call = (usd_per_call * NANO_USD_PER_USD + 0.5) as u64;
+        Self::priced(server, tool, nano_usd_per_call, source, as_of)
+    }
+
     /// `tool` on the catalog entry `server` at `nano_usd_per_call` per
     /// request, read at `source` on `as_of`. Explicit, because
     /// [`McpToolPrice`] is `#[non_exhaustive]` (invariant #19) and a table is
     /// const-constructed.
     #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a rate the row rules admit is at most 10¹¹ nano-USD, below 2⁵³: the cast is exact"
+    )]
     pub const fn priced(
         server: &'static str,
         tool: &'static str,
@@ -72,6 +106,7 @@ impl McpToolPrice {
             server,
             tool,
             nano_usd_per_call,
+            usd_per_call: nano_usd_per_call as f64 / NANO_USD_PER_USD,
             declared_free: false,
             source,
             as_of,
@@ -92,6 +127,7 @@ impl McpToolPrice {
             server,
             tool,
             nano_usd_per_call: 0,
+            usd_per_call: 0.0,
             declared_free: true,
             source,
             as_of,
@@ -117,7 +153,7 @@ impl McpToolPrice {
         clippy::cast_precision_loss,
         reason = "a rate is at most `MAX_NANO_USD_PER_CALL` (10¹¹), below 2⁵³: the cast is exact"
     )]
-    pub fn usd_per_call(&self) -> Option<f64> {
+    pub fn priced_usd(&self) -> Option<f64> {
         if mcp_price_row_refusal(self, &[]).is_some() {
             return None;
         }
@@ -128,6 +164,19 @@ impl McpToolPrice {
 /// The engine's MCP tool prices: empty, since no price is sourced yet.
 pub const MCP_TOOL_PRICES: &[McpToolPrice] = &[];
 
+/// The row of `table` for `tool` on the catalog entry `server`, for a server
+/// the engine starts: the entry's row that holds for every way it is reached,
+/// never a row that holds for one remote URL alone
+/// ([`find_mcp_tool_price_at`] with no remote URL).
+#[must_use]
+pub fn find_mcp_tool_price<'t>(
+    table: &'t [McpToolPrice],
+    server: &str,
+    tool: &str,
+) -> Option<&'t McpToolPrice> {
+    find_mcp_tool_price_at(table, server, tool, None)
+}
+
 /// The row of `table` for `tool` on the catalog entry `server`, reached at
 /// `remote_url` (one of the entry's `remotes`, written as the entry writes
 /// it; `None` for a server the engine starts):
@@ -135,7 +184,7 @@ pub const MCP_TOOL_PRICES: &[McpToolPrice] = &[];
 /// holds for every way it is reached. A row for another remote URL never
 /// prices the call.
 #[must_use]
-pub fn find_mcp_tool_price<'t>(
+pub fn find_mcp_tool_price_at<'t>(
     table: &'t [McpToolPrice],
     server: &str,
     tool: &str,
@@ -299,7 +348,7 @@ mod tests {
     fn the_shipped_table_prices_no_tool() {
         assert_eq!(MCP_TOOL_PRICES.len(), 0);
         assert_eq!(
-            find_mcp_tool_price(MCP_TOOL_PRICES, "filesystem", "read_file", None),
+            find_mcp_tool_price(MCP_TOOL_PRICES, "filesystem", "read_file"),
             None
         );
     }
@@ -331,7 +380,7 @@ mod tests {
         const TABLE: &[McpToolPrice] = &[AT_REMOTE, QUERY, STATUS];
         const REMOTE_ONLY: &[McpToolPrice] = &[AT_REMOTE];
         let rate = |server: &str, tool: &str, remote: Option<&str>| {
-            find_mcp_tool_price(TABLE, server, tool, remote).map(|row| row.nano_usd_per_call)
+            find_mcp_tool_price_at(TABLE, server, tool, remote).map(|row| row.nano_usd_per_call)
         };
         assert_eq!(rate("search", "query", None), Some(4_000_000));
         assert_eq!(rate("search", "query", Some(REMOTE)), Some(9_000_000));
@@ -343,9 +392,61 @@ mod tests {
         assert_eq!(rate("other", "query", None), None);
         assert_eq!(rate("search", "absent", Some(REMOTE)), None);
         assert_eq!(
-            find_mcp_tool_price(REMOTE_ONLY, "search", "query", None),
+            find_mcp_tool_price_at(REMOTE_ONLY, "search", "query", None),
             None
         );
+    }
+
+    /// The lookup without a remote URL reads what it read before rows could
+    /// hold for one remote URL: the entry's row for the tool, never a row
+    /// bound to a remote URL.
+    #[test]
+    fn the_lookup_without_a_remote_reads_the_row_for_every_way() {
+        const AT_REMOTE: McpToolPrice =
+            McpToolPrice::priced("search", "query", 9_000_000, SOURCE, READ_ON).at_remote(REMOTE);
+        const TABLE: &[McpToolPrice] = &[AT_REMOTE, QUERY];
+        assert_eq!(find_mcp_tool_price(TABLE, "search", "query"), Some(&QUERY));
+        assert_eq!(find_mcp_tool_price(&[AT_REMOTE], "search", "query"), None);
+        assert_eq!(find_mcp_tool_price(TABLE, "search", "absent"), None);
+    }
+
+    /// The USD form is kept: a rate in USD is held in nano-USD, exactly zero
+    /// declares the tool free, and a negative or NaN rate makes a row the rules
+    /// refuse. Every row carries its price in USD too.
+    #[test]
+    fn the_usd_form_holds_the_same_rows() {
+        assert_eq!(
+            McpToolPrice::new("search", "query", 0.005, SOURCE, READ_ON),
+            McpToolPrice::priced("search", "query", 5_000_000, SOURCE, READ_ON)
+        );
+        assert_eq!(
+            McpToolPrice::new("search", "status", 0.0, SOURCE, READ_ON),
+            McpToolPrice::free("search", "status", SOURCE, READ_ON)
+        );
+        let at = "the price of `query` on catalog entry `search`";
+        for odd in [-0.01, f64::NAN] {
+            let row = McpToolPrice::new("search", "query", odd, SOURCE, READ_ON);
+            assert_eq!(
+                mcp_price_row_refusal(&row, &[]),
+                Some(format!(
+                    "{at} is zero, and the row does not declare the tool free"
+                )),
+                "{odd}"
+            );
+            assert_eq!(row.priced_usd(), None, "{odd}");
+        }
+        let endless = McpToolPrice::new("search", "query", f64::INFINITY, SOURCE, READ_ON);
+        assert_eq!(
+            mcp_price_row_refusal(&endless, &[]),
+            Some(format!(
+                "{at} is {} nano-USD per call, above the $100 a call may cost",
+                u64::MAX
+            ))
+        );
+        assert_eq!(endless.priced_usd(), None);
+        let free = McpToolPrice::free("search", "status", SOURCE, READ_ON);
+        let usd = [QUERY, QUERY.at_remote(REMOTE), free].map(|row| row.usd_per_call.to_bits());
+        assert_eq!(usd, [0.004_f64, 0.004, 0.0].map(f64::to_bits));
     }
 
     /// Each row rule refuses with its own reason, naming the row; a row that
@@ -476,11 +577,11 @@ mod tests {
     /// a row they refuse is never read as a price.
     #[test]
     fn only_a_row_the_rules_admit_reads_a_price() {
-        assert_eq!(QUERY.usd_per_call(), Some(0.004));
+        assert_eq!(QUERY.priced_usd(), Some(0.004));
         let free = McpToolPrice::free("search", "status", SOURCE, READ_ON);
-        assert_eq!(free.usd_per_call(), Some(0.0));
+        assert_eq!(free.priced_usd(), Some(0.0));
         let ceiling = McpToolPrice::priced("search", "query", 100_000_000_000, SOURCE, READ_ON);
-        assert_eq!(ceiling.usd_per_call(), Some(100.0));
+        assert_eq!(ceiling.priced_usd(), Some(100.0));
         let mut zero = QUERY;
         zero.nano_usd_per_call = 0;
         let mut undated = QUERY;
@@ -490,7 +591,7 @@ mod tests {
         let mut dearer = QUERY;
         dearer.nano_usd_per_call = 100_000_000_001;
         for row in [zero, undated, unsourced, dearer] {
-            assert_eq!(row.usd_per_call(), None, "{row:?}");
+            assert_eq!(row.priced_usd(), None, "{row:?}");
         }
     }
 

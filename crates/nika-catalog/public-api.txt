@@ -1513,14 +1513,15 @@ pub nika_catalog::lookup::McpToolPrice::remote_url: core::option::Option<&'stati
 pub nika_catalog::lookup::McpToolPrice::server: &'static str
 pub nika_catalog::lookup::McpToolPrice::source: &'static str
 pub nika_catalog::lookup::McpToolPrice::tool: &'static str
+pub nika_catalog::lookup::McpToolPrice::usd_per_call: f64
 impl nika_catalog::McpToolPrice
 pub const fn nika_catalog::McpToolPrice::at_remote(self, url: &'static str) -> Self
 pub const fn nika_catalog::McpToolPrice::free(server: &'static str, tool: &'static str, source: &'static str, as_of: &'static str) -> Self
+pub const fn nika_catalog::McpToolPrice::new(server: &'static str, tool: &'static str, usd_per_call: f64, source: &'static str, as_of: &'static str) -> Self
 pub const fn nika_catalog::McpToolPrice::priced(server: &'static str, tool: &'static str, nano_usd_per_call: u64, source: &'static str, as_of: &'static str) -> Self
-pub fn nika_catalog::McpToolPrice::usd_per_call(&self) -> core::option::Option<f64>
+pub fn nika_catalog::McpToolPrice::priced_usd(&self) -> core::option::Option<f64>
 impl core::clone::Clone for nika_catalog::McpToolPrice
 pub fn nika_catalog::McpToolPrice::clone(&self) -> nika_catalog::McpToolPrice
-impl core::cmp::Eq for nika_catalog::McpToolPrice
 impl core::cmp::PartialEq for nika_catalog::McpToolPrice
 pub fn nika_catalog::McpToolPrice::eq(&self, other: &nika_catalog::McpToolPrice) -> bool
 impl core::fmt::Debug for nika_catalog::McpToolPrice
@@ -1654,7 +1655,8 @@ pub fn nika_catalog::lookup::estimate_cost_usage_for(model: &str, input_tokens: 
 pub fn nika_catalog::lookup::find_builtin(name: &str) -> core::option::Option<&'static nika_catalog::builtin::Builtin>
 pub fn nika_catalog::lookup::find_embedding(id: &str) -> core::option::Option<&'static nika_catalog::embedding::Embedding>
 pub fn nika_catalog::lookup::find_mcp_server(name: &str) -> core::option::Option<&'static nika_catalog::mcp_server::McpServer>
-pub fn nika_catalog::lookup::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str, remote_url: core::option::Option<&str>) -> core::option::Option<&'t nika_catalog::McpToolPrice>
+pub fn nika_catalog::lookup::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str) -> core::option::Option<&'t nika_catalog::McpToolPrice>
+pub fn nika_catalog::lookup::find_mcp_tool_price_at<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str, remote_url: core::option::Option<&str>) -> core::option::Option<&'t nika_catalog::McpToolPrice>
 pub fn nika_catalog::lookup::find_media_model(tool: &str, provider: &str, model: &str) -> core::option::Option<nika_catalog::MediaModel>
 pub fn nika_catalog::lookup::find_pricing(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
 pub fn nika_catalog::lookup::find_pricing_for(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
@@ -10299,14 +10301,15 @@ pub nika_catalog::McpToolPrice::remote_url: core::option::Option<&'static str>
 pub nika_catalog::McpToolPrice::server: &'static str
 pub nika_catalog::McpToolPrice::source: &'static str
 pub nika_catalog::McpToolPrice::tool: &'static str
+pub nika_catalog::McpToolPrice::usd_per_call: f64
 impl nika_catalog::McpToolPrice
 pub const fn nika_catalog::McpToolPrice::at_remote(self, url: &'static str) -> Self
 pub const fn nika_catalog::McpToolPrice::free(server: &'static str, tool: &'static str, source: &'static str, as_of: &'static str) -> Self
+pub const fn nika_catalog::McpToolPrice::new(server: &'static str, tool: &'static str, usd_per_call: f64, source: &'static str, as_of: &'static str) -> Self
 pub const fn nika_catalog::McpToolPrice::priced(server: &'static str, tool: &'static str, nano_usd_per_call: u64, source: &'static str, as_of: &'static str) -> Self
-pub fn nika_catalog::McpToolPrice::usd_per_call(&self) -> core::option::Option<f64>
+pub fn nika_catalog::McpToolPrice::priced_usd(&self) -> core::option::Option<f64>
 impl core::clone::Clone for nika_catalog::McpToolPrice
 pub fn nika_catalog::McpToolPrice::clone(&self) -> nika_catalog::McpToolPrice
-impl core::cmp::Eq for nika_catalog::McpToolPrice
 impl core::cmp::PartialEq for nika_catalog::McpToolPrice
 pub fn nika_catalog::McpToolPrice::eq(&self, other: &nika_catalog::McpToolPrice) -> bool
 impl core::fmt::Debug for nika_catalog::McpToolPrice
@@ -11237,7 +11240,8 @@ pub fn nika_catalog::estimate_cost_usage_for(model: &str, input_tokens: u64, out
 pub fn nika_catalog::find_builtin(name: &str) -> core::option::Option<&'static nika_catalog::builtin::Builtin>
 pub fn nika_catalog::find_embedding(id: &str) -> core::option::Option<&'static nika_catalog::embedding::Embedding>
 pub fn nika_catalog::find_mcp_server(name: &str) -> core::option::Option<&'static nika_catalog::mcp_server::McpServer>
-pub fn nika_catalog::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str, remote_url: core::option::Option<&str>) -> core::option::Option<&'t nika_catalog::McpToolPrice>
+pub fn nika_catalog::find_mcp_tool_price<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str) -> core::option::Option<&'t nika_catalog::McpToolPrice>
+pub fn nika_catalog::find_mcp_tool_price_at<'t>(table: &'t [nika_catalog::McpToolPrice], server: &str, tool: &str, remote_url: core::option::Option<&str>) -> core::option::Option<&'t nika_catalog::McpToolPrice>
 pub fn nika_catalog::find_media_model(tool: &str, provider: &str, model: &str) -> core::option::Option<nika_catalog::MediaModel>
 pub fn nika_catalog::find_pricing(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>
 pub fn nika_catalog::find_pricing_for(model: &str) -> core::option::Option<&'static nika_catalog::model::ModelPricing>

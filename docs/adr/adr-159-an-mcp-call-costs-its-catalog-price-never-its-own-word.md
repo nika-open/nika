@@ -71,11 +71,15 @@ then:
   row then holds for a call to that URL alone, before a row of the same tool that holds for every
   way the entry is reached.
 
+The row keeps its `usd_per_call` field, the same price in USD, and its USD constructor
+`McpToolPrice::new`, which holds the rate in nano-USD and declares the tool free for exactly zero;
+a negative or NaN rate makes a row the rule refuses. A row is written with `priced` or `free`.
+
 `mcp_price_row_refusal` is the rule a table must meet: an `https` source, a calendar date, a rate
 of at most $100 per call, zero exactly when declared free, an `https` remote URL, and no tool of
 one entry priced twice at one remote URL. An `https` URL there names a non-empty host, with no
 userinfo and nothing of `/`, `?` or `#` before the host. A row it refuses is never read as a price
-(`McpToolPrice::usd_per_call`), so a call it would price reads unpriced. The table is Rust,
+(`McpToolPrice::priced_usd`), so a call it would price reads unpriced. The table is Rust,
 written by hand and checked by tests: each shipped row meets the rule, keys an entry the catalog
 holds under its own id, and names a remote URL only among that entry's own; and no remote URL of
 the shipped catalog belongs to two entries in normal form. `mcp_pricing_record`
@@ -114,7 +118,9 @@ all reads local. Any other server reads the row of the entry it is bound to: pri
 non-zero rate, declared free for a declared free row. A remote server reads a row only while its
 entry's remote URLs include its URL. No binding, an id the catalog does not hold, no row, or a
 row the rule refuses reads unpriced. The rate reaches the reading as USD, converted once from
-nano-USD.
+nano-USD. The lookup is `find_mcp_tool_price_at`, given the remote URL a call reaches;
+`find_mcp_tool_price`, with no remote URL, reads the entry's row for every way it is reached, as
+it did before a row could hold for one remote URL.
 
 ### 6. The remedies under a cap
 
@@ -165,8 +171,8 @@ alone. Both land after the binding.
 ## Evidence / Affected code
 
 - `crates/nika-catalog/src/data/mcp_prices.rs` (`McpToolPrice`, `mcp_price_row_refusal`,
-  `find_mcp_tool_price`, `mcp_pricing_record`, `MCP_TOOL_PRICES`) · the row, its rule, the lookup
-  and the record.
+  `find_mcp_tool_price`, `find_mcp_tool_price_at`, `mcp_pricing_record`, `MCP_TOOL_PRICES`) · the
+  row, its rule, the lookups and the record.
 - `crates/nika-vocab/src/project/connection_rules.rs` (`mcp_catalog_refusal`,
   `mcp_catalog_remote`) · the one rule of a remote binding and the one URL comparison it and the
   price lookup share.

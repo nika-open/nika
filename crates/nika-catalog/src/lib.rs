@@ -89,7 +89,7 @@ pub use lookup::{
 #[cfg(feature = "mcp")]
 pub use lookup::{
     MCP_PRICING_SCHEMA, MCP_TOOL_PRICES, McpToolPrice, find_mcp_server, find_mcp_tool_price,
-    is_known_mcp_server, mcp_price_row_refusal, resolve_mcp_name,
+    find_mcp_tool_price_at, is_known_mcp_server, mcp_price_row_refusal, resolve_mcp_name,
 };
 #[cfg(feature = "pricing")]
 pub use lookup::{

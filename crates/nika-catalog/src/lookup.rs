@@ -23,7 +23,8 @@ pub use crate::data::generated::{find_provider, model_facts};
 pub use crate::data::mcp_prices::mcp_pricing_record;
 #[cfg(feature = "mcp")]
 pub use crate::data::mcp_prices::{
-    MCP_PRICING_SCHEMA, MCP_TOOL_PRICES, McpToolPrice, find_mcp_tool_price, mcp_price_row_refusal,
+    MCP_PRICING_SCHEMA, MCP_TOOL_PRICES, McpToolPrice, find_mcp_tool_price, find_mcp_tool_price_at,
+    mcp_price_row_refusal,
 };
 #[cfg(all(feature = "builtins-transforms", feature = "serde"))]
 pub use crate::data::media_prices::media_pricing_record;

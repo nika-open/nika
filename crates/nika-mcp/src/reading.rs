@@ -72,8 +72,8 @@ impl McpPrices {
                 Some(remote_of(entry, &url)?)
             }
         };
-        let row = nika_catalog::find_mcp_tool_price(self.table, entry.id, tool, remote)?;
-        Some(McpPrice::new(row.usd_per_call()?, row.source, row.as_of))
+        let row = nika_catalog::find_mcp_tool_price_at(self.table, entry.id, tool, remote)?;
+        Some(McpPrice::new(row.priced_usd()?, row.source, row.as_of))
     }
 }
 

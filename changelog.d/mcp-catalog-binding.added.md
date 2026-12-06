@@ -19,8 +19,9 @@
   one whose remotes include its URL), a local run for a stdio server, or no
   cap. New public items: `McpServerConfig::{catalog, with_catalog}`,
   `nika_catalog::{MCP_PRICING_SCHEMA, mcp_price_row_refusal,
-  mcp_pricing_record}`, `McpToolPrice::{priced, free, at_remote,
-  usd_per_call}`, `nika_vocab::project::{mcp_catalog_refusal,
+  mcp_pricing_record, find_mcp_tool_price_at}`, `McpToolPrice::{priced,
+  free, at_remote, priced_usd}`, `nika_vocab::project::{mcp_catalog_refusal,
   mcp_catalog_remote}` and `McpReach::{catalog_refusal,
-  with_catalog_refusal}`;
-  `find_mcp_tool_price` takes the remote URL a call reaches.
+  with_catalog_refusal}`; `find_mcp_tool_price_at` takes the remote URL a
+  call reaches, and `McpToolPrice::new`, `usd_per_call` and
+  `find_mcp_tool_price` keep their meaning.

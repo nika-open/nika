@@ -15,13 +15,17 @@ use nika_types::access::AccessClass;
 use super::{RunVerdict, exit};
 use crate::Theme;
 
-/// Apply `--model` and re-check the envelope the preview will describe.
+/// Apply `--model` and re-check the envelope the preview will describe. The
+/// lane is admitted: it reads no file again, and the remote MCP servers the
+/// tasks reach come from the `admitted` report.
 pub(super) fn swap(
     wf: &RawWorkflow,
     model: &str,
+    admitted: &CheckReport,
 ) -> Result<(RawWorkflow, CheckReport), Box<(RawWorkflow, CheckReport)>> {
     let swapped = crate::verbs::with_model_override(wf, model);
     let mut report = nika_check::check(&swapped);
+    (report.connections.mcp_reaches).clone_from(&admitted.connections.mcp_reaches);
     crate::verbs::stamp_judged_semantic(&swapped, &mut report);
     let models = crate::verbs::check::models_rung::unresolvable_models_over(
         &report,
@@ -64,7 +68,7 @@ pub(super) fn lane(
         return RunVerdict::bare(exit::FILE);
     }
     if let Some(model) = model_override {
-        match swap(wf, model) {
+        match swap(wf, model, report) {
             Ok((wf, report)) => {
                 if let Some(verdict) = access_refusal(plan, output_json) {
                     return verdict;

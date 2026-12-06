@@ -152,7 +152,7 @@ patterns:
 - glob: "crates/**/src/**"
   class: authored
   match_count: 2671
-  aggregate_sha256: 73bee75a28a13bc0cb316d1078a8b6cbf408a22d0791a2cd9647c07fe7da0eb2
+  aggregate_sha256: 5ef9eb24acd54a6156388d35f141bd78264104f204b0b80037eb3ad18574fcde
   evidence: "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)"
 - glob: "crates/**/tests/**"
   class: authored

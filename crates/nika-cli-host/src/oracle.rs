@@ -947,15 +947,7 @@ mod tests {
             "nika: remote-mcp\npermits:\n  tools: [\"mcp:deepwiki/read_wiki_structure\"]\n  net:\n    http: [\"mcp.deepwiki.com\"]\ntasks:\n  structure:\n    invoke:\n      tool: mcp:deepwiki/read_wiki_structure\n      args:\n        repoName: facebook/react\n",
         );
         assert!(!audit.verdict.judged.composition);
-        assert!(
-            !audit
-                .verdict
-                .drift
-                .iter()
-                .any(|row| row.contains("permits.net.http")),
-            "{:?}",
-            audit.verdict.drift
-        );
+        assert_eq!(audit.verdict.drift, Vec::<String>::new());
     }
 
     #[test]

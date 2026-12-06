@@ -147,7 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! python3 scripts/estate.py --check; then
-            echo "::error::the estate manifest does not describe the tagged tree — run python3 scripts/estate.py --write, commit it, and re-tag"
+            echo "::error::the estate manifest does not describe the tagged tree — run python3 scripts/estate.py --write, commit it with NIKA_ESTATE_WRITE=1, and re-tag"
             exit 1
           fi
       - name: Add the Rust target

@@ -204,6 +204,8 @@ builtins. Copy, fill, check.
 ## Servers (stdio · for editors and agent clients)
 `nika lsp` (language server) · `nika mcp` (MCP: check/explain/schema/examples
 as tools) · `nika completions <shell>` generates shell completions.
+`nika session --json` opens the same Session as bare `nika`, as NDJSON on
+stdio, for an app that drives it (`nika session --help` names its flags).
 `nika model serve --model <path.gguf>` serves a local model on loopback
 (OpenAI-compatible · release binaries include it; a source build without
 the `local-infer` feature prints the build recipe).

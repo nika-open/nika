@@ -104,6 +104,21 @@ pub enum PinError {
         /// approved).
         pinned: Vec<String>,
     },
+    /// A run named a tool of a server whose approval is not on record for
+    /// this project as its files are now (NIKA-MCP-006 · the approved-only
+    /// law): no approval was recorded, or its entry in
+    /// `.nika/mcp_servers.json` or `.nika/mcp_pins.json`, or anything in
+    /// either file outside the server entries, changed since. Refused BEFORE
+    /// any spawn or request — `nika mcp approve <server>` records it again.
+    #[non_exhaustive]
+    Unrecorded {
+        /// The configured server name.
+        server: String,
+        /// The tool the run named.
+        tool: String,
+        /// Why the approval does not hold.
+        why: String,
+    },
     /// A remote server's registry entry is refused before any request
     /// (NIKA-MCP-007 · spec 02 §Remote MCP servers): its `url` breaks the
     /// URL rules, or the connection it names is missing, has no `mcp`
@@ -243,7 +258,7 @@ impl PinError {
             Self::Sandbox { .. } => Some("NIKA-MCP-005"),
             Self::SandboxRequired { .. } => Some("NIKA-1710"),
             Self::SandboxPolicyInvalid { .. } => Some("NIKA-1711"),
-            Self::Unapproved { .. } => Some("NIKA-MCP-006"),
+            Self::Unapproved { .. } | Self::Unrecorded { .. } => Some("NIKA-MCP-006"),
             Self::Refused { .. } => Some("NIKA-MCP-007"),
             Self::Io { .. } => None,
         }
@@ -337,6 +352,13 @@ impl std::fmt::Display for PinError {
                  if the server now serves it, review and re-pin: nika mcp approve {server}",
                 shown(tool),
                 shown(&pinned.join(" · "))
+            ),
+            Self::Unrecorded { server, tool, why } => write!(
+                f,
+                "[NIKA-MCP-006] MCP server `{server}` is not approved for this project as its \
+                 files are now ({why}), so `{}` cannot run\n  review the server and approve it \
+                 again: nika mcp approve {server}",
+                shown(tool)
             ),
             // A remote server's refusals: written by their own words, above.
             Self::Refused { .. }
@@ -579,6 +601,11 @@ mod tests {
                 tool: "gmail_find_email".to_owned(),
                 pinned: Vec::new(),
             },
+            PinError::Unrecorded {
+                server: server(),
+                tool: "gmail_find_email".to_owned(),
+                why: why(),
+            },
             PinError::Refused {
                 server: server(),
                 why: why(),
@@ -639,6 +666,7 @@ mod tests {
                 PinError::SandboxPolicyInvalid { .. } => "sandbox-policy-invalid",
                 PinError::Io { .. } => "io",
                 PinError::Unapproved { .. } => "unapproved",
+                PinError::Unrecorded { .. } => "unrecorded",
                 PinError::Refused { .. } => "refused",
                 PinError::Unauthorized { .. } => "unauthorized",
                 PinError::CallFailed { .. } => "call-failed",

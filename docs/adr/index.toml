@@ -1157,7 +1157,7 @@ status = "accepted"
 date = "2026-12-03"
 filename = "adr-157-keep-an-api-credential-in-the-transport.md"
 tags = ["security", "secrets", "information-flow", "fetch", "http", "project", "connections", "trifecta"]
-affects_crates = ["nika-vocab", "nika-schema", "nika-check", "nika-cap", "nika-builtin", "nika-http", "nika-kernel-core", "nika-runtime", "nika-runtime-laws", "nika-error", "nika-catalog", "nika-pack"]
+affects_crates = ["nika-vocab", "nika-schema", "nika-check", "nika-cap", "nika-builtin", "nika-http", "nika-kernel-core", "nika-runtime", "nika-runtime-laws", "nika-error", "nika-catalog", "nika-pack", "nika-exec-runner", "nika-sandbox-seatbelt", "nika-sandbox-landlock", "nika-mcp", "nika-service-execution", "nika-cli", "nika-cli-host"]
 
 [[adr]]
 id = "ADR-158"

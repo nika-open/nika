@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use nika_schema::raw::RawWorkflow;
 use nika_vocab::project::{FILE_NAME, MCP_STATE_FILES, PROJECT_FILE_BOUND};
 
+use crate::guard_ledger::{SealKind, SealRecord};
+
 /// How many bytes of a guarded file a seal hashes.
 const READ_BOUND: u64 = 16 * PROJECT_FILE_BOUND;
 
@@ -144,20 +146,13 @@ pub(crate) fn write_mounts(wf: &RawWorkflow, root: &Path, home: Option<&str>) ->
     let Some(fs) = permits.fs.as_ref() else {
         return Vec::new();
     };
-    // The grants the jail binds (`exec_sandbox_spec`). A grant whose identity the jail refuses
-    // spawns nothing; its lexical form is guarded all the same.
-    let bound = nika_exec_runner::sandbox_spec::spec_of_with_home(permits, root, home);
-    let grants = bound.map_or_else(
-        |_| {
-            (fs.write.iter())
-                .map(|grant| lexical_grant(grant, root, home))
-                .collect()
-        },
-        |spec| spec.fs_write,
-    );
+    // Each grant as the jail lists it (`exec_sandbox_spec`), whether or not the jail admits its
+    // identity: a grant it refuses spawns nothing, and is guarded all the same.
+    let grants =
+        (fs.write.iter()).map(|grant| nika_exec_runner::sandbox_spec::jail_glob(root, grant, home));
     let mut files = Vec::new();
-    for grant in &grants {
-        let Some(prefix) = nika_cap::jail_prefix(grant) else {
+    for grant in grants {
+        let Some(prefix) = nika_cap::jail_prefix(&grant) else {
             continue;
         };
         for mount in spellings(Path::new(prefix)) {
@@ -186,15 +181,6 @@ fn mount_top(mount: &Path) -> Vec<PathBuf> {
         }
     }
     files
-}
-
-/// `grant` with `~/` expanded against `home` and joined under `root`, unfolded.
-fn lexical_grant(grant: &str, root: &Path, home: Option<&str>) -> String {
-    let expanded = match home {
-        Some(home) => nika_cap::expand_home_grant(grant, home),
-        None => grant.to_owned(),
-    };
-    root.join(expanded).display().to_string()
 }
 
 /// The guarded files as a run found them at its start.
@@ -229,17 +215,38 @@ impl SealedFiles {
             breaches.push(Breach {
                 path: path.clone(),
                 change,
+                now,
             });
         }
         breaches
+    }
+
+    /// Each project file (`nika.yaml`) the run sealed, as its start found it: the file, the name a
+    /// refusal shows it by (from the run's root when it sits under it) and its record.
+    pub(crate) fn project_files(&self) -> Vec<(PathBuf, PathBuf, SealRecord)> {
+        (self.files.iter())
+            .filter(|(path, _)| is_project_file(path))
+            .map(|(path, seal)| (path.clone(), self.shown(path).to_path_buf(), seal.record()))
+            .collect()
     }
 
     /// `None` while every guarded file is as it was sealed; otherwise
     /// [`crate::RuntimeError::GuardedFileChanged`], naming each file that changed (from the run's
     /// root when it sits under it) and how, and `ended_with`, the code of the error the run ended
     /// with before its files were read again, when there is one.
+    #[cfg(test)]
     pub(crate) fn refusal(&self, ended_with: Option<&str>) -> Option<crate::RuntimeError> {
-        let breaches = self.breaches();
+        self.refusal_of(&self.breaches(), ended_with)
+    }
+
+    /// [`crate::RuntimeError::GuardedFileChanged`] naming each file of `breaches` (what
+    /// [`Self::breaches`] found) from the run's root when it sits under it, how it changed, and
+    /// `ended_with`; `None` when `breaches` is empty.
+    pub(crate) fn refusal_of(
+        &self,
+        breaches: &[Breach],
+        ended_with: Option<&str>,
+    ) -> Option<crate::RuntimeError> {
         if breaches.is_empty() {
             return None;
         }
@@ -265,7 +272,7 @@ impl SealedFiles {
     }
 
     /// `path` from the run's root when it sits under it, as the guard named it otherwise.
-    fn shown<'a>(&self, path: &'a Path) -> &'a Path {
+    pub(crate) fn shown<'a>(&self, path: &'a Path) -> &'a Path {
         (self.root.iter())
             .find_map(|root| path.strip_prefix(root).ok())
             .filter(|under| !under.as_os_str().is_empty())
@@ -280,6 +287,33 @@ pub(crate) struct Breach {
     pub(crate) path: PathBuf,
     /// How it changed.
     pub(crate) change: FileChange,
+    /// What the name holds now.
+    now: FileSeal,
+}
+
+impl Breach {
+    /// When this breach is a project file (`nika.yaml`) that holds content now (created,
+    /// rewritten, replaced, or given another name), the file and its record as it is now: what a
+    /// refused run holds. A removed file, or one that can no longer be read, holds nothing.
+    pub(crate) fn held(&self) -> Option<(PathBuf, SealRecord)> {
+        let holds = matches!(
+            self.change,
+            FileChange::Created | FileChange::Rewritten | FileChange::Replaced | FileChange::Linked
+        );
+        (holds && is_project_file(&self.path) && matches!(self.now, FileSeal::Present(_)))
+            .then(|| (self.path.clone(), self.now.record()))
+    }
+}
+
+/// Whether `path` names a project file (`nika.yaml`).
+fn is_project_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == FILE_NAME)
+}
+
+/// What `path` holds now, as a record: its kind, its node's size, its number of names, where a
+/// link points, and the digest of the content read through it.
+pub(crate) fn seal_record(path: &Path) -> SealRecord {
+    FileSeal::of(path).record()
 }
 
 /// How a guarded file changed.
@@ -337,6 +371,16 @@ impl FileSeal {
                 Self::Absent
             }
             Err(e) => Self::Unreadable(e.kind()),
+        }
+    }
+
+    /// This seal as a record: no device, inode or status time, so the same bytes saved again
+    /// under as many names give the same record.
+    fn record(&self) -> SealRecord {
+        match self {
+            Self::Absent => SealRecord::bare(SealKind::Absent),
+            Self::Unreadable(_) => SealRecord::bare(SealKind::Unreadable),
+            Self::Present(shape) => shape.record(),
         }
     }
 
@@ -443,6 +487,27 @@ impl Shape {
         }
         (self.size != now.size || self.changed_at != now.changed_at)
             .then_some(FileChange::Rewritten)
+    }
+
+    /// This shape as a record (see [`FileSeal::record`]).
+    fn record(&self) -> SealRecord {
+        let kind = if self.kind.is_file() {
+            SealKind::File
+        } else if self.kind.is_symlink() {
+            SealKind::Link
+        } else if self.kind.is_dir() {
+            SealKind::Folder
+        } else {
+            SealKind::Other
+        };
+        SealRecord {
+            kind,
+            size: self.size,
+            names: self.names,
+            target: (self.target.as_ref()).map(|target| target.display().to_string()),
+            blake3: (self.content.as_ref().ok())
+                .map(|content| blake3::Hash::from(content.digest).to_hex().to_string()),
+        }
     }
 }
 

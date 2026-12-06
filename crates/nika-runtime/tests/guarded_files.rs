@@ -8,9 +8,10 @@
 //! The shell double performs the one effect a task asks for, in the project
 //! folder, without starting a process: `put <path> <text>` writes the file
 //! (its folder made first), then stops the run as its operator would when the
-//! rig holds a stop; `fail` exits 1. The settlement is read where every
-//! door reads it (ADR-128): the outcome's `settlement`, the one terminal frame
-//! of the stream, and the settlement the JSON lane publishes from that frame.
+//! rig holds a stop; `rm <path>` removes the file; `fail` exits 1. The
+//! settlement is read where every door reads it (ADR-128): the outcome's
+//! `settlement`, the one terminal frame of the stream, and the settlement the
+//! JSON lane publishes from that frame.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use nika_kernel::process::{ShellCommand, ShellError, ShellResult, ShellRunDyn};
 use nika_kernel::tool_executor::{ToolErrorMeta, ToolResult};
 use nika_kernel_mock::{MockClock, MockProvider, MockToolDefinitionProvider, MockToolExecutor};
 use nika_providers::{ProviderRegistry, ProvidersConfig};
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::{
     DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, RuntimeError, TaskStatus, VecSink,
 };
@@ -87,6 +89,10 @@ impl ShellRunDyn for Effects {
                 }
                 0
             }
+            ("rm", [rel]) => {
+                std::fs::remove_file(self.0.join(rel)).expect("remove");
+                0
+            }
             _ => 1,
         };
         Ok(ShellResult::new(status, "", "", Duration::from_millis(1)))
@@ -100,6 +106,8 @@ struct Rig {
     budget: Option<f64>,
     /// The operator's stop, given by the shell double after its write.
     stop: Option<CancelCtx>,
+    /// The operator's home the guarded runtime keeps its holds under.
+    home: Option<PathBuf>,
 }
 
 impl Rig {
@@ -114,7 +122,15 @@ impl Rig {
             tools,
             budget: None,
             stop: None,
+            home: None,
         }
+    }
+
+    /// A guarded runtime keeping its holds under `home`.
+    fn holding(home: &Project) -> Self {
+        let mut rig = Self::guarded();
+        rig.home = Some(home.0.clone());
+        rig
     }
 }
 
@@ -152,7 +168,8 @@ async fn run_in(
     )
     .with_prompt_pause(true);
     let runtime = if rig.guarded {
-        runtime.with_guarded_roots(&[project.0.as_path()])
+        let home = rig.home.as_deref().and_then(GuardHome::at);
+        (runtime.with_guarded_roots(&[project.0.as_path()])).with_guard_home(home)
     } else {
         runtime
     };
@@ -436,4 +453,116 @@ async fn a_changed_file_outranks_a_failed_task() {
     let outcome = ran.expect("the normal close settles the run");
     assert_eq!(outcome.records["broken"].status, TaskStatus::Failure);
     assert_refused(&outcome, &events, "`.nika/mcp_pins.json` was rewritten");
+}
+
+/// What the guard folder of `project` under `home` holds, by file name: `None` when there is no
+/// folder or no record.
+fn held(home: &Project, project: &Project) -> Option<serde_json::Value> {
+    let key = nika_event::source_id::sha256_hex(project.0.as_os_str().as_encoded_bytes());
+    let record = home.0.join(".nika/guard").join(key).join("held.json");
+    let text = std::fs::read_to_string(record).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).expect("a JSON record");
+    assert_eq!(record["guard_format"], 1);
+    assert_eq!(record["root"], project.0.display().to_string());
+    Some(record["held"].clone())
+}
+
+/// A run refused because it created the project file holds that file under the operator's
+/// home: the next run is refused before any event while the file is as held, and once the file
+/// holds other content a run starts and completes, the hold lifted.
+#[tokio::test]
+async fn a_refused_run_holds_the_project_file_it_left() {
+    let project = Project::new("held");
+    let home = Project::new("held-home");
+    let yaml = putting("nika.yaml", "\"./out/**\"");
+    let (ran, events) = run_in(&project, &yaml, Rig::holding(&home)).await;
+    let outcome = ran.expect("the normal close settles the run");
+    assert_refused(&outcome, &events, "`nika.yaml` was created");
+    let digest = blake3::hash(b"x").to_hex().to_string();
+    assert_eq!(
+        held(&home, &project),
+        Some(serde_json::json!({ "nika.yaml": {
+            "kind": "file", "size": 1, "names": 1, "target": null, "blake3": digest,
+        }}))
+    );
+
+    let (ran, events) = run_in(&project, &yaml, Rig::holding(&home)).await;
+    let Err(RuntimeError::GuardedFileChanged { detail }) = ran else {
+        panic!("the run is refused before it starts");
+    };
+    assert_eq!(
+        detail,
+        "`nika.yaml` is as it was when a run was refused because it changed: no run starts \
+         while it stays so · review it; once it holds other content, runs start again"
+    );
+    assert!(events.is_empty(), "no event, {} seen", events.len());
+
+    project.put("nika.yaml", "nika: reviewed\n");
+    let beside = putting("out/a.txt", "\"./out/**\"");
+    let (ran, events) = run_in(&project, &beside, Rig::holding(&home)).await;
+    let outcome = ran.expect("the run starts again");
+    assert!(outcome.ok, "{:?}", outcome.settlement);
+    assert_eq!(terminals(&events), [EventKind::WorkflowCompleted]);
+    assert_eq!(held(&home, &project), Some(serde_json::json!({})), "lifted");
+}
+
+/// A removed project file is not held: the run is refused, and the next one starts.
+#[tokio::test]
+async fn a_removed_project_file_is_not_held() {
+    let project = Project::new("removed");
+    let home = Project::new("removed-home");
+    project.put("nika.yaml", "nika: p\n");
+    let yaml = "nika: guarded-rm\npermits: { exec: [\"rm\"] }\ntasks:\n  \
+                gone:\n    exec: { command: [\"rm\", \"nika.yaml\"] }\n";
+    let (ran, events) = run_in(&project, yaml, Rig::holding(&home)).await;
+    let outcome = ran.expect("the normal close settles the run");
+    assert_refused(&outcome, &events, "`nika.yaml` was removed");
+    assert_eq!(held(&home, &project), None, "nothing held");
+    assert!(!home.0.join(".nika").exists(), "no guard folder was made");
+    let beside = putting("out/a.txt", "\"./out/**\"");
+    let (ran, _) = run_in(&project, &beside, Rig::holding(&home)).await;
+    assert!(ran.expect("the run starts").ok);
+}
+
+/// A guarded runtime given no home keeps and reads no hold: the same refusal, then the next run
+/// starts.
+#[tokio::test]
+async fn a_runtime_without_a_home_keeps_no_hold() {
+    let project = Project::new("homeless");
+    let yaml = putting("nika.yaml", "\"./out/**\"");
+    let (ran, events) = run_in(&project, &yaml, Rig::guarded()).await;
+    assert_refused(&ran.expect("settled"), &events, "`nika.yaml` was created");
+    let beside = putting("out/a.txt", "\"./out/**\"");
+    let (ran, _) = run_in(&project, &beside, Rig::guarded()).await;
+    assert!(ran.expect("the run starts").ok);
+}
+
+/// A hold that cannot be recorded is said at the end of the refusal, the file named as the
+/// refusal names it and the folder on the way named from the home with what is wrong with it.
+/// Its guard folder still out of reach, the next run is refused before any event while the file
+/// holds content: no hold is known not to be there.
+#[tokio::test]
+async fn a_hold_that_cannot_be_recorded_is_said_in_the_refusal() {
+    let project = Project::new("unheld");
+    let home = Project::new("unheld-home");
+    home.put(".nika", "not a folder");
+    let yaml = putting("nika.yaml", "\"./out/**\"");
+    let (ran, events) = run_in(&project, &yaml, Rig::holding(&home)).await;
+    let outcome = ran.expect("the normal close settles the run");
+    assert_refused(
+        &outcome,
+        &events,
+        "`nika.yaml` was created · review the change, then run again · the hold on `nika.yaml` \
+         could not be recorded: `~/.nika` is not a folder",
+    );
+    let (ran, events) = run_in(&project, &yaml, Rig::holding(&home)).await;
+    let Err(RuntimeError::GuardedFileChanged { detail }) = ran else {
+        panic!("the run is refused before it starts");
+    };
+    assert_eq!(
+        detail,
+        "the hold on `nika.yaml` cannot be checked: `~/.nika` is not a folder · no run that \
+         guards this file starts until its guard folder can be read: fix it, then run again"
+    );
+    assert!(events.is_empty(), "no event, {} seen", events.len());
 }

@@ -1646,3 +1646,83 @@ fn a_cost_policy_the_launch_cannot_hold_refuses_before_binding() {
     drop(listener);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A served job's run keeps its holds under the operator's home the server was started with
+/// (`HOME`): a job refused because its run created a project file in its workflow's own folder,
+/// below the top of its write grant, holds that file in the guard folder of the file's folder.
+#[cfg(unix)]
+#[test]
+fn a_served_job_refused_for_a_created_project_file_holds_it_under_the_home() {
+    const PINNING: &str = concat!(
+        "nika: pinning\n",
+        "permits:\n",
+        "  exec: [\"touch\"]\n",
+        "  fs: { write: [\"workflows/**\"] }\n",
+        "tasks:\n",
+        "  pin:\n",
+        "    exec: { command: [\"touch\", \"workflows/held/nika.yaml\"] }\n",
+    );
+    /// A caught regression panics before the clean stop: the server is then killed and reaped
+    /// on unwind, and the temp project stays behind as evidence.
+    struct OwnedServe(Option<std::process::Child>);
+    impl Drop for OwnedServe {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let dir = project("held-job", "nika: held-job\n", &[]);
+    std::fs::create_dir_all(dir.join("workflows/held")).expect("the workflow's folder");
+    std::fs::write(dir.join("workflows/held/pinning.nika"), PINNING).expect("workflow file");
+    secure_token(&dir);
+    let (child, address) = serve_on_its_own_port(&dir, &[], &[]);
+    let mut serve = OwnedServe(Some(child));
+    let job = r#"{"workflow":"workflows/held/pinning.nika"}"#;
+    let (status, _, admitted) = http(
+        &address,
+        &format!(
+            "POST /v1/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nIdempotency-Key: held-job-1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{job}",
+            job.len()
+        ),
+    );
+    assert_eq!(status, 202, "{admitted}");
+    let admitted: serde_json::Value = serde_json::from_str(&admitted).expect("admission body");
+    let id = admitted["id"].as_str().expect("job id").to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let settled = loop {
+        let (status, _, body) = http(
+            &address,
+            &format!(
+                "GET /v1/jobs/{id} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(status, 200, "{body}");
+        let record: serde_json::Value = serde_json::from_str(&body).expect("job body");
+        if record["status"] != "queued" && record["status"] != "running" {
+            break record;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job never settled: {record}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let mut child = serve.0.take().expect("owned serve");
+    assert_eq!(terminate(&mut child), Some(0));
+    assert_eq!(settled["status"], "failed", "{settled}");
+    assert!(
+        dir.join("workflows/held/nika.yaml").is_file(),
+        "the run created it: {settled}"
+    );
+    let flows = std::fs::canonicalize(dir.join("workflows/held")).expect("canonical folder");
+    let key = nika_event::source_id::sha256_hex(flows.as_os_str().as_encoded_bytes());
+    let home = std::fs::canonicalize(dir.join("home")).expect("canonical home");
+    let record = home.join(".nika/guard").join(key).join("held.json");
+    let record = std::fs::read_to_string(&record).expect("the hold under the server's home");
+    let record: serde_json::Value = serde_json::from_str(&record).expect("JSON");
+    assert_eq!(record["root"], flows.display().to_string());
+    assert_eq!(record["held"]["nika.yaml"]["kind"], "file");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -287,8 +287,8 @@ fn closer_line(code: &str) -> &'static str {
     }
 }
 
-/// ADR-157 · what check refuses for a credential store, what the run refuses again, and that the
-/// rule does not confine a harness seat.
+/// ADR-157 · what check refuses for a credential store, what the run refuses again, that the
+/// rule does not confine a harness seat, and that no workflow writes the engine's own folder.
 const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credential store the workflow names. A \
          binding needs a `permits.net.http` entry equal to the connection's host (the bare `*` \
          does not count), and only the root workflow binds one: a child workflow's connection \
@@ -299,7 +299,11 @@ const AUTH_STORE_CLOSER: &str = "`nika check` refuses the binding and a credenti
          MCP server or a harness seat beside a `file` credential, before the prologue or the \
          call. A remote MCP server runs in no local jail and does not count; a glob that may \
          reach a stdio server does. A harness seat runs as the user; this rule does not \
-         confine it.";
+         confine it. No workflow writes `~/.nika`, the engine's own folder in the home: a \
+         `permits.fs.write` grant whose folder holds it, is it or sits inside it is refused, by \
+         `nika check` as written and again by the RUN at its canonical places (`~/.nika`, and \
+         the folder it names when it is a link). While that link names its folder through a \
+         further link, the RUN refuses every write grant.";
 
 /// The closer of a class check cannot raise, or raises only in part: the run's verdict, never
 /// « `nika check` catches this ».
@@ -408,17 +412,24 @@ fn mcp_pin_help(code: &str) -> Option<String> {
         "NIKA-MCP-005" => (
             "process_error",
             "the OS sandbox could not confine the MCP server's process (the mechanism is \
-             missing, or the project path cannot be confined): the server was not started, and \
-             running it unconfined is never the fallback",
+             missing, the project path cannot be confined, or the project folder holds \
+             `~/.nika`, the engine's own folder in the home, or sits inside it, which would put \
+             that folder inside the server's boundary, or `~/.nika` is a link that names its \
+             folder through a further link): the server was not started, and running it \
+             unconfined is never the fallback",
             "check that the platform sandbox is present (`sandbox-exec` on macOS, `bwrap` on \
-             Linux, as `nika doctor` names it) and that the project path can be confined, then \
-             retry",
+             Linux, as `nika doctor` names it) and that the project path can be confined, and \
+             run from a project folder that leaves `~/.nika` out, with `~/.nika` naming its \
+             folder directly, then retry",
         ),
         "NIKA-MCP-006" => (
             "security_error",
             "the run named an MCP tool that is not approved: its server is declared in \
-             `.nika/mcp_servers.json` but was never approved, or the tool is outside the set \
-             it was approved with; the server was not started",
+             `.nika/mcp_servers.json` but was never approved, the tool is outside the set it \
+             was approved with, or the approval recorded for this project under the operator's \
+             home no longer holds (none was recorded, the server's entry in \
+             `.nika/mcp_servers.json` or `.nika/mcp_pins.json` changed since, or anything else \
+             in either file did, which refuses every server); the server was not started",
             "review the server's tools and approve them: `nika mcp approve <server>` (again, \
              when the server now serves the tool); `nika check` names each unapproved call in \
              its `[mcp-pins]` hint",
@@ -1104,6 +1115,9 @@ mod tests {
             "stdio MCP server",
             "exec:",
             "A harness seat runs as the user; this rule does not confine it.",
+            "No workflow writes `~/.nika`, the engine's own folder in the home",
+            "While that link names its folder through a further link, the RUN refuses every \
+             write grant.",
         ] {
             let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
             let text = store.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1635,7 +1649,13 @@ mod tests {
             ("NIKA-MCP-003", "NIKA-MCP-003", "nika mcp approve"),
             ("NIKA-MCP-004", "NIKA-MCP-004", "nika mcp approve"),
             ("NIKA-MCP-005", "NIKA-MCP-005", "sandbox"),
+            (
+                "NIKA-MCP-005",
+                "NIKA-MCP-005",
+                "a project folder that leaves `~/.nika` out",
+            ),
             ("NIKA-MCP-006", "NIKA-MCP-006", "nika mcp approve"),
+            ("NIKA-MCP-006", "NIKA-MCP-006", "which refuses every server"),
             ("MCP-006", "NIKA-MCP-006", "nika mcp approve"),
             (
                 "NIKA-MCP-007",

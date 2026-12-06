@@ -6,7 +6,7 @@ date: "2026-12-03"
 phase: ""
 deciders: ["@ThibautMelen"]
 tags: ["security", "secrets", "information-flow", "fetch", "http", "project", "connections", "trifecta"]
-affects_crates: ["nika-vocab", "nika-schema", "nika-check", "nika-cap", "nika-builtin", "nika-http", "nika-kernel-core", "nika-runtime", "nika-runtime-laws", "nika-error", "nika-catalog", "nika-pack"]
+affects_crates: ["nika-vocab", "nika-schema", "nika-check", "nika-cap", "nika-builtin", "nika-http", "nika-kernel-core", "nika-runtime", "nika-runtime-laws", "nika-error", "nika-catalog", "nika-pack", "nika-exec-runner", "nika-sandbox-seatbelt", "nika-sandbox-landlock", "nika-mcp", "nika-service-execution", "nika-cli", "nika-cli-host"]
 affects_layers: []
 supersedes: []
 superseded_by: []
@@ -17,7 +17,7 @@ amends: []
 fci: []
 inv: []
 shadow_zones: []
-nika_codes: ["NIKA-SEC-004", "NIKA-SEC-006", "NIKA-SEC-007", "NIKA-SEC-009"]
+nika_codes: ["NIKA-SEC-004", "NIKA-SEC-006", "NIKA-SEC-007", "NIKA-SEC-009", "NIKA-AUTH-012", "NIKA-1713", "NIKA-MCP-005", "NIKA-MCP-006"]
 timeline: "v0.127"
 follow_ups: ["ADR-158: a remote MCP server authenticates through a connection's `mcp` presentation", "a connection for a workflow run outside a project", "credentials carried in a query parameter", "OAuth connections that mint and refresh their own token"]
 ---
@@ -447,34 +447,89 @@ credential. Each is closed, and the spec says the same:
 - **The fix line names both remedies.** When a broad grant covers a `file` credential, the
   `NIKA-AUTH-012` fix line offers a narrower grant that leaves the credential's folder out, or
   `source: env`.
-- **No run rewrites the project file that declares the connections.** A run allowed to write
-  it could drop a connection, or grant a workflow its credential, and the next run would pass
-  check. So every project file that declares a connection, the governing one and each one in
-  the union, is withheld from writing as the credential stores are from reading. At check, a
-  `permits.fs.write` grant that covers the governing project file or one above it that declares
-  a connection (discovery records those), as a builtin writes or as an `exec:` jail binds, is
-  refused with `NIKA-AUTH-012` at the grant, one finding per file; its fix names a narrower
-  grant. At run, a builtin write that reaches any of those files, by canonical path or by device
-  and inode, is refused, and a run whose `exec:` jail would bind a folder holding one writable
-  is refused before any spawn. A new project file would govern the next run of a workflow below
-  it, so while the project declares connections a file builtin writes or creates no file named
-  as a project file (any name discovery reads, in any letter case), existing or not. A read grant
-  over them stays allowed. Three writers are not narrowed around the project file: a stdio MCP
-  server's write grant over the project folder; an `exec:` jail over a folder below the project,
-  which can create a new project file there or rewrite a nested one that declares nothing; and a
-  harness seat, which is not confined. `nika check` prints the origin each connection reaches
-  before the run. The name rule folds letter case, Unicode included. `nika:write` and
-  `nika:edit` also judge a written file by its name and its identity beside the project file,
-  in every project: a file named `nika.yaml`, or `.nika/mcp_servers.json` or
-  `.nika/mcp_pins.json`, in any letter case and with trailing dots and spaces left out, is
-  refused by its name before any write. The write lands in its folder's canonical path, and a
-  file that is, by device and inode, the project file of that folder, an MCP file of a `.nika`
-  folder or, while the project declares connections, a file withheld from writing or a
-  connection's credential file is refused before the write; a file such a write created is
-  removed while its path still opens it. The non-blocking open of a project file uses the flag
+- **No run rewrites the project file that declares the connections.** Every project file that
+  declares a connection, the governing one and each one in the union, is withheld from writing as
+  the credential stores are from reading. At check, a `permits.fs.write` grant that covers the
+  governing project file or one above it that declares a connection (discovery records those), as
+  a builtin writes or as an `exec:` jail binds, is refused with `NIKA-AUTH-012` at the grant, one
+  finding per file; its fix names a narrower grant. At run, a builtin write that reaches any of
+  those files, by canonical path or by device and inode, is refused, and a run whose `exec:` jail
+  would bind a folder holding one writable is refused before any spawn. While the project
+  declares connections, a file builtin writes or creates no file named as a project file (any
+  name discovery reads, in any letter case), existing or not. A read grant over them stays
+  allowed. `nika check` prints the origin each connection reaches before the run. The name rule
+  folds letter case, Unicode included. The non-blocking open of a project file uses the flag
   value of the targets Nika ships (Linux on x86_64 and aarch64, macOS) and of the other targets
   the code names; on any other target the file's type is still judged before and after the
   open, but a FIFO swapped in between would block the open there.
+
+The project file and the MCP state files (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`), in
+every project (amended on 6 December 2026):
+
+- **Child grants are judged at check.** `nika check` judges each child workflow's `permits.fs`
+  against the root project's connection files with the root's rules: a grant over a
+  connection's credential file, a `permits.fs.write` grant over a project file that declares
+  connections or over the project's MCP state files, and, while a connection reads the
+  environment, the grant of a child that runs an `exec:` whose jail would bind `/proc` are
+  refused (`NIKA-AUTH-012`) at `permits.fs.read of <child>` or `permits.fs.write of <child>`.
+- **Builtin writes are judged by name and by node.** `nika:write` and `nika:edit` refuse, before
+  any write, a file named `nika.yaml`, or `.nika/mcp_servers.json` or `.nika/mcp_pins.json`, in
+  any letter case and with trailing dots and spaces left out. The write lands in its folder's
+  canonical path, and a file that is, by device and inode, the project file of that folder, an
+  MCP state file of a `.nika` folder or, while the project declares connections, a file
+  withheld from writing or a connection's credential file is refused before the write; a file
+  such a write created is removed while its path still opens it.
+- **The jails hold them.** Whatever its write grants cover, an `exec:` task or a stdio MCP
+  server is denied the run root's `nika.yaml`, its `.nika` folder and the MCP state files in it;
+  an `exec:` task is denied the same entries at the top of each write grant and in each folder
+  above the run root that a write grant covers. On macOS none of these files can be written,
+  created, removed or renamed, and the `.nika` folder can be neither created, removed nor
+  renamed. On Linux each of these files that exists when the task or server starts is
+  read-only, and each of these folders that exists then stays in place.
+- **A run reads them again at its terminal.** As it starts, a run reads the project file in
+  every folder up from each root it reads against, the MCP state files at each root and beside
+  each project file found, and the project file and the MCP state files at the top of each
+  folder its write grants bind. It reads them again at its terminal (its close, a pause, a
+  budget stop or an operator's stop), once its MCP sessions have ended. A file created, removed,
+  rewritten, replaced, given another hard link or no longer readable in between fails the run
+  with `NIKA-1713` (cause `refused`), and that run does not resume.
+- **A server is reached only while its approval is on record.** `nika mcp approve <server>`
+  records, owner-only under `~/.nika/guard/<SHA-256 of the canonical project root>/`, the
+  server's entries in both MCP state files, the rest of both files and each file's node, and
+  only while `.nika/mcp_servers.json` still holds the text it read before asking. A run reaches
+  a server only while all of these still match; otherwise its call is refused with
+  `NIKA-MCP-006` before any process starts or any request leaves. A change to the server's entry
+  refuses that server; any other change refuses every server, as do a guard folder that cannot
+  be read and a home that is not known.
+- **A project file a refused run changed stays held.** When a run is refused with `NIKA-1713`
+  and a project file it guards holds content at its terminal (created, rewritten, replaced or
+  given another hard link), the run records it in the guard folder of the folder that holds it.
+  While it holds that content, every run that guards it is refused with `NIKA-1713` before any
+  event. Other content lifts the hold only in a plain file of its own: one name, no symbolic
+  link. While the guard folder cannot be read, a run whose project file holds content is
+  refused.
+- **No workflow writes `~/.nika`.** A `permits.fs.write` grant whose folder is `~/.nika`, holds
+  it or lies inside it is refused with `NIKA-AUTH-012`, by `nika check` as written and again at
+  run, where the grant's folder is read at its canonical place and with its `..` folded, in any
+  letter case, against each place of `~/.nika`: `~/.nika` itself and the folder a symbolic link
+  there names. The engine follows that one link and none past it or below it. While the link
+  names its folder through a further link, every write grant and every stdio MCP server is
+  refused, and no guard record is read or written.
+- **No stdio MCP server at or around `~/.nika`.** A stdio MCP server whose canonical project
+  folder holds `~/.nika`, at either of its places, is it or lies inside it is not started
+  (`NIKA-MCP-005`), whatever backend or waiver the sandbox policy finds.
+- **One home.** A door (`nika run`, `nika serve`, the service driver) passes the operator's home
+  once; the exec jail, `NIKA-AUTH-012`, `NIKA-MCP-005`, the approvals and the holds read that
+  home. With no home known, no hold is kept and every MCP server is refused (`NIKA-MCP-006`).
+
+Their limits:
+
+- **A library runtime with no guard home keeps no ledger.** It reads no approval and keeps no
+  hold; its MCP plane judges by the pins alone, its stdio connector judges no project folder
+  against a home, and its `NIKA-AUTH-012` reads an absolute `HOME`.
+- **The `~/.nika` rule follows only the links on `~/.nika`'s own path.** A link elsewhere is
+  not followed by the rule.
+- **A harness seat runs as the user, unconfined** (§10): none of these rules narrows it.
 
 ## Consequences
 

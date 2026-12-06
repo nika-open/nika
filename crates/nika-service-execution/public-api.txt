@@ -1575,6 +1575,7 @@ pub fn nika_service_execution::ServiceExecutionDriver::compose_with_config(&self
 pub async fn nika_service_execution::ServiceExecutionDriver::execute(&self, options: nika_service_execution::ServiceExecutionOptions) -> core::result::Result<nika_service_execution::ServiceExecutionResult, nika_runtime_laws::sandbox_select::ComposeError>
 pub const fn nika_service_execution::ServiceExecutionDriver::execution_id(&self) -> nika_types::id::ExecutionId
 pub fn nika_service_execution::ServiceExecutionDriver::for_local_interface(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
+pub const fn nika_service_execution::ServiceExecutionDriver::guard_home(&self) -> core::option::Option<&nika_runtime::guard_ledger::GuardHome>
 pub fn nika_service_execution::ServiceExecutionDriver::new(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
 pub const fn nika_service_execution::ServiceExecutionDriver::report(&self) -> &nika_check::CheckReport
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>) -> nika_providers::plan::ExecutionAccessPlan
@@ -1582,6 +1583,7 @@ pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan_over(
 pub fn nika_service_execution::ServiceExecutionDriver::root_source(&self) -> &str
 pub const fn nika_service_execution::ServiceExecutionDriver::skills(&self) -> &nika_schema::skill::ResolvedSkills
 pub fn nika_service_execution::ServiceExecutionDriver::with_child_trace_factory(self, factory: alloc::sync::Arc<dyn nika_service_execution::ChildTraceFactory>) -> Self
+pub fn nika_service_execution::ServiceExecutionDriver::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 pub fn nika_service_execution::ServiceExecutionDriver::with_task_scope(self, target: core::option::Option<&str>) -> core::result::Result<Self, alloc::string::String>
 pub fn nika_service_execution::ServiceExecutionDriver::withholding_around(self, roots: &[&std::path::Path]) -> Self
 pub const fn nika_service_execution::ServiceExecutionDriver::workflow(&self) -> &nika_schema::raw::workflow::RawWorkflow

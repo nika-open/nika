@@ -62,6 +62,7 @@ mod dispatch;
 mod emit_items;
 mod emit_task;
 mod guard;
+pub mod guard_ledger;
 pub(crate) mod harness_seat;
 mod ledger;
 #[cfg(test)]
@@ -291,6 +292,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// The project and MCP files no run may change ([`Self::with_guarded_roots`]): set on a
     /// door's root run only. `None` guards nothing.
     guard: Option<guard::GuardedFiles>,
+    /// Where a refused run holds a changed project file, and where a run finds one held
+    /// ([`Self::with_guard_home`]): set by a door on its runs. `None` keeps no hold.
+    guard_home: Option<guard_ledger::GuardHome>,
     /// Operator-supplied `vars:` values (`nika run --var key=value` · F4)
     /// — merged OVER the envelope defaults at run start, so an override
     /// wins and a `required: true` var without a default becomes
@@ -457,6 +461,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             connections: connections::ConnectionMap::not_read(),
             withheld: connections::WithheldStores::default(),
             guard: None,
+            guard_home: None,
             var_overrides: BTreeMap::new(),
             input_origins: BTreeMap::new(),
             resume_plan: resume::ResumePlan::new(),
@@ -714,6 +719,31 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     pub fn with_guarded_roots(mut self, roots: &[&std::path::Path]) -> Self {
         self.guard = Some(guard::GuardedFiles::around(roots));
         self
+    }
+
+    /// The operator's home, where each project keeps its guard folder (`~/.nika/guard`): a run
+    /// refused because a project file (`nika.yaml`) it guards changed (`NIKA-1713`) holds that
+    /// file as its terminal found it, when it holds content, and a later run with guarded roots
+    /// does not start while the file still holds that content (`NIKA-1713` before any event).
+    /// Other content in a plain file of its own lifts the hold. Only a runtime that also guards
+    /// roots ([`Self::with_guarded_roots`], a door's root run) keeps and reads holds. The exec
+    /// jail binds `~/` from this home, and write grants are judged against its `~/.nika`
+    /// (`NIKA-AUTH-012`); a runtime given none (a library embedding) reads `HOME` for both.
+    #[must_use]
+    pub fn with_guard_home(mut self, home: Option<guard_ledger::GuardHome>) -> Self {
+        self.guard_home = home;
+        self
+    }
+
+    /// The operator's home: the one the door passed ([`Self::with_guard_home`]), so the exec
+    /// jail, the write grants' refusal (`NIKA-AUTH-012`) and the holds read one home; a runtime
+    /// given none reads an absolute `HOME`.
+    pub(crate) fn operator_home(&self) -> Option<String> {
+        if let Some(home) = &self.guard_home {
+            return Some(home.path().display().to_string());
+        }
+        #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
+        std::env::var("HOME").ok().filter(|h| h.starts_with('/'))
     }
 
     /// Inject operator-supplied `vars:` values (`nika run --var key=value`
@@ -1104,6 +1134,8 @@ where
     /// breach's code. Every terminal frame (the close · a pause · a budget
     /// stop · an operator's stop) settles the same code instead when a
     /// guarded file changed: the outcome is `Ok`, its settlement refused.
+    /// The same error before any event when a project file is still as a
+    /// refused run held it ([`Self::with_guard_home`]).
     pub async fn run(
         &self,
         wf: &RawWorkflow,
@@ -1113,6 +1145,12 @@ where
     ) -> Result<RunOutcome, RuntimeError> {
         // The project and MCP files the run starts with, read before anything of it runs.
         let sealed = self.seal_guarded(wf);
+        // A project file still as a refused run held it: no event, nothing bound.
+        if let Some(refused) =
+            (self.guard_home.as_ref()).and_then(|home| guard_ledger::held_refusal(home, &sealed))
+        {
+            return Err(refused);
+        }
         // The MCP plane reaches remote servers under this run's own boundary, lent afresh by
         // every run, and withdrawn when it ends.
         self.invoke.bind_mcp_run(self.mcp_scope.clone());
@@ -1155,7 +1193,11 @@ where
         }
         // `run` ends the sessions once more, which finds none.
         self.invoke.end_mcp_run().await;
-        sealed.refusal(ended_with)
+        let breaches = sealed.breaches();
+        let refusal = sealed.refusal_of(&breaches, ended_with)?;
+        // Each changed project file that holds content is held for the runs after this one.
+        let home = self.guard_home.as_ref();
+        Some(guard_ledger::hold(home, sealed, &breaches, refusal))
     }
 
     /// The root and the operator home the exec jail binds from (`exec_sandbox_spec`).
@@ -1163,9 +1205,7 @@ where
         let root = (self.config.sandbox_root.clone())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
-        #[allow(clippy::disallowed_methods)] // the operator's home, as the exec jail reads it
-        let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
-        (root, home)
+        (root, self.operator_home())
     }
 
     async fn run_admitted(
@@ -1282,8 +1322,9 @@ where
     /// workflow's secrets, the connections' credentials, and the task each connection is bound
     /// for. Before any of them resolves, a reach to a connection's credential store is refused
     /// (ADR-157): a declared secret that is a store, an `exec:` jail that binds a credential
-    /// file, a stdio MCP server beside one; then each opened `file` secret is judged again on
-    /// its handle. A secret that does not resolve stays unbound and fails closed.
+    /// file, a write grant that reaches the engine's own folder in the home, a stdio MCP server
+    /// beside a credential file; then each opened `file` secret is judged again on its handle. A
+    /// secret that does not resolve stays unbound and fails closed.
     #[allow(clippy::type_complexity)] // three named maps, each consumed by name at the call site
     fn held_values(
         &self,
@@ -1302,6 +1343,13 @@ where
         // The root and the home the exec jail itself binds from (`exec_sandbox_spec`).
         let (jail_root, home) = self.jail_root();
         connections::refuse_jail_reach(wf, &self.withheld, &jail_root, home.as_deref())?;
+        // No grant reaches the engine's own folder in the home, at any of its places, whatever
+        // task would write.
+        let engine_home = (self.guard_home.clone()).or_else(|| {
+            (home.as_deref())
+                .and_then(|home| guard_ledger::GuardHome::at(std::path::Path::new(home)))
+        });
+        connections::refuse_engine_folder_write(wf, &jail_root, engine_home.as_ref())?;
         // A remote MCP server runs in no local jail. The plane tells one apart by its registry
         // entry's transport (`url`), as the check does; a server it cannot read counts, failing
         // closed.

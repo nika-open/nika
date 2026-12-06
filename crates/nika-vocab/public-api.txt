@@ -1406,6 +1406,7 @@ pub fn nika_vocab::project::discover(start: &std::path::Path) -> core::result::R
 pub fn nika_vocab::project::discover_for_folder(folder: &std::path::Path) -> core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::discover_from_cwd() -> core::result::Result<core::option::Option<(std::path::PathBuf, nika_vocab::project::Project)>, nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::discover_reachable(start: &std::path::Path) -> core::result::Result<nika_vocab::project::Discovery, nika_vocab::project::ProjectError>
+pub fn nika_vocab::project::engine_folder_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::env_reaches(map: &nika_vocab::project::ConnectionMap, names: &[alloc::string::String], child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::folded_grants(permits: &nika_cap::permits::Permits, home: core::option::Option<&str>) -> nika_cap::permits::Permits
 pub fn nika_vocab::project::grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>

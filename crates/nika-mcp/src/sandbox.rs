@@ -32,7 +32,9 @@
 //!   macOS none of these files can be written, created, removed or renamed,
 //!   and the `.nika` folder can be neither created, removed nor renamed; on
 //!   Linux each of these files that exists when the server starts is
-//!   read-only and an existing `.nika` folder stays in place.
+//!   read-only and an existing `.nika` folder stays in place. A project
+//!   folder that holds the operator's `~/.nika`, at any of its places, or
+//!   sits inside it starts no server (`refuse_home_root`, NIKA-MCP-005).
 //! - **Network** — the registry's per-server `network` field maps onto the
 //!   kernel's [`NetPolicy`] tri-state verbatim: ABSENT is
 //!   [`NetPolicy::Deny`] (a local MCP server needs no network — fail-closed),
@@ -54,6 +56,7 @@ use std::sync::Arc;
 
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{NetPolicy, SandboxSpec};
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::sandbox_select::{SandboxPolicy, SandboxVerdict, mcp_server_verdict};
 
 use crate::client::McpServerConfig;
@@ -94,6 +97,56 @@ pub(crate) fn admit_spawn(
             })
         }
     }
+}
+
+/// The connect's refusal of a server whose boundary would reach the engine's
+/// own folder in the operator's `home` (NIKA-MCP-005), before any process
+/// starts: a stdio server writes anywhere under its project folder, and no
+/// server writes `~/.nika`. The canonical `project_dir` is refused when it
+/// holds `~/.nika`, at any of its places ([`GuardHome::engine_places`]: the
+/// home or a folder above it, the folder a link at `~/.nika` names or one
+/// above that), is it, or sits inside it, compared in any letter case. A
+/// `~/.nika` whose places cannot be told (a link that leads through a further
+/// link) refuses every server. `None` (the home is not known) refuses nothing
+/// here.
+///
+/// # Errors
+///
+/// [`PinError::Sandbox`] when the project folder reaches `~/.nika`, or the
+/// places of `~/.nika` cannot be told.
+pub(crate) fn refuse_home_root(
+    server: &str,
+    project_dir: &Path,
+    home: Option<&GuardHome>,
+) -> Result<(), PinError> {
+    let Some(home) = home else {
+        return Ok(());
+    };
+    let root = anchor(project_dir).to_lowercase();
+    let root = Path::new(&root);
+    let places = home.engine_places().map_err(|error| PinError::Sandbox {
+        server: server.to_owned(),
+        why: format!(
+            "its project folder cannot be judged against `~/.nika`, the engine's own folder in \
+             the home: {} · fix `~/.nika`, then start it again",
+            home.said(&error)
+        ),
+    })?;
+    let reaches = places.iter().any(|engine| {
+        let engine = lexically_normalize(engine).to_lowercase();
+        let engine = Path::new(&engine);
+        engine.starts_with(root) || root.starts_with(engine)
+    });
+    if !reaches {
+        return Ok(());
+    }
+    Err(PinError::Sandbox {
+        server: server.to_owned(),
+        why: "its project folder holds `~/.nika`, the engine's own folder in the home, or sits \
+              inside it, so its boundary would reach a folder no server writes · start it from \
+              a project folder that leaves `~/.nika` out"
+            .to_owned(),
+    })
 }
 
 /// The one-line sandbox mode note printed on every connect/verify —
@@ -1006,5 +1059,126 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
             "noop"
         };
         assert_eq!(platform_sandbox().backend(), expected);
+    }
+
+    /// A project folder that holds `~/.nika` (the home, a folder above it), or sits inside it,
+    /// starts no server (NIKA-MCP-005); one inside the home, or beside it, does. No known home
+    /// refuses nothing here.
+    #[test]
+    fn a_project_folder_reaching_the_engine_folder_starts_no_server() {
+        let base = std::env::temp_dir().join(format!("nika-mcp-home-root-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("users/op/work/proj")).unwrap();
+        std::fs::create_dir_all(base.join("users/op/.nika/guard")).unwrap();
+        std::fs::create_dir_all(base.join("users/other")).unwrap();
+        let home = std::fs::canonicalize(base.join("users/op")).unwrap();
+        let guard = GuardHome::at(&home).unwrap();
+        let parent = home.parent().unwrap().to_path_buf();
+        for refused in [
+            home.clone(),
+            home.join("work/.."),
+            parent,
+            PathBuf::from("/"),
+            home.join(".nika"),
+            home.join(".nika/guard"),
+        ] {
+            let err = refuse_home_root("srv", &refused, Some(&guard)).unwrap_err();
+            assert_eq!(err.code(), Some("NIKA-MCP-005"), "{}", refused.display());
+            assert_eq!(err, reached("srv"), "{}", refused.display());
+        }
+        for admitted in [home.join("work/proj"), base.join("users/other")] {
+            assert_eq!(
+                refuse_home_root("srv", &admitted, Some(&guard)),
+                Ok(()),
+                "{}",
+                admitted.display()
+            );
+        }
+        assert_eq!(refuse_home_root("srv", Path::new("/"), None), Ok(()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The refusal of a server whose project folder reaches `~/.nika`.
+    fn reached(server: &str) -> PinError {
+        PinError::Sandbox {
+            server: server.to_owned(),
+            why: "its project folder holds `~/.nika`, the engine's own folder in the home, or \
+                  sits inside it, so its boundary would reach a folder no server writes · start \
+                  it from a project folder that leaves `~/.nika` out"
+                .to_owned(),
+        }
+    }
+
+    /// `~/.nika` a link to a folder elsewhere: a project folder holding that folder, or inside
+    /// it, starts no server either; one beside it does.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_folder_reaching_where_the_engine_folder_links_starts_no_server() {
+        let base = std::env::temp_dir().join(format!("nika-mcp-home-link-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("home")).unwrap();
+        std::fs::create_dir_all(base.join("data/nika/guard")).unwrap();
+        std::fs::create_dir_all(base.join("data/beside")).unwrap();
+        let base = std::fs::canonicalize(&base).unwrap();
+        std::os::unix::fs::symlink(base.join("data/nika"), base.join("home/.nika")).unwrap();
+        let guard = GuardHome::at(&base.join("home")).unwrap();
+        for refused in [
+            base.join("data"),
+            base.join("data/nika"),
+            base.join("data/nika/guard"),
+        ] {
+            let err = refuse_home_root("srv", &refused, Some(&guard)).unwrap_err();
+            assert_eq!(err, reached("srv"), "{}", refused.display());
+        }
+        assert_eq!(
+            refuse_home_root("srv", &base.join("data/beside"), Some(&guard)),
+            Ok(())
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `~/.nika` a link whose folder is named through a further link: no place of the engine's
+    /// folder can be told, so no server starts, from any project folder.
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_folder_link_through_a_further_link_starts_no_server() {
+        let base = std::env::temp_dir().join(format!("nika-mcp-home-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for folder in ["home", "real/nika", "data", "work"] {
+            std::fs::create_dir_all(base.join(folder)).unwrap();
+        }
+        let base = std::fs::canonicalize(&base).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("data/cfg")).unwrap();
+        std::os::unix::fs::symlink(base.join("data/cfg/nika"), base.join("home/.nika")).unwrap();
+        let guard = GuardHome::at(&base.join("home")).unwrap();
+        let b = base.display();
+        let refused = PinError::Sandbox {
+            server: "srv".to_owned(),
+            why: format!(
+                "its project folder cannot be judged against `~/.nika`, the engine's own folder \
+                 in the home: `~/.nika` is a symbolic link to `{b}/data/cfg/nika`, which \
+                 resolves through a further link to `{b}/real/nika`: the engine follows the one \
+                 link at `~/.nika` and none past it, so it must name `{b}/real/nika` itself · fix \
+                 `~/.nika`, then start it again"
+            ),
+        };
+        assert_eq!(
+            refuse_home_root("srv", &base.join("work"), Some(&guard)),
+            Err(refused)
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A project folder that is a link to the home starts no server: it is judged where it
+    /// resolves.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_folder_linked_to_the_home_starts_no_server() {
+        let base = std::env::temp_dir().join(format!("nika-mcp-home-alias-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("home")).unwrap();
+        let base = std::fs::canonicalize(&base).unwrap();
+        std::os::unix::fs::symlink(base.join("home"), base.join("project")).unwrap();
+        let guard = GuardHome::at(&base.join("home")).unwrap();
+        let err = refuse_home_root("srv", &base.join("project"), Some(&guard)).unwrap_err();
+        assert_eq!(err, reached("srv"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

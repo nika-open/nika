@@ -18,7 +18,7 @@
   time alone is no change, nor the same bytes saved again under the name;
   a larger file is also judged by its size and by when its status last
   changed. A name whose content could be read neither time, such as a
-  link that names nothing, changes only when the link itself does.
+  link that names nothing, changes only when its own node does.
   Review the change, then start a new run. `Runtime` gains
   `with_guarded_roots`; a child's change to a file the root run guards
   fails the root run.

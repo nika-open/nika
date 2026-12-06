@@ -215,7 +215,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        MAX_FOLDER_READS, MAX_NAMED_WALKS, Reach, Unstarted, Walked, Walks, off_the_executor,
+        FOLDER_READS, MAX_FOLDER_READS, MAX_NAMED_WALKS, NAMED_WALKS, Reach, Unstarted, Walked,
+        Walks, off_the_executor,
     };
 
     /// A read of `reach` that `walks` runs and that never answers until the returned sender is
@@ -293,9 +294,8 @@ mod tests {
             assert_eq!(next, Walked::Skipped(Unstarted::Stalled));
             assert!(!started, "no read started");
         }
-        // Each late read costs one deadline; a third would add another.
-        let waited = start.elapsed();
-        assert!(waited >= idle * 2 && waited < idle * 3, "waited {waited:?}");
+        // Each late read costs one deadline, exactly, under the paused clock.
+        assert_eq!(start.elapsed(), idle * 2);
         drop((release_named, release_folder));
     }
 
@@ -373,6 +373,24 @@ mod tests {
             off_the_executor(&LIVE, 1, idle, || 3).await,
             Walked::Done(3)
         );
+    }
+
+    /// Each kind is counted in its own count and bounded by its own bound: the folder reads by
+    /// the 16 folder reads, the walks of named paths by the 48 walks.
+    #[test]
+    fn each_kind_has_its_own_count_and_bound() {
+        let (folder, folder_max) = Reach::Folder.count();
+        let (named, named_max) = Reach::Named.count();
+        assert!(
+            std::ptr::eq(folder, &raw const FOLDER_READS),
+            "the folder reads are counted in their own count"
+        );
+        assert!(
+            std::ptr::eq(named, &raw const NAMED_WALKS),
+            "the walks of named paths are counted in their own count"
+        );
+        assert_eq!((folder_max, named_max), (MAX_FOLDER_READS, MAX_NAMED_WALKS));
+        assert_eq!((folder_max, named_max), (16, 48));
     }
 
     /// The two bounds hold 64 read threads in all, and the words of a walk not started name

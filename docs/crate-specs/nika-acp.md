@@ -383,7 +383,8 @@ keys cannot drift.
   A walk that cannot complete (a loop, an unreadable component), that does not
   answer within the session's idle deadline, or that is not started (a
   session's reads, below) yields a `<unresolved>` location no grant admits,
-  its marker naming why: the ask pauses, never judged on the raw `..` text. The lexical fold only names the displayed location;
+  its marker naming why: the ask pauses, never judged on the raw `..` text. The
+  lexical fold only names the displayed location;
 - a command is judged by its argv program against `permits.exec`; a shell-string
   command (codex-acp, claude-agent-acp) or an ask with no `rawInput` (gemini-cli)
   is admitted only by `exec: true` (the shell-form law's bridge twin);

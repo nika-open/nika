@@ -917,11 +917,38 @@ fn compile_pin(
     }
 }
 
+/// Why a run would refuse a tool the project's pins hold, its approval not on record: the
+/// lookup every check door reads the approval record through (files only).
+fn approval_lookup(root: &std::path::Path, server: &str, tool: &str) -> Option<String> {
+    let home = nika_runtime::guard_ledger::GuardHome::from_env();
+    approval_verdict(root, home.as_ref(), server, tool)
+}
+
+/// [`approval_lookup`] under the operator's home `home` (`None`: not known): a tool the pins hold,
+/// under the registry's identity or a re-pointed one, is asked against the approval record.
+fn approval_verdict(
+    root: &std::path::Path,
+    home: Option<&nika_runtime::guard_ledger::GuardHome>,
+    server: &str,
+    tool: &str,
+) -> Option<String> {
+    use nika_mcp::pin::PinVerdict;
+    match nika_mcp::pin::pinned_tool(root, server, tool) {
+        PinVerdict::Pinned { .. } | PinVerdict::Repointed => {
+            nika_mcp::approvals::unrecorded(root, home, server)
+        }
+        _ => None,
+    }
+}
+
 fn real_main() -> std::process::ExitCode {
     // The pins every compile room judges an `mcp:` step on, read from the project's files and
     // never the server: this binary is the one place that names both crates.
     let _installed =
         nika_onboard::compile::room::install_pin_lookup(std::sync::Arc::new(compile_pin));
+    // The approval record every check door reads, for the same reason.
+    let _approvals =
+        nika_cli_host::oracle::install_approval_lookup(std::sync::Arc::new(approval_lookup));
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     install_jq_pool();
     // RAMS-13 · the full surface on demand: `--help --all` prints the
@@ -1259,6 +1286,99 @@ mod teaching_parity_tests;
 mod tests {
     #![allow(clippy::expect_used)]
     use super::*;
+
+    /// A project whose registry names the stdio server `abench` and whose pins hold its tool
+    /// `find`, with the operator's home beside it; removed on drop.
+    struct ApprovalProject(std::path::PathBuf);
+
+    impl ApprovalProject {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "nika-approval-verdict-{tag}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("project/.nika")).expect("project");
+            std::fs::create_dir_all(dir.join("home")).expect("home");
+            let project = Self(std::fs::canonicalize(&dir).expect("canonical"));
+            let identity = serde_json::json!({"command": "/bin/sh", "args": ["abench.sh"]});
+            let registry = serde_json::json!({"mcp_servers_format": 1,
+                "servers": {"abench": identity.clone()}});
+            let schema = serde_json::json!({"type": "object"});
+            let pin = nika_mcp::pin::McpToolDef::new("find", "Find", schema.clone()).pin_hash();
+            let pins = serde_json::json!({"mcp_pins_format": 1, "servers": {"abench": {
+                "identity": identity, "pinned_at": "2026-12-06T00:00:00Z",
+                "tools": {"find": {"pin": pin, "description": "Find", "inputSchema": schema}}}}});
+            let state = project.root().join(".nika");
+            std::fs::write(state.join("mcp_servers.json"), registry.to_string()).expect("registry");
+            std::fs::write(state.join("mcp_pins.json"), pins.to_string()).expect("pins");
+            project
+        }
+
+        fn root(&self) -> std::path::PathBuf {
+            self.0.join("project")
+        }
+
+        fn home(&self) -> nika_runtime::guard_ledger::GuardHome {
+            nika_runtime::guard_ledger::GuardHome::at(&self.0.join("home")).expect("home")
+        }
+
+        fn verdict(&self, server: &str, tool: &str) -> Option<String> {
+            approval_verdict(&self.root(), Some(&self.home()), server, tool)
+        }
+
+        fn record(&self) {
+            let registry = nika_mcp::client::ServerRegistry::read(&self.root()).expect("registry");
+            nika_mcp::approvals::ApprovalRecorder::open(&self.root(), &self.home(), &registry)
+                .expect("recorder")
+                .record("abench", 1)
+                .expect("recorded");
+        }
+    }
+
+    impl Drop for ApprovalProject {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_pinned_tool_is_refused_until_its_approval_is_on_record() {
+        let project = ApprovalProject::new("record");
+        assert_eq!(
+            project.verdict("abench", "find").as_deref(),
+            Some("no approval of it is on record for this project")
+        );
+        project.record();
+        assert_eq!(project.verdict("abench", "find"), None);
+    }
+
+    /// A server re-pointed after its approval is asked again, and the record says why.
+    #[test]
+    fn a_repointed_server_is_refused_with_why() {
+        let project = ApprovalProject::new("repointed");
+        project.record();
+        let moved = serde_json::json!({"mcp_servers_format": 1,
+            "servers": {"abench": {"command": "/bin/sh", "args": ["other.sh"]}}});
+        std::fs::write(
+            project.root().join(".nika/mcp_servers.json"),
+            moved.to_string(),
+        )
+        .expect("re-pointed");
+        assert_eq!(
+            project.verdict("abench", "find").as_deref(),
+            Some("its entry in `.nika/mcp_servers.json` changed since it was approved")
+        );
+    }
+
+    /// A tool the pins do not hold, or a server the registry does not name, is the static
+    /// scan's own advice: the record is not asked.
+    #[test]
+    fn a_tool_the_pins_do_not_hold_is_not_asked() {
+        let project = ApprovalProject::new("unpinned");
+        assert_eq!(project.verdict("abench", "other"), None);
+        assert_eq!(project.verdict("elsewhere", "find"), None);
+    }
 
     /// The scaffolded AGENTS.md must teach the LIVE clap tree — a verb
     /// the binary ships and the guide never names is a verb a wired

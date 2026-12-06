@@ -262,6 +262,17 @@ pub enum VerbAgentError {
         detail: String,
     },
 
+    /// The route cannot carry the task's `images.draw:` (spec 02 §Harness images, `draw:`):
+    /// its application brings an image channel of its own (`codex` · `antigravity`), so the
+    /// engine serves it no image tool. Spec code `NIKA-INFER-006`; internal number NIKA-465, as
+    /// for any request refused before the first prompt.
+    #[error("the route cannot carry `images.draw`: {detail}")]
+    #[diagnostic(code(nika::verb::agent_draw_route))]
+    DrawRoute {
+        /// The rule that refuses it, and what to do instead.
+        detail: String,
+    },
+
     /// The tool-definition source failed (NIKA-466 · wraps kernel 234).
     #[error("agent tool definitions unavailable: {source}")]
     #[diagnostic(code(nika::verb::agent_tool_defs))]
@@ -490,7 +501,10 @@ impl VerbAgentError {
             | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => *spend = incurred,
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => {}
+            Self::InvalidParam { .. }
+            | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
+            | Self::ToolDefs { .. } => {}
         }
         self
     }
@@ -521,7 +535,10 @@ impl VerbAgentError {
             | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => spend.has_signal().then_some(spend),
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => None,
+            Self::InvalidParam { .. }
+            | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
+            | Self::ToolDefs { .. } => None,
         }
     }
 
@@ -677,7 +694,9 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStopped { .. }
             | Self::HarnessStoppedBeforeTurn { .. } => NIKA_463,
             Self::SchemaValidation { .. } => NIKA_464,
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } => NIKA_465,
+            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::DrawRoute { .. } => {
+                NIKA_465
+            }
             Self::ToolDefs { .. } => NIKA_466,
             Self::Stalled { .. } => NIKA_467,
             Self::SecurityBoundary { .. } => NIKA_468,
@@ -717,7 +736,9 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTokens { .. } => "NIKA-AGENT-002".to_owned(),
             Self::FinalCut { .. } => "NIKA-AGENT-006".to_owned(),
             Self::NoImage { .. } | Self::ImageDelivery { .. } => "NIKA-AGENT-007".to_owned(),
-            Self::ImageType { .. } | Self::VisionRoute { .. } => "NIKA-INFER-006".to_owned(),
+            Self::ImageType { .. } | Self::VisionRoute { .. } | Self::DrawRoute { .. } => {
+                "NIKA-INFER-006".to_owned()
+            }
             Self::McpCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
@@ -756,6 +777,7 @@ impl NikaErrorCode for VerbAgentError {
             | Self::SchemaValidation { .. }
             | Self::InvalidParam { .. }
             | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
             | Self::Stalled { .. }
             | Self::SecurityBoundary { .. }
             | Self::UsageUnmetered { .. }
@@ -826,6 +848,12 @@ mod tests {
             (
                 VerbAgentError::VisionRoute {
                     detail: "the engine's own loop".to_owned(),
+                },
+                465,
+            ),
+            (
+                VerbAgentError::DrawRoute {
+                    detail: "a seat with an image channel of its own".to_owned(),
                 },
                 465,
             ),

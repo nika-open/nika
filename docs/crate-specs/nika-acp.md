@@ -742,3 +742,37 @@ Gate 9 canary = the mock-agent e2e (hermetic) · Gate 10 N/A (no legacy ACP) ·
 admission ceremony full (new crate).
 
 🦋
+
+## 7septies · The engine's image tool (2026-12-05)
+
+`DrawServer` (`draw_server.rs`) implements the kernel's `EngineToolServer`:
+one MCP server per attempt of a task that declares `images.draw:`, Streamable
+HTTP on `127.0.0.1` at a port the system picks, behind a bearer drawn for
+each attempt (two version 4 UUIDs from the system's generator, 244 random
+bits) and compared in constant time (`subtle`). It runs on a thread of its
+own (`nika-draw-server`), on a current-thread runtime of its own with its IO
+and time drivers on, so it serves whatever runtime its caller runs on and
+every start failure is a typed `HarnessError::Session`; a failed start shuts
+that runtime down without waiting. It answers
+one request per connection, read under a 30 s deadline, a 16 KiB head and a
+256 KiB body (a chunked body is refused). In order: a path other than `/mcp`
+is refused `404`, a `Host` or `Origin` other than this loopback port `403`, a
+missing or wrong bearer `401`, a method other than `POST` `405`. It serves
+`initialize`, `ping`, `tools/list` (the one tool, `draw_image`, its input
+schema strict: `prompt` required, `size` `WxH` with edges 16 to 8192 or
+`auto`, `references` 1 to 8 strings, nothing else) and `tools/call`. A call's
+references are judged as session paths on a session read thread
+(`client/walk.rs`); the call then reaches the engine on a bounded lane and
+waits for its answer, which goes back as image content and one line of text,
+or as a tool error stating the rule. A call the engine drops unanswered, or
+one after the attempt ended, is a tool error too. Dropping the session's
+calls closes its stop lane: the accept loop, every connection, the runtime
+and the thread end with it. The bearer is in no rendering, error or answer.
+The crate's Tokio gains `net`, and the crate gains `uuid` and `subtle`
+(workspace dependencies already in the graph) for it.
+
+On an ask about the engine's own tool (`client/mount.rs`), the client answers
+`allow_once` itself and sends `HarnessEvent::EngineToolAllowed` with the ask's
+call id and the tool, before the call's row; the ask never reaches the bridge
+and is never forwarded as a permission or escalation ask. A foreign ask is
+unchanged.

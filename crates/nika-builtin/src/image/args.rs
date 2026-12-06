@@ -48,6 +48,10 @@ pub(crate) struct ImageArgs {
     /// `mode: edit` source image paths (read + permit-gated at run-time ·
     /// empty in generate mode). Capped per provider at parse.
     pub(crate) input_paths: Vec<String>,
+    /// The reference images the engine already read for a seat's `draw_image` call
+    /// ([`nika_types::media::ENGINE_DRAW_ARG`]), `Some` only on a call the engine serves: then
+    /// nothing is written, no image file and no manifest, and the value carries the bytes.
+    pub(crate) engine_draw: Option<Vec<Vec<u8>>>,
     /// `mode: edit` optional mask path (only providers with pixel-mask
     /// support accept it · a mask on an instruction-only provider is a
     /// LOUD refusal, never a silent drop · Vercel #14360).
@@ -100,23 +104,15 @@ pub(crate) fn parse(args: &Args) -> Result<ImageArgs, BuiltinFailure> {
         })?
         .to_owned();
 
-    let output_dir = args
-        .get("output_dir")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|d| !d.is_empty())
-        .ok_or_else(|| {
-            BuiltinFailure::new(
-                C_ARGS,
-                "`output_dir:` (non-empty string) is required — generated assets are \
-                 saved to disk (V1 contract)",
-            )
-        })?
-        .to_owned();
+    let engine_draw = parse_engine_draw(args)?;
+    let output_dir = parse_output_dir(args, engine_draw.is_some())?;
 
     let (provider, model) = resolve_provider_model(args, &mut warnings)?;
 
-    let (mode, input_paths, mask_path) = parse_edit(args, provider)?;
+    let (mode, input_paths, mask_path) = match &engine_draw {
+        Some(references) => engine_draw_mode(provider, references.len())?,
+        None => parse_edit(args, provider)?,
+    };
 
     if provider == Provider::Openai && prompt.chars().count() > OPENAI_MAX_PROMPT_CHARS {
         return Err(BuiltinFailure::new(
@@ -140,7 +136,7 @@ pub(crate) fn parse(args: &Args) -> Result<ImageArgs, BuiltinFailure> {
     let provider_options = parse_provider_options(args, provider, &mut warnings)?;
     let timeout = parse_timeout(args, provider)?;
 
-    let manifest = crate::strict_bool(args, "manifest", true, C_ARGS)?;
+    let manifest = crate::strict_bool(args, "manifest", true, C_ARGS)? && engine_draw.is_none();
     let debug = crate::strict_bool(args, "debug", false, C_ARGS)?;
     let filename_prefix = opt_str(args, "filename_prefix", C_ARGS)?.map(str::to_owned);
     let metadata = match args.get("metadata") {
@@ -159,6 +155,7 @@ pub(crate) fn parse(args: &Args) -> Result<ImageArgs, BuiltinFailure> {
         model,
         mode,
         input_paths,
+        engine_draw,
         mask_path,
         prompt,
         n,
@@ -178,6 +175,77 @@ pub(crate) fn parse(args: &Args) -> Result<ImageArgs, BuiltinFailure> {
         debug,
         warnings,
     })
+}
+
+/// `output_dir:`, required, except on a call the engine serves (`served`): that call writes
+/// nothing, so it names no folder.
+fn parse_output_dir(args: &Args, served: bool) -> Result<String, BuiltinFailure> {
+    if served {
+        return Ok(String::new());
+    }
+    args.get("output_dir")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            BuiltinFailure::new(
+                C_ARGS,
+                "`output_dir:` (non-empty string) is required — generated assets are \
+                 saved to disk (V1 contract)",
+            )
+        })
+}
+
+/// The reference images of a call the engine serves for a seat
+/// ([`nika_types::media::ENGINE_DRAW_ARG`]): `None` without the argument, else the decoded
+/// bytes of its `references` (none: a generate call).
+fn parse_engine_draw(args: &Args) -> Result<Option<Vec<Vec<u8>>>, BuiltinFailure> {
+    let key = nika_types::media::ENGINE_DRAW_ARG;
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    let refuse = || {
+        BuiltinFailure::new(
+            C_ARGS,
+            format!("`{key}` must be an object whose `references` lists base64 images"),
+        )
+    };
+    let object = value.as_object().ok_or_else(refuse)?;
+    let mut references = Vec::new();
+    match object.get("references") {
+        None => {}
+        Some(serde_json::Value::Array(items)) => {
+            for item in items {
+                let text = item.as_str().ok_or_else(refuse)?;
+                references.push(crate::data::base64_decode(text).map_err(|_| refuse())?);
+            }
+        }
+        Some(_) => return Err(refuse()),
+    }
+    Ok(Some(references))
+}
+
+/// The mode of a call the engine serves: `edit` with its references when it has some, held to
+/// the provider's cap on edit sources, else `generate`. It names no path.
+fn engine_draw_mode(
+    provider: Provider,
+    references: usize,
+) -> Result<(Mode, Vec<String>, Option<String>), BuiltinFailure> {
+    if references == 0 {
+        return Ok((Mode::Generate, Vec::new(), None));
+    }
+    let cap = edit_image_cap(provider);
+    if references > cap {
+        return Err(BuiltinFailure::new(
+            C_ARGS,
+            format!(
+                "{references} reference images — {} accepts at most {cap} for edits",
+                provider.id()
+            ),
+        ));
+    }
+    Ok((Mode::Edit, Vec::new(), None))
 }
 
 /// The V1-boundary rejections — structurally reserved options that are
@@ -324,6 +392,15 @@ fn parse_edit(
     Ok((Mode::Edit, input_paths, mask_path))
 }
 
+/// The providers `nika:image_generate` takes, as its error texts list them
+/// (`` `local` · `openai` · … ``), from their one engine copy.
+fn provider_set() -> String {
+    let named: Vec<String> = (nika_types::media::IMAGE_PROVIDERS.iter())
+        .map(|id| format!("`{id}`"))
+        .collect();
+    named.join(" · ")
+}
+
 /// Resolve `(provider, model)` — explicit `provider:` wins; else inferred
 /// from the `model:` prefix; neither → a clear 001.
 fn resolve_provider_model(
@@ -332,20 +409,15 @@ fn resolve_provider_model(
 ) -> Result<(Provider, String), BuiltinFailure> {
     let model_arg = opt_str(args, "model", C_ARGS)?.map(str::to_owned);
     let provider = match opt_str(args, "provider", C_ARGS)? {
-        Some("local") => Provider::Local,
-        Some("openai") => Provider::Openai,
-        Some("gemini") => Provider::Gemini,
-        Some("xai") => Provider::Xai,
-        Some("mock") => Provider::Mock,
-        Some(other) => {
-            return Err(BuiltinFailure::new(
+        Some(id) => Provider::from_id(id).ok_or_else(|| {
+            BuiltinFailure::new(
                 C_ARGS,
                 format!(
-                    "`provider: {other}` is not a v1.1 image provider — the set is \
-                     `local` · `openai` · `gemini` · `xai` · `mock`"
+                    "`provider: {id}` is not a v1.1 image provider — the set is {}",
+                    provider_set()
                 ),
-            ));
-        }
+            )
+        })?,
         None => match model_arg.as_deref() {
             Some(m) if m.starts_with("gpt-image") => Provider::Openai,
             Some(m) if m.starts_with("gemini") => Provider::Gemini,
@@ -370,16 +442,19 @@ fn resolve_provider_model(
                     C_ARGS,
                     format!(
                         "cannot infer a provider from `model: {m}` — set `provider:` \
-                         (`local` · `openai` · `gemini` · `xai` · `mock`; local model \
-                         names are server-specific, so `local` is never inferred)"
+                         ({}; local model names are server-specific, so `local` is never \
+                         inferred)",
+                        provider_set()
                     ),
                 ));
             }
             None => {
                 return Err(BuiltinFailure::new(
                     C_ARGS,
-                    "`provider:` (or a `model:` it can be inferred from) is required — \
-                     `local` · `openai` · `gemini` · `xai` · `mock`",
+                    format!(
+                        "`provider:` (or a `model:` it can be inferred from) is required — {}",
+                        provider_set()
+                    ),
                 ));
             }
         },
@@ -774,6 +849,67 @@ mod tests {
         match v {
             serde_json::Value::Object(map) => map,
             other => panic!("test args must be an object, got {other}"),
+        }
+    }
+
+    /// Every provider of the one engine list parses to the provider of that id, and the
+    /// builtin knows no other.
+    #[test]
+    fn the_providers_are_the_one_engine_list() {
+        let ids: Vec<&str> = Provider::ALL.iter().map(|provider| provider.id()).collect();
+        assert_eq!(ids, nika_types::media::IMAGE_PROVIDERS);
+        for id in nika_types::media::IMAGE_PROVIDERS {
+            let parsed = parse(&args(serde_json::json!({
+                "prompt": "a boat", "output_dir": "out", "provider": id, "model": "m"
+            })))
+            .map(|parsed| parsed.provider.id());
+            assert_eq!(parsed.ok(), Some(*id));
+        }
+        let refused = parse(&args(serde_json::json!({
+            "prompt": "a boat", "output_dir": "out", "provider": "dalle", "model": "m"
+        })));
+        let message = refused
+            .err()
+            .map(|failure| failure.message)
+            .unwrap_or_default();
+        assert!(
+            message.contains("`local` · `openai` · `gemini` · `xai` · `mock`"),
+            "{message}"
+        );
+    }
+
+    /// A call the engine serves names no folder and writes no manifest; with references it is
+    /// an edit holding their bytes and no path, without them a generate call.
+    #[test]
+    fn a_call_the_engine_serves_takes_no_folder_and_keeps_its_references_in_memory() {
+        let key = nika_types::media::ENGINE_DRAW_ARG;
+        let generate = parse(&args(serde_json::json!({
+            "prompt": "a boat", "provider": "mock", "model": "mock-image-1", "n": 1, key: {}
+        })))
+        .expect("a served call parses without output_dir");
+        assert_eq!(generate.mode, Mode::Generate);
+        assert_eq!(generate.engine_draw, Some(Vec::new()));
+        assert!(!generate.manifest);
+        assert_eq!(generate.output_dir, "");
+
+        let png = crate::data::base64_encode(b"\x89PNG");
+        let edit = parse(&args(serde_json::json!({
+            "prompt": "a boat", "provider": "mock", "model": "mock-image-1", "n": 1,
+            key: {"references": [png]}
+        })))
+        .expect("a served edit parses");
+        assert_eq!(edit.mode, Mode::Edit);
+        assert!(edit.input_paths.is_empty());
+        assert_eq!(edit.engine_draw, Some(vec![b"\x89PNG".to_vec()]));
+
+        for bad in [
+            serde_json::json!(true),
+            serde_json::json!({"references": [1]}),
+        ] {
+            let refused = parse(&args(serde_json::json!({
+                "prompt": "a boat", "provider": "mock", "model": "mock-image-1", key: bad
+            })));
+            assert_eq!(refused.err().map(|failure| failure.code), Some(C_ARGS));
         }
     }
 

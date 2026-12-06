@@ -109,6 +109,34 @@ impl fmt::Display for AccessClass {
     }
 }
 
+/// The image channel an agent application brings of its own: how an image it generates during
+/// a turn reaches the engine without the engine serving it a tool (spec 02 §Harness images).
+///
+/// A seat keeps one image path. On a seat that has a channel of its own, an `agent:` task's
+/// `images.draw` (the image tool the engine serves) is refused with `NIKA-INFER-006`: at check
+/// when the file declares the route, before the first prompt otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SeatImageChannel {
+    /// The application sends the bytes of the images it generates on the session itself
+    /// (`codex`).
+    SessionBytes,
+    /// The application writes the images it generates into a folder of its own that holds one
+    /// session's files alone, which the engine reads after the turn (`antigravity`).
+    SessionFolder,
+}
+
+impl SeatImageChannel {
+    /// The channel in words, for a refusal that names it.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::SessionBytes => "image bytes on the session",
+            Self::SessionFolder => "a session folder",
+        }
+    }
+}
+
 /// One shipped agentic CLI runtime `--access` can name (product token).
 ///
 /// The id is the pin token (`claude-code`). Spawn may use a different
@@ -127,6 +155,10 @@ pub struct HarnessRuntime {
     pub acp_bin: &'static str,
     /// Dummy-readable line when the product CLI is absent (NIKA-1803).
     pub not_installed: &'static str,
+    /// The image channel the application brings of its own, `None` when it brings none
+    /// ([`SeatImageChannel`]). Static, so `check` reads it from a declared `run.access.via`
+    /// without reaching the seat's adapter.
+    pub image_channel: Option<SeatImageChannel>,
 }
 
 impl HarnessRuntime {
@@ -137,6 +169,7 @@ impl HarnessRuntime {
         detect_bin: "gemini",
         acp_bin: "gemini",
         not_installed: "Gemini CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -145,6 +178,7 @@ impl HarnessRuntime {
         detect_bin: "qwen",
         acp_bin: "qwen",
         not_installed: "Qwen Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -153,6 +187,7 @@ impl HarnessRuntime {
         detect_bin: "kimi",
         acp_bin: "kimi",
         not_installed: "Kimi Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -161,6 +196,7 @@ impl HarnessRuntime {
         detect_bin: "opencode",
         acp_bin: "opencode",
         not_installed: "OpenCode is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -169,6 +205,7 @@ impl HarnessRuntime {
         detect_bin: "codex",
         acp_bin: "codex-acp",
         not_installed: "Codex is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: Some(SeatImageChannel::SessionBytes),
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -177,6 +214,7 @@ impl HarnessRuntime {
         detect_bin: "copilot",
         acp_bin: "copilot",
         not_installed: "GitHub Copilot CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -185,6 +223,7 @@ impl HarnessRuntime {
         detect_bin: "grok",
         acp_bin: "grok",
         not_installed: "Grok Build is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -193,6 +232,7 @@ impl HarnessRuntime {
         detect_bin: "agy",
         acp_bin: "agy",
         not_installed: "Antigravity is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: Some(SeatImageChannel::SessionFolder),
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -201,6 +241,7 @@ impl HarnessRuntime {
         detect_bin: "claude",
         acp_bin: "claude-agent-acp",
         not_installed: "Claude Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+        image_channel: None,
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model
@@ -1129,6 +1170,41 @@ mod tests {
                 row.display
             );
         }
+    }
+
+    /// Spec 02 §Harness images `draw:` · the routes whose application brings an image channel
+    /// of its own are named in the registry, today `codex` (bytes on the session) and
+    /// `antigravity` (its session folder); every other seat brings none. A measured boundary
+    /// that recognises an adapter's own image tool is a seat with session bytes.
+    #[test]
+    fn only_codex_and_antigravity_bring_an_image_channel_of_their_own() {
+        let channels: alloc::vec::Vec<(&str, SeatImageChannel)> = (HarnessRuntime::ALL.iter())
+            .filter_map(|row| Some((row.id, row.image_channel?)))
+            .collect();
+        assert_eq!(
+            channels,
+            [
+                ("codex", SeatImageChannel::SessionBytes),
+                ("antigravity", SeatImageChannel::SessionFolder),
+            ]
+        );
+        for boundary in HarnessBoundary::MEASURED {
+            let runtime = HarnessRuntime::lookup(boundary.seat).expect("a measured seat ships");
+            assert_eq!(
+                boundary.delivers_images,
+                runtime.image_channel == Some(SeatImageChannel::SessionBytes),
+                "{}: the measured image tool and the registry's channel agree",
+                boundary.seat
+            );
+        }
+        assert_eq!(
+            SeatImageChannel::SessionBytes.describe(),
+            "image bytes on the session"
+        );
+        assert_eq!(
+            SeatImageChannel::SessionFolder.describe(),
+            "a session folder"
+        );
     }
 
     #[test]

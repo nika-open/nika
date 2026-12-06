@@ -1718,6 +1718,8 @@ mod seat_fields;
 pub use seat_fields::seat_blockers;
 
 #[cfg(test)]
+mod seat_draw_tests;
+#[cfg(test)]
 mod seat_fields_tests;
 #[cfg(test)]
 mod seat_vision_tests;

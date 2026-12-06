@@ -79,6 +79,7 @@ where
         session_folder: None,
         folder: None,
         walks: super::walk::Walks::new(idle),
+        mount: None,
     };
     driver.offer(&request).await
 }

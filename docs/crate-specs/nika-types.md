@@ -336,3 +336,14 @@ survivor set against.
 | Phase D (planned) | Foundation v0.81 | Rename → `nika-core`, extract schema-ast types, P0 ratchets |
 
 🦋
+
+## 10. Media constants shared by the image plane
+
+`media::IMAGE_PROVIDERS` is the one list of the providers
+`nika:image_generate` takes (`local`, `openai`, `gemini`, `xai`, `mock`): the
+parser's `images.draw` check, the capability shape and the builtin read it.
+Canon `builtins.yaml` `model_providers` owns the list; a pin test holds it.
+`media::CONTAINED_READ_ARG` (`contained_max_bytes`) and
+`media::ENGINE_DRAW_ARG` (`engine_draw`) are the engine-internal builtin
+arguments the agent verb sends: a contained binary read, and a draw the
+engine serves (no folder, no file, no manifest, the bytes returned).

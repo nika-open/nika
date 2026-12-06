@@ -11,7 +11,9 @@
 //! Lane-agnostic on purpose: the trait never names a wire (the engine's
 //! hand-rolled wire-v1 client implements it; a future SDK-backed impl
 //! could too). The harness owns auth (A-3): nothing in this seam ever
-//! carries a credential.
+//! carries the harness's credential. The one secret it carries is the
+//! bearer of the engine's own tool server ([`HarnessToolMount`]), which
+//! reaches only the session that mounts it and is never rendered.
 //!
 //! Authority stays the ENGINE's: a permission the harness requests
 //! rides the event stream as [`HarnessEvent::PermissionAsked`] and is
@@ -50,6 +52,15 @@ pub use image_request::{
 };
 mod session;
 pub use session::HarnessSession;
+
+mod tool_mount;
+pub use tool_mount::HarnessToolMount;
+
+mod engine_tool;
+pub use engine_tool::{
+    DRAW_MAX_REFERENCES, DRAW_SERVER, DRAW_TOOL, DrawAnswer, DrawCall, DrawCallStream, DrawReply,
+    DrawRequest, EngineToolServer, EngineToolSession,
+};
 
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
@@ -129,6 +140,14 @@ pub struct HarnessRequest {
     /// does not honour it serves nothing, and the caller's request then says so. `None` asks
     /// for no stop: the run ends only when it ends or its stream is dropped.
     pub stop: Option<HarnessStop>,
+    /// The engine's own tool server the session mounts (an `agent:` task's `images.draw:`,
+    /// spec 02 §Harness images). Only an agent session on the `claude-code` seat whose
+    /// `initialize` advertises HTTP MCP servers (`agentCapabilities.mcpCapabilities.http`)
+    /// mounts it: `session/new` then names exactly this server, and the client answers a
+    /// permission ask of the session about one of its tools `allow_once` itself, never handing
+    /// it to the caller. Any other session, a one-shot completion profile included, refuses
+    /// before `session/new`: it is never dropped. `None` mounts nothing.
+    pub tool_mount: Option<HarnessToolMount>,
 }
 
 impl HarnessRequest {
@@ -151,7 +170,15 @@ impl HarnessRequest {
             follow_up: false,
             max_turns: None,
             stop: None,
+            tool_mount: None,
         }
+    }
+
+    /// Mount the engine's own tool server on the session (see [`Self::tool_mount`]).
+    #[must_use]
+    pub fn with_tool_mount(mut self, mount: HarnessToolMount) -> Self {
+        self.tool_mount = Some(mount);
+        self
     }
 
     /// Let the caller ask `stop` of this run (see [`Self::stop`]).
@@ -568,6 +595,32 @@ pub enum HarnessEvent {
         /// The request, its text bounded by the kernel.
         request: Box<HarnessImageRequest>,
     },
+    /// The client answered `allow_once`, itself, an ask about a tool of the engine's own server
+    /// the session mounts ([`HarnessRequest::tool_mount`]). That ask is never handed over as
+    /// [`Self::PermissionAsked`] or [`Self::EscalationAsked`]: this beat is its decision, which
+    /// the consumer records like any decision of the session (spec 02 §Harness images, *The
+    /// permission*). Sent when the ask is answered, so before the call's row. It names no path,
+    /// no argument and no bearer. Only the turn path of an agent session sends it.
+    EngineToolAllowed {
+        /// The id of the call the ask named, bounded like a row's
+        /// ([`HarnessToolCall::tool_call_id`]); `None` when the ask named none.
+        tool_call_id: Option<String>,
+        /// The served tool the ask is about, as its server names it (`draw_image`).
+        tool: String,
+    },
+    /// The client answered `cancelled`, itself, an ask about a tool of the engine's own server
+    /// that came after the run's stop was asked ([`HarnessRequest::stop`]): once the stop is
+    /// asked nothing is granted, and this beat is that ask's refusal, which the consumer records
+    /// as it records every ask refused after the stop. Like [`Self::EngineToolAllowed`] the ask
+    /// is never handed over, the beat comes before the call's row, and it names no path, no
+    /// argument and no bearer.
+    EngineToolRefused {
+        /// The id of the call the ask named, bounded like a row's
+        /// ([`HarnessToolCall::tool_call_id`]); `None` when the ask named none.
+        tool_call_id: Option<String>,
+        /// The served tool the ask is about, as its server names it (`draw_image`).
+        tool: String,
+    },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy
     /// large-variant law · one allocation at the single terminal beat).
@@ -890,6 +943,11 @@ pub struct HarnessImage {
     /// image a call carried on the session. Its observation then names the folder as its
     /// source, no call id, no reported path, and a file the client read.
     pub folder: Option<HarnessFolderImage>,
+    /// The declared `<provider>/<model>` that drew an image the engine drew for the session
+    /// through its own tool (`images.draw:`); `None` for an image the seat gave. Its observation
+    /// then names `engine_draw` as its source and this model, no reported path and no file read;
+    /// its [`Self::tool_call_id`] is the id of the call's request record (`nika-draw-<n>`).
+    pub drawn_by: Option<String>,
 }
 impl HarnessImage {
     /// Start an observation with no bytes, MIME or file claim.
@@ -906,6 +964,7 @@ impl HarnessImage {
             reported_saved_path: None,
             saved_path: None,
             folder: None,
+            drawn_by: None,
         }
     }
 
@@ -951,6 +1010,18 @@ impl HarnessImage {
                     "request_tool_call_id",
                     serde_json::json!(folder.request_tool_call_id),
                 ),
+            ] {
+                fields.insert(key.to_owned(), value);
+            }
+        }
+        // Additive (spec 17 §An image the engine drew): its source, its model, no reported path
+        // and no file read.
+        if let (Some(model), Some(fields)) = (&self.drawn_by, observation.as_object_mut()) {
+            for (key, value) in [
+                ("source", serde_json::json!("engine_draw")),
+                ("reported_saved_path", serde_json::Value::Null),
+                ("file_verified", serde_json::json!(false)),
+                ("model", serde_json::json!(model)),
             ] {
                 fields.insert(key.to_owned(), value);
             }
@@ -1143,6 +1214,30 @@ mod tests {
         assert_eq!(session["source"], "harness_reported");
         assert_eq!(session["tool_call_id"], "ig-1");
         assert!(session.get("folder_entry").is_none() && session.get("seat").is_none());
+    }
+
+    /// Spec 17 §An image the engine drew · its observation names `engine_draw`, the id of its
+    /// request record, the declared model, no reported path and no file read, with the keys of
+    /// every observation; the saved path once written (fixture 043's key set).
+    #[test]
+    fn an_engine_drawn_image_observation_names_its_model_and_no_reported_path() {
+        let mut image = HarnessImage::new("nika-draw-1");
+        image.mime_type = Some("image/png".to_owned());
+        image.received_bytes = Some(67);
+        image.sha256 = Some("e124".to_owned());
+        image.reported_saved_path = Some("/never/written".to_owned());
+        image.drawn_by = Some("mock/mock-image-1".to_owned());
+        image.saved_path = Some("./out/banner.png".to_owned());
+        assert_eq!(
+            image.observation(),
+            serde_json::json!({"schema": "nika/harness-image-observation@1",
+                "source": "engine_draw", "tool_call_id": "nika-draw-1",
+                "mime_type": "image/png", "received_bytes": 67, "blob": null,
+                "storage": "unconfirmed", "storage_failure": null, "received_sha256": "e124",
+                "reported_saved_path": null, "file_verified": false,
+                "permission_evidence": "separate permit_checked frames",
+                "model": "mock/mock-image-1", "saved_path": "./out/banner.png"})
+        );
     }
 
     /// A request reads no session folder unless the task declares `images:`, and announces no

@@ -208,7 +208,7 @@ impl Named {
 /// following a link, those a later `..` drops included, since the image tool resolves through
 /// them: a link, or a read that fails but for the path's absence, counts it outside. Nothing
 /// else of it is read: it is never opened, read or followed.
-fn session_path(root: &Path, reference: &str) -> ImageReference {
+pub(crate) fn session_path(root: &Path, reference: &str) -> ImageReference {
     let root = lexical(root);
     let path = Path::new(reference);
     let below = if path.is_absolute() {

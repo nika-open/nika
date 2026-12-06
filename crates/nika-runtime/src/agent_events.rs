@@ -152,17 +152,26 @@ impl AgentObserver for BufferingObserver {
                 self.calls.fetch_add(1, Ordering::Relaxed);
             }
             // A call's image request comes right after its row: a call whose row the bound
-            // left out has no request either (spec 17 §Harness image requests). Recorded or
-            // not, the request vetoes a replay.
+            // left out has no request either (spec 17 §Harness image requests). The engine's
+            // own record of a call it served (`nika.draw`) is written whether or not the seat
+            // reports a row. Recorded or not, the request vetoes a replay.
             if let AgentEvent::HarnessImageRequestObserved { request } = event {
                 self.image_requested.store(true, Ordering::Relaxed);
-                if !follows_its_row(events.last(), request.tool_call_id()) {
+                if !served_by_the_engine(request)
+                    && !follows_its_row(events.last(), request.tool_call_id())
+                {
                     return;
                 }
             }
             AgentEvent::record_into(&mut events, event); // a storage answer settles in place
         }
     }
+}
+
+/// Whether `request` is the engine's own record of a call of its tool (`nika.draw`), which
+/// follows no row.
+fn served_by_the_engine(request: &nika_kernel::ai::harness::HarnessImageRequest) -> bool {
+    request.recognizer() == nika_kernel::ai::harness::ImageRequestRecognizer::NikaDraw
 }
 
 /// Whether `last`, the event recorded just before a request, is the row of the call `id`.
@@ -364,7 +373,8 @@ impl<'e> LeftOut<'e> {
             AgentEvent::HarnessToolCallObserved { .. } => 1,
             AgentEvent::HarnessToolCallsNotRecorded { count } => *count,
             AgentEvent::HarnessImageRequestObserved { request } => {
-                return self.last_row != Some(request.tool_call_id());
+                return !served_by_the_engine(request)
+                    && self.last_row != Some(request.tool_call_id());
             }
             _ => return false,
         };
@@ -1066,6 +1076,26 @@ mod tests {
         buffer.on_event(&AgentEvent::GateAnswerSpent);
         buffer.on_event(&request_of(3));
         assert_eq!(request_ids(&buffer.into_events()), Vec::<String>::new());
+    }
+
+    /// Spec 17 §Harness image requests · the engine's own record of a call of its tool
+    /// (`nika.draw`) follows no row, and is kept wherever it falls, past the rows' bound too;
+    /// it still vetoes a replay.
+    #[test]
+    fn the_buffer_keeps_an_engine_served_record_without_a_row() {
+        use nika_kernel::ai::harness::HarnessImageRequest;
+        let served = || AgentEvent::HarnessImageRequestObserved {
+            request: Box::new(HarnessImageRequest::served("nika-draw-1")),
+        };
+        let buffer = BufferingObserver::new();
+        buffer.on_event(&AgentEvent::GateAnswerSpent);
+        buffer.on_event(&served());
+        for n in 0..=TOOL_CALLS_RECORDED {
+            buffer.on_event(&call(n));
+        }
+        buffer.on_event(&served());
+        let events = buffer.into_events();
+        assert_eq!(request_ids(&events), vec!["nika-draw-1", "nika-draw-1"]);
     }
 
     /// Across a task's item buffers, each request follows its row into the trace; a row past

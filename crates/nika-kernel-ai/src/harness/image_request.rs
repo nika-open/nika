@@ -39,17 +39,23 @@ pub enum ImageRequestRecognizer {
     /// the seat's agent calls its image tool itself). Its text is the prompt the agent gave the
     /// tool, the raw input's `Prompt`; its references are the raw input's `ImagePaths`.
     AntigravityGenerateImage,
+    /// `nika.draw`: on any seat route whose task declares `images.draw:`, a call of the
+    /// engine's own tool `draw_image`. The record is the engine's own (`engine_served`, only in
+    /// `@3`): its text is the prompt the engine sent the image model, its references the call's
+    /// `references` argument.
+    NikaDraw,
 }
 
 impl ImageRequestRecognizer {
-    /// The spec's word: `codex.image_generation`, `antigravity.image_subagent` or
-    /// `antigravity.generate_image`.
+    /// The spec's word: `codex.image_generation`, `antigravity.image_subagent`,
+    /// `antigravity.generate_image` or `nika.draw`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::CodexImageGeneration => "codex.image_generation",
             Self::AntigravityImageSubagent => "antigravity.image_subagent",
             Self::AntigravityGenerateImage => "antigravity.generate_image",
+            Self::NikaDraw => "nika.draw",
         }
     }
 
@@ -60,6 +66,7 @@ impl ImageRequestRecognizer {
             "codex.image_generation" => Some(Self::CodexImageGeneration),
             "antigravity.image_subagent" => Some(Self::AntigravityImageSubagent),
             "antigravity.generate_image" => Some(Self::AntigravityGenerateImage),
+            "nika.draw" => Some(Self::NikaDraw),
             _ => None,
         }
     }
@@ -70,14 +77,25 @@ impl ImageRequestRecognizer {
         match self {
             Self::CodexImageGeneration => "revised_prompt",
             Self::AntigravityImageSubagent => "subagent_brief",
-            Self::AntigravityGenerateImage => "tool_prompt",
+            Self::AntigravityGenerateImage | Self::NikaDraw => "tool_prompt",
         }
     }
 
-    /// Whether it reads the reference images a call names: only `antigravity.generate_image`.
+    /// Whether it reads the reference images a call names: `antigravity.generate_image` and
+    /// `nika.draw`.
     #[must_use]
     pub const fn reads_references(self) -> bool {
-        matches!(self, Self::AntigravityGenerateImage)
+        matches!(self, Self::AntigravityGenerateImage | Self::NikaDraw)
+    }
+
+    /// The record's `source`: `engine_served` for `nika.draw`, the engine's own record of a
+    /// call it served; `harness_reported` for every other, a seat's report.
+    #[must_use]
+    pub const fn source(self) -> &'static str {
+        match self {
+            Self::NikaDraw => "engine_served",
+            _ => "harness_reported",
+        }
     }
 }
 
@@ -188,8 +206,9 @@ pub struct HarnessImageRequest {
 }
 
 impl HarnessImageRequest {
-    /// The schema the recorded object names (`nika/harness-image-request-observation@2`).
-    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@2";
+    /// The schema the recorded object names (`nika/harness-image-request-observation@3`): the
+    /// keys of `@2`, and the one schema that admits `nika.draw` and `engine_served`.
+    pub const SCHEMA: &'static str = "nika/harness-image-request-observation@3";
     /// The most bytes of the text kept as received, its marker included.
     pub const MAX_PROMPT_BYTES: usize = 32_768;
     /// The last character of a text the receive bound cut ([`HarnessToolCall::MARKER`]).
@@ -217,6 +236,25 @@ impl HarnessImageRequest {
             matched_prefix_bytes: None,
             references: None,
             status: call.status(),
+        }
+    }
+
+    /// The record of a call of the engine's own tool, `nika-draw-<n>` (`tool_call_id`), with
+    /// the recognizer `nika.draw`, no text yet, no references and the status `failed` until the
+    /// engine says it drew ([`Self::set_status`]).
+    #[must_use]
+    pub fn served(tool_call_id: impl Into<String>) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            recognizer: ImageRequestRecognizer::NikaDraw,
+            prompt: None,
+            prompt_bytes: None,
+            prompt_cut: false,
+            in_sent_prompt: false,
+            verbatim: false,
+            matched_prefix_bytes: None,
+            references: None,
+            status: ToolCallStatus::Failed,
         }
     }
 
@@ -358,7 +396,7 @@ impl HarnessImageRequest {
         self.status
     }
 
-    /// The record a trace keeps (`nika/harness-image-request-observation@2`), with exactly the
+    /// The record a trace keeps (`nika/harness-image-request-observation@3`), with exactly the
     /// spec's keys, its text and its listed paths as received: the run's sink masks them, and
     /// the id by a row's id rule, before any lane sees the record. The text is empty, its size
     /// and its matched prefix `null`, when the call reported none; the references and both their
@@ -368,7 +406,7 @@ impl HarnessImageRequest {
         let references = self.references.as_ref();
         serde_json::json!({
             "schema": Self::SCHEMA,
-            "source": "harness_reported",
+            "source": self.recognizer.source(),
             "tool_call_id": self.tool_call_id,
             "recognizer": self.recognizer.as_str(),
             "prompt_role": self.recognizer.prompt_role(),
@@ -567,6 +605,38 @@ mod tests {
         call
     }
 
+    /// Spec 17 §Harness image requests · the engine's own record of a call of its tool, as
+    /// fixture 043 holds it: `nika.draw`, `engine_served`, the engine's id, the prompt judged
+    /// against the prompt the engine sent, no `references` argument read as `null`.
+    #[test]
+    fn the_engine_served_record_is_fixture_043s() {
+        let prompt = "A small red paper boat on calm blue water, soft morning light.";
+        let sent = format!("Draw one image with the draw_image tool.\n{prompt}\n");
+        let mut request = HarnessImageRequest::served("nika-draw-1");
+        assert_eq!(request.status(), ToolCallStatus::Failed);
+        request.set_prompt(prompt, [sent.as_str()]);
+        request.set_status(ToolCallStatus::Completed);
+        assert_eq!(
+            request.record(),
+            serde_json::json!({"in_sent_prompt": true, "matched_prefix_bytes": 62,
+                "prompt": prompt, "prompt_bytes": 62, "prompt_cut": false,
+                "prompt_role": "tool_prompt", "recognizer": "nika.draw", "references": null,
+                "references_more": null, "references_outside": null,
+                "schema": "nika/harness-image-request-observation@3",
+                "source": "engine_served", "status": "completed",
+                "tool_call_id": "nika-draw-1", "verbatim": true})
+        );
+        assert_eq!(
+            ImageRequestRecognizer::parse("nika.draw"),
+            Some(ImageRequestRecognizer::NikaDraw)
+        );
+        assert!(ImageRequestRecognizer::NikaDraw.reads_references());
+        assert_eq!(
+            ImageRequestRecognizer::CodexImageGeneration.source(),
+            "harness_reported"
+        );
+    }
+
     /// Spec 17 §Harness image requests · the record holds exactly the spec's fifteen keys, the
     /// recognizer's word and its role, the call's id and status, and the text as received with
     /// its line breaks (never folded). Without this type there is no record at all.
@@ -579,7 +649,7 @@ mod tests {
         request.set_prompt("A red paper boat,\nflat style", ["Draw a boat"]);
         assert_eq!(
             request.record(),
-            serde_json::json!({"schema": "nika/harness-image-request-observation@2",
+            serde_json::json!({"schema": "nika/harness-image-request-observation@3",
                 "source": "harness_reported", "tool_call_id": "call_img",
                 "recognizer": "codex.image_generation", "prompt_role": "revised_prompt",
                 "prompt": "A red paper boat,\nflat style", "prompt_bytes": 28,

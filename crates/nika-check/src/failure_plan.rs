@@ -102,12 +102,15 @@ fn exec_cat_host(wf: &RawWorkflow, report: &CheckReport) -> Vec<FailurePlanEntry
 /// A paid-media call the catalog floors (`cost.media`, the one
 /// classification admission floors with: an explicit `provider:` or the one
 /// its `model:` names, and its model): a cap below its floor refuses before
-/// the request. An image floors per image; speech per character.
+/// the request. An image floors per image; speech per character. An
+/// `images.draw` row is no floor: the agent may draw none, and a call the cap
+/// cannot admit is refused to the agent alone, the run going on.
 fn priced_image(report: &CheckReport) -> Vec<FailurePlanEntry> {
     report
         .cost
         .media
         .iter()
+        .filter(|call| call.draw_max.is_none())
         .filter_map(|call| {
             let floor = call.usd_per_call?;
             let shape = if call.tool.ends_with("tts_generate") {

@@ -128,13 +128,52 @@ pub struct AgentImages {
     /// The project path of the first image; image n ≥ 2 takes `-n` before its extension.
     /// Written by the engine under `permits.fs.write`; `None` keeps the images a value only.
     pub save: Option<String>,
+    /// The image tool the engine serves the seat (`draw:`), when the task declares one.
+    pub draw: Option<AgentDraw>,
 }
 
 impl AgentImages {
     /// Images as a value; `save` names where the engine writes them.
     #[must_use]
     pub fn new(save: Option<String>) -> Self {
-        Self { save }
+        Self { save, draw: None }
+    }
+
+    /// The same, with the image tool the engine serves the seat.
+    #[must_use]
+    pub fn with_draw(mut self, draw: AgentDraw) -> Self {
+        self.draw = Some(draw);
+        self
+    }
+}
+
+/// `images.draw:` (spec 02 §Harness images): the model of `nika:image_generate` the engine
+/// draws with when the seat's agent calls the engine's own tool, and the most images it may
+/// draw on one attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentDraw {
+    /// The declared `<provider>/<model>`, a literal whose provider `nika:image_generate` takes
+    /// (the parser refused any other).
+    pub model: String,
+    /// The most images drawn on one attempt, 1 to 4.
+    pub max: u8,
+}
+
+impl AgentDraw {
+    /// Construct (INV-019).
+    #[must_use]
+    pub fn new(model: impl Into<String>, max: u8) -> Self {
+        Self {
+            model: model.into(),
+            max,
+        }
+    }
+
+    /// The model's provider and name, split at its first `/`.
+    #[must_use]
+    pub fn provider_model(&self) -> Option<(&str, &str)> {
+        self.model.split_once('/')
     }
 }
 

@@ -20,8 +20,9 @@
 //! - keeps reading for
 //!   [`HarnessStop::TURN_BOUND`](nika_kernel::ai::harness::HarnessStop::TURN_BOUND): text
 //!   keeps arriving and is kept, an ask that arrives is answered `cancelled` at once (and still
-//!   handed to the consumer, which journals it refused), any other client call is refused as
-//!   before, and the prompt's answer ends the turn with the stop reason the agent gave;
+//!   handed to the consumer, which journals it refused, unless it is about the engine's own
+//!   tool, `mount.rs`), any other client call is refused as before, and the prompt's answer ends
+//!   the turn with the stop reason the agent gave;
 //! - an error answer, a closed pipe, a frame this driver cannot read or the bound end the turn
 //!   with the text received so far and no stop reason.
 //!
@@ -161,10 +162,20 @@ where
                 Incoming::Request { id, method, params }
                     if method == wire::METHOD_REQUEST_PERMISSION =>
                 {
-                    if self.completion.is_none() {
-                        let ask =
-                            self.on_permission_ask(id.clone(), params, &request.cwd, &passed_over);
-                        ask.await.ok()?;
+                    // An ask about the engine's own tool is never handed over: its refusal is
+                    // sent instead (`mount.rs`).
+                    match self.engine_ask(session_id, &params).ok().flatten() {
+                        Some(ask) => self.refuse_engine_ask(&ask).await,
+                        None if self.completion.is_none() => {
+                            let ask = self.on_permission_ask(
+                                id.clone(),
+                                params,
+                                &request.cwd,
+                                &passed_over,
+                            );
+                            ask.await.ok()?;
+                        }
+                        None => {}
                     }
                     self.answer_cancelled(&id).await?;
                 }

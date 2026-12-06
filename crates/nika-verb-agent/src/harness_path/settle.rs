@@ -26,6 +26,8 @@
 //! - what the read of the seat's session folder found, and each image it took, are kept as
 //!   during the turn: the folder is read once the last turn ended, before the session closes
 //!   (spec 02 §Harness images), so a task settled at its turn's end meets them here;
+//! - a call of the engine's image tool (`images.draw:`) is refused as one after the turn, its
+//!   record written and nothing drawn;
 //! - anything else the session sends is passed over;
 //! - a stop the runtime asks before the terminal beat still holds: the task returns no value
 //!   and fails with the turn's stopped failure, whose `partial_output` is the settled turn's
@@ -83,9 +85,11 @@ impl Session<'_> {
         on_stop: VerbAgentError,
         observer: &dyn AgentObserver,
     ) -> Result<HarnessRun, VerbAgentError> {
+        // The task is settled: a call of the engine's image tool now comes after its last turn,
+        // and is refused, its record written.
+        self.closing = true;
         loop {
-            let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
-            match next {
+            match self.next_event(stream, observer).await? {
                 Some(Ok(
                     ask @ (HarnessEvent::PermissionAsked { .. }
                     | HarnessEvent::EscalationAsked { .. }),

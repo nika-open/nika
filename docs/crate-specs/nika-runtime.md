@@ -1159,3 +1159,16 @@ operator-cancelled task is cancelled, not counted as never-started.
 
 This does not propagate a new cancellation policy to a started child workflow,
 force-kill processes, change authored deadlines or grant any execution authority.
+
+## The engine's image tool on a seat
+
+The composer serves every harness seat the engine's tool server
+(`harness_seat.rs`: `HarnessSeat::serving_draw` with `nika_harness::DrawServer`
+and the image channel the route registry names for the seat, and
+`witnessing_reads` with `nika_builtin::witness::scope_attempt_witness` over a
+witness of the read's own, so a reference read's fs decision is journaled
+when the draw judges it, once), and dispatch
+threads a task's `images.draw` into `AgentImages::with_draw` (its model a
+literal, its `max` 1 when absent). The agent buffer keeps the engine's own
+`nika.draw` request record wherever it falls, past the rows' bound too: it
+follows no row (`agent_events.rs`, `served_by_the_engine`).

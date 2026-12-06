@@ -318,3 +318,14 @@ comparison or sort reads a non-finite one. An explicitly authored `try` or `?` s
 error handling. `fromjson` retains its stream semantics and still reads non-finite values.
 This correction does not promise arbitrary decimal arithmetic or a field name in the generic
 error; typed numeric laws remain responsible for those contracts.
+
+## The engine-served draw
+
+`nika:image_generate` reads the engine-internal argument
+`nika_types::media::ENGINE_DRAW_ARG` (`engine_draw: {references?}`), which the
+agent verb alone sends for a seat's `draw_image` call. Under it the call takes
+no `output_dir`, no `save`, no manifest: its references arrive as base64 bytes
+in memory (an `edit` under the provider's edit cap, `generate` without them),
+and its value holds each image's bytes (`bytes_base64`) beside its type, size,
+SHA-256, model, usage and bill. Nothing is written. The provider set is
+`nika_types::media::IMAGE_PROVIDERS` (`Provider::from_id`).

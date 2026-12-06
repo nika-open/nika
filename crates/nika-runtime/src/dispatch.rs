@@ -1339,7 +1339,8 @@ where
 }
 
 /// The agent fields rendered before the task's lane is known: `model:` (the same render seam
-/// as infer's, #824) and the `images.save` path (spec 02 §Harness images).
+/// as infer's, #824), the `images.save` path and the `images.draw` the seat is served, its model
+/// a literal (spec 02 §Harness images).
 fn render_agent_fields(
     action: &nika_schema::raw::RawAgentAction,
     scope: &Scope<'_>,
@@ -1348,7 +1349,12 @@ fn render_agent_fields(
     input.model = render_opt(action.model.as_ref(), scope)?;
     if let Some(images) = &action.images {
         let save = render_opt(images.value.save.as_ref(), scope)?;
-        input.images = Some(nika_verb_agent::AgentImages::new(save));
+        let mut request = nika_verb_agent::AgentImages::new(save);
+        if let Some(draw) = &images.value.draw {
+            let (model, max) = (draw.value.model.value.clone(), draw.value.max_images());
+            request = request.with_draw(nika_verb_agent::AgentDraw::new(model, max));
+        }
+        input.images = Some(request);
     }
     Ok(())
 }

@@ -185,7 +185,9 @@ pub const MAX_TURNS_CEILING: u32 = 1000;
 const MAX_TOOL_NAME_LEN: usize = 256;
 
 use io::TurnBudget;
-pub use io::{AgentImages, AgentInput, AgentOutput, AgentValue, AgentVisionImage, SeatReport};
+pub use io::{
+    AgentDraw, AgentImages, AgentInput, AgentOutput, AgentValue, AgentVisionImage, SeatReport,
+};
 
 /// The multi-turn agentic loop — the `agent` verb executor.
 pub struct AgentVerb<P, T, D> {
@@ -418,9 +420,16 @@ where
                 .model
                 .get_or_insert_with(|| self.default_model.clone());
             let (images, permits) = (input.images.clone(), input.permits.clone());
-            let run =
-                harness_path::run_on_harness(seat, input, observer, self.harness_images.as_ref())
-                    .await?;
+            let tools: &dyn harness_path::DrawTools = &*self.invoke;
+            let images_store = self.harness_images.as_ref();
+            let run = harness_path::run_on_harness_drawing(
+                seat,
+                input,
+                observer,
+                images_store,
+                Some(tools),
+            )
+            .await?;
             return match images {
                 Some(request) => {
                     // The turn completed: a delivery that fails keeps what it reported.
@@ -1695,15 +1704,19 @@ fn feedback_text(err: &VerbInvokeError) -> String {
 /// error, a dispatch failure, a coded NON-security failure like
 /// `NIKA-BUILTIN-FETCH-001` — is `None`: ordinary feedback.
 fn security_boundary_code(err: &VerbInvokeError) -> Option<&str> {
-    let code = match err {
+    reported_code(err).filter(|code| matches!(*code, "NIKA-SEC-004" | "NIKA-SEC-005"))
+}
+
+/// The tool's own spec code on a failure that surfaced one; `None` for any other failure.
+fn reported_code(err: &VerbInvokeError) -> Option<&str> {
+    match err {
         VerbInvokeError::ToolReportedError {
             spec_code: Some(code),
             ..
-        } => code,
-        VerbInvokeError::ToolReportedDetailed { meta, .. } => meta.spec_code.as_ref()?,
-        _ => return None,
-    };
-    matches!(code.as_str(), "NIKA-SEC-004" | "NIKA-SEC-005").then_some(code.as_str())
+        } => Some(code),
+        VerbInvokeError::ToolReportedDetailed { meta, .. } => meta.spec_code.as_deref(),
+        _ => None,
+    }
 }
 
 /// `images:` is a seat's field (spec 02 §Harness images): the engine's own loop gets its

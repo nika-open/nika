@@ -40,17 +40,26 @@
 //! fetches the image. Each is `NIKA-INFER-006`, a request the declared route
 //! cannot carry as written. With no protocol declared the route resolves at
 //! launch: the run refuses before the first request, never this lane.
+//!
+//! It judges an agent's `images.draw` the same way (spec 02 §Harness images):
+//! a seat keeps one image path, so on a route whose application brings an
+//! image channel of its own (the route registry's `image_channel`: `codex`
+//! sends image bytes on the session, `antigravity` keeps a session folder)
+//! the engine's image tool is `NIKA-INFER-006` when the file declares the
+//! route (`run.access.via`). A route the launch resolves is the run's.
 
 use nika_schema::raw::{RawAction, RawWorkflow, VisionInput};
 use nika_schema::types::RunEntropy;
-use nika_types::access::AccessProtocol;
+use nika_types::access::{AccessProtocol, HarnessRuntime};
 
 /// The wire code of a body-level run-declaration contradiction — the
 /// dedicated `entropy: none` × structural-source mint (NEP-0010).
 pub(crate) const RUN_DECL_CODE: &str = "NIKA-PARSE-028";
 
 /// The wire code of an agent `vision:` the declared route cannot carry as
-/// written (spec 02 §Reference images).
+/// written (spec 02 §Reference images), and of an `images.draw` on a declared
+/// route whose application brings an image channel of its own (spec 02
+/// §Harness images).
 pub(crate) const VISION_ROUTE_CODE: &str = "NIKA-INFER-006";
 
 /// One `run:` declaration the workflow body contradicts (F-P3).
@@ -60,15 +69,17 @@ pub struct RunDeclFinding {
     /// The offending task.
     pub task: String,
     /// What the task uses that the declaration refuses: an entropy source
-    /// (`retry jitter` · `nika:uuid`), or `vision` for a route that cannot
-    /// carry the task's reference images.
+    /// (`retry jitter` · `nika:uuid`), `vision` for a route that cannot
+    /// carry the task's reference images, or `images draw` for a route whose
+    /// application brings an image channel of its own.
     pub source: &'static str,
     /// The witness sentence (the declaration × the source).
     pub detail: String,
     /// The two repairs (declare the stream · or drop the source).
     pub fix: String,
     /// The canonical spec code: `NIKA-PARSE-028` for an entropy source,
-    /// `NIKA-INFER-006` for a route that cannot carry `vision:`.
+    /// `NIKA-INFER-006` for a route that cannot carry `vision:` or
+    /// `images.draw`.
     pub code: &'static str,
 }
 
@@ -81,11 +92,62 @@ impl RunDeclFinding {
 }
 
 /// Every body-level contradiction of the `run:` declaration: the entropy
-/// law (F-P3) and the route an agent's `vision:` needs.
+/// law (F-P3), the route an agent's `vision:` needs, and the route an
+/// agent's `images.draw` needs.
 #[must_use]
 pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
     let mut out = scan_run_decl(wf);
     out.extend(scan_vision_route(wf));
+    out.extend(scan_draw_route(wf));
+    out
+}
+
+/// An agent's `images.draw` against the declared `run.access.via` (spec 02
+/// §Harness images, module docs): a seat whose application brings an image
+/// channel of its own keeps that one path, so the engine's image tool is
+/// refused there. A declared `protocol: api` seats no agent (the run refuses
+/// `images:` there, a refusal of its own), and a route only the launch
+/// resolves is the run's. One finding per task.
+fn scan_draw_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
+    let Some(access) = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref()) else {
+        return Vec::new();
+    };
+    if access.protocol == Some(AccessProtocol::Api) {
+        return Vec::new();
+    }
+    let Some(seat) = access.via.as_deref().and_then(HarnessRuntime::lookup) else {
+        return Vec::new();
+    };
+    let Some(channel) = seat.image_channel else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for task in &wf.tasks {
+        let RawAction::Agent(agent) = &task.value.action else {
+            continue;
+        };
+        let draws = (agent.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
+        if !draws {
+            continue;
+        }
+        out.push(RunDeclFinding {
+            task: task.value.id.value.clone(),
+            source: "images draw",
+            detail: format!(
+                "`run.access.via: {}` runs this `agent:` on a seat whose application brings an \
+                 image channel of its own ({}), and a seat keeps one image path: \
+                 `images.draw` would serve it a second one — the run refuses it before the \
+                 first prompt, nothing sent",
+                seat.id,
+                channel.describe()
+            ),
+            fix: "run the task on a seat that brings no image channel of its own \
+                  (`run.access: { via: claude-code, protocol: acp }`), or drop `images.draw:` \
+                  and keep the channel the seat has"
+                .to_owned(),
+            code: VISION_ROUTE_CODE,
+        });
+    }
     out
 }
 
@@ -273,6 +335,92 @@ mod tests {
             "{}",
             f[0].detail
         );
+    }
+
+    /// One agent task `banner` drawing an image under `run`, its route lines.
+    fn drawn(run: &str) -> String {
+        format!(
+            "nika: w\n{run}permits:\n  tools: [\"nika:image_generate\"]\ntasks:\n  banner:\n    \
+             agent:\n      prompt: \"x\"\n      images:\n        draw: {{ model: \
+             \"openai/gpt-image-2\" }}\n"
+        )
+    }
+
+    fn draw_findings(run: &str) -> Vec<RunDeclFinding> {
+        let wf = parse(&drawn(run), FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        scan(&wf)
+    }
+
+    /// Spec 02 §Harness images `draw:` · verbs-shape 048 and 049: a declared route whose
+    /// application brings an image channel of its own refuses the engine's image tool at check,
+    /// `NIKA-INFER-006`, the finding naming the channel. A profile alone, or no protocol at all,
+    /// still declares the route.
+    #[test]
+    fn a_draw_on_a_declared_seat_with_its_own_image_channel_is_refused() {
+        for (run, channel) in [
+            (
+                "run:\n  access: { via: codex, protocol: acp }\n",
+                "image bytes on the session",
+            ),
+            (
+                "run:\n  access: { via: antigravity, protocol: acp }\n",
+                "a session folder",
+            ),
+            (
+                "run:\n  access: { via: antigravity, profile: brief }\n",
+                "a session folder",
+            ),
+            (
+                "run:\n  access: { via: codex }\n",
+                "image bytes on the session",
+            ),
+        ] {
+            let f = draw_findings(run);
+            assert_eq!(f.len(), 1, "{run}: {f:?}");
+            assert_eq!(f[0].wire_code(), "NIKA-INFER-006");
+            assert_eq!(f[0].task, "banner");
+            assert_eq!(f[0].source, "images draw");
+            assert!(
+                f[0].detail.contains(&format!("({channel})")),
+                "{run}: {}",
+                f[0].detail
+            );
+            assert!(f[0].fix.contains("drop `images.draw:`"), "{}", f[0].fix);
+        }
+    }
+
+    /// A seat that brings no image channel of its own takes the draw; a declared `api`
+    /// protocol seats no agent (its `images:` refusal is the run's own), and an undeclared
+    /// route resolves at launch: neither is this lane's.
+    #[test]
+    fn a_draw_elsewhere_is_not_this_lanes() {
+        for run in [
+            "run:\n  access: { via: claude-code, protocol: acp }\n",
+            "run:\n  access: { via: gemini-cli }\n",
+            "run:\n  access: { via: codex, protocol: api }\n",
+            "run:\n  entropy: ambient\n",
+            "",
+        ] {
+            assert!(draw_findings(run).is_empty(), "{run}");
+        }
+    }
+
+    /// The check report carries the finding into the conformance surface as `NIKA-INFER-006`
+    /// (validation), the code fixtures 048 and 049 expect.
+    #[test]
+    fn a_draw_route_finding_is_infer_006_on_the_conformance_surface() {
+        let wf = parse(
+            &drawn("run:\n  access: { via: codex, protocol: acp }\n"),
+            FileId::new(0),
+            ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        let report = crate::check(&wf);
+        let codes: Vec<String> = (report.extra_conformance_codes().iter())
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(codes, ["NIKA-INFER-006"], "{codes:?}");
+        assert!(!report.is_clean());
     }
 
     #[test]

@@ -41,7 +41,7 @@ static NAMED_WALKS: AtomicUsize = AtomicUsize::new(0);
 /// What a read looks at: each kind has its own stall in a session and its own bound in the
 /// process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Reach {
+pub(crate) enum Reach {
     /// The seat's session folder: its listing before the first prompt, its read after the last
     /// turn.
     Folder,
@@ -61,7 +61,7 @@ impl Reach {
 
 /// Why a read was not started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unstarted {
+pub(crate) enum Unstarted {
     /// A read of its kind in the session did not answer in time.
     Stalled,
     /// The process already runs the most reads of its kind.
@@ -84,7 +84,7 @@ impl Unstarted {
 
 /// How a read run off the executor ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Walked<T> {
+pub(crate) enum Walked<T> {
     /// It answered within the deadline.
     Done(T),
     /// It did not answer within the deadline.
@@ -108,7 +108,7 @@ impl<T> Walked<T> {
 /// A session's reads: its idle deadline, and for each kind whether a read of it did not answer
 /// in time.
 #[derive(Debug)]
-pub(super) struct Walks {
+pub(crate) struct Walks {
     idle: Duration,
     folder_stalled: bool,
     named_stalled: bool,
@@ -116,7 +116,7 @@ pub(super) struct Walks {
 
 impl Walks {
     /// The reads of a session whose idle deadline is `idle`.
-    pub(super) const fn new(idle: Duration) -> Self {
+    pub(crate) const fn new(idle: Duration) -> Self {
         Self {
             idle,
             folder_stalled: false,
@@ -135,7 +135,7 @@ impl Walks {
     /// `work`, a read of kind `reach`, off the executor within the session's idle deadline (see
     /// the module doc). A read that does not answer in time stops the session's later reads of
     /// its kind.
-    pub(super) async fn run<T: Send + 'static>(
+    pub(crate) async fn run<T: Send + 'static>(
         &mut self,
         reach: Reach,
         work: impl FnOnce() -> T + Send + 'static,

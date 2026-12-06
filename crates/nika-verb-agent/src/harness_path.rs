@@ -46,6 +46,10 @@ use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, Verb
 /// A task settled at its turn's end, read on to the session's terminal beat.
 mod settle;
 
+/// The engine's own image tool on the session (`images.draw:`).
+mod draw;
+pub(crate) use draw::DrawTools;
+
 /// The configured harness seat — the backend plus the session facts
 /// the VERB cannot know (the composer owns cwd · the runtime owns the
 /// permits bridge at B5).
@@ -61,13 +65,43 @@ pub struct HarnessSeat {
     pub cwd: std::path::PathBuf,
     /// Whether the seat is sent a task's declared `max_turns:` ([`Self::applying_max_turns`]).
     applies_max_turns: bool,
+    /// The engine's image tool server, opened once per attempt of a task that declares
+    /// `images.draw:` ([`Self::serving_draw`]).
+    draw_server: Option<Arc<dyn nika_kernel::ai::harness::EngineToolServer>>,
+    /// The image channel the seat's application brings of its own, as the route registry
+    /// names it: on such a seat `images.draw:` is refused before the first prompt.
+    image_channel: Option<nika_types::access::SeatImageChannel>,
+    /// How a served draw reads a reference under a witness of its own
+    /// ([`Self::witnessing_reads`]).
+    read_witness: Option<ReadWitness>,
 }
+
+/// One builtin call a served draw makes, as a future.
+pub type BuiltinCall<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<nika_verb_invoke::InvokeOutput, nika_verb_invoke::VerbInvokeError>,
+            > + Send
+            + 'a,
+    >,
+>;
+
+/// Runs one builtin call of a served draw with `witness` as the collector of the decisions its
+/// boundaries take, in place of the attempt's, so the draw journals each reference read's
+/// decision when it judges the reference, before the call's record (spec 02 §Harness images,
+/// `draw:`). The runtime gives the scoping of its own attempt witness.
+pub type ReadWitness = Arc<
+    dyn for<'a> Fn(Arc<nika_cap::PermitWitness>, BuiltinCall<'a>) -> BuiltinCall<'a> + Send + Sync,
+>;
 
 impl std::fmt::Debug for HarnessSeat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HarnessSeat")
             .field("cwd", &self.cwd)
             .field("applies_max_turns", &self.applies_max_turns)
+            .field("serves_draw", &self.draw_server.is_some())
+            .field("image_channel", &self.image_channel)
+            .field("witnesses_reads", &self.read_witness.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -91,7 +125,35 @@ impl HarnessSeat {
             backend,
             cwd: cwd.into(),
             applies_max_turns: false,
+            draw_server: None,
+            image_channel: None,
+            read_witness: None,
         }
+    }
+
+    /// Say how this seat takes `images.draw:`, as its composer knows it from the seat's id: the
+    /// engine's image tool server it opens for each attempt of such a task, and the image
+    /// channel the seat's application brings of its own, when the route registry names one
+    /// (`codex` · `antigravity`), on which such a task is refused before the first prompt. A
+    /// seat built without saying so refuses such a task before anything is sent.
+    #[must_use]
+    pub fn serving_draw(
+        mut self,
+        server: Arc<dyn nika_kernel::ai::harness::EngineToolServer>,
+        image_channel: Option<nika_types::access::SeatImageChannel>,
+    ) -> Self {
+        self.draw_server = Some(server);
+        self.image_channel = image_channel;
+        self
+    }
+
+    /// Say how a served draw reads a reference under a witness of its own ([`ReadWitness`]),
+    /// so each read's decision is journaled when the reference is judged. A seat built without
+    /// saying so leaves the decision to the attempt's witness, journaled when the task settles.
+    #[must_use]
+    pub fn witnessing_reads(mut self, read_witness: ReadWitness) -> Self {
+        self.read_witness = Some(read_witness);
+        self
     }
 
     /// Say whether this seat is sent a task's declared `max_turns:`, as its composer knows it
@@ -143,14 +205,33 @@ fn refuse_unenforceable(seat: &HarnessSeat, input: &AgentInput) -> Result<(), Ve
 
 /// Run the task on the harness seat — the external half of
 /// `run_observed`. A failure after a prompt went out leaves what the adapter reported of the
-/// task's prompts on the observer ([`crate::harness_turn::SessionSpent`]).
+/// task's prompts on the observer ([`crate::harness_turn::SessionSpent`]). The tests' door: the
+/// verb runs [`run_on_harness_drawing`].
+#[cfg(test)]
 pub(crate) async fn run_on_harness(
     seat: &HarnessSeat,
     input: AgentInput,
     observer: &dyn AgentObserver,
     images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
 ) -> Result<HarnessRun, VerbAgentError> {
+    run_on_harness_drawing(seat, input, observer, images, None).await
+}
+
+/// Run the task on the harness seat — the external half of `run_observed`. A failure after a
+/// prompt went out leaves what the adapter reported of the task's prompts on the observer
+/// ([`crate::harness_turn::SessionSpent`]). `tools` are the builtin calls a task that declares
+/// `images.draw:` makes: the engine's image tool server is opened for this attempt before its
+/// session, and stops when the attempt returns (spec 02 §Harness images, `draw:`).
+pub(crate) async fn run_on_harness_drawing(
+    seat: &HarnessSeat,
+    input: AgentInput,
+    observer: &dyn AgentObserver,
+    images: Option<&Arc<dyn crate::spill::SpillStoreDyn>>,
+    tools: Option<&dyn DrawTools>,
+) -> Result<HarnessRun, VerbAgentError> {
     refuse_unenforceable(seat, &input)?;
+    // Before any session: a draw the route cannot carry, or that no server serves, is refused.
+    let opened = draw::open(seat, &input, tools)?;
     let validator = input
         .schema
         .as_ref()
@@ -159,6 +240,10 @@ pub(crate) async fn run_on_harness(
     let typed = input.requirement.is_some();
     let repair = crate::harness_repair::SchemaRepair::new(&input, validator.as_ref());
     let request = repair.request(session_request(seat, &input));
+    let (request, draw) = match opened {
+        Some((mount, desk)) => (request.with_tool_mount(mount), Some(desk)),
+        None => (request, None),
+    };
     let mut session = Session {
         input: &input,
         typed,
@@ -176,6 +261,7 @@ pub(crate) async fn run_on_harness(
         store: images,
         spent: crate::harness_turn::SessionSpent::default(),
         closing: false,
+        draw,
     };
     // Once the stop is asked no session opens: the attempt fails at once (`harness_stop`).
     if crate::harness_stop::asked(&input) {
@@ -190,7 +276,25 @@ pub(crate) async fn run_on_harness(
     if ran.is_err() {
         session.spent.failed(&input, observer);
     }
-    ran
+    // What the attempt's draws spent rides its output, or its failure (C-D3).
+    match session.draw.take() {
+        Some(desk) => desk.charged(ran),
+        None => ran,
+    }
+}
+
+/// The task's text as its first prompt carries it: with a `schema:`, the instruction to answer
+/// with a JSON value that satisfies it.
+fn prompt_text(input: &AgentInput) -> String {
+    match &input.schema {
+        Some(schema) => format!(
+            "{}\n\nWhen you finish, your final message must be ONLY a JSON value that satisfies \
+             this JSON Schema, no prose, no code fences:\n{}",
+            input.prompt,
+            crate::shape::render_schema(schema)
+        ),
+        None => input.prompt.clone(),
+    }
 }
 
 /// One seat session as its beats are read: the task, the schema repair it may spend, the
@@ -209,6 +313,9 @@ struct Session<'a> {
     spent: crate::harness_turn::SessionSpent,
     /// The session's last turn ended and the backend closes the session.
     closing: bool,
+    /// The engine's image tool, served for this attempt when the task declares `images.draw:`;
+    /// dropping it stops the server.
+    draw: Option<draw::DrawDesk<'a>>,
 }
 
 impl Session<'_> {
@@ -220,8 +327,7 @@ impl Session<'_> {
     ) -> Result<HarnessRun, VerbAgentError> {
         let (input, typed) = (self.input, self.typed);
         loop {
-            let next = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await;
-            match next {
+            match self.next_event(&mut stream, observer).await? {
                 Some(Ok(
                     ask @ (HarnessEvent::PermissionAsked { .. }
                     | HarnessEvent::EscalationAsked { .. }),
@@ -434,16 +540,7 @@ fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
 /// rides it too (`harness_stop`), and the session it opens is announced for the journal (spec
 /// 17 §Harness sessions).
 fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
-    let prompt = match &input.schema {
-        Some(schema) => format!(
-            "{}\n\nWhen you finish, your final message must be ONLY a JSON value that satisfies \
-             this JSON Schema, no prose, no code fences:\n{}",
-            input.prompt,
-            crate::shape::render_schema(schema)
-        ),
-        None => input.prompt.clone(),
-    };
-    let mut request = HarnessRequest::new(prompt, seat.cwd.clone())
+    let mut request = HarnessRequest::new(prompt_text(input), seat.cwd.clone())
         .with_requested_effort(input.requirement.as_ref().and_then(|r| r.effort.clone()))
         .with_requested_service_tier(crate::selection::requested_tier(input.requirement.as_ref()))
         .with_requested_profile(input.requirement.as_ref().and_then(|r| r.profile.clone()))

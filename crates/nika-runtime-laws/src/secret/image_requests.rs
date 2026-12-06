@@ -62,11 +62,11 @@ fn understood(key: &str, value: &Value) -> bool {
     let within = |max: usize| (value.as_str()).is_some_and(|text| text.len() <= max);
     match key {
         "schema" => value.as_str() == Some(HarnessImageRequest::SCHEMA),
-        "source" => value.as_str() == Some("harness_reported"),
         "tool_call_id" => within(HarnessToolCall::MAX_ID_BYTES),
         "prompt" => within(HarnessImageRequest::MAX_PROMPT_BYTES),
-        // Their words are judged together (`readable`): the role is its recognizer's.
-        "recognizer" | "prompt_role" => value.is_string(),
+        // Their words are judged together (`readable`): the role and the source are the
+        // recognizer's (`engine_served` for `nika.draw` alone, `harness_reported` otherwise).
+        "recognizer" | "prompt_role" | "source" => value.is_string(),
         "prompt_bytes" | "matched_prefix_bytes" | "references_more" | "references_outside" => {
             value.is_u64() || value.is_null()
         }
@@ -86,9 +86,9 @@ fn listed(paths: &[Value]) -> bool {
 }
 
 /// Whether `record` is one the kernel writes: exactly the spec's keys, each understood, the role
-/// its recognizer's, a text the bound cut ending with the bound's marker, a matched prefix there
-/// exactly when a size is and no longer than it, and the references with both their counts, all
-/// three or none, from a recognizer that reads them.
+/// and the source its recognizer's, a text the bound cut ending with the bound's marker, a
+/// matched prefix there exactly when a size is and no longer than it, and the references with
+/// both their counts, all three or none, from a recognizer that reads them.
 fn readable(record: &Map<String, Value>) -> bool {
     let word = |key: &str| record.get(key).and_then(Value::as_str);
     let size = |key: &str| record.get(key).and_then(Value::as_u64);
@@ -114,6 +114,7 @@ fn readable(record: &Map<String, Value>) -> bool {
         && record.iter().all(|(key, value)| understood(key, value))
         && role.is_some()
         && word("prompt_role") == role
+        && word("source") == recognizer.map(ImageRequestRecognizer::source)
         && (!cut || word("prompt").is_some_and(|text| text.ends_with(marker)))
         && matched
         && reported

@@ -561,6 +561,30 @@ fn verb_with_mcp(
     )
 }
 
+/// A tool the whitelist admits whose name is outside the MCP tool-name set is offered to no
+/// model (spec 02 §MCP approval and pins): the definitions the model receives keep
+/// `mcp:files/files.read` and leave out `mcp:files/café`, and the output names the one left out.
+#[tokio::test]
+async fn a_tool_no_workflow_can_name_is_offered_to_no_model() {
+    let provider = Arc::new(MockProvider::new("mock").enqueue_response(text_response("done")));
+    let tools = Arc::new(MockToolExecutor::new());
+    let plane = nika_verb_invoke::McpPlane::new(
+        Arc::new(|call| Ok(ToolResult::success(call.id.to_string(), "unused"))),
+        Arc::new(|| vec![def("mcp:files/files.read"), def("mcp:files/café")]),
+    );
+    let verb = verb_with_mcp(&provider, &tools, plane);
+    let mut input = AgentInput::new("read the notes");
+    input.tools = vec!["mcp:files/*".into()];
+    let out = verb.run(input).await.expect("the loop completes");
+    let requests = provider.captured_requests();
+    let offered: Vec<&str> = (requests[0].tools.iter())
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(offered.contains(&"mcp:files/files.read"), "{offered:?}");
+    assert!(!offered.contains(&"mcp:files/café"), "{offered:?}");
+    assert_eq!(out.tools_not_offered, ["mcp:files/café"]);
+}
+
 /// A plane serving `mcp:s/paid`, whose answer claims $1e9, read `reading`;
 /// `sent` counts the calls it received.
 fn claiming_plane(

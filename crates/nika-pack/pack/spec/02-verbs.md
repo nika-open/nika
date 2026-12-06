@@ -431,16 +431,29 @@ nika:connectome/recall      builtin · grouped path
 mcp:browser/navigate        MCP · server `browser` · tool `navigate`
 mcp:postgres/query          MCP · server `postgres` · tool `query`
 mcp:my-server/do_thing      MCP · server names admit kebab-case · tools admit snake_case
+mcp:files/files.read        MCP · server `files` · tool `files.read` · a `.` is part of the tool name
 ```
 
 The `mcp:` form **requires the slash**: `mcp:postgres` alone (no tool) is a
 parse error (`NIKA-PARSE` · `validation_error`) · server segment
 `[a-z0-9][a-z0-9-]*` (a digit-initial name such as `21st` is legal) · tool
-segment `[A-Za-z0-9_-]+` (tool names are the MCP server's to define).
+segment `[A-Za-z0-9_.-]+`, the characters MCP recommends for a tool name
+(tool names are the MCP server's to define). A tool segment holds no `/`,
+and nothing escapes one: the first `/` ends the server name, and a tool
+whose name holds a `/` cannot be named. A tool segment outside that set
+(`mcp:files/café`, `mcp:files/search~v2`) is a parse error
+(`NIKA-PARSE` · `validation_error`), though its server may list, and its
+operator approve, such a tool
+([§MCP approval and pins](#mcp-approval-and-pins-normative)). A workflow
+names an MCP tool by its MCP name, never by the name a model sees: mapping
+a tool's name to a route's function-name rule is the engine's business.
 
 One rule everywhere · the **colon** marks the namespace boundary (exactly once),
-the **slash** separates the path within it. No `::`, no mixed `.`/`:`. Globs are
-clean · `nika:*` · `nika:connectome/*` · `mcp:browser/*`.
+the **slash** separates the path within it. No `::`, and no `.` in place of
+either: `nika.fetch` names no namespace. A `.` appears only inside an MCP tool
+name, as a character of that name (`mcp:files/files.read` names the tool
+`files.read`). Globs are clean · `nika:*` · `nika:connectome/*` ·
+`mcp:browser/*`.
 
 **The namespace set is CLOSED at v1** · `nika:` and `mcp:` are the only two ·
 any other namespace (`custom:thing` · `x:tool`) is rejected at parse time
@@ -526,6 +539,15 @@ a credential are other refusals. The bound counts code points
 never refused for its length.
 A server already approved that lists such a name fails to connect
 until it renames the tool.
+
+A name the listing admits may still fall outside the tool segment of a
+reference ([§Tool reference grammar](#tool-reference-grammar-canonical)),
+such as `café` or `search~v2`. The listing does not refuse it, so a
+server that lists one such tool keeps its other tools: the tool is
+approved and pinned like any other. A workflow cannot name such a tool,
+and the engine offers it to no agent; approval says so, naming the
+tool. A dotted name such as `files.read` is inside the tool segment,
+and a workflow calls it as `mcp:files/files.read`.
 
 When approving a tool, the operator may declare its **role**: that it
 reads private data, that it sends data out of the machine, both, or
@@ -893,8 +915,9 @@ tools:
 
 Match rules (canonical) ·
 
-- `*` matches any sequence of characters EXCEPT the path separator `/` (so `mcp:browser/*` matches `mcp:browser/navigate` but not `mcp:browser/tab/open`)
-- `**` matches any sequence including `/` (rare · use sparingly)
+- `*` matches any sequence of characters EXCEPT the path separator `/` (so `mcp:*` matches no MCP tool, since every `mcp:` id holds a `/`, and `nika:*` does not match `nika:connectome/recall`)
+- `.` is an ordinary character, never a separator (so `mcp:files/*` matches `mcp:files/files.read`, and `mcp:files/files.*` matches `mcp:files/files.read` but not `mcp:files/read`)
+- `**` matches any sequence, `/` and the namespace colon included (rare · use sparingly · a bare `**` matches every tool of every namespace)
 - The namespace colon is never crossed by `*` (so `nika:*` never matches an `mcp:` tool)
 - Order matters · later rules override earlier rules
 - Negation via `!` prefix · `tools: ["mcp:browser/*", "!mcp:browser/navigate"]`

@@ -1112,6 +1112,7 @@ pub nika_verb_agent::AgentOutput::seat: core::option::Option<nika_verb_agent::Se
 pub nika_verb_agent::AgentOutput::selection: core::option::Option<nika_types::access::selection::SelectionEvidence>
 pub nika_verb_agent::AgentOutput::stop_reason: nika_kernel_runtime::agent::AgentStopReason
 pub nika_verb_agent::AgentOutput::tools_cost_usd: core::option::Option<f64>
+pub nika_verb_agent::AgentOutput::tools_not_offered: alloc::vec::Vec<alloc::string::String>
 pub nika_verb_agent::AgentOutput::tools_unpriced: alloc::vec::Vec<nika_types::cost::UnpricedReason>
 pub nika_verb_agent::AgentOutput::total_tokens: u64
 pub nika_verb_agent::AgentOutput::turns: u32
@@ -1122,6 +1123,7 @@ pub fn nika_verb_agent::AgentOutput::with_inference_calls(self, calls: alloc::ve
 pub fn nika_verb_agent::AgentOutput::with_selection(self, selection: core::option::Option<nika_types::access::selection::SelectionEvidence>) -> Self
 pub fn nika_verb_agent::AgentOutput::with_spend_identity(self, usage: nika_types::token_usage::TokenUsage, model_resolved: alloc::string::String) -> Self
 pub fn nika_verb_agent::AgentOutput::with_tools_cost_usd(self, cost: core::option::Option<f64>) -> Self
+pub fn nika_verb_agent::AgentOutput::with_tools_not_offered(self, tools: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_verb_agent::AgentOutput::with_tools_unpriced(self, unpriced: alloc::vec::Vec<nika_types::cost::UnpricedReason>) -> Self
 impl core::fmt::Debug for nika_verb_agent::AgentOutput
 pub fn nika_verb_agent::AgentOutput::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result

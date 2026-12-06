@@ -1052,6 +1052,8 @@ mod tests {
         assert!(validate_tool_ref("nika:read").is_ok());
         assert!(validate_tool_ref("nika:connectome/recall").is_ok());
         assert!(validate_tool_ref("mcp:db/query").is_ok());
+        // A dotted MCP tool name is a name: the `.` is one of its characters.
+        assert!(validate_tool_ref("mcp:files/files.read").is_ok());
         // ⭐ FLIPPED 2026-08-15. This line used to assert `is_ok()`, with
         // the comment « a second colon is the tool path's business ». That
         // was a design ASSERTION, not a requirement from any real tool, and
@@ -1078,6 +1080,10 @@ mod tests {
             "nika:read\n",
             " nika:read",
             "nika:read ",
+            // An MCP tool name holds `A-Z a-z 0-9 _ - .` only (spec 02).
+            "mcp:files/café",
+            "mcp:files/search~v2",
+            "mcp:files/a/b",
         ] {
             assert!(validate_tool_ref(bad).is_err(), "{bad:?} must be rejected");
         }
@@ -1093,17 +1099,42 @@ mod proptests {
         /// The tool-ref validator is total: never panics on arbitrary input,
         /// and a valid `nika:`/`mcp:` shape is exactly the accept set.
         #[test]
-        fn validate_tool_ref_is_total(s in ".{0,40}") {
+        fn validate_tool_ref_is_total(s in prop_oneof![".{0,40}", "mcp:[a-z]{1,3}/.{0,8}"]) {
             let ok = validate_tool_ref(&s).is_ok();
             // Cross-check against an independent predicate.
             let clean = !s.starts_with(char::is_whitespace)
                 && !s.ends_with(char::is_whitespace)
                 && !s.bytes().any(|b| b < 0x20 || b == 0x7f);
+            let named = |tool: &str| {
+                !tool.is_empty()
+                    && tool
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            };
+            // A tool part with a single-brace reference head (`${ inputs.x`) is
+            // the expression rule's (`NIKA-VAR-005`), so the parser admits it.
+            let reference_head = |tool: &str| {
+                tool.match_indices("${").any(|(at, _)| {
+                    let body = tool[at + 2..].trim_start();
+                    !tool[at..].starts_with("${{")
+                        && [
+                            "inputs", "const", "secrets", "with", "tasks", "group", "item",
+                            "index", "run",
+                        ]
+                        .iter()
+                        .any(|word| {
+                                body.strip_prefix(word)
+                                    .is_some_and(|rest| rest.trim_start().starts_with('.'))
+                            })
+                })
+            };
             let expected = clean && match s.split_once(':') {
-                Some(("nika", path)) => !path.is_empty(),
-                Some(("mcp", path)) => path
+                Some(("nika", path)) => !path.is_empty() && !path.contains(':'),
+                Some(("mcp", path)) => !path.contains(':') && path
                     .split_once('/')
-                    .is_some_and(|(srv, tool)| !srv.is_empty() && !tool.is_empty()),
+                    .is_some_and(|(srv, tool)| {
+                        !srv.is_empty() && (named(tool) || reference_head(tool))
+                    }),
                 _ => false,
             };
             prop_assert_eq!(ok, expected);

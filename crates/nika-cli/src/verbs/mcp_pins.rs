@@ -409,6 +409,20 @@ pub(crate) fn approve_with<C: ToolsListDyn + ?Sized>(
             if report.pins.is_empty() {
                 text.push_str("\n  (the server exposes no tools — nothing to pin)");
             }
+            // A tool the listing admits outside the reference grammar is pinned all the same, and
+            // the receipt says no workflow can name it (spec 02 §MCP approval and pins).
+            let unnamed: Vec<String> = (report.pins.iter())
+                .filter(|(name, _)| !nika_vocab::tool_ref::is_mcp_tool_name(name))
+                .map(|(name, _)| format!("`{}`", shown(name)))
+                .collect();
+            if !unnamed.is_empty() {
+                let _ = write!(
+                    text,
+                    "\n  pinned; no workflow can name {}, and the engine offers it to no agent: \
+                     the tool name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`",
+                    unnamed.join(", ")
+                );
+            }
             if !report.dropped_roles.is_empty() {
                 let _ = write!(
                     text,
@@ -549,6 +563,39 @@ mod tests {
         let text = std::fs::read_to_string(dir.join(PINS_PATH)).expect("lockfile");
         assert!(text.contains("Run a SQL query — v2"), "{text}");
         assert!(text.contains("2023-11-14T22:13:20Z"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tool list that holds a dotted name and a name outside the reference grammar pins both;
+    /// the receipt names the second as a tool no workflow can name, and never the first.
+    #[test]
+    fn a_tool_no_workflow_can_name_is_pinned_and_named_in_the_receipt() {
+        let dir = tmp("unnamed");
+        let listed = Mock {
+            tools: vec![
+                McpToolDef::new("files.read", "Read a file", json!({})),
+                McpToolDef::new("café", "Order a coffee", json!({})),
+            ],
+        };
+        let out = approve_with(&config(), &listed, &dir, &none(), 1);
+        assert_eq!(out.code, exit::OK, "{}", out.text);
+        assert!(out.text.contains("approved 2 tool(s)"), "{}", out.text);
+        assert!(
+            out.text.contains(
+                "pinned; no workflow can name `café`, and the engine offers it to no agent: the \
+                 tool name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`"
+            ),
+            "{}",
+            out.text
+        );
+        assert!(!out.text.contains("name `files.read`"), "{}", out.text);
+        let lockfile: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(PINS_PATH)).expect("lockfile"))
+                .expect("lockfile is JSON");
+        let pinned: Vec<&str> = (lockfile["servers"]["postgres"]["tools"].as_object())
+            .map(|tools| tools.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        assert_eq!(pinned, ["café", "files.read"], "{lockfile}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

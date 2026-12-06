@@ -773,7 +773,7 @@ pub fn judge_version(
             reason: format!(
                 "adapter `{adapter_id}`: `--version` printed no version \
                  ({:?}) — this binary is not the adapter it claims to be",
-                output.lines().next().unwrap_or("").trim()
+                crate::quote::quoted_first_line(output)
             ),
         });
     };

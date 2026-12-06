@@ -890,6 +890,17 @@ fn compile_pin(
     use nika_mcp::pin::PinVerdict;
     use nika_onboard::compile::room::PinnedTool;
     match nika_mcp::pin::pinned_tool(root, server, tool) {
+        // A run reaches the server only while its approval is on record for the project.
+        PinVerdict::Pinned { .. }
+            if nika_mcp::approvals::unrecorded(
+                root,
+                nika_runtime::guard_ledger::GuardHome::from_env().as_ref(),
+                server,
+            )
+            .is_some() =>
+        {
+            PinnedTool::Unapproved
+        }
         PinVerdict::Pinned {
             input_schema,
             approved_at,

@@ -149,7 +149,10 @@ impl Default for Integrity {
 /// ENGINE.md step 1).
 #[must_use]
 pub fn tool_grant_admits_ingress(grant: &str) -> bool {
-    !grant.starts_with('!') && (grant.starts_with("mcp:") || glob_matches(grant, "nika:fetch"))
+    !grant.starts_with('!')
+        && (grant.starts_with("mcp:")
+            || glob_matches(grant, "mcp:")
+            || glob_matches(grant, "nika:fetch"))
 }
 
 /// Does an agent's `tools:` whitelist admit an untrusted-ingress tool? It
@@ -236,6 +239,13 @@ mod tests {
             "first-party local builtins are not ingress"
         );
         assert!(!tool_grant_admits_ingress("nika:connectome/*"));
+        for every_mcp_tool in ["mcp**", "**", "*"] {
+            assert!(
+                tool_grant_admits_ingress(every_mcp_tool),
+                "{every_mcp_tool}"
+            );
+        }
+        assert!(!tool_grant_admits_ingress("mcp*"), "admits no tool");
     }
 
     /// An agent's list is read as a list: the order and the runtime's

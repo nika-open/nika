@@ -123,13 +123,23 @@ pub(crate) fn host_glob_contains(wide: &str, narrow: &str) -> bool {
 }
 
 /// Whether every tool id the `permits.tools` glob `narrow` admits is
-/// admitted by `wide`, in [`glob_matches`]'s reading. A starless wide id
-/// admits only itself. A starred one covers a narrow `prefix*` family
-/// exactly when it admits `prefix` itself: the separator rule then holds
-/// for every extension of that prefix as well.
+/// admitted by `wide`, in [`glob_matches`]'s reading. `*` or `**` alone
+/// admits every id, and a starless wide id admits only itself. A narrow
+/// `**` family reaches past a `/`, so only a wide `**` covers it. Otherwise
+/// a starred wide entry covers a narrow `prefix*` or `prefix**` family
+/// exactly when it admits `prefix` itself: the boundary rule then holds for
+/// every extension of that prefix as well.
 pub(crate) fn tool_glob_contains(wide: &str, narrow: &str) -> bool {
-    wide == narrow
-        || (wide.ends_with('*') && glob_matches(wide, narrow.strip_suffix('*').unwrap_or(narrow)))
+    if wide == narrow || matches!(wide, "*" | "**") {
+        return true;
+    }
+    if !wide.ends_with('*') || (narrow.ends_with("**") && !wide.ends_with("**")) {
+        return false;
+    }
+    let family = (narrow.strip_suffix("**"))
+        .or_else(|| narrow.strip_suffix('*'))
+        .unwrap_or(narrow);
+    glob_matches(wide, family)
 }
 
 #[cfg(test)]
@@ -248,8 +258,13 @@ mod tests {
     #[test]
     fn tool_containment_follows_the_separator_rule() {
         assert!(tool_glob_contains("nika:*", "nika:read"));
-        assert!(tool_glob_contains("nika:*", "nika:connectome/*"));
-        assert!(tool_glob_contains("mcp:browser*", "mcp:browser/*"));
+        // A single `*` stops at `/`: a grouped family needs its own `*` or `**`.
+        assert!(!tool_glob_contains("nika:*", "nika:connectome/*"));
+        assert!(tool_glob_contains("nika:**", "nika:connectome/*"));
+        assert!(tool_glob_contains("**", "nika:connectome/*"));
+        assert!(!tool_glob_contains("mcp:browser*", "mcp:browser/*"));
+        assert!(tool_glob_contains("mcp:browser**", "mcp:browser/*"));
+        assert!(!tool_glob_contains("mcp:browser/*", "mcp:browser/**"));
         assert!(tool_glob_contains("*", "mcp:anything/*"));
         assert!(!tool_glob_contains("nika:read", "nika:*"));
         assert!(!tool_glob_contains("mcp:brow*", "mcp:browser*"));
@@ -335,9 +350,9 @@ mod tests {
 
         #[test]
         fn tool_containment_is_sound(
-            wide in prop::sample::select(vec!["*", "nika:*", "nika:read", "mcp:browser*", "mcp:browser/*", "mcp:brow*", "nika:connectome/*"]),
-            narrow in prop::sample::select(vec!["*", "nika:*", "nika:read", "mcp:browser*", "mcp:browser/*", "mcp:browser/navigate", "mcp:browser-evil", "nika:connectome/*"]),
-            probe in prop::sample::select(vec!["nika:read", "nika:", "mcp:browser", "mcp:browser/navigate", "mcp:browser-evil", "mcp:browser-evil/x", "nika:connectome/recall", ""]),
+            wide in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:brow*", "nika:connectome/*"]),
+            narrow in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:browser/**", "mcp:browser/navigate", "mcp:browser-evil", "nika:connectome/*"]),
+            probe in prop::sample::select(vec!["nika:read", "nika:", "mcp:browser", "mcp:browser/navigate", "mcp:browser/a/b", "mcp:browser-evil", "mcp:browser-evil/x", "nika:connectome/recall", ""]),
         ) {
             if tool_glob_contains(wide, narrow) && glob_matches(narrow, probe) {
                 prop_assert!(glob_matches(wide, probe), "{narrow} ⊆ {wide} but {probe} escapes");

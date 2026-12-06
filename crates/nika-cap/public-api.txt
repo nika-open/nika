@@ -890,6 +890,7 @@ pub fn nika_cap::Permits::allows_env_key(&self, name: &str) -> bool
 pub fn nika_cap::Permits::allows_exec(&self) -> bool
 pub fn nika_cap::Permits::allows_program(&self, program: &str) -> bool
 pub fn nika_cap::Permits::allows_tool(&self, tool: &str) -> bool
+pub fn nika_cap::Permits::covers_tool_pattern(&self, pattern: &str) -> bool
 pub fn nika_cap::Permits::env_passthrough(&self) -> &[alloc::string::String]
 pub fn nika_cap::Permits::new() -> Self
 impl nika_cap::Permits

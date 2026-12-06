@@ -84,7 +84,9 @@ pub(super) fn check_tool_permits(
             ),
         ));
     };
-    if permits.allows_tool(tool) {
+    // An agent's whitelist entry may be a glob: it fits only inside one
+    // grant. A tool id reads as it does with `allows_tool`.
+    if permits.covers_tool_pattern(tool) {
         witness.record("tool", tool, "allow", "permits.tools covers the id");
         return None;
     }
@@ -357,6 +359,46 @@ mod tests {
                     .all(|entry| !entry.gate.starts_with('!'))
             );
         }
+    }
+
+    /// An agent whitelist glob fits `permits.tools` only inside one grant
+    /// (the check twin is `nika-check::permits_fit`'s `agent_globs`).
+    #[test]
+    fn an_agent_glob_fits_only_inside_a_grant() {
+        let mut granted = Permits::default();
+        granted.tools = Some(vec!["nika:*".to_owned(), "mcp:browser/*".to_owned()]);
+        for (name, allowed) in [
+            ("nika:read", true),
+            ("nika:*", true),
+            ("nika:**", false),
+            ("nika:connectome/*", false),
+            ("mcp:browser/*", true),
+            ("mcp:browser/**", false),
+            ("mcp:**", false),
+            ("nika:f*", true),
+            ("nika:**l", false),
+        ] {
+            let tools = vec![nika_schema::Spanned::new(
+                name.to_owned(),
+                nika_schema::Span::default(),
+            )];
+            let witness = PermitWitness::new();
+            assert_eq!(
+                check_agent_tools_permits(Some(&granted), &tools, &witness).is_none(),
+                allowed,
+                "{name}"
+            );
+        }
+        let mut narrow = Permits::default();
+        narrow.tools = Some(vec!["nika:f*".to_owned()]);
+        let tools = vec![nika_schema::Spanned::new(
+            "nika:f*".to_owned(),
+            nika_schema::Span::default(),
+        )];
+        assert!(
+            check_agent_tools_permits(Some(&narrow), &tools, &PermitWitness::new()).is_some(),
+            "a whitelist `nika:f*` reaches past what the grant `nika:f*` admits"
+        );
     }
 
     /// The run half of the per-call exemption. Its check twin lives in

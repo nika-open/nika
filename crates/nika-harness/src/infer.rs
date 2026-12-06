@@ -34,6 +34,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 mod catalog;
+mod quote;
 mod route;
 pub(crate) mod tool_free;
 
@@ -329,7 +330,7 @@ impl CodexExec {
                 "spawn-time attestation of `{}`: the empty-tools profile was refused by \
                  `features list` ({:?}); no prompt is sent",
                 self.command.display(),
-                listing.trim().lines().next().unwrap_or_default()
+                quote::quoted_first_line(&listing)
             )));
         }
         tool_free::judge_features_on(&listing, profile)?;
@@ -479,10 +480,10 @@ impl CodexExec {
             // supported when using Codex with a ChatGPT account » rode a
             // 400 the run rendered as `exited 1 · `).
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = match stderr.trim() {
+            let witness = quote::quoted(&match stderr.trim() {
                 "" => refusal_from_events(&output.stdout).unwrap_or_default(),
                 said => said.to_owned(),
-            };
+            });
             return Err(execution(format!(
                 "codex exec exited {} · {witness}",
                 output.status
@@ -686,7 +687,7 @@ fn judge_identity(command: &Path, answer: &str) -> Result<(u32, u32), InferGrade
             command.display(),
             seen.0,
             seen.1,
-            answer.lines().next().unwrap_or("").trim()
+            quote::quoted_first_line(answer)
         )));
     }
     Ok(seen)
@@ -915,6 +916,9 @@ fn read_terminal_usage(event: &Value) -> Result<bool, InferGradeError> {
 
 #[cfg(test)]
 mod catalog_tests;
+
+#[cfg(test)]
+mod quote_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

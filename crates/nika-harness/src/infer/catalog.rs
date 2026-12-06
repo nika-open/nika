@@ -24,8 +24,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::quote::quoted_first_line;
 use super::{CodexExec, InferGradeError, refused, tool_free, write_private};
-use crate::offer::public_reason;
 
 /// The settings of a catalog entry that put a tool in front of the model
 /// by themselves: the tool mode (code-mode `exec`, `wait` and the nested
@@ -153,42 +153,13 @@ async fn rendered(
     let output = codex.probe(&args, &what, MAX_CATALOG_BYTES).await?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
-        let first = public_reason(&masked(said.trim().lines().next().unwrap_or_default()));
+        let first = quoted_first_line(&said);
         return Err(not_effective(&format!(
             "`{what}` was refused by the binary ({first:?})"
         )));
     }
     String::from_utf8(output.stdout)
         .map_err(|_| not_effective(&format!("`{what}` did not answer UTF-8")))
-}
-
-/// The shortest run of token characters a quoted line keeps no longer.
-const TOKEN_RUN: usize = 20;
-
-/// `line` with every run of [`TOKEN_RUN`] or more token characters (ASCII
-/// letters and digits, `_ + / = -`) replaced by `…`: what a binary prints
-/// is quoted without a value that could be a key or a token.
-fn masked(line: &str) -> String {
-    fn flush(out: &mut String, run: &mut String) {
-        if run.chars().count() >= TOKEN_RUN {
-            out.push('…');
-        } else {
-            out.push_str(run);
-        }
-        run.clear();
-    }
-    let mut out = String::with_capacity(line.len());
-    let mut run = String::new();
-    for c in line.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '/' | '=' | '-') {
-            run.push(c);
-        } else {
-            flush(&mut out, &mut run);
-            out.push(c);
-        }
-    }
-    flush(&mut out, &mut run);
-    out
 }
 
 /// How many entries a refusal names before it counts the rest.
@@ -632,24 +603,6 @@ mod tests {
         let (bytes, slugs) = neutral(&rendered).expect("measured keys only");
         assert_eq!(slugs, ["gpt-a"]);
         judge(&String::from_utf8(bytes).expect("utf-8"), &slugs).expect("neutral");
-    }
-
-    /// A quoted line keeps its words and loses every run that could be a
-    /// key or a token; a run one character short of the bound stays.
-    #[test]
-    fn a_quoted_line_keeps_no_token_like_run() {
-        assert_eq!(
-            masked(
-                "error: auth failed for sk-abcdefghijklmnopqrstuvwx with \
-                 dGhpcyBpcyBhIGxvbmcgYmFzZTY0IHN0cmluZw== (abcdefghijklmnopqrs)"
-            ),
-            "error: auth failed for … with … (abcdefghijklmnopqrs)"
-        );
-        assert_eq!(
-            public_reason(&masked("unrecognized subcommand 'models'")),
-            "unrecognized subcommand 'models'"
-        );
-        assert_eq!(masked(""), "");
     }
 
     #[test]

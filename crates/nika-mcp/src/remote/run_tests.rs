@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use nika_check::CheckReport;
 use nika_kernel::CancelCtx;
 use nika_kernel::tool_executor::{ToolCall, ToolResult};
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::{McpRunScope, RunOutcome, RuntimeError, VecSink};
 use nika_schema::raw::RawWorkflow;
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ use super::RemoteMcpClient;
 use super::test_server::{
     Part, Reply, Seen, TestServer, handshake, initialize_result, json_reply, rpc_result, status,
 };
+use crate::approvals::ApprovalRecorder;
 use crate::client::{McpServerConfig, SERVERS_PATH, ToolsListDyn, approve_server};
 use crate::dispatch::{McpToolPlane, run_plane};
 use crate::pin::{McpToolDef, PinError};
@@ -116,11 +118,30 @@ fn project_with(tag: &str, servers: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
+/// The operator's home of the project at `dir`: a folder of its own inside it.
+fn test_home(dir: &Path) -> GuardHome {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).expect("the home");
+    GuardHome::at(&home).expect("an absolute home")
+}
+
+/// Pin `server` in `dir` with `approve`, then record its approval under the project's home, as
+/// `nika mcp approve` does.
+fn approve_recorded(dir: &Path, server: &str, approve: impl FnOnce()) {
+    let registry = crate::client::ServerRegistry::read(dir).expect("the registry");
+    let recorder =
+        ApprovalRecorder::open(dir, &test_home(dir), &registry).expect("the guard folder");
+    approve();
+    recorder.record(server, 1_700_000_000).expect("recorded");
+}
+
 /// Approve `server` at `url` in `dir` through `nika mcp approve`'s own client.
 fn approve_remote(dir: &Path, server: &str, url: &str) {
     let config = McpServerConfig::remote(server, url);
     let client = RemoteMcpClient::for_project(&config, dir).expect("an anonymous loopback entry");
-    approve_server(&config, &client, dir, 1_700_000_000).expect("approved");
+    approve_recorded(dir, server, || {
+        approve_server(&config, &client, dir, 1_700_000_000).expect("approved");
+    });
 }
 
 /// A project whose registry names `hosted` at `server`'s `/mcp`, its tools
@@ -163,7 +184,7 @@ async fn run(
     let runtime = nika_runtime::compose::production_runtime("mock/echo", caps, None)
         .expect("the runtime composes")
         .with_max_cost_usd(cap)
-        .with_mcp_plane(run_plane(dir));
+        .with_mcp_plane(run_plane(dir, Some(test_home(dir))));
     let mut stamper = nika_runtime::DeterministicStamper::new();
     let mut sink = VecSink::new();
     let outcome = runtime.run(wf, report, &mut stamper, &mut sink).await;
@@ -279,7 +300,10 @@ async fn approve_then_run_calls_the_remote_tool_and_delivers_its_result() {
 async fn a_host_outside_the_runs_boundary_is_refused_at_run_before_any_request() {
     let url = "https://mcp.example.com/mcp";
     let dir = project_at("boundary", url);
-    approve_server(&McpServerConfig::remote("hosted", url), &Listed, &dir, 1).expect("approved");
+    approve_recorded(&dir, "hosted", || {
+        let config = McpServerConfig::remote("hosted", url);
+        approve_server(&config, &Listed, &dir, 1).expect("approved");
+    });
     let wf = parsed(&SEARCH.replace("127.0.0.1", "api.other.com"));
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{:#?}", report.findings);

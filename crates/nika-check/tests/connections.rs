@@ -693,6 +693,69 @@ fn a_write_grant_over_the_project_file_is_refused() {
     );
 }
 
+/// No workflow writes the engine's own folder in the operator's home: a `permits.fs.write`
+/// grant whose folder is `~/.nika`, holds it or lies inside it is refused at check, in any
+/// spelling the operator's machine reads. A grant beside it passes, and a map that knows no
+/// home judges none.
+#[test]
+fn a_write_grant_reaching_the_engine_folder_is_refused() {
+    let project = nika_vocab::project::parse(PROJECT).expect("the project parses");
+    let bare = ConnectionMap::from_project("/home/op/proj/nika.yaml", &project);
+    let map = bare.clone().with_operator(
+        Some("/home/op".to_owned()),
+        std::collections::BTreeMap::new(),
+    );
+    let workflow = |grant: &str| {
+        format!(
+            "nika: w\npermits:\n  fs: {{ write: [\"{grant}\"] }}\n  tools: [\"nika:write\"]\ntasks:\n  t:\n    invoke:\n      tool: \"nika:write\"\n      args: {{ path: \"out/a.md\", content: \"a\" }}\n"
+        )
+    };
+    let engine = |report: &CheckReport| {
+        (report.findings.iter())
+            .filter(|f| f.message.contains("reaches `~/.nika`"))
+            .map(|f| (f.code.clone(), f.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    for grant in [
+        "~/.nika/**",
+        "~/.nika",
+        "~/.NIKA/guard/held.json",
+        "~/**",
+        "$HOME/**",
+        "../**",
+        "../.nika/guard",
+        "/home/op/proj/../.nika/**",
+        "/home/**",
+        "/**",
+    ] {
+        let report = judged(&workflow(grant), &map);
+        assert_eq!(
+            engine(&report),
+            [(
+                Some("NIKA-AUTH-012".to_owned()),
+                format!(
+                    "permits.fs.write `{grant}` reaches `~/.nika`, the engine's own folder in \
+                     the home, which no workflow writes (at `permits.fs.write`) — fix: narrow \
+                     permits.fs.write to paths that leave out `~/.nika`"
+                )
+            )],
+            "{grant}"
+        );
+    }
+    for grant in [
+        "out/**",
+        "~/proj/out/**",
+        "~/.nikarc",
+        "~/.nika-old/**",
+        "/data/**",
+    ] {
+        let report = judged(&workflow(grant), &map);
+        assert!(engine(&report).is_empty(), "{grant}: {:?}", report.findings);
+    }
+    let report = judged(&workflow("~/.nika/**"), &bare);
+    assert!(engine(&report).is_empty(), "no home, nothing judged");
+}
+
 /// A nested project file that declares no connection governs the workflow, under a parent that
 /// declares one: a write grant over the parent is still refused at check, and one beside it is
 /// not.

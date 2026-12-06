@@ -198,26 +198,22 @@ impl PinStore {
     /// caught here, before any server is even contacted.
     pub(crate) fn load(project_dir: &Path) -> Result<Self, PinError> {
         let path = project_dir.join(PINS_PATH);
-        let text = match std::fs::read_to_string(&path) {
-            // seam-bypass-ok: L4 crate — the .nika state files are read directly (run_stdio precedent)
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path,
-                    file: PinFile {
-                        mcp_pins_format: PINS_FORMAT,
-                        servers: BTreeMap::new(),
-                    },
-                });
-            }
-            Err(e) => {
-                return Err(PinError::Io {
-                    path,
-                    why: e.to_string(),
-                });
-            }
+        let text = crate::client::read_state_file(&path)?;
+        Self::parse(path, text.as_deref())
+    }
+
+    /// [`Self::load`] over `text`, the lockfile at `path` as read (`None`: missing).
+    pub(crate) fn parse(path: PathBuf, text: Option<&str>) -> Result<Self, PinError> {
+        let Some(text) = text else {
+            return Ok(Self {
+                path,
+                file: PinFile {
+                    mcp_pins_format: PINS_FORMAT,
+                    servers: BTreeMap::new(),
+                },
+            });
         };
-        let file: PinFile = serde_json::from_str(&text).map_err(|e| PinError::Corrupt {
+        let file: PinFile = serde_json::from_str(text).map_err(|e| PinError::Corrupt {
             path: path.clone(),
             why: format!("not valid JSON for mcp_pins_format {PINS_FORMAT}: {e}"),
         })?;

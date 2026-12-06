@@ -183,6 +183,25 @@ pub struct ServiceExecutionDriver {
     /// (`Runtime::with_guarded_roots`). A child run is given none: a child's change to a
     /// file the root run guards fails the root run.
     guard_roots: Vec<PathBuf>,
+    /// The operator's home every run of the driver reads (`Runtime::with_guard_home`): its exec
+    /// jail binds `~/` from it, its write grants are judged against its `~/.nika`, and the root
+    /// run keeps its holds there. `HOME` when the driver is built ([`operator_home`]).
+    guard_home: Option<nika_runtime::guard_ledger::GuardHome>,
+}
+
+/// The operator's home a driver reads when it is built: `HOME`.
+#[cfg(not(test))]
+fn operator_home() -> Option<nika_runtime::guard_ledger::GuardHome> {
+    nika_runtime::guard_ledger::GuardHome::from_env()
+}
+
+/// A unit test's driver reads one scratch home of its test process instead, so no test reads or
+/// writes the operator's own.
+#[cfg(test)]
+fn operator_home() -> Option<nika_runtime::guard_ledger::GuardHome> {
+    static HOME: OnceLock<Option<tempfile::TempDir>> = OnceLock::new();
+    let home = HOME.get_or_init(|| tempfile::tempdir().ok());
+    (home.as_ref()).and_then(|home| nika_runtime::guard_ledger::GuardHome::at(home.path()))
 }
 
 impl std::fmt::Debug for ServiceExecutionDriver {
@@ -216,6 +235,7 @@ impl Clone for ServiceExecutionDriver {
             connections: self.connections.clone(),
             withheld: self.withheld.clone(),
             guard_roots: self.guard_roots.clone(),
+            guard_home: self.guard_home.clone(),
         }
     }
 }
@@ -282,7 +302,23 @@ impl ServiceExecutionDriver {
             withheld,
             connections: context.connections().clone(),
             guard_roots,
+            guard_home: operator_home(),
         })
+    }
+
+    /// The operator's home every run of the driver reads (`Runtime::with_guard_home`) in place of
+    /// `HOME`, read when the driver was built: an embedder's own, or `None` to keep and read no
+    /// hold (its runs' jails and write grants then read `HOME`).
+    #[must_use]
+    pub fn with_guard_home(mut self, home: Option<nika_runtime::guard_ledger::GuardHome>) -> Self {
+        self.guard_home = home;
+        self
+    }
+
+    /// The operator's home the driver's runs read, `None` when they keep no hold.
+    #[must_use]
+    pub const fn guard_home(&self) -> Option<&nika_runtime::guard_ledger::GuardHome> {
+        self.guard_home.as_ref()
     }
 
     /// Withhold also the stores of every project file up from `roots` (ADR-157): a room passes
@@ -468,10 +504,14 @@ impl ServiceExecutionDriver {
                 std::env::current_dir().unwrap_or_default(),
             ),
         };
+        // Every run of the driver, a child's too, reads one operator home: its jail binds `~/`
+        // from it and its write grants are judged against its `~/.nika`. Holds stay the root
+        // run's, the only one that guards roots.
         production_runtime_with_emitter(default_model, caps, run, emitter, root, config).map(
             |runtime| {
                 (runtime.with_connections(self.connections.clone()))
                     .with_withheld(self.withheld.clone())
+                    .with_guard_home(self.guard_home.clone())
             },
         )
     }

@@ -29,6 +29,7 @@ use nika_kernel::CancelCtx;
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{NetPolicy, ShellCommand};
 use nika_kernel::tool_executor::StopOutcome;
+use nika_runtime::guard_ledger::GuardHome;
 use nika_runtime::sandbox_select::{SandboxPolicy, SandboxPolicyParseError};
 use serde_json::{Value, json};
 
@@ -66,6 +67,9 @@ pub struct StdioConnector {
     /// calls itself.
     engine_selected: bool,
     project_dir: PathBuf,
+    /// The operator's home its project folder is judged against (NIKA-MCP-005), as the door
+    /// that runs it passed it ([`Self::with_guard_home`]); `None` judges nothing there.
+    home: Option<GuardHome>,
     timeout: Duration,
     call_timeout: Duration,
 }
@@ -80,9 +84,28 @@ impl StdioConnector {
             policy: nika_runtime::sandbox_select::sandbox_policy_from_env(),
             engine_selected: true,
             project_dir: project_dir.into(),
+            home: None,
             timeout: DEFAULT_TIMEOUT,
             call_timeout: DEFAULT_CALL_TIMEOUT,
         }
+    }
+
+    /// Judge the project folder against the operator's `home` before any server starts: a
+    /// project folder that holds the engine's own folder (`~/.nika`, at each of its places:
+    /// [`GuardHome::engine_places`]) or sits inside it starts none (NIKA-MCP-005). A door that
+    /// runs servers for an operator passes the home it runs under; `None` judges nothing there.
+    #[must_use]
+    pub fn with_guard_home(mut self, home: Option<GuardHome>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// Anchor the filesystem boundary at `project_dir` instead, keeping every
+    /// setting made before (backend, policy, home, timeouts).
+    #[must_use]
+    pub(crate) fn with_project_dir(mut self, project_dir: impl Into<PathBuf>) -> Self {
+        self.project_dir = project_dir.into();
+        self
     }
 
     /// Override the confinement backend (tests · a wiring layer carrying
@@ -167,6 +190,9 @@ impl McpConnectDyn for StdioConnector {
                 server: config.name.clone(),
                 error,
             })?;
+        // A project folder that reaches `~/.nika` starts no server (NIKA-MCP-005), whatever
+        // backend or waiver the policy finds.
+        crate::sandbox::refuse_home_root(&config.name, &self.project_dir, self.home.as_ref())?;
         let session = StdioSession::open(
             config,
             &self.sandbox,

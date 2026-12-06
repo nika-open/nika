@@ -24,7 +24,9 @@ pub use nika_vocab::project::{
     ConnectionBinding, ConnectionFinding, ConnectionMap, ConnectionOffer,
 };
 pub(crate) use nika_vocab::project::{Secrets, env_reaches, secret_reaches};
-use nika_vocab::project::{grant_reaches, proc_grant_reaches, project_write_reaches};
+use nika_vocab::project::{
+    engine_folder_write_reaches, grant_reaches, proc_grant_reaches, project_write_reaches,
+};
 
 pub use mcp::McpReach;
 
@@ -414,8 +416,9 @@ pub(crate) fn runs_exec(wf: &RawWorkflow) -> bool {
 /// The `permits.fs` grants of a workflow (`child` empty) or of the child workflow `child`, judged
 /// against the root project's connections by one rule set (ADR-157 · AUTH-012): a grant over a
 /// connection's credential file, a write grant over a project file that declares connections or
-/// over the project's MCP files, and, when the workflow runs an `exec:` (`runs_exec`), a grant
-/// whose jail would bind `/proc` while a connection reads the environment. A child's finding
+/// over the project's MCP files, a write grant that reaches the engine's own folder in the home
+/// (`~/.nika`), and, when the workflow runs an `exec:` (`runs_exec`), a grant whose jail would
+/// bind `/proc` while a connection reads the environment. A child's finding
 /// names it at its site (`permits.fs.write of <child>`).
 pub(crate) fn fs_grant_reaches(
     map: &ConnectionMap,
@@ -428,6 +431,7 @@ pub(crate) fn fs_grant_reaches(
     }
     out.extend(grant_reaches(permits, map, child));
     out.extend(project_write_reaches(permits, map, child));
+    out.extend(engine_folder_write_reaches(permits, map, child));
     out
 }
 

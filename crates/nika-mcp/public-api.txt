@@ -1,4 +1,37 @@
 pub mod nika_mcp
+pub mod nika_mcp::approvals
+#[non_exhaustive] pub struct nika_mcp::approvals::ApprovalRecorder
+impl nika_mcp::approvals::ApprovalRecorder
+pub fn nika_mcp::approvals::ApprovalRecorder::open(project_dir: &std::path::Path, home: &nika_runtime::guard_ledger::GuardHome, registry: &nika_mcp::client::ServerRegistry) -> core::result::Result<Self, nika_mcp::pin::PinError>
+pub fn nika_mcp::approvals::ApprovalRecorder::record(&self, server: &str, now_epoch: u64) -> core::result::Result<(), nika_mcp::pin::PinError>
+impl core::fmt::Debug for nika_mcp::approvals::ApprovalRecorder
+pub fn nika_mcp::approvals::ApprovalRecorder::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_mcp::approvals::ApprovalRecorder
+impl<T, U> core::convert::Into<U> for nika_mcp::approvals::ApprovalRecorder where U: core::convert::From<T>
+pub fn nika_mcp::approvals::ApprovalRecorder::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_mcp::approvals::ApprovalRecorder where U: core::convert::Into<T>
+pub type nika_mcp::approvals::ApprovalRecorder::Error = core::convert::Infallible
+pub fn nika_mcp::approvals::ApprovalRecorder::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_mcp::approvals::ApprovalRecorder where U: core::convert::TryFrom<T>
+pub type nika_mcp::approvals::ApprovalRecorder::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_mcp::approvals::ApprovalRecorder::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_mcp::approvals::ApprovalRecorder where T: 'static + ?core::marker::Sized
+pub fn nika_mcp::approvals::ApprovalRecorder::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_mcp::approvals::ApprovalRecorder where T: ?core::marker::Sized
+pub fn nika_mcp::approvals::ApprovalRecorder::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_mcp::approvals::ApprovalRecorder where T: ?core::marker::Sized
+pub fn nika_mcp::approvals::ApprovalRecorder::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_mcp::approvals::ApprovalRecorder
+pub fn nika_mcp::approvals::ApprovalRecorder::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_mcp::approvals::ApprovalRecorder where T: 'static
+pub fn nika_mcp::approvals::ApprovalRecorder::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_mcp::approvals::ApprovalRecorder where T: ?core::marker::Sized
+pub fn nika_mcp::approvals::ApprovalRecorder::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_mcp::approvals::ApprovalRecorder::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_mcp::approvals::ApprovalRecorder
+impl<T> tracing::instrument::WithSubscriber for nika_mcp::approvals::ApprovalRecorder
+impl<T> typenum::type_operators::Same for nika_mcp::approvals::ApprovalRecorder
+pub type nika_mcp::approvals::ApprovalRecorder::Output = T
 pub mod nika_mcp::client
 #[non_exhaustive] pub enum nika_mcp::client::ApproveError
 pub nika_mcp::client::ApproveError::Pin(nika_mcp::pin::PinError)
@@ -194,10 +227,53 @@ impl<T> tracing::instrument::Instrument for nika_mcp::client::McpServerConfig
 impl<T> tracing::instrument::WithSubscriber for nika_mcp::client::McpServerConfig
 impl<T> typenum::type_operators::Same for nika_mcp::client::McpServerConfig
 pub type nika_mcp::client::McpServerConfig::Output = T
+#[non_exhaustive] pub struct nika_mcp::client::ServerRegistry
+impl nika_mcp::client::ServerRegistry
+pub fn nika_mcp::client::ServerRegistry::configs(&self) -> &[nika_mcp::client::McpServerConfig]
+pub fn nika_mcp::client::ServerRegistry::read(project_dir: &std::path::Path) -> core::result::Result<Self, nika_mcp::pin::PinError>
+impl core::clone::Clone for nika_mcp::client::ServerRegistry
+pub fn nika_mcp::client::ServerRegistry::clone(&self) -> nika_mcp::client::ServerRegistry
+impl core::fmt::Debug for nika_mcp::client::ServerRegistry
+pub fn nika_mcp::client::ServerRegistry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_mcp::client::ServerRegistry
+impl<T, U> core::convert::Into<U> for nika_mcp::client::ServerRegistry where U: core::convert::From<T>
+pub fn nika_mcp::client::ServerRegistry::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_mcp::client::ServerRegistry where U: core::convert::Into<T>
+pub type nika_mcp::client::ServerRegistry::Error = core::convert::Infallible
+pub fn nika_mcp::client::ServerRegistry::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_mcp::client::ServerRegistry where U: core::convert::TryFrom<T>
+pub type nika_mcp::client::ServerRegistry::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_mcp::client::ServerRegistry::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_mcp::client::ServerRegistry where T: core::clone::Clone
+pub type nika_mcp::client::ServerRegistry::Owned = T
+pub fn nika_mcp::client::ServerRegistry::clone_into(&self, target: &mut T)
+pub fn nika_mcp::client::ServerRegistry::to_owned(&self) -> T
+impl<T> core::any::Any for nika_mcp::client::ServerRegistry where T: 'static + ?core::marker::Sized
+pub fn nika_mcp::client::ServerRegistry::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_mcp::client::ServerRegistry where T: ?core::marker::Sized
+pub fn nika_mcp::client::ServerRegistry::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_mcp::client::ServerRegistry where T: ?core::marker::Sized
+pub fn nika_mcp::client::ServerRegistry::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_mcp::client::ServerRegistry where T: core::clone::Clone
+pub unsafe fn nika_mcp::client::ServerRegistry::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_mcp::client::ServerRegistry
+pub fn nika_mcp::client::ServerRegistry::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_mcp::client::ServerRegistry where T: core::clone::Clone
+pub fn nika_mcp::client::ServerRegistry::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_mcp::client::ServerRegistry where T: 'static
+pub fn nika_mcp::client::ServerRegistry::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_mcp::client::ServerRegistry where T: ?core::marker::Sized
+pub fn nika_mcp::client::ServerRegistry::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_mcp::client::ServerRegistry::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_mcp::client::ServerRegistry
+impl<T> tracing::instrument::WithSubscriber for nika_mcp::client::ServerRegistry
+impl<T> typenum::type_operators::Same for nika_mcp::client::ServerRegistry
+pub type nika_mcp::client::ServerRegistry::Output = T
 pub struct nika_mcp::client::StdioMcpClient
 impl nika_mcp::client::StdioMcpClient
 pub fn nika_mcp::client::StdioMcpClient::new(config: &nika_mcp::client::McpServerConfig) -> Self
 pub fn nika_mcp::client::StdioMcpClient::sandbox_note(&self) -> alloc::string::String
+pub fn nika_mcp::client::StdioMcpClient::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 pub fn nika_mcp::client::StdioMcpClient::with_project_dir(self, project_dir: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn nika_mcp::client::StdioMcpClient::with_sandbox(self, sandbox: alloc::sync::Arc<dyn nika_kernel_core::io::command_sandbox::CommandSandbox>) -> Self
 pub fn nika_mcp::client::StdioMcpClient::with_sandbox_policy(self, policy: nika_types::sandbox_policy::SandboxPolicy) -> Self
@@ -328,6 +404,7 @@ pub fn nika_mcp::dispatch::McpToolPlane::reading(&self, name: &str) -> nika_verb
 pub fn nika_mcp::dispatch::McpToolPlane::tool_defs(&self) -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
 pub fn nika_mcp::dispatch::McpToolPlane::transport(&self, server: &str) -> core::option::Option<nika_verb_invoke::mcp::McpTransport>
 pub fn nika_mcp::dispatch::McpToolPlane::with_connector(project_dir: impl core::convert::Into<std::path::PathBuf>, connector: alloc::boxed::Box<dyn nika_mcp::session::McpConnectDyn>) -> Self
+pub fn nika_mcp::dispatch::McpToolPlane::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 impl core::fmt::Debug for nika_mcp::dispatch::McpToolPlane
 pub fn nika_mcp::dispatch::McpToolPlane::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for nika_mcp::dispatch::McpToolPlane
@@ -358,7 +435,7 @@ impl<T> tracing::instrument::Instrument for nika_mcp::dispatch::McpToolPlane
 impl<T> tracing::instrument::WithSubscriber for nika_mcp::dispatch::McpToolPlane
 impl<T> typenum::type_operators::Same for nika_mcp::dispatch::McpToolPlane
 pub type nika_mcp::dispatch::McpToolPlane::Output = T
-pub fn nika_mcp::dispatch::run_plane(project_dir: impl core::convert::Into<std::path::PathBuf>) -> nika_verb_invoke::mcp::McpPlane
+pub fn nika_mcp::dispatch::run_plane(project_dir: impl core::convert::Into<std::path::PathBuf>, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> nika_verb_invoke::mcp::McpPlane
 pub mod nika_mcp::pin
 pub use nika_mcp::pin::McpToolRoles
 #[non_exhaustive] pub enum nika_mcp::pin::PinError
@@ -415,6 +492,10 @@ pub nika_mcp::pin::PinError::Unauthorized::scheme: core::option::Option<alloc::s
 pub nika_mcp::pin::PinError::Unauthorized::sent: core::option::Option<(alloc::string::String, alloc::string::String)>
 pub nika_mcp::pin::PinError::Unauthorized::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unauthorized::status: u16
+#[non_exhaustive] pub nika_mcp::pin::PinError::Unrecorded
+pub nika_mcp::pin::PinError::Unrecorded::server: alloc::string::String
+pub nika_mcp::pin::PinError::Unrecorded::tool: alloc::string::String
+pub nika_mcp::pin::PinError::Unrecorded::why: alloc::string::String
 #[non_exhaustive] pub nika_mcp::pin::PinError::Unresolved
 pub nika_mcp::pin::PinError::Unresolved::server: alloc::string::String
 pub nika_mcp::pin::PinError::Unresolved::why: alloc::string::String
@@ -798,6 +879,7 @@ impl nika_mcp::session::StdioConnector
 pub fn nika_mcp::session::StdioConnector::new(project_dir: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn nika_mcp::session::StdioConnector::sandbox_note(&self, config: &nika_mcp::client::McpServerConfig) -> alloc::string::String
 pub fn nika_mcp::session::StdioConnector::with_call_timeout(self, timeout: core::time::Duration) -> Self
+pub fn nika_mcp::session::StdioConnector::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 pub fn nika_mcp::session::StdioConnector::with_sandbox(self, sandbox: alloc::sync::Arc<dyn nika_kernel_core::io::command_sandbox::CommandSandbox>) -> Self
 pub fn nika_mcp::session::StdioConnector::with_sandbox_policy(self, policy: nika_types::sandbox_policy::SandboxPolicy) -> Self
 pub fn nika_mcp::session::StdioConnector::with_timeout(self, timeout: core::time::Duration) -> Self

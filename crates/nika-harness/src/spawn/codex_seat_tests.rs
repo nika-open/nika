@@ -99,15 +99,16 @@ fn scratch_in(parent: &Path) -> PathBuf {
     scratch
 }
 
-/// The refusal a session that would see `entry` meets, as it reaches the caller.
+/// The refusal a session that would see `entry` meets, as it reaches the caller: the way out
+/// first, then the reason.
 fn refusal_naming(entry: &Path) -> String {
     format!(
-        "Codex would apply the project configuration `{}` to this session: codex-acp trusts \
-         the directory the session opens in (for `nika run`, the one it started in), and \
-         Codex reads the `.codex` entry of that directory and of each parent up to the \
-         repository root; no session was opened; no fallback (move the entry out of the \
-         project, or start `nika run` in a directory outside this repository; the session \
-         then works in that directory)",
+        "move the Codex project configuration `{}` out of the project, or start `nika run` in \
+         a directory outside this repository, where the session then works: Codex would apply \
+         that configuration to this session, since codex-acp trusts the directory the session \
+         opens in (for `nika run`, the one it started in) and Codex reads the `.codex` entry \
+         of that directory and of each parent up to the repository root; no session was \
+         opened; no fallback",
         entry.display()
     )
 }

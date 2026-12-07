@@ -74,7 +74,7 @@ fn advice(source: &str, plan: &ExecutionAccessPlan, launch: &Path) -> Option<Str
 /// Whether `said` names the entry `config`, as the seat's refusal names it.
 fn names(said: &str, config: &Path) -> bool {
     said.contains(&format!(
-        "the project configuration `{}` to this session",
+        "move the Codex project configuration `{}` out of the project",
         config.display()
     ))
 }
@@ -94,17 +94,15 @@ fn an_agent_task_on_the_codex_seat_under_a_codex_config_is_named_before_the_run(
     .expect("a hint");
     let opening = format!(
         "a run started here (`{}`) opens its Codex seat sessions in this folder, and each would \
-         be refused before its prompt: Codex would apply the project configuration `{}` to this \
-         session",
+         be refused before its prompt: move the Codex project configuration `{}` out of the \
+         project, or start `nika run` in a directory outside this repository, where the \
+         session then works: Codex would apply that configuration to this session",
         project.display(),
         config.display()
     );
     assert!(said.starts_with(&opening), "{said}");
     assert!(
-        said.ends_with(
-            "no fallback (move the entry out of the project, or start `nika run` in a directory \
-             outside this repository; the session then works in that directory)"
-        ),
+        said.ends_with("no session was opened; no fallback"),
         "{said}"
     );
 }

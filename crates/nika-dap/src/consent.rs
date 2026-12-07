@@ -10,6 +10,7 @@
 //! and the run's world hashes as the granting run's did.
 
 mod effect;
+pub mod grant;
 mod record;
 pub mod sidecar;
 mod store;
@@ -36,6 +37,9 @@ pub fn hit(id: &str, record: &StandingRecord, now_ms: u64) -> StandingHit {
     )
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod grant_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;

@@ -475,6 +475,9 @@ pub fn run_tui(theme: Theme, jq: Option<nika_onboard::compile::room::JqHelper>) 
             .and_then(|n| n.to_str())
             .unwrap_or("session")
     ));
+    // The census is taken before the terminal is the renderer's: its one bounded reading (the
+    // Codex seat's version) can hold the first paint up to two seconds, never a raw screen.
+    let census = IntelligenceCensus::take();
     let taken = match nika_tui::app::enter(&options) {
         Ok(taken) => taken,
         Err(error) => {
@@ -482,10 +485,9 @@ pub fn run_tui(theme: Theme, jq: Option<nika_onboard::compile::room::JqHelper>) 
                 std::io::stderr(),
                 "nika: the renderer cannot take this terminal ({error}) · the plain session opens instead"
             );
-            return run(theme, jq);
+            return run_with(theme, jq, &census);
         }
     };
-    let census = IntelligenceCensus::take();
     let home = nika_cli_host::probe::home_dir();
     let kept = home.as_deref().and_then(UserIntelligencePreference::load);
     let child: ChildSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -558,15 +560,23 @@ pub fn run_tui(theme: Theme, jq: Option<nika_onboard::compile::room::JqHelper>) 
 #[must_use]
 /// `jq` is the helper the binary names to run a rehearsal's `nika:jq` steps (itself), if any.
 pub fn run(theme: Theme, jq: Option<nika_onboard::compile::room::JqHelper>) -> u8 {
+    run_with(theme, jq, &IntelligenceCensus::take())
+}
+
+/// [`run`] over a census already taken, so a door that falls back here takes it once.
+fn run_with(
+    theme: Theme,
+    jq: Option<nika_onboard::compile::room::JqHelper>,
+    census: &IntelligenceCensus,
+) -> u8 {
     let mut input = PerCallLines::new(read_burst);
     let mut output = std::io::stdout();
-    let census = IntelligenceCensus::take();
     let home = nika_cli_host::probe::home_dir();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match drive_with(
         &mut input,
         &mut output,
-        &census,
+        census,
         home.as_deref(),
         &cwd,
         (theme, jq),

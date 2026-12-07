@@ -13,6 +13,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use nika_session_change::outcome::RefusalClass;
 use serde::{Deserialize, Serialize};
 
 /// The kind of intelligence the human chose.
@@ -136,6 +137,8 @@ pub fn now_rfc3339() -> String {
 }
 
 /// One seat this machine holds, as the census saw it.
+// Four independent presence facts, each read on its own and never a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SeatSeen {
@@ -150,6 +153,11 @@ pub struct SeatSeen {
     /// text answer · an observable identity). A seat merely installed and
     /// signed in is a connection, never an intelligence that answers.
     pub answers_here: bool,
+    /// The seat's ACP speaker is on PATH: the same app can answer over ACP.
+    pub adapter_present: bool,
+    /// The reason the seat's native route refuses on this machine, judged on its version as a
+    /// run judges it before its prompt; `None` when the version is measured or was not read.
+    pub native_refusal: Option<String>,
 }
 
 impl SeatSeen {
@@ -161,7 +169,23 @@ impl SeatSeen {
             product_present,
             configured,
             answers_here,
+            adapter_present: false,
+            native_refusal: None,
         }
+    }
+
+    /// The same seat with its ACP speaker seen on PATH or not.
+    #[must_use]
+    pub fn with_adapter(mut self, present: bool) -> Self {
+        self.adapter_present = present;
+        self
+    }
+
+    /// The same seat with the reason its native route refuses, when one was read.
+    #[must_use]
+    pub fn with_native_refusal(mut self, refusal: Option<String>) -> Self {
+        self.native_refusal = refusal;
+        self
     }
 
     /// The seat is on PATH and Nika can get an answer through it.
@@ -188,7 +212,78 @@ pub fn seat_answers_here(seat: &str) -> bool {
     }
 }
 
-/// The deterministic census — presence only, never a dial, never a value.
+/// How long a selection waits for a native route's version before it reads it unknown.
+const NATIVE_VERSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The reason `seat`'s native route refuses on this machine, judged on its version alone as a
+/// run judges it before its prompt (one bounded `--version`, no prompt, no network). Only the
+/// Codex seat carries one. A version not read (no binary, hosts off, too slow) is `None`, never
+/// a refusal; a measured version is `None` too, and the run still judges everything else.
+#[must_use]
+pub fn native_route_refusal(seat: &str) -> Option<String> {
+    #[cfg(feature = "access-harness")]
+    {
+        (seat == "codex")
+            .then(|| nika_harness::infer::codex_native_refusal(NATIVE_VERSION_LIMIT))
+            .flatten()
+    }
+    #[cfg(not(feature = "access-harness"))]
+    {
+        let _ = (seat, NATIVE_VERSION_LIMIT);
+        None
+    }
+}
+
+/// The choice that reaches the same app over ACP, for a turn refused as
+/// [`RefusalClass::IntelligenceRefused`] while `chosen` is an app on its native route whose
+/// version the engine refuses, its ACP speaker seen and the seat admitting ACP: built from the
+/// chosen seat, its transport and model, the `census` and the version's own verdict, never from
+/// the refusal's words. A version the census did not find refused is read again, bounded,
+/// on the caller's thread (the UI paints on another).
+#[must_use]
+pub fn answering_route(
+    chosen: &ResolvedSessionIntelligence,
+    class: Option<RefusalClass>,
+    census: Option<&IntelligenceCensus>,
+) -> Option<String> {
+    let IntelligenceKind::Harness {
+        seat,
+        transport: nika_types::access::HarnessTransport::Native,
+    } = &chosen.kind
+    else {
+        return None;
+    };
+    let census = census.filter(|_| class == Some(RefusalClass::IntelligenceRefused))?;
+    let read = (census.seats.iter()).any(|s| &s.id == seat && s.native_refusal.is_some());
+    let refused = read || native_route_refusal(seat).is_some();
+    refused
+        .then(|| census.acp_route(seat, chosen.model.as_deref()))
+        .flatten()
+}
+
+/// Whether `seat` admits ACP for `model` (a static check, no spawn); never without the
+/// harness feature.
+fn acp_admits(seat: &str, model: Option<&str>) -> bool {
+    #[cfg(feature = "access-harness")]
+    {
+        nika_harness::authoring::validate_selection(
+            seat,
+            model,
+            nika_types::access::HarnessTransport::Acp,
+        )
+        .is_ok()
+    }
+    #[cfg(not(feature = "access-harness"))]
+    {
+        let _ = (seat, model);
+        false
+    }
+}
+
+/// The deterministic census — presence only, never a dial, never a value. One reading goes
+/// past presence: the Codex seat's version, judged as a run judges it before its prompt (one
+/// bounded `--version`, no prompt, no network). The census judges the version only; the run
+/// judges everything.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IntelligenceCensus {
@@ -259,6 +354,11 @@ impl IntelligenceCensus {
                 // provider rows, which carry no seat.
                 configured: s.signed_in,
                 answers_here: seat_answers_here(&s.id),
+                adapter_present: s.adapter_present,
+                native_refusal: s
+                    .product_present
+                    .then(|| native_route_refusal(&s.id))
+                    .flatten(),
             })
             .collect();
         let api_keys = probe
@@ -286,6 +386,24 @@ impl IntelligenceCensus {
             locals,
             provider_context: probe.providers.clone(),
         }
+    }
+
+    /// The choice that reaches `seat` over ACP, when its speaker is on PATH and the seat
+    /// admits ACP for `model` (`<seat>/<name>`, as a choice keeps it): `1 acp:<seat>/<name>`,
+    /// or `1 acp:<seat>` when no model was named, the session's own model then. `None`
+    /// otherwise: no route is offered that was not seen.
+    #[must_use]
+    pub fn acp_route(&self, seat: &str, model: Option<&str>) -> Option<String> {
+        let seen = self.seats.iter().find(|s| s.id == seat)?;
+        if !(seen.adapter_present && acp_admits(seat, model)) {
+            return None;
+        }
+        Some(
+            match model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
+                Some(name) => format!("1 acp:{seat}/{name}"),
+                None => format!("1 acp:{seat}"),
+            },
+        )
     }
 
     /// The apps on this machine Nika cannot get an answer through.
@@ -345,6 +463,20 @@ impl IntelligenceCensus {
             let sign = |s: &&SeatSeen| format!("{} ({})", s.id, SIGN_IN[usize::from(s.configured)]);
             seats.iter().map(sign).collect::<Vec<_>>().join(" · ")
         };
+        // An app whose native route refuses here is told with the way on.
+        for seat in &seats {
+            if let Some(refusal) = &seat.native_refusal {
+                let way = self.acp_route(&seat.id, None).map_or_else(
+                    || "choose another listed app, 2 or 3".to_owned(),
+                    |route| format!("`{route}` uses the same app over ACP"),
+                );
+                let _ = write!(
+                    apps,
+                    "\n     {}: its native route refuses here ({refusal}) · {way}",
+                    seat.id
+                );
+            }
+        }
         // An app that is here but cannot answer is named as such — a
         // connection seen is never offered as an intelligence.
         let unable = self.seats_unable_here();
@@ -483,6 +615,21 @@ impl IntelligenceCensus {
             return Err(format!(
                 "`{seat}` is installed, but Nika cannot get an answer through it yet — {}",
                 self.ways_on()
+            ));
+        }
+        if transport == nika_types::access::HarnessTransport::Native
+            && let Some(refusal) = self
+                .seats
+                .iter()
+                .find(|s| s.id == seat)
+                .and_then(|s| s.native_refusal.as_deref())
+        {
+            let way = self.acp_route(&seat, model.as_deref()).map_or_else(
+                || "choose another app, 2 or 3".to_owned(),
+                |route| format!("`{route}` uses the same app over ACP"),
+            );
+            return Err(format!(
+                "`{seat}` refuses here on its native route ({refusal}) — {way}"
             ));
         }
         #[cfg(feature = "access-harness")]
@@ -871,7 +1018,7 @@ mod tests {
         assert_eq!(census.provider_context[0].endpoint, endpoint);
     }
 
-    fn census() -> IntelligenceCensus {
+    pub(super) fn census() -> IntelligenceCensus {
         IntelligenceCensus {
             seats: vec![
                 SeatSeen {
@@ -879,12 +1026,16 @@ mod tests {
                     product_present: true,
                     configured: true,
                     answers_here: true,
+                    adapter_present: false,
+                    native_refusal: None,
                 },
                 SeatSeen {
                     id: "claude-code".to_owned(),
                     product_present: false,
                     configured: false,
                     answers_here: false,
+                    adapter_present: false,
+                    native_refusal: None,
                 },
             ],
             api_keys: vec!["mistral".to_owned()],
@@ -964,6 +1115,8 @@ mod tests {
                 product_present: true,
                 configured: id == "claude-code",
                 answers_here: true,
+                adapter_present: false,
+                native_refusal: None,
             })
             .to_vec();
         for _ in 0..2 {
@@ -1027,6 +1180,8 @@ mod tests {
             product_present: true,
             configured: true,
             answers_here: false,
+            adapter_present: false,
+            native_refusal: None,
         });
         let screen = c.options_screen();
         let apps = screen.lines().nth(1).expect("the apps line");
@@ -1529,6 +1684,8 @@ mod acp_choice_tests {
                 product_present: true,
                 configured: true,
                 answers_here: true,
+                adapter_present: false,
+                native_refusal: None,
             }],
             api_keys: vec![],
             locals: vec![],
@@ -1585,6 +1742,8 @@ mod acp_choice_tests {
                 product_present: true,
                 configured: true,
                 answers_here: true,
+                adapter_present: false,
+                native_refusal: None,
             }],
             api_keys: vec![],
             locals: vec![],
@@ -1633,5 +1792,91 @@ mod acp_choice_tests {
         }
         let why = c.choose("2 claude-nope/x").expect_err("unknown provider");
         assert!(why.contains("unknown API provider"), "{why}");
+    }
+    /// The census of one Codex seat whose native route refuses, its ACP speaker seen or not.
+    fn refused_codex(adapter: bool) -> IntelligenceCensus {
+        let mut c = super::tests::census();
+        c.seats[0] = SeatSeen::new("codex".to_owned(), true, true, true)
+            .with_adapter(adapter)
+            .with_native_refusal(Some("codex-cli 0.175 is not measured".to_owned()));
+        c
+    }
+
+    /// The ACP route is offered only for a seat whose speaker was seen and that admits ACP,
+    /// with the model's own name, or none.
+    #[test]
+    fn the_acp_route_is_offered_only_where_it_was_seen() {
+        let c = refused_codex(true);
+        assert_eq!(c.acp_route("codex", None).as_deref(), Some("1 acp:codex"));
+        assert_eq!(
+            c.acp_route("codex", Some("codex/gpt-6-sol")).as_deref(),
+            Some("1 acp:codex/gpt-6-sol")
+        );
+        assert_eq!(refused_codex(false).acp_route("codex", None), None);
+        assert_eq!(c.acp_route("not-a-seat", None), None);
+        let mut gemini = super::tests::census();
+        gemini
+            .seats
+            .push(SeatSeen::new("gemini-cli".to_owned(), true, true, true).with_adapter(true));
+        assert_eq!(
+            gemini.acp_route("gemini-cli", None),
+            None,
+            "a seat with no audited ACP completion profile is never offered over ACP"
+        );
+    }
+
+    /// A native route the attestation refused is told on the first screen with the way on,
+    /// and choosing it natively is refused with the same way; over ACP the app is chosen.
+    #[test]
+    fn a_refused_native_route_is_told_and_its_acp_route_chosen() {
+        let c = refused_codex(true);
+        let screen = c.options_screen();
+        assert!(
+            screen.contains(
+                "\n     codex: its native route refuses here (codex-cli 0.175 is not measured) · `1 acp:codex` uses the same app over ACP"
+            ),
+            "{screen}"
+        );
+        assert_eq!(
+            c.choose("1 codex").expect_err("the native route refuses"),
+            "`codex` refuses here on its native route (codex-cli 0.175 is not measured) — `1 acp:codex` uses the same app over ACP"
+        );
+        assert_eq!(
+            c.choose("1 codex/gpt-6-sol")
+                .expect_err("the named model keeps its route"),
+            "`codex` refuses here on its native route (codex-cli 0.175 is not measured) — `1 acp:codex/gpt-6-sol` uses the same app over ACP"
+        );
+        assert_eq!(
+            c.choose("1 acp:codex/gpt-6-sol")
+                .expect("the same app over ACP")
+                .kind,
+            IntelligenceKind::Harness {
+                seat: "codex".to_owned(),
+                transport: HarnessTransport::Acp,
+            }
+        );
+        let no_speaker = refused_codex(false);
+        assert_eq!(
+            no_speaker.choose("1 codex").expect_err("still refused"),
+            "`codex` refuses here on its native route (codex-cli 0.175 is not measured) — choose another app, 2 or 3"
+        );
+    }
+
+    /// A route not read (no refusal recorded) changes nothing on the screen or the choice.
+    #[test]
+    fn an_unread_native_route_changes_nothing() {
+        let c = super::tests::census();
+        assert!(
+            !c.options_screen().contains("native route"),
+            "{}",
+            c.options_screen()
+        );
+        assert_eq!(
+            c.choose("1 codex").expect("an unread route is chosen").kind,
+            IntelligenceKind::Harness {
+                seat: "codex".to_owned(),
+                transport: HarnessTransport::Native,
+            }
+        );
     }
 }

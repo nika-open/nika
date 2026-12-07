@@ -2086,6 +2086,7 @@ pub const nika_display::front_door::recovery::JUDGMENT_KEPT: &str
 pub const nika_display::front_door::recovery::JUDGMENT_STATUS: &str
 pub fn nika_display::front_door::recovery::cannot_express(authoring_failed: bool, stopped: &[alloc::string::String]) -> alloc::string::String
 pub fn nika_display::front_door::recovery::card(headline: &str, reason: &str, seat: core::option::Option<&str>, kept: &[alloc::string::String], not_done: &str) -> alloc::string::String
+pub fn nika_display::front_door::recovery::card_with_route(headline: &str, reason: &str, seat: core::option::Option<&str>, kept: &[alloc::string::String], not_done: &str, route: core::option::Option<&str>) -> alloc::string::String
 pub const fn nika_display::front_door::recovery::conversation_note(new_uncertainty: bool, expired_authority: bool) -> core::option::Option<&'static str>
 pub fn nika_display::front_door::recovery::decision(decision: &str, legacy_reconfirm: bool) -> alloc::string::String
 pub fn nika_display::front_door::recovery::quote(text: &str) -> alloc::string::String

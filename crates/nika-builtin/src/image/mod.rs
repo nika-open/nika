@@ -165,8 +165,12 @@ pub fn static_floor_usd(provider: &str, n: u32) -> Option<f64> {
 /// Run `nika:image_generate` end-to-end. Every failure surfaces one of
 /// the spec codes (001–007 + the `NIKA-SEC-004` boundary), and an
 /// `image_generation.error` event mirrors it on the observability seam.
-pub(crate) async fn generate<F, H, C, Em>(
+// REASON: the generate seam's planes, each one distinct (the landing fs, the judged reader of
+// the edit inputs, the provider plane, its keys, the clock, the emitter, the boundary).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn generate<F, R, H, C, Em>(
     fs: &F,
+    read_fs: &R,
     http: Option<&H>,
     keys: &ImageKeys,
     clock: &C,
@@ -176,11 +180,22 @@ pub(crate) async fn generate<F, H, C, Em>(
 ) -> BuiltinOutcome
 where
     F: FsReadDyn + FsWriteDyn,
+    R: FsReadDyn,
     H: HttpPostDyn,
     C: ClockDyn,
     Em: Emitter,
 {
-    match run(fs, http, keys, clock, emitter, boundary, raw_args).await {
+    match run(
+        (fs, read_fs),
+        http,
+        keys,
+        clock,
+        emitter,
+        boundary,
+        raw_args,
+    )
+    .await
+    {
         Ok(value) => Ok(value),
         Err(failure) => {
             emitter.emit(
@@ -194,8 +209,8 @@ where
 
 /// The pipeline body (the wrapper above owns the error event).
 #[allow(clippy::too_many_lines)] // a linear pipeline of small steps — split points are the helpers
-async fn run<F, H, C, Em>(
-    fs: &F,
+async fn run<F, R, H, C, Em>(
+    (fs, read_fs): (&F, &R),
     http: Option<&H>,
     keys: &ImageKeys,
     clock: &C,
@@ -205,6 +220,7 @@ async fn run<F, H, C, Em>(
 ) -> BuiltinOutcome
 where
     F: FsReadDyn + FsWriteDyn,
+    R: FsReadDyn,
     H: HttpPostDyn,
     C: ClockDyn,
     Em: Emitter,
@@ -221,7 +237,7 @@ where
     );
 
     // ── edit inputs (permit-gated reads · the mirror of the save boundary) ─
-    let inputs = read_edit_inputs(fs, boundary, &args, emitter).await?;
+    let inputs = read_edit_inputs((fs, read_fs), boundary, &args, emitter).await?;
 
     // ── provider call ────────────────────────────────────────────────────
     let batch = call_provider(http, keys, &args, &inputs, clock, emitter, started).await?;
@@ -684,14 +700,15 @@ const MAX_INPUT_BYTES: u64 = 20 * 1024 * 1024;
 /// exact mirror of the save-side `FsAccess::Write` gate · NIKA-SEC-004),
 /// capped, and magic-byte-sniffed — a non-image input is a hard -001.
 /// Generate mode reads nothing.
-async fn read_edit_inputs<F, Em>(
-    fs: &F,
+async fn read_edit_inputs<F, R, Em>(
+    (fs, read_fs): (&F, &R),
     boundary: &FsBoundary,
     args: &ImageArgs,
     emitter: &Em,
 ) -> Result<Vec<types::InputImage>, BuiltinFailure>
 where
     F: FsReadDyn + FsWriteDyn,
+    R: FsReadDyn,
     Em: Emitter,
 {
     if args.mode != types::Mode::Edit {
@@ -713,12 +730,18 @@ where
     let mut inputs = Vec::with_capacity(args.input_paths.len());
     for (i, path) in paths.iter().enumerate() {
         boundary.enforce(fs, path, FsAccess::Read).await?;
-        let bytes = fs.read(std::path::Path::new(path)).await.map_err(|e| {
-            BuiltinFailure::new(
-                types::C_ARGS,
-                format!("edit input `{path}` could not be read: {e}"),
-            )
-        })?;
+        // The judged reader: re-judged at open, read through the pin, a coded refusal kept.
+        let bytes = read_fs
+            .read(std::path::Path::new(path))
+            .await
+            .map_err(|e| {
+                crate::judged_fs::judged_refusal(&e).unwrap_or_else(|| {
+                    BuiltinFailure::new(
+                        types::C_ARGS,
+                        format!("edit input `{path}` could not be read: {e}"),
+                    )
+                })
+            })?;
         if bytes.len() as u64 > MAX_INPUT_BYTES {
             return Err(BuiltinFailure::new(
                 types::C_ARGS,

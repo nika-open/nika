@@ -174,10 +174,10 @@ async fn rows_of<F: FsReadDyn>(
                         "`data:` must be an array of row objects or `{ path: <json file> }`",
                     )
                 })?;
-            let text = fs
-                .read_to_string(Path::new(path))
-                .await
-                .map_err(|e| BuiltinFailure::new(C_IO, format!("data read failed: {e}")))?;
+            let text = fs.read_to_string(Path::new(path)).await.map_err(|e| {
+                crate::judged_fs::judged_refusal(&e)
+                    .unwrap_or_else(|| BuiltinFailure::new(C_IO, format!("data read failed: {e}")))
+            })?;
             let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
                 BuiltinFailure::new(C_SPEC, format!("`{path}` is not valid JSON: {e}"))
             })?;
@@ -291,7 +291,12 @@ async fn save<F: FsReadDyn + FsWriteDyn>(
 }
 
 /// The builtin: parse → compile (pure · deterministic) → save → receipts.
-pub(crate) async fn render<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
+/// `fs` lands the artifact (its idempotent skip reads back only the output the call names);
+/// `read_fs` is the judged reader the `data.path` source goes through.
+pub(crate) async fn render<F: FsReadDyn + FsWriteDyn, R: FsReadDyn>(
+    (fs, read_fs): (&F, &R),
+    args: &Args,
+) -> BuiltinOutcome {
     let out = args
         .get("out")
         .and_then(serde_json::Value::as_str)
@@ -319,7 +324,7 @@ pub(crate) async fn render<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> Bu
     };
 
     let spec = spec_of(args)?;
-    let rows = rows_of(fs, args).await?;
+    let rows = rows_of(read_fs, args).await?;
     let artifact = nika_chart::compile(&spec, &rows)
         .map_err(|e| BuiltinFailure::new(code_of(&e), e.to_string()))?;
 
@@ -380,14 +385,14 @@ mod tests {
     #[tokio::test]
     async fn renders_deterministic_svg_with_receipts() {
         let fs = MockFs::default();
-        let a = render(&fs, &bar_args("out/chart.svg"))
+        let a = render((&fs, &fs), &bar_args("out/chart.svg"))
             .await
             .expect("render");
         assert_eq!(a["path"], "out/chart.svg");
         assert_eq!(a["sha256"].as_str().map(str::len), Some(64));
         assert_eq!(a["wrote"], true);
         // Idempotence: the second run rewrites NOTHING and hashes identical.
-        let b = render(&fs, &bar_args("out/chart.svg"))
+        let b = render((&fs, &fs), &bar_args("out/chart.svg"))
             .await
             .expect("rerun");
         assert_eq!(b["wrote"], false);
@@ -400,7 +405,7 @@ mod tests {
         let fs = MockFs::default();
         let mut call = bar_args("out/chart.svg");
         call.insert("compile_to".into(), serde_json::json!("vega_lite"));
-        let a = render(&fs, &call).await.expect("render");
+        let a = render((&fs, &fs), &call).await.expect("render");
         assert_eq!(a["vega_lite"]["path"], "out/chart.vl.json");
         assert_eq!(a["vega_lite"]["sha256"].as_str().map(str::len), Some(64));
     }
@@ -415,7 +420,7 @@ mod tests {
         {
             chart.insert("type".into(), serde_json::json!("sunburst"));
         }
-        let e = render(&fs, &call).await.expect_err("must fail");
+        let e = render((&fs, &fs), &call).await.expect_err("must fail");
         assert_eq!(e.code, "NIKA-BUILTIN-CHART-004");
         assert!(e.message.contains("closed"));
     }
@@ -423,7 +428,7 @@ mod tests {
     #[tokio::test]
     async fn out_must_be_svg() {
         let fs = MockFs::default();
-        let e = render(&fs, &bar_args("out/chart.png"))
+        let e = render((&fs, &fs), &bar_args("out/chart.png"))
             .await
             .expect_err("must fail");
         assert_eq!(e.code, "NIKA-BUILTIN-CHART-004");
@@ -435,7 +440,7 @@ mod tests {
         let fs = MockFs::default();
         let mut call = bar_args("out/chart.svg");
         call.insert("data".into(), serde_json::json!([]));
-        let e = render(&fs, &call).await.expect_err("must fail");
+        let e = render((&fs, &fs), &call).await.expect_err("must fail");
         assert_eq!(e.code, "NIKA-BUILTIN-CHART-001");
     }
 
@@ -447,7 +452,7 @@ mod tests {
             "data".into(),
             serde_json::json!([{ "step": "a", "ms": true }]),
         );
-        let e = render(&fs, &call).await.expect_err("must fail");
+        let e = render((&fs, &fs), &call).await.expect_err("must fail");
         assert_eq!(e.code, "NIKA-BUILTIN-CHART-006");
     }
 }

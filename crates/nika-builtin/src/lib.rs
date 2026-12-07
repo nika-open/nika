@@ -55,6 +55,7 @@ mod net_echo;
 pub(crate) mod net_payload;
 pub(crate) mod net_traverse;
 pub mod permits;
+pub(crate) mod standing_reads;
 pub mod tts;
 pub(crate) mod wire;
 pub mod witness;
@@ -319,6 +320,11 @@ pub struct BuiltinDispatcher<F, H, C, Em, P, W> {
     /// changed, originals kept aside) — `None` until the host wires its
     /// ledger via [`Self::with_write_origins`].
     write_origins: Option<Arc<WriteOrigins>>,
+    /// The run's reads under a standing consent record (or in witness of one): every judged
+    /// read is checked against its inventory, and once a read finds the world changed after a
+    /// gate, every later call refuses. `None` outside such a run (no production door sets it
+    /// yet).
+    standing_reads: Option<Arc<standing_reads::StandingReads>>,
 }
 
 impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
@@ -347,6 +353,7 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
             tts_keys: tts::TtsKeys::new(),
             system_voice: None,
             write_origins: None,
+            standing_reads: None,
         }
     }
 
@@ -366,7 +373,7 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
     /// signature (and every call site) stays unchanged.
     #[must_use]
     pub fn with_fs_boundary(mut self, boundary: FsBoundary) -> Self {
-        self.fs_boundary = boundary;
+        self.fs_boundary = boundary.with_standing(self.standing_reads.clone());
         self
     }
 
@@ -411,6 +418,44 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
         self.write_origins = origins;
         self
     }
+
+    /// Check every judged read of this run against a standing consent record's inventory.
+    #[must_use]
+    #[allow(
+        dead_code,
+        reason = "the door that holds a record arrives with the record stores"
+    )]
+    pub(crate) fn with_standing_reads(
+        mut self,
+        reads: Option<Arc<standing_reads::StandingReads>>,
+    ) -> Self {
+        self.fs_boundary = self.fs_boundary.with_standing(reads.clone());
+        self.standing_reads = reads;
+        self
+    }
+
+    /// The raw fs for the write-origins ledger: the engine's own reads, never checked against
+    /// a standing consent record.
+    fn ledger_fs(&self) -> &F {
+        self.fs.as_ref()
+    }
+
+    /// The raw fs for the write side: where an output lands, the probes of a write's target,
+    /// a removal, and an output the run itself names read back for its idempotent skip.
+    fn landing_fs(&self) -> &F {
+        self.fs.as_ref()
+    }
+
+    /// The raw fs the `permits.fs` boundary judges against (its own canonicalization).
+    fn boundary_fs(&self) -> &F {
+        self.fs.as_ref()
+    }
+
+    /// The refusal of every call once a read found the world a standing consent record bound
+    /// changed after its gate.
+    fn world_changed(&self) -> Option<BuiltinFailure> {
+        self.standing_reads.as_ref()?.halt_refusal()
+    }
 }
 
 impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W>
@@ -430,7 +475,7 @@ where
     /// `tool: "nika:<name>"`): a bare `read` is `NotFound`, so a model
     /// that drops the prefix gets corrective feedback instead of a
     /// silently-forgiven alias.
-    async fn route(
+    async fn route_unlatched(
         &self,
         name: &str,
         args: &serde_json::Value,
@@ -475,7 +520,9 @@ where
             "write" => Ok(self.guarded_write(args).await),
             "edit" => Ok(self.guarded_edit(args).await),
             // A write of its exact path: args, boundary, judged removal (no mkdir).
-            "remove_file" => Ok(file::remove(self.fs.as_ref(), &self.fs_boundary, args).await),
+            "remove_file" => {
+                Ok(file::remove(self.boundary_fs(), &self.judged(), &self.fs_boundary, args).await)
+            }
             // grep is a recursive READER rooted at `path:` (default `.`).
             "grep" => Ok(self.guarded_grep(args).await),
             // glob walks descendants of `.` (the kernel walk never crosses
@@ -507,16 +554,7 @@ where
             "notify" => Ok(net::notify_with_secrets(self.http.as_ref(), args, secrets).await),
             // media 5 — provider calls ride dedicated planes (const endpoints);
             // saves gate each final path on the permits.fs boundary before I/O.
-            "image_generate" => Ok(image::generate(
-                self.fs.as_ref(),
-                self.image_http.as_deref(),
-                &self.image_keys,
-                self.clock.as_ref(),
-                self.emitter.as_ref(),
-                &self.fs_boundary,
-                args,
-            )
-            .await),
+            "image_generate" => Ok(self.route_image_generate(args).await),
             "tts_generate" => Ok(self.route_tts(args).await),
             "chart" => Ok(self.guarded_chart(args).await),
             "image_fx" => Ok(self.route_image_fx(args).await),
@@ -529,6 +567,31 @@ where
             }),
         };
         routed.map(|outcome| (outcome, warning))
+    }
+
+    /// [`Self::route_unlatched`] under a standing consent record's latch: once a read found the
+    /// world the record bound changed after its gate, no builtin runs again; and a call whose own
+    /// read latched it refuses whatever the tool did with the refused read (a walk that skips an
+    /// unreadable file, a code of its own).
+    async fn route(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+        jq_clock: JqClock,
+        deadline: Option<std::time::Duration>,
+        planes: (
+            &nika_kernel::http::RequestSecrets,
+            Option<&nika_kernel::http::CallConnection>,
+        ),
+    ) -> Result<(BuiltinOutcome, Option<String>), ToolExecError> {
+        if let Some(refusal) = self.world_changed() {
+            return Ok((Err(refusal), None));
+        }
+        let routed = (self.route_unlatched(name, args, jq_clock, deadline, planes)).await;
+        match (routed, self.world_changed()) {
+            (Ok((_, warning)), Some(refusal)) => Ok((Err(refusal), warning)),
+            (routed, _) => routed,
+        }
     }
 
     /// The `nika:jq` plumbing (kept out of `route`'s match for the
@@ -564,7 +627,7 @@ where
     /// blocking pool.
     async fn route_image_fx(&self, args: &Args) -> BuiltinOutcome {
         image_fx::run(
-            self.fs.as_ref(),
+            (self.landing_fs(), &self.judged()),
             self.emitter.as_ref(),
             &self.fs_boundary,
             args,
@@ -578,7 +641,7 @@ where
     /// write and its idempotence read keep the raw fs (the chart precedent).
     async fn route_image_compose(&self, args: &Args) -> BuiltinOutcome {
         image_compose::run(
-            self.fs.as_ref(),
+            self.landing_fs(),
             &self.judged(),
             self.emitter.as_ref(),
             &self.fs_boundary,
@@ -614,6 +677,23 @@ where
         outcome
     }
 
+    /// The `nika:image_generate` plumbing (kept out of `route`'s match for the fn-length budget,
+    /// pure delegation): it lands its outputs on the landing view and reads its inputs through
+    /// the judged one.
+    async fn route_image_generate(&self, args: &Args) -> BuiltinOutcome {
+        image::generate(
+            self.landing_fs(),
+            &self.judged(),
+            self.image_http.as_deref(),
+            &self.image_keys,
+            self.clock.as_ref(),
+            self.emitter.as_ref(),
+            &self.fs_boundary,
+            args,
+        )
+        .await
+    }
+
     /// The `nika:tts_generate` plumbing (kept out of `route`'s match for
     /// the fn-length budget — pure delegation).
     async fn route_tts(&self, args: &Args) -> BuiltinOutcome {
@@ -623,7 +703,7 @@ where
             system: self.system_voice.as_ref(),
         };
         tts::generate(
-            self.fs.as_ref(),
+            self.landing_fs(),
             &planes,
             self.clock.as_ref(),
             self.emitter.as_ref(),
@@ -647,7 +727,7 @@ where
         if let Some(path) = args.get("path").and_then(serde_json::Value::as_str) {
             for &access in accesses {
                 self.fs_boundary
-                    .enforce(self.fs.as_ref(), path, access)
+                    .enforce(self.boundary_fs(), path, access)
                     .await?;
             }
             // #433 option C · a declared write permit auto-creates the target
@@ -657,7 +737,7 @@ where
             // access; a read op never materializes a directory.
             if accesses.contains(&permits::FsAccess::Write) {
                 self.fs_boundary
-                    .ensure_write_parent(self.fs.as_ref(), path)
+                    .ensure_write_parent(self.boundary_fs(), path)
                     .await;
             }
         }
@@ -673,6 +753,7 @@ where
     /// file of its folder.
     fn judged(&self) -> judged_fs::JudgedFs<'_, F> {
         judged_fs::JudgedFs::new(self.fs.as_ref(), &self.fs_boundary)
+            .with_standing(self.standing_reads.as_deref())
     }
 
     /// `nika:read` under the boundary: the early coded gate, then the
@@ -689,7 +770,7 @@ where
         self.enforce_fs_path(args, &[permits::FsAccess::Write])
             .await?;
         self.note_write_origin(args).await;
-        let written = file::write(&self.judged(), args).await;
+        let written = file::write_probed(&self.judged(), self.landing_fs(), args).await;
         if written.is_ok() {
             self.note_written(args).await;
         }
@@ -704,7 +785,7 @@ where
             self.write_origins.as_deref(),
             args.get("path").and_then(serde_json::Value::as_str),
         ) {
-            origins.note(self.fs.as_ref(), path).await;
+            origins.note(self.ledger_fs(), path).await;
         }
     }
 
@@ -715,7 +796,7 @@ where
             self.write_origins.as_deref(),
             args.get("path").and_then(serde_json::Value::as_str),
         ) {
-            origins.wrote(self.fs.as_ref(), path).await;
+            origins.wrote(self.ledger_fs(), path).await;
         }
     }
 
@@ -738,12 +819,12 @@ where
     async fn guarded_chart(&self, args: &Args) -> BuiltinOutcome {
         if let Some(out) = args.get("out").and_then(serde_json::Value::as_str) {
             self.fs_boundary
-                .enforce(self.fs.as_ref(), out, permits::FsAccess::Write)
+                .enforce(self.boundary_fs(), out, permits::FsAccess::Write)
                 .await?;
             // #433 option C · same declared-intent tree creation as
             // `guarded_fs` — chart's `.vl.json` sibling shares the directory.
             self.fs_boundary
-                .ensure_write_parent(self.fs.as_ref(), out)
+                .ensure_write_parent(self.boundary_fs(), out)
                 .await;
         }
         if let Some(src) = args
@@ -752,16 +833,14 @@ where
             .and_then(serde_json::Value::as_str)
         {
             self.fs_boundary
-                .enforce(self.fs.as_ref(), src, permits::FsAccess::Read)
+                .enforce(self.boundary_fs(), src, permits::FsAccess::Read)
                 .await?;
         }
-        // chart keeps the RAW fs: its save lane re-reads the WRITE-permitted
-        // artifact for the idempotence law (chart.rs `save`), and a
-        // READ-judged view would refuse that read under a write-only grant
-        // (default-deny) · breaking `wrote: false` on byte-equal artifacts.
-        // The `data.path` read keeps the early coded gate above; the
-        // parallel-race sliver on it stays a declared law-6 residual.
-        chart::render(self.fs.as_ref(), args).await
+        // The `data.path` source reads through the judged view (re-judged at open, read through
+        // the pin, held to a standing consent record); the save lane keeps the landing fs: it
+        // re-reads the WRITE-permitted artifact for the idempotence law (chart.rs `save`), which
+        // a READ-judged view would refuse under a write-only grant.
+        chart::render((self.landing_fs(), &self.judged()), args).await
     }
 
     /// `nika:grep` under the boundary — a recursive READ rooted at `path:`
@@ -774,7 +853,7 @@ where
             .and_then(serde_json::Value::as_str)
             .unwrap_or(".");
         self.fs_boundary
-            .enforce(self.fs.as_ref(), root, permits::FsAccess::Read)
+            .enforce(self.boundary_fs(), root, permits::FsAccess::Read)
             .await?;
         file::grep(&self.judged(), &self.fs_boundary, args).await
     }
@@ -795,7 +874,7 @@ where
             .and_then(serde_json::Value::as_str)
             .map_or(std::borrow::Cow::Borrowed("."), file::glob_walk_root);
         self.fs_boundary
-            .enforce(self.fs.as_ref(), root.as_ref(), permits::FsAccess::Read)
+            .enforce(self.boundary_fs(), root.as_ref(), permits::FsAccess::Read)
             .await?;
         file::glob_reported(&self.judged(), args).await
     }
@@ -1531,3 +1610,7 @@ mod tests {
 /// regression for the `..`/symlink permits bypass.
 #[cfg(test)]
 mod boundary_dispatch_tests;
+#[cfg(test)]
+mod raw_fs_ratchet_tests;
+#[cfg(test)]
+mod standing_dispatch_tests;

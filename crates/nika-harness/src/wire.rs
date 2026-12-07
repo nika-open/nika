@@ -260,7 +260,8 @@ pub struct InitializeParams {
     pub protocol_version: u16,
     /// Client capabilities: no fs or terminal capability (they arrive with the sandbox
     /// backing); a prompt session says it reads session notices and session failures
-    /// (`client_capabilities`), a conversation sends the empty object.
+    /// (`client_capabilities`), a conversation only session failures
+    /// (`failure_capabilities`).
     pub client_capabilities: Value,
     /// The client's own name and release (`clientInfo`): [`ClientInfo::NIKA`].
     pub client_info: ClientInfo,
@@ -833,9 +834,17 @@ const MAX_FAILURE: usize = 1_000;
 /// notice apart from its answer.
 #[must_use]
 pub(crate) fn client_capabilities() -> Value {
+    let mut capabilities = failure_capabilities();
+    capabilities["session"] = notice::session_capabilities();
+    capabilities
+}
+
+/// The client capabilities that say only that the client reads a turn's typed failure (Air
+/// `sessionFailure`): what a conversation advertises, which leaves notices in the answer.
+#[must_use]
+pub(crate) fn failure_capabilities() -> Value {
     serde_json::json!({"_meta": {"jetbrains": {"air": {
-        "version": 1, "capabilities": ["sessionFailure"]}}},
-        "session": notice::session_capabilities()})
+        "version": 1, "capabilities": ["sessionFailure"]}}}})
 }
 
 /// The failure a `session/prompt` result reports for its turn: the Air `sessionFailure` under

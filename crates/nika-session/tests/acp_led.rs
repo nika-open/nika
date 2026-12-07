@@ -50,6 +50,8 @@ pub(crate) const ACCEPT: &str = "Hacker News et TechCrunch";
 pub(crate) const CHOOSE: &str = "which model should run my workflow?";
 /// A model no route on this machine offers.
 const INVENTED: &str = "acme/imaginary-1";
+/// The line whose turn the agent reports failed.
+pub(crate) const REJECTED_LINE: &str = "write the news digest workflow";
 
 /// The digest workflow over two news sites: one GET each, one summary, one write.
 fn digest() -> String {
@@ -740,4 +742,43 @@ fn an_acp_agents_words_over_an_unproposed_candidate_are_asked_once() {
     assert_eq!(prompts.len(), 2, "asked once: {prompts:#?}");
     let asked = prompts[1].as_str().unwrap_or_default();
     assert!(asked.contains("not proposed"), "{asked}");
+}
+
+/// A turn the agent reports failed (its typed `sessionFailure`: here a model the sign-in cannot
+/// use) is a refusal in the adapter's words, never the agent's reply (this agent offers no
+/// model, so none is named); the next line opens a new agent session with what was said. The
+/// second turn lets a client that reads the failure as words get its next answer too.
+#[test]
+fn a_turn_the_agent_reports_failed_is_refused_and_the_next_line_opens_anew() {
+    let title = "The selected model is not available with this sign-in.";
+    let failure = json!({"id": "turn-1:error", "revision": 1, "category": "service",
+        "severity": "error", "title": title, "actions": ["retry"]});
+    let turns = json!([[{"fail_once": failure}, {"say": "Back."}], [{"say": "Back."}]]);
+    let world = World::new(Some(&turns));
+    let report = world.run("rejected");
+    let steps = report["steps"].as_array().unwrap();
+    let text = format!(
+        "the conversation could not go on: the model failed: the harness reported a failed \
+         turn (error · service): {title} · what was said is kept"
+    );
+    let refused = json!({"kind": "refusal", "class": "intelligence_refused", "text": text});
+    assert_eq!(steps[0]["outcome"], refused, "{steps:#?}");
+    assert_eq!(
+        steps[1]["outcome"],
+        json!({"kind": "reply", "text": "Back."}),
+        "{steps:#?}"
+    );
+    assert_eq!(
+        world.observed("spawned").len(),
+        2,
+        "the next line opens a new agent session"
+    );
+    let prompts = world.observed("prompts");
+    let reopened = prompts[1].as_str().unwrap_or_default();
+    assert!(
+        reopened.contains("The conversation so far, as Nika recorded it")
+            && reopened.contains(REJECTED_LINE)
+            && reopened.contains("try again"),
+        "the new session reads what was said: {reopened}"
+    );
 }

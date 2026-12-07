@@ -18,7 +18,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nika_kernel::ai::harness::{HarnessError, HarnessRequest, HarnessSelection};
+use nika_kernel::ai::harness::{
+    HarnessError, HarnessRequest, HarnessSelection, TurnFailureCategory,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, oneshot};
@@ -116,10 +118,10 @@ where
             Err(error) => {
                 let _ = opened.send(Err(error));
             }
-            Ok((session, handle)) => {
+            Ok((session, offered, handle)) => {
                 if opened.send(Ok(handle)).is_ok() {
                     driver.completion = None;
-                    driver.converse(&session, &offer, inbox).await;
+                    driver.converse(&session, &offered, &offer, inbox).await;
                 }
             }
         }
@@ -146,10 +148,18 @@ struct Turn {
     denied: Vec<String>,
     /// Where the turn's messages start: its own, so the turn's first chunk gets no line break.
     messages: Messages,
+    /// The models the session offered at `session/new` (empty when it offered none), named
+    /// when the agent reports a failed turn, so the person can name one of them.
+    offered: String,
 }
 
 impl Turn {
-    fn new(id: u64, events: mpsc::Sender<Result<TurnEvent, HarnessError>>, idle: Duration) -> Self {
+    fn new(
+        id: u64,
+        events: mpsc::Sender<Result<TurnEvent, HarnessError>>,
+        idle: Duration,
+        offered: &str,
+    ) -> Self {
         Self {
             id,
             events,
@@ -161,6 +171,7 @@ impl Turn {
             allowed: 0,
             denied: Vec::new(),
             messages: Messages::default(),
+            offered: offered.to_owned(),
         }
     }
 
@@ -207,6 +218,43 @@ impl Turn {
         let _ = self.events.send(Ok(event)).await;
     }
 
+    /// Close the turn the prompt's answer `result` closes: the failure the agent reports for
+    /// it ([`wire::turn_failure`]), when it reports one, is the turn's error, never an answer.
+    /// A failure that rides with a turn the person stopped gives way to the stop, as on an
+    /// agent task's path: the turn ends with the stop reason the agent gave.
+    async fn close(self, result: &Value) {
+        match wire::turn_failure(result).filter(|_| !self.cancel_sent) {
+            Some(failure) => {
+                let failure = self.with_offer(failure);
+                self.fail(failure).await;
+            }
+            None => self.end(result).await,
+        }
+    }
+
+    /// A failed turn's reason with the models the session offered, so the person can name one
+    /// of them; not for a limit, which another model does not lift for certain, nor when the
+    /// session offered none.
+    fn with_offer(&self, failure: HarnessError) -> HarnessError {
+        match failure {
+            HarnessError::TurnFailed {
+                category,
+                retry_offered,
+                reason,
+            } if category != TurnFailureCategory::Limit && !self.offered.is_empty() => {
+                HarnessError::TurnFailed {
+                    category,
+                    retry_offered,
+                    reason: format!(
+                        "{reason} · the models this session offers: {}",
+                        self.offered
+                    ),
+                }
+            }
+            other => other,
+        }
+    }
+
     async fn end(self, result: &Value) {
         let end = TurnEnd::of(result.get("stopReason").and_then(Value::as_str));
         self.progress.reach(Phase::Completion);
@@ -247,10 +295,10 @@ where
         offer: &ToolOffer,
         one_shot: OneShot,
         cwd: &Path,
-    ) -> Result<(String, (Transport, Value)), HarnessError> {
+    ) -> Result<(String, String, (Transport, Value)), HarnessError> {
         let hello = wire::InitializeParams {
             protocol_version: wire::PROTOCOL_V1,
-            client_capabilities: json!({}),
+            client_capabilities: wire::failure_capabilities(),
             client_info: wire::ClientInfo::NIKA,
         };
         (self.send_request(ID_INITIALIZE, wire::METHOD_INITIALIZE, &hello)).await?;
@@ -284,13 +332,20 @@ where
         if let (Some(titled), Some(fields)) = (titled, record.as_object_mut()) {
             fields.insert("title_call".to_owned(), json!(titled.as_str()));
         }
-        Ok((session.session_id, (transport, record)))
+        // The models a failed turn names, read and bounded as the session offer reads them: an
+        // option-only adapter's legacy list is not one of them.
+        let offered = super::seats::offered_line(
+            super::seats::model_option(session.config_options.as_ref()),
+            super::seats::legacy_list(self.option_only_models(), session.models.as_ref()),
+        );
+        Ok((session.session_id, offered, (transport, record)))
     }
 
     /// Serve the handle until it is dropped or the conversation fails.
     async fn converse(
         &mut self,
         session: &str,
+        offered: &str,
         offer: &ToolOffer,
         mut inbox: mpsc::UnboundedReceiver<Command>,
     ) {
@@ -305,7 +360,8 @@ where
                     None => return,
                     Some(Command::Prompt { text, events }) if turn.is_none() => {
                         turns += 1;
-                        let next = turn.insert(Turn::new(ID_TURNS + turns, events, self.idle));
+                        let next =
+                            turn.insert(Turn::new(ID_TURNS + turns, events, self.idle, offered));
                         self.prompt(session, next, text).await
                     }
                     Some(Command::Prompt { events, .. }) => {
@@ -381,7 +437,7 @@ where
         match read?.map_err(session_err)? {
             Incoming::Response { id, result } if current == Some(id) => {
                 if let Some(done) = turn.take() {
-                    done.end(&result).await;
+                    done.close(&result).await;
                 }
             }
             Incoming::ErrorResponse {
@@ -406,7 +462,8 @@ where
                     .await?;
             }
             Incoming::Request { id, method, .. } => {
-                // No client capability was advertised: any other request is refused.
+                // No client method (`fs`, `terminal`) was advertised: any other request is
+                // refused.
                 let error =
                     json!({"code": -32601, "message": format!("method not found: {method}")});
                 let line = json!({"jsonrpc": "2.0", "id": id, "error": error}).to_string();

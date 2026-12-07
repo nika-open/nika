@@ -255,6 +255,12 @@ pub(crate) fn drive(name: &str, root: &Path, home: &Path, observed: &Path) -> Va
                 steps.push(step(&session, "use", &answer));
             }
         }
+        "rejected" => {
+            for line in [super::REJECTED_LINE, "try again"] {
+                let outcome = session.turn(line);
+                steps.push(step(&session, line, &outcome));
+            }
+        }
         "unavailable" | "default" | "prose" => {
             let first = session.turn(REQUEST);
             steps.push(step(&session, REQUEST, &first));

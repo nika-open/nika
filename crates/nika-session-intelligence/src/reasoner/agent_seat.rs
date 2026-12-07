@@ -143,7 +143,8 @@ impl Conversant for SeatConversation {
                 }
             }
         });
-        // A transport failure ends the conversation: it takes no further prompt.
+        // Any failure ends the conversation, a broken transport or a turn the agent reported
+        // failed: the next line opens a new one with what was said, its opening included.
         self.broken |= led.is_err();
         led
     }

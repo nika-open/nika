@@ -25,12 +25,13 @@
 # AN AUTHORED PULL REQUEST NEVER CARRIES THE MANIFEST (2026-12-06). GitHub
 # ignores the `merge=ours` driver below, so two pull requests that both stage
 # estate.yaml conflict the moment one of them merges, and each repair costs a
-# full gate. Release prep stages it and says so with NIKA_ESTATE_WRITE=1
-# (RELEASING.md step 3); the spec-pin-heal and clients-resync bots write it in
-# their own heal pull requests, in Actions, where this hook does not run. A
-# staged copy also passes when it equals the merged-in branch's during a merge,
-# or the fork point's: that is the repair taking the manifest back out of a
-# pull request.
+# full gate. Release prep stages it as RELEASING.md step 3 says; the
+# spec-pin-heal and clients-resync bots write it in their own heal pull
+# requests, in Actions, where this hook does not run. A staged copy also
+# passes during a merge that brings main's copy, or when it equals the fork
+# point's: that is the repair taking the manifest back out of a pull request.
+# This hook is a convenience: the estate workflow refuses an authored pull
+# request whose diff touches the manifest. A `git diff` that fails refuses.
 #
 # Exit: 0 the commit may proceed · 1 a coverage hole the author must fix, or
 # a staged manifest outside release prep.
@@ -46,10 +47,13 @@ if [ "$(git config --get merge.ours.driver 2>/dev/null)" != "true" ]; then
 fi
 
 staged_manifest_allowed() {
-  [ -z "$(git diff --cached --name-only -- estate.yaml)" ] && return 0
+  local staged
+  staged="$(git diff --cached --name-only -- estate.yaml)" || return 1
+  [ -z "$staged" ] && return 0
   [ "${NIKA_ESTATE_WRITE:-}" = "1" ] && return 0
   if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
-    && git diff --cached --quiet MERGE_HEAD -- estate.yaml; then
+    && git diff --cached --quiet MERGE_HEAD -- estate.yaml \
+    && git diff --quiet MERGE_HEAD origin/main -- estate.yaml; then
     return 0
   fi
   local fork
@@ -62,7 +66,7 @@ if ! staged_manifest_allowed; then
   printf '  In an open pull request, restore it from the merge base in a new commit:\n' >&2
   # shellcheck disable=SC2016 # the command is shown, never run here
   printf '    git checkout "$(git merge-base HEAD origin/main)" -- estate.yaml\n' >&2
-  printf '  Release prep stages it with NIKA_ESTATE_WRITE=1 (RELEASING.md step 3).\n' >&2
+  printf '  Release prep stages it as RELEASING.md step 3 says.\n' >&2
   exit 1
 fi
 out="$(python3 scripts/estate.py --check 2>&1)"

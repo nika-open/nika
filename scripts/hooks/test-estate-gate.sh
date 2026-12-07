@@ -4,12 +4,15 @@
 # merged-in branch's copy, and the repair that restores the fork point's.
 #
 #   1. a staged copy unlike HEAD's and the fork point's: refused (exit 1)
-#   2. the same with NIKA_ESTATE_WRITE=1: passes (exit 0)
-#   3. a merge in progress, staged equal to MERGE_HEAD's copy: passes
-#   4. a merge in progress, staged unlike MERGE_HEAD's copy: refused
+#   2. the same in release prep: passes (exit 0)
+#   3. a merge bringing main's copy: passes
+#   4. a merge staging another copy, or another branch's: refused
 #   5. the fork point's copy restored over a branch that carries one: passes
 #   6. nothing staged: passes
-#   7. a linked worktree staging a copy of its own: refused
+#   7. a staged deletion, a staged rename, a commit -a through a temporary
+#      index: refused
+#   8. a git diff that fails: refused
+#   9. a linked worktree staging a copy of its own: refused
 #
 # Run directly: bash scripts/hooks/test-estate-gate.sh (CI: estate.yml).
 set -uo pipefail
@@ -59,7 +62,12 @@ git -C "$repo" update-ref refs/remotes/origin/main HEAD
 git -C "$repo" checkout -q -b other
 manifest "$repo" other
 git -C "$repo" commit -q -am other
+# main moves on after the feature forked: its copy is no longer the fork point's.
+git -C "$repo" checkout -q -b later main
+manifest "$repo" later
+git -C "$repo" commit -q -am later
 git -C "$repo" checkout -q -b feature main
+git -C "$repo" update-ref refs/remotes/origin/main later
 manifest "$repo" carried
 git -C "$repo" commit -q -am "a pull request that carries the manifest"
 
@@ -68,20 +76,48 @@ git -C "$repo" add estate.yaml
 gate "staged in an authored commit" refused "$repo"
 gate "staged in release prep" passes "$repo" NIKA_ESTATE_WRITE=1
 
-git -C "$repo" show other:estate.yaml >"$repo/estate.yaml"
+git -C "$repo" show later:estate.yaml >"$repo/estate.yaml"
 git -C "$repo" add estate.yaml
-git -C "$repo" rev-parse other >"$repo/.git/MERGE_HEAD"
-gate "a merge bringing the merged-in copy" passes "$repo"
+git -C "$repo" rev-parse later >"$repo/.git/MERGE_HEAD"
+gate "a merge bringing main's copy" passes "$repo"
 manifest "$repo" blended
 git -C "$repo" add estate.yaml
 gate "a merge staging another copy" refused "$repo"
+git -C "$repo" show other:estate.yaml >"$repo/estate.yaml"
+git -C "$repo" add estate.yaml
+git -C "$repo" rev-parse other >"$repo/.git/MERGE_HEAD"
+gate "a merge bringing another branch's copy" refused "$repo"
 rm -f "$repo/.git/MERGE_HEAD"
 
-git -C "$repo" checkout -q origin/main -- estate.yaml
+git -C "$repo" checkout -q main -- estate.yaml
 gate "the fork point's copy restored" passes "$repo"
 
 git -C "$repo" checkout -q HEAD -- estate.yaml
 gate "nothing staged" passes "$repo"
+
+git -C "$repo" rm -q estate.yaml
+gate "a staged deletion" refused "$repo"
+git -C "$repo" reset -q HEAD -- estate.yaml
+git -C "$repo" checkout -q HEAD -- estate.yaml
+
+git -C "$repo" mv estate.yaml estate-moved.yaml
+gate "a staged rename" refused "$repo"
+git -C "$repo" mv estate-moved.yaml estate.yaml
+
+# `git commit -a` stages into a temporary index named by GIT_INDEX_FILE.
+manifest "$repo" all
+cp "$repo/.git/index" "$tmp/commit-a.index"
+GIT_INDEX_FILE="$tmp/commit-a.index" git -C "$repo" add -u
+gate "a commit -a through a temporary index" refused "$repo" GIT_INDEX_FILE="$tmp/commit-a.index"
+git -C "$repo" checkout -q HEAD -- estate.yaml
+
+# A git diff that fails refuses (here: an index file git cannot read).
+manifest "$repo" broken
+git -C "$repo" add estate.yaml
+printf 'not an index' >"$tmp/broken.index"
+gate "a git diff that fails" refused "$repo" GIT_INDEX_FILE="$tmp/broken.index"
+git -C "$repo" reset -q HEAD -- estate.yaml
+git -C "$repo" checkout -q HEAD -- estate.yaml
 
 git -C "$repo" worktree add -q "$tmp/linked" -b linked main
 manifest "$tmp/linked" linked

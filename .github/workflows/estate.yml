@@ -22,8 +22,8 @@ name: estate
 # also fires on push: main takes direct pushes here, and a gate that only
 # watches pull requests would not see one.
 #
-# SECURITY: no github.event data reaches the shell (house convention —
-# catalog-verify.yml security note).
+# SECURITY: github.event data reaches the shell only through `env:`, read
+# quoted (house convention — catalog-verify.yml security note).
 
 on:
   pull_request:
@@ -61,6 +61,19 @@ jobs:
         run: bash scripts/hooks/estate-gate.sh
       - name: The estate gate refuses a staged manifest outside release prep
         run: bash scripts/hooks/test-estate-gate.sh
+      - name: The pull request check is the one that holds
+        run: bash scripts/ci/test-check-pr-estate.sh
+      # The pre-commit hook is a convenience; this is the refusal that holds.
+      # Release prep (a release/X.Y.Z branch of this repository) regenerates
+      # the manifest; any other pull request leaves it as its base has it.
+      - name: An authored pull request does not carry estate.yaml
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: bash scripts/ci/check-pr-estate.sh
 
   mirror:
     name: The estate tool is the shared one

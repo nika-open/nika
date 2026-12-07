@@ -35,21 +35,22 @@ fn fail(code: &'static str, message: impl Into<String>) -> BuiltinFailure {
 
 /// Run the builtin: parse → gate input read → transform (blocking pool) →
 /// gate + save artifact → outputs `{path, sha256, dims, ops_applied}`.
-pub(crate) async fn run<F>(
-    fs: &F,
+pub(crate) async fn run<F, R>(
+    (fs, read_fs): (&F, &R),
     emitter: &dyn Emitter,
     boundary: &FsBoundary,
     args: &Args,
 ) -> BuiltinOutcome
 where
     F: FsReadDyn + FsWriteDyn,
+    R: FsReadDyn,
 {
     let parsed = parse(args)?;
     emitter.emit(
         "image_fx.started",
         json!({ "input": parsed.input, "out": parsed.out, "ops": parsed.fx.ops.len(), "seed": parsed.fx.seed }),
     );
-    match execute(fs, boundary, &parsed).await {
+    match execute((fs, read_fs), boundary, &parsed).await {
         Ok(output) => {
             emitter.emit(
                 "image_fx.completed",
@@ -79,15 +80,22 @@ struct Parsed {
     fx: FxArgs,
 }
 
-async fn execute<F>(fs: &F, boundary: &FsBoundary, parsed: &Parsed) -> BuiltinOutcome
+async fn execute<F, R>(
+    (fs, read_fs): (&F, &R),
+    boundary: &FsBoundary,
+    parsed: &Parsed,
+) -> BuiltinOutcome
 where
     F: FsReadDyn + FsWriteDyn,
+    R: FsReadDyn,
 {
     boundary.enforce(fs, &parsed.input, FsAccess::Read).await?;
-    let bytes = fs
-        .read(Path::new(&parsed.input))
-        .await
-        .map_err(|e| fail(C_INPUT, format!("reading input `{}`: {e}", parsed.input)))?;
+    // The input through the judged reader (re-judged at open, read through the pin, a coded
+    // refusal kept); the output's idempotent skip and the write stay on the landing fs.
+    let bytes = read_fs.read(Path::new(&parsed.input)).await.map_err(|e| {
+        crate::judged_fs::judged_refusal(&e)
+            .unwrap_or_else(|| fail(C_INPUT, format!("reading input `{}`: {e}", parsed.input)))
+    })?;
 
     // Pixel work on the blocking pool (the jq/ocr precedent).
     let fx_args = parsed.fx.clone();
@@ -635,7 +643,7 @@ mod tests {
         use nika_kernel_mock::MockFs;
         let fs = MockFs::new().with_file("./in.png", tiny_png());
         let out = run(
-            &fs,
+            (&fs, &fs),
             &crate::NullEmitter,
             &FsBoundary::declared(vec!["./**".into()], vec!["./**".into()]),
             &args(&json!({
@@ -668,11 +676,11 @@ mod tests {
             "ops": [ { "grayscale": {} } ],
         }));
         let boundary = FsBoundary::declared(vec!["./**".into()], vec!["./**".into()]);
-        let first = run(&fs, &crate::NullEmitter, &boundary, &a)
+        let first = run((&fs, &fs), &crate::NullEmitter, &boundary, &a)
             .await
             .expect("run 1");
         assert_eq!(first["skipped_existing"], false);
-        let second = run(&fs, &crate::NullEmitter, &boundary, &a)
+        let second = run((&fs, &fs), &crate::NullEmitter, &boundary, &a)
             .await
             .expect("run 2");
         assert_eq!(second["skipped_existing"], true);
@@ -686,7 +694,7 @@ mod tests {
         // Write boundary covers ./out only; the styled artifact aims outside.
         let boundary = FsBoundary::declared(vec!["./**".into()], vec!["./out/**".into()]);
         let e = run(
-            &fs,
+            (&fs, &fs),
             &crate::NullEmitter,
             &boundary,
             &args(&json!({
@@ -704,7 +712,7 @@ mod tests {
         use nika_kernel_mock::MockFs;
         let fs = MockFs::new().with_file("./in.png", b"not a png at all".to_vec());
         let e = run(
-            &fs,
+            (&fs, &fs),
             &crate::NullEmitter,
             &FsBoundary::declared(vec!["./**".into()], vec!["./**".into()]),
             &args(&json!({
@@ -732,7 +740,7 @@ mod tests {
         wide.extend_from_slice(&crate::media::png::crc32(&ihdr).to_be_bytes());
         let fs = MockFs::new().with_file("./in.png", wide);
         let e = run(
-            &fs,
+            (&fs, &fs),
             &crate::NullEmitter,
             &FsBoundary::declared(vec!["./**".into()], vec!["./**".into()]),
             &args(&json!({

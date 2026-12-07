@@ -201,9 +201,23 @@ pub struct FsBoundary {
     /// say (ADR-157): a run that rewrote one could drop a connection, or hand its credential to
     /// a workflow, for every later run.
     kept: std::sync::Arc<[WithheldFile]>,
+    /// The run's reads under a standing consent record: a READ this boundary refuses on a path
+    /// the record holds is a difference from the record's world (a held file replaced by a link
+    /// out of the boundary, say), judged before the refusal returns, whichever builtin asked.
+    standing: Option<std::sync::Arc<crate::standing_reads::StandingReads>>,
 }
 
 impl FsBoundary {
+    /// The same boundary, its read refusals also judged against a standing consent record.
+    #[must_use]
+    pub(crate) fn with_standing(
+        mut self,
+        standing: Option<std::sync::Arc<crate::standing_reads::StandingReads>>,
+    ) -> Self {
+        self.standing = standing;
+        self
+    }
+
     /// No boundary declared — the fs builtins enforce nothing (today's
     /// floor). The dispatcher's default.
     #[must_use]
@@ -429,6 +443,23 @@ impl FsBoundary {
     }
 
     async fn enforce_judged<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+        access: FsAccess,
+        witness: bool,
+    ) -> Result<(), BuiltinFailure> {
+        let judged = self.enforce_access(fs, path, access, witness).await;
+        // A held path the boundary refuses to read is a file (or folder) the record holds
+        // that cannot be read: judged here, where every read guard and every at-open
+        // re-judgment passes, so no builtin refuses it without the run being latched.
+        if let (Err(_), FsAccess::Read, Some(standing)) = (&judged, access, &self.standing) {
+            let _ = standing.check_failed(Path::new(path));
+        }
+        judged
+    }
+
+    async fn enforce_access<F: FsReadDyn>(
         &self,
         fs: &F,
         path: &str,

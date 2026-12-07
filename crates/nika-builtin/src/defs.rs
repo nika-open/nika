@@ -546,7 +546,7 @@ mod tests {
         for data in [rows, serde_json::json!({"path":"rows.json"})] {
             let args = serde_json::json!({"data":data,"chart":{"type":"bar","x":"team","y":"count"},"out":"chart.svg"});
             assert!(
-                crate::chart::render(&fs, args.as_object().expect("args"))
+                crate::chart::render((&fs, &fs), args.as_object().expect("args"))
                     .await
                     .is_ok()
             );
@@ -567,7 +567,7 @@ mod tests {
                 "discovery admitted invalid chart input: {args}"
             );
             assert!(
-                crate::chart::render(&fs, args.as_object().expect("args"))
+                crate::chart::render((&fs, &fs), args.as_object().expect("args"))
                     .await
                     .is_err()
             );

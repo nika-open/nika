@@ -370,7 +370,12 @@ async fn a_late_write_denial_keeps_its_authority_code() {
     let witness = Arc::new(nika_cap::PermitWitness::new());
     let result = crate::witness::scope_attempt_witness(
         witness.clone(),
-        super::remove(&fs, &boundary, &args),
+        super::remove(
+            &fs,
+            &crate::judged_fs::JudgedFs::new(&fs, &boundary),
+            &boundary,
+            &args,
+        ),
     )
     .await;
     let failure = result.expect_err("the late judgment refuses");
@@ -437,9 +442,15 @@ async fn a_backend_without_the_override_fails_without_any_io() {
     let victim = scratch.put("allowed/victim.bin", BINARY);
     let fs = Prior::default();
     let args = serde_json::from_value(serde_json::json!({ "path": victim })).unwrap();
-    let failure = super::remove(&fs, &scratch.write_bound(), &args)
-        .await
-        .expect_err("the refusing default");
+    let boundary = scratch.write_bound();
+    let failure = super::remove(
+        &fs,
+        &crate::judged_fs::JudgedFs::new(&fs, &boundary),
+        &boundary,
+        &args,
+    )
+    .await
+    .expect_err("the refusing default");
     assert_eq!(failure.code, "NIKA-BUILTIN-REMOVE_FILE-002");
     assert!(
         failure.message.contains("unsupported"),

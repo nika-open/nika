@@ -305,6 +305,25 @@ async fn another_letter_case_is_refused_by_its_name_on_every_volume() {
     }
 }
 
+/// The dispatcher's write probes its target on the landing fs and writes through the judged view:
+/// a project file under another name is still refused, and nothing is left.
+#[tokio::test]
+async fn a_write_probed_on_the_landing_fs_still_refuses_a_project_file() {
+    for name in ["NIKA.YAML", "Nika.Yaml"] {
+        let scratch = Scratch::new();
+        let fence = FsBoundary::unbounded();
+        let call = json!({ "path": scratch.at(&format!("sub/{name}")), "content": "x" });
+        let written =
+            super::write_probed(&JudgedFs::new(&TokioFs, &fence), &TokioFs, &args(call)).await;
+        assert!(
+            matches!(&written, Err(failure) if failure.code == AUTH_STORE
+                && failure.message.contains("is a project file")),
+            "{name}: {written:?}"
+        );
+        assert_eq!(scratch.names("sub"), Vec::<String>::new(), "{name}");
+    }
+}
+
 /// A project's MCP files are refused by their name in every project, under a name the volume
 /// opens as one too, and nothing is created. While a project keeps a file, the file is refused by
 /// its folder and name the same way; with nothing kept, the same write is an ordinary file's.

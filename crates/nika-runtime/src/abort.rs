@@ -158,6 +158,7 @@ fn emit_stopped(
     let settlement = settlement::settle_run(records, snapshot, state, run_cause, error);
     let mut fields = vec![("workflow", s(workflow_name)), ("detail", s(&detail))];
     fields.extend(crate::unused_answers::field(unused));
+    fields.extend(snapshot.standing_fields());
     emit_terminal(stamper, sink, &fields, &settlement);
     settlement
 }

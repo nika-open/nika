@@ -1219,6 +1219,7 @@ fn run_verb(
         args.no_gc,
         args.require_signature,
         nika_cli_host::lane::RunHostOptions::from(repair_target)
+            .with_door(nika_cli_host::lane::RunDoor::Cli)
             .with_cost_review_stdio(args.cost_review_stdio)
             .with_session_binding(args.binding.clone()),
     )

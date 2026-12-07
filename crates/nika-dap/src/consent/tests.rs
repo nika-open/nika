@@ -163,37 +163,63 @@ fn a_grant_keeps_its_limits() {
 
 #[test]
 fn the_world_hash_binds_every_part_and_keys_every_value() {
-    let base = WorldParts::new("snapshot", "inventory")
+    let base = WorldParts::new("snapshot")
         .with_input("subject", json!("alpha"))
         .with_model("draft", "openai/gpt-5-mini", "https://api.openai.com/v1")
         .with_project_file(b"name: p\n".to_vec());
-    let hash = world_hash(&KEY, &base);
-    assert_eq!(hash, world_hash(&KEY, &base.clone()), "one world, one hash");
+    let digest = base.static_digest(&KEY);
+    assert_eq!(
+        digest,
+        base.clone().static_digest(&KEY),
+        "one world, one digest"
+    );
     let changed = [
-        WorldParts::new("snapshot2", "inventory"),
+        WorldParts::new("snapshot2"),
         base.clone().with_input("subject", json!("beta")),
         base.clone()
             .with_model("draft", "openai/gpt-5-mini", "https://proxy.example/v1"),
         base.clone().with_project_file(b"name: q\n".to_vec()),
-        WorldParts {
-            inventory: "inventory2".to_owned(),
-            ..base.clone()
-        },
     ];
     for other in &changed {
-        assert_ne!(world_hash(&KEY, other), hash, "{other:?}");
+        assert_ne!(other.static_digest(&KEY), digest, "{other:?}");
     }
     assert_ne!(
-        world_hash(&[8; 32], &base),
-        hash,
-        "another key, another hash"
+        base.static_digest(&[8; 32]),
+        digest,
+        "another key, another digest"
     );
-    // One value, one spelling: key order never changes the hash.
-    let one =
-        WorldParts::new("s", "i").with_input("o", json!({"a": 1, "b": [1, {"c": 2, "d": 3}]}));
-    let two =
-        WorldParts::new("s", "i").with_input("o", json!({"b": [1, {"d": 3, "c": 2}], "a": 1}));
-    assert_eq!(world_hash(&KEY, &one), world_hash(&KEY, &two));
+    let hash = world_hash(&KEY, &digest, "inventory");
+    assert_eq!(hash, world_hash(&KEY, &digest, "inventory"));
+    assert_ne!(
+        world_hash(&KEY, &digest, "inventory2"),
+        hash,
+        "another inventory"
+    );
+    assert_ne!(
+        world_hash(&KEY, "other", "inventory"),
+        hash,
+        "other static members"
+    );
+    assert_ne!(
+        world_hash(&[8; 32], &digest, "inventory"),
+        hash,
+        "another key"
+    );
+    // A value never shows: neither the input's text nor the project file's.
+    assert!(!digest.contains("alpha") && !hash.contains("alpha"));
+    // One value, one spelling: key order never changes the digest.
+    let one = WorldParts::new("s").with_input("o", json!({"a": 1, "b": [1, {"c": 2, "d": 3}]}));
+    let two = WorldParts::new("s").with_input("o", json!({"b": [1, {"d": 3, "c": 2}], "a": 1}));
+    assert_eq!(one.static_digest(&KEY), two.static_digest(&KEY));
+    // A keyed checksum depends on the key and the checksum.
+    assert_ne!(
+        keyed_checksum(&KEY, &[1; 32]),
+        keyed_checksum(&KEY, &[2; 32])
+    );
+    assert_ne!(
+        keyed_checksum(&KEY, &[1; 32]),
+        keyed_checksum(&[8; 32], &[1; 32])
+    );
 }
 
 /// A home and a project under the temp dir, at their canonical places.
@@ -465,4 +491,36 @@ fn an_operator_copy_with_an_unknown_key_is_refused_and_kept() {
         "left as it was"
     );
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+/// The workflow path a record names: lexical, `/`-joined, under the root only.
+#[test]
+fn a_workflow_is_named_by_its_path_from_the_root() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let root = std::path::Path::new("/project");
+    let named = |file: &str| workflow_path(root, std::path::Path::new(file));
+    for spelled in [
+        "sub/wf.nika",
+        "./sub/./wf.nika",
+        "/project/sub/wf.nika",
+        "sub//wf.nika",
+        "sub/wf.nika/",
+    ] {
+        assert_eq!(named(spelled).as_deref(), Ok("sub/wf.nika"), "{spelled:?}");
+    }
+    for outside in [
+        "../wf.nika",
+        "sub/../wf.nika",
+        "/elsewhere/wf.nika",
+        "/private/project/sub/wf.nika",
+        ".",
+        "",
+    ] {
+        assert_eq!(named(outside), Err("workflow_outside"), "{outside:?}");
+    }
+    let odd = std::ffi::OsStr::from_bytes(b"sub/\xffwf.nika");
+    assert_eq!(
+        workflow_path(root, std::path::Path::new(odd)),
+        Err("workflow_name")
+    );
 }

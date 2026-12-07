@@ -157,6 +157,51 @@ fn a_scalar_invoke_teaches_a_tool_reference_the_parser_accepts() {
     .unwrap_or_else(|err| panic!("the taught form must parse: {err}"));
 }
 
+/// #2126 · a scalar `invoke:` naming a known builtin is taught with the keys that builtin
+/// requires unconditionally; a tool that requires none, or whose arguments this layer cannot
+/// know (an `mcp:` tool, an unknown name), keeps `{ … }`.
+#[test]
+fn a_scalar_invoke_teaches_the_arguments_the_tool_requires() {
+    let or_child = " (a tool), or `invoke: { workflow: ./child.nika }` (a child workflow)";
+    for (target, call) in [
+        ("nika:date", "invoke: { tool: nika:date, args: { op: … } }"),
+        (
+            "convert",
+            "invoke: { tool: nika:convert, args: { input: …, from: …, to: … } }",
+        ),
+        (
+            "nika:jq",
+            "invoke: { tool: nika:jq, args: { expression: … } }",
+        ),
+        // A conditional contract (a mode's own keys) requires nothing unconditionally.
+        ("fetch", "invoke: { tool: nika:fetch, args: { … } }"),
+        (
+            "mcp:docs/search",
+            "invoke: { tool: mcp:docs/search, args: { … } }",
+        ),
+        ("zzz", "invoke: { tool: nika:<name>, args: { … } }"),
+    ] {
+        let err = refusal(&format!("nika: p\ntasks:\n  a:\n    invoke: {target}\n"));
+        assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-019", "{err}");
+        let message = match &err {
+            SchemaError::Validation { message, .. } => message.clone(),
+            other => panic!("`invoke: {target}` → a validation refusal: {other:?}"),
+        };
+        assert_eq!(
+            message,
+            format!("`invoke:` body must be a YAML mapping — write `{call}`{or_child}"),
+            "`invoke: {target}`"
+        );
+    }
+    // Filled in as taught, the call parses.
+    parse(
+        "nika: p\ntasks:\n  a:\n    invoke: { tool: nika:date, args: { op: now } }\n",
+        FileId::new(0),
+        ParseMode::Strict,
+    )
+    .unwrap_or_else(|err| panic!("the taught form must parse: {err}"));
+}
+
 /// A list or mapping default names its container form, never a primitive it is not, and keeps
 /// the default; a `null` default names no type it cannot know.
 #[test]

@@ -290,3 +290,78 @@ fn the_machine_door_holds_a_line_under_a_refused_override_and_resumes_it_once() 
         "the intelligence choice is unchanged"
     );
 }
+
+/// `nika` with `args` in an isolated HOME and an empty environment, stdin closed.
+fn nika_in(args: &[&str], project: &Path, home: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_nika"))
+        .args(args)
+        .current_dir(project)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::null())
+        .output()
+        .expect("nika")
+}
+
+/// The door's one-line description, as `nika --help` and `nika session --help` both print it.
+const SESSION_ABOUT: &str = "Open the Session as NDJSON on stdio, for an app that drives it";
+
+/// #2121 · `nika session --help` and `-h` print the door's usage, flags and exits and exit 0:
+/// help opens no Session, so no frame reaches stdout. `nika --help` names the door on its own
+/// row. A line that is not the door's opens nothing and exits 2: bare `nika session`, and a line
+/// clap reads that the door does not take (a trailing `--`).
+#[test]
+fn the_session_help_names_the_door_and_opens_nothing() {
+    let project = tempfile::tempdir().expect("project");
+    let home = tempfile::tempdir().expect("home");
+    for flag in ["--help", "-h"] {
+        let out = nika_in(&["session", flag], project.path(), home.path());
+        let help = String::from_utf8(out.stdout).expect("utf-8");
+        assert_eq!(out.status.code(), Some(0), "nika session {flag}:\n{help}");
+        assert!(help.starts_with(SESSION_ABOUT), "{help}");
+        assert!(
+            help.contains("\nUsage: nika session [OPTIONS] --json\n"),
+            "{help}"
+        );
+        assert!(help.contains("--intelligence <WORDS>"), "{help}");
+        assert!(
+            help.contains(
+                "exit codes · 0 the Session's log closed · 2 the command line is not the door's"
+            ),
+            "{help}"
+        );
+        assert!(
+            !help.contains("nika/session-host@1"),
+            "help opens no Session: {help}"
+        );
+    }
+    let page = nika_in(&["--help"], project.path(), home.path());
+    let page_text = String::from_utf8(page.stdout).expect("utf-8");
+    assert_eq!(page.status.code(), Some(0), "{page_text}");
+    assert!(
+        page_text.contains(&format!("\nnika session      {SESSION_ABOUT}\n")),
+        "{page_text}"
+    );
+    let bare = nika_in(&["session"], project.path(), home.path());
+    let said = String::from_utf8(bare.stderr).expect("utf-8");
+    assert_eq!(bare.status.code(), Some(2), "{said}");
+    assert!(said.contains("--json"), "{said}");
+    assert!(bare.stdout.is_empty(), "no frame");
+    let trailing = nika_in(
+        &["session", "--json", "--intelligence", "2 mistral", "--"],
+        project.path(),
+        home.path(),
+    );
+    let said = String::from_utf8(trailing.stderr).expect("utf-8");
+    assert_eq!(trailing.status.code(), Some(2), "{said}");
+    assert!(
+        said.starts_with("nika session: this command line opens no Session\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the door: nika session --json --intelligence '2 mistral' "),
+        "{said}"
+    );
+    assert!(trailing.stdout.is_empty(), "no frame");
+}

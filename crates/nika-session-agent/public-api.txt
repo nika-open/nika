@@ -1236,6 +1236,7 @@ pub trait nika_session_agent::run::Store
 pub fn nika_session_agent::run::Store::append(&mut self, line: &str) -> core::io::error::Result<()>
 impl nika_session_agent::run::Store for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::append(&mut self, line: &str) -> core::io::error::Result<()>
+pub fn nika_session_agent::run::said_beside_the_call(tree: &nika_session_agent::tree::Tree) -> alloc::string::String
 pub fn nika_session_agent::run::transcript(tree: &nika_session_agent::tree::Tree) -> core::option::Option<alloc::string::String>
 pub mod nika_session_agent::steer
 pub use nika_session_agent::steer::QueueMode

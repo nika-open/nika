@@ -10,7 +10,7 @@
 
 use super::{SessionRuntime, TurnOutcome};
 use crate::authoring::AuthoringSeat;
-use crate::intelligence::DataLocus;
+use crate::intelligence::{DataLocus, answering_route};
 use crate::outcome::{Refusal, RefusalClass};
 
 /// What a failed turn on the subscription seat did not do, and what it may have done.
@@ -48,12 +48,13 @@ impl SessionRuntime {
         headline: &str,
         reason: &str,
     ) -> TurnOutcome {
-        let text = nika_cli_host::display::front_door::recovery::card(
+        let text = nika_cli_host::display::front_door::recovery::card_with_route(
             headline,
             reason,
             self.seat_line().as_deref(),
             &self.kept_lines(request),
             &self.not_done_line(),
+            answering_route(&self.intelligence, class, self.census.as_ref()).as_deref(),
         );
         self.last_recovery = Some(text.clone());
         match class {

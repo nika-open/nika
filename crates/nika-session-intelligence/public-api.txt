@@ -420,6 +420,7 @@ pub nika_session_intelligence::intelligence::IntelligenceCensus::locals: alloc::
 pub nika_session_intelligence::intelligence::IntelligenceCensus::provider_context: alloc::vec::Vec<nika_providers_access::probe::ProviderProbe>
 pub nika_session_intelligence::intelligence::IntelligenceCensus::seats: alloc::vec::Vec<nika_session_intelligence::intelligence::SeatSeen>
 impl nika_session_intelligence::intelligence::IntelligenceCensus
+pub fn nika_session_intelligence::intelligence::IntelligenceCensus::acp_route(&self, seat: &str, model: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub fn nika_session_intelligence::intelligence::IntelligenceCensus::choose(&self, answer: &str) -> core::result::Result<nika_session_intelligence::intelligence::UserIntelligencePreference, alloc::string::String>
 pub fn nika_session_intelligence::intelligence::IntelligenceCensus::empty() -> Self
 pub fn nika_session_intelligence::intelligence::IntelligenceCensus::first_screen(&self) -> alloc::string::String
@@ -530,13 +531,17 @@ impl<T> tracing::instrument::WithSubscriber for nika_session_intelligence::intel
 impl<T> typenum::type_operators::Same for nika_session_intelligence::intelligence::ResolvedSessionIntelligence
 pub type nika_session_intelligence::intelligence::ResolvedSessionIntelligence::Output = T
 #[non_exhaustive] pub struct nika_session_intelligence::intelligence::SeatSeen
+pub nika_session_intelligence::intelligence::SeatSeen::adapter_present: bool
 pub nika_session_intelligence::intelligence::SeatSeen::answers_here: bool
 pub nika_session_intelligence::intelligence::SeatSeen::configured: bool
 pub nika_session_intelligence::intelligence::SeatSeen::id: alloc::string::String
+pub nika_session_intelligence::intelligence::SeatSeen::native_refusal: core::option::Option<alloc::string::String>
 pub nika_session_intelligence::intelligence::SeatSeen::product_present: bool
 impl nika_session_intelligence::intelligence::SeatSeen
 pub fn nika_session_intelligence::intelligence::SeatSeen::new(id: alloc::string::String, product_present: bool, configured: bool, answers_here: bool) -> Self
 pub fn nika_session_intelligence::intelligence::SeatSeen::usable(&self) -> bool
+pub fn nika_session_intelligence::intelligence::SeatSeen::with_adapter(self, present: bool) -> Self
+pub fn nika_session_intelligence::intelligence::SeatSeen::with_native_refusal(self, refusal: core::option::Option<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_session_intelligence::intelligence::SeatSeen
 pub fn nika_session_intelligence::intelligence::SeatSeen::clone(&self) -> nika_session_intelligence::intelligence::SeatSeen
 impl core::cmp::Eq for nika_session_intelligence::intelligence::SeatSeen
@@ -647,6 +652,8 @@ impl<T> typenum::type_operators::Same for nika_session_intelligence::intelligenc
 pub type nika_session_intelligence::intelligence::UserIntelligencePreference::Output = T
 pub const nika_session_intelligence::intelligence::AUTHOR_ALONE: &str
 pub fn nika_session_intelligence::intelligence::annotated_keys(keys: &[alloc::string::String], host_of: &dyn core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String>) -> alloc::string::String
+pub fn nika_session_intelligence::intelligence::answering_route(chosen: &nika_session_intelligence::intelligence::ResolvedSessionIntelligence, class: core::option::Option<nika_session_change::outcome::RefusalClass>, census: core::option::Option<&nika_session_intelligence::intelligence::IntelligenceCensus>) -> core::option::Option<alloc::string::String>
+pub fn nika_session_intelligence::intelligence::native_route_refusal(seat: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_session_intelligence::intelligence::now_rfc3339() -> alloc::string::String
 pub fn nika_session_intelligence::intelligence::seat_answers_here(seat: &str) -> bool
 pub mod nika_session_intelligence::observe

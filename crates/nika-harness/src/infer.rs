@@ -37,7 +37,7 @@ mod catalog;
 mod route;
 pub(crate) mod tool_free;
 
-pub use route::codex_preflight_sync;
+pub use route::{codex_native_refusal, codex_preflight_sync};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;

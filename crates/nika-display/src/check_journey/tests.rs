@@ -975,3 +975,40 @@ fn trifecta_names_each_refusals_own_source() {
         rows[2]
     );
 }
+
+/// `ask` fetches with `token` in its header, `pick` reads the response, and `send` posts what
+/// `pick` found; `extra` holds more rules of `token`.
+fn keyed_fetch(extra: &str) -> String {
+    format!(
+        "nika: w\npermits:\n  net: {{ http: [\"api.example.com\", \"sink.example.com\"] }}\n  tools: [\"nika:fetch\", \"nika:jq\"]\nsecrets:\n  token:\n    source: env\n    key: T\n    egress:\n      - {{ to: \"nika:fetch\", host: \"api.example.com\" }}\n{extra}tasks:\n  ask:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \"https://api.example.com/v1/choose\"\n        headers: {{ Authorization: \"Bearer ${{{{ secrets.token }}}}\" }}\n        mode: raw\n  pick:\n    with: {{ got: \"${{{{ tasks.ask.output }}}}\" }}\n    invoke: {{ tool: \"nika:jq\", args: {{ expression: \".choice\", input: \"${{{{ with.got }}}}\" }} }}\n  send:\n    with: {{ body: \"${{{{ tasks.pick.output }}}}\" }}\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://sink.example.com/in\", method: POST, body: \"${{{{ with.body }}}}\" }} }}\n"
+    )
+}
+
+/// The secret goes to the host its fetch names; what goes on to the next host is a result
+/// obtained with it, and the JOURNEY rung says so, refused or sanctioned alike.
+#[test]
+fn a_keyed_fetch_response_is_named_as_a_result_not_as_the_secret() {
+    let journey = [
+        " ⚠ JOURNEY regulated · 0 sources · 2 destinations · 0 model endpoints",
+        " ⚠ JOURNEY secret `token` flows to api.example.com · review consent before the run",
+        " ⚠ JOURNEY a result obtained with secret `token` flows to sink.example.com · review \
+         consent before the run",
+    ];
+    let refused = console(&keyed_fetch(""));
+    assert_eq!(rung(&refused, "JOURNEY"), journey, "{refused}");
+    let rules =
+        "      - { to: \"nika:jq\" }\n      - { to: \"nika:fetch\", host: \"sink.example.com\" }\n";
+    let sanctioned = console(&keyed_fetch(rules));
+    assert_eq!(rung(&sanctioned, "JOURNEY"), journey, "{sanctioned}");
+    let rows = rung(&sanctioned, "SECRETS");
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("sanctioned · secret `token` → api.example.com · ")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row
+            .contains("sanctioned · a result obtained with secret `token` → sink.example.com · ")),
+        "{rows:?}"
+    );
+}

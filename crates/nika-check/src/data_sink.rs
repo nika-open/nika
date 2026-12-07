@@ -15,12 +15,12 @@
 //! default (the NEP-0004 resolution rules extended to the trusted const
 //! root — the SINK law classifies the artifact; trust is not the question
 //! here). Anything else DEFERS to the run twin (`NIKA-SEC-004` on the
-//! resolved URL · NEP-0006 law 3) — never a static refusal.
+//! resolved URL · NEP-0006 law 3) — never a static refusal. The
+//! resolution itself is `nika_check_analyzer::sink_url`.
 
+use nika_check_analyzer::sink_url::{resolve_static, url_path};
 use nika_schema::Spanned;
-use nika_schema::expression::{NamespaceRef, expr_refs, scan_templates};
 use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_schema::types::VarDecl;
 
 /// The wire code of a code-bearing fetch refusal (NEP-0006 law 1).
 pub(crate) const SINK_CODE: &str = "NIKA-SEC-008";
@@ -110,69 +110,6 @@ fn sink_finding_for(wf: &RawWorkflow, task: &nika_schema::raw::RawTask) -> Optio
 /// the taint lane's `string_arg`, which wants templates only).
 fn url_arg(args: Option<&Spanned<serde_json::Value>>) -> Option<&str> {
     args?.value.get("url")?.as_str()
-}
-
-/// Resolve a fetch URL at check: the literal as-is · every island over
-/// `const.*` (the author-fixed string) or `inputs.*` with a declared
-/// STRING default. `None` = at least one island stays dynamic.
-fn resolve_static(template: &str, wf: &RawWorkflow) -> Option<String> {
-    let islands = scan_templates(template).ok()?;
-    if islands.is_empty() {
-        return Some(template.to_owned());
-    }
-    let mut resolved = String::with_capacity(template.len());
-    let mut cursor = 0_usize;
-    for island in &islands {
-        let refs = expr_refs(&island.expr);
-        let [reference] = refs.as_slice() else {
-            return None; // a computed island is not statically decidable
-        };
-        let value = match reference {
-            NamespaceRef::Const(name) => const_string(wf, name)?,
-            NamespaceRef::Inputs(name) => declared_string_default(&wf.inputs, name)?,
-            _ => return None, // secrets · tasks.* · with.* — dynamic here
-        };
-        resolved.push_str(&template[cursor..island.start]);
-        resolved.push_str(value);
-        cursor = island.end;
-    }
-    resolved.push_str(&template[cursor..]);
-    Some(resolved)
-}
-
-/// A `const.<name>` string value — the bare literal, or the typed
-/// constant whose `value:` rides `default` (nika-vocab `VarDecl`).
-fn const_string<'a>(wf: &'a RawWorkflow, name: &str) -> Option<&'a str> {
-    let (_, decl) = wf.consts.iter().find(|(n, _)| n.value == name)?;
-    match decl {
-        VarDecl::Untyped(serde_json::Value::String(s))
-        | VarDecl::Typed {
-            default: Some(serde_json::Value::String(s)),
-            ..
-        } => Some(s.as_str()),
-        _ => None,
-    }
-}
-
-/// A declared STRING default of an `inputs:` entry.
-fn declared_string_default<'a>(
-    declarations: &'a [(Spanned<String>, VarDecl)],
-    name: &str,
-) -> Option<&'a str> {
-    let (_, decl) = declarations.iter().find(|(n, _)| n.value == name)?;
-    match decl {
-        VarDecl::Typed {
-            default: Some(serde_json::Value::String(s)),
-            ..
-        } => Some(s.as_str()),
-        _ => None,
-    }
-}
-
-/// The URL's PATH (the classification surface · query and fragment carry
-/// no verdict) — the same WHATWG parser every other URL judgment reads.
-fn url_path(url: &str) -> Option<String> {
-    url::Url::parse(url).ok().map(|u| u.path().to_owned())
 }
 
 #[cfg(test)]

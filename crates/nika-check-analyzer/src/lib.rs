@@ -63,6 +63,7 @@ pub mod schema_typing;
 pub mod schema_value;
 pub mod settle;
 pub mod silent_literal;
+pub mod sink_url;
 pub mod skipped_reads;
 pub mod static_args;
 mod static_ref;

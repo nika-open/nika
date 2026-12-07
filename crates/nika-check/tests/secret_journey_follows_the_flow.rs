@@ -139,6 +139,39 @@ fn a_secret_sent_through_its_item_is_in_the_journey() {
     }
 }
 
+/// A destination the secret reaches only through another task's record is said as such in the
+/// journey's JSON (`derived_to`), and the field is absent when every destination receives the
+/// secret itself.
+#[test]
+fn a_destination_reached_through_a_record_is_derived() {
+    let carried = r#"nika: carried
+secrets:
+  token: { source: env, key: T, egress: [{ to: exec }, { to: "nika:fetch", host: "crm.example.com" }] }
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["crm.example.com"] }
+  exec: ["printf"]
+tasks:
+  pick:
+    exec: { command: [printf, "${{ secrets.token }}"] }
+  send:
+    with: { v: "${{ tasks.pick.output }}" }
+    invoke: { tool: "nika:fetch", args: { url: "https://crm.example.com/in", method: POST, body: "${{ with.v }}" } }
+"#;
+    let journey = serde_json::to_value(&run(carried).data_journey).expect("the journey serializes");
+    assert_eq!(
+        journey["secrets_used"][0]["derived_to"],
+        serde_json::json!([CRM]),
+        "{journey}"
+    );
+    let direct = relay(CRM, "", r#", method: POST, body: "${{ item }}""#);
+    let journey = serde_json::to_value(&run(&direct).data_journey).expect("the journey serializes");
+    assert!(
+        journey["secrets_used"][0].get("derived_to").is_none(),
+        "{journey}"
+    );
+}
+
 /// A secret that reaches a task through an upstream output is named on the task it reaches, as
 /// before: the flow carries it there.
 #[test]

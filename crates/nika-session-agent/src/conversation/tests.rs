@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use nika_session_change::outcome::Incarnation;
+use nika_session_change::work::AskedState;
 use serde_json::json;
 
 use super::*;
@@ -740,6 +741,162 @@ fn an_answer_the_author_reads_is_bound_by_its_question_and_the_rest_asked_again(
     );
     assert!(reply.text.contains("not in the person's line"), "{reply:?}");
     assert_eq!(conversation.bindings().len(), 1);
+}
+
+/// The questions a conversation asks now: each key, whether it can be answered now, and the
+/// keys it still waits for.
+fn waiting(conversation: &Conversation) -> Vec<(String, AskedState, Vec<String>)> {
+    (conversation.questions().iter())
+        .map(|q| (q.key.clone(), q.state, q.after.clone()))
+        .collect()
+}
+
+/// The `reason` of each question an `ask` reply refused, by key.
+fn refusals(reply: &ToolReply) -> Vec<(String, String)> {
+    let reply: Value = serde_json::from_str(&reply.text).expect("the ask reply is JSON");
+    (reply["refused"].as_array().into_iter().flatten())
+        .map(|row| {
+            let word = |field: &str| row[field].as_str().unwrap_or_default().to_owned();
+            (word("key"), word("reason"))
+        })
+        .collect()
+}
+
+/// A question that waits for one the Session answers itself opens now, since nothing
+/// would ever open it later: after a settled question, and after one a default stands for.
+#[test]
+fn a_question_after_one_the_session_answers_itself_is_asked_now() {
+    let asker = Arc::new(Incarnation);
+    let mut mint = |context: &str| QuestionId::new(context.to_owned(), &asker);
+    let hook = "https://hooks.example.org/team";
+    let lines = citations(&[
+        ("u1", "envoie aux webhooks"),
+        ("u2", "equipe : https://hooks.example.org/team"),
+    ]);
+    let token = json!({"key": "team_token", "role": "value", "question": "Jeton de l'équipe ?",
+        "options": [], "after": ["team_webhook"]});
+    let settled = json!({"answered": [{"key": "team_webhook", "value": hook, "message": "u2",
+            "excerpt": hook}],
+        "questions": [{"key": "team_webhook", "role": "value", "question": "Équipe ?",
+            "options": []}, token]});
+    let defaulted = json!({"questions": [{"key": "team_webhook", "question": "Quel crochet ?",
+            "options": [{"key": "team", "label": "Équipe", "recommended": true,
+                "values": [{"role": "value", "value": hook}]}, {"key": "other", "label": "Autre"}]},
+        token]});
+    for (args, reason) in [(settled, "settled"), (defaulted, "default")] {
+        let mut conversation = Conversation::default();
+        let reply = conversation.ask(&lines, &args, Some("c1"), (&mut mint, &mut |_: &str| None));
+        assert!(reply.ends_turn, "{reply:?}");
+        assert_eq!(
+            refusals(&reply),
+            [("team_webhook".to_owned(), reason.to_owned())]
+        );
+        let open = ("team_token".to_owned(), AskedState::Open, Vec::new());
+        assert_eq!(waiting(&conversation), [open], "{reply:?}");
+        assert_eq!(conversation.questions()[0].question, "Jeton de l'équipe ?");
+    }
+}
+
+/// `after` holds a question only on a question the same `ask` asks: one asked beside
+/// it keeps it waiting, while a key no question of the call carries, or its own key, holds
+/// nothing.
+#[test]
+fn a_question_waits_only_for_a_question_its_ask_asks() {
+    let asker = Arc::new(Incarnation);
+    let mut mint = |context: &str| QuestionId::new(context.to_owned(), &asker);
+    let question = |key: &str, after: &[&str]| {
+        json!({"key": key, "role": "value", "question": format!("{key} ?"), "options": [],
+            "after": after})
+    };
+    let args = json!({"questions": [question("webhook", &[]), question("token", &["webhook"]),
+        question("channel", &["unknown"]), question("topic", &["topic"])]});
+    let mut conversation = Conversation::default();
+    let reply = conversation.ask(
+        &Citations::default(),
+        &args,
+        Some("c1"),
+        (&mut mint, &mut |_: &str| None),
+    );
+    assert!(reply.ends_turn, "{reply:?}");
+    let state = |key: &str, state: AskedState, after: &[&str]| {
+        let after = after.iter().map(|k| (*k).to_owned()).collect();
+        (key.to_owned(), state, after)
+    };
+    assert_eq!(
+        waiting(&conversation),
+        [
+            state("webhook", AskedState::Open, &[]),
+            state("token", AskedState::After, &["webhook"]),
+            state("channel", AskedState::Open, &[]),
+            state("topic", AskedState::Open, &[]),
+        ]
+    );
+}
+
+/// Questions that wait only for each other could never open: none is asked, each is
+/// refused with why, and the turn goes on.
+#[test]
+fn questions_that_wait_only_for_each_other_are_not_asked() {
+    let asker = Arc::new(Incarnation);
+    let mut mint = |context: &str| QuestionId::new(context.to_owned(), &asker);
+    let args = json!({"questions": [
+        {"key": "webhook", "question": "Quel crochet ?", "options": [], "after": ["token"]},
+        {"key": "token", "question": "Quel jeton ?", "options": [], "after": ["webhook"]}]});
+    let mut conversation = Conversation::default();
+    let reply = conversation.ask(
+        &Citations::default(),
+        &args,
+        Some("c1"),
+        (&mut mint, &mut |_: &str| None),
+    );
+    assert!(!reply.ends_turn && !reply.is_error, "{reply:?}");
+    let waits = |key: &str| (key.to_owned(), "waits".to_owned());
+    assert_eq!(refusals(&reply), [waits("webhook"), waits("token")]);
+    assert!(
+        reply.text.contains("ask first the one the others need"),
+        "{reply:?}"
+    );
+    assert!(conversation.questions().is_empty());
+}
+
+/// A loop beside a question open now is still a loop: the open question is asked, and so is
+/// one waiting on it, while the questions of the loop and one waiting on the loop are refused,
+/// in the call's order.
+#[test]
+fn a_loop_beside_an_open_question_is_refused_and_the_rest_is_asked() {
+    let asker = Arc::new(Incarnation);
+    let mut mint = |context: &str| QuestionId::new(context.to_owned(), &asker);
+    let question = |key: &str, after: &[&str]| {
+        json!({"key": key, "role": "value", "question": format!("{key} ?"), "options": [],
+            "after": after})
+    };
+    let args = json!({"questions": [question("webhook", &[]), question("token", &["channel"]),
+        question("channel", &["token"]), question("topic", &["token"]),
+        question("format", &["webhook"])]});
+    let mut conversation = Conversation::default();
+    let reply = conversation.ask(
+        &Citations::default(),
+        &args,
+        Some("c1"),
+        (&mut mint, &mut |_: &str| None),
+    );
+    assert!(reply.ends_turn, "{reply:?}");
+    let waits = |key: &str| (key.to_owned(), "waits".to_owned());
+    assert_eq!(
+        refusals(&reply),
+        [waits("token"), waits("channel"), waits("topic")]
+    );
+    let entry = |key: &str, state: AskedState, after: &[&str]| {
+        let after = after.iter().map(|k| (*k).to_owned()).collect();
+        (key.to_owned(), state, after)
+    };
+    assert_eq!(
+        waiting(&conversation),
+        [
+            entry("webhook", AskedState::Open, &[]),
+            entry("format", AskedState::After, &["webhook"]),
+        ]
+    );
 }
 
 #[test]

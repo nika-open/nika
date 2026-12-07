@@ -271,7 +271,7 @@ impl Pick {
     /// answers its prompt, `None` when nothing could read it), and only the offer covering the
     /// acts consents ([`Pick::consents`]). A revision the person never saw is saved only on a
     /// line that says save or run in so many words: a request to create, copy or change a
-    /// workflow is proposed first, whatever a reading makes of it (NIK-199, live gauntlet r09,
+    /// workflow is proposed first, whatever a reading makes of it (live gauntlet r09,
     /// 2026-10-17: « Crée-moi un nouveau workflow … identique à … » was written unseen).
     #[must_use]
     pub fn consented(

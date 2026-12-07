@@ -317,6 +317,11 @@ enum Command {
     /// never executes.
     #[command(hide = true)]
     Guard(GuardArgs),
+    /// Open the Session as NDJSON on stdio, for an app that drives it (the same Session as
+    /// bare `nika` in this directory, its runs through this binary). The door opens on its
+    /// exact line only: `--json`, at most one `--intelligence`, display flags aside.
+    #[command(hide = true, display_order = 74, after_help = SESSION_EXITS)]
+    Session(SessionArgs),
     /// Debug Adapter Protocol server (stdio) — time-travel a recorded
     /// run under a debugger UI: breakpoints on task lines · step forward
     /// AND back through settles · outputs in the variables pane. Replay
@@ -391,6 +396,23 @@ struct GuardArgs {
     #[arg(long)]
     human: bool,
 }
+
+/// The hidden `session` arm's flags. They give the native machine door its `--help`; the door
+/// itself opens in [`front_door`], before clap, on its exact line.
+#[derive(Args)]
+struct SessionArgs {
+    /// Speak NDJSON on stdio: one JSON frame per line out, one command per line in.
+    #[arg(long, required = true)]
+    json: bool,
+    /// This conversation's intelligence, never saved, in the first screen's words: a number
+    /// from 1 to 4, and after 1, 2 or 3 at most one name (`1 <app>/<model>` ·
+    /// `1 acp:<app>/<model>` · `2 <provider>/<model>`).
+    #[arg(long, value_name = "WORDS")]
+    intelligence: Option<String>,
+}
+
+/// `nika session --help`'s exit codes (the `help_card::RUN_EXITS` form).
+const SESSION_EXITS: &str = "exit codes · 0 the Session's log closed · 2 the command line is not the door's: `nika session --json [--intelligence <WORDS>]`, display flags aside · 3 the Session could not open (one `refused` frame on stdout says why) or stdio failed";
 
 /// The doctor arm's flags (the `GuardArgs` tuple-variant precedent).
 #[derive(Args)]
@@ -1087,6 +1109,7 @@ fn dispatch_verb(
             nika_trace::dispatch::trace_command(action, plain_theme, color.choice(), link_when)
         }
         Command::Guard(args) => guard_verb(&args, plain_theme),
+        Command::Session(args) => session_refusal(&args),
         // The language server OWNS stdout (JSON-RPC) — it must not go through
         // `emit`. It follows the LSP exit-code convention: 0 on a clean
         // shutdown/exit, non-zero (1) otherwise (transport failure, or an
@@ -1112,6 +1135,24 @@ fn dispatch_verb(
             bind,
         } => verbs::mcp_pins::mcp_verb(action, transport, port, &bind),
     }
+}
+
+/// A `session` line clap reads that the native machine door did not take (a trailing `--`):
+/// the door opens in [`front_door`] on its exact line only, so this names that line, with the
+/// words it was given, and opens no Session. Exit 2, as every line that is not the door's.
+fn session_refusal(args: &SessionArgs) -> u8 {
+    use std::fmt::Write as _;
+    let mut door = String::from("nika session");
+    if args.json {
+        door.push_str(" --json");
+    }
+    if let Some(words) = &args.intelligence {
+        let _ = write!(door, " --intelligence '{}'", words.replace('\'', r"'\''"));
+    }
+    eprintln!(
+        "nika session: this command line opens no Session\n  the door: {door} (display flags aside, nothing else) · `nika session --help`"
+    );
+    verbs::exit::FILE
 }
 
 /// `nika catalog`: the provider and model catalog, the builtin tools

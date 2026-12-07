@@ -102,6 +102,13 @@ module reads and which reads none of them back:
   `schema_typing.rs` at its 25k wall (ADR-154 · 2026-12-05) to give room to
   the check of a connection-bound remote MCP server; `nika-check` re-exports
   their findings at their historical paths
+- `sink_url` · the URL a sink law classifies at check (`resolve_static`:
+  the literal, and every island over `const.*` or an input's declared
+  string default; `url_path`: the path the WHATWG parser reads in it).
+  A classification read, never a boundary verdict (`static_args` resolves
+  `const.*` alone for that). Carved out of `nika-check`'s `data_sink.rs`
+  at its 25k wall (ADR-154 · 2026-12-07); the data-as-code law, its
+  classes, its door and its refusal (`NIKA-SEC-008`) stay in `nika-check`
 
 The boundary was measured, not themed · **33** edges point into this
 plane from the rest of `nika-check`, and **0** point back out.

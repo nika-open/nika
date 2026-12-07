@@ -546,6 +546,9 @@ pub fn nika_check_analyzer::settle::edge_mask(kind: nika_check_analyzer::edges::
 pub fn nika_check_analyzer::settle::fold_settled(tasks: usize, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>], fact: core::option::Option<(usize, u8)>, admitted: impl core::ops::function::Fn(usize) -> u8) -> nika_check_analyzer::settle::Settled
 pub mod nika_check_analyzer::silent_literal
 pub fn nika_check_analyzer::silent_literal::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub mod nika_check_analyzer::sink_url
+pub fn nika_check_analyzer::sink_url::resolve_static(template: &str, wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<alloc::string::String>
+pub fn nika_check_analyzer::sink_url::url_path(url: &str) -> core::option::Option<alloc::string::String>
 pub mod nika_check_analyzer::skipped_reads
 #[non_exhaustive] pub struct nika_check_analyzer::skipped_reads::NullIntoJq
 pub nika_check_analyzer::skipped_reads::NullIntoJq::carriers: alloc::vec::Vec<alloc::string::String>

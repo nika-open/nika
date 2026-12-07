@@ -717,12 +717,13 @@ pub fn finish(source: String, out: &mut CompileOutcome) {
                 RawInvokeTarget::Workflow(_) => true,
                 RawInvokeTarget::Tool(tool) => tool.value.starts_with("mcp:"),
             },
+            // A whitelist entry outside `nika:` may reach a server: a `*`
+            // anywhere is a glob, so `*:*/*` reads as `mcp:` tools do.
             RawAction::Agent(agent) => {
                 !agent.skills.is_empty()
-                    || agent
-                        .tools
-                        .iter()
-                        .any(|tool| tool.value.starts_with("mcp:"))
+                    || agent.tools.iter().any(|tool| {
+                        !tool.value.starts_with('!') && !tool.value.starts_with("nika:")
+                    })
             }
             _ => false,
         };

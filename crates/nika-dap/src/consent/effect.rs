@@ -97,14 +97,14 @@ pub fn effect_level(permits: Option<&Permits>, agent_on_a_seat: bool) -> Option<
     )
 }
 
-/// Any network grant, any `mcp:` tool grant (a glob included), a `tools:` entry `*`, or a
-/// built-in that sends.
+/// Any network grant, any `tools:` entry that may admit an `mcp:` tool (a glob included,
+/// wherever its stars sit, and the entry `*`), or a built-in that sends.
 fn sends_out(permits: &Permits) -> bool {
     let net = (permits.net.as_ref()).is_some_and(|net| !net.http.is_empty());
     let tools = permits.tools.as_deref().unwrap_or_default();
     let mcp = tools
         .iter()
-        .any(|tool| tool == "*" || tool.starts_with("mcp"));
+        .any(|tool| nika_cap::tool_grant_may_reach_mcp(tool));
     let builtin = SENDING_BUILTINS
         .iter()
         .any(|name| permits.allows_tool(name));

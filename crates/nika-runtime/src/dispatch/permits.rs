@@ -396,9 +396,27 @@ mod tests {
             nika_schema::Span::default(),
         )];
         assert!(
-            check_agent_tools_permits(Some(&narrow), &tools, &PermitWitness::new()).is_some(),
-            "a whitelist `nika:f*` reaches past what the grant `nika:f*` admits"
+            check_agent_tools_permits(Some(&narrow), &tools, &PermitWitness::new()).is_none(),
+            "a whitelist `nika:f*` admits what the grant `nika:f*` admits"
         );
+        let mut starred = Permits::default();
+        starred.tools = Some(vec!["mcp:*/*".to_owned()]);
+        for (name, allowed) in [
+            ("mcp:files/*", true),
+            ("mcp:*/read", true),
+            ("mcp:files/read", true),
+            ("mcp:files/**", false),
+        ] {
+            let tools = vec![nika_schema::Spanned::new(
+                name.to_owned(),
+                nika_schema::Span::default(),
+            )];
+            assert_eq!(
+                check_agent_tools_permits(Some(&starred), &tools, &PermitWitness::new()).is_none(),
+                allowed,
+                "{name}"
+            );
+        }
     }
 
     /// The run half of the per-call exemption. Its check twin lives in

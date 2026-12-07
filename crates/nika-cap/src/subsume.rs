@@ -13,8 +13,8 @@
 //!   (`./` and `//` spelling folded, absolute vs relative tree, byte case);
 //! - **net hosts** — [`nika_types::net::host_glob_matches`] (ASCII case
 //!   folded, a leading `*.` subdomain wildcard, the bare `*`);
-//! - **tool ids** — [`crate::glob_matches`] (a trailing `*` that stops at a
-//!   `:` or `/` boundary).
+//! - **tool ids** — [`crate::glob_matches`] (a `*` anywhere that stops at `:`
+//!   and `/`, a `**` that crosses both).
 //!
 //! Every `true` is a proof for all values, so a meet built from it can only
 //! keep what both sides admit. When the reading is uncertain the answer is
@@ -29,7 +29,8 @@
 use nika_types::net::host_glob_matches;
 
 use crate::fit::{lexically_normalize, segment_matches, segments};
-use crate::{glob_matches, path_leaves_workspace};
+use crate::path_leaves_workspace;
+use crate::tool_whitelist::{Tok, compile, star_admits};
 
 /// Whether every path the `permits.fs` glob `narrow` admits is admitted by
 /// `wide`, in [`crate::Permits::allows_path`]'s reading. Only two
@@ -122,29 +123,54 @@ pub(crate) fn host_glob_contains(wide: &str, narrow: &str) -> bool {
     }
 }
 
-/// Whether every tool id the `permits.tools` glob `narrow` admits is
-/// admitted by `wide`, in [`glob_matches`]'s reading. `*` or `**` alone
-/// admits every id, and a starless wide id admits only itself. A narrow
-/// `**` family reaches past a `/`, so only a wide `**` covers it. Otherwise
-/// a starred wide entry covers a narrow `prefix*` or `prefix**` family
-/// exactly when it admits `prefix` itself: the boundary rule then holds for
-/// every extension of that prefix as well.
+/// Whether every tool id the `permits.tools` glob `narrow` admits is admitted by `wide`, in
+/// [`crate::glob_matches`]'s reading. `*` or `**` alone admits every id. Otherwise each part of
+/// `narrow` must be taken by a part of `wide` that admits all it stands for: a character by
+/// itself or by a star (a `*` never by a separator), a `*` by a star, a `**` only by a `**`.
 pub(crate) fn tool_glob_contains(wide: &str, narrow: &str) -> bool {
     if wide == narrow || matches!(wide, "*" | "**") {
         return true;
     }
-    if !wide.ends_with('*') || (narrow.ends_with("**") && !wide.ends_with("**")) {
-        return false;
+    covers(&compile(wide), &compile(narrow))
+}
+
+/// Whether the parts of `wide` take every part of `narrow`, in order: one
+/// forward pass, `reached[j]` holding when the parts of `wide` read so far
+/// take `narrow[..j]`. O(|wide|·|narrow|).
+fn covers(wide: &[Tok], narrow: &[Tok]) -> bool {
+    let mut reached = vec![false; narrow.len() + 1];
+    let mut next = reached.clone();
+    reached[0] = true;
+    for part in wide {
+        match *part {
+            Tok::Lit(c) => {
+                next[0] = false;
+                for (j, taken) in narrow.iter().enumerate() {
+                    next[j + 1] = reached[j] && *taken == Tok::Lit(c);
+                }
+            }
+            // A star takes nothing, or one more part it admits whole.
+            Tok::Star | Tok::DoubleStar => {
+                next[0] = reached[0];
+                for (j, taken) in narrow.iter().enumerate() {
+                    let admits = match (*part, *taken) {
+                        (Tok::DoubleStar, _) | (Tok::Star, Tok::Star) => true,
+                        (Tok::Star, Tok::Lit(c)) => star_admits(c),
+                        _ => false,
+                    };
+                    next[j + 1] = reached[j + 1] || (next[j] && admits);
+                }
+            }
+        }
+        std::mem::swap(&mut reached, &mut next);
     }
-    let family = (narrow.strip_suffix("**"))
-        .or_else(|| narrow.strip_suffix('*'))
-        .unwrap_or(narrow);
-    glob_matches(wide, family)
+    reached[narrow.len()]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glob_matches;
     use proptest::prelude::*;
 
     #[test]
@@ -267,9 +293,102 @@ mod tests {
         assert!(!tool_glob_contains("mcp:browser/*", "mcp:browser/**"));
         assert!(tool_glob_contains("*", "mcp:anything/*"));
         assert!(!tool_glob_contains("nika:read", "nika:*"));
-        assert!(!tool_glob_contains("mcp:brow*", "mcp:browser*"));
-        assert!(!tool_glob_contains("mcp:browser*", "mcp:browser-evil"));
+        assert!(tool_glob_contains("mcp:brow*", "mcp:browser*"));
+        assert!(tool_glob_contains("mcp:browser*", "mcp:browser-evil"));
         assert!(!tool_glob_contains("nika:*", "*"));
+    }
+
+    /// An agent's `tools:` entry against a grant, wherever the stars sit (02's reading).
+    #[test]
+    fn tool_containment_reads_a_star_anywhere() {
+        for (wide, narrow, contained) in [
+            ("mcp:*/*", "mcp:files/read", true),
+            ("mcp:*/*", "mcp:*/read", true),
+            ("mcp:*/*", "mcp:f*s/read", true),
+            ("mcp:*/*", "mcp:files/*", true),
+            ("mcp:*/read", "mcp:files/read", true),
+            ("mcp:*/read", "mcp:*/*", false),
+            ("mcp:files/*", "mcp:*/*", false),
+            ("mcp:*/*", "mcp:files/**", false),
+            ("mcp:*/*", "mcp:files/a/b", false),
+            ("mcp:**", "mcp:*/*", true),
+            ("mcp:f*s/read", "mcp:files/read", true),
+            ("mcp:f*s/read", "mcp:fs/read", true),
+            ("mcp:f*s/read", "mcp:f*/read", false),
+        ] {
+            assert_eq!(
+                tool_glob_contains(wide, narrow),
+                contained,
+                "{narrow} ⊆ {wide}"
+            );
+        }
+    }
+
+    /// The reading of 02 spelled the slow way: a `*` takes any run without a
+    /// `/` or a `:`, a run of two or more stars takes anything.
+    fn reference(pattern: &[char], value: &[char]) -> bool {
+        match pattern {
+            [] => value.is_empty(),
+            ['*', '*', ..] => {
+                let rest = pattern
+                    .iter()
+                    .position(|c| *c != '*')
+                    .map_or(&[][..], |at| &pattern[at..]);
+                (0..=value.len()).any(|k| reference(rest, &value[k..]))
+            }
+            ['*', rest @ ..] => {
+                let mut k = 0;
+                loop {
+                    if reference(rest, &value[k..]) {
+                        return true;
+                    }
+                    if k == value.len() || matches!(value[k], '/' | ':') {
+                        return false;
+                    }
+                    k += 1;
+                }
+            }
+            [c, rest @ ..] => value.first() == Some(c) && reference(rest, &value[1..]),
+        }
+    }
+
+    fn generated_glob() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec!["a", "b", ":", "/", "*", "**"]),
+            0..7,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    fn generated_id() -> impl Strategy<Value = String> {
+        prop::collection::vec(prop::sample::select(vec!["a", "b", ":", "/"]), 0..8)
+            .prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        /// The one matcher agrees with the slow reading on every generated pair.
+        #[test]
+        fn the_tool_matcher_is_the_reading_of_02(glob in generated_glob(), id in generated_id()) {
+            let pattern: Vec<char> = glob.chars().collect();
+            let value: Vec<char> = id.chars().collect();
+            prop_assert_eq!(
+                crate::tool_whitelist::pattern_admits(&glob, &id),
+                reference(&pattern, &value),
+                "{} · {}", glob, id
+            );
+        }
+
+        /// A containment answer holds for every id the narrow glob admits.
+        #[test]
+        fn generated_tool_containment_is_sound(
+            wide in generated_glob(),
+            narrow in generated_glob(),
+            probe in generated_id(),
+        ) {
+            if tool_glob_contains(&wide, &narrow) && glob_matches(&narrow, &probe) {
+                prop_assert!(glob_matches(&wide, &probe), "{narrow} ⊆ {wide} but {probe} escapes");
+            }
+        }
     }
 
     // ── soundness: a `true` must hold for every value narrow admits ────
@@ -350,9 +469,9 @@ mod tests {
 
         #[test]
         fn tool_containment_is_sound(
-            wide in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:brow*", "nika:connectome/*"]),
-            narrow in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:browser/**", "mcp:browser/navigate", "mcp:browser-evil", "nika:connectome/*"]),
-            probe in prop::sample::select(vec!["nika:read", "nika:", "mcp:browser", "mcp:browser/navigate", "mcp:browser/a/b", "mcp:browser-evil", "mcp:browser-evil/x", "nika:connectome/recall", ""]),
+            wide in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:brow*", "nika:connectome/*", "mcp:*/*", "mcp:*/read", "mcp:f*s/read", "mcp:files/re*", "*:*"]),
+            narrow in prop::sample::select(vec!["*", "**", "nika:*", "nika:**", "nika:read", "mcp:browser*", "mcp:browser**", "mcp:browser/*", "mcp:browser/**", "mcp:browser/navigate", "mcp:browser-evil", "nika:connectome/*", "mcp:*/*", "mcp:*/read", "mcp:f*s/read", "mcp:files/read", "mcp:files/re*d"]),
+            probe in prop::sample::select(vec!["nika:read", "nika:", "mcp:browser", "mcp:browser/navigate", "mcp:browser/a/b", "mcp:browser-evil", "mcp:browser-evil/x", "nika:connectome/recall", "", "mcp:files/read", "mcp:files/remove", "mcp:fs/read", "mcp:files/a/b"]),
         ) {
             if tool_glob_contains(wide, narrow) && glob_matches(narrow, probe) {
                 prop_assert!(glob_matches(wide, probe), "{narrow} ⊆ {wide} but {probe} escapes");

@@ -90,8 +90,9 @@ registry:                       # every registry: ref pinned owner/name@version 
 
 - **Pin by default**: a run resolves ONLY what the lock pins; an
   unpinned dependency is a refusal (`NIKA-LOCK-001`). Nothing floats.
-- The lock is generated (`nika lock`), never authored — hand-editing a
-  digest is a lie the check catches (the lock's own hash covers it).
+- The lock is generated, never authored — hand-editing a digest is a
+  lie the check catches (the lock's own hash covers it). This
+  specification names no command that writes it.
 - It unifies the prior manifest lock + the pin-by-default rule into one
   file — the local boundary of the same supply chain the gateway (12)
   and the distribution work extend.

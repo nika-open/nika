@@ -335,8 +335,8 @@ impl OneShotExec {
     ) -> Result<HarnessInferOutcome, InferGradeError> {
         let attested_version = self.probe_identity().await?;
         // No project instructions or relative files are ambient authoring context.
-        let scratch =
-            tempfile::tempdir().map_err(|e| self.execution(format!("scratch dir: {e}")))?;
+        let scratch = crate::scratch::private("nika-oneshot-", None)
+            .map_err(|e| self.execution(format!("scratch dir: {e}")))?;
         let (args, stdin_text) = self.argv(&request);
         self.admit(&self.command.display().to_string())?;
         let mut command = tokio::process::Command::new(&self.command);

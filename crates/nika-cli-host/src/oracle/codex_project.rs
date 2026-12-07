@@ -11,10 +11,11 @@
 //! started in with the same walk, before the run, and names the entries the run would name.
 //!
 //! The hint is advisory, never a refusal: the run judges again, on the folder and the
-//! environment it actually has. It concerns ACP sessions only: an `agent:` task the plan seats
-//! on Codex ([`nika_runtime::harness_agents`]), or an `infer:` task on the seat when the run is
-//! held to `acp` (`protocol: acp`, or a named profile). The native `infer:` route (`codex exec`)
-//! runs in a scratch folder of its own and ignores the project's configuration.
+//! environment it actually has. It concerns the sessions a run opens in that folder: an
+//! `agent:` task the plan seats on Codex ([`nika_runtime::harness_agents`]). An `infer:` task
+//! never opens there, whatever its protocol: the native route (`codex exec`) and the ACP
+//! one-shot (`protocol: acp`, or a named profile) each work in a new folder of their own in
+//! the temporary directory.
 //!
 //! Only a door that names the file and may read the filesystem composes the hint: `nika check`.
 
@@ -22,15 +23,14 @@ use std::path::Path;
 
 use nika_check::CheckReport;
 use nika_providers::plan::ExecutionAccessPlan;
-use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_types::access::AccessProtocol;
+use nika_schema::raw::RawWorkflow;
 
 /// The seat whose sessions the hint is about, as the plan and `run.access.via` name it.
 const SEAT: &str = "codex";
 
 /// The `codex-project` hint for `wf`, checked into `report` and planned as `plan`, judged on the
-/// folder `launch` a run would start in: `Some` when the run would open a Codex seat session over
-/// ACP and the seat would refuse a session opened in `launch`.
+/// folder `launch` a run would start in: `Some` when the run would open a Codex seat session in
+/// `launch` (an `agent:` task the plan seats on Codex) and the seat would refuse it.
 #[must_use]
 pub fn codex_project_hint(
     wf: &RawWorkflow,
@@ -40,7 +40,7 @@ pub fn codex_project_hint(
 ) -> Option<nika_check::Hint> {
     let agent =
         (nika_runtime::harness_agents(wf, report, plan).iter()).any(|(_, seat)| seat == SEAT);
-    if !agent && !infer_over_acp(wf, report, plan) {
+    if !agent {
         return None;
     }
     let reason = refusal(launch)?;
@@ -49,29 +49,6 @@ pub fn codex_project_hint(
          be refused before its prompt: {reason}",
         launch.display()
     )))
-}
-
-/// Whether an `infer:` task rides the Codex seat over ACP: the run is held to `acp` (declared, or
-/// selected by a named profile, as the run reads it), and the plan seats the task's model on
-/// Codex, or the file names the seat (`run.access.via`), as [`nika_runtime::harness_agents`]
-/// reads an `agent:` task's seat.
-fn infer_over_acp(wf: &RawWorkflow, report: &CheckReport, plan: &ExecutionAccessPlan) -> bool {
-    let Some(requirement) = nika_service_execution::access::declared_requirement(wf) else {
-        return false;
-    };
-    if requirement.effective_protocol() != Some(AccessProtocol::Acp) {
-        return false;
-    }
-    let declared = requirement.via.as_deref();
-    (wf.tasks.iter())
-        .filter(|task| matches!(task.value.action, RawAction::Infer(_)))
-        .any(|task| {
-            let id = &task.value.id.value;
-            let model = (report.requirements.models.iter())
-                .find(|req| req.tasks.contains(id))
-                .map_or("", |req| req.model.as_str());
-            plan.seat_for(model).or(declared) == Some(SEAT)
-        })
 }
 
 /// The seat's refusal for a session opened in `launch`, judged under this process's

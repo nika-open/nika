@@ -31,7 +31,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SRC="${1:-}"
-TMP="$(mktemp)"
+# The template names TMPDIR: a bare `mktemp` on macOS prefers the user's
+# shared temp folder over TMPDIR, and a confined run grants only its own.
+TMP="$(mktemp "${TMPDIR:-/tmp}/refresh-pricing.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 if [ -z "$SRC" ]; then
   curl -sL --max-time 120 https://models.dev/api.json -o "$TMP"

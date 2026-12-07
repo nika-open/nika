@@ -71,7 +71,7 @@ impl SpawnedHarness {
             }
             Profile::ClaudeCode => Vec::new(),
         };
-        let scratch = parent.map_or_else(tempfile::tempdir, tempfile::tempdir_in);
+        let scratch = crate::scratch::private("nika-talk-", parent);
         let scratch = scratch.map_err(|_| HarnessError::Unavailable {
             reason: "ACP conversation cannot create its scratch directory".to_owned(),
         })?;

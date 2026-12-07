@@ -1291,7 +1291,8 @@ impl CallSpend {
     /// `invoked`'s spend ([`Self::of`]), or, for an `mcp:` call (`reading`:
     /// `None` for any other tool), what its reading says ([`Self::of_mcp`]),
     /// unless its failure carries the engine's typed word on what it billed,
-    /// which keeps priority, or has no figure and certainly reached no server
+    /// which keeps priority, or certainly never left, which counts nothing
+    /// whatever the reading
     /// ([`nika_verb_invoke::McpReading::counts_failure`]), as on the runtime's
     /// invoke path.
     fn read(

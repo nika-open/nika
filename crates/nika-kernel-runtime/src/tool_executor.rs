@@ -247,6 +247,13 @@ pub struct ToolErrorMeta {
     /// and the set it accepted). `None` when the tool surfaced none: every
     /// text-only tool, every transport failure.
     pub details: Option<ToolErrorDetails>,
+    /// Whether the call certainly never left: the tool refused it before its
+    /// tool request was written, so no server received that request (an MCP
+    /// server the project has not approved, tools that drifted from their
+    /// pins). A cost fact: such a call spends nothing, whatever its price.
+    /// `false` when the request may have left, as for every failure by
+    /// default.
+    pub not_sent: bool,
 }
 
 impl ToolErrorMeta {
@@ -258,7 +265,16 @@ impl ToolErrorMeta {
             spec_code,
             transient,
             details: None,
+            not_sent: false,
         }
+    }
+
+    /// Say the call certainly never left ([`Self::not_sent`]): its code,
+    /// retry class and details stay as they were.
+    #[must_use]
+    pub fn with_not_sent(mut self) -> Self {
+        self.not_sent = true;
+        self
     }
 
     /// Attach the failed call's typed facts. Empty details stay absent, so a
@@ -792,6 +808,27 @@ mod tests {
             observed.details,
             Some(ToolErrorDetails::new().with_status_code(503))
         );
+    }
+
+    /// A failure may have left unless its tool says it never did; saying so
+    /// changes nothing else: the code, the retry class and the details stay.
+    #[test]
+    fn error_meta_says_not_sent_only_when_told() {
+        let plain = ToolErrorMeta::new(Some("NIKA-MCP-006".into()), false);
+        assert!(!plain.not_sent);
+        let unsent = plain.clone().with_not_sent();
+        assert!(unsent.not_sent);
+        assert_eq!(
+            (
+                unsent.spec_code.as_deref(),
+                unsent.transient,
+                &unsent.details
+            ),
+            (Some("NIKA-MCP-006"), false, &None)
+        );
+        assert_ne!(unsent, plain, "the word is part of the metadata");
+        let drifted = ToolErrorMeta::new(Some("NIKA-MCP-003".into()), true).with_not_sent();
+        assert_eq!((drifted.transient, drifted.not_sent), (true, true));
     }
 
     #[test]

@@ -108,7 +108,10 @@ read). A cap refuses every reading but `Local` and a price its reading holds
 (`refused_under_a_cap`); a price that is not finite and above zero for
 `Priced`, or not zero for `DeclaredFree`, reads unpriced.
 `VerbInvokeError::never_sent` tells a call that certainly reached no tool
-(an unresolved id, a call stopped before it was sent), which counts nothing.
+(an unresolved id, a refusal its tool judged before writing the request
+and marked `ToolErrorMeta::not_sent`, a call stopped before it was sent),
+which counts nothing whatever its reading (`McpReading::counts_failure`).
+A refusal so marked rides `ToolReportedDetailed`, with no details.
 
 ## §2 · Error model (one-voice · vector 37)
 

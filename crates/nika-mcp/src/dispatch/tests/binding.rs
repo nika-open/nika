@@ -34,7 +34,8 @@ fn record(dir: &Path, home: &GuardHome, server: &str, now: u64) {
 /// it is pinned by: the pins file keeps its bytes and the server its
 /// identity, so a plane on the pins alone still runs it. A plane given the
 /// operator's home refuses that server alone (`NIKA-MCP-006`, no spawn), and
-/// runs the other one; once its entry is approved again, it runs.
+/// runs the other one; once its entry is approved again, it runs. Its
+/// refusal says the call never left, so its reading counts nothing.
 #[test]
 fn a_changed_binding_refuses_that_server_alone_until_approved_again() {
     let dir = project("binding");
@@ -85,6 +86,11 @@ fn a_changed_binding_refuses_that_server_alone_until_approved_again() {
     assert!(out.is_error, "{}", out.content);
     let code = out.error_meta.as_ref().and_then(|m| m.spec_code.as_deref());
     assert_eq!(code, Some("NIKA-MCP-006"));
+    assert_eq!(
+        out.error_meta.as_ref().map(|m| m.not_sent),
+        Some(true),
+        "refused before its request: the call never left"
+    );
     assert_eq!(
         out.content,
         "[NIKA-MCP-006] MCP server `alpha` is not approved for this project as its files are \

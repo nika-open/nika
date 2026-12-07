@@ -22,10 +22,16 @@
 //! rides the terminal beside the meters it explains. The transport never
 //! re-sends a provider call, so `waited_ms` and `retried_on` stay absent
 //! on a current record; they still read an older record that carries them.
+//!
+//! It also carries the markers of the price an `mcp:` call's figure was read
+//! from ([`McpSpendMarkers`]), written beside that figure only.
 
 use nika_providers::TransportReport;
 
 use crate::{FieldValue, i, s};
+
+mod mcp_price;
+pub(crate) use mcp_price::{McpSpendMarkers, push_mcp_price_fields};
 
 /// The provider-reported split of ONE metered task (summed across the
 /// task's round-trips, exactly like the `tokens` it rides beside) plus
@@ -73,6 +79,9 @@ pub(crate) struct UsageSplit {
     /// What the seat's harness told the person apart from its answer, gathered at settle from
     /// the task's buffered events for every outcome; `None` when no notice arrived.
     pub notices: Option<SeatNotices>,
+    /// The markers of the price an `mcp:` call's figure was read from (spec 02 §The cost of an
+    /// MCP call): `None` off an `mcp:` call and for a local or an unpriced one.
+    pub mcp_price: Option<McpSpendMarkers>,
 }
 
 /// A seat task's notices as its terminal frame carries them: `seat_notice_count`, at least the
@@ -188,6 +197,7 @@ impl UsageSplit {
             retried_on: Vec::new(),
             seat: None,
             notices: None,
+            mcp_price: None,
         }
     }
 
@@ -281,14 +291,22 @@ impl UsageSplit {
     }
 
     /// A split worth carrying — a metered call with signal, a wire that
-    /// named the responder, or a transport that sent a round-trip.
+    /// named the responder, a transport that sent a round-trip, or the
+    /// markers of an `mcp:` call's price.
     pub(crate) fn carried(self) -> Option<Box<Self>> {
         let named = self.model_served.is_some()
             || self.response_id.is_some()
             || self.model_reported.is_some()
-            || self.seat.is_some();
+            || self.seat.is_some()
+            || self.mcp_price.is_some();
         (self.has_signal() || named || self.attempts.is_some() || !self.inference_calls.is_empty())
             .then(|| Box::new(self))
+    }
+
+    /// The same split, carrying the markers of an `mcp:` call's price.
+    pub(crate) fn with_mcp_price(mut self, markers: Option<McpSpendMarkers>) -> Self {
+        self.mcp_price = markers;
+        self
     }
 }
 

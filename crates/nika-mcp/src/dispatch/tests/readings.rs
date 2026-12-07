@@ -43,6 +43,15 @@ fn readings_project(tag: &str) -> PathBuf {
 
 const SOURCE: &str = "https://example.test/pricing";
 const READ_ON: &str = "2026-12-04";
+/// The catalog id every row of [`PRICES`] is held on: a price names it, never
+/// the alias a registry entry binds it by.
+const ENTRY: &str = "vendor-search";
+
+/// The price a reading carries: `usd` per call read at [`SOURCE`] on
+/// [`READ_ON`], held on [`ENTRY`].
+fn held(usd: f64) -> McpPrice {
+    McpPrice::new(usd, SOURCE, READ_ON).with_catalog(ENTRY)
+}
 
 /// `query` at 4 000 000 nano-USD ($0.004), `status` declared free, `deep` at
 /// 9 000 000 nano-USD ($0.009) for the entry's remote URL alone, and `broken`,
@@ -72,7 +81,7 @@ fn a_servers_transport_comes_from_its_registry_entry() {
     assert_eq!(plane.transport("remote"), Some(McpTransport::Remote));
     assert_eq!(
         plane.reading("mcp:remote/query"),
-        McpReading::Priced(McpPrice::new(0.004, SOURCE, READ_ON)),
+        McpReading::Priced(held(0.004)),
         "the remote server is priced here, and still remote"
     );
     for server in ["jailed", "netted", "listed", "vendor-search"] {
@@ -94,17 +103,18 @@ fn a_servers_transport_comes_from_its_registry_entry() {
 /// any server that can reach the network, a remote one included, reads the
 /// price of the catalog entry its `catalog` field binds it to (non-zero:
 /// priced, declared free: declared free) or none. A price binds to that
-/// entry, never to the registry name; a remote server reads one only at a
-/// URL the entry names, and a row for that URL prices it alone; a row the
-/// rules refuse, an entry with no row and an id the catalog does not hold
-/// price nothing.
+/// entry, never to the registry name, and names it by its catalog id, an
+/// entry bound by alias included; a remote server reads one only at a URL
+/// the entry names, and a row for that URL prices it alone; a row the rules
+/// refuse, an entry with no row and an id the catalog does not hold price
+/// nothing.
 #[test]
 fn a_call_reads_local_then_its_bound_price_then_unpriced() {
     let dir = readings_project("readings");
     let script = Script::serving(tools()).jailing();
     let plane = McpToolPlane::with_prices(&dir, Box::new(script.clone()), fixture_prices());
-    let priced = McpReading::Priced(McpPrice::new(0.004, SOURCE, READ_ON));
-    let free = McpReading::DeclaredFree(McpPrice::new(0.0, SOURCE, READ_ON));
+    let priced = McpReading::Priced(held(0.004));
+    let free = McpReading::DeclaredFree(held(0.0));
     assert_eq!(
         plane.reading("mcp:jailed/query"),
         McpReading::Local,
@@ -125,7 +135,7 @@ fn a_call_reads_local_then_its_bound_price_then_unpriced() {
     }
     assert_eq!(
         plane.reading("mcp:remote/deep"),
-        McpReading::Priced(McpPrice::new(0.009, SOURCE, READ_ON)),
+        McpReading::Priced(held(0.009)),
         "a row for the entry's remote URL prices a call to it"
     );
     assert_eq!(

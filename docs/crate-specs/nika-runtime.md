@@ -539,8 +539,13 @@ silent).
   its price under the tool id, a declared free one a proven zero, a local
   one `cost_unpriced: local_tool` and any other `missing_catalog_price`,
   each counted unpriced; a failed call counts the same way unless it
-  carries a typed billed spend, or has no figure and certainly reached no
-  server. The call is read once, at dispatch, and its commit counts that
+  carries a typed billed spend, or certainly never left, which counts
+  nothing whatever the reading (2026-12-07). A priced or declared free
+  figure rides the task's terminal frame with `cost_basis:
+  catalog_price_x_calls`, `cost_as_of` and `mcp_catalog`, carried on the
+  task's receipt (`usage::McpSpendMarkers`) and written beside a figure
+  only; an `agent:` frame carries none of them. The call is read once, at
+  dispatch, and its commit counts that
   reading; a leaf with several unpriced reasons names the first a USD cap
   meters (`UnpricedReason::named`). Under a cap
   a call that reads unpriced is refused three times over: a literal

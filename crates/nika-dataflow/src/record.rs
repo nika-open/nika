@@ -84,6 +84,12 @@ pub enum TerminalCause {
     /// cancelled — the run crossed `--max-cost-usd` and this task was
     /// UNSTARTED when the cap hit (spec 05 · `NIKA-RUN-1704`).
     Budget,
+    /// cancelled — a gate passed on a standing consent record and a read
+    /// after it found the world the record bound changed (spec 10 (b) ·
+    /// `NIKA-SEC-010` `approval.world_changed`): this task had not started
+    /// when the run stopped, or it is an unwind the stop kept from starting
+    /// (spec 03 §unwind). Ranked before `Upstream`.
+    WorldChanged,
 }
 
 impl TerminalCause {
@@ -101,6 +107,7 @@ impl TerminalCause {
             Self::Upstream => "upstream",
             Self::Operator => "operator",
             Self::Budget => "budget",
+            Self::WorldChanged => "world_changed",
         }
     }
 }
@@ -125,7 +132,10 @@ pub const fn legal(class: TaskStatus, cause: TerminalCause) -> bool {
             TerminalCause::Gate | TerminalCause::ErrorSkip
         ) | (
             TaskStatus::Cancelled,
-            TerminalCause::Upstream | TerminalCause::Operator | TerminalCause::Budget
+            TerminalCause::Upstream
+                | TerminalCause::Operator
+                | TerminalCause::Budget
+                | TerminalCause::WorldChanged
         )
     )
 }
@@ -510,7 +520,7 @@ mod tests {
     /// Every cause, for the exhaustive sweeps below (defining-crate
     /// match — adding a variant breaks this until extended, the kind.rs
     /// ALL-list discipline).
-    const ALL_CAUSES: [TerminalCause; 10] = [
+    const ALL_CAUSES: [TerminalCause; 11] = [
         TerminalCause::Normal,
         TerminalCause::Recovered,
         TerminalCause::VerbError,
@@ -521,6 +531,7 @@ mod tests {
         TerminalCause::Upstream,
         TerminalCause::Operator,
         TerminalCause::Budget,
+        TerminalCause::WorldChanged,
     ];
 
     const ALL_STATUSES: [TaskStatus; 4] = [
@@ -550,15 +561,15 @@ mod tests {
     }
 
     #[test]
-    fn legal_admits_exactly_the_ten_rows() {
-        // Spec 13 · the table is exactly 10 rows; the 30-pair
-        // complement refuses (the exhaustive 4×10 sweep).
+    fn legal_admits_exactly_the_eleven_rows() {
+        // Spec 13 · the table is exactly 11 rows; the 33-pair
+        // complement refuses (the exhaustive 4×11 sweep).
         let admitted: usize = ALL_STATUSES
             .iter()
             .flat_map(|&s| ALL_CAUSES.iter().map(move |&c| legal(s, c)))
             .filter(|&ok| ok)
             .count();
-        assert_eq!(admitted, 10, "exactly the ten normative rows admit");
+        assert_eq!(admitted, 11, "exactly the eleven normative rows admit");
         // Spot the shape per class.
         assert!(legal(TaskStatus::Success, TerminalCause::Recovered));
         assert!(legal(TaskStatus::Failure, TerminalCause::Timeout));
@@ -705,6 +716,8 @@ mod tests {
         assert_eq!(parse(&budget)["payload"]["reason"], "budget");
         let operator = TaskRecord::unran(TaskStatus::Cancelled, TerminalCause::Operator);
         assert_eq!(parse(&operator)["payload"]["reason"], "operator");
+        let changed = TaskRecord::unran(TaskStatus::Cancelled, TerminalCause::WorldChanged);
+        assert_eq!(parse(&changed)["payload"]["reason"], "world_changed");
     }
 
     /// A journal that records a projection of a success value hands it in:

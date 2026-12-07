@@ -1577,7 +1577,16 @@ and it carries three properties no `after: {…: terminal}` task can have ·
    **started**. A producer that never ran (gate did not admit · `when:
    false` · cancelled-before-start) unwinds nothing — there is nothing to
    clean up. *A record that must land on EVERY workflow outcome is a
-   terminal `after: {…: terminal}` task, not an unwind.*
+   terminal `after: {…: terminal}` task, not an unwind.* One exception,
+   from standing consent ([10](./10-authority.md#the-two-judges-that-remain)
+   (b)): once a run stops because a read after a gate passed on a
+   standing consent record found the world the record bound changed, it
+   **starts no unwind**, since any effect would act on a world the record
+   no longer vouches for. An unwind already running continues, its
+   builtins refused. Each unwind task the exception keeps from starting,
+   for a producer that started, settles `cancelled` · `world_changed`
+   ([13](./13-outcomes.md)): its terminal record names it, so a person
+   can clean up by hand.
 2. **It runs BEFORE the producer's failure settles outward**, so cleanup
    can undo a side effect before anything downstream observes the
    failure.
@@ -1603,7 +1612,8 @@ and it carries three properties no `after: {…: terminal}` task can have ·
   iteration has completed. `item` / `index` are not in scope — there is
   no current element after a fan-out.
 - **Engine MAY skip** only if the workflow process itself dies
-  (SIGSEGV · OOM · hard kill).
+  (SIGSEGV · OOM · hard kill); it MUST NOT start one under guarantee
+  1's exception.
 
 
 ## One obvious way · control-flow preference rules (normative for lints)

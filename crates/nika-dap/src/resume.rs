@@ -699,6 +699,9 @@ pub struct PlanFold {
     /// their length and digest, never the bytes): never served, their
     /// tasks run.
     pub withheld: usize,
+    /// The gates a standing consent record decided (spec 10 (k)): a record applies only in a
+    /// fresh run, so their decisions leave the plan and they ask again, by task id.
+    pub standing_asked: Vec<String>,
     /// The F-P4 resume authority (NEP-0013): the approval ticket the
     /// LAST `workflow_paused` frame serialized (`approval_*` fields)
     /// plus the trace's own run identity (its `workflow_started` event
@@ -726,6 +729,7 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         unreadable: 0,
         withheld: 0,
         paused: fold_paused_approval(events),
+        standing_asked: Vec::new(),
     };
     for event in events {
         if !matches!(
@@ -764,6 +768,8 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
                 .with_approval_shown_hash(approval),
         );
     }
+    // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.
+    fold.standing_asked = strip_standing_decisions(&mut fold.plan, events);
     fold
 }
 
@@ -857,6 +863,22 @@ pub fn strip_gate_records(plan: &mut ResumePlan, wf: &RawWorkflow) -> Vec<String
         }
     }
     asked
+}
+
+/// Drop from the plan every gate a standing consent record decided (spec 10 (k)): a record
+/// applies only in a fresh run the operator starts, never in a resumed run or a leg of one,
+/// so a decision it made is not served again and the gate asks. Returns the task ids that
+/// will ask again.
+fn strip_standing_decisions(plan: &mut ResumePlan, events: &[Event]) -> Vec<String> {
+    let decided: BTreeSet<&str> = (events.iter())
+        .filter(|event| event.kind == EventKind::ApprovalDecided)
+        .filter(|event| str_field(event, "source") == Some("standing"))
+        .filter_map(|event| str_field(event, "task"))
+        .collect();
+    (decided.into_iter())
+        .filter(|id| plan.remove(*id).is_some())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The post-run summary line (`--resume` only): what skipped, what ran.
@@ -1510,6 +1532,72 @@ mod access_tests {
                 changed: Vec::new()
             }
         );
+    }
+
+    /// Spec 10 (k): a gate a standing consent record decided asks again when a run is resumed;
+    /// a decision a person made, and a computed task's record, still carry over.
+    #[test]
+    fn strip_standing_decisions_drops_only_the_gates_a_record_decided() {
+        let decided = |task: &str, source: &str| {
+            Event::new(
+                EventId::new(uuid::Uuid::nil()),
+                Timestamp::from_unix_ms(1),
+                EventKind::ApprovalDecided,
+            )
+            .with_field(KeyValue::new("task", FieldValue::String(task.to_owned())))
+            .with_field(KeyValue::new(
+                "source",
+                FieldValue::String(source.to_owned()),
+            ))
+        };
+        let events = [
+            decided("by_record", "standing"),
+            decided("by_person", "cli"),
+        ];
+        let mut plan = super::ResumePlan::new();
+        for id in ["step", "by_record", "by_person"] {
+            plan.insert(
+                id.to_owned(),
+                super::PriorSuccess::new("d".repeat(64), "i".repeat(64), serde_json::json!(true)),
+            );
+        }
+        let asked = super::strip_standing_decisions(&mut plan, &events);
+        assert_eq!(asked, vec!["by_record".to_owned()]);
+        assert!(plan.contains_key("step") && plan.contains_key("by_person"));
+        assert!(
+            !plan.contains_key("by_record"),
+            "the record's decision is never served"
+        );
+        // Every plan a journal yields obeys it: the fold itself leaves the gate out.
+        let completed = |task: &str| {
+            Event::new(
+                EventId::new(uuid::Uuid::nil()),
+                Timestamp::from_unix_ms(0),
+                EventKind::TaskCompleted,
+            )
+            .with_field(KeyValue::new("task", FieldValue::String(task.to_owned())))
+            .with_field(KeyValue::new(
+                nika_runtime::resume::fields::DEF_HASH,
+                FieldValue::String("d".repeat(64)),
+            ))
+            .with_field(KeyValue::new(
+                nika_runtime::resume::fields::INPUT_HASH,
+                FieldValue::String("i".repeat(64)),
+            ))
+            .with_field(KeyValue::new(
+                nika_runtime::resume::fields::OUTPUT,
+                FieldValue::String("true".to_owned()),
+            ))
+        };
+        let journal = [
+            completed("step"),
+            completed("by_record"),
+            decided("by_record", "standing"),
+        ];
+        let fold = super::fold_plan(&journal);
+        assert!(fold.plan.contains_key("step"));
+        assert!(!fold.plan.contains_key("by_record"));
+        assert_eq!(fold.standing_asked, vec!["by_record".to_owned()]);
     }
 
     /// Under `--resume-unverified` the recorded human decisions re-ask: the

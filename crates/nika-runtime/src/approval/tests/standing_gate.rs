@@ -497,3 +497,98 @@ fn a_standing_decision_attests_the_ticket_the_run_minted() {
     assert_eq!(attested.decision, "allow");
     assert_eq!(attested.standing, Some(hit));
 }
+
+/// A record whose one held file reads otherwise than it holds, and one judged read of it
+/// before any gate: the record no longer applies to this run.
+async fn broken_world(name: &str) -> nika_builtin::StandingWorld {
+    use nika_kernel::tool_executor::ToolExecuteDyn as _;
+    let root = std::env::temp_dir().join(format!("nika-gate-world-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("data")).expect("data");
+    let root = root.canonicalize().expect("a canonical root");
+    std::fs::write(root.join("data/notes.txt"), b"beta\n").expect("notes");
+    let mut inventory = nika_builtin::Inventory::new();
+    inventory.insert_bytes("data/notes.txt", b"alpha\n");
+    let world = nika_builtin::StandingWorld::enforce(
+        root.clone(),
+        &["./data/**".to_owned()],
+        inventory,
+        Vec::<String>::new(),
+    )
+    .expect("a reach this build judges");
+    let plane = nika_builtin::BuiltinDispatcher::new(
+        Arc::new(nika_fs::AnchoredFs::new(root.clone())),
+        Arc::new(nika_kernel_mock::MockHttp::new()),
+        Arc::new(MockClock::new()),
+        Arc::new(nika_builtin::NullEmitter::default()),
+        Arc::new(nika_builtin::NonInteractive::default()),
+        Arc::new(nika_builtin::NoWorkflow::default()),
+    )
+    .with_fs_boundary(nika_builtin::permits::FsBoundary::declared(
+        vec![format!("{}/data/**", root.display())],
+        Vec::new(),
+    ))
+    .with_standing_world(&world);
+    let path = root.join("data/notes.txt").to_string_lossy().into_owned();
+    let read = plane
+        .execute(ToolCall::new(
+            "t",
+            "nika:read",
+            serde_json::json!({ "path": path }),
+        ))
+        .await
+        .expect("dispatches");
+    assert!(
+        !read.is_error,
+        "before any gate a difference refuses nothing"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    world
+}
+
+#[tokio::test]
+async fn a_record_whose_reads_differed_before_the_gate_never_decides_it() {
+    let lookup = recorded(Some(record_hit(Some(86_400))));
+    let world = broken_world("broken").await;
+    let composed = Composed {
+        world: Some(world.clone()),
+        ..with_standing(&lookup.consent)
+    };
+    let (outcome, sink, _) = run_composed(
+        ASK_WF,
+        seams(vec![blocked_prompt()], BTreeMap::new()),
+        composed,
+    )
+    .await;
+    assert!(
+        outcome.paused.is_some(),
+        "the gate asks as it would without a record"
+    );
+    assert!(reuses(&sink).is_empty(), "no reuse is attested");
+    assert!(decisions(&sink).iter().all(|d| d.source != "standing"));
+    assert!(!world.try_pass(), "the record stays dropped for this run");
+}
+
+#[tokio::test]
+async fn a_record_whose_reads_agree_decides_the_gate_and_holds_the_rest_of_the_run() {
+    let lookup = recorded(Some(record_hit(Some(86_400))));
+    let world = nika_builtin::StandingWorld::enforce(
+        std::env::temp_dir(),
+        &["./never/**".to_owned()],
+        nika_builtin::Inventory::new(),
+        Vec::<String>::new(),
+    )
+    .expect("a reach this build judges");
+    let composed = Composed {
+        world: Some(world.clone()),
+        ..with_standing(&lookup.consent)
+    };
+    let (outcome, sink, _) =
+        run_composed(ASK_WF, seams(vec![affirmed()], BTreeMap::new()), composed).await;
+    assert!(
+        outcome.ok && outcome.paused.is_none(),
+        "the record lets the gate through"
+    );
+    assert_eq!(reuses(&sink).len(), 1);
+    assert!(world.try_pass(), "passed: a later difference stops the run");
+}

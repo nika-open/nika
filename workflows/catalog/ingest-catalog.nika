@@ -19,8 +19,21 @@
 # WHY exec LEGS AND NOT nika: TOOLS. The refresh's write and the
 # differential's fetch live inside audited scripts with their own guards
 # (shrink guard · orphan report · directional ledger); the door's job is
-# ORDER and REFUSAL, not re-implementation. The boundary is honest about
-# that: `permits.exec` names the three interpreters and nothing else.
+# ORDER and REFUSAL, not re-implementation.
+#
+# THE BOUNDARY IS WHAT THE LEGS DO. A present `permits:` denies every
+# category it leaves out, so it names each effect of the three legs:
+# the two hosts the scripts fetch, the scripts and the TOML they read,
+# the one file the refresh rewrites, and what `cargo test` reads and
+# writes (the workspace, `target/`, the toolchain and the registry cache
+# under `~`, and Xcode, which the macOS linker loads when it is the
+# selected developer folder). The prove leg runs `--offline`: a missing
+# cache fails there, by name, and never reaches the network. It builds
+# in a folder of its own under `target/`, which Cargo can create inside
+# the grant on a fresh clone. Cargo also reads every `.cargo/config.toml`
+# above the checkout: a machine that keeps one there adds it to
+# `fs.read`. A boundary that checks but cannot run would make this door
+# a promise it does not keep.
 #
 #   nika check workflows/catalog/ingest-catalog.nika
 #   nika run workflows/catalog/ingest-catalog.nika   # the ceremony ·
@@ -41,6 +54,29 @@ const:
 
 permits:
   exec: ["bash", "python3", "cargo"]
+  net:
+    http: ["models.dev", "raw.githubusercontent.com"]
+  fs:
+    read:
+      - "scripts/refresh-pricing.sh"
+      - "scripts/pricing-differential.py"
+      - "./Cargo.toml"
+      - "./Cargo.lock"
+      - "./rust-toolchain.toml"
+      - "./.cargo/**"
+      - "./crates/**"
+      - "~/.cargo/bin/**"
+      - "~/.cargo/registry/**"
+      - "~/.cargo/git/**"
+      - "~/.cargo/config.toml"
+      - "~/.rustup/**"
+      - "/Applications/Xcode.app/**"
+    write:
+      - "./crates/nika-catalog/data/model-pricing.toml"
+      - "./target/**"
+      - "~/.cargo/.package-cache"
+      - "~/.cargo/.package-cache-mutate"
+      - "~/.cargo/.global-cache"
 
 tasks:
   # ── leg 1 · the refresh (models.dev → TOML · the merge step) ────────
@@ -64,7 +100,18 @@ tasks:
     after: { differential: success }
     exec:
       command:
-        ["cargo", "test", "-p", "nika-catalog-codegen", "--lib", "--quiet"]
+        [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--target-dir",
+          "target/catalog-ingest",
+          "-p",
+          "nika-catalog-codegen",
+          "--lib",
+          "--quiet",
+        ]
 
 outputs:
   refresh_report:

@@ -94,6 +94,10 @@ pub struct InvokeInput {
     /// The project connection the call names (ADR-157), bound by the run: the builtin resolves
     /// its path under the connection's base URL and the transport attaches its credential.
     pub connection: Option<nika_kernel::http::CallConnection>,
+    /// Whether the engine itself makes this call for a tool it serves a seat (`images.draw`):
+    /// only then does a builtin take its engine-only arguments. `false` for every call a
+    /// workflow or a model names.
+    pub engine_served: bool,
 }
 
 impl InvokeInput {
@@ -108,6 +112,7 @@ impl InvokeInput {
             timeout: None,
             secrets: RequestSecrets::default(),
             connection: None,
+            engine_served: false,
         }
     }
 
@@ -355,6 +360,9 @@ where
         call = call
             .with_secrets(input.secrets)
             .with_connection(input.connection);
+        if input.engine_served {
+            call = call.with_engine_served();
+        }
 
         // An `mcp:` name rides the installed plane (offloaded · the plane
         // is sync); everything else — and every name without a plane —

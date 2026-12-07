@@ -20,6 +20,24 @@ pub const VISION_MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 /// The entries an agent task's `vision:` list may hold.
 pub const VISION_MAX_ENTRIES: usize = 8;
 
+/// The providers `nika:image_generate` takes, in the order its error texts list them. The owner
+/// is the builtin's registry row in canon `builtins.yaml` (`model_providers`); this is its one
+/// copy in the engine, read by the parser of `images.draw`, the static argument check and the
+/// builtin's own parser.
+pub const IMAGE_PROVIDERS: &[&str] = &["local", "openai", "gemini", "xai", "mock"];
+
+/// The argument of a contained binary read (`nika:read` with `binary: true`): the most bytes
+/// the read takes, past which it reports only that the file is over and its size. The engine's
+/// own reads of reference images use it (`vision:` · the references of a `draw_image` call).
+pub const CONTAINED_READ_ARG: &str = "contained_max_bytes";
+
+/// The argument the engine alone gives `nika:image_generate` when it serves a seat's
+/// `draw_image` call (spec 02 §Harness images, `draw:`): an object whose optional `references`
+/// lists the reference images the engine already read, each as base64 text. With it the builtin
+/// writes no file and no manifest, takes no `output_dir`, and returns each image's bytes as
+/// base64 text in its value.
+pub const ENGINE_DRAW_ARG: &str = "engine_draw";
+
 /// An image type Nika reads from bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -191,6 +209,16 @@ fn be32(b: &[u8], at: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one engine copy of the provider set `nika:image_generate` takes, pinned to canon
+    /// `builtins.yaml` `model_providers` as written at the engine's spec pin.
+    #[test]
+    fn the_image_providers_are_the_ones_canon_names() {
+        assert_eq!(
+            IMAGE_PROVIDERS,
+            ["local", "openai", "gemini", "xai", "mock"]
+        );
+    }
 
     fn dims(bytes: &[u8]) -> Option<(u32, u32)> {
         sniff(bytes).and_then(|info| info.dimensions)

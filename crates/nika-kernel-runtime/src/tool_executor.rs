@@ -95,6 +95,10 @@ pub struct ToolCall {
     /// The project connection the call names ([`CallConnection`]), bound by the run; use
     /// [`Self::with_connection`]. `None` for every call that names none.
     connection: Option<CallConnection>,
+    /// Whether the engine itself makes this call for a tool it serves a seat (`images.draw`);
+    /// use [`Self::with_engine_served`]. A builtin takes its engine-only arguments on such a
+    /// call alone, so a workflow's or a model's arguments cannot carry them.
+    engine_served: bool,
 }
 
 impl ToolCall {
@@ -109,7 +113,21 @@ impl ToolCall {
             deadline: None,
             secrets: RequestSecrets::default(),
             connection: None,
+            engine_served: false,
         }
+    }
+
+    /// Mark this call as one the engine itself makes for a tool it serves a seat.
+    #[must_use]
+    pub const fn with_engine_served(mut self) -> Self {
+        self.engine_served = true;
+        self
+    }
+
+    /// Whether the engine itself makes this call for a tool it serves a seat.
+    #[must_use]
+    pub const fn engine_served(&self) -> bool {
+        self.engine_served
     }
 
     /// Attach the execution-bound opening instant to this call.

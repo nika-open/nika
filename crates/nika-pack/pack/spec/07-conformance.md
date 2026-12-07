@@ -163,7 +163,12 @@ budget that *enforces* a ceiling (§Observability in
 [08](./08-out-of-scope.md) defers those). What is normative here is the
 reading, what a spend claim is allowed to say, and one admission rule:
 under a cost cap, an `mcp:` call that reads unpriced is refused
-([02 §the cost of an MCP call](./02-verbs.md#the-cost-of-an-mcp-call-normative)).
+([02 §the cost of an MCP call](./02-verbs.md#the-cost-of-an-mcp-call-normative)),
+and so is a call of the image tool the engine serves a seat (`draw:`) that
+reads unpriced or whose quote the cap cannot admit, before its request
+([02 §Harness images](./02-verbs.md#harness-images--images-normative)).
+How a cap counts what it leaves while calls are in flight stays engine
+data.
 
 ### Editor tooling · the canonical JSON Schema
 

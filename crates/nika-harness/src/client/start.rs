@@ -139,9 +139,10 @@ where
 {
     /// Send `initialize`, await its answer and admit the agent: the
     /// spawner's judgment when it lent one, the completion profile's own
-    /// identity, the image prompts the request needs and protocol v1. The
-    /// adapter's name and release are kept for the measured rows that key
-    /// on them, and whether it lets a client set the session's title.
+    /// identity, the image prompts the request needs, the engine's tool
+    /// server it mounts (`mount.rs`) and protocol v1. The adapter's name and
+    /// release are kept for the measured rows that key on them, and whether
+    /// it lets a client set the session's title.
     pub(super) async fn initialize(
         &mut self,
         request: &HarnessRequest,
@@ -162,6 +163,7 @@ where
         }
         prompt::admit_images(&value, &request.images)?;
         self.record_agent(&value);
+        self.mount = self.admit_mount(&value, request)?;
         self.title_offered = super::title::advertised(&value);
         self.close_offered = super::close::advertised(&value);
         let init: wire::InitializeResult = parse_payload(value, "initialize")?;
@@ -180,7 +182,8 @@ where
 
     /// The handshake and `session/new`, the same for a run and for an offer: the agent is
     /// admitted on its `initialize` answer, then the session is opened at the request's root
-    /// with the options this seat's sessions send.
+    /// with the options this seat's sessions send and the engine's tool server it admitted, if
+    /// any (`mount.rs`).
     pub(super) async fn open_session(
         &mut self,
         request: &HarnessRequest,
@@ -190,7 +193,7 @@ where
 
         let mut params = serde_json::to_value(NewSessionParams {
             cwd: request.cwd.clone(),
-            mcp_servers: Vec::new(),
+            mcp_servers: self.mcp_servers(),
         })
         .map_err(session_err)?;
         let (meta, one_shot) = (self.meta.take(), self.completion.is_some());

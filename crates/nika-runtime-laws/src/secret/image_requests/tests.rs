@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use nika_event::EventKind;
 use nika_kernel::ai::harness::{
     HarnessFolderImage, HarnessImage, HarnessImageRequest, HarnessToolCall, ImageReference,
-    ImageReferences, ImageRequestRecognizer,
+    ImageReferences, ImageRequestRecognizer, ToolCallStatus,
 };
 use nika_types::resource::{KeyValue, Value as Field};
 use serde_json::{Value, json};
@@ -230,6 +230,15 @@ fn with(record: &Value, key: &str, value: Value) -> String {
     changed.to_string()
 }
 
+/// `record` without `key`, as JSON text.
+fn without(record: &Value, key: &str) -> String {
+    let mut changed = record.clone();
+    if let Some(fields) = changed.as_object_mut() {
+        fields.remove(key);
+    }
+    changed.to_string()
+}
+
 /// `record` with `paths` as its references and both counts `0`, as JSON text.
 fn reported(record: &Value, paths: Value) -> String {
     let mut changed = record.clone();
@@ -395,4 +404,65 @@ fn the_request_joins_its_row_and_its_images_under_a_short_secret() {
     assert_eq!(row["tool_call_id"], recorded["tool_call_id"]);
     assert_eq!(carried["tool_call_id"], recorded["tool_call_id"]);
     assert_eq!(drawn["request_tool_call_id"], recorded["tool_call_id"]);
+}
+
+/// Spec 17 §Harness image requests · the engine's own record of a call of its tool, `nika.draw`
+/// with the source `engine_served` and the schema `@3`, is journaled as written, its secrets
+/// masked; the source of another recognizer, an earlier schema, or a seat's record naming the
+/// engine's source is withheld whole.
+#[test]
+fn the_engine_served_record_is_journaled_and_no_other_source_mix_is() {
+    let mut served = HarnessImageRequest::served("nika-draw-1");
+    served.set_prompt("a red paper boat", ["Draw a red paper boat"]);
+    served.set_status(ToolCallStatus::Completed);
+    let record = served.record();
+    assert_eq!(record["schema"], "nika/harness-image-request-observation@3");
+    assert_eq!(record["request_sent"], false);
+    assert_eq!(
+        brief("call_1", "a boat")["schema"],
+        "nika/harness-image-request-observation@2"
+    );
+    assert_eq!(record["source"], "engine_served");
+    assert_eq!(record["recognizer"], "nika.draw");
+    assert_eq!(journaled(&[], &record), record);
+
+    let mut secret = HarnessImageRequest::served("nika-draw-2");
+    secret.set_prompt(&format!("a boat {PLANTED}"), ["a boat"]);
+    let masked = journaled(&[("api", PLANTED)], &secret.record());
+    assert_eq!(masked["prompt"], "a boat ***");
+
+    withheld([
+        (
+            "a seat's record naming the engine's source",
+            with(&brief("call_1", "a boat"), "source", json!("engine_served")),
+        ),
+        (
+            "the engine's record naming a seat's source",
+            with(&record, "source", json!("harness_reported")),
+        ),
+        (
+            "the engine's record under an earlier schema",
+            with(
+                &record,
+                "schema",
+                json!("nika/harness-image-request-observation@2"),
+            ),
+        ),
+        (
+            "the engine's record without request_sent",
+            without(&record, "request_sent"),
+        ),
+        (
+            "a seat's record under the engine's schema",
+            with(
+                &brief("call_1", "a boat"),
+                "schema",
+                json!("nika/harness-image-request-observation@3"),
+            ),
+        ),
+        (
+            "a seat's record with request_sent",
+            with(&brief("call_1", "a boat"), "request_sent", json!(true)),
+        ),
+    ]);
 }

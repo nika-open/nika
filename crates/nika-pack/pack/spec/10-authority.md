@@ -30,7 +30,7 @@ never a parallel list):
 | `fs` (read · write) | `nika:read` · `nika:grep` · `nika:write` · `nika:edit` · `nika:remove_file` (write · no read) · file-writing media builtins · the files whose content reaches a model provider or an agent application (an `infer:` or `agent:` `vision:` file · a `skills:` entry · a `{ file: }` project file · read) · an `agent:` `images.save` (write) | `permits.fs.read` / `permits.fs.write` (path globs) |
 | `net` | `nika:fetch` · `nika:notify` (webhook) · any URL-reaching builtin · an `mcp:` call to a remote MCP server ([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative)) | `permits.net.http` (host allowlist · SSRF floor beneath) |
 | `exec` | the `exec:` verb | `permits.exec` (`false` · `true` · program allowlist) |
-| `tools` | the `invoke:` verb surface | `permits.tools` (id globs) |
+| `tools` | the `invoke:` verb surface · an `agent:` `images.draw` (`nika:image_generate`) | `permits.tools` (id globs) |
 | `env` | the names a child process inherits — composed, never inherited (see [01 §permits](./01-envelope.md#permits--optional--the-declared-capability-boundary)) | `permits.env` (exact names · **never inferred**: a subprocess's environment reads are opaque) |
 
 > **Why this table said `four` until 2026-08-11 (D-2026-08-11-N22).** `permits.env`
@@ -70,7 +70,14 @@ Two derived facts the engine computes and no author writes:
   only their `save:` is an effect, an `fs` write. The read's confinement is
   its boundary: a session id of one plain path component, no symbolic link
   followed, no subfolder entered, no file whose link count is not 1, and
-  only the files new to the turn. An `mcp:` call to a remote MCP server
+  only the files new to the turn. An image the engine draws for an
+  `agent:` task's session (`images.draw` ·
+  [02 §Harness images](./02-verbs.md#harness-images--images-normative)) is
+  a call of `nika:image_generate`, a `tools` effect that `permits.tools`
+  admits by that id; each reference a call names is an `fs` read, judged
+  by `permits.fs.read` before it is opened, with one `permit_checked`
+  frame per judged read, and a drawn image is written only by a `save:`,
+  an `fs` write. An `mcp:` call to a remote MCP server
   ([02 §Remote MCP servers](./02-verbs.md#remote-mcp-servers-normative))
   requires a `net` effect on the host of the URL the engine's MCP server
   registry names for it, as a `nika:fetch` to that host does: an

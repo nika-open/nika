@@ -457,7 +457,10 @@ pub const NIKA_472: NikaCode = NikaCode {
     slug: "agent-image-type",
 };
 /// NIKA-473: Under a cost cap, an `agent:` loop's `mcp:` call read unpriced, so the loop
-/// failed before its request (wire `NIKA-AGENT-008` · spec 02 §The cost of an MCP call).
+/// failed before its request (wire `NIKA-AGENT-008` · spec 02 §The cost of an MCP call); or a
+/// call of the image tool the engine serves a seat (`images.draw`) read unpriced or carried a
+/// quote the cap could not admit, so the task failed before its request (spec 02 §Harness
+/// images).
 pub const NIKA_473: NikaCode = NikaCode {
     num: 473,
     category: Category::Verb,

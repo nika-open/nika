@@ -487,6 +487,23 @@ pub(crate) fn nika_tool(tool_call: &Value, offer: &ToolOffer) -> Option<String> 
     offered(tool)
 }
 
+/// The offered tool an ask names on the engine's own tool server (spec 02 §Harness images, *The
+/// permission*), read exactly as the `claude-code` seat's adapter states it on an ask about an
+/// MCP tool (claude-agent-acp 0.81.1 forwards both keys in `_meta.claudeCode`):
+/// `mcpServer.name` equal to the server's name and `toolName` equal to `mcp__<name>__<tool>`
+/// for an offered tool. An ask without both, or with another value, is someone else's.
+pub(crate) fn engine_tool_ask(tool_call: &Value, offer: &ToolOffer) -> Option<String> {
+    let server = tool_call.pointer("/_meta/claudeCode/mcpServer/name")?;
+    if server.as_str() != Some(offer.name.as_str()) {
+        return None;
+    }
+    let named = tool_call.pointer("/_meta/claudeCode/toolName")?.as_str()?;
+    let tool = (named.strip_prefix("mcp__"))
+        .and_then(|rest| rest.strip_prefix(offer.name.as_str()))
+        .and_then(|rest| rest.strip_prefix("__"))?;
+    offer.tools.iter().find(|served| *served == tool).cloned()
+}
+
 /// The MCP server and tool a codex-acp 1.13.1 frame names, as Codex 0.156.1 routed the call:
 /// the call it announces (`_meta.is_mcp_tool_call`, `rawInput.server` and `rawInput.tool`), or
 /// its ask about one it could not tie to an announcement (titled `MCP tool call approval`: the

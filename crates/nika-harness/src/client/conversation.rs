@@ -110,6 +110,7 @@ where
             session_folder: None,
             folder: None,
             walks: super::walk::Walks::new(setup.allowance),
+            mount: None,
         };
         match driver.handshake(&setup, &offer, one_shot, &cwd).await {
             Err(error) => {

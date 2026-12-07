@@ -33,7 +33,7 @@ mod write_tests;
 /// held included, keeps `nika:read`'s own codes. The argument is not in the stdlib's documented
 /// surface, but it is reachable from a tool call, and it only narrows a binary read: it never
 /// widens one.
-pub const CONTAINED_READ_ARG: &str = "contained_max_bytes";
+pub const CONTAINED_READ_ARG: &str = nika_types::media::CONTAINED_READ_ARG;
 
 /// `nika:read` — text (default) or binary. Returns the file content.
 pub(crate) async fn read<F: FsReadDyn>(fs: &F, args: &Args) -> BuiltinOutcome {

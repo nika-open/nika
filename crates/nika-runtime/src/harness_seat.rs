@@ -14,10 +14,45 @@ pub(crate) fn seat_from_env() -> Result<Seat, nika_kernel::HttpError> {
     let Some(b) = nika_harness::seat_from_env().map_err(nika_harness::seat_http_err)? else {
         return Ok(None);
     };
-    let turns = declared_id().is_some_and(|id| nika_harness::applies_max_turns(&id));
+    let id = declared_id();
+    let turns = id.as_deref().is_some_and(nika_harness::applies_max_turns);
     nika_verb_agent::harness_path::HarnessSeat::from_backend(std::sync::Arc::new(b))
-        .map(|seat| Some(seat.applying_max_turns(turns)))
+        .map(|seat| Some(drawing(seat.applying_max_turns(turns), id.as_deref())))
         .map_err(nika_harness::seat_http_err)
+}
+
+/// The seat with the engine's image tool server (`images.draw:`) when the route registry
+/// serves the seat `id` the engine's tools (`claude-code`), the image channel its application
+/// brings of its own as the registry names it, and the witness each reference read of a draw
+/// runs under ([`witnessed_read`]). Any other seat is given no server, so it refuses a draw
+/// before the first prompt.
+#[cfg(feature = "access-harness")]
+fn drawing(
+    seat: nika_verb_agent::harness_path::HarnessSeat,
+    id: Option<&str>,
+) -> nika_verb_agent::harness_path::HarnessSeat {
+    let row = id.and_then(nika_types::access::HarnessRuntime::lookup);
+    let channel = row.and_then(|row| row.image_channel);
+    let seat = if row.is_some_and(|row| row.serves_engine_tools) {
+        seat.serving_draw(
+            std::sync::Arc::new(nika_harness::DrawServer::new()),
+            channel,
+        )
+    } else {
+        seat.with_image_channel(channel)
+    };
+    seat.witnessing_reads(std::sync::Arc::new(witnessed_read))
+}
+
+/// One builtin call of a served draw with `witness` as its fs boundary's collector, the
+/// attempt's own shadowed for that call alone: the draw journals the read's decision when it
+/// judges the reference, and the task's settle does not journal it again.
+#[cfg(feature = "access-harness")]
+fn witnessed_read(
+    witness: std::sync::Arc<nika_cap::PermitWitness>,
+    call: nika_verb_agent::harness_path::BuiltinCall<'_>,
+) -> nika_verb_agent::harness_path::BuiltinCall<'_> {
+    Box::pin(nika_builtin::witness::scope_attempt_witness(witness, call))
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "the ON arm fails · shared shape")]
@@ -52,6 +87,7 @@ impl<S, T, H, P, D, C> crate::Runtime<S, T, H, P, D, C> {
         let seat = nika_verb_agent::harness_path::HarnessSeat::from_backend(backend)
             .map_err(nika_harness::seat_http_err)?
             .applying_max_turns(nika_harness::applies_max_turns(&id));
+        let seat = drawing(seat, Some(&id));
         let mut runtime = self.with_seat(Some(seat))?;
         runtime.harness_seat_id = Some(id);
         Ok(runtime)

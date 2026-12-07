@@ -514,6 +514,46 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::DeclaredImages
 pub fn nika_kernel_ai::harness::DeclaredImages::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::DeclaredImages where T: 'static
 pub fn nika_kernel_ai::harness::DeclaredImages::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_kernel_ai::harness::DrawAnswer
+pub nika_kernel_ai::harness::DrawAnswer::Image
+pub nika_kernel_ai::harness::DrawAnswer::Image::bytes: bytes::bytes::Bytes
+pub nika_kernel_ai::harness::DrawAnswer::Image::mime_type: alloc::string::String
+pub nika_kernel_ai::harness::DrawAnswer::Image::text: alloc::string::String
+pub nika_kernel_ai::harness::DrawAnswer::Refused
+pub nika_kernel_ai::harness::DrawAnswer::Refused::text: alloc::string::String
+impl core::clone::Clone for nika_kernel_ai::harness::DrawAnswer
+pub fn nika_kernel_ai::harness::DrawAnswer::clone(&self) -> nika_kernel_ai::harness::DrawAnswer
+impl core::cmp::Eq for nika_kernel_ai::harness::DrawAnswer
+impl core::cmp::PartialEq for nika_kernel_ai::harness::DrawAnswer
+pub fn nika_kernel_ai::harness::DrawAnswer::eq(&self, other: &nika_kernel_ai::harness::DrawAnswer) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::DrawAnswer
+pub fn nika_kernel_ai::harness::DrawAnswer::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::DrawAnswer
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::DrawAnswer
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::DrawAnswer where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::DrawAnswer::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::DrawAnswer where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::DrawAnswer::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::DrawAnswer::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::DrawAnswer where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::DrawAnswer::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::DrawAnswer::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::DrawAnswer where T: core::clone::Clone
+pub type nika_kernel_ai::harness::DrawAnswer::Owned = T
+pub fn nika_kernel_ai::harness::DrawAnswer::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::DrawAnswer::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::DrawAnswer where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawAnswer::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::DrawAnswer where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawAnswer::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::DrawAnswer where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawAnswer::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::DrawAnswer where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::DrawAnswer::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::DrawAnswer
+pub fn nika_kernel_ai::harness::DrawAnswer::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::DrawAnswer where T: 'static
+pub fn nika_kernel_ai::harness::DrawAnswer::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_ai::harness::FolderReadState
 pub nika_kernel_ai::harness::FolderReadState::Absent
 pub nika_kernel_ai::harness::FolderReadState::Linked
@@ -696,6 +736,12 @@ pub nika_kernel_ai::harness::HarnessEvent::ClientCallRefused
 pub nika_kernel_ai::harness::HarnessEvent::ClientCallRefused::method: alloc::string::String
 pub nika_kernel_ai::harness::HarnessEvent::Completed
 pub nika_kernel_ai::harness::HarnessEvent::Completed::outcome: alloc::boxed::Box<nika_kernel_ai::harness::HarnessOutcome>
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolAllowed
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolAllowed::tool: alloc::string::String
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolAllowed::tool_call_id: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolRefused
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolRefused::tool: alloc::string::String
+pub nika_kernel_ai::harness::HarnessEvent::EngineToolRefused::tool_call_id: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::command: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::escalation: nika_kernel_ai::harness::HarnessEscalation
@@ -841,11 +887,13 @@ pub fn nika_kernel_ai::harness::ImageReference::as_any(&self) -> &(dyn core::any
 pub nika_kernel_ai::harness::ImageRequestRecognizer::AntigravityGenerateImage
 pub nika_kernel_ai::harness::ImageRequestRecognizer::AntigravityImageSubagent
 pub nika_kernel_ai::harness::ImageRequestRecognizer::CodexImageGeneration
+pub nika_kernel_ai::harness::ImageRequestRecognizer::NikaDraw
 impl nika_kernel_ai::harness::ImageRequestRecognizer
 pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::as_str(self) -> &'static str
 pub fn nika_kernel_ai::harness::ImageRequestRecognizer::parse(word: &str) -> core::option::Option<Self>
 pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::prompt_role(self) -> &'static str
 pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::reads_references(self) -> bool
+pub const fn nika_kernel_ai::harness::ImageRequestRecognizer::source(self) -> &'static str
 impl core::clone::Clone for nika_kernel_ai::harness::ImageRequestRecognizer
 pub fn nika_kernel_ai::harness::ImageRequestRecognizer::clone(&self) -> nika_kernel_ai::harness::ImageRequestRecognizer
 impl core::cmp::Eq for nika_kernel_ai::harness::ImageRequestRecognizer
@@ -1131,6 +1179,122 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::TurnFailureCategory
 pub fn nika_kernel_ai::harness::TurnFailureCategory::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::TurnFailureCategory where T: 'static
 pub fn nika_kernel_ai::harness::TurnFailureCategory::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::DrawCall
+pub nika_kernel_ai::harness::DrawCall::reply: nika_kernel_ai::harness::DrawReply
+pub nika_kernel_ai::harness::DrawCall::request: nika_kernel_ai::harness::DrawRequest
+impl nika_kernel_ai::harness::DrawCall
+pub fn nika_kernel_ai::harness::DrawCall::new(request: nika_kernel_ai::harness::DrawRequest, reply: nika_kernel_ai::harness::DrawReply) -> Self
+impl core::fmt::Debug for nika_kernel_ai::harness::DrawCall
+pub fn nika_kernel_ai::harness::DrawCall::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::DrawCall
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::DrawCall where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::DrawCall::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::DrawCall where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::DrawCall::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::DrawCall::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::DrawCall where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::DrawCall::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::DrawCall::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_kernel_ai::harness::DrawCall where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawCall::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::DrawCall where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawCall::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::DrawCall where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawCall::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::DrawCall
+pub fn nika_kernel_ai::harness::DrawCall::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::DrawCall where T: 'static
+pub fn nika_kernel_ai::harness::DrawCall::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_kernel_ai::harness::DrawReply
+impl nika_kernel_ai::harness::DrawReply
+pub fn nika_kernel_ai::harness::DrawReply::answer(self, answer: nika_kernel_ai::harness::DrawAnswer)
+pub fn nika_kernel_ai::harness::DrawReply::new(respond: alloc::boxed::Box<(dyn core::ops::function::FnOnce(nika_kernel_ai::harness::DrawAnswer) + core::marker::Send + core::marker::Sync)>) -> Self
+impl core::fmt::Debug for nika_kernel_ai::harness::DrawReply
+pub fn nika_kernel_ai::harness::DrawReply::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::DrawReply
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::DrawReply where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::DrawReply::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::DrawReply where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::DrawReply::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::DrawReply::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::DrawReply where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::DrawReply::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::DrawReply::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_kernel_ai::harness::DrawReply where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawReply::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::DrawReply where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawReply::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::DrawReply where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawReply::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::DrawReply
+pub fn nika_kernel_ai::harness::DrawReply::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::DrawReply where T: 'static
+pub fn nika_kernel_ai::harness::DrawReply::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::DrawRequest
+pub nika_kernel_ai::harness::DrawRequest::prompt: alloc::string::String
+pub nika_kernel_ai::harness::DrawRequest::references: core::option::Option<nika_kernel_ai::harness::ImageReferences>
+pub nika_kernel_ai::harness::DrawRequest::size: core::option::Option<alloc::string::String>
+impl nika_kernel_ai::harness::DrawRequest
+pub fn nika_kernel_ai::harness::DrawRequest::new(prompt: impl core::convert::Into<alloc::string::String>, size: core::option::Option<alloc::string::String>, references: core::option::Option<nika_kernel_ai::harness::ImageReferences>) -> Self
+impl core::clone::Clone for nika_kernel_ai::harness::DrawRequest
+pub fn nika_kernel_ai::harness::DrawRequest::clone(&self) -> nika_kernel_ai::harness::DrawRequest
+impl core::cmp::Eq for nika_kernel_ai::harness::DrawRequest
+impl core::cmp::PartialEq for nika_kernel_ai::harness::DrawRequest
+pub fn nika_kernel_ai::harness::DrawRequest::eq(&self, other: &nika_kernel_ai::harness::DrawRequest) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::DrawRequest
+pub fn nika_kernel_ai::harness::DrawRequest::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::DrawRequest
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::DrawRequest
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::DrawRequest where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::DrawRequest::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::DrawRequest where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::DrawRequest::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::DrawRequest::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::DrawRequest where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::DrawRequest::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::DrawRequest::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::DrawRequest where T: core::clone::Clone
+pub type nika_kernel_ai::harness::DrawRequest::Owned = T
+pub fn nika_kernel_ai::harness::DrawRequest::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::DrawRequest::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::DrawRequest where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawRequest::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::DrawRequest where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawRequest::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::DrawRequest where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::DrawRequest::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::DrawRequest where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::DrawRequest::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::DrawRequest
+pub fn nika_kernel_ai::harness::DrawRequest::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::DrawRequest where T: 'static
+pub fn nika_kernel_ai::harness::DrawRequest::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::EngineToolSession
+pub nika_kernel_ai::harness::EngineToolSession::calls: nika_kernel_ai::harness::DrawCallStream
+pub nika_kernel_ai::harness::EngineToolSession::mount: nika_kernel_ai::harness::HarnessToolMount
+impl nika_kernel_ai::harness::EngineToolSession
+pub fn nika_kernel_ai::harness::EngineToolSession::new(mount: nika_kernel_ai::harness::HarnessToolMount, calls: nika_kernel_ai::harness::DrawCallStream) -> Self
+impl core::fmt::Debug for nika_kernel_ai::harness::EngineToolSession
+pub fn nika_kernel_ai::harness::EngineToolSession::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::EngineToolSession
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::EngineToolSession where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::EngineToolSession::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::EngineToolSession where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::EngineToolSession::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::EngineToolSession::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::EngineToolSession where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::EngineToolSession::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::EngineToolSession::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_kernel_ai::harness::EngineToolSession where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::EngineToolSession::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::EngineToolSession where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::EngineToolSession::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::EngineToolSession where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::EngineToolSession::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::EngineToolSession
+pub fn nika_kernel_ai::harness::EngineToolSession::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::EngineToolSession where T: 'static
+pub fn nika_kernel_ai::harness::EngineToolSession::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::FolderSkip
 pub nika_kernel_ai::harness::FolderSkip::entry: alloc::string::String
 pub nika_kernel_ai::harness::FolderSkip::reason: nika_kernel_ai::harness::FolderSkipReason
@@ -1412,6 +1576,7 @@ impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessFolderRead
 pub fn nika_kernel_ai::harness::HarnessFolderRead::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessImage
 pub nika_kernel_ai::harness::HarnessImage::data: core::option::Option<bytes::bytes::Bytes>
+pub nika_kernel_ai::harness::HarnessImage::drawn_by: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessImage::folder: core::option::Option<nika_kernel_ai::harness::HarnessFolderImage>
 pub nika_kernel_ai::harness::HarnessImage::mime_type: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessImage::received_bytes: core::option::Option<u64>
@@ -1464,6 +1629,7 @@ pub const nika_kernel_ai::harness::HarnessImageRequest::MAX_ATTEMPT_PROMPT_BYTES
 pub const nika_kernel_ai::harness::HarnessImageRequest::MAX_PROMPT_BYTES: usize
 pub const nika_kernel_ai::harness::HarnessImageRequest::MAX_RECORD_BYTES: usize
 pub const nika_kernel_ai::harness::HarnessImageRequest::SCHEMA: &'static str
+pub const nika_kernel_ai::harness::HarnessImageRequest::SERVED_SCHEMA: &'static str
 pub fn nika_kernel_ai::harness::HarnessImageRequest::clear_prompt(&mut self)
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::in_sent_prompt(&self) -> bool
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::matched_prefix_bytes(&self) -> core::option::Option<u64>
@@ -1474,9 +1640,11 @@ pub const fn nika_kernel_ai::harness::HarnessImageRequest::prompt_cut(&self) -> 
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::recognizer(&self) -> nika_kernel_ai::harness::ImageRequestRecognizer
 pub fn nika_kernel_ai::harness::HarnessImageRequest::record(&self) -> serde_json::value::Value
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::references(&self) -> core::option::Option<&nika_kernel_ai::harness::ImageReferences>
+pub fn nika_kernel_ai::harness::HarnessImageRequest::served(tool_call_id: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_prompt<'s>(&mut self, text: &str, sent: impl core::iter::traits::collect::IntoIterator<Item = &'s str>)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_recognizer(&mut self, recognizer: nika_kernel_ai::harness::ImageRequestRecognizer)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_references(&mut self, references: core::option::Option<nika_kernel_ai::harness::ImageReferences>)
+pub const fn nika_kernel_ai::harness::HarnessImageRequest::set_request_sent(&mut self, sent: bool)
 pub fn nika_kernel_ai::harness::HarnessImageRequest::set_status(&mut self, status: nika_kernel_ai::harness::ToolCallStatus)
 pub const fn nika_kernel_ai::harness::HarnessImageRequest::status(&self) -> nika_kernel_ai::harness::ToolCallStatus
 pub fn nika_kernel_ai::harness::HarnessImageRequest::tool_call_id(&self) -> &str
@@ -1667,6 +1835,7 @@ pub nika_kernel_ai::harness::HarnessRequest::requested_profile: core::option::Op
 pub nika_kernel_ai::harness::HarnessRequest::requested_service_tier: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessRequest::stop: core::option::Option<nika_kernel_ai::harness::HarnessStop>
 pub nika_kernel_ai::harness::HarnessRequest::system: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessRequest::tool_mount: core::option::Option<nika_kernel_ai::harness::HarnessToolMount>
 impl nika_kernel_ai::harness::HarnessRequest
 pub fn nika_kernel_ai::harness::HarnessRequest::new(prompt: impl core::convert::Into<alloc::string::String>, cwd: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_announced_session(self) -> Self
@@ -1682,6 +1851,7 @@ pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_profile(self, pro
 pub fn nika_kernel_ai::harness::HarnessRequest::with_requested_service_tier(self, service_tier: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_stop(self, stop: nika_kernel_ai::harness::HarnessStop) -> Self
 pub fn nika_kernel_ai::harness::HarnessRequest::with_system(self, system: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_kernel_ai::harness::HarnessRequest::with_tool_mount(self, mount: nika_kernel_ai::harness::HarnessToolMount) -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::HarnessRequest
 pub fn nika_kernel_ai::harness::HarnessRequest::clone(&self) -> nika_kernel_ai::harness::HarnessRequest
 impl core::cmp::PartialEq for nika_kernel_ai::harness::HarnessRequest
@@ -1941,6 +2111,46 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessToolCall
 pub fn nika_kernel_ai::harness::HarnessToolCall::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessToolCall where T: 'static
 pub fn nika_kernel_ai::harness::HarnessToolCall::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessToolMount
+pub nika_kernel_ai::harness::HarnessToolMount::server: alloc::string::String
+pub nika_kernel_ai::harness::HarnessToolMount::tools: alloc::vec::Vec<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessToolMount::url: alloc::string::String
+impl nika_kernel_ai::harness::HarnessToolMount
+pub fn nika_kernel_ai::harness::HarnessToolMount::bearer(&self) -> &str
+pub fn nika_kernel_ai::harness::HarnessToolMount::new(server: impl core::convert::Into<alloc::string::String>, tools: alloc::vec::Vec<alloc::string::String>, url: impl core::convert::Into<alloc::string::String>, bearer: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_kernel_ai::harness::HarnessToolMount
+pub fn nika_kernel_ai::harness::HarnessToolMount::clone(&self) -> nika_kernel_ai::harness::HarnessToolMount
+impl core::cmp::Eq for nika_kernel_ai::harness::HarnessToolMount
+impl core::cmp::PartialEq for nika_kernel_ai::harness::HarnessToolMount
+pub fn nika_kernel_ai::harness::HarnessToolMount::eq(&self, other: &nika_kernel_ai::harness::HarnessToolMount) -> bool
+impl core::fmt::Debug for nika_kernel_ai::harness::HarnessToolMount
+pub fn nika_kernel_ai::harness::HarnessToolMount::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::harness::HarnessToolMount
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::harness::HarnessToolMount
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::harness::HarnessToolMount where U: core::convert::From<T>
+pub fn nika_kernel_ai::harness::HarnessToolMount::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::harness::HarnessToolMount where U: core::convert::Into<T>
+pub type nika_kernel_ai::harness::HarnessToolMount::Error = core::convert::Infallible
+pub fn nika_kernel_ai::harness::HarnessToolMount::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::harness::HarnessToolMount where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::harness::HarnessToolMount::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::harness::HarnessToolMount::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::harness::HarnessToolMount where T: core::clone::Clone
+pub type nika_kernel_ai::harness::HarnessToolMount::Owned = T
+pub fn nika_kernel_ai::harness::HarnessToolMount::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::harness::HarnessToolMount::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::harness::HarnessToolMount where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessToolMount::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::harness::HarnessToolMount where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessToolMount::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::harness::HarnessToolMount where T: ?core::marker::Sized
+pub fn nika_kernel_ai::harness::HarnessToolMount::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::harness::HarnessToolMount where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::harness::HarnessToolMount::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::harness::HarnessToolMount
+pub fn nika_kernel_ai::harness::HarnessToolMount::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessToolMount where T: 'static
+pub fn nika_kernel_ai::harness::HarnessToolMount::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::ImageReferences
 impl nika_kernel_ai::harness::ImageReferences
 pub const nika_kernel_ai::harness::ImageReferences::MAX_JUDGED: usize
@@ -2014,6 +2224,9 @@ impl<T> core::convert::From<T> for nika_kernel_ai::harness::PermissionReply
 pub fn nika_kernel_ai::harness::PermissionReply::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::PermissionReply where T: 'static
 pub fn nika_kernel_ai::harness::PermissionReply::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_kernel_ai::harness::DRAW_MAX_REFERENCES: usize
+pub const nika_kernel_ai::harness::DRAW_SERVER_PREFIX: &str
+pub const nika_kernel_ai::harness::DRAW_TOOL: &str
 pub trait nika_kernel_ai::harness::AgentBackend: core::marker::Send + core::marker::Sync
 pub async fn nika_kernel_ai::harness::AgentBackend::run_agent(&self, request: nika_kernel_ai::harness::HarnessRequest) -> core::result::Result<nika_kernel_ai::harness::HarnessEventStream, nika_kernel_ai::harness::HarnessError>
 impl<TraitVariantBlanketType: nika_kernel_ai::harness::AgentBackendDyn> nika_kernel_ai::harness::AgentBackend for TraitVariantBlanketType
@@ -2024,6 +2237,9 @@ pub trait nika_kernel_ai::harness::DynAgentBackend: core::marker::Send + core::m
 pub fn nika_kernel_ai::harness::DynAgentBackend::run_agent_boxed(&self, request: nika_kernel_ai::harness::HarnessRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<nika_kernel_ai::harness::HarnessEventStream, nika_kernel_ai::harness::HarnessError>> + core::marker::Send + '_)>>
 impl<B: nika_kernel_ai::harness::AgentBackendDyn + core::marker::Sync> nika_kernel_ai::harness::DynAgentBackend for B
 pub fn B::run_agent_boxed(&self, request: nika_kernel_ai::harness::HarnessRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<nika_kernel_ai::harness::HarnessEventStream, nika_kernel_ai::harness::HarnessError>> + core::marker::Send + '_)>>
+pub trait nika_kernel_ai::harness::EngineToolServer: core::marker::Send + core::marker::Sync
+pub fn nika_kernel_ai::harness::EngineToolServer::open(&self, session_dir: &std::path::Path) -> core::result::Result<nika_kernel_ai::harness::EngineToolSession, nika_kernel_ai::harness::HarnessError>
+pub type nika_kernel_ai::harness::DrawCallStream = core::pin::Pin<alloc::boxed::Box<(dyn futures_core::stream::Stream<Item = nika_kernel_ai::harness::DrawCall> + core::marker::Send + core::marker::Sync)>>
 pub type nika_kernel_ai::harness::HarnessEventStream = core::pin::Pin<alloc::boxed::Box<(dyn futures_core::stream::Stream<Item = core::result::Result<nika_kernel_ai::harness::HarnessEvent, nika_kernel_ai::harness::HarnessError>> + core::marker::Send)>>
 pub mod nika_kernel_ai::memory
 pub use nika_kernel_ai::memory::MemoryDirective

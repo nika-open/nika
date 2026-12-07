@@ -61,16 +61,16 @@ const KEYS: [&str; 15] = [
 fn understood(key: &str, value: &Value) -> bool {
     let within = |max: usize| (value.as_str()).is_some_and(|text| text.len() <= max);
     match key {
-        "schema" => value.as_str() == Some(HarnessImageRequest::SCHEMA),
-        "source" => value.as_str() == Some("harness_reported"),
         "tool_call_id" => within(HarnessToolCall::MAX_ID_BYTES),
         "prompt" => within(HarnessImageRequest::MAX_PROMPT_BYTES),
-        // Their words are judged together (`readable`): the role is its recognizer's.
-        "recognizer" | "prompt_role" => value.is_string(),
+        // Their words are judged together (`readable`): the role and the source are the
+        // recognizer's (`engine_served` for `nika.draw` alone, `harness_reported` otherwise),
+        // and so is the version (`@3` for `nika.draw` alone).
+        "schema" | "recognizer" | "prompt_role" | "source" => value.is_string(),
         "prompt_bytes" | "matched_prefix_bytes" | "references_more" | "references_outside" => {
             value.is_u64() || value.is_null()
         }
-        "prompt_cut" | "in_sent_prompt" | "verbatim" => value.is_boolean(),
+        "prompt_cut" | "in_sent_prompt" | "verbatim" | "request_sent" => value.is_boolean(),
         "references" => value.is_null() || value.as_array().is_some_and(|paths| listed(paths)),
         "status" => (value.as_str()).is_some_and(|word| ToolCallStatus::parse(word).is_some()),
         _ => false,
@@ -85,10 +85,11 @@ fn listed(paths: &[Value]) -> bool {
         })
 }
 
-/// Whether `record` is one the kernel writes: exactly the spec's keys, each understood, the role
-/// its recognizer's, a text the bound cut ending with the bound's marker, a matched prefix there
-/// exactly when a size is and no longer than it, and the references with both their counts, all
-/// three or none, from a recognizer that reads them.
+/// Whether `record` is one the kernel writes: exactly the spec's keys of its version (a
+/// `nika.draw` record `@3` with `request_sent`, any other `@2`), each understood, the role
+/// and the source its recognizer's, a text the bound cut ending with the bound's marker, a
+/// matched prefix there exactly when a size is and no longer than it, and the references with
+/// both their counts, all three or none, from a recognizer that reads them.
 fn readable(record: &Map<String, Value>) -> bool {
     let word = |key: &str| record.get(key).and_then(Value::as_str);
     let size = |key: &str| record.get(key).and_then(Value::as_u64);
@@ -109,11 +110,21 @@ fn readable(record: &Map<String, Value>) -> bool {
         references.iter().all(|key| !null(key))
             && recognizer.is_some_and(ImageRequestRecognizer::reads_references)
     };
-    record.len() == KEYS.len()
+    // A `nika.draw` record is `@3`, its keys and `request_sent`; any other one `@2`.
+    let served = matches!(recognizer, Some(ImageRequestRecognizer::NikaDraw));
+    let (schema, keys) = if served {
+        (HarnessImageRequest::SERVED_SCHEMA, KEYS.len() + 1)
+    } else {
+        (HarnessImageRequest::SCHEMA, KEYS.len())
+    };
+    record.len() == keys
         && KEYS.iter().all(|key| record.contains_key(*key))
+        && (!served || record.contains_key("request_sent"))
+        && word("schema") == Some(schema)
         && record.iter().all(|(key, value)| understood(key, value))
         && role.is_some()
         && word("prompt_role") == role
+        && word("source") == recognizer.map(ImageRequestRecognizer::source)
         && (!cut || word("prompt").is_some_and(|text| text.ends_with(marker)))
         && matched
         && reported

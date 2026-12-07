@@ -341,6 +341,44 @@ pub unsafe fn nika_types::access::RejectionLayer::clone_to_uninit(&self, dest: *
 impl<T> core::convert::From<T> for nika_types::access::RejectionLayer
 pub fn nika_types::access::RejectionLayer::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::RejectionLayer where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_types::access::SeatImageChannel
+pub nika_types::access::SeatImageChannel::SessionBytes
+pub nika_types::access::SeatImageChannel::SessionFolder
+impl nika_types::access::SeatImageChannel
+pub const fn nika_types::access::SeatImageChannel::describe(self) -> &'static str
+impl core::clone::Clone for nika_types::access::SeatImageChannel
+pub fn nika_types::access::SeatImageChannel::clone(&self) -> nika_types::access::SeatImageChannel
+impl core::cmp::Eq for nika_types::access::SeatImageChannel
+impl core::cmp::PartialEq for nika_types::access::SeatImageChannel
+pub fn nika_types::access::SeatImageChannel::eq(&self, other: &nika_types::access::SeatImageChannel) -> bool
+impl core::fmt::Debug for nika_types::access::SeatImageChannel
+pub fn nika_types::access::SeatImageChannel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::SeatImageChannel
+pub fn nika_types::access::SeatImageChannel::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::SeatImageChannel
+impl core::marker::StructuralPartialEq for nika_types::access::SeatImageChannel
+impl<T, U> core::convert::Into<U> for nika_types::access::SeatImageChannel where U: core::convert::From<T>
+pub fn nika_types::access::SeatImageChannel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::SeatImageChannel where U: core::convert::Into<T>
+pub type nika_types::access::SeatImageChannel::Error = core::convert::Infallible
+pub fn nika_types::access::SeatImageChannel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::SeatImageChannel where U: core::convert::TryFrom<T>
+pub type nika_types::access::SeatImageChannel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::SeatImageChannel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::SeatImageChannel where T: core::clone::Clone
+pub type nika_types::access::SeatImageChannel::Owned = T
+pub fn nika_types::access::SeatImageChannel::clone_into(&self, target: &mut T)
+pub fn nika_types::access::SeatImageChannel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::SeatImageChannel where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::SeatImageChannel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::SeatImageChannel where T: ?core::marker::Sized
+pub fn nika_types::access::SeatImageChannel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::SeatImageChannel where T: ?core::marker::Sized
+pub fn nika_types::access::SeatImageChannel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::SeatImageChannel where T: core::clone::Clone
+pub unsafe fn nika_types::access::SeatImageChannel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::SeatImageChannel
+pub fn nika_types::access::SeatImageChannel::from(t: T) -> T
 #[non_exhaustive] pub enum nika_types::access::SeatReadiness
 pub nika_types::access::SeatReadiness::Installed
 pub nika_types::access::SeatReadiness::Proven
@@ -849,7 +887,9 @@ pub nika_types::access::HarnessRuntime::acp_bin: &'static str
 pub nika_types::access::HarnessRuntime::detect_bin: &'static str
 pub nika_types::access::HarnessRuntime::display: &'static str
 pub nika_types::access::HarnessRuntime::id: &'static str
+pub nika_types::access::HarnessRuntime::image_channel: core::option::Option<nika_types::access::SeatImageChannel>
 pub nika_types::access::HarnessRuntime::not_installed: &'static str
+pub nika_types::access::HarnessRuntime::serves_engine_tools: bool
 impl nika_types::access::HarnessRuntime
 pub const nika_types::access::HarnessRuntime::ALL: [Self; 9]
 pub const nika_types::access::HarnessRuntime::ANTIGRAVITY: Self
@@ -2870,7 +2910,10 @@ impl<T> core::clone::CloneToUninit for nika_types::media::ImageInfo where T: cor
 pub unsafe fn nika_types::media::ImageInfo::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::media::ImageInfo
 pub fn nika_types::media::ImageInfo::from(t: T) -> T
+pub const nika_types::media::CONTAINED_READ_ARG: &str
+pub const nika_types::media::ENGINE_DRAW_ARG: &str
 pub const nika_types::media::IMAGE_MAX_BYTES: u64
+pub const nika_types::media::IMAGE_PROVIDERS: &[&str]
 pub const nika_types::media::VISION_MAX_ENTRIES: usize
 pub const nika_types::media::VISION_MAX_TOTAL_BYTES: u64
 pub fn nika_types::media::sniff(bytes: &[u8]) -> core::option::Option<nika_types::media::ImageInfo>

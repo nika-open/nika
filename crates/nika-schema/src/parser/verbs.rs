@@ -9,11 +9,14 @@
 //! strict mode rejects unknowns (`02-verbs.md` §forward-compat).
 
 use marked_yaml::types::{MarkedMappingNode, MarkedScalarNode};
+// `agent.images:` and `agent.images.draw:` sub-fields (spec `02-verbs.md` §Harness images): the
+// vocabulary crate's own lists, so the editor's door and the parser never disagree.
+use nika_vocab::keys::{AGENT_IMAGES_DRAW_KEYS, AGENT_IMAGES_KEYS};
 
 use crate::error::SchemaError;
 use crate::raw::{
-    ProjectFileRef, RawAction, RawAgentAction, RawAgentImages, RawCommand, RawExecAction,
-    RawInferAction, RawInvokeAction, Thinking, VisionInput,
+    DRAW_MAX_IMAGES, ProjectFileRef, RawAction, RawAgentAction, RawAgentDraw, RawAgentImages,
+    RawCommand, RawExecAction, RawInferAction, RawInvokeAction, Thinking, VisionInput,
 };
 use crate::source::Spanned;
 use crate::types::{CaptureMode, DecodeMode};
@@ -68,8 +71,10 @@ pub(crate) const AGENT_KEYS: &[&str] = &[
 /// images): 1 to 8.
 const AGENT_VISION_MAX: usize = nika_types::media::VISION_MAX_ENTRIES;
 
-/// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images).
-pub(crate) const AGENT_IMAGES_KEYS: &[&str] = &["save"];
+/// The providers an `images.draw` model may name: those `nika:image_generate` takes (spec
+/// `02-verbs.md` §Harness images · its `provider` closed set in stdlib §`image_generate`), the
+/// one list the builtin's static argument check and its runtime parser read too.
+const DRAW_PROVIDERS: &[&str] = nika_types::media::IMAGE_PROVIDERS;
 
 /// `thinking:` sub-fields (spec `02-verbs.md` · `{ enabled, budget_tokens }`).
 pub(crate) const THINKING_KEYS: &[&str] = &["enabled", "budget_tokens"];
@@ -360,8 +365,9 @@ fn parse_agent_vision(
     Ok(entries)
 }
 
-/// `images:` — `{ save?: <path> }` (spec `02-verbs.md` §Harness images). A mapping with
-/// `save:` only: any other key (a path the application reports, say) is unknown and refused.
+/// `images:` — `{ save?: <path>, draw?: { model, max? } }` (spec `02-verbs.md` §Harness
+/// images). A mapping with `save:` and `draw:` only: any other key (a path the application
+/// reports, say) is unknown and refused.
 fn parse_agent_images(
     cx: &Cx<'_>,
     body: &MarkedMappingNode,
@@ -390,8 +396,92 @@ fn parse_agent_images(
             span: cx.span(at),
         });
     }
-    let images = save.map_or_else(RawAgentImages::new, RawAgentImages::saved_at);
+    let mut images = save.map_or_else(RawAgentImages::new, RawAgentImages::saved_at);
+    if let Some(draw) = parse_images_draw(cx, map)? {
+        images = images.with_draw(draw);
+    }
     Ok(Some(Spanned::new(images, cx.span_or_zero(node.span()))))
+}
+
+/// `images.draw:` — `{ model: "<provider>/<model>", max?: 1..=4 }` (spec `02-verbs.md`
+/// §Harness images). Refused here, before any judgment: a `draw:` that is not a mapping, any
+/// key but `model:` and `max:`, a missing `model:`, a model that is a template (`check` prices
+/// the draw from it before the run), a model that is not `<provider>/<model>` with a provider
+/// `nika:image_generate` takes, and a `max:` that is not an integer from 1 to 4.
+fn parse_images_draw(
+    cx: &Cx<'_>,
+    images: &MarkedMappingNode,
+) -> Result<Option<Spanned<RawAgentDraw>>, SchemaError> {
+    let Some(node) = images.get_node("draw") else {
+        return Ok(None);
+    };
+    let Some(map) = node.as_mapping() else {
+        return Err(SchemaError::Validation {
+            message: "`images.draw` must be a mapping `{ model: \"<provider>/<model>\", max: \
+                      <1-4> }`"
+                .to_owned(),
+            span: cx.span(node.span()),
+        });
+    };
+    cx.check_unknown_keys(map, AGENT_IMAGES_DRAW_KEYS, "`agent.images.draw:`")?;
+    let model = cx.require_scalar(map, "model", "images.draw")?;
+    validate_draw_model(&model)?;
+    let mut draw = RawAgentDraw::new(model);
+    if let Some(max) = map.get_node("max") {
+        let value = max
+            .as_scalar()
+            .and_then(MarkedScalarNode::as_u32)
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| (1..=DRAW_MAX_IMAGES).contains(n))
+            .ok_or_else(|| SchemaError::Validation {
+                message: format!(
+                    "`images.draw.max` must be an integer from 1 to {DRAW_MAX_IMAGES}: a save \
+                     names at most {DRAW_MAX_IMAGES} files"
+                ),
+                span: cx.span(max.span()),
+            })?;
+        draw = draw.with_max(Spanned::new(value, cx.span_or_zero(max.span())));
+    }
+    Ok(Some(Spanned::new(draw, cx.span_or_zero(node.span()))))
+}
+
+/// The model of an `images.draw`: a literal `<provider>/<model>` whose provider
+/// `nika:image_generate` takes and whose model part is not empty and holds no whitespace and
+/// no `$` (the workflow schema's pattern). A template is refused first, with its own reason.
+fn validate_draw_model(model: &Spanned<String>) -> Result<(), SchemaError> {
+    let text = model.value.as_str();
+    let refuse = |message: String| SchemaError::Validation {
+        message,
+        span: Some(model.span),
+    };
+    if text.contains("${{") {
+        return Err(refuse(
+            "`images.draw.model` is a literal, never `${{ }}`: `nika check` prices the draw \
+             from it before the run"
+                .to_owned(),
+        ));
+    }
+    let set = DRAW_PROVIDERS.join(" · ");
+    let Some((provider, name)) = text.split_once('/') else {
+        return Err(refuse(format!(
+            "`images.draw.model` must be `<provider>/<model>` with a provider \
+             `nika:image_generate` takes ({set})"
+        )));
+    };
+    if !DRAW_PROVIDERS.contains(&provider) {
+        return Err(refuse(format!(
+            "`images.draw.model` names a provider `nika:image_generate` does not take — the \
+             set is {set}"
+        )));
+    }
+    if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c == '$') {
+        return Err(refuse(
+            "`images.draw.model` must name a model after its provider, with no whitespace \
+             and no `$`"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 // ── Field helpers ───────────────────────────────────────────────────
@@ -1626,3 +1716,6 @@ mod argv_command {
 
 #[cfg(test)]
 mod agent_vision_tests;
+
+#[cfg(test)]
+mod agent_draw_tests;

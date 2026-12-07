@@ -866,6 +866,22 @@ outputs** (no base64 in `tasks.X.output`, logs, or traces · normative).
 | `timeout_ms` | per-request deadline · default 180000 (local: 300000 — CPU renders run minutes) · 1000..=600000 |
 | `debug` | echo the sanitized raw provider response (base64 payloads STRIPPED · headers never included) |
 
+**The engine's own call (normative)** · when the engine serves the image
+tool of an `agent:` task's `images.draw`
+([02 §Harness images](../spec/02-verbs.md#harness-images--images-normative)),
+it calls this builtin itself, with an argument that only the engine gives.
+Such a call names no `output_dir`, takes no `save` and no `manifest`,
+writes no file and no manifest, and gives its references as the bytes the
+engine already read, never as paths (`edit` mode when it has some). Its
+value holds each image's bytes as base64 text beside its `mime_type`,
+`size_bytes` and `sha256`, and no `path`, `filename`, `output_dir` or
+`manifest_path`; `cost_usd` and its `cost_basis` read as above. That
+value is the engine's alone: its base64 text never reaches a trace frame
+(02 §Harness images). A call
+that carries that argument and is not the engine's own (a workflow's
+`invoke:`, a model's tool call) is refused as a call with invalid
+arguments (`NIKA-BUILTIN-IMAGE_GENERATE-001`), before any request.
+
 **Filenames (normative grammar)** ·
 `{stem}-{provider}-{modelslug}-{index}-{sha8}.{ext}` · every component
 sanitized to `[a-z0-9._-]` with no separators; name collisions probe

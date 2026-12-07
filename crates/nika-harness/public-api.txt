@@ -2614,6 +2614,45 @@ impl<T> nika_error::traits::AsAny for nika_harness::conversation::ConversationSe
 pub fn nika_harness::conversation::ConversationSetup::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_harness::conversation::ConversationSetup
 pub type nika_harness::conversation::ConversationSetup::Output = T
+pub struct nika_harness::DrawServer
+impl nika_harness::DrawServer
+pub const fn nika_harness::DrawServer::new() -> Self
+impl core::clone::Clone for nika_harness::DrawServer
+pub fn nika_harness::DrawServer::clone(&self) -> nika_harness::DrawServer
+impl core::default::Default for nika_harness::DrawServer
+pub fn nika_harness::DrawServer::default() -> nika_harness::DrawServer
+impl core::fmt::Debug for nika_harness::DrawServer
+pub fn nika_harness::DrawServer::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_harness::DrawServer
+impl nika_kernel_ai::harness::engine_tool::EngineToolServer for nika_harness::DrawServer
+pub fn nika_harness::DrawServer::open(&self, session_dir: &std::path::Path) -> core::result::Result<nika_kernel_ai::harness::engine_tool::EngineToolSession, nika_kernel_ai::harness::HarnessError>
+impl<D> owo_colors::OwoColorize for nika_harness::DrawServer
+impl<T, U> core::convert::Into<U> for nika_harness::DrawServer where U: core::convert::From<T>
+pub fn nika_harness::DrawServer::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_harness::DrawServer where U: core::convert::Into<T>
+pub type nika_harness::DrawServer::Error = core::convert::Infallible
+pub fn nika_harness::DrawServer::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_harness::DrawServer where U: core::convert::TryFrom<T>
+pub type nika_harness::DrawServer::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_harness::DrawServer::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_harness::DrawServer where T: core::clone::Clone
+pub type nika_harness::DrawServer::Owned = T
+pub fn nika_harness::DrawServer::clone_into(&self, target: &mut T)
+pub fn nika_harness::DrawServer::to_owned(&self) -> T
+impl<T> core::any::Any for nika_harness::DrawServer where T: 'static + ?core::marker::Sized
+pub fn nika_harness::DrawServer::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_harness::DrawServer where T: ?core::marker::Sized
+pub fn nika_harness::DrawServer::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_harness::DrawServer where T: ?core::marker::Sized
+pub fn nika_harness::DrawServer::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_harness::DrawServer where T: core::clone::Clone
+pub unsafe fn nika_harness::DrawServer::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_harness::DrawServer
+pub fn nika_harness::DrawServer::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_harness::DrawServer where T: 'static
+pub fn nika_harness::DrawServer::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_harness::DrawServer
+pub type nika_harness::DrawServer::Output = T
 #[non_exhaustive] pub struct nika_harness::HarnessAdapter
 pub nika_harness::HarnessAdapter::args: alloc::vec::Vec<alloc::string::String>
 pub nika_harness::HarnessAdapter::command: alloc::string::String

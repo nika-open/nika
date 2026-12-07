@@ -310,8 +310,11 @@ fn codex_row() -> Result<AdapterRow, HarnessError> {
     Ok(AdapterRow {
         // The maintained adapter is `@agentclientprotocol/codex-acp` (1.13.0 measured
         // 2026-09-22: `agentInfo.name` → `@agentclientprotocol/codex-acp`, auth methods
-        // api-key · chat-gpt, models gpt-6-astra[…]); the `@zed-industries/codex-acp`
-        // package (0.16.0, same bin name, answers `codex-acp`) is deprecated on npm and
+        // api-key · chat-gpt, models gpt-6-astra[…]; 1.13.1 with codex-cli 0.174.0
+        // measured 2026-12-05: one generated image arrives as an ACP image block of the
+        // `Image generation` call, and the CLI keeps its own copy in a folder per
+        // session, outside the project, which the engine never reads); the
+        // `@zed-industries/codex-acp` package (0.16.0, same bin name, answers `codex-acp`) is deprecated on npm and
         // still accepted by the pin. `npm i -g` puts the bin on PATH (the npx-on-the-spec
         // form does NOT link these packages' bins — measured 2026-08-07). No working
         // version flag — the probe is the initialize self-report. The 0.16.0 model
@@ -514,6 +517,25 @@ mod tests {
             .find(|row| row.adapter.id == "codex")
             .expect("codex ships");
         assert_eq!(codex.adapter.session_image_folder, None);
+    }
+
+    /// Spec 02 §Harness images `draw:` · the static registry `check` reads
+    /// (`HarnessRuntime::image_channel`) names a session folder exactly where this registry
+    /// reads one, so a draw refused at check is the draw this client would have had to serve
+    /// beside the folder.
+    #[test]
+    fn the_static_image_channel_names_the_session_folder_this_registry_reads() {
+        use nika_types::access::{HarnessRuntime, SeatImageChannel};
+        let rows = registry_with(&no_env).expect("loads");
+        for row in &rows {
+            let runtime = HarnessRuntime::lookup(&row.adapter.id).expect("a shipped seat");
+            assert_eq!(
+                row.adapter.session_image_folder.is_some(),
+                runtime.image_channel == Some(SeatImageChannel::SessionFolder),
+                "{}",
+                row.adapter.id
+            );
+        }
     }
 
     #[test]

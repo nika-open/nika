@@ -308,6 +308,28 @@ fn an_images_save_infers_every_path_it_can_write() {
     assert_round_trips_clean(yaml);
 }
 
+/// Spec 02 §Harness images `draw:` · the engine's image tool runs `nika:image_generate`, so the
+/// inferred boundary grants that id beside the save's files, and re-checks clean.
+#[test]
+fn an_images_draw_infers_the_image_generate_tool() {
+    let yaml = "nika: w\ntasks:\n  banner:\n    agent:\n      prompt: draw\n      images:\n        draw: { model: \"openai/gpt-image-2\", max: 2 }\n        save: ./out/a.png\n";
+    let r = infer_of(yaml);
+    assert_eq!(
+        r.permits.tools.as_deref(),
+        Some(["nika:image_generate".to_owned()].as_slice())
+    );
+    let fs = r.permits.fs.as_ref().expect("fs");
+    assert_eq!(fs.write.len(), 4, "{:?}", fs.write);
+    assert_round_trips_clean(yaml);
+    let without =
+        infer_of("nika: w\ntasks:\n  banner:\n    agent:\n      prompt: draw\n      images: {}\n");
+    assert!(
+        without.permits.tools.is_none(),
+        "no draw, no tool: {:?}",
+        without.permits.tools
+    );
+}
+
 /// A rendered save cannot be pinned: the fs face is named partial and the note names the
 /// task, never an empty write set presented as the answer (nor « pure compute »).
 #[test]

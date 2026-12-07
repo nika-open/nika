@@ -74,6 +74,21 @@ pub(crate) enum Provider {
 }
 
 impl Provider {
+    /// Every provider, in the order of [`nika_types::media::IMAGE_PROVIDERS`] (a test pins
+    /// that their ids are that list, its one engine copy).
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Local,
+        Self::Openai,
+        Self::Gemini,
+        Self::Xai,
+        Self::Mock,
+    ];
+
+    /// The provider whose id is `id`, among those `nika:image_generate` takes.
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| provider.id() == id)
+    }
+
     /// The canonical lowercase id (output + filenames + manifest).
     pub(crate) const fn id(self) -> &'static str {
         match self {

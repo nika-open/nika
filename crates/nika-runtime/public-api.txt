@@ -40,6 +40,61 @@ pub use nika_runtime::scope_to_task
 pub use nika_runtime::source_is_runtime_resolvable
 pub mod nika_runtime::approval
 pub mod nika_runtime::approval::standing
+#[non_exhaustive] pub enum nika_runtime::approval::standing::StandingAdmission
+#[non_exhaustive] pub nika_runtime::approval::standing::StandingAdmission::Bound
+pub nika_runtime::approval::standing::StandingAdmission::Bound::inventory: alloc::string::String
+pub nika_runtime::approval::standing::StandingAdmission::Bound::workflow: alloc::string::String
+pub nika_runtime::approval::standing::StandingAdmission::Bound::world: alloc::string::String
+pub nika_runtime::approval::standing::StandingAdmission::Unavailable(alloc::string::String)
+impl nika_runtime::approval::standing::StandingAdmission
+pub fn nika_runtime::approval::standing::StandingAdmission::bound(world: impl core::convert::Into<alloc::string::String>, inventory: impl core::convert::Into<alloc::string::String>, workflow: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_runtime::approval::standing::StandingAdmission::unavailable(why: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_runtime::approval::standing::StandingAdmission
+pub fn nika_runtime::approval::standing::StandingAdmission::clone(&self) -> nika_runtime::approval::standing::StandingAdmission
+impl core::cmp::Eq for nika_runtime::approval::standing::StandingAdmission
+impl core::cmp::PartialEq for nika_runtime::approval::standing::StandingAdmission
+pub fn nika_runtime::approval::standing::StandingAdmission::eq(&self, other: &nika_runtime::approval::standing::StandingAdmission) -> bool
+impl core::fmt::Debug for nika_runtime::approval::standing::StandingAdmission
+pub fn nika_runtime::approval::standing::StandingAdmission::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::approval::standing::StandingAdmission
+impl<D> owo_colors::OwoColorize for nika_runtime::approval::standing::StandingAdmission
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::standing::StandingAdmission where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::standing::StandingAdmission where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::From<T>
+pub fn nika_runtime::approval::standing::StandingAdmission::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::Into<T>
+pub type nika_runtime::approval::standing::StandingAdmission::Error = core::convert::Infallible
+pub fn nika_runtime::approval::standing::StandingAdmission::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::TryFrom<T>
+pub type nika_runtime::approval::standing::StandingAdmission::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::approval::standing::StandingAdmission::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
+pub type nika_runtime::approval::standing::StandingAdmission::Owned = T
+pub fn nika_runtime::approval::standing::StandingAdmission::clone_into(&self, target: &mut T)
+pub fn nika_runtime::approval::standing::StandingAdmission::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::approval::standing::StandingAdmission where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
+pub unsafe fn nika_runtime::approval::standing::StandingAdmission::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::approval::standing::StandingAdmission
+pub fn nika_runtime::approval::standing::StandingAdmission::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
+pub fn nika_runtime::approval::standing::StandingAdmission::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::approval::standing::StandingAdmission where T: 'static
+pub fn nika_runtime::approval::standing::StandingAdmission::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
+pub fn nika_runtime::approval::standing::StandingAdmission::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::approval::standing::StandingAdmission::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::approval::standing::StandingAdmission
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing::StandingAdmission
+impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingAdmission
+pub type nika_runtime::approval::standing::StandingAdmission::Output = T
 #[non_exhaustive] pub struct nika_runtime::approval::standing::StandingConsent
 impl nika_runtime::approval::standing::StandingConsent
 pub fn nika_runtime::approval::standing::StandingConsent::new(lookup: nika_runtime::approval::standing::StandingLookup) -> Self
@@ -186,6 +241,7 @@ impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing
 impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingQuery
 pub type nika_runtime::approval::standing::StandingQuery::Output = T
 pub const nika_runtime::approval::standing::SOURCE: &str
+pub fn nika_runtime::approval::standing::has_standing_gate(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
 pub type nika_runtime::approval::standing::StandingLookup = alloc::sync::Arc<(dyn core::ops::function::Fn(&nika_runtime::approval::standing::StandingQuery) -> core::option::Option<nika_runtime::approval::standing::StandingHit> + core::marker::Send + core::marker::Sync)>
 #[non_exhaustive] pub enum nika_runtime::approval::ApprovalDecision
 pub nika_runtime::approval::ApprovalDecision::Allow
@@ -758,6 +814,7 @@ pub fn nika_runtime::compose::fs_boundary_of(wf: &nika_schema::raw::workflow::Ra
 pub fn nika_runtime::compose::fs_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_builtin::permits::FsBoundary
 pub fn nika_runtime::compose::net_boundary_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_http::NetBoundary
 pub fn nika_runtime::compose::net_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_http::NetBoundary
+pub fn nika_runtime::compose::operator_identity() -> alloc::string::String
 pub fn nika_runtime::compose::production_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::ProdRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_runtime::compose::production_runtime_with_emitter(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>, emitter: nika_runtime::compose::StderrEmitter, sandbox_root: std::path::PathBuf, host_config: core::option::Option<nika_runtime::config::RuntimeConfig>) -> core::result::Result<nika_runtime::compose::ProdRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_runtime::compose::provider_http() -> core::result::Result<nika_http::ReqwestHttp, nika_kernel_core::io::http::HttpError>
@@ -777,6 +834,7 @@ pub nika_runtime::config::RuntimeConfig::sandbox_backend: core::option::Option<a
 pub nika_runtime::config::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::config::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::config::RuntimeConfig::sandbox_waived: bool
+pub nika_runtime::config::RuntimeConfig::standing_admission: core::option::Option<nika_runtime::approval::standing::StandingAdmission>
 pub nika_runtime::config::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::config::RuntimeConfig::wave_parallelism: core::option::Option<core::num::nonzero::NonZeroUsize>
 pub nika_runtime::config::RuntimeConfig::write_origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>
@@ -791,6 +849,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime::approval::standing::StandingAdmission) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_write_origins(self, origins: alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>) -> Self
 impl core::clone::Clone for nika_runtime::config::RuntimeConfig
@@ -1032,6 +1091,7 @@ pub type nika_runtime::guard_ledger::SealKind::Output = T
 #[non_exhaustive] pub struct nika_runtime::guard_ledger::GuardFolder
 impl nika_runtime::guard_ledger::GuardFolder
 pub fn nika_runtime::guard_ledger::GuardFolder::approved<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardFolder::existing_standing_key(&self) -> core::result::Result<core::option::Option<[u8; 32]>, nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::lock(&self) -> core::result::Result<nika_runtime::guard_ledger::GuardLock, nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::path(&self) -> &std::path::Path
 pub fn nika_runtime::guard_ledger::GuardFolder::private(&self) -> core::result::Result<(), nika_runtime::guard_ledger::LedgerError>
@@ -1850,6 +1910,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_skills(self, skills: alloc:
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256(self, hex: alloc::string::String) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256_lf(self, hex: alloc::string::String) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_standing(self, standing: core::option::Option<nika_runtime::approval::standing::StandingConsent>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_terminal_answer(self, terminal: bool) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_value_bound(self, bound: alloc::sync::Arc<nika_dataflow::bound::ValueBound>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_var_overrides(self, overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_withheld(self, stores: nika_runtime::connections::WithheldStores) -> Self
@@ -1926,6 +1987,7 @@ pub nika_runtime::RuntimeConfig::sandbox_backend: core::option::Option<alloc::st
 pub nika_runtime::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::RuntimeConfig::sandbox_waived: bool
+pub nika_runtime::RuntimeConfig::standing_admission: core::option::Option<nika_runtime::approval::standing::StandingAdmission>
 pub nika_runtime::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::RuntimeConfig::wave_parallelism: core::option::Option<core::num::nonzero::NonZeroUsize>
 pub nika_runtime::RuntimeConfig::write_origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>
@@ -1940,6 +2002,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime::approval::standing::StandingAdmission) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_write_origins(self, origins: alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>) -> Self
 impl core::clone::Clone for nika_runtime::config::RuntimeConfig

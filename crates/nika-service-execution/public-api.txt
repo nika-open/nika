@@ -1207,6 +1207,7 @@ pub fn nika_service_execution::AuthorizedRuntime::with_resume_plan(self, plan: n
 pub fn nika_service_execution::AuthorizedRuntime::with_resume_unverified(self, unverified: core::option::Option<nika_runtime::resume::ResumeUnverified>) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_resumed_from(self, resumed_from: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_run_facts(self, facts: nika_runtime::run_facts::RunFacts) -> Self
+pub fn nika_service_execution::AuthorizedRuntime::with_terminal_answer(self, terminal: bool) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_var_overrides(self, overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 impl core::fmt::Debug for nika_service_execution::AuthorizedRuntime
 pub fn nika_service_execution::AuthorizedRuntime::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -1581,10 +1582,12 @@ pub const fn nika_service_execution::ServiceExecutionDriver::report(&self) -> &n
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>) -> nika_providers::plan::ExecutionAccessPlan
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan_over(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> nika_providers::plan::ExecutionAccessPlan
 pub fn nika_service_execution::ServiceExecutionDriver::root_source(&self) -> &str
+pub fn nika_service_execution::ServiceExecutionDriver::sandbox_root(&self) -> std::path::PathBuf
 pub const fn nika_service_execution::ServiceExecutionDriver::skills(&self) -> &nika_schema::skill::ResolvedSkills
 pub fn nika_service_execution::ServiceExecutionDriver::with_child_trace_factory(self, factory: alloc::sync::Arc<dyn nika_service_execution::ChildTraceFactory>) -> Self
 pub fn nika_service_execution::ServiceExecutionDriver::with_guard_home(self, home: core::option::Option<nika_runtime::guard_ledger::GuardHome>) -> Self
 pub fn nika_service_execution::ServiceExecutionDriver::with_task_scope(self, target: core::option::Option<&str>) -> core::result::Result<Self, alloc::string::String>
+pub fn nika_service_execution::ServiceExecutionDriver::withheld(&self) -> &nika_runtime::connections::WithheldStores
 pub fn nika_service_execution::ServiceExecutionDriver::withholding_around(self, roots: &[&std::path::Path]) -> Self
 pub const fn nika_service_execution::ServiceExecutionDriver::workflow(&self) -> &nika_schema::raw::workflow::RawWorkflow
 impl nika_service_execution::ServiceExecutionDriver

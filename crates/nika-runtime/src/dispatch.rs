@@ -84,7 +84,8 @@ pub(crate) struct FailedDispatch {
     pub access: Option<Box<nika_types::access::AccessPlan>>,
     /// the usage split of a BILLED-then-failed round-trip — the
     /// receipt rides `task_failed` beside the spend it explains. `None`
-    /// when the attempt never reached a provider. Boxed: cold.
+    /// when the attempt left no receipt: it reached no provider and read no
+    /// price. Boxed: cold.
     pub usage: Option<Box<crate::usage::UsageSplit>>,
     /// The typed refusal of a chosen SEAT that failed at the call (the
     /// seat · its own witness · the next ready path · the flag that pins

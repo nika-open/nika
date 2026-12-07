@@ -258,7 +258,7 @@ pub(crate) fn emit_completed(
     // …and WHY it is absent (or partial), when it is — `unknown` is
     // never masked: `local_model` · `mock_provider` · `usage_rejected` ·
     // `missing_catalog_price` · `provider_did_not_report_usage`.
-    crate::settle::push_spend_fields(&mut fields, cost_usd, cost_unpriced);
+    crate::settle::push_spend_fields(&mut fields, cost_usd, cost_unpriced, usage);
     push_access_fields(&mut fields, model, access, cost_unpriced);
     // OBS-E · a non-fatal diagnostic rides the success frame as a
     // `warning` field (the reasoning-model blank-answer footgun) · the

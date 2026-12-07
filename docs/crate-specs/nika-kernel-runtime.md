@@ -40,6 +40,11 @@ MUTATION inherited · BENCHMARKS/CANARY/PARITY N/A.
   `call_id`, `outcome` = `unknown` once sent · `not_sent`):
   `ToolResult::stopped` is the one shape of a call the run stopped waiting
   for, spec code `NIKA-CANCEL-001` (`STOPPED_CALL_CODE`), never transient.
+  Since 2026-12-07 the metadata may say the call certainly never left
+  (`ToolErrorMeta::not_sent`, set by `with_not_sent`): a tool that refused
+  it before writing its request. A cost fact, never projected into
+  `details`; it leaves the code, the retry class and the details as they
+  were.
   Since 2026-10-27 they may carry what the failed call had already billed
   (`spent`, `SpentBeforeFailure`: its priced part in whole micro-USD and
   whether a request it could not price was sent, packed in 32 bits so the

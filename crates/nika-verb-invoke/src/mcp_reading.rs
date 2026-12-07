@@ -28,17 +28,31 @@ pub struct McpPrice {
     pub source: String,
     /// The date it was read (`YYYY-MM-DD`).
     pub as_of: String,
+    /// The id of the catalog entry the price is held on, the entry the
+    /// registry binds the server to; empty for a price no catalog entry
+    /// holds (an embedder's plane), which the record of a call never names.
+    pub catalog: String,
 }
 
 impl McpPrice {
-    /// A price of `usd_per_call` read at `source` on `as_of`.
+    /// A price of `usd_per_call` read at `source` on `as_of`, held on no
+    /// catalog entry ([`Self::with_catalog`] names one).
     #[must_use]
     pub fn new(usd_per_call: f64, source: impl Into<String>, as_of: impl Into<String>) -> Self {
         Self {
             usd_per_call,
             source: source.into(),
             as_of: as_of.into(),
+            catalog: String::new(),
         }
+    }
+
+    /// The same price, held on the catalog entry `catalog` (its id): the
+    /// record of a call names it as `mcp_catalog`.
+    #[must_use]
+    pub fn with_catalog(mut self, catalog: impl Into<String>) -> Self {
+        self.catalog = catalog.into();
+        self
     }
 }
 
@@ -129,13 +143,14 @@ impl McpReading {
     }
 
     /// Whether a failed call under this reading counts what the reading
-    /// says: always when it has a figure, so a priced call is counted even
-    /// when its executor says nothing was sent (counting too much is the safe
-    /// side), otherwise unless the call certainly reached no tool
-    /// ([`VerbInvokeError::never_sent`]).
+    /// says: unless the call certainly never left
+    /// ([`VerbInvokeError::never_sent`]), whatever the reading. A call none
+    /// of whose requests was sent spends nothing, a priced one included; a
+    /// call whose request may have left counts its reading, its price or why
+    /// its spend is unknown.
     #[must_use]
     pub fn counts_failure(&self, failure: &VerbInvokeError) -> bool {
-        self.spend_usd().is_some() || !failure.never_sent()
+        !failure.never_sent()
     }
 
     /// Whether a cost cap refuses this call: every call but a local one and
@@ -238,24 +253,20 @@ mod tests {
         }
     }
 
-    /// A failed call counts its reading unless it certainly reached no tool;
-    /// a reading with a figure counts even then, so an executor that calls a
-    /// sent request unresolved never hides a price.
+    /// A failed call counts its reading unless it certainly never left, and
+    /// then counts nothing whatever the reading: a priced call none of whose
+    /// requests was sent spends nothing, as an unpriced one does.
     #[test]
-    fn a_failure_counts_its_reading_unless_it_never_left_and_has_no_figure() {
+    fn a_failure_counts_its_reading_unless_it_never_left() {
         let never_sent = VerbInvokeError::UnresolvableTool {
             tool: "mcp:s/t".to_owned(),
             detail: "no configured MCP server resolved it".to_owned(),
         };
         let failed = VerbInvokeError::tool_reported("mcp:s/t", "boom");
+        assert!(never_sent.never_sent() && !failed.never_sent());
         for reading in [
             McpReading::Priced(price(0.5)),
             McpReading::DeclaredFree(price(0.0)),
-        ] {
-            assert!(reading.counts_failure(&never_sent), "{reading}");
-            assert!(reading.counts_failure(&failed), "{reading}");
-        }
-        for reading in [
             McpReading::Local,
             McpReading::Unpriced,
             McpReading::UnpricedRemote,
@@ -265,6 +276,26 @@ mod tests {
             assert!(!reading.counts_failure(&never_sent), "{reading:?}");
             assert!(reading.counts_failure(&failed), "{reading:?}");
         }
+    }
+
+    /// A price names the catalog entry it is held on only when given one:
+    /// `new` holds it on none, `with_catalog` names the entry and changes
+    /// nothing else, so the reading and its figure stay as they were.
+    #[test]
+    fn a_price_names_its_catalog_entry_only_when_given_one() {
+        assert_eq!(price(0.004).catalog, "");
+        let bound = price(0.004).with_catalog("vendor-search");
+        assert_eq!(bound.catalog, "vendor-search");
+        assert_eq!(
+            (
+                bound.usd_per_call,
+                bound.source.as_str(),
+                bound.as_of.as_str()
+            ),
+            (0.004, "https://example.test/pricing", "2026-12-04")
+        );
+        assert_ne!(bound, price(0.004), "the entry is part of the price");
+        assert_eq!(McpReading::Priced(bound).spend_usd(), Some(0.004));
     }
 
     /// A variant is public, so a plane can build a price its reading cannot

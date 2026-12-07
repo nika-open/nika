@@ -725,7 +725,7 @@ fn settle_failed_terminal(
         ("detail", s(&detail)),
         ("duration_ms", i(duration)),
     ];
-    push_spend_fields(&mut fields, spend.0, spend.1);
+    push_spend_fields(&mut fields, spend.0, spend.1, usage);
     // a billed-then-failed frame explains its own `cost_usd`.
     crate::usage::push_usage_fields(&mut fields, usage);
     // Wave 2b · the lane that FAILED stamps the terminal like a success
@@ -781,7 +781,7 @@ fn settle_operator_cancelled(
         ("detail", s(&stopped.record.message)),
         ("duration_ms", i(duration)),
     ];
-    push_spend_fields(&mut fields, stopped.cost_usd, stopped.cost_unpriced);
+    push_spend_fields(&mut fields, stopped.cost_usd, stopped.cost_unpriced, usage);
     crate::usage::push_usage_fields(&mut fields, usage);
     emit_task::push_access_fields(
         &mut fields,
@@ -838,7 +838,7 @@ fn settle_skip_with_error(
         ("note", s("on_error · skip")),
         ("detail", s(&detail)),
     ];
-    push_spend_fields(&mut fields, spend.0, spend.1);
+    push_spend_fields(&mut fields, spend.0, spend.1, usage);
     // spec 14 law 8 · the failed child an `on_error: skip` passed over rides
     // the same typed `child` row, so its trace lives as long as its root.
     emit_task::push_child_field(&mut fields, child);
@@ -855,11 +855,14 @@ fn settle_skip_with_error(
 }
 
 /// Push the spend pair onto a frame's fields — absent stays absent
-/// (never a fake zero), the WHY rides when named.
+/// (never a fake zero), the WHY rides when named — and, beside a figure an
+/// `mcp:` call's price gave, that price's markers from the task's receipt
+/// (`usage` · `cost_basis` · `cost_as_of` · `mcp_catalog`).
 pub(crate) fn push_spend_fields(
     fields: &mut Vec<(&'static str, FieldValue)>,
     cost_usd: Option<f64>,
     cost_unpriced: Option<nika_types::cost::UnpricedReason>,
+    usage: Option<&crate::usage::UsageSplit>,
 ) {
     if let Some(c) = cost_usd {
         fields.push(("cost_usd", FieldValue::Float(c)));
@@ -867,6 +870,7 @@ pub(crate) fn push_spend_fields(
     if let Some(reason) = cost_unpriced {
         fields.push(("cost_unpriced", s(reason.as_str())));
     }
+    crate::usage::push_mcp_price_fields(fields, cost_usd, usage);
 }
 
 /// F-P6 · the binding evidence — the fired step's digests (`preview_digest`

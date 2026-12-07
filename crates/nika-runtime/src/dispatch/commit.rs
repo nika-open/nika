@@ -132,8 +132,8 @@ fn tool_spend(
 /// call): the price of a priced call and the proven zero of a declared free
 /// one, under the tool's id; a local call's spend is the operator's compute
 /// (`local_tool`) and any other call's is unknown (`missing_catalog_price`),
-/// never zero. The engine cannot always tell whether a failed call's request
-/// left, so a failed call is counted as a returned one is.
+/// never zero. A failed call is counted as a returned one is, unless it
+/// certainly never left (`McpReading::counts_failure`).
 fn mcp_spend(
     tool: &str,
     reading: &McpReading,
@@ -216,22 +216,34 @@ impl super::Dispatched {
     /// what its reading says ([`mcp_spend`]), unless its failure (`err`)
     /// already carries the engine's typed word on what it billed
     /// ([`Self::with_failure_spend`] · the same figure the call receipts debit
-    /// when its dispatch is dropped), which keeps priority, or has no figure
-    /// and certainly reached no server (`McpReading::counts_failure`).
+    /// when its dispatch is dropped), which keeps priority, or certainly never
+    /// left, which counts nothing whatever the reading
+    /// (`McpReading::counts_failure`). Unless that typed word spoke, its
+    /// price's markers ride the receipt ([`Self::with_mcp_price`]), so a
+    /// figure an earlier attempt counted is still named when this one never
+    /// left; the frame writes them beside a figure only.
     fn with_mcp_spend(
         mut self,
         tool: &str,
         reading: Option<&McpReading>,
         err: &nika_verb_invoke::VerbInvokeError,
     ) -> Self {
-        if let (Some(reading), Err(failed)) = (reading, &mut self.result)
-            && reading.counts_failure(err)
-            && failed.cost_usd.is_none()
-            && failed.cost_unpriced.is_none()
+        let Some(reading) = reading else {
+            return self;
+        };
+        let unbilled = matches!(
+            &self.result,
+            Err(failed) if failed.cost_usd.is_none() && failed.cost_unpriced.is_none()
+        );
+        if !unbilled {
+            return self;
+        }
+        if reading.counts_failure(err)
+            && let Err(failed) = &mut self.result
         {
             (failed.cost_usd, failed.cost_source, failed.cost_unpriced) = mcp_spend(tool, reading);
         }
-        self
+        self.with_mcp_price(Some(reading))
     }
 
     /// F-P6 · the gate's fail-closed refusal: the about-to-fire request
@@ -342,11 +354,11 @@ where
                         {
                             let mut rejected = super::Dispatched::template_err(&note, &err);
                             if let Err(failed) = &mut rejected.result {
-                                failed.cost_usd = cost_usd;
-                                failed.cost_source = cost_source;
-                                failed.cost_unpriced = cost_unpriced;
+                                (failed.cost_usd, failed.cost_source, failed.cost_unpriced) =
+                                    (cost_usd, cost_source, cost_unpriced);
                             }
                             return rejected
+                                .with_mcp_price(reading.as_ref())
                                 .with_commit(attestation)
                                 .with_retry_forbidden(retry_forbidden);
                         }
@@ -359,6 +371,7 @@ where
                             cost_source,
                             cost_unpriced,
                         )
+                        .with_mcp_price(reading.as_ref())
                         .with_commit(attestation)
                     }
                     Err(err) => super::Dispatched::verb_err(note, &err)
@@ -687,11 +700,22 @@ mod unpriced_tests {
     /// free, and `local_tool` or `missing_catalog_price` with no figure, never
     /// zero. A failed call is counted the same way, unless its failure carries
     /// the engine's typed word on what it billed, which keeps priority, or it
-    /// certainly reached no server and its reading has no figure.
+    /// certainly never left, which counts nothing whatever the reading. A
+    /// priced or declared free reading's markers ride the failure's receipt
+    /// either way; the frame writes them beside a figure only.
     #[test]
     fn an_mcp_call_spends_what_its_reading_says() {
-        let price =
-            |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
+        let price = |usd| {
+            nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04")
+                .with_catalog("vendor-search")
+        };
+        let markers = Some(crate::usage::McpSpendMarkers {
+            as_of: "2026-12-04".to_owned(),
+            catalog: "vendor-search".to_owned(),
+        });
+        let receipt = |failed: &crate::dispatch::FailedDispatch| {
+            (failed.usage.as_ref()).and_then(|usage| usage.mcp_price.clone())
+        };
         let refused = || {
             crate::dispatch::Dispatched::comp_refusal(
                 "invoke · mcp:s/t",
@@ -714,11 +738,12 @@ mod unpriced_tests {
             (failed.cost_usd, failed.cost_source) = (Some(2.5), Some("mcp:s/t".to_owned()));
         }
         let Err(kept) = billed
-            .with_mcp_spend("mcp:s/t", Some(&McpReading::Unpriced), &sent)
+            .with_mcp_spend("mcp:s/t", Some(&McpReading::Priced(price(0.004))), &sent)
             .result
         else {
             panic!("a failure");
         };
+        assert_eq!(receipt(&kept), None, "a typed billed spend names no price");
         assert_eq!(
             (
                 kept.cost_usd,
@@ -733,45 +758,47 @@ mod unpriced_tests {
             (
                 McpReading::Priced(price(0.004)),
                 (Some(0.004), source.clone(), None),
+                markers.clone(),
             ),
             (
                 McpReading::DeclaredFree(price(0.0)),
                 (Some(0.0), source, None),
+                markers,
             ),
             (
                 McpReading::Local,
                 (None, None, Some(UnpricedReason::LocalTool)),
+                None,
             ),
             (
                 McpReading::Unpriced,
                 (None, None, Some(UnpricedReason::MissingCatalogPrice)),
+                None,
             ),
         ];
-        for (reading, spend) in cases {
+        for (reading, spend, marked) in cases {
             assert_eq!(mcp_spend("mcp:s/t", &reading), spend, "{reading}");
             let failed = refused().with_mcp_spend("mcp:s/t", Some(&reading), &sent);
             let Err(failed) = failed.result else {
                 panic!("a failure");
             };
+            assert_eq!(receipt(&failed), marked, "{reading}");
             assert_eq!(
                 (failed.cost_usd, failed.cost_source, failed.cost_unpriced),
                 spend,
                 "{reading}"
             );
-            // A call that certainly reached no server counts nothing, unless
-            // its reading has a figure: a price is always counted.
+            // A call that certainly never left counts nothing, whatever its
+            // reading, a priced one included; its price's markers still ride
+            // the receipt, for a figure an earlier attempt counted.
             let unsent = refused().with_mcp_spend("mcp:s/t", Some(&reading), &never_sent);
             let Err(unsent) = unsent.result else {
                 panic!("a failure");
             };
-            let expected = if reading.spend_usd().is_some() {
-                spend
-            } else {
-                (None, None, None)
-            };
+            assert_eq!(receipt(&unsent), marked, "never sent · {reading}");
             assert_eq!(
                 (unsent.cost_usd, unsent.cost_source, unsent.cost_unpriced),
-                expected,
+                (None, None, None),
                 "never sent · {reading}"
             );
         }

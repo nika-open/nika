@@ -66,8 +66,9 @@ fn test_gate(line: &str) -> bool {
 
 /// The production lines of `text`, numbered from 1: every line but those of an item compiled
 /// only under test, which are its gate, its other attributes, its signature and its body, down
-/// to the closing line at the item's own indentation (where rustfmt puts it). Production code
-/// after a test item is read too.
+/// to the closing line at the item's own indentation (where rustfmt puts it), `}` alone or
+/// followed by `;` or `,`. A field, variant or arm whose first line ends with `,` is that line
+/// alone. Production code after a test item is read too.
 fn production(text: &str) -> Vec<(usize, &str)> {
     let lines: Vec<&str> = text.lines().collect();
     let mut kept = Vec::new();
@@ -85,6 +86,10 @@ fn production(text: &str) -> Vec<(usize, &str)> {
         let Some(first) = lines.get(item) else {
             break;
         };
+        if first.trim_end().ends_with(',') {
+            at = item + 1;
+            continue;
+        }
         let indent = &first[..first.len() - first.trim_start().len()];
         let Some(opened) = (item..lines.len()).find(|&end| {
             let line = lines[end].trim_end();
@@ -97,7 +102,10 @@ fn production(text: &str) -> Vec<(usize, &str)> {
         } else {
             let close = format!("{indent}}}");
             (opened + 1..lines.len())
-                .find(|&end| lines[end].trim_end() == close)
+                .find(|&end| {
+                    (lines[end].trim_end().strip_prefix(close.as_str()))
+                        .is_some_and(|rest| ["", ";", ","].contains(&rest))
+                })
                 .map_or(lines.len(), |end| end + 1)
         };
     }
@@ -105,10 +113,14 @@ fn production(text: &str) -> Vec<(usize, &str)> {
 }
 
 /// Whether `line` makes a folder itself, or reaches for a way to: a path through `tempfile`
-/// other than its `TempDir` type, a `TempDir::` function, or the temporary directory itself.
+/// other than its `TempDir` type, a `TempDir::` function, or the temporary directory itself,
+/// called or passed as a function.
 fn makes_a_folder(line: &str) -> bool {
     let code = line.split("//").next().unwrap_or("");
-    if code.contains("TempDir::") || code.contains("temp_dir(") {
+    if ["TempDir::", "temp_dir(", "env::temp_dir"]
+        .iter()
+        .any(|way| code.contains(way))
+    {
         return true;
     }
     code.match_indices("tempfile::").any(|(at, path)| {
@@ -119,7 +131,8 @@ fn makes_a_folder(line: &str) -> bool {
 
 /// The filter reads past an item compiled only under test and skips all of it, keeps a
 /// `not(test)` item, and sees every way of making a folder: a function, a grouped `use`, a
-/// `TempDir::` constructor, the temporary directory. The `TempDir` type alone is no folder.
+/// `TempDir::` constructor, the temporary directory called or passed. The `TempDir` type
+/// alone is no folder. A test-only field is one line, and a test item may close with `};`.
 #[test]
 fn the_filter_skips_test_items_and_sees_every_way_to_make_a_folder() {
     let text = "\
@@ -140,12 +153,25 @@ fn shipped() { let _ = tempfile::tempdir(); }
 use tempfile::{tempdir, Builder};
 fn other() { let _ = tempfile::TempDir::with_prefix(\"x\"); }
 fn third() { let _ = std::env::temp_dir(); }
+struct Holder {
+    #[cfg(test)]
+    probe: u8,
+}
+fn after_a_field() {
+    let _ = tempfile::tempdir();
+}
+#[cfg(test)]
+const PROBE: Probe = Probe {
+    a: 1,
+};
+fn after_a_const() { let _ = tempfile::tempdir(); }
+fn passed() -> PathBuf { None.map_or_else(std::env::temp_dir, PathBuf::from) }
 ";
     let flagged: Vec<usize> = (production(text).into_iter())
         .filter(|(_, line)| makes_a_folder(line))
         .map(|(at, _)| at)
         .collect();
-    assert_eq!(flagged, [14, 15, 16, 17]);
+    assert_eq!(flagged, [14, 15, 16, 17, 23, 29, 30]);
 }
 
 /// Every `.rs` file under `dir`, in name order.

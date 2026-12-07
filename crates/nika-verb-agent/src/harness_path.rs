@@ -610,11 +610,6 @@ pub(crate) fn confinement_for(permits: Option<&nika_schema::types::Permits>) -> 
     }
 }
 
-/// The session's confinement as the NEP-0007 witness frame (`permit_checked`,
-/// plane `agent`), journaled before any ask: WHICH mode the harness runs under
-/// and what it still does without asking. `confine` when the client selected a
-/// measured mode and read it back; `unmeasured` when only the harness's own
-/// mode could be observed — the residual then names that nothing is selected.
 /// The session opened on a seat whose `initialize` advertised image prompts (the client refuses
 /// any other before `session/new`), and its first prompt is next: each `vision:` image it carries
 /// is said sent, before any beat of the turn (spec 17 §Agent vision records).
@@ -626,6 +621,11 @@ fn vision_sent(input: &AgentInput, observer: &dyn AgentObserver) {
     }
 }
 
+/// The session's confinement as the NEP-0007 witness frame (`permit_checked`,
+/// plane `agent`), journaled before any ask: WHICH mode the harness runs under
+/// and what it still does without asking. `confine` when the client selected a
+/// measured mode and read it back; `unmeasured` when only the harness's own
+/// mode could be observed — the residual then names that nothing is selected.
 fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> AgentEvent {
     AgentEvent::PermissionJudged {
         plane: "agent",

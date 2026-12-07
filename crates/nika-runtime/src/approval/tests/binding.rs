@@ -74,6 +74,7 @@ fn child_at(digest: &str, runs: &Arc<AtomicUsize>) -> Composed {
     Composed {
         closures: BTreeMap::from([("./child.nika".to_owned(), digest.to_owned())]),
         runner: Some(Arc::new(CountingChild(Arc::clone(runs)))),
+        ..Composed::default()
     }
 }
 
@@ -363,6 +364,7 @@ async fn an_answer_never_binds_a_gated_task_without_a_definition_identity() {
     let undigested = || Composed {
         closures: BTreeMap::new(),
         runner: Some(Arc::new(CountingChild(Arc::clone(&runs)))),
+        ..Composed::default()
     };
     let first = pause_at_the_gate(CHILD_WF, vec![], undigested()).await;
 

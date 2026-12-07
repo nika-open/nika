@@ -356,7 +356,9 @@ fn say(notice: &ResumeNotice, label: &str) {
              the records are trusted WITHOUT chain verification (attested on the \
              run's boot manifest)"
         ),
-        ResumeNotice::Truncated { note } => eprintln!("nika run: {note}"),
+        ResumeNotice::Truncated { note } | ResumeNotice::Skipped { note } => {
+            eprintln!("nika run: {note}");
+        }
         // NIK-131 · never served as a cache hit, the tasks they belong to run again.
         ResumeNotice::Unresolved { values } => eprintln!(
             "nika run: --resume: {} value(s) kept beside {label} are missing or altered ({}) — \

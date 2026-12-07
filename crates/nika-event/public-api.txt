@@ -291,6 +291,7 @@ pub nika_event::kind::EventKind::AgentToolsSelected
 pub nika_event::kind::EventKind::AgentVisionSent
 pub nika_event::kind::EventKind::ApprovalDecided
 pub nika_event::kind::EventKind::CheckpointWritten
+pub nika_event::kind::EventKind::ConsentReused
 pub nika_event::kind::EventKind::CostIncurred
 pub nika_event::kind::EventKind::Declassify
 pub nika_event::kind::EventKind::InferChunk
@@ -530,6 +531,7 @@ pub nika_event::prelude::EventKind::AgentToolsSelected
 pub nika_event::prelude::EventKind::AgentVisionSent
 pub nika_event::prelude::EventKind::ApprovalDecided
 pub nika_event::prelude::EventKind::CheckpointWritten
+pub nika_event::prelude::EventKind::ConsentReused
 pub nika_event::prelude::EventKind::CostIncurred
 pub nika_event::prelude::EventKind::Declassify
 pub nika_event::prelude::EventKind::InferChunk
@@ -1773,6 +1775,7 @@ pub nika_event::EventKind::AgentToolsSelected
 pub nika_event::EventKind::AgentVisionSent
 pub nika_event::EventKind::ApprovalDecided
 pub nika_event::EventKind::CheckpointWritten
+pub nika_event::EventKind::ConsentReused
 pub nika_event::EventKind::CostIncurred
 pub nika_event::EventKind::Declassify
 pub nika_event::EventKind::InferChunk

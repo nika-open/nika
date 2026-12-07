@@ -72,7 +72,8 @@ pub(super) fn hold(
     let verdict = sealed_tier(judged.code, &judged.text, head).ok_or(Refusal::Unverified)?;
     let mut recovered =
         nika_dap::recover::recover_events(&raw, &label).map_err(|_| Refusal::Unverified)?;
-    if recovered.truncated_note.is_some() {
+    // A frame this build cannot read is a frame it cannot serve: never "fully read".
+    if recovered.truncated_note.is_some() || !recovered.skipped_kinds.is_empty() {
         return Err(Refusal::Unverified);
     }
     let kept = nika_dap::spill::rehydrate(&mut recovered.events, &path);

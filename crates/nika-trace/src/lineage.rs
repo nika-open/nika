@@ -260,10 +260,12 @@ pub fn fold(survey: &Survey, paused: &Path) -> Lineage {
     }
     let walk = walk(survey, start, id);
     undecided.extend(walk.undecided);
-    // A torn suffix matters on the journals this lineage depends on: the
-    // paused one, every link and every sibling.
+    // A torn suffix, or frames this build could not read, matter on the
+    // journals this lineage depends on: the paused one, every link and every
+    // sibling.
     doubts_where(survey, &mut undecided, |d| {
-        matches!(d.why, DoubtWhy::TornSuffix(_)) && walk.relevant.contains(&d.path)
+        matches!(d.why, DoubtWhy::TornSuffix(_) | DoubtWhy::SkippedFrames(_))
+            && walk.relevant.contains(&d.path)
     });
     match (undecided.is_empty(), walk.links.is_empty()) {
         (false, _) => Lineage::Indeterminate(undecided),

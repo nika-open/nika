@@ -171,6 +171,12 @@ pub enum ResumeNotice {
         /// Where the journal tore, and what was recovered.
         note: String,
     },
+    /// Whole frames of a kind this build does not read were skipped; the
+    /// frames after them were read.
+    Skipped {
+        /// How many frames of which kinds.
+        note: String,
+    },
     /// Values kept beside the journal are missing or altered: the tasks
     /// they belong to run again.
     Unresolved {
@@ -296,6 +302,9 @@ pub fn continue_from(
         .map_err(|error| ResumeRefusal::Refused(error.to_string()))?;
     if let Some(note) = recovered.truncated_note.take() {
         notice(ResumeNotice::Truncated { note });
+    }
+    if let Some(note) = recovered.skipped_note(ask.label) {
+        notice(ResumeNotice::Skipped { note });
     }
     let kept = crate::spill::rehydrate(&mut recovered.events, ask.journal);
     if !kept.unresolved.is_empty() {

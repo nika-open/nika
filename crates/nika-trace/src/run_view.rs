@@ -96,8 +96,20 @@ pub(crate) struct Approval {
     pub(crate) task: String,
     /// `allow` · `deny`.
     pub(crate) decision: String,
-    /// `resume` (the answer came through `--answer`) · `terminal`.
+    /// `resume` (the answer came through `--answer`) · `terminal` ·
+    /// `standing` (a standing consent record decided it; nobody was asked).
     pub(crate) source: String,
+    /// The record a `standing` decision was taken from (`consent_reused`).
+    pub(crate) standing: Option<Reuse>,
+}
+
+/// The standing consent record a gate's decision was taken from (`consent_reused`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reuse {
+    /// The record's digest.
+    pub(crate) record: String,
+    /// Seconds the record had left; `None` for a record with no expiry.
+    pub(crate) expires_in_seconds: Option<u64>,
 }
 
 /// The pause a run left (`workflow_paused`).
@@ -448,6 +460,61 @@ fn pause_approval(frame: &Value) -> Option<nika_runtime::approval::ApprovalTicke
     ))
 }
 
+/// A gate a standing consent record let through: nobody was asked, and the line says which record,
+/// and how long it had left.
+fn standing_line(a: &Approval, french: bool) -> String {
+    let verdict = if french {
+        "approuvé par un consentement permanent · personne n'a été interrogé"
+    } else {
+        "approved by a standing consent · nobody was asked"
+    };
+    let record = match &a.standing {
+        None if french => "fiche non enregistrée".to_owned(),
+        None => "record not recorded".to_owned(),
+        Some(reuse) => {
+            let left = match reuse.expires_in_seconds {
+                Some(seconds) if french => format!("expire dans {}", left_for(seconds, true)),
+                Some(seconds) => format!("expires in {}", left_for(seconds, false)),
+                None if french => "sans expiration".to_owned(),
+                None => "no expiry".to_owned(),
+            };
+            let label = if french { "fiche" } else { "record" };
+            format!("{label} {} · {left}", short_id(&reuse.record))
+        }
+    };
+    format!("{verdict} · `{}` · {record}", a.task)
+}
+
+/// A value read from a trace, as a terminal may show it: control characters dropped.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A record id as the receipt shows it: its first eight and last four characters (a trace is
+/// read as written, so the cut counts characters, never bytes, after control characters are
+/// dropped).
+fn short_id(id: &str) -> String {
+    let chars: Vec<char> = printable(id).chars().collect();
+    if chars.len() > 14 {
+        let head: String = chars[..8].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}…{tail}")
+    } else {
+        chars.into_iter().collect()
+    }
+}
+
+/// A remaining time in its largest whole unit.
+fn left_for(seconds: u64, french: bool) -> String {
+    let (n, unit) = match seconds {
+        86_400.. => (seconds / 86_400, if french { "j" } else { "d" }),
+        3_600.. => (seconds / 3_600, "h"),
+        60.. => (seconds / 60, "min"),
+        _ => (seconds, "s"),
+    };
+    format!("{n} {unit}")
+}
+
 fn text(map: &BTreeMap<String, Value>, key: &str) -> Option<String> {
     map.get(key).and_then(Value::as_str).map(str::to_owned)
 }
@@ -686,7 +753,19 @@ impl RunFacts {
                 task: text(f, "task").unwrap_or_default(),
                 decision: text(f, "decision").unwrap_or_default(),
                 source: text(f, "source").unwrap_or_default(),
+                standing: None,
             }),
+            // The reuse rides right after the decision it supplied.
+            "consent_reused" => {
+                let task = text(f, "task").unwrap_or_default();
+                let reused = |a: &&mut Approval| a.task == task && a.source == "standing";
+                if let Some(decided) = (self.approvals.iter_mut()).rfind(reused) {
+                    decided.standing = Some(Reuse {
+                        record: text(f, "record").unwrap_or_default(),
+                        expires_in_seconds: count(f, "expires_in_seconds"),
+                    });
+                }
+            }
             "workflow_paused" => {
                 // What the run had spent at its gate: a continuation adds it to its own.
                 self.pause_spend = (
@@ -1221,6 +1300,10 @@ impl RunFacts {
             lines.push(format!("{} · {model}", say("asked", "modèle appelé")));
         }
         for a in &self.approvals {
+            if a.source == "standing" && a.decision == "allow" {
+                lines.push(standing_line(a, french));
+                continue;
+            }
             let verdict = if a.decision == "allow" {
                 say(
                     "approved · your answer let it go on",
@@ -1645,6 +1728,9 @@ impl RunFacts {
                 "\n  approval · `{}` · {} · source {}",
                 a.task, a.decision, a.source
             );
+            if let Some(reuse) = &a.standing {
+                let _ = write!(view, " · record {}", printable(&reuse.record));
+            }
         }
         if let (Some(engine), Some(sandbox)) = (&self.engine_version, &self.sandbox) {
             let _ = write!(view, "\n  engine · {engine} · sandbox {sandbox}");

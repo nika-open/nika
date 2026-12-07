@@ -343,10 +343,14 @@ fn the_session_help_names_the_door_and_opens_nothing() {
         page_text.contains(&format!("\nnika session      {SESSION_ABOUT}\n")),
         "{page_text}"
     );
+    // Bare `nika session` is clap's: the door's one required flag is missing.
     let bare = nika_in(&["session"], project.path(), home.path());
     let said = String::from_utf8(bare.stderr).expect("utf-8");
     assert_eq!(bare.status.code(), Some(2), "{said}");
-    assert!(said.contains("--json"), "{said}");
+    assert!(
+        said.starts_with("error: the following required arguments were not provided:\n  --json\n"),
+        "{said}"
+    );
     assert!(bare.stdout.is_empty(), "no frame");
     let trailing = nika_in(
         &["session", "--json", "--intelligence", "2 mistral", "--"],
@@ -364,4 +368,10 @@ fn the_session_help_names_the_door_and_opens_nothing() {
         "{said}"
     );
     assert!(trailing.stdout.is_empty(), "no frame");
+    // No Session opened on any of these lines: nothing was written under HOME.
+    let written: Vec<std::path::PathBuf> = std::fs::read_dir(home.path())
+        .expect("the test HOME")
+        .map(|entry| entry.expect("a HOME entry").path())
+        .collect();
+    assert!(written.is_empty(), "no Session opened: {written:?}");
 }

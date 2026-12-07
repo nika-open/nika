@@ -488,8 +488,10 @@ pub fn nika_fs::OwnedDir::display_path(&self) -> &std::path::Path
 pub fn nika_fs::OwnedDir::exists(&self, name: &str) -> core::io::error::Result<bool>
 pub fn nika_fs::OwnedDir::hard_link(&self, from: &str, to: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::hold_lock(&self, name: &str, grace: core::time::Duration) -> core::io::error::Result<std::fs::File>
+pub fn nika_fs::OwnedDir::is_private(&self) -> core::io::error::Result<bool>
 pub fn nika_fs::OwnedDir::names(&self) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
 pub fn nika_fs::OwnedDir::names_up_to(&self, max: usize) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+pub fn nika_fs::OwnedDir::not_a_folder(error: &core::io::error::Error) -> bool
 pub fn nika_fs::OwnedDir::open(path: &std::path::Path) -> core::io::error::Result<Self>
 pub fn nika_fs::OwnedDir::open_below(&self, components: &[&str]) -> core::io::error::Result<Self>
 pub fn nika_fs::OwnedDir::open_lock(&self, name: &str) -> core::io::error::Result<std::fs::File>
@@ -498,11 +500,13 @@ pub fn nika_fs::OwnedDir::read(&self, name: &str) -> core::io::error::Result<all
 pub fn nika_fs::OwnedDir::read_capped_below(&self, components: &[&str], name: &str, cap: u64, over: &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn nika_fs::OwnedDir::read_contained(&self, relative: &std::path::Path, limit: u64) -> core::result::Result<alloc::vec::Vec<u8>, nika_fs::ContainedRead>
 pub fn nika_fs::OwnedDir::read_optional(&self, name: &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn nika_fs::OwnedDir::read_private_capped(&self, name: &str, cap: u64) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn nika_fs::OwnedDir::remove(&self, name: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::try_clone(&self) -> core::io::error::Result<Self>
 pub fn nika_fs::OwnedDir::write_atomic(&self, name: &str, body: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::write_once(&self, name: &str, body: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::write_once_bytes(&self, name: &str, body: &[u8]) -> core::io::error::Result<()>
+pub fn nika_fs::OwnedDir::write_once_linked(&self, name: &str, body: &[u8]) -> core::io::error::Result<()>
 impl nika_fs::OwnedDir
 pub fn nika_fs::OwnedDir::reserve_private_log(&self, name: &str, file_bytes: u64, container_bytes: u64, closing_bytes: u64, entry_limit: usize) -> core::io::error::Result<nika_fs::ReservedLog>
 impl core::fmt::Debug for nika_fs::OwnedDir

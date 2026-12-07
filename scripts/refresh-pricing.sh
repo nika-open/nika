@@ -116,6 +116,21 @@ def status_of(m: dict):
     )
     return s if ok else None
 
+# DeepSeek Flash's peak rate, read from its admission tariff, which owns it: the
+# codegen projects that tariff onto the deepseek-flash row at build time, and the
+# rows below that DeepSeek serves through Flash borrow the same figures here.
+ADMISSION = "crates/nika-catalog/data/inference-admission.toml"
+def tariff_rates(provider: str, model: str) -> dict:
+    found = [t for t in tomllib.load(open(ADMISSION, "rb"))["tariffs"]
+             if (t["provider"], t["model"]) == (provider, model)]
+    if len(found) != 1 or found[0]["currency"] != "USD":
+        sys.exit(f"ERROR: {ADMISSION} holds no single USD tariff for {provider}/{model}")
+    t = found[0]
+    return {"input": t["input_nano_per_token"] / 1000,
+            "output": t["output_nano_per_token"] / 1000,
+            "cache_read": t["cached_nano_per_token"] / 1000}
+FLASH_PEAK = tariff_rates("deepseek", "deepseek-flash")
+
 # Referenced-but-retired: models the PROVIDER CATALOG still points at
 # (default_model rows) that upstream dropped — priced from LiteLLM's
 # historical table (values verified 2026-07-06). The integrity gate
@@ -126,8 +141,8 @@ def status_of(m: dict):
 # Served-but-unlisted: the vendor aliases DeepSeek's chat/completions
 # still answers although its /models list and pricing page dropped them
 # (verified 2026-09-23 · one token each · both answer `"model":
-# "deepseek-flash"`). Priced as the model they resolve to — the
-# deepseek-flash row above — so a human naming the alias they know is
+# "deepseek-flash"`). Priced as the model they resolve to, at its peak
+# rate (FLASH_PEAK above), so a human naming the alias they know is
 # bounded at the run door instead of refused NIKA-1709 as unpriced.
 # DeepSeek retired both names (API change log, 2026-04-24: discontinued
 # 2026-07-24), so their rows keep the `deprecated` status models.dev gave
@@ -136,8 +151,8 @@ def status_of(m: dict):
 # (provider, model, input, output, status)
 SUPPLEMENTS = [
     ("anthropic", "claude-sonnet-4", 3.0, 15.0, None),
-    ("deepseek", "deepseek-chat", 0.15, 0.6, "deprecated"),
-    ("deepseek", "deepseek-reasoner", 0.15, 0.6, "deprecated"),
+    ("deepseek", "deepseek-chat", FLASH_PEAK["input"], FLASH_PEAK["output"], "deprecated"),
+    ("deepseek", "deepseek-reasoner", FLASH_PEAK["input"], FLASH_PEAK["output"], "deprecated"),
 ]
 
 # Corrections: an upstream row a vendor's own page contradicts, set to
@@ -153,6 +168,15 @@ SUPPLEMENTS = [
 # the cost until 2026-11-30 rather than under-state it afterwards.
 # Mistral Small 4 (docs.mistral.ai/inference/pricing, read 2026-11-24): the
 # cached-input cell is empty, so no cache-read price is claimed.
+# DeepSeek (pricing page, read 2026-12-07): each price has an off-peak and
+# a peak rate, the off-peak one half of the other, and models.dev carries
+# the off-peak ones. Peak hours are 01:00-04:00 and 06:00-10:00 UTC on
+# weekdays. deepseek-flash and deepseek-v4-pro keep upstream's figures
+# here: their admission tariffs own their peak rates and the codegen
+# projects them onto those rows. `deepseek-v4-flash` and
+# `deepseek-v4-flash-vision-exp`, which DeepSeek serves through Flash at
+# its price and no tariff admits, carry Flash's peak rate, so they
+# over-state an off-peak call rather than under-state a peak one.
 #
 # (provider, model, {field: value}, source, reason)
 GEMINI_4_DEC_1 = {
@@ -161,6 +185,8 @@ GEMINI_4_DEC_1 = {
     "output": 20.0,
     "cache_read": 0.2,
 }
+DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing"
+SERVED_BY_FLASH = "served by deepseek-flash, at its peak rate, which over-states an off-peak call"
 CORRECTIONS = [
     ("google", "gemini-4-carbon", GEMINI_4_DEC_1,
      "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon.md.txt",
@@ -174,6 +200,8 @@ CORRECTIONS = [
     ("mistral", "mistral-small-2603", {"cache_read": None},
      "https://docs.mistral.ai/inference/pricing",
      "no cached-input price on the pricing page"),
+    ("deepseek", "deepseek-v4-flash", FLASH_PEAK, DEEPSEEK_PRICING, SERVED_BY_FLASH),
+    ("deepseek", "deepseek-v4-flash-vision-exp", FLASH_PEAK, DEEPSEEK_PRICING, SERVED_BY_FLASH),
 ]
 
 rules = []

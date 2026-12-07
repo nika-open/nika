@@ -188,6 +188,12 @@ author ([DCO 1.1](https://developercertificate.org) — the Linux-kernel
 convention, the lightweight alternative to a CLA). Signing off certifies
 you have the right to submit the change under AGPL-3.0-or-later.
 
+Since 7 December 2026 the same sign-off also accepts [CLA.md](CLA.md), whose
+one right beyond the DCO is **relicensing**: it lets a later review move the
+engine to another licence without collecting the consent of every past
+contributor individually. Contributions merged before that date were made under
+the DCO alone and keep that status.
+
 ```
 git commit -s                       # appends: Signed-off-by: Your Name <your-commit-email>
 git rebase --signoff origin/main    # repair an existing branch, then force-push it

@@ -262,6 +262,17 @@ pub enum VerbAgentError {
         detail: String,
     },
 
+    /// The route cannot carry the task's `images.draw:` (spec 02 §Harness images, `draw:`):
+    /// its application brings an image channel of its own (`codex` · `antigravity`), so the
+    /// engine serves it no image tool. Spec code `NIKA-INFER-006`; internal number NIKA-465, as
+    /// for any request refused before the first prompt.
+    #[error("the route cannot carry `images.draw`: {detail}")]
+    #[diagnostic(code(nika::verb::agent_draw_route))]
+    DrawRoute {
+        /// The rule that refuses it, and what to do instead.
+        detail: String,
+    },
+
     /// The tool-definition source failed (NIKA-466 · wraps kernel 234).
     #[error("agent tool definitions unavailable: {source}")]
     #[diagnostic(code(nika::verb::agent_tool_defs))]
@@ -333,6 +344,24 @@ pub enum VerbAgentError {
         /// The last assistant text (the spec's `partial_output`).
         partial_output: String,
         /// The spend the loop had already incurred.
+        spend: Box<SpendOnFailure>,
+    },
+
+    /// Under a cost cap, a call of the image tool the engine serves the seat (`images.draw`)
+    /// reads unpriced or carries a quote the cap cannot admit (NIKA-473 · wire
+    /// `NIKA-AGENT-008` · spec 02 §Harness images): it is refused before its request and the
+    /// task fails, as an agent loop's cost-cap refusal does, never fed back as a tool error.
+    #[error(
+        "a call of the image tool the engine serves the seat was refused before its request: \
+         under the run's cost cap it reads unpriced or its quote does not fit what the cap \
+         leaves — raise or drop the cap, or declare a model the engine prices in images.draw"
+    )]
+    #[diagnostic(code(nika::verb::agent_draw_cost_cap))]
+    DrawCostCapped {
+        /// The last assistant message (the spec's `partial_output`): the text the seat sent in
+        /// the turn that made the call, whole; empty when it sent none before the call.
+        partial_output: String,
+        /// The spend the attempt had already incurred.
         spend: Box<SpendOnFailure>,
     },
 
@@ -483,6 +512,7 @@ impl VerbAgentError {
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
             | Self::McpCostCapped { spend, .. }
+            | Self::DrawCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -490,7 +520,10 @@ impl VerbAgentError {
             | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => *spend = incurred,
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => {}
+            Self::InvalidParam { .. }
+            | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
+            | Self::ToolDefs { .. } => {}
         }
         self
     }
@@ -514,6 +547,7 @@ impl VerbAgentError {
             | Self::SchemaValidation { spend, .. }
             | Self::Stalled { spend, .. }
             | Self::McpCostCapped { spend, .. }
+            | Self::DrawCostCapped { spend, .. }
             | Self::SecurityBoundary { spend, .. }
             | Self::Harness { spend, .. }
             | Self::NoImage { spend, .. }
@@ -521,7 +555,10 @@ impl VerbAgentError {
             | Self::ImageType { spend, .. }
             | Self::ImageWrite { spend, .. }
             | Self::HarnessGate { spend, .. } => spend.has_signal().then_some(spend),
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::ToolDefs { .. } => None,
+            Self::InvalidParam { .. }
+            | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
+            | Self::ToolDefs { .. } => None,
         }
     }
 
@@ -554,6 +591,7 @@ impl VerbAgentError {
             Self::MaxTurns { partial_output, .. }
             | Self::MaxTokens { partial_output, .. }
             | Self::McpCostCapped { partial_output, .. }
+            | Self::DrawCostCapped { partial_output, .. }
                 if !partial_output.is_empty() =>
             {
                 Some(serde_json::json!({ "partial_output": partial_output }))
@@ -669,7 +707,7 @@ impl NikaErrorCode for VerbAgentError {
             Self::FinalCut { .. } => NIKA_470,
             Self::NoImage { .. } | Self::ImageDelivery { .. } => NIKA_471,
             Self::ImageType { .. } => NIKA_472,
-            Self::McpCostCapped { .. } => NIKA_473,
+            Self::McpCostCapped { .. } | Self::DrawCostCapped { .. } => NIKA_473,
             Self::ImageWrite { internal, .. } => *internal,
             Self::WhitelistViolation { .. } => NIKA_462,
             Self::Inference { .. }
@@ -677,7 +715,9 @@ impl NikaErrorCode for VerbAgentError {
             | Self::HarnessStopped { .. }
             | Self::HarnessStoppedBeforeTurn { .. } => NIKA_463,
             Self::SchemaValidation { .. } => NIKA_464,
-            Self::InvalidParam { .. } | Self::VisionRoute { .. } => NIKA_465,
+            Self::InvalidParam { .. } | Self::VisionRoute { .. } | Self::DrawRoute { .. } => {
+                NIKA_465
+            }
             Self::ToolDefs { .. } => NIKA_466,
             Self::Stalled { .. } => NIKA_467,
             Self::SecurityBoundary { .. } => NIKA_468,
@@ -717,8 +757,10 @@ impl NikaErrorCode for VerbAgentError {
             Self::MaxTokens { .. } => "NIKA-AGENT-002".to_owned(),
             Self::FinalCut { .. } => "NIKA-AGENT-006".to_owned(),
             Self::NoImage { .. } | Self::ImageDelivery { .. } => "NIKA-AGENT-007".to_owned(),
-            Self::ImageType { .. } | Self::VisionRoute { .. } => "NIKA-INFER-006".to_owned(),
-            Self::McpCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
+            Self::ImageType { .. } | Self::VisionRoute { .. } | Self::DrawRoute { .. } => {
+                "NIKA-INFER-006".to_owned()
+            }
+            Self::McpCostCapped { .. } | Self::DrawCostCapped { .. } => "NIKA-AGENT-008".to_owned(),
             Self::UsageUnmetered { .. } => "NIKA-AGENT-005".to_owned(),
             Self::WhitelistViolation { .. } => "NIKA-SEC-002".to_owned(),
             Self::Inference { .. }
@@ -751,11 +793,13 @@ impl NikaErrorCode for VerbAgentError {
             | Self::ImageDelivery { .. }
             | Self::ImageType { .. }
             | Self::McpCostCapped { .. }
+            | Self::DrawCostCapped { .. }
             | Self::ImageWrite { .. }
             | Self::WhitelistViolation { .. }
             | Self::SchemaValidation { .. }
             | Self::InvalidParam { .. }
             | Self::VisionRoute { .. }
+            | Self::DrawRoute { .. }
             | Self::Stalled { .. }
             | Self::SecurityBoundary { .. }
             | Self::UsageUnmetered { .. }
@@ -826,6 +870,12 @@ mod tests {
             (
                 VerbAgentError::VisionRoute {
                     detail: "the engine's own loop".to_owned(),
+                },
+                465,
+            ),
+            (
+                VerbAgentError::DrawRoute {
+                    detail: "a seat with an image channel of its own".to_owned(),
                 },
                 465,
             ),

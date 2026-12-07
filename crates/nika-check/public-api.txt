@@ -2105,6 +2105,7 @@ impl<T> nika_error::traits::AsAny for nika_check::McpReach where T: 'static
 pub fn nika_check::McpReach::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::MediaCost
 pub nika_check::MediaCost::as_of: core::option::Option<alloc::string::String>
+pub nika_check::MediaCost::draw_max: core::option::Option<u8>
 pub nika_check::MediaCost::model: core::option::Option<alloc::string::String>
 pub nika_check::MediaCost::priced: bool
 pub nika_check::MediaCost::provider: alloc::string::String

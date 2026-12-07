@@ -115,8 +115,11 @@ pub const AGENT_KEYS: &[&str] = &[
     "vision",
 ];
 
-/// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images · `{ save }`).
-pub const AGENT_IMAGES_KEYS: &[&str] = &["save"];
+/// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images · `{ save, draw }`).
+pub const AGENT_IMAGES_KEYS: &[&str] = &["save", "draw"];
+
+/// `agent.images.draw:` sub-fields (spec `02-verbs.md` §Harness images · `{ model, max }`).
+pub const AGENT_IMAGES_DRAW_KEYS: &[&str] = &["model", "max"];
 
 /// `thinking:` sub-fields (spec `02-verbs.md` · `{ enabled, budget_tokens }`).
 pub const THINKING_KEYS: &[&str] = &["enabled", "budget_tokens"];
@@ -138,6 +141,7 @@ pub fn known_child_keys(block_key: &str, parent: Option<&str>) -> Option<&'stati
         "agent" => Some(AGENT_KEYS),
         "thinking" => Some(THINKING_KEYS),
         "images" if parent == Some("agent") => Some(AGENT_IMAGES_KEYS),
+        "draw" if parent == Some("images") => Some(AGENT_IMAGES_DRAW_KEYS),
         "permits" => Some(PERMITS_KEYS),
         "fs" if parent == Some("permits") => Some(PERMITS_FS_KEYS),
         "net" if parent == Some("permits") => Some(PERMITS_NET_KEYS),
@@ -167,6 +171,14 @@ mod tests {
         assert!(
             known_child_keys("args", None).is_none(),
             "free-form maps stay free"
+        );
+        let images = known_child_keys("images", Some("agent")).expect("images keyset");
+        assert_eq!(images, ["save", "draw"]);
+        let draw = known_child_keys("draw", Some("images")).expect("draw keyset");
+        assert_eq!(draw, ["model", "max"]);
+        assert!(
+            known_child_keys("draw", None).is_none(),
+            "`draw:` is images vocabulary only under `images:`"
         );
     }
 }

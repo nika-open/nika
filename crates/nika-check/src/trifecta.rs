@@ -210,6 +210,11 @@ fn name_own_legs(verdict: &mut nika_cap::TrifectaVerdict, wf: &RawWorkflow) {
                  whose `vision:` holds a `source: file` entry, whatever its path form (a private \
                  read: the engine reads the file into its context)"
             }
+            Some(OwnRead::Draw) => {
+                "own `tools:` admit untrusted ingress and egress, and \
+                 which declares `images.draw` (a private read: the engine reads each reference \
+                 the agent names and sends it to the image model)"
+            }
             None => continue,
         };
         let tail = format!(
@@ -450,10 +455,15 @@ pub(crate) enum OwnRead {
     /// the engine reads the file and puts its bytes in the agent's context
     /// before the first prompt. A `source: url` entry is never one.
     Vision,
+    /// It declares `images.draw`: each reference a draw call names is a file
+    /// the agent picks and the engine reads and sends to the image model
+    /// (spec 02 §Harness images, *Provider egress*).
+    Draw,
 }
 
 /// The private read an `agent:` holds by itself, if any: its whitelist
-/// first, then a `source: file` entry of its `vision:`. The tools an
+/// first, then a `source: file` entry of its `vision:`, then its
+/// `images.draw`, whose references the agent picks. The tools an
 /// application on a seat brings of its own (a shell, a web search) are not
 /// read here: the ruling on them is still owed.
 pub(crate) fn agent_private_read(agent: &nika_schema::raw::RawAgentAction) -> Option<OwnRead> {
@@ -468,7 +478,11 @@ pub(crate) fn agent_private_read(agent: &nika_schema::raw::RawAgentAction) -> Op
     }
     let file = (agent.vision.iter())
         .any(|entry| matches!(entry.value, nika_schema::raw::VisionInput::File { .. }));
-    file.then_some(OwnRead::Vision)
+    if file {
+        return Some(OwnRead::Vision);
+    }
+    let draws = (agent.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
+    draws.then_some(OwnRead::Draw)
 }
 
 /// An agent holds the three legs by itself, each read with the runtime's
@@ -576,9 +590,41 @@ fn human_gate(action: &RawAction) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::check;
     use nika_schema::parser::{ParseMode, parse};
     use nika_schema::source::FileId;
+
+    /// Spec 02 §Harness images `draw:` · a reference a draw call names is a private read the
+    /// agent picks: an agent whose `tools:` admit ingress and egress and that declares `draw:`
+    /// holds the three legs by itself, as one holding a `vision:` file entry does; without the
+    /// draw it holds no private read.
+    #[test]
+    fn a_drawing_agent_holds_a_private_read_of_its_own() {
+        let yaml = |images: &str| {
+            format!(
+                "nika: t\nrun:\n  access: {{ via: claude-code, protocol: acp }}\npermits:\n  \
+                 net: {{ http: [\"api.example.com\"] }}\n  tools: [\"nika:fetch\", \
+                 \"nika:notify\", \"nika:image_generate\"]\ntasks:\n  draw:\n    agent:\n      \
+                 prompt: \"draw\"\n      tools: [\"nika:fetch\", \"nika:notify\"]\n{images}"
+            )
+        };
+        let agent_of = |text: &str| {
+            let wf = parse(text, FileId::new(0), ParseMode::Strict).expect("the fixture parses");
+            match &wf.tasks[0].value.action {
+                RawAction::Agent(agent) => agent.clone(),
+                _ => panic!("an agent task"),
+            }
+        };
+        let drawing = agent_of(&yaml(
+            "      images:\n        draw: { model: \"mock/mock-image-1\" }\n",
+        ));
+        assert_eq!(agent_private_read(&drawing), Some(OwnRead::Draw));
+        assert!(agent_holds_three_legs(&drawing));
+        let plain = agent_of(&yaml(""));
+        assert_eq!(agent_private_read(&plain), None);
+        assert!(!agent_holds_three_legs(&plain));
+    }
 
     fn report(yaml: &str) -> crate::CheckReport {
         check(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses"))

@@ -1186,12 +1186,7 @@ where
         ctx: &DispatchCtx<'_>,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> Dispatched {
-        // NIKA-SEC-004: the declared `tools:` universe must FIT
-        // `permits.tools` — refused before any render or provider call,
-        // one refusal for the whole task.
-        if let Some(denial) =
-            permits::check_agent_tools_permits(scope.permits(), &action.tools, ctx.witness)
-        {
+        if let Some(denial) = agent_permits_refusal(action, scope, ctx) {
             return denial;
         }
         let prompt = match expr::render(&action.prompt.value, scope) {
@@ -1338,8 +1333,36 @@ where
     }
 }
 
+/// NIKA-SEC-004 before any render, seat or provider call, one refusal for the whole task: the
+/// declared `tools:` universe must FIT `permits.tools`, and so must `nika:image_generate` when
+/// the task declares `images.draw` (spec 02 §Harness images `draw:`: every call of the image
+/// tool the engine serves the seat runs that builtin, judged as an `invoke:` of it is).
+fn agent_permits_refusal(
+    action: &nika_schema::raw::RawAgentAction,
+    scope: &Scope<'_>,
+    ctx: &DispatchCtx<'_>,
+) -> Option<Dispatched> {
+    if let Some(denial) =
+        permits::check_agent_tools_permits(scope.permits(), &action.tools, ctx.witness)
+    {
+        return Some(denial);
+    }
+    let draws = (action.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
+    if !draws {
+        return None;
+    }
+    permits::check_tool_permits(
+        scope.permits(),
+        "agent · images.draw",
+        nika_schema::raw::RawAgentDraw::TOOL,
+        None,
+        ctx.witness,
+    )
+}
+
 /// The agent fields rendered before the task's lane is known: `model:` (the same render seam
-/// as infer's, #824) and the `images.save` path (spec 02 §Harness images).
+/// as infer's, #824), the `images.save` path and the `images.draw` the seat is served, its model
+/// a literal (spec 02 §Harness images).
 fn render_agent_fields(
     action: &nika_schema::raw::RawAgentAction,
     scope: &Scope<'_>,
@@ -1348,7 +1371,12 @@ fn render_agent_fields(
     input.model = render_opt(action.model.as_ref(), scope)?;
     if let Some(images) = &action.images {
         let save = render_opt(images.value.save.as_ref(), scope)?;
-        input.images = Some(nika_verb_agent::AgentImages::new(save));
+        let mut request = nika_verb_agent::AgentImages::new(save);
+        if let Some(draw) = &images.value.draw {
+            let (model, max) = (draw.value.model.value.clone(), draw.value.max_images());
+            request = request.with_draw(nika_verb_agent::AgentDraw::new(model, max));
+        }
+        input.images = Some(request);
     }
     Ok(())
 }

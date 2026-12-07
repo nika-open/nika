@@ -46,6 +46,9 @@ pub(crate) struct SchemaRepair<'a> {
     /// The first turn, once the repair prompt was sent: its turns and tokens count with the
     /// repair turn's.
     first: Option<AgentOutput>,
+    /// The repair prompt, once sent: a prompt of the session the engine's own image tool judges
+    /// a call's prompt against (spec 17 §Harness image requests, `nika.draw`).
+    sent: Option<String>,
 }
 
 impl<'a> SchemaRepair<'a> {
@@ -54,7 +57,13 @@ impl<'a> SchemaRepair<'a> {
             input,
             validator,
             first: None,
+            sent: None,
         }
+    }
+
+    /// The repair prompt, once it was sent on the session.
+    pub(crate) fn sent_prompt(&self) -> Option<&str> {
+        self.sent.as_deref()
     }
 
     /// The session request, with room for the repair when the task has a schema.
@@ -95,7 +104,9 @@ impl<'a> SchemaRepair<'a> {
             reason: NudgeReason::SchemaRepair,
             period: 0,
         });
-        lane.prompt(repair_prompt(&rejection, schema));
+        let prompt = repair_prompt(&rejection, schema);
+        self.sent = Some(prompt.clone());
+        lane.prompt(prompt);
         self.first = Some(output);
         Ok(None)
     }

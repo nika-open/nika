@@ -514,6 +514,14 @@ impl BodyUsage {
                 } else {
                     self.has_agent_whitelist = true;
                 }
+                // `images.draw` (spec 02 §Harness images): the engine's image tool runs
+                // `nika:image_generate` on every call, so the grant that admits it is a USE,
+                // never `declared-but-unused` advice that would order the removal of a tool the
+                // check requires.
+                if (a.images.as_ref()).is_some_and(|images| images.value.draw.is_some()) {
+                    self.tools
+                        .insert(nika_schema::raw::RawAgentDraw::TOOL.to_owned());
+                }
                 self.eat_image_writes(a);
             }
             RawAction::Infer(a) => self.eat_vision_reads(a),
@@ -1206,6 +1214,32 @@ mod tests {
             !advice.iter().any(|a| a.contains("entry `nika:read`")),
             "tools entry nothing invokes is hinted"
         );
+    }
+
+    /// Spec 02 §Harness images `draw:` · the image tool the engine serves a seat runs
+    /// `nika:image_generate`: the grant that admits it (exact or glob) is used, while a grant
+    /// nothing uses beside it is still named.
+    #[test]
+    fn a_draw_uses_the_image_generate_grant() {
+        for grant in ["nika:image_generate", "nika:*"] {
+            let advice = drifted(&format!(
+                "nika: w\npermits: {{ tools: [\"{grant}\", \"nika:read\"] }}\ntasks:\n  a:\n    \
+                 agent:\n      prompt: \"draw\"\n      images:\n        draw: {{ model: \
+                 \"openai/gpt-image-2\" }}\n"
+            ));
+            assert!(
+                !advice
+                    .iter()
+                    .any(|a| a.contains(&format!("`permits.tools` entry `{grant}`"))),
+                "{grant}: {advice:?}"
+            );
+            assert!(
+                advice
+                    .iter()
+                    .any(|a| a.contains("`permits.tools` entry `nika:read`")),
+                "{grant}: {advice:?}"
+            );
+        }
     }
 
     #[test]

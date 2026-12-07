@@ -121,6 +121,11 @@ impl<T> nika_error::traits::AsAny for nika_verb_agent::config::RouterConfig wher
 pub fn nika_verb_agent::config::RouterConfig::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub mod nika_verb_agent::errors
 #[non_exhaustive] pub enum nika_verb_agent::errors::VerbAgentError
+pub nika_verb_agent::errors::VerbAgentError::DrawCostCapped
+pub nika_verb_agent::errors::VerbAgentError::DrawCostCapped::partial_output: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::DrawCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::errors::VerbAgentError::DrawRoute
+pub nika_verb_agent::errors::VerbAgentError::DrawRoute::detail: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::FinalCut
 pub nika_verb_agent::errors::VerbAgentError::FinalCut::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::FinalCut::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
@@ -837,6 +842,11 @@ pub fn nika_verb_agent::observe::ToolSource::as_any(&self) -> &(dyn core::any::A
 impl<T> outref::AsOut<T> for nika_verb_agent::observe::ToolSource where T: core::marker::Copy
 pub fn nika_verb_agent::observe::ToolSource::as_out(&mut self) -> outref::Out<'_, T>
 #[non_exhaustive] pub enum nika_verb_agent::VerbAgentError
+pub nika_verb_agent::VerbAgentError::DrawCostCapped
+pub nika_verb_agent::VerbAgentError::DrawCostCapped::partial_output: alloc::string::String
+pub nika_verb_agent::VerbAgentError::DrawCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_agent::VerbAgentError::DrawRoute
+pub nika_verb_agent::VerbAgentError::DrawRoute::detail: alloc::string::String
 pub nika_verb_agent::VerbAgentError::FinalCut
 pub nika_verb_agent::VerbAgentError::FinalCut::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::FinalCut::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
@@ -1002,10 +1012,57 @@ impl<T> dyn_clone::DynClone for nika_verb_agent::config::AgentConfig where T: co
 pub fn nika_verb_agent::config::AgentConfig::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_verb_agent::config::AgentConfig where T: 'static
 pub fn nika_verb_agent::config::AgentConfig::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_agent::AgentDraw
+pub nika_verb_agent::AgentDraw::max: u8
+pub nika_verb_agent::AgentDraw::model: alloc::string::String
+impl nika_verb_agent::AgentDraw
+pub fn nika_verb_agent::AgentDraw::new(model: impl core::convert::Into<alloc::string::String>, max: u8) -> Self
+pub fn nika_verb_agent::AgentDraw::provider_model(&self) -> core::option::Option<(&str, &str)>
+impl core::clone::Clone for nika_verb_agent::AgentDraw
+pub fn nika_verb_agent::AgentDraw::clone(&self) -> nika_verb_agent::AgentDraw
+impl core::cmp::Eq for nika_verb_agent::AgentDraw
+impl core::cmp::PartialEq for nika_verb_agent::AgentDraw
+pub fn nika_verb_agent::AgentDraw::eq(&self, other: &nika_verb_agent::AgentDraw) -> bool
+impl core::fmt::Debug for nika_verb_agent::AgentDraw
+pub fn nika_verb_agent::AgentDraw::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_agent::AgentDraw
+impl<D> owo_colors::OwoColorize for nika_verb_agent::AgentDraw
+impl<Q, K> equivalent::Equivalent<K> for nika_verb_agent::AgentDraw where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_agent::AgentDraw::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_verb_agent::AgentDraw where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_verb_agent::AgentDraw::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_verb_agent::AgentDraw where U: core::convert::From<T>
+pub fn nika_verb_agent::AgentDraw::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_agent::AgentDraw where U: core::convert::Into<T>
+pub type nika_verb_agent::AgentDraw::Error = core::convert::Infallible
+pub fn nika_verb_agent::AgentDraw::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_agent::AgentDraw where U: core::convert::TryFrom<T>
+pub type nika_verb_agent::AgentDraw::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_agent::AgentDraw::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_agent::AgentDraw where T: core::clone::Clone
+pub type nika_verb_agent::AgentDraw::Owned = T
+pub fn nika_verb_agent::AgentDraw::clone_into(&self, target: &mut T)
+pub fn nika_verb_agent::AgentDraw::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_agent::AgentDraw where T: 'static + ?core::marker::Sized
+pub fn nika_verb_agent::AgentDraw::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_agent::AgentDraw where T: ?core::marker::Sized
+pub fn nika_verb_agent::AgentDraw::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_agent::AgentDraw where T: ?core::marker::Sized
+pub fn nika_verb_agent::AgentDraw::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_agent::AgentDraw where T: core::clone::Clone
+pub unsafe fn nika_verb_agent::AgentDraw::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_agent::AgentDraw
+pub fn nika_verb_agent::AgentDraw::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_verb_agent::AgentDraw where T: core::clone::Clone
+pub fn nika_verb_agent::AgentDraw::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_verb_agent::AgentDraw where T: 'static
+pub fn nika_verb_agent::AgentDraw::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_agent::AgentImages
+pub nika_verb_agent::AgentImages::draw: core::option::Option<nika_verb_agent::AgentDraw>
 pub nika_verb_agent::AgentImages::save: core::option::Option<alloc::string::String>
 impl nika_verb_agent::AgentImages
 pub fn nika_verb_agent::AgentImages::new(save: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_verb_agent::AgentImages::with_draw(self, draw: nika_verb_agent::AgentDraw) -> Self
 impl core::clone::Clone for nika_verb_agent::AgentImages
 pub fn nika_verb_agent::AgentImages::clone(&self) -> nika_verb_agent::AgentImages
 impl core::cmp::Eq for nika_verb_agent::AgentImages

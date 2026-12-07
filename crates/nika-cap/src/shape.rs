@@ -1017,7 +1017,7 @@ fn check_image_generate_shape(args: Option<&serde_json::Value>, out: &mut Vec<St
 
     // Closed literal enums (builtins-v0.1.md §nika:image_generate).
     let enums: [(&str, &[&str]); 5] = [
-        ("provider", &["local", "openai", "gemini", "xai", "mock"]),
+        ("provider", nika_types::media::IMAGE_PROVIDERS),
         ("format", &["png", "jpeg", "jpg", "webp"]),
         ("quality", &["auto", "low", "medium", "high", "ultra"]),
         ("background", &["auto", "transparent", "opaque"]),

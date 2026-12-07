@@ -511,6 +511,7 @@ where
         turn: Result<HarnessOutcome, HarnessError>,
     ) -> Result<HarnessOutcome, HarnessError> {
         self.end_tool_calls().await;
+        self.end_mounted_calls();
         if turn.is_ok() || self.completion.is_some() {
             return turn;
         }

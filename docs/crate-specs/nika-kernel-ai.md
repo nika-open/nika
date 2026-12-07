@@ -196,3 +196,38 @@ MCP tool name may not hold: `Cc`, `White_Space`, `Cf` and `Default_Ignorable_Cod
 at Unicode 16.0.0 (29 ranges, 4,290 code points), never the Rust toolchain's own tables.
 `text::blank` says a text would show nothing. Provider error messages, the ACP
 wire and harness notices use it.
+
+## The engine's own image tool (spec 02 §Harness images, `draw:`)
+
+`harness::engine_tool` is the executor-free seam between a seat session and the
+tool server the engine opens for one attempt of an agent task that declares
+`images.draw:`. `EngineToolServer::open(session_dir)` starts one server and
+returns an `EngineToolSession`: the `HarnessToolMount` the session's request
+carries (`HarnessRequest::with_tool_mount`) and a `DrawCallStream` of the calls
+of its one tool (`DRAW_SERVER` `nika`, `DRAW_TOOL` `draw_image`, at most
+`DRAW_MAX_REFERENCES` references a call). Each `DrawCall` holds the call's
+`DrawRequest` (its prompt, its size, its references judged as session paths)
+and a `DrawReply`, a boxed once-callback answered with one `DrawAnswer`: the
+image's bytes, type and one line of text, or `Refused` with the rule. Dropping
+the session stops the server. No `Debug` here renders the bearer, a prompt or
+a path: a request renders its sizes and counts, an image its size.
+
+`HarnessEvent::EngineToolAllowed` is the client's decision on an ask about the
+engine's own tool, with the ask's call id: the verb journals it as one
+`permit_checked` decision, and it never reaches the ask bridge.
+`HarnessEvent::EngineToolRefused` is its refusal of such an ask after the run's
+stop was asked (answered `cancelled`), journaled as a `deny` decision.
+
+`HarnessImageRequest::served(id)` is the engine's own record of a call of its
+tool: recognizer `nika.draw`, `prompt_role` `tool_prompt`, `source`
+`engine_served` (every recognizer of a seat's own tool keeps
+`harness_reported`: `ImageRequestRecognizer::source`). Its record is
+`HarnessImageRequest::SERVED_SCHEMA`
+(`nika/harness-image-request-observation@3`): the fifteen keys of `@2` and
+`request_sent` (`set_request_sent`); every other record stays
+`HarnessImageRequest::SCHEMA` (`@2`). `HarnessImage::drawn_by` names the model
+of an image the engine drew; its observation is then
+`nika/harness-image-observation@2`, with `source: engine_draw`,
+`reported_saved_path: null`, `file_verified: false` and `model`. The engine's
+server is named `DRAW_SERVER_PREFIX` (`nika_draw_`) and 16 hexadecimal digits
+drawn per attempt.

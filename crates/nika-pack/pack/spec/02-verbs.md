@@ -917,9 +917,12 @@ call returns its typed error to the MODEL as the tool result (the standard
 agentic convention: the model sees the failure and adapts) · the loop
 continues against its budgets. Two exceptions **fail the task
 immediately** · a `security_error` (whitelist violation `NIKA-SEC-002` ·
-blocklist): security boundaries are not negotiation material for a model;
-and a cost cap's refusal of an unpriced `mcp:` call (`NIKA-AGENT-008` ·
-`budget_error` · [§the cost of an MCP call](#the-cost-of-an-mcp-call-normative)).
+blocklist · a `draw:` reference outside `permits.fs.read`, `NIKA-SEC-004`):
+security boundaries are not negotiation material for a model; and a cost
+cap's refusal of an unpriced `mcp:` call, or of a `draw:` call that reads
+unpriced or that the cap cannot admit (`NIKA-AGENT-008` · `budget_error` ·
+[§the cost of an MCP call](#the-cost-of-an-mcp-call-normative) ·
+[§Harness images](#harness-images--images-normative)).
 
 ### Tool whitelist · glob semantics
 
@@ -1172,8 +1175,9 @@ halftone:
 - **The value.** With `images:` set, `.output` is the object
   `{ message, images }`. `message` holds what `.output` holds without
   `images:` (the final message, or the object matching `schema:`). `images`
-  lists the images in the order the session delivered them, then those of
-  its session folder (below), each
+  lists the images in the order the session delivered them (an image the
+  engine drew for the session is delivered when the engine answers its call ·
+  `draw:` below), then those of its session folder (below), each
   `{ index, path, sha256, size_bytes, mime_type, width, height }`: `index`
   counts from 0, `path` is the path the engine wrote, the `save:` path as the
   workflow declares it after rendering, with its `-n` for image *n* (`null`
@@ -1186,8 +1190,9 @@ halftone:
   `null` for bytes of none of these types. `width` and `height` come from
   the image header, and are `null` when it cannot be read.
 - **This session's bytes only.** An entry is an image whose bytes the engine
-  received on this task's own session, during this attempt, or an image it
-  took from that session's own folder under the rule below. An update
+  received on this task's own session, during this attempt, an image it
+  took from that session's own folder under the rule below, or an image it
+  drew for that session (`draw:` below). An update
   addressed to another session is never this task's. A path the application
   reports (where it says it saved a copy, a folder of generated images that
   other sessions share) is a claim: the engine never opens it, never lists it
@@ -1287,6 +1292,169 @@ halftone:
 
   No other folder of an application is ever opened. A folder that sessions
   share never is: where the `codex` application saves its images, for one.
+- **An image tool the engine serves · `draw:`.** The `claude-code` seat,
+  which brings no image tool of its own, can draw through the engine.
+  `draw:` names a model
+  of `nika:image_generate` and the most images the agent may draw on one
+  attempt ·
+
+  ```yaml
+  banner:
+    agent:
+      prompt: "Draw a 16:9 release banner, no text"
+      images:
+        draw: { model: "openai/gpt-image-2", max: 2 }   # max · 1 to 4 · default 1
+        save: "./out/release/banner.png"
+  ```
+
+  - *The shape.* `draw:` holds `model:`, required, a literal
+    `<provider>/<model>` (never `${{ }}`) with a provider of
+    `nika:image_generate` (`openai` · `gemini` · `xai` · `local` · `mock` ·
+    [stdlib §image_generate](../stdlib/builtins-v0.1.md#nikaimage_generate--provider-backed-image-asset-generation)),
+    and `max:`, an integer from 1 to 4, 1 when absent. Another key, another
+    provider, a model that is not a literal, or a `max:` outside that range
+    is refused at parse (`NIKA-PARSE`). `draw:` rides `images:`: on a route
+    without a seat it is refused with it. The provider list is the one the
+    builtin's registry row names (`canon/builtins.yaml`), and the workflow
+    schema's pattern is projected from it.
+  - *The seat it serves.* `draw:` is served on the `claude-code` seat
+    alone. On any other route it is refused with `NIKA-INFER-006`, a
+    request the route cannot carry as written: at check when the file
+    declares the route (`run.access.via`, whatever it names and whatever its
+    `protocol:`), and before the first prompt otherwise. Among those routes, the engine's route registry names the
+    ones whose application brings an image channel of its own: today
+    `codex` (image bytes on the session) and `antigravity` (its session
+    folder, above). A seat keeps one image path, so what a task can spend
+    on images is read before it runs. A later minor may serve more seats,
+    which adds to what a file may say.
+  - *The tool.* On each attempt the engine serves the session one MCP
+    server, named `nika_draw_` followed by 16 lowercase hexadecimal digits
+    drawn for that attempt, so that no server the seat already has bears
+    its name, with one tool, `draw_image`, whose arguments are
+    `prompt` (a string, required), `size` (`WIDTHxHEIGHT` or `auto`) and
+    `references` (a list of 1 to 8 paths). The engine names the server in
+    `session/new` (`mcpServers`) as one HTTP server on the loopback
+    interface, reached with a bearer that is fresh on each attempt and
+    that no frame, event or diagnostic carries. A seat that did not
+    advertise `mcpCapabilities.http` at `initialize`, or that answers the
+    `session/new` naming the server with an error, fails the task with
+    `NIKA-INFER-001` before the first prompt, as any session that does not advertise what
+    the file asks. A later minor may add another way to give a seat the
+    server, which adds to what a seat may take.
+  - *The permission.* A `session/request_permission` is about the engine's
+    own tool exactly when its `toolCall` carries
+    `_meta.claudeCode.mcpServer.name` equal to the attempt's server name and
+    `_meta.claudeCode.toolName` equal to `mcp__<that name>__draw_image`,
+    the two keys the `claude-code` seat's adapter (`claude-agent-acp`, read
+    at 0.81.1) sets on an ask about an MCP tool; an ask without both, or
+    with another value, is any other ask.
+    The engine answers an ask about its own tool with `allow_once`, and
+    writes that ask's decision as
+    a `permit_checked` frame with `plane: tool`,
+    `gate: nika:image_generate`, `decision: allow` and a `why` naming
+    `images.draw`, the rule that serves the tool, never a path or a prompt.
+    Like every decision of the task's harness session, the frame carries
+    the task's `attempt`, inside a `for_each` item its `iteration`, and the
+    ask's `tool_call_id` when the ask named one, so the seat's row, with
+    `asked: true`, joins it
+    ([17 §Harness tool-call observations](./17-trace.md#harness-tool-call-observations-additive)).
+    It changes no other answer: every other call the seat asks about is
+    answered as it would be without `draw:`. Once the attempt is being
+    stopped (its timeout, a cancelled run), an ask about the tool is
+    refused as every ask is then, and its decision is written the same way
+    with `decision: deny`.
+  - *A call.* Each call runs `nika:image_generate` once with `n: 1` on the
+    declared model, as the engine's own call of the builtin
+    ([stdlib §image_generate](../stdlib/builtins-v0.1.md#nikaimage_generate--provider-backed-image-asset-generation)):
+    its `generate` mode with the call's `prompt` and
+    `size` (absent: the builtin's default), or, when the call names
+    `references`, its `edit` mode with them as `images`. The engine keeps
+    the bytes it receives and writes no file of its own and no manifest: a
+    drawn image is written only by a `save:`. Bytes the provider returns
+    that are none of PNG, JPEG, GIF or WebP, read from the bytes, fail the
+    call and are never delivered. The call's result to the
+    agent holds the image as MCP image content and one line of text naming
+    its index in the task's `images`, never a path. The base64 bytes of the
+    builtin's value never reach a trace frame: the drawn image is kept as a
+    received image, its observation holding its digest and size. The
+    call's `prompt` is
+    sent as the agent wrote it: it is never read as an expression, and a
+    `${{ }}` in it is text.
+  - *References.* The references of a call are judged in the order the
+    call names them, each first as a session path
+    ([17 §Session paths](./17-trace.md#harness-image-requests-additive)),
+    then against `permits.fs.read`, then read under the limits of
+    [§Reference images](#reference-images--vision-normative) (6 MiB each,
+    8 MiB for the call's references together), and must be PNG, JPEG or
+    WebP, the type read from the bytes: the `edit` mode of
+    `nika:image_generate` takes no GIF. Each read judged against
+    `permits.fs.read` writes its `permit_checked` frame. A reference
+    outside `permits.fs.read` is a security boundary: it fails the task at
+    once with `NIKA-SEC-004`, its decision written as a `deny` frame and
+    the call's record written, as every security boundary of a loop does
+    ([§Loop semantics](#loop-semantics)). A reference that
+    is no session path, is past a limit, or is of another type refuses the
+    call before any request. No file is read past the judgment that stops,
+    and nothing is drawn.
+  - *The bound.* `max:` bounds the calls of the attempt whose request is
+    sent, a repair turn included: a call the provider fails counts, a call
+    refused before its request does not, the builtin's own refusal of
+    its arguments or of a missing key included. Each call's record says
+    which it was (`request_sent`,
+    [17 §Harness image requests](./17-trace.md#harness-image-requests-additive)).
+    A call past `max:` is refused, and nothing is drawn. Once the attempt
+    is being stopped, a new call is refused and its record written; a call
+    in flight is cut, its record written with status `failed` and
+    `request_sent: true`, and it counts. A refused call, and a call the provider fails, return a tool
+    error, and the turn goes on: the agent may answer without that image.
+    The text of a tool error states the rule alone (a reference that is no
+    session path, one past a limit, one of a type the edit mode does not
+    take, a call the image model cannot take as written, a call past
+    `max:`, a call after the attempt's stop, a provider that failed): it
+    never holds a path the agent named or the engine resolved.
+  - *Order and count.* A drawn image is delivered when the engine answers
+    its call, so `images` holds it in delivery order with any image the
+    seat sends on the session. The bound of a `save:` counts them all: a
+    fifth image fails the delivery `NIKA-AGENT-007`, as below.
+  - *Authority.* `draw:` carries the `tools` effect of
+    `nika:image_generate`
+    ([10](./10-authority.md#the-effect-vocabulary-normative--closed)):
+    `permits.tools` admits that id, or the task is refused at check
+    (`NIKA-AUTH-006` under an absent block · `NIKA-SEC-004` outside a
+    declared one).
+  - *Spend.* `check` prices a draw as it prices an `invoke:` of
+    `nika:image_generate`: `max:` images at the model's per-image quote
+    from the engine's catalog, each at the dearest size and quality the
+    catalog bills the model at, since the agent picks the size at run, in
+    the run's estimate. `max:` bounds one attempt: each attempt of a
+    `retry:`, and each `for_each` item, counts its own. Under a cost cap, a
+    draw call is admitted under the cap's admission rule
+    ([07 §The spend-honesty law](./07-conformance.md#the-spend-honesty-law--normative--cost-and-energy-alike)): a call that reads unpriced, or
+    whose quote the cap cannot admit, is refused before its request is
+    sent, and the refusal fails the task with `NIKA-AGENT-008`, a
+    `budget_error`, as an `agent:` loop's refusal of an unpriced call does
+    ([§The cost of an MCP call](#the-cost-of-an-mcp-call-normative)): a
+    cost cap is never fed back to the agent as a tool error. How the
+    engine counts what the cap leaves while calls are in flight is engine
+    data. A call's metered spend joins the task's spend on its terminal
+    frame. Under a ceiling, a draw whose model the catalog does not price
+    reads unpriced and refuses the run before any task runs, as a literal
+    `invoke:` of a tool that reads unpriced does; a `local` model is
+    admitted and counts unpriced, as a local model does.
+  - *Provider egress.* The text of a call leaves the run for the image
+    model's provider, as a call of a tool the seat brings would: the
+    ruling on what a seat's agent sends stays owed, as for those tools
+    ([§Reference images](#reference-images--vision-normative)). A
+    reference a call names is a private read the agent picks: an agent
+    whose `tools:` admit ingress and egress and that declares `draw:`
+    holds the three legs of `NIKA-SEC-009` by itself, as one holding a
+    `source: file` entry of `vision:` does
+    ([10 §The credited gate](./10-authority.md#the-credited-gate-normative)).
+  - *Evidence.* Each call the engine answers writes one image request
+    record, recognizer `nika.draw`
+    ([17 §Harness image requests](./17-trace.md#harness-image-requests-additive)),
+    and each drawn image one observation with the source `engine_draw`
+    ([17 §Harness image observations](./17-trace.md#harness-image-observations-additive)).
 - **`save:`** · a path, `${{ }}` allowed. The engine writes the first image's
   received bytes at that path, and image *n* (2 ≤ *n* ≤ 4) at the path with
   `-n` inserted before its extension (`banner.png`, then `banner-2.png`): a
@@ -1311,7 +1479,8 @@ halftone:
   same-path law ([10](./10-authority.md#the-effect-vocabulary-normative--closed))
   the save mutates all four paths. A write replaces an existing file
   atomically. A task whose turns ran and left no image (no bytes on its
-  session, and none from its session folder) fails `NIKA-AGENT-007`: the
+  session, none drawn, and none from its session folder) fails
+  `NIKA-AGENT-007`: the
   declared file is never left unwritten behind a success.
 - **The type a save names.** The extension of the `save:` path names a type:
   `.png` PNG, `.jpg` and `.jpeg` JPEG, `.gif` GIF and `.webp` WebP, whatever
@@ -1346,6 +1515,9 @@ halftone:
   those in the session's working directory, relative to it, and counts the
   others
   ([17 §Harness image requests](./17-trace.md#harness-image-requests-additive)).
+  An image the engine draws (`draw:`) is the one exception: its record keeps
+  the prompt the engine sent the image model, and the references the call
+  named.
   The text stays in the trace. It never enters `.output`, where a later
   task's prompt would receive it.
 
@@ -1359,7 +1531,8 @@ The engine MUST ·
 - Return the final model response as task output
 - Resolve `skills:` at compose time · judge every path against the declared `permits.fs.read` boundary BEFORE opening it (`NIKA-AUTH-006` under an absent block · `NIKA-SEC-004` outside a declared one) · inject the `## Skills` section in source order exactly as specified above · fail statically (`NIKA-AGENT-003`/`NIKA-AGENT-004`) on a missing or invalid skill file — never start a run with a half-composed context
 - Under `vision:` · refuse at parse an empty list, more than 8 entries, an entry without `source:`, a `source: file` entry without `path:` or with `url:`, a `source: url` entry without `url:` or with `path:`, an empty `path:` or `url:`, and any other key (`NIKA-PARSE`) · judge every file against the declared `permits.fs.read` boundary BEFORE opening it, at check or at run exactly as [§Vision inputs](#vision-inputs--vision-normative) states (`NIKA-AUTH-006` · `NIKA-SEC-004`), reading a path as one file with no glob expansion · fail a symbolic link between the project root and the file (`NIKA-FILE-001`), as for a project file, before the read · fail a granted file that cannot be read (`NIKA-BUILTIN-READ-001` · `-002`), and a file past the limits or of another type (`NIKA-INFER-006`), before the session opens, the limits counted per task and, under `for_each`, per item · read and judge the files again on each attempt · send the bytes read with the first prompt of the session only · write one `permit_checked` frame per read, and one `agent_vision_sent` frame per image sent once every entry is read and within the limits and the seat has advertised image prompts (none for a refused attempt) · treat every entry as a provider-egress sink of the task (`NIKA-SEC-006` · `NIKA-SEC-009`) · count a `source: file` entry, whatever its path form, as the agent's own private read, so that an agent whose `tools:` admit ingress and egress and that holds one is refused `NIKA-SEC-009` unless a credited gate clears it ([10 §The credited gate](./10-authority.md#the-credited-gate-normative)) · refuse `vision:` on a route without a seat, and a `source: url` entry on a seat, with `NIKA-INFER-006` before the first request, at check when the file declares the route (`run.access.protocol`) · refuse a seat that does not advertise image prompts at `initialize` with `NIKA-INFER-001` before the first prompt, as any session that does not advertise what the file asks ([01 §run.access](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative))
-- Under `images:` · make the images received on the task's own session and those taken from its session folder, and only those, the `images` list of `.output` · never open a path the application reports · take images from a route's session folder only under §Harness images' rule (the route's own per-session folder under the application's home, after turns that ran (each answered `end_turn`, and none the route reads as not run) and before the session closes, a session id of one plain component judged when the session opens, the folder opened once as a handle and each entry relative to it, no symbolic link followed, no subfolder entered and no file whose link count is not 1, files new to the turn by name and by time to the whole second, complete PNG, JPEG or WebP of at most 6 MiB judged on the opened file and read to at most 6 MiB and one byte, bytes unconverted, skipping a file whose digest is that of an image the session delivered on the attempt or the engine sent on the session) and open no other folder · keep the code of a turn that did not run, never `NIKA-AGENT-007` · under `save:`, fail an id of another form `NIKA-AGENT-007` before any prompt, and stop the read at the image that makes the delivery hold five, the fifth-image law refusing it; without `save:`, stop the read once four images of the folder are kept and count the entries left as not examined, never opening them · write one `agent_image_folder_read` frame per attempt on such a route, and give no image from a read that is refused or finds no folder · read each image's type from its bytes · write each received image at its `save:` path inside `permits.fs.write` before the task succeeds, fitting every path it writes before the first write and judging each before its own write, or fail `NIKA-AGENT-007` when turns that ran left none · mask every run secret in a `saved_path` · fail a turn that delivers a fifth image to a save `NIKA-AGENT-007` before any write · refuse, with `NIKA-INFER-006` and before any write, a delivery whose bytes are not the type its `save:` extension names · keep the text of a recognized image request in the trace only, never in `.output` · write one `agent_session_opened` frame per session an attempt opens · refuse `images:` on a route without a seat before the first request
+- Under `images:` · make the images received on the task's own session, those drawn for it (`draw:`) and those taken from its session folder, and only those, the `images` list of `.output` · never open a path the application reports · take images from a route's session folder only under §Harness images' rule (the route's own per-session folder under the application's home, after turns that ran (each answered `end_turn`, and none the route reads as not run) and before the session closes, a session id of one plain component judged when the session opens, the folder opened once as a handle and each entry relative to it, no symbolic link followed, no subfolder entered and no file whose link count is not 1, files new to the turn by name and by time to the whole second, complete PNG, JPEG or WebP of at most 6 MiB judged on the opened file and read to at most 6 MiB and one byte, bytes unconverted, skipping a file whose digest is that of an image the session delivered on the attempt or the engine sent on the session) and open no other folder · keep the code of a turn that did not run, never `NIKA-AGENT-007` · under `save:`, fail an id of another form `NIKA-AGENT-007` before any prompt, and stop the read at the image that makes the delivery hold five, the fifth-image law refusing it; without `save:`, stop the read once four images of the folder are kept and count the entries left as not examined, never opening them · write one `agent_image_folder_read` frame per attempt on such a route, and give no image from a read that is refused or finds no folder · read each image's type from its bytes · write each received image at its `save:` path inside `permits.fs.write` before the task succeeds, fitting every path it writes before the first write and judging each before its own write, or fail `NIKA-AGENT-007` when turns that ran left none · mask every run secret in a `saved_path` · fail a turn that delivers a fifth image to a save `NIKA-AGENT-007` before any write · refuse, with `NIKA-INFER-006` and before any write, a delivery whose bytes are not the type its `save:` extension names · keep the text of a recognized image request in the trace only, never in `.output` · write one `agent_session_opened` frame per session an attempt opens · refuse `images:` on a route without a seat before the first request
+- Under `images.draw:` · refuse at parse a `draw:` without `model:`, a model that is not a literal or whose provider `nika:image_generate` does not take, a `max:` outside 1 to 4, and any other key (`NIKA-PARSE`) · refuse at check a `draw:` that `permits.tools` does not admit as `nika:image_generate` (`NIKA-AUTH-006` · `NIKA-SEC-004`), and judge it again at run before any call · refuse with `NIKA-INFER-006` a `draw:` on any route but `claude-code` (`codex` and `antigravity` bring an image channel of their own), at check when the file declares `run.access.via` (whatever it names) and before the first prompt otherwise · count a `draw:` as a private read of its agent, so an agent whose `tools:` admit ingress and egress and that declares `draw:` holds the three legs of `NIKA-SEC-009` by itself · price a draw at check as `max:` images per attempt at the model's per-image quote at its dearest size and quality, in the run's estimate, and under a ceiling refuse the run before any task runs when the model reads unpriced and is not `local` · under a cost cap, refuse before its request a call that reads unpriced or whose quote the cap cannot admit, failing the task `NIKA-AGENT-008` (`budget_error`), never with a tool error · serve the session one MCP server named `nika_draw_` and 16 lowercase hexadecimal digits drawn for the attempt, with the one tool `draw_image`, over loopback HTTP with a bearer fresh on each attempt and carried by no frame, event or diagnostic, and fail the task `NIKA-INFER-001` before the first prompt when the seat did not advertise `mcpCapabilities.http` or answers the `session/new` naming the server with an error · treat a permission request as about that tool exactly when its `toolCall` carries `_meta.claudeCode.mcpServer.name` equal to the server's name and `_meta.claudeCode.toolName` equal to `mcp__<name>__draw_image`, answer it `allow_once` and write its decision as one `permit_checked` frame (`plane: tool` · `gate: nika:image_generate` · `decision: allow` · a `why` naming `images.draw`, no path or prompt) carrying the task's `attempt`, its `iteration` inside a `for_each` item and the ask's `tool_call_id` when the ask named one, and, once the attempt is being stopped, refuse such an ask as every ask then with a `decision: deny` frame, and change no other answer · run each call as the engine's own `nika:image_generate` call on the declared model, its `prompt` sent as written and never read as an expression, keeping its bytes and writing no file but a `save:` · judge each reference in the call's order as a session path, then against `permits.fs.read`, then under the limits of §Reference images and its type, writing one `permit_checked` frame per read judged against `permits.fs.read` · fail the task `NIKA-SEC-004` at once on a reference outside `permits.fs.read`, its decision a `deny` frame and the call's record written · refuse, with a tool error and nothing drawn, a call whose reference is otherwise refused, a call past `max:` on the attempt (which bounds the calls whose request is sent) and a call after the attempt's stop, and cut a call in flight at that stop, its record `failed` with `request_sent: true`, counting it · give every tool error a text that states the rule alone, never a path the agent named or the engine resolved · deliver a drawn image when the call is answered, counted by the bound of a `save:` · write one `nika.draw` image request record per call answered, with `request_sent`, and one `engine_draw` observation per image drawn
 
 ---
 

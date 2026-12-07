@@ -7,6 +7,7 @@
 
 use super::*;
 
+mod agent_draw;
 mod agent_exclusions;
 mod agent_fs;
 mod agent_globs;

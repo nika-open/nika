@@ -160,6 +160,7 @@ where
             session_folder,
             folder: None,
             walks: walk::Walks::new(idle),
+            mount: None,
         };
         if let Err(e) = driver.run(request).await {
             activity::failed(driver.progress.as_ref());
@@ -245,6 +246,9 @@ struct Driver<R, W> {
     folder: Option<folder::FolderWatch>,
     /// The session's blocking file reads, each within its idle deadline (`walk.rs`).
     walks: walk::Walks,
+    /// The engine's own tool server this agent session mounts, when the request carried one and
+    /// the session admitted it (`mount.rs`).
+    mount: Option<mount::Mount>,
 }
 
 impl<R, W> Driver<R, W>
@@ -397,6 +401,7 @@ where
         let mut reply_rx = prx;
         let mut asks = stop::Pending::default();
         loop {
+            let wait = self.frame_wait(); // held off while a call of the engine's tool is open
             // Replies first: an answer the engine gave before a stop is written as given. Then
             // the stop, which answers what is still pending `cancelled` (`stop.rs`).
             tokio::select! {
@@ -410,7 +415,7 @@ where
                 () = stop::asked(request.stop.as_ref()) => {
                     return Ok(self.stop_turn(session_id, request, prompt_id, asks).await);
                 }
-                line = read_bounded_line(&mut self.reader, &mut self.pending, self.idle) => {
+                line = read_bounded_line(&mut self.reader, &mut self.pending, wait) => {
                     let read = line.map(|line| wire::parse_line(&line));
                     activity::received(self.progress.as_ref(), &read, session_id, prompt_id);
                     match read?.map_err(|e| HarnessError::Session {
@@ -469,8 +474,7 @@ where
                                     completion.label()
                                 )));
                             }
-                            asks.asked(id.clone());
-                            self.on_permission_ask(id, params, &request.cwd, &ptx).await?;
+                            self.on_ask(session_id, (id, params), request, &ptx, &mut asks).await?;
                         }
                         Incoming::Request { id, method, .. } => {
                             if let Some(completion) = self.completion {
@@ -520,6 +524,7 @@ where
         if self.completion.is_none() {
             self.agent_report(&update.update);
             self.agent_notice(&update.update).await;
+            self.track_mounted(&update.update);
             let ended = self.tool_calls.observe(&update.update);
             self.note_image_update(&update.update, &ended);
             self.send_tool_calls(ended).await;
@@ -1060,13 +1065,18 @@ mod turn;
 mod folder;
 /// The calls among them that made an image, as the route's recognizer reads them, each sent
 /// right after its call (`HarnessImageRequest`).
-mod image_requests;
+pub(crate) mod image_requests;
+/// The engine's own tool server on an agent session: admitted on `initialize`, named in
+/// `session/new`, the asks about its tools answered here, the idle deadline held off while a
+/// call of one of them is open.
+mod mount;
 /// An adapter's session notices on the agent path: counted, surfaced up to a bound, never text.
 mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
 mod tool_calls;
 /// The session's blocking file reads, each off the async executor within its idle deadline.
-mod walk;
+/// The session reads off the executor, also run by the engine's image tool server.
+pub(crate) mod walk;
 
 /// The engine's verdict → the wire outcome, by the rule the conversation
 /// path answers with (`crate::conversation::answer`): `AllowOnce` selects

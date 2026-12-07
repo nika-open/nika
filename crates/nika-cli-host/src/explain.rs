@@ -328,8 +328,9 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
         // run_decl.rs: check refuses the routes the declared lane cannot carry; the files
         // themselves are read only at run (spec 02 §Reference images).
         "NIKA-INFER-006" => {
-            "`nika check` catches an agent's `vision:` on the engine's own loop and a \
-             `source: url` entry on a declared seat before a run; a route resolved only at \
+            "`nika check` catches an agent's `vision:` on the engine's own loop, a \
+             `source: url` entry on a declared seat and an `images.draw` on a declared seat \
+             that brings an image channel of its own before a run; a route resolved only at \
              launch, a file past the size limits and bytes of another type are the RUN's \
              verdict."
         }
@@ -940,8 +941,9 @@ mod tests {
         for (code, check, run_only) in [
             (
                 "NIKA-INFER-006",
-                "catches an agent's `vision:` on the engine's own loop and a `source: url` entry \
-                 on a declared seat before a run",
+                "catches an agent's `vision:` on the engine's own loop, a `source: url` entry on \
+                 a declared seat and an `images.draw` on a declared seat that brings an image \
+                 channel of its own before a run",
                 "a route resolved only at launch, a file past the size limits and bytes of \
                  another type are the RUN's verdict.",
             ),

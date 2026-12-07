@@ -432,6 +432,12 @@ fn collect_action(c: &mut Collector, id: &str, action: &RawAction) {
                 c.tools.insert(tool.value.clone());
             }
             collect_images_save(c, id, a);
+            // `images.draw` (spec 02 §Harness images): every call of the engine's image tool
+            // runs `nika:image_generate`, the `tools` effect the fit lane judges.
+            if (a.images.as_ref()).is_some_and(|images| images.value.draw.is_some()) {
+                c.tools
+                    .insert(nika_schema::raw::RawAgentDraw::TOOL.to_owned());
+            }
             collect_vision_reads(c, id, &a.vision);
         }
         RawAction::Infer(a) => collect_vision_reads(c, id, &a.vision),

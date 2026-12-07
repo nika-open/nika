@@ -11,7 +11,9 @@
 //! Lane-agnostic on purpose: the trait never names a wire (the engine's
 //! hand-rolled wire-v1 client implements it; a future SDK-backed impl
 //! could too). The harness owns auth (A-3): nothing in this seam ever
-//! carries a credential.
+//! carries the harness's credential. The one secret it carries is the
+//! bearer of the engine's own tool server ([`HarnessToolMount`]), which
+//! reaches only the session that mounts it and is never rendered.
 //!
 //! Authority stays the ENGINE's: a permission the harness requests
 //! rides the event stream as [`HarnessEvent::PermissionAsked`] and is
@@ -50,6 +52,15 @@ pub use image_request::{
 };
 mod session;
 pub use session::HarnessSession;
+
+mod tool_mount;
+pub use tool_mount::HarnessToolMount;
+
+mod engine_tool;
+pub use engine_tool::{
+    DRAW_MAX_REFERENCES, DRAW_SERVER_PREFIX, DRAW_TOOL, DrawAnswer, DrawCall, DrawCallStream,
+    DrawReply, DrawRequest, EngineToolServer, EngineToolSession,
+};
 
 /// One agentic run delegated to a harness — the narrow-waist request
 /// (`#[non_exhaustive]` · P3/P4 dimensions join additively).
@@ -129,6 +140,14 @@ pub struct HarnessRequest {
     /// does not honour it serves nothing, and the caller's request then says so. `None` asks
     /// for no stop: the run ends only when it ends or its stream is dropped.
     pub stop: Option<HarnessStop>,
+    /// The engine's own tool server the session mounts (an `agent:` task's `images.draw:`,
+    /// spec 02 §Harness images). Only an agent session on the `claude-code` seat whose
+    /// `initialize` advertises HTTP MCP servers (`agentCapabilities.mcpCapabilities.http`)
+    /// mounts it: `session/new` then names exactly this server, and the client answers a
+    /// permission ask of the session about one of its tools `allow_once` itself, never handing
+    /// it to the caller. Any other session, a one-shot completion profile included, refuses
+    /// before `session/new`: it is never dropped. `None` mounts nothing.
+    pub tool_mount: Option<HarnessToolMount>,
 }
 
 impl HarnessRequest {
@@ -151,7 +170,15 @@ impl HarnessRequest {
             follow_up: false,
             max_turns: None,
             stop: None,
+            tool_mount: None,
         }
+    }
+
+    /// Mount the engine's own tool server on the session (see [`Self::tool_mount`]).
+    #[must_use]
+    pub fn with_tool_mount(mut self, mount: HarnessToolMount) -> Self {
+        self.tool_mount = Some(mount);
+        self
     }
 
     /// Let the caller ask `stop` of this run (see [`Self::stop`]).
@@ -568,6 +595,32 @@ pub enum HarnessEvent {
         /// The request, its text bounded by the kernel.
         request: Box<HarnessImageRequest>,
     },
+    /// The client answered `allow_once`, itself, an ask about a tool of the engine's own server
+    /// the session mounts ([`HarnessRequest::tool_mount`]). That ask is never handed over as
+    /// [`Self::PermissionAsked`] or [`Self::EscalationAsked`]: this beat is its decision, which
+    /// the consumer records like any decision of the session (spec 02 §Harness images, *The
+    /// permission*). Sent when the ask is answered, so before the call's row. It names no path,
+    /// no argument and no bearer. Only the turn path of an agent session sends it.
+    EngineToolAllowed {
+        /// The id of the call the ask named, bounded like a row's
+        /// ([`HarnessToolCall::tool_call_id`]); `None` when the ask named none.
+        tool_call_id: Option<String>,
+        /// The served tool the ask is about, as its server names it (`draw_image`).
+        tool: String,
+    },
+    /// The client answered `cancelled`, itself, an ask about a tool of the engine's own server
+    /// that came after the run's stop was asked ([`HarnessRequest::stop`]): once the stop is
+    /// asked nothing is granted, and this beat is that ask's refusal, which the consumer records
+    /// as it records every ask refused after the stop. Like [`Self::EngineToolAllowed`] the ask
+    /// is never handed over, the beat comes before the call's row, and it names no path, no
+    /// argument and no bearer.
+    EngineToolRefused {
+        /// The id of the call the ask named, bounded like a row's
+        /// ([`HarnessToolCall::tool_call_id`]); `None` when the ask named none.
+        tool_call_id: Option<String>,
+        /// The served tool the ask is about, as its server names it (`draw_image`).
+        tool: String,
+    },
     /// The run completed — the terminal beat. Boxed: the outcome is
     /// the fat variant and every OTHER beat is hot-path (the clippy
     /// large-variant law · one allocation at the single terminal beat).
@@ -890,6 +943,11 @@ pub struct HarnessImage {
     /// image a call carried on the session. Its observation then names the folder as its
     /// source, no call id, no reported path, and a file the client read.
     pub folder: Option<HarnessFolderImage>,
+    /// The declared `<provider>/<model>` that drew an image the engine drew for the session
+    /// through its own tool (`images.draw:`); `None` for an image the seat gave. Its observation
+    /// then names `engine_draw` as its source and this model, no reported path and no file read;
+    /// its [`Self::tool_call_id`] is the id of the call's request record (`nika-draw-<n>`).
+    pub drawn_by: Option<String>,
 }
 impl HarnessImage {
     /// Start an observation with no bytes, MIME or file claim.
@@ -906,6 +964,7 @@ impl HarnessImage {
             reported_saved_path: None,
             saved_path: None,
             folder: None,
+            drawn_by: None,
         }
     }
 
@@ -951,6 +1010,22 @@ impl HarnessImage {
                     "request_tool_call_id",
                     serde_json::json!(folder.request_tool_call_id),
                 ),
+            ] {
+                fields.insert(key.to_owned(), value);
+            }
+        }
+        // Additive (spec 17 §An image the engine drew): the `@2` observation, the one version
+        // that names `engine_draw` and holds `model`; no reported path and no file read.
+        if let (Some(model), Some(fields)) = (&self.drawn_by, observation.as_object_mut()) {
+            for (key, value) in [
+                (
+                    "schema",
+                    serde_json::json!("nika/harness-image-observation@2"),
+                ),
+                ("source", serde_json::json!("engine_draw")),
+                ("reported_saved_path", serde_json::Value::Null),
+                ("file_verified", serde_json::json!(false)),
+                ("model", serde_json::json!(model)),
             ] {
                 fields.insert(key.to_owned(), value);
             }
@@ -1106,354 +1181,4 @@ impl<B: AgentBackendDyn + Sync> DynAgentBackend for B {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn _assert_send<T: Send>() {}
-
-    /// Spec 17 §Harness image observations · an image read from a session folder: its source,
-    /// no call id, no reported path, a file the client read, and its four keys of its own,
-    /// beside the received digest and size; the saved path once written. A session image keeps
-    /// the call's id and no folder key.
-    #[test]
-    fn a_folder_image_observation_names_its_folder_entry_and_no_call() {
-        let mut image = HarnessImage::new("internal-key");
-        image.mime_type = Some("image/jpeg".to_owned());
-        image.received_bytes = Some(141);
-        image.sha256 = Some("5fd3".to_owned());
-        image.reported_saved_path = Some("/never/written".to_owned());
-        image.folder = Some(HarnessFolderImage::new(
-            "antigravity",
-            "boat.jpg",
-            1_784_808_566_588,
-        ));
-        image.saved_path = Some("./out/boat.jpg".to_owned());
-        assert_eq!(
-            image.observation(),
-            serde_json::json!({"schema": "nika/harness-image-observation@1",
-                "source": "seat_session_folder", "tool_call_id": null,
-                "mime_type": "image/jpeg", "received_bytes": 141, "blob": null,
-                "storage": "unconfirmed", "storage_failure": null, "received_sha256": "5fd3",
-                "reported_saved_path": null, "file_verified": true,
-                "permission_evidence": "separate permit_checked frames", "seat": "antigravity",
-                "folder_entry": "boat.jpg", "file_mtime_ms": 1_784_808_566_588_u64,
-                "request_tool_call_id": null, "saved_path": "./out/boat.jpg"})
-        );
-        let session = HarnessImage::new("ig-1").observation();
-        assert_eq!(session["source"], "harness_reported");
-        assert_eq!(session["tool_call_id"], "ig-1");
-        assert!(session.get("folder_entry").is_none() && session.get("seat").is_none());
-    }
-
-    /// A request reads no session folder unless the task declares `images:`, and announces no
-    /// session unless asked.
-    #[test]
-    fn a_request_declares_its_images_only_when_asked() {
-        let request = HarnessRequest::new("p", "/tmp");
-        assert_eq!(request.declared_images, None);
-        assert!(!request.announce_session);
-        let request = request
-            .with_declared_images(DeclaredImages::Save)
-            .with_announced_session();
-        assert_eq!(request.declared_images, Some(DeclaredImages::Save));
-        assert!(request.announce_session);
-    }
-
-    #[test]
-    fn the_seam_is_send_and_the_bound_form_compiles() {
-        // The trait_variant contract, as the house USES it: the Dyn
-        // form is a Send-variant GENERIC BOUND (`P: ProviderInferDyn`
-        // in verb-agent — never a `dyn` object). The generic witness
-        // compiling IS the assertion.
-        fn _takes_bound<B: AgentBackendDyn>(_: &B) {}
-        _assert_send::<HarnessRequest>();
-        _assert_send::<HarnessOutcome>();
-        _assert_send::<HarnessError>();
-        _assert_send::<PermissionReply>();
-        _assert_send::<FollowUpReply>();
-    }
-
-    /// The follow-up lane delivers the one prompt it is given; a request keeps no room for a
-    /// follow-up unless asked.
-    #[test]
-    fn the_follow_up_lane_sends_its_one_prompt() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        FollowUpReply::new(Box::new(move |prompt| {
-            let _ = tx.send(prompt);
-        }))
-        .prompt("repair".to_owned());
-        assert_eq!(rx.try_recv().as_deref(), Ok("repair"));
-        assert!(rx.try_recv().is_err(), "one prompt, never two");
-        assert!(!HarnessRequest::new("p", "/tmp").follow_up);
-        assert!(HarnessRequest::new("p", "/tmp").with_follow_up().follow_up);
-    }
-
-    /// A request asks no stop unless given one, and carries the very stop it was given.
-    #[test]
-    fn a_request_carries_the_stop_it_was_given() {
-        assert!(HarnessRequest::new("p", "/tmp").stop.is_none());
-        let stop = HarnessStop::new();
-        let request = HarnessRequest::new("p", "/tmp").with_stop(stop.clone());
-        assert_eq!(request.stop.as_ref(), Some(&stop));
-        assert_ne!(request, HarnessRequest::new("p", "/tmp"));
-    }
-
-    /// Under an exact selection only a move of an APPLIED dimension refuses;
-    /// a dimension nobody set stays a receipt fact.
-    #[test]
-    fn only_a_move_of_an_applied_dimension_refuses() {
-        let mut selection = HarnessSelection {
-            changed_mid_turn: vec!["model=sonnet".into(), "effort=low".into()],
-            ..HarnessSelection::default()
-        };
-        assert!(selection.moved_refusal().is_none(), "nothing was applied");
-        let reason = |selection: &HarnessSelection| match selection.moved_refusal() {
-            Some(HarnessError::Selection { reason }) => reason,
-            _ => String::new(),
-        };
-        selection.transmitted_effort = Some("max".into());
-        let effort_only = reason(&selection);
-        assert!(effort_only.contains("effort=low"), "{effort_only}");
-        assert!(!effort_only.contains("model=sonnet"), "{effort_only}");
-        selection.transmitted_model = Some("opus".into());
-        let both = reason(&selection);
-        assert!(both.contains("model=sonnet · effort=low"), "{both}");
-        assert!(both.contains("an explicit selection is exact"), "{both}");
-    }
-
-    /// A model the client only held, because the task named none, is not a pin: its move
-    /// stays a receipt fact, and the same move of a model that was asked for refuses.
-    #[test]
-    fn a_move_of_a_held_model_stays_a_fact() {
-        let mut selection = HarnessSelection {
-            transmitted_model: Some("haiku".into()),
-            held_model: true,
-            changed_mid_turn: vec!["model=sonnet".into()],
-            ..HarnessSelection::default()
-        };
-        assert!(selection.moved_refusal().is_none(), "a hold is not a pin");
-        selection.held_model = false;
-        let reason = match selection.moved_refusal() {
-            Some(HarnessError::Selection { reason }) => reason,
-            _ => String::new(),
-        };
-        assert!(
-            reason.contains("model=sonnet"),
-            "a pinned model that moved refuses: {reason:?}"
-        );
-    }
-
-    /// A service tier is an applied dimension like the others: its move refuses the answer
-    /// only when a tier was sent, and it never makes another dimension's move a refusal.
-    #[test]
-    fn a_moved_service_tier_refuses_only_when_a_tier_was_applied() {
-        let mut selection = HarnessSelection {
-            changed_mid_turn: vec!["service_tier=off".into(), "effort=low".into()],
-            ..HarnessSelection::default()
-        };
-        assert!(selection.moved_refusal().is_none(), "no tier was applied");
-        let reason = |selection: &HarnessSelection| match selection.moved_refusal() {
-            Some(HarnessError::Selection { reason }) => reason,
-            _ => String::new(),
-        };
-        selection.transmitted_service_tier = Some("on".into());
-        let tier_only = reason(&selection);
-        assert!(tier_only.contains("service_tier=off"), "{tier_only}");
-        assert!(!tier_only.contains("effort=low"), "{tier_only}");
-        assert!(
-            tier_only.contains("an explicit selection is exact"),
-            "{tier_only}"
-        );
-    }
-
-    /// No tier asked is the default: nothing to send, nothing recorded.
-    #[test]
-    fn a_request_asks_no_service_tier_unless_told() {
-        let plain = HarnessRequest::new("do the thing", "/tmp/project");
-        assert_eq!(plain.requested_service_tier, None);
-        let fast = plain
-            .clone()
-            .with_requested_service_tier(Some("fast".to_owned()));
-        assert_eq!(fast.requested_service_tier.as_deref(), Some("fast"));
-        assert_eq!(fast.with_requested_service_tier(None), plain);
-        let untouched = HarnessSelection::default();
-        assert_eq!(untouched.service_tier_option, None);
-        assert_eq!(untouched.offered_service_tier, None);
-        assert_eq!(untouched.transmitted_service_tier, None);
-        assert_eq!(untouched.configured_service_tier, None);
-        assert_eq!(untouched.configured_service_tier_source, None);
-    }
-
-    /// NIK-266 · an escalation is empty until it names a network target or a widening, and
-    /// each builder sets exactly its own field.
-    #[test]
-    fn an_escalation_names_what_the_command_reaches_beyond_running() {
-        assert!(HarnessEscalation::new().is_empty());
-        let network = HarnessEscalation::new().with_network("socks5Tcp://exfil.example");
-        assert_eq!(
-            network.network.as_deref(),
-            Some("socks5Tcp://exfil.example")
-        );
-        assert!(network.widens.is_none() && !network.is_empty());
-        let widens = HarnessEscalation::new().with_widens("write /");
-        assert_eq!(widens.widens.as_deref(), Some("write /"));
-        assert!(widens.network.is_none() && !widens.is_empty());
-        let mcp = HarnessEscalation::new().with_mcp("web");
-        assert_eq!(mcp.mcp.as_deref(), Some("web"));
-        assert!(mcp.network.is_none() && mcp.widens.is_none() && !mcp.is_empty());
-        let run = HarnessEscalation::new().with_escalated_command("curl -sS https://example.com");
-        assert_eq!(
-            run.escalated_command.as_deref(),
-            Some("curl -sS https://example.com")
-        );
-        assert!(run.mcp.is_none() && run.network.is_none() && !run.is_empty());
-    }
-
-    #[test]
-    fn request_constructor_carries_the_narrow_waist() {
-        let r = HarnessRequest::new("do the thing", "/tmp/project")
-            .with_system("you are terse")
-            .with_requested_model("qwen/qwen3");
-        assert_eq!(r.prompt, "do the thing");
-        assert_eq!(r.system.as_deref(), Some("you are terse"));
-        assert_eq!(r.cwd, std::path::PathBuf::from("/tmp/project"));
-        assert_eq!(r.requested_model.as_deref(), Some("qwen/qwen3"));
-    }
-
-    #[test]
-    fn outcome_honesty_defaults_are_absent_never_zero() {
-        // usage None stays None (A-7: unknown is never $0/0 tokens) ·
-        // observed_model None means "not observable", never "same as
-        // requested".
-        let o = HarnessOutcome::new("done");
-        assert_eq!(o.output, "done");
-        assert!(o.usage.is_none());
-        assert!(o.observed_model.is_none());
-        // No stop reason, no report, no estimate: unknown, never a completion or a zero.
-        assert!(o.stop_reason.is_none() && o.usage_source.is_none());
-        assert!(o.context.is_none() && o.cost_estimate.is_none());
-        assert!(o.selection.configured_model.is_none());
-    }
-
-    /// One message is the whole text; a turn of several is judged on its last one while the
-    /// whole text stays the record's.
-    #[test]
-    fn the_last_message_is_the_whole_text_unless_the_turn_held_several() {
-        let one = HarnessOutcome::new("{\"a\":1}");
-        assert_eq!(one.last_message(), "{\"a\":1}");
-        let mut several = HarnessOutcome::new("I will read it.{\"a\":1}")
-            .with_stop_reason(HarnessStopReason::EndTurn);
-        several.last_message = Some("{\"a\":1}".to_owned());
-        assert_eq!(several.last_message(), "{\"a\":1}");
-        assert_eq!(several.output, "I will read it.{\"a\":1}");
-        assert_eq!(several.stop_reason, Some(HarnessStopReason::EndTurn));
-        assert_eq!(
-            ModelProvenance::AdapterUsageUpdate.as_str(),
-            "adapter_usage_update"
-        );
-    }
-
-    #[test]
-    fn only_the_session_death_is_transient() {
-        assert!(
-            HarnessError::Session {
-                reason: "pipe closed".into()
-            }
-            .is_transient()
-        );
-        assert!(
-            !HarnessError::Unavailable {
-                reason: "binary absent".into()
-            }
-            .is_transient()
-        );
-        assert!(
-            !HarnessError::Refused {
-                reason: "auth absent".into()
-            }
-            .is_transient()
-        );
-    }
-
-    /// A failed turn is its own class. The adapter's offer of a retry is its transience and
-    /// picks the diagnostic number it reads under (the session row when a retry may heal it,
-    /// the refusal row otherwise); the category never does. The other four classes keep their
-    /// word and their number.
-    #[test]
-    fn a_failed_turn_is_its_own_class_and_the_offered_retry_is_its_transience() {
-        use nika_error::traits::NikaErrorCode as _;
-        let failed = |category, retry_offered| HarnessError::TurnFailed {
-            category,
-            retry_offered,
-            reason: "the harness reported a failed turn".into(),
-        };
-        for category in [
-            TurnFailureCategory::Limit,
-            TurnFailureCategory::Request,
-            TurnFailureCategory::Service,
-            TurnFailureCategory::Access,
-            TurnFailureCategory::Unknown,
-        ] {
-            for (retry_offered, number) in [(true, "NIKA-1804"), (false, "NIKA-1805")] {
-                let failure = failed(category, retry_offered);
-                assert_eq!(failure.class(), "turn_failed");
-                assert_eq!(failure.is_transient(), retry_offered, "{category:?}");
-                assert_eq!(failure.nika_code().to_string(), number, "{category:?}");
-                assert_eq!(failure.to_string(), "the harness reported a failed turn");
-            }
-        }
-        let reason = || "x".to_owned();
-        for (error, class, number) in [
-            (
-                HarnessError::Unavailable { reason: reason() },
-                "unavailable",
-                "NIKA-1803",
-            ),
-            (
-                HarnessError::Session { reason: reason() },
-                "session",
-                "NIKA-1804",
-            ),
-            (
-                HarnessError::Refused { reason: reason() },
-                "refused",
-                "NIKA-1805",
-            ),
-            (
-                HarnessError::Selection { reason: reason() },
-                "selection",
-                "NIKA-1805",
-            ),
-        ] {
-            assert_eq!(error.class(), class);
-            assert_eq!(error.nika_code().to_string(), number, "{class}");
-        }
-    }
-
-    #[test]
-    fn the_reply_lane_delivers_exactly_once() {
-        // `respond` consumes the lane — one question, one answer; the
-        // move semantics ARE the never-twice proof (a second call does
-        // not compile). The delivered decision arrives verbatim.
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicU8, Ordering};
-        let seen = Arc::new(AtomicU8::new(0));
-        let seen_in = Arc::clone(&seen);
-        let reply = PermissionReply::new(Box::new(move |decision| {
-            // Same-crate match: `#[non_exhaustive]` binds downstream
-            // crates only, so the arms stay exhaustive here on purpose
-            // (a new variant is a COMPILE error until this learns it).
-            let code = match decision {
-                PermissionDecision::AllowOnce => 1,
-                PermissionDecision::Deny => 2,
-            };
-            seen_in.store(code, Ordering::SeqCst);
-        }));
-        reply.respond(PermissionDecision::Deny);
-        assert_eq!(
-            seen.load(Ordering::SeqCst),
-            2,
-            "the verdict must arrive verbatim"
-        );
-    }
-}
+mod tests;

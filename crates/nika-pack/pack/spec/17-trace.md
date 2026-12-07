@@ -341,6 +341,26 @@ appear in it; the id is in [§Harness sessions](#harness-sessions-additive).
 Reading the folder is no permission decision and writes no `permit_checked`
 frame: `permission_evidence` keeps its literal for the writes of a save.
 
+**An image the engine drew.** An image the engine drew for the session
+through its own tool (`draw:` ·
+[02 §Harness images](./02-verbs.md#harness-images--images-normative)) has an
+observation of its own, written when the engine answers the call, before
+the image is delivered. It holds the keys above, with `source:
+engine_draw`; `tool_call_id`, the id of the call's request record
+([§Harness image requests](#harness-image-requests-additive));
+`reported_saved_path: null`; `file_verified: false`, since no file was
+read; `mime_type`, the type read from the bytes (`image/png` ·
+`image/jpeg` · `image/gif` · `image/webp`); and `received_bytes` and
+`received_sha256`, the size and the digest of the bytes the image model's
+provider returned. One key is its own: `model`, the declared
+`<provider>/<model>` that drew it. Its observation is
+`nika/harness-image-observation@2`, the only version whose `source` may be
+`engine_draw` and that holds `model`; every other observation stays
+`nika/harness-image-observation@1`, and a `@1` observation that names
+`engine_draw` or holds `model` is malformed. A draw's metered spend is not
+on its observation: it joins the task's spend on the task's terminal
+frame.
+
 A task terminal (completed, failed or skipped) carries `harness_media_count`,
 closing the image sequence of that observation leg; it carries no aggregate of
 the rows, so a large fan-out keeps every observation in its own bounded frame.
@@ -509,7 +529,16 @@ both outside an item) and `tool_call_id`: two items whose harnesses name the
 same id are two calls, and an id longer than its bound still joins, both frames
 holding the same bounded, masked head. A decision no ask named an id for
 carries none. The join says only that the same call was asked about and
-reported; the decision stays the `permit_checked` frame's.
+reported; the decision stays the `permit_checked` frame's. When the engine
+answers `allow_once` to an ask about the tool it serves a seat (`draw_image`,
+[02 §Harness images](./02-verbs.md#harness-images--images-normative) `draw:`),
+it writes that ask's decision as a `permit_checked` frame with `plane: tool`,
+`gate: nika:image_generate`, `decision: allow` and a `why` naming
+`images.draw`, the rule that serves the tool, never a path or a prompt. Like
+every decision of an agent task's harness session, it carries the task's
+`attempt`, inside a `for_each` item its `iteration`, and the ask's
+`tool_call_id` when the ask named one. The seat's row has `asked: true` and
+joins it by this join.
 
 No terminal count closes the rows: nothing in the journal can prove the seat
 reported every call, so a reader names the rows it folded and the count the
@@ -565,7 +594,9 @@ does not know the kind ignores it and still checks the chain.
 seat reported for a call that made an image, and the reference images the
 call names when its seat reports them. It is the seat's own report, never
 proof of the prompt the image model received, or of the reference images it
-used. The text never enters `.output`
+used. One recognizer is the exception: a `nika.draw` record is the engine's
+own, written for a call of the tool it served the session, and its text is
+the prompt the engine sent the image model. The text never enters `.output`
 ([02 §Harness images](./02-verbs.md#harness-images--images-normative)).
 
 **Which calls.** A recognizer, bound to its route and closed per minor, says
@@ -578,6 +609,7 @@ other call keeps its row alone, and a row never holds a raw input
 | `codex.image_generation` | on the `codex` route, the call titled `Image generation` (measured on codex-acp 1.13.1 with codex-cli 0.174.0) | `revised_prompt` | the prompt as the image service rewrote it, which the call's end reports as `revisedPrompt` |
 | `antigravity.image_subagent` | on the `antigravity` route, the call whose raw input names `TypeName: "image-generator"` | `subagent_brief` | the brief the seat's agent gave its image subagent, the raw input's `Prompt` |
 | `antigravity.generate_image` | on the `antigravity` route, the call titled `Run generate_image` | `tool_prompt` | the prompt the seat's agent gave its image tool, the raw input's `Prompt` |
+| `nika.draw` | on the `claude-code` seat route, for a task that declares `images.draw:` ([02 §Harness images](./02-verbs.md#harness-images--images-normative)), a call of the engine's own tool `draw_image` | `tool_prompt` | the call's `prompt`, as the engine sent it to the image model |
 
 The `antigravity.image_subagent` reading was measured on Antigravity's 1.5.22
 release. The `antigravity.generate_image` reading was measured on its 1.5.24
@@ -589,38 +621,49 @@ call can be read by `antigravity.image_subagent`. The title alone decides
 that match. Of the three, only `antigravity.generate_image` reads reference
 images: the paths its raw input lists as `ImagePaths`. The last raw input or
 output a call reports decides its text and its references.
-`antigravity.generate_image` and `tool_prompt` exist only in `@2`: a `@1`
-record that names either is malformed.
+`antigravity.generate_image` and `tool_prompt` exist only in `@2` and
+later: a `@1` record that names either is malformed. `nika.draw` reads the
+call's `references` argument as its references, judged as below; its
+record exists only in `@3`, the only schema whose `source` may be
+`engine_served` and that holds `request_sent`: a `@1` or `@2` record that
+names either is malformed, and so is a `@3` record of another recognizer
+or source.
 
 **When a record is written.** Right after its call's row: when the call
 reaches a final status, or when the turn that left it open ends. A call with
 no row (one past the task's 256 rows, or still open when the producer stopped
-reading the session) has no record.
+reading the session) has no record. A `nika.draw` record is written when the
+engine answers its call, drawn or refused, whether or not the seat reports a
+row for that call.
 
 **The record.** Each frame carries `task`, `attempt`, optional `iteration`,
 and `harness_image_request`: one compact JSON object, serialized as JSON text,
-with exactly these keys, in any order. A producer writes
-`nika/harness-image-request-observation@2` and all fifteen keys. A reader also
-accepts `nika/harness-image-request-observation@1`, which holds the first ten
-keys alone; it reads the last five as unknown, never as `false` or zero. No
+with exactly these keys, in any order. A producer writes a record a harness
+reported as `nika/harness-image-request-observation@2` with the fifteen keys
+of the table but `request_sent`, and a `nika.draw` record as `@3`, the keys
+of `@2` and `request_sent`, sixteen. A reader accepts `@3` and `@2`, and
+also `nika/harness-image-request-observation@1`, an earlier producer's,
+which holds the first ten keys alone; it reads the five keys `@1` lacks as
+unknown, never as `false` or zero. No
 key is ever `null` but `prompt_bytes`, `matched_prefix_bytes`, `references`,
 `references_more` and `references_outside`, each where its row says.
 
 | Key | Meaning |
 |---|---|
-| `schema` | `nika/harness-image-request-observation@2` (`@1`: an earlier producer's) |
-| `source` | `harness_reported` |
-| `tool_call_id` | the call's id, under the receive bound and the id rule of [§Harness tool-call observations](#harness-tool-call-observations-additive): its row's |
+| `schema` | `nika/harness-image-request-observation@2` for a record a harness reported (`@1`: an earlier producer's); `@3` for `nika.draw` |
+| `source` | `harness_reported`; `engine_served` for `nika.draw` |
+| `tool_call_id` | the call's id, under the receive bound and the id rule of [§Harness tool-call observations](#harness-tool-call-observations-additive): its row's. For `nika.draw`, the id the engine gives the call it serves: `nika-draw-<n>`, *n* counting the attempt's calls of its tool from 1 |
 | `recognizer` | the recognizer above |
 | `prompt_role` | `revised_prompt` · `subagent_brief` · `tool_prompt`, the recognizer's |
 | `prompt` | the text, bounded and masked (below); empty when the call reported none |
 | `prompt_bytes` | the size of the text as the harness sent it, in bytes; `null` when it reported none |
 | `prompt_cut` | `true` when the receive bound left bytes of the text out |
 | `in_sent_prompt` | `true` when the whole text, as the harness sent it, appears byte for byte as one contiguous part of a prompt the engine sent on this session; `false` otherwise, and when the call reported none |
-| `status` | the call's last status, its row's |
+| `status` | the call's last status, its row's. For `nika.draw`: `completed` when the image was drawn, `failed` when the call was refused or the provider failed |
+| `request_sent` | `nika.draw` only (`@3`): `true` when the call's request was sent to the image model, the call then counting against `max:` (drawn, failed by the provider, or cut by the attempt's stop); `false` when the call was refused before its request |
 | `verbatim` | `true` when the text is verbatim in a prompt the engine sent on this session, whole lines of it (below); `false` otherwise, and when the call reported none. It never says that the text was the image prompt a workflow meant |
 | `matched_prefix_bytes` | the size in bytes of the longest prefix of the text that a prompt the engine sent on this session holds from the start of one of its lines (below); `0` when none does; `null` when the call reported none |
-| `references` | the judged reference images the call names that lie in the session directory, each as its session path (below), at most 16, in the order the call names them; `[]` when it names none there; `null` when its recognizer reads no references, or its raw input holds no `ImagePaths` list |
+| `references` | the judged reference images the call names that lie in the session directory, each as its session path (below), at most 16, in the order the call names them; `[]` when it names none there; `null` when its recognizer reads no references, or its raw input holds no `ImagePaths` list (for `nika.draw`: the call names no `references` argument) |
 | `references_more` | how many references the call names that `references` leaves out without counting them outside: the session paths past its 16th, those longer than 512 bytes as judged, before the mask, and every reference that is not judged (below); `null` when `references` is |
 | `references_outside` | how many judged reference images the call names that are not session paths (below); `null` when `references` is |
 
@@ -695,7 +738,11 @@ taken lexically too, and neither it nor anything above it is read.
   the number of references the call names.
 
 The producer reads nothing else of a reference: it never opens, reads or
-follows one.
+follows one. A `nika.draw` call is not this producer's reading: the
+engine reads the references of a call it serves under
+[02 §Harness images](./02-verbs.md#harness-images--images-normative), each
+read judged against `permits.fs.read` and written as its `permit_checked`
+frame.
 
 **Bounds and masking (normative).** In this order:
 
@@ -742,7 +789,9 @@ a request, never malformed, never joined.
 `iteration` and `tool_call_id`. On the `codex` route the observation of the
 image the call made carries the same `tool_call_id`. An image from a session
 folder carries the record's id in `request_tool_call_id` when its attempt made
-exactly one recognized request. Records lie where rows lie (after their task's
+exactly one recognized request. An image the engine drew carries its
+`nika.draw` record's `tool_call_id`, and its observation follows that
+record. Records, a `nika.draw` record included, lie where rows lie (after their task's
 start, before its terminal frame, and never after the run's terminal workflow
 frame). A reader that does not know the kind ignores it and still checks the
 chain.

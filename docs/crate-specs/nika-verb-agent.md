@@ -645,3 +645,67 @@ call), as is a failed call's unknown part, and in
 runtime ledger counts it. The snapshot is per task: concurrent agent tasks of
 one run each judge against their own, as text siblings in flight do. The
 harness path refuses a tool whitelist, so it never reaches a media builtin.
+
+## The engine's image tool on a seat (`images.draw:`)
+
+`AgentImages::draw` (`AgentDraw`: the declared `provider/model` and `max`)
+asks the harness path to serve the seat the engine's image tool
+(`harness_path/draw.rs`, spec 02 §Harness images, `draw:`). Before any
+session, a seat whose application brings an image channel of its own
+(`HarnessSeat::serving_draw`'s channel, or `HarnessSeat::with_image_channel`
+on a seat given no server, from the route registry) and a seat built without
+a server (the runtime gives one to `claude-code` alone,
+`HarnessRuntime::serves_engine_tools`) are refused `VerbAgentError::DrawRoute`
+(`NIKA-INFER-006`); a verb that passes no builtin calls is refused as a
+session that cannot carry the request. Otherwise the server opens for this attempt, its
+mount rides the session's request, and its desk lives in the session: the
+attempt's return drops it, which stops the server.
+
+The session's read takes the seat's beats already ready first (so an ask's
+decision precedes the record of the call it allowed), then a waiting call,
+and serves each call inline, so its frames fall among the session's and its
+image is delivered in order with the images the seat sends. A call after the
+last turn, or once the attempt's stop is asked, is refused; a call in flight
+when the stop is asked is cut (a paid call's hold stays charged and its spend
+reads unpriced). Per call, in order: past `max` sent calls on the attempt,
+refused (a call the builtin refuses before its request, code 001 or 002,
+counts none and gets its own rule); references, each a
+session path, then each read through `nika:read` (a contained binary read of
+at most 6 MiB), 8 MiB together, each a PNG, JPEG or WebP read from its bytes
+(the builtin's `edit` mode takes no GIF: any other type refuses the call with
+`a reference of a type the edit mode does not take`); the call admitted under the C-D3 allowance's
+hold (`media_cap::MediaAllowance::admit`); `nika:image_generate` once, `n: 1`,
+as the engine's own call (`InvokeInput::engine_served`) with its engine-only
+argument (`nika_types::media::ENGINE_DRAW_ARG`: no file, no manifest, the
+bytes returned), its deadline ten minutes; the hold settled at the call's spend
+(`CallSpend::read`). The attempt's draw spend joins
+`AgentOutput::tools_cost_usd` / `tools_unpriced`, or the failure's
+`SpendOnFailure`. Each answered call writes one `nika.draw` record
+(`nika-draw-<n>`) judged against the first prompt and the repair prompt once
+sent, within the attempt's request text budget; each image drawn is stored
+as a received image (`drawn_by` its model) and answered with its index in the
+task's `images`. A call once the task is settled at its turn's end, or
+after the session closes, is refused as one after the turn, its record
+written. Each record says whether the call's request was sent
+(`HarnessImageRequest::set_request_sent`). Every refusal is a tool error
+stating the rule alone, but two that end the task with the seat's call left
+unanswered (the server tells it the call was not served): a reference that
+the read's boundary refuses (`VerbAgentError::SecurityBoundary`,
+`NIKA-SEC-004`) and a call the allowance cannot admit
+(`VerbAgentError::DrawCostCapped`, `NIKA-AGENT-008`): a cost cap and a
+security boundary are never fed back to the agent.
+
+On a seat built with `HarnessSeat::witnessing_reads` (a `ReadWitness`: the
+runtime's scoping of its attempt witness), each reference read runs under a
+witness of its own, and the decisions its fs boundary took are journaled as
+`AgentEvent::PermissionJudged` (no call id) when the reference is judged,
+before the call's record; the task's settle does not journal them again.
+Without one, they stay with the attempt's witness.
+
+The client's `HarnessEvent::EngineToolRefused` (an ask about the tool after
+the stop, answered `cancelled`) becomes the same frame with decision `deny`
+and the rule that nothing is granted once the stop is asked.
+
+The client's `HarnessEvent::EngineToolAllowed` becomes one
+`AgentEvent::PermissionJudged`: plane `tool`, gate `nika:image_generate`,
+decision `allow`, why `images.draw serves the tool`, and the ask's call id.

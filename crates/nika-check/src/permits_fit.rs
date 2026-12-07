@@ -258,6 +258,7 @@ fn check_action(
                 }
             }
             check_images_save(id, a, permits, consts, out);
+            check_images_draw(id, a, permits, out);
             check_vision_reads(id, &a.vision, Reader::Seat, permits, consts, out);
         }
         RawAction::Infer(a) => {
@@ -320,6 +321,25 @@ fn check_images_save(
             true,
             Opener::EngineSet,
         ));
+    }
+}
+
+/// `images: { draw: }` (spec 02 §Harness images · spec 10): every call of the image tool the
+/// engine serves the seat runs `nika:image_generate`, so the draw carries that builtin's `tools`
+/// effect, judged against `permits.tools` by the one matcher an `invoke:` meets (a glob admits
+/// it). Under an absent block the zero boundary refuses it (stamped `NIKA-AUTH-006` by the
+/// caller); outside a declared one it is `NIKA-SEC-004`. The references a call names are judged
+/// at run, each against `permits.fs.read` before it is opened.
+fn check_images_draw(
+    id: &str,
+    a: &nika_schema::raw::RawAgentAction,
+    permits: &Permits,
+    out: &mut Escapes<'_>,
+) {
+    let draws = (a.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
+    let tool = nika_schema::raw::RawAgentDraw::TOOL;
+    if draws && !permits.allows_tool(tool) {
+        escapes_tool(id, "agent `images.draw`", tool, out);
     }
 }
 

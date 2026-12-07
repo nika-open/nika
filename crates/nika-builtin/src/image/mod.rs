@@ -127,6 +127,25 @@ impl ImageKeys {
     }
 }
 
+/// The refusal of a `nika:image_generate` call that carries the engine-only argument of a
+/// served draw ([`nika_types::media::ENGINE_DRAW_ARG`]) and is not the engine's own call: an
+/// argument error, so a workflow's or a model's arguments cannot carry it.
+pub(crate) fn engine_only_refused(
+    call: &nika_kernel::runtime::tool_executor::ToolCall,
+) -> Option<BuiltinFailure> {
+    let key = nika_types::media::ENGINE_DRAW_ARG;
+    let carried = call.name == "nika:image_generate" && call.input.get(key).is_some();
+    (carried && !call.engine_served()).then(|| {
+        BuiltinFailure::new(
+            types::C_ARGS,
+            format!(
+                "`{key}` is given by the engine alone, on a draw it serves a seat: a workflow or \
+                 a model cannot give it"
+            ),
+        )
+    })
+}
+
 /// Catalog USD floor for one `nika:image_generate` call on a provider priced
 /// whatever the model.
 ///
@@ -293,6 +312,12 @@ where
     let mut decoded = validate_decoded(images, args, emitter, &mut warnings)?;
 
     let content_credentials = detect_and_preserve_credentials(&mut decoded, args, emitter);
+
+    // A call the engine serves for a seat writes no file and no manifest: its bytes ride its
+    // value, and only the task's `save:` writes them.
+    if args.engine_draw.is_some() {
+        return Ok(served_output(args, &decoded, usage, bill, &warnings));
+    }
 
     // ── save (boundary-gated · atomic · cleanup on partial failure) ─────
     let saved = save::save_all(fs, boundary, args, decoded).await?;
@@ -672,6 +697,13 @@ where
     if args.mode != types::Mode::Edit {
         return Ok(Vec::new());
     }
+    // A call the engine serves: the engine read its references under `permits.fs.read` and
+    // gave their bytes, so no path is read here and no path is named.
+    if let Some(references) = &args.engine_draw {
+        return (references.iter().enumerate())
+            .map(|(index, bytes)| served_input(index, bytes))
+            .collect();
+    }
     let paths: Vec<&str> = args
         .input_paths
         .iter()
@@ -716,6 +748,20 @@ where
         });
     }
     Ok(inputs)
+}
+
+/// Reference `index` of a call the engine serves, as an edit input: its type read from its
+/// bytes, named by its position alone.
+fn served_input(index: usize, bytes: &[u8]) -> Result<types::InputImage, BuiltinFailure> {
+    let sniffed = sniff::sniff(bytes).map_err(|_| {
+        BuiltinFailure::new(types::C_ARGS, "a reference is not a PNG/JPEG/WebP image")
+    })?;
+    Ok(types::InputImage {
+        path: format!("reference-{}", index + 1),
+        format: sniffed.format,
+        sha256: save::sha256_hex(bytes),
+        bytes: bytes.to_vec(),
+    })
 }
 
 async fn call_provider<H, C, Em>(
@@ -813,6 +859,44 @@ where
         }),
     );
     Ok(batch)
+}
+
+/// The value of a call the engine serves ([`nika_types::media::ENGINE_DRAW_ARG`]): each
+/// image's bytes as base64 text beside its type, size and digest, and the call's bill; no path.
+fn served_output(
+    args: &ImageArgs,
+    decoded: &[(types::RawImage, sniff::Sniffed, Vec<String>)],
+    usage: types::Usage,
+    bill: Option<MediaBill>,
+    warnings: &[String],
+) -> serde_json::Value {
+    let images: Vec<serde_json::Value> = (decoded.iter().enumerate())
+        .map(|(index, (image, sniffed, _))| {
+            serde_json::json!({
+                "index": index,
+                "mime_type": sniffed.format.mime(),
+                "width": sniffed.width,
+                "height": sniffed.height,
+                "size_bytes": image.bytes.len(),
+                "sha256": save::sha256_hex(&image.bytes),
+                "bytes_base64": crate::data::base64_encode(&image.bytes),
+            })
+        })
+        .collect();
+    let mut output = serde_json::json!({
+        "provider": args.provider.id(),
+        "model": args.model,
+        "mode": args.mode.name(),
+        "count": images.len(),
+        "images": images,
+        "usage": usage.to_json(),
+        "cost_usd": crate::media::cost::usd(bill),
+        "warnings": warnings,
+    });
+    if let Some(bill) = bill {
+        bill.annotate(&mut output);
+    }
+    output
 }
 
 /// Assemble the normalized output object — paths + hashes + usage, never
@@ -961,6 +1045,83 @@ mod tests {
 
     fn approx(actual: f64, expected: f64) {
         assert!((actual - expected).abs() < 1e-12, "{expected} ≠ {actual}");
+    }
+
+    /// The 1 by 1 grey PNG of the conformance fixtures of `draw:`.
+    const ONE_PIXEL_PNG: [u8; 67] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x3a,
+        0x7e, 0x9b, 0x55, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x68,
+        0x00, 0x00, 0x00, 0x82, 0x00, 0x81, 0xda, 0x45, 0x08, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    /// The engine-only argument is an argument error on any call but the engine's own; the
+    /// engine's call, another builtin, and a call without it are not this refusal's.
+    #[test]
+    fn the_engine_only_argument_is_refused_on_a_call_the_engine_did_not_make() {
+        use nika_kernel::runtime::tool_executor::ToolCall;
+        let key = nika_types::media::ENGINE_DRAW_ARG;
+        let carried = serde_json::json!({"provider": "mock", "n": 1, key: {}});
+        let call = ToolCall::new("c1", "nika:image_generate", carried.clone());
+        let refused = engine_only_refused(&call).expect("refused");
+        assert_eq!(refused.code, types::C_ARGS);
+        assert!(
+            refused.message.contains("engine alone"),
+            "{}",
+            refused.message
+        );
+        let served =
+            ToolCall::new("c2", "nika:image_generate", carried.clone()).with_engine_served();
+        assert!(engine_only_refused(&served).is_none());
+        let other = ToolCall::new("c3", "nika:image_fx", carried);
+        assert!(engine_only_refused(&other).is_none());
+        let plain = serde_json::json!({"provider": "mock", "n": 1});
+        let without = ToolCall::new("c4", "nika:image_generate", plain);
+        assert!(engine_only_refused(&without).is_none());
+    }
+
+    /// A call the engine serves returns each image's bytes, type and digest, and names no
+    /// path, folder or manifest; its references become edit inputs named by position only.
+    #[test]
+    fn a_served_call_keeps_its_bytes_in_its_value_and_names_no_path() {
+        let args = parsed(serde_json::json!({
+            "provider": "mock", "model": "mock-image-1", "n": 1,
+            nika_types::media::ENGINE_DRAW_ARG: {}
+        }));
+        let image = types::RawImage {
+            bytes: ONE_PIXEL_PNG.to_vec(),
+            revised_prompt: None,
+            seed: None,
+        };
+        let sniffed = sniff::sniff(&image.bytes).expect("a PNG");
+        let value = served_output(
+            &args,
+            &[(image, sniffed, Vec::new())],
+            types::Usage::default(),
+            None,
+            &[],
+        );
+        let entry = &value["images"][0];
+        assert_eq!(entry["mime_type"], "image/png");
+        assert_eq!(entry["size_bytes"], 67);
+        assert_eq!(
+            entry["bytes_base64"],
+            crate::data::base64_encode(&ONE_PIXEL_PNG).as_str()
+        );
+        assert_eq!(entry["sha256"], save::sha256_hex(&ONE_PIXEL_PNG).as_str());
+        for key in ["path", "filename", "output_dir", "manifest_path"] {
+            assert!(
+                entry.get(key).is_none() && value.get(key).is_none(),
+                "{key}"
+            );
+        }
+        let input = served_input(0, &ONE_PIXEL_PNG).expect("a PNG reference");
+        assert_eq!(
+            (input.path.as_str(), input.format),
+            ("reference-1", types::ImageFormat::Png)
+        );
+        assert!(served_input(1, b"not an image").is_err());
     }
 
     /// `count` images delivered, `unreported` of them by a response that

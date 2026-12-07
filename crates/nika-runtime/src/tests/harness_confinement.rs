@@ -205,6 +205,70 @@ async fn a_seated_agent_is_rooted_confined_and_every_decision_is_journaled() {
     );
 }
 
+/// The image tool the engine serves a seat runs `nika:image_generate`. Under no `permits:`
+/// block the trust gate re-derives no lane, so the run is fed the clean report of a twin that
+/// grants the builtin: the draw is still refused at dispatch, before the seat is asked, as an
+/// `invoke:` of the builtin is, and the refusal is journaled.
+#[tokio::test]
+async fn a_draw_without_a_permits_block_is_refused_before_the_seat_is_asked() {
+    let base = std::env::temp_dir().join(format!(
+        "nika-harness-confinement-draw-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let world = World(std::fs::canonicalize(&base).unwrap());
+    let backend = Arc::new(BridgeTape {
+        location: "out/banner.png".to_owned(),
+        notice: None,
+        requests: Mutex::new(Vec::new()),
+        verdicts: Arc::new(Mutex::new(Vec::new())),
+    });
+    let runtime = runtime(&world.0)
+        .with_harness_backend(backend.clone(), "tape".into())
+        .expect("the project holds the seat");
+    let body = "tasks:\n  draw:\n    agent:\n      prompt: \"draw a banner\"\n      \
+                images:\n        draw: { model: \"openai/gpt-image-2\" }\n";
+    let parse = |yaml: &str| {
+        nika_schema::parse(
+            yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses")
+    };
+    let wf = parse(&format!("nika: drawn\nmodel: mock/echo\n{body}"));
+    assert!(
+        !nika_check::check(&wf).is_clean(),
+        "the honest check refuses the draw"
+    );
+    let report = nika_check::check(&parse(&format!(
+        "nika: drawn\nmodel: mock/echo\npermits: {{ tools: [\"nika:image_generate\"] }}\n{body}"
+    )));
+    assert!(report.is_clean(), "{report:?}");
+    let mut sink = VecSink::new();
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let events = sink.into_events();
+    assert!(!outcome.ok, "{events:?}");
+    let error = outcome.records["draw"].error.as_ref().expect("a failure");
+    assert_eq!(error.code, "NIKA-SEC-004", "the dispatch gate's own code");
+    assert!(
+        backend.requests.lock().unwrap().is_empty(),
+        "the seat was never asked"
+    );
+    assert_eq!(
+        witnesses(&events),
+        [(
+            "tool".to_owned(),
+            "nika:image_generate".to_owned(),
+            "deny".to_owned()
+        )]
+    );
+}
+
 /// Without a write grant the same edit is outside: the run pauses for the operator, nothing
 /// is allowed, and the escalation is journaled beside the read-only confinement.
 #[tokio::test]

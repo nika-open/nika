@@ -373,15 +373,18 @@ pub struct RawAgentAction {
     pub vision: Vec<Spanned<VisionInput>>,
 }
 
-/// `agent.images:` — `{ save?: <path> }` (spec `02-verbs.md` §Harness images): `.output`
-/// becomes `{ message, images }`, and `save:` names where the engine writes the bytes it
-/// received on the task's own session (never a path the application reports).
+/// `agent.images:` — `{ save?: <path>, draw?: { model, max? } }` (spec `02-verbs.md` §Harness
+/// images): `.output` becomes `{ message, images }`, and `save:` names where the engine writes
+/// the bytes it received on the task's own session (never a path the application reports).
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct RawAgentImages {
     /// `save:` — the project path of the first image (image n ≥ 2 takes `-n` before the
     /// extension) · `${{ }}` allowed · judged against `permits.fs.write` before any write.
     pub save: Option<Spanned<String>>,
+    /// `draw:` — the image tool the engine serves the seat's session ([`RawAgentDraw`]).
+    /// `None`: the session gets no image tool from the engine.
+    pub draw: Option<Spanned<RawAgentDraw>>,
 }
 
 impl RawAgentImages {
@@ -394,7 +397,67 @@ impl RawAgentImages {
     /// Images saved at `save` (and its `-n` siblings).
     #[must_use]
     pub fn saved_at(save: Spanned<String>) -> Self {
-        Self { save: Some(save) }
+        Self {
+            save: Some(save),
+            draw: None,
+        }
+    }
+
+    /// The same images, with the engine's image tool `draw` served to the session.
+    #[must_use]
+    pub fn with_draw(mut self, draw: Spanned<RawAgentDraw>) -> Self {
+        self.draw = Some(draw);
+        self
+    }
+}
+
+/// The most images one `draw:` may ask for on one attempt: the files one `save:` names.
+pub const DRAW_MAX_IMAGES: u8 = 4;
+
+/// `agent.images.draw:` — `{ model: "<provider>/<model>", max?: 1..=4 }` (spec `02-verbs.md`
+/// §Harness images): the engine serves the seat's session one image tool, which runs
+/// `nika:image_generate` on `model` once per call, at most `max` calls per attempt. The parser
+/// admits a literal model whose provider `nika:image_generate` takes, and a `max` from 1 to
+/// [`DRAW_MAX_IMAGES`]; it carries the `tools` effect of `nika:image_generate`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RawAgentDraw {
+    /// `model:` — REQUIRED · `<provider>/<model>`, a literal (never `${{ }}`): `check` prices
+    /// the draw from it before the run.
+    pub model: Spanned<String>,
+    /// `max:` — the most images the agent may draw on one attempt · 1 when absent.
+    pub max: Option<Spanned<u8>>,
+}
+
+impl RawAgentDraw {
+    /// The builtin every call of the tool runs, and whose `tools` effect a draw carries.
+    pub const TOOL: &'static str = "nika:image_generate";
+
+    /// A draw on `model`, one image per attempt.
+    #[must_use]
+    pub fn new(model: Spanned<String>) -> Self {
+        Self { model, max: None }
+    }
+
+    /// The same draw, bounded at `max` images per attempt.
+    #[must_use]
+    pub fn with_max(mut self, max: Spanned<u8>) -> Self {
+        self.max = Some(max);
+        self
+    }
+
+    /// The most images the agent may draw on one attempt: the declared `max:`, else 1.
+    #[must_use]
+    pub fn max_images(&self) -> u8 {
+        self.max.as_ref().map_or(1, |max| max.value)
+    }
+
+    /// The model split as `nika:image_generate` reads it: `(provider, model)`, the model with
+    /// no provider prefix (`openai/gpt-image-2` → `("openai", "gpt-image-2")`). `None` for a
+    /// model without a `/`, which the parser never admits.
+    #[must_use]
+    pub fn provider_model(&self) -> Option<(&str, &str)> {
+        self.model.value.split_once('/')
     }
 }
 

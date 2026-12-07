@@ -136,7 +136,9 @@ pub struct CostCeiling {
 /// Local, mock and keyless providers are not listed. A literal provider and
 /// model are judged here; a templated one is listed as decided at run
 /// (`run_decided`), which the run judges before its request. A composed
-/// child's paid media is listed under the calling task.
+/// child's paid media is listed under the calling task. An `agent:` task's
+/// `images.draw` is listed as the `nika:image_generate` calls its image tool
+/// may make (`draw_max`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[non_exhaustive]
 pub struct MediaCost {
@@ -174,6 +176,15 @@ pub struct MediaCost {
     /// cap the run judges it before its request (NIKA-1704).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_decided: bool,
+    /// Set for the image tool an `agent:` task's `images.draw` serves its
+    /// seat (spec 02 §Harness images): the most images it may draw on one
+    /// attempt, each one `nika:image_generate` call of one image.
+    /// `usd_per_call` prices that many images at the model's per-image
+    /// quote, the draw's estimate. The agent may draw none, so it is never a
+    /// launch floor: under a cap the run holds each call's quote before its
+    /// request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draw_max: Option<u8>,
 }
 
 impl MediaCost {
@@ -393,7 +404,11 @@ fn media_costs(wf: &RawWorkflow) -> Vec<MediaCost> {
         .filter(|task| nika_check_analyzer::iteration_count(wf, task) != Some(0))
         .flat_map(|task| match &task.action {
             RawAction::Invoke(invoke) => invoke_media(task, invoke).into_iter().collect(),
-            RawAction::Agent(agent) => agent_media(wf, task, agent),
+            RawAction::Agent(agent) => {
+                let mut rows = agent_media(wf, task, agent);
+                rows.extend(draw_media(task, agent));
+                rows
+            }
             _ => Vec::new(),
         })
         .collect()
@@ -403,6 +418,63 @@ fn media_costs(wf: &RawWorkflow) -> Vec<MediaCost> {
 fn invoke_media(task: &RawTask, invoke: &nika_schema::raw::RawInvokeAction) -> Option<MediaCost> {
     let (tool, args) = (invoke.tool()?, invoke.args.as_ref()?);
     let quote = nika_check_analyzer::media_quote(&tool.value, &args.value);
+    media_row(task, &tool.value, quote)
+}
+
+/// An `agent:` task's `images.draw` (spec 02 §Harness images): its image tool
+/// runs `nika:image_generate` on the declared model, one image per call and
+/// at most `max` calls per attempt, so it is priced as an `invoke:` of that
+/// builtin asking `max` images of the same provider and model, each at the
+/// dearest size the model is billed at, since the seat's call picks the size
+/// at run. A local or mock model is not listed, as such an invoke is not; a
+/// paid model the catalog does not price reads unpriced, which a cap refuses
+/// at launch.
+fn draw_media(task: &RawTask, agent: &nika_schema::raw::RawAgentAction) -> Option<MediaCost> {
+    let draw = &agent.images.as_ref()?.value.draw.as_ref()?.value;
+    let (provider, model) = draw.provider_model()?;
+    let max = draw.max_images();
+    let args = serde_json::json!({ "provider": provider, "model": model, "n": max });
+    let tool = nika_schema::raw::RawAgentDraw::TOOL;
+    let quote = nika_check_analyzer::media_quote(tool, &args);
+    let mut row = media_row(task, tool, dearest_size(tool, quote, max))?;
+    row.draw_max = Some(max);
+    Some(row)
+}
+
+/// `quote` for `max` images at the dearest size the dated table bills the
+/// model at, when it prices the model per image; any other quote as it is
+/// (xAI's one price whatever the size, a model priced from usage).
+fn dearest_size<'a>(tool: &str, quote: MediaQuote<'a>, max: u8) -> MediaQuote<'a> {
+    let MediaQuote::Priced {
+        provider,
+        model,
+        floor: MediaFloor::Usd { rate: Some(_), .. },
+    } = quote
+    else {
+        return quote;
+    };
+    let nika_catalog::MediaPrice::Rated(rated) =
+        nika_catalog::builtin_media_price(tool, provider, model)
+    else {
+        return quote;
+    };
+    match rated.image_ceiling(&nika_catalog::ImageRequest::new()) {
+        Some(rate) => MediaQuote::Priced {
+            provider,
+            model,
+            floor: MediaFloor::Usd {
+                usd: rate.usd * f64::from(max),
+                rate: Some(rate),
+            },
+        },
+        None => quote,
+    }
+}
+
+/// The row of one paid-media call `tool` of `task`, from its quote: `None`
+/// when the call is not paid media (a local server, the mock, a keyless
+/// voice, another builtin).
+fn media_row(task: &RawTask, tool: &str, quote: MediaQuote<'_>) -> Option<MediaCost> {
     let (provider, model, floor, run_decided) = match quote {
         MediaQuote::Priced {
             provider,
@@ -416,12 +488,12 @@ fn invoke_media(task: &RawTask, invoke: &nika_schema::raw::RawInvokeAction) -> O
     let rate = floor.map(|floor| match floor.rate() {
         Some(rate) => format!("${} per {}", rate.usd, rate.unit.label()),
         // xAI: one price per image whatever the model.
-        None => nika_catalog::builtin_provider_floor_usd(&tool.value, provider)
+        None => nika_catalog::builtin_provider_floor_usd(tool, provider)
             .map_or_else(|| "per image".to_owned(), |usd| format!("${usd} per image")),
     });
     Some(MediaCost {
         task: task.id.value.clone(),
-        tool: tool.value.clone(),
+        tool: tool.to_owned(),
         provider: provider.to_owned(),
         model: model.map(str::to_owned),
         priced: floor.is_some(),
@@ -431,6 +503,7 @@ fn invoke_media(task: &RawTask, invoke: &nika_schema::raw::RawInvokeAction) -> O
             .and_then(MediaFloor::rate)
             .map(|rate| rate.as_of.to_owned()),
         run_decided,
+        draw_max: None,
     })
 }
 
@@ -463,6 +536,7 @@ fn agent_media(
             rate: None,
             as_of: None,
             run_decided: true,
+            draw_max: None,
         })
         .collect()
 }
@@ -721,6 +795,113 @@ tasks:
             ]
         );
         assert!(c.media.iter().all(|m| m.usd_per_call.is_none()));
+    }
+
+    /// Spec 02 §Harness images `draw:` · a draw is priced as an `invoke:` of
+    /// `nika:image_generate` asking `max` images of the declared model: the
+    /// model's per-image quote times `max`, unpriced for a paid model the
+    /// catalog does not price (a cap refuses it at launch), not listed for a
+    /// local or mock model. The row says it is a draw (`draw_max`).
+    #[test]
+    fn an_images_draw_is_priced_as_max_images_of_its_model() {
+        type Row<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, bool, Option<u8>);
+        let c = ceiling_of(
+            "\
+nika: drawn
+permits: { tools: [\"nika:image_generate\"] }
+tasks:
+  two:
+    agent: { prompt: draw, images: { draw: { model: \"openai/gpt-image-2\", max: 2 } } }
+  one:
+    agent: { prompt: draw, images: { draw: { model: \"openai/gpt-image-2\" } } }
+  grok:
+    agent: { prompt: draw, images: { draw: { model: \"xai/grok-imagine-image\", max: 3 } } }
+  old:
+    agent: { prompt: draw, images: { draw: { model: \"openai/gpt-image-1-mini\" } } }
+  sovereign:
+    agent: { prompt: draw, images: { draw: { model: \"local/flux-schnell\", max: 4 } } }
+  rehearsal:
+    agent: { prompt: draw, images: { draw: { model: \"mock/mock-image-1\" } } }
+  plain:
+    agent: { prompt: draw, images: { save: ./out/a.png } }
+",
+        );
+        let rows: Vec<Row<'_>> = (c.media.iter())
+            .map(|m| {
+                (
+                    m.task.as_str(),
+                    m.tool.as_str(),
+                    m.provider.as_str(),
+                    m.model.as_deref(),
+                    m.priced,
+                    m.draw_max,
+                )
+            })
+            .collect();
+        let tool = "nika:image_generate";
+        assert_eq!(
+            rows,
+            [
+                ("two", tool, "openai", Some("gpt-image-2"), true, Some(2)),
+                ("one", tool, "openai", Some("gpt-image-2"), true, Some(1)),
+                ("grok", tool, "xai", None, true, Some(3)),
+                (
+                    "old",
+                    tool,
+                    "openai",
+                    Some("gpt-image-1-mini"),
+                    false,
+                    Some(1)
+                ),
+            ]
+        );
+        // One image of the model at its dearest size: the seat's call picks the size at run.
+        let nika_catalog::MediaPrice::Rated(rated) =
+            nika_catalog::builtin_media_price(tool, "openai", Some("gpt-image-2"))
+        else {
+            panic!("gpt-image-2 is priced per image");
+        };
+        let ceiling = rated.image_ceiling(&nika_catalog::ImageRequest::new());
+        let per_image = ceiling.expect("a per-image row").usd;
+        // An `invoke:` of the builtin at the default size costs no more.
+        let one_image = serde_json::json!({ "provider": "openai", "model": "gpt-image-2" });
+        let quote = nika_check_analyzer::media_quote(tool, &one_image);
+        let MediaQuote::Priced { floor, .. } = quote else {
+            panic!("gpt-image-2 is priced per image: {quote:?}");
+        };
+        assert!(floor.usd().expect("a per-image quote") <= per_image);
+        let two = c.media[0].usd_per_call.expect("priced");
+        let one = c.media[1].usd_per_call.expect("priced");
+        assert!(
+            (two - 2.0 * per_image).abs() < 1e-12,
+            "{two} vs {per_image}"
+        );
+        assert!((one - per_image).abs() < 1e-12, "{one} vs {per_image}");
+        let grok = c.media[2].usd_per_call.expect("priced per image");
+        assert!((grok - 3.0 * 0.02).abs() < 1e-12, "{grok}");
+        assert_eq!(c.media[2].rate.as_deref(), Some("$0.02 per image"));
+        let unpriced: Vec<&str> = (c.media.iter())
+            .filter(|m| m.unpriced())
+            .map(|m| m.task.as_str())
+            .collect();
+        assert_eq!(unpriced, ["old"], "the launch cap refuses it, as an invoke");
+        let json = serde_json::to_value(&c).expect("cost json");
+        assert_eq!(json["media"][0]["draw_max"], 2);
+        assert_eq!(json["media"][0]["tool"], tool);
+    }
+
+    /// An invoke row and an agent's whitelist row are no draw: `draw_max` stays
+    /// absent from their JSON.
+    #[test]
+    fn only_a_draw_row_carries_draw_max() {
+        let c = ceiling_of(MEDIA_ENVELOPE);
+        assert!(c.media.iter().all(|m| m.draw_max.is_none()));
+        let json = serde_json::to_value(&c).expect("cost json");
+        assert_eq!(
+            json["media"][0].get("draw_max"),
+            None,
+            "omitted when absent"
+        );
     }
 
     /// A composed child's paid media rides the parent's envelope under the

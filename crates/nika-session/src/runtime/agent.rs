@@ -40,6 +40,7 @@ use nika_providers::InferenceAdmission;
 use nika_session_agent::conversation::{
     Acts, Conversation, NOT_A_CONSENT, NOT_READ_AS_CONSENT, Pick, asking_call,
 };
+use nika_session_agent::run::said_beside_the_call;
 use nika_session_agent::{
     Agent, AgentEvent, EntryKind, Observed, Outcome, QueueMode, QueuedState, Relay, Steering, Tree,
 };
@@ -1262,10 +1263,9 @@ impl SessionRuntime {
         (outcome, reach): (Outcome, Option<StopReach>),
         decided: Decided,
     ) -> TurnOutcome {
-        // The words beside the call that ended the turn, as the person reads them: never the
-        // model's reasoning (`notes`).
+        // The words beside the call that ended the turn, never the model's reasoning (`notes`).
         let said = (driver.tree.as_ref())
-            .map(|tree| notes::beside_a_call(&tree.last_said(), self.language))
+            .map(|tree| notes::beside_a_call(&said_beside_the_call(tree), self.language))
             .unwrap_or_default();
         match outcome {
             Outcome::Parked { name, queued, .. } if name == "propose" => {

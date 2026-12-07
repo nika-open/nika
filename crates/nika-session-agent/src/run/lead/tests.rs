@@ -149,6 +149,11 @@ fn a_led_line_records_the_calls_the_agent_made_and_its_answer() {
     );
     assert!(matches!(&entries[3].kind, EntryKind::Fact { name, .. } if name == LED_TURN));
     assert_eq!(tree.last_said(), "Read it.");
+    assert_eq!(
+        said_beside_the_call(&tree),
+        "Read it.",
+        "a reply keeps its whole text"
+    );
     assert!(events.contains(&AgentEvent::ThinkingDelta {
         text: "reading".into()
     }));
@@ -487,4 +492,134 @@ fn the_transcript_gives_a_new_agent_the_cited_lines_and_what_was_asked() {
         The person answered (cited as u2): out.md\n\
         The author called `read`.";
     assert_eq!(text, expected);
+}
+
+/// The words a led asking turn says: its progress, then its question said again.
+const WORDS: &str = "Je regarde les sources possibles.\nQuelles sources veux-tu ?";
+
+/// One led turn, begun by the person's line or by Nika's `note`, that says what it does, asks
+/// through `ask` with `asked` and says its question again: the question waits.
+fn led_ask(asked: serde_json::Value, note: Option<&str>) -> Tree {
+    let (mut tree, mut lines) = fresh();
+    let (_, relay, mut agent) = world(vec![turn(move |relay, beats, _| {
+        beats(Beat::Answer("Je regarde les sources possibles.".into()));
+        relay.call(ToolCall::new("ask", asked.clone()).with_meta("toolu_ask"));
+        beats(Beat::Answer("\nQuelles sources veux-tu ?".into()));
+        led(LedEnd::Answered)
+    })]);
+    let mut run = Agent::new(&mut tree, &mut lines, &*relay, &now);
+    let outcome = match note {
+        Some(note) => run.lead_note(note, None, &mut agent, &relay, &mut |_| {}),
+        None => run.lead("des news tech", None, &mut agent, &relay, &mut |_| {}),
+    };
+    assert!(matches!(&outcome, Outcome::Parked { name, .. } if name == "ask"));
+    tree
+}
+
+fn asking(questions: &[&str]) -> serde_json::Value {
+    let questions: Vec<_> = (questions.iter().enumerate())
+        .map(|(k, q)| json!({"key": format!("q{k}"), "question": q}))
+        .collect();
+    json!({ "questions": questions })
+}
+
+/// NIK-602: on a turn an ACP agent led, the card is the ask's question alone; the agent's words
+/// of that turn (its progress, the question said again) are kept in the tree and in what a new
+/// agent session reads.
+#[test]
+fn a_led_turns_card_is_its_question_and_its_words_stay_in_the_transcript() {
+    let tree = led_ask(asking(&["Quelles sources veux-tu ?"]), None);
+    assert_eq!(tree.last_said(), WORDS);
+    assert_eq!(said_beside_the_call(&tree), "");
+    let expected = "The person (cited as u1): des news tech\n\
+        The author asked: Quelles sources veux-tu ?\n\
+        The author said: Je regarde les sources possibles.\nQuelles sources veux-tu ?";
+    assert_eq!(transcript(&tree).as_deref(), Some(expected));
+}
+
+/// A turn the agent leads on Nika's note (a failed run's facts) is a led turn too: its card is
+/// the question it asks.
+#[test]
+fn a_led_turn_on_nikas_note_shows_the_question_it_asks() {
+    let tree = led_ask(asking(&["Quelles sources ?"]), Some("the run failed"));
+    assert_eq!(tree.last_said(), WORDS);
+    assert_eq!(said_beside_the_call(&tree), "");
+}
+
+/// The card shows the questions the Session opened, and it does not refuse a blank one: an `ask`
+/// with no question, or with one that has no words, leaves the card the agent's words.
+#[test]
+fn a_led_ask_with_a_question_without_words_keeps_the_agents_words_on_its_card() {
+    let cases: [&[&str]; 4] = [&[], &["  "], &["Quelles sources ?", " "], &["", "Quand ?"]];
+    for questions in cases {
+        let tree = led_ask(asking(questions), None);
+        assert_eq!(said_beside_the_call(&tree), WORDS, "{questions:?}");
+    }
+    let tree = led_ask(json!({}), None);
+    assert_eq!(
+        said_beside_the_call(&tree),
+        WORDS,
+        "an ask with no questions"
+    );
+}
+
+/// Nika's own loop asks: the person's line, the message with the words and the call, the call
+/// parked. Nothing of it is a led turn.
+fn own_loop_ask(tree: &mut Tree, answers: Option<&str>) {
+    let mut lines = Vec::new();
+    let answers = answers.map(str::to_owned);
+    tree.append_user("des news tech", answers, None, 20, |l| {
+        Store::append(&mut lines, l)
+    })
+    .unwrap();
+    let content = vec![
+        ContentBlock::Text {
+            text: "D'abord une question.".into(),
+        },
+        ContentBlock::ToolUse {
+            id: "c1".into(),
+            name: "ask".into(),
+            input: asking(&["Quelles sources ?"]),
+        },
+    ];
+    let message = EntryKind::Assistant {
+        content,
+        stop: StopReason::ToolUse,
+        usage: None,
+        model: None,
+    };
+    tree.append(message, 21, |l| Store::append(&mut lines, l))
+        .unwrap();
+    let parked = EntryKind::Parked {
+        call: "c1".into(),
+        name: "ask".into(),
+        reply: ToolReply::ends_turn("asked q1"),
+    };
+    tree.append(parked, 22, |l| Store::append(&mut lines, l))
+        .unwrap();
+    assert_eq!(tree.parked(), Some(("c1", "ask")));
+}
+
+/// Nika's own loop records the words beside the call in the message that holds it, and no led
+/// turn: its card keeps those words.
+#[test]
+fn an_ask_of_nikas_own_loop_keeps_the_words_beside_it() {
+    let (mut tree, _) = fresh();
+    own_loop_ask(&mut tree, None);
+    assert_eq!(said_beside_the_call(&tree), "D'abord une question.");
+}
+
+/// A led turn earlier in the tree does not reach a later turn of Nika's own loop: the person's
+/// line that answers the led question begins a turn with no `led_turn` fact, and the card of its
+/// own `ask` keeps its words.
+#[test]
+fn a_led_turn_before_an_ask_of_nikas_own_loop_leaves_its_words_on_the_card() {
+    let mut tree = led_ask(asking(&["Quelles sources veux-tu ?"]), None);
+    assert_eq!(said_beside_the_call(&tree), "");
+    own_loop_ask(&mut tree, Some("toolu_ask"));
+    assert!(
+        (tree.entries().iter())
+            .any(|e| matches!(&e.kind, EntryKind::Fact { name, .. } if name == LED_TURN))
+    );
+    assert_eq!(said_beside_the_call(&tree), "D'abord une question.");
 }

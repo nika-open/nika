@@ -209,8 +209,10 @@ impl AcpOneShot {
         mut request: HarnessRequest,
         timeout: Option<Duration>,
     ) -> Result<HarnessOutcome, HarnessError> {
-        let scratch = tempfile::tempdir().map_err(|error| HarnessError::Unavailable {
-            reason: format!("ACP infer cannot create its scratch directory: {error}"),
+        let scratch = crate::scratch::private("nika-infer-", None).map_err(|error| {
+            HarnessError::Unavailable {
+                reason: format!("ACP infer cannot create its scratch directory: {error}"),
+            }
         })?;
         request.cwd = scratch.path().to_path_buf();
         let turn = collect(transport, request);

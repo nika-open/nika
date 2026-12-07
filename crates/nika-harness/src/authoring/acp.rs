@@ -419,7 +419,7 @@ pub(crate) async fn run(
             "ACP authoring requires an audited completion profile; no answer accepted",
         ));
     };
-    let scratch = tempfile::tempdir().map_err(|_| {
+    let scratch = crate::scratch::private("nika-author-", None).map_err(|_| {
         let message = "ACP authoring cannot create its scratch directory; no answer accepted";
         Failure::told(
             message,

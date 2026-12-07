@@ -6,6 +6,7 @@
 //! a task key, and a YAML syntax error that names its site and its usual cause.
 
 use crate::error::SchemaError;
+use crate::parser::tool_call::{TaughtCall, taught_call};
 use crate::parser::{ParseMode, parse};
 use crate::source::FileId;
 
@@ -13,6 +14,45 @@ fn refusal(source: &str) -> SchemaError {
     match parse(source, FileId::new(0), ParseMode::Strict) {
         Ok(_) => panic!("the fixture must be refused:\n{source}"),
         Err(err) => err,
+    }
+}
+
+/// The teaching `key:` written as a task key is refused with (NIKA-PARSE-005), without the
+/// field list every unknown task key ends with (checked present, then cut off).
+fn task_key_teaching(key: &str) -> String {
+    let err = refusal(&format!("nika: p\ntasks:\n  a:\n    {key}: {{}}\n"));
+    assert_eq!(
+        err.spec_code().to_string(),
+        "NIKA-PARSE-005",
+        "`{key}:` → {err}"
+    );
+    let SchemaError::UnknownField {
+        teaching: Some(teaching),
+        ..
+    } = &err
+    else {
+        panic!("`{key}:` → an unknown-field refusal with a teaching: {err:?}");
+    };
+    let mut fields = crate::parser::tasks::TASK_KEYS.to_vec();
+    fields.extend_from_slice(crate::parser::verbs::VERB_KEYS);
+    let list = format!(" · the fields here: {}", fields.join(" · "));
+    teaching
+        .strip_suffix(list.as_str())
+        .unwrap_or_else(|| panic!("`{key}:` ends with the field list: {teaching}"))
+        .to_owned()
+}
+
+/// The NIKA-PARSE-019 message a scalar `invoke: <target>` body is refused with.
+fn scalar_invoke_message(target: &str) -> String {
+    let err = refusal(&format!("nika: p\ntasks:\n  a:\n    invoke: {target}\n"));
+    assert_eq!(
+        err.spec_code().to_string(),
+        "NIKA-PARSE-019",
+        "`invoke: {target}` → {err}"
+    );
+    match err {
+        SchemaError::Validation { message, .. } => message,
+        other => panic!("`invoke: {target}` → a validation refusal: {other:?}"),
     }
 }
 
@@ -84,18 +124,96 @@ fn the_taught_type_roster_round_trips_through_the_type_grammar() {
     }
 }
 
+/// A builtin written as a task key is taught the call a scalar `invoke:` naming it is taught:
+/// `args:` names the keys the builtin requires unconditionally, `{ … }` when it requires none.
 #[test]
 fn a_builtin_written_as_a_task_key_teaches_the_invoke_call() {
-    let err = refusal("nika: p\ntasks:\n  a:\n    fetch: {url: \"https://example.com\"}\n");
-    assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-005", "{err}");
-    let message = err.to_string();
-    assert!(
-        message.contains("invoke: { tool: nika:fetch, args: { url: … } }"),
-        "{message}"
-    );
+    for (key, taught) in [
+        (
+            "fetch",
+            "`nika:fetch` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:fetch, args: { … } }`",
+        ),
+        (
+            "convert",
+            "`nika:convert` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:convert, args: { input: …, from: …, to: … } }`",
+        ),
+        (
+            "jq",
+            "`nika:jq` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:jq, args: { expression: … } }`",
+        ),
+        (
+            "uuid",
+            "`nika:uuid` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:uuid, args: { … } }`",
+        ),
+    ] {
+        assert_eq!(task_key_teaching(key), taught, "`{key}:`");
+    }
     // A key that is no builtin keeps the generic refusal.
     let other = refusal("nika: p\ntasks:\n  a:\n    zzz: 1\n").to_string();
     assert!(!other.contains("invoke: { tool: nika:"), "{other}");
+}
+
+/// `nika:compose` and `nika:done` run only inside an `agent:` loop (the context law the check
+/// refuses their standalone `invoke:` with), so neither refusal teaches an `invoke:` for them:
+/// both say where they run and show the loop that lists them.
+#[test]
+fn a_loop_only_builtin_is_taught_as_a_tool_of_the_agent_loop() {
+    for tool in ["nika:compose", "nika:done"] {
+        let sentence = format!(
+            "`{tool}` is a builtin tool that runs only inside an `agent:` loop, never in a \
+             standalone `invoke:` — list it in the loop's tools: \
+             `agent: {{ prompt: \"…\", tools: [{tool}] }}`"
+        );
+        let bare = tool.trim_start_matches("nika:");
+        for key in [bare, tool] {
+            assert_eq!(task_key_teaching(key), sentence, "`{key}:`");
+        }
+        for target in [bare, tool] {
+            assert_eq!(
+                scalar_invoke_message(target),
+                format!("`invoke:` body must be a YAML mapping, but {sentence}"),
+                "`invoke: {target}`"
+            );
+        }
+        // Followed as written, the taught loop parses.
+        parse(
+            &format!(
+                "nika: p\nmodel: mock/echo\ntasks:\n  a:\n    \
+                 agent: {{ prompt: \"…\", tools: [{tool}] }}\n"
+            ),
+            FileId::new(0),
+            ParseMode::Strict,
+        )
+        .unwrap_or_else(|err| panic!("the taught loop for `{tool}` must parse: {err}"));
+    }
+}
+
+/// One helper teaches both refusals: for every builtin the catalog holds, a task key naming it
+/// and a scalar `invoke:` naming it show the same call.
+#[test]
+fn a_builtin_task_key_and_a_scalar_invoke_teach_the_same_call() {
+    for builtin in nika_catalog::all_builtins() {
+        let shown = match taught_call(&format!("nika:{}", builtin.name)) {
+            TaughtCall::Invoke(call) => format!("`{call}`"),
+            TaughtCall::AgentLoop(sentence) => sentence,
+        };
+        // `prompt:` at task level is first a model call's field, taught as `infer:`'s; only
+        // its scalar `invoke:` reaches the shared call.
+        if builtin.name != "prompt" {
+            let key = task_key_teaching(builtin.name);
+            assert!(key.ends_with(&shown), "`{}:` → {key}", builtin.name);
+        }
+        let scalar = scalar_invoke_message(builtin.name);
+        assert!(
+            scalar.contains(&shown),
+            "`invoke: {}` → {scalar}",
+            builtin.name
+        );
+    }
 }
 
 #[test]
@@ -173,22 +291,20 @@ fn a_scalar_invoke_teaches_the_arguments_the_tool_requires() {
             "nika:jq",
             "invoke: { tool: nika:jq, args: { expression: … } }",
         ),
-        // A conditional contract (a mode's own keys) requires nothing unconditionally.
+        // A conditional contract requires nothing unconditionally: fetch takes `url:` or, in
+        // its place, a `connection:`, and each mode its own key (`jq:` with `mode: jq`,
+        // `selector:` with `mode: selector`).
         ("fetch", "invoke: { tool: nika:fetch, args: { … } }"),
         (
             "mcp:docs/search",
             "invoke: { tool: mcp:docs/search, args: { … } }",
         ),
+        // A `nika:` name the catalog does not hold: its arguments are unknown here.
+        ("nika:zzz", "invoke: { tool: nika:zzz, args: { … } }"),
         ("zzz", "invoke: { tool: nika:<name>, args: { … } }"),
     ] {
-        let err = refusal(&format!("nika: p\ntasks:\n  a:\n    invoke: {target}\n"));
-        assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-019", "{err}");
-        let message = match &err {
-            SchemaError::Validation { message, .. } => message.clone(),
-            other => panic!("`invoke: {target}` → a validation refusal: {other:?}"),
-        };
         assert_eq!(
-            message,
+            scalar_invoke_message(target),
             format!("`invoke:` body must be a YAML mapping — write `{call}`{or_child}"),
             "`invoke: {target}`"
         );
@@ -255,13 +371,20 @@ fn the_taught_roster_is_the_type_grammars_own() {
 /// A builtin task key is recognized with its `nika:` prefix too.
 #[test]
 fn a_prefixed_builtin_task_key_teaches_the_invoke_call() {
-    let message =
-        refusal("nika: p\ntasks:\n  a:\n    nika:fetch: {url: \"https://example.com\"}\n")
-            .to_string();
-    assert!(
-        message.contains("invoke: { tool: nika:fetch, args: { url: … } }"),
-        "{message}"
-    );
+    for (key, taught) in [
+        (
+            "nika:fetch",
+            "`nika:fetch` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:fetch, args: { … } }`",
+        ),
+        (
+            "nika:convert",
+            "`nika:convert` is a builtin tool, and a tool is called by the `invoke:` verb — \
+             `invoke: { tool: nika:convert, args: { input: …, from: …, to: … } }`",
+        ),
+    ] {
+        assert_eq!(task_key_teaching(key), taught, "`{key}:`");
+    }
 }
 
 /// The colon cause names both readings of `outer: inner: rest`: a value to quote, and a key

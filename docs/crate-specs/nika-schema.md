@@ -538,40 +538,45 @@ number closer to ~13,000. If not, the cap strategy in section 2 applies.
 
 ## 5. Dependencies
 
+The manifest (`crates/nika-schema/Cargo.toml`) is the source of truth; its
+`[dependencies]` read, without versions and comments:
+
 ```toml
 [dependencies]
+nika-source  = { path = "../nika-source" }
+nika-vocab   = { path = "../nika-vocab" }
 nika-error   = { path = "../nika-error" }
 nika-catalog = { path = "../nika-catalog" }
+nika-cap     = { path = "../nika-cap" }
+nika-types   = { path = "../nika-types" }
+nika-tmpl    = { path = "../nika-tmpl" }
 
-serde        = { workspace = true, features = ["derive"] }
-serde_yaml   = { workspace = true }
+thiserror    = { workspace = true }
+marked-yaml  = { workspace = true }
+serde-saphyr = { workspace = true }
 serde_json   = { workspace = true }
 miette       = { workspace = true }
-regex        = { workspace = true }
-blake3       = { workspace = true }
-lru          = { workspace = true }
-
-[features]
-default = ["serde"]
-serde = []  # types already derive Serialize/Deserialize unconditionally
 
 [dev-dependencies]
-insta      = { workspace = true }
-proptest   = { workspace = true }
+nika-pack  = { path = "../nika-pack" }
 rstest     = { workspace = true }
 serde_json = { workspace = true }
+criterion  = { workspace = true }
 ```
 
 ### Dependency justification
 
 | Dep | Why | Alternative considered |
 |---|---|---|
-| serde + serde_yaml | YAML parsing is this crate's primary job | None — fundamental |
-| serde_json | JSON Schema derivation + structured output validation | None — fundamental |
-| miette | Error spans for diagnostics (used by AnalysisError) | None — workspace standard |
-| regex | Mention parsing (@N, @last, @all, @N..M patterns) | Manual parser — regex is simpler and already workspace dep |
-| blake3 | ValidatorCache key hashing (fast, collision-resistant) | sha2 — blake3 is faster |
-| lru | ValidatorCache eviction | hashlink — lru is simpler |
+| nika-source · nika-vocab | Size-cap members of this unit: spans and the file registry, and the `.nika` vocabulary (re-exported at `src/source` and `src/types`) | None — the same unit, split under the crate-size wall |
+| nika-error | The error codes every refusal carries | None — workspace standard |
+| nika-catalog | The builtin catalog: names, declared arguments and the keys a builtin requires unconditionally, which the parse teachings name | None — the one catalog `nika check` validates `args:` against |
+| nika-cap | `builtin_invoke_refusal`, so a parse refusal never teaches the standalone `invoke:` the check refuses (`nika:compose`, `nika:done`); already in the graph through `nika-vocab` | A list here — a second copy of the context law |
+| nika-types | The one type core and the fetch extract modes | None — one closed vocabulary |
+| nika-tmpl | The `${{ }}` island lexer and expression grammar, shared with the runtime | Inlining it — re-introduces check⇄run scanner drift |
+| marked-yaml · serde-saphyr | YAML parsing with spans is this crate's primary job | None — fundamental |
+| serde_json | JSON values: arguments, schemas, defaults | None — fundamental |
+| thiserror · miette | The error enums and their diagnostic spans | None — workspace standard |
 
 ### L0 constraint verification
 

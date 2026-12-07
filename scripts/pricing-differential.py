@@ -18,6 +18,13 @@
 # route-dependent pricing) and nvidia (their NIM catalog is a different
 # animal) are SKIPPED and the report says so. A model present in one
 # catalog only is NOT a skew — catalogs cover different frontiers.
+#
+# The snapshot is judged as the engine prices it. A first-party USD
+# admission tariff (inference-admission.toml) owns its route's rates and
+# the codegen projects them onto the snapshot row of its exact model, or
+# adds that row (catalog-codegen `project_pricing`). The same projection
+# runs here first, so a tariff is compared at its owner and a snapshot
+# figure the engine never reads cannot fail the door.
 from __future__ import annotations
 
 import json
@@ -28,6 +35,8 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OURS = ROOT / "crates/nika-catalog/data/model-pricing.toml"
+ADMISSION = ROOT / "crates/nika-catalog/data/inference-admission.toml"
+PROVIDERS = ROOT / "crates/nika-catalog/data/llm-providers.toml"
 LITELLM_URL = (
     "https://raw.githubusercontent.com/BerriAI/litellm/main/"
     "model_prices_and_context_window.json"
@@ -55,12 +64,12 @@ TOL = 0.005
 # Keep it EMPTY unless a skew has a name; a row here is a debt, not a
 # dispensation.
 _DEEPSEEK = (
-    "resolved by rendered read 2026-07-29: the primary page's two columns "
-    "are deepseek-v4-flash (0.14/0.28) and deepseek-v4-pro (0.435/0.87) — "
-    "LiteLLM's 0.28/0.42 is the pre-V4 list, CONFIRMED stale. models.dev "
-    "matches v4-flash for both aliases; residual question: whether the "
-    "reasoner alias should carry pro pricing. Rows die when LiteLLM "
-    "learns V4."
+    "read 2026-12-07 on DeepSeek's pricing page: it lists deepseek-flash "
+    "and deepseek-v4-pro only, and both retired aliases were last seen "
+    "served by deepseek-flash (2026-09-23), so ours carry Flash's peak "
+    "rate (0.3/1.2), read from its admission tariff. LiteLLM's 0.28/0.42 "
+    "is the pre-V4 list. Rows die when LiteLLM drops or reprices the "
+    "aliases."
 )
 _ALIAS = (
     "floating-alias lag 2026-07-29: models.dev resolves the -latest "
@@ -74,10 +83,10 @@ _NONTEXT = (
     "it — rows die when LiteLLM prices the real modality."
 )
 LEDGER: dict[tuple[str, str, str], tuple[float, float, str]] = {
-    ("deepseek", "deepseek-reasoner", "input_per_million"): (0.14, 0.28, _DEEPSEEK),
-    ("deepseek", "deepseek-reasoner", "output_per_million"): (0.28, 0.42, _DEEPSEEK),
-    ("deepseek", "deepseek-chat", "input_per_million"): (0.14, 0.28, _DEEPSEEK),
-    ("deepseek", "deepseek-chat", "output_per_million"): (0.28, 0.42, _DEEPSEEK),
+    ("deepseek", "deepseek-reasoner", "input_per_million"): (0.3, 0.28, _DEEPSEEK),
+    ("deepseek", "deepseek-reasoner", "output_per_million"): (1.2, 0.42, _DEEPSEEK),
+    ("deepseek", "deepseek-chat", "input_per_million"): (0.3, 0.28, _DEEPSEEK),
+    ("deepseek", "deepseek-chat", "output_per_million"): (1.2, 0.42, _DEEPSEEK),
     ("google", "gemini-flash-latest", "input_per_million"): (1.5, 0.3, _ALIAS),
     ("google", "gemini-flash-latest", "output_per_million"): (9.0, 2.5, _ALIAS),
     ("google", "gemini-flash-lite-latest", "input_per_million"): (0.25, 0.1, _ALIAS),
@@ -90,6 +99,44 @@ LEDGER: dict[tuple[str, str, str], tuple[float, float, str]] = {
 
 def load_ours() -> list[dict]:
     return tomllib.load(open(OURS, "rb"))["rules"]
+
+
+def load_admission() -> tuple[list[dict], dict[str, list[str]]]:
+    """The admission tariffs, and each catalog provider's aliases."""
+    tariffs = tomllib.load(open(ADMISSION, "rb"))["tariffs"]
+    providers = tomllib.load(open(PROVIDERS, "rb"))["providers"]
+    return tariffs, {p["id"]: p.get("aliases", []) for p in providers}
+
+
+def project(
+    ours: list[dict], tariffs: list[dict], aliases: dict[str, list[str]]
+) -> tuple[list[dict], int]:
+    """The rows the engine prices from, and how many a tariff set.
+
+    Mirrors catalog-codegen `project_pricing`: a USD tariff its own
+    provider bills replaces the rates of the row of its exact model under
+    the provider's id or an alias, or adds a row first when none exists."""
+    rows = [dict(r) for r in ours]
+    owned = 0
+    for t in tariffs:
+        if t["currency"] != "USD" or t["provider"] != t["billing_provider"]:
+            continue
+        names = {t["provider"], *aliases.get(t["provider"], [])}
+        rates = {
+            "input_per_million": t["input_nano_per_token"] / 1000,
+            "output_per_million": t["output_nano_per_token"] / 1000,
+        }
+        row = next(
+            (r for r in rows
+             if r["provider"] in names and r["model_pattern"] == t["model"]),
+            None,
+        )
+        if row is None:
+            rows.insert(0, {"provider": t["provider"], "model_pattern": t["model"], **rates})
+        else:
+            row.update(rates)
+        owned += 1
+    return rows, owned
 
 
 def load_litellm(path: str | None):
@@ -155,13 +202,15 @@ def main() -> int:
     args = sys.argv[1:]
     if "--selftest" in args:
         return selftest()
-    ours = load_ours()
+    tariffs, aliases = load_admission()
+    ours, owned = project(load_ours(), tariffs, aliases)
     theirs = load_litellm(args[0] if args else None)
     compared, agreed, bad, ledgered = compare(ours, theirs)
     for line in bad:
         print(line)
     print(
-        f"\npricing-differential · {compared} prices compared · {agreed} agree · "
+        f"\npricing-differential · {owned} rows priced by their admission tariff · "
+        f"{compared} prices compared · {agreed} agree · "
         f"{ledgered} ledgered · {len(bad)} unexplained · "
         f"skipped providers: {', '.join(SKIPPED)} (aggregators/NIM · by design)"
     )
@@ -196,6 +245,22 @@ def selftest() -> int:
     c, a, bad, led = compare(ours, theirs)
     cases.append(("a moved value re-fails its ledger row", led == 0 and len(bad) == 1))
     del LEDGER[("openai", "m2", "input_per_million")]
+    tariff = {"provider": "gemini", "billing_provider": "gemini", "currency": "USD",
+              "model": "m1", "input_nano_per_token": 4000, "output_nano_per_token": 20000}
+    snapshot = [{"provider": "google", "model_pattern": "m1",
+                 "input_per_million": 2.0, "output_per_million": 10.0}]
+    rows, owned = project(snapshot, [tariff], {"gemini": ["google"]})
+    cases.append(("a tariff replaces its row under an alias",
+                  owned == 1 and len(rows) == 1 and snapshot[0]["input_per_million"] == 2.0
+                  and (rows[0]["input_per_million"], rows[0]["output_per_million"]) == (4.0, 20.0)))
+    rows, owned = project(snapshot, [{**tariff, "model": "m9"}], {"gemini": ["google"]})
+    cases.append(("a tariff the snapshot lacks adds its row first",
+                  owned == 1 and len(rows) == 2 and rows[0]["model_pattern"] == "m9"))
+    rows, owned = project(snapshot, [{**tariff, "currency": "EUR"},
+                                     {**tariff, "billing_provider": "scaleway"}],
+                          {"gemini": ["google"]})
+    cases.append(("a EUR or resold tariff projects nothing",
+                  owned == 0 and rows == snapshot))
     ok = all(v for _, v in cases)
     for name, v in cases:
         print(f"{'ok  ' if v else 'FAIL'}  {name}")

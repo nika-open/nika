@@ -47,7 +47,8 @@ class DraftAuthority(unittest.TestCase):
     def test_all_payload_consumers_use_the_selected_artifact(self):
         for name in ("native-attest", "provenance-publish", "provenance-replay-check",
                      "npm-wasm-publish", "docker", "oci-proof", "release-assets-converge",
-                     "release-final-proof", "finalize", "bump-formula"):
+                     "release-final-proof", "finalize", "bump-formula",
+                     "release-immutable-proof"):
             with self.subTest(job=name):
                 source = job(name)
                 self.assertIn("name: release-payload", source)
@@ -111,6 +112,39 @@ class DraftAuthority(unittest.TestCase):
         self.assertIn('[ "$persisted" = "$digest" ]', finalizer)
         self.assertIn("REFUSED persisted digest drift", finalizer)
 
+    def test_image_attestation_is_minted_in_tag_context_without_package_or_draft_access(self):
+        source = self.assert_read_only_without_draft_access("oci-attest")
+        self.assertIn("    needs: [release-draft, oci-proof]\n", source)
+        self.assertIn("    if: github.event_name == 'push'\n", source)
+        self.assertRegex(source, r"(?m)^      attestations: write$")
+        self.assertRegex(source, r"(?m)^      id-token: write$")
+        self.assertNotRegex(source, r"(?m)^      packages:")
+        self.assertIn("subject-digest: ${{ needs.oci-proof.outputs.digest }}", source)
+        self.assertIn("push-to-registry: false", source)
+        proof = job("release-final-proof")
+        self.assertIn("      - oci-attest\n", proof)
+        self.assertIn("OCI_ATTEST_RESULT: ${{ needs.oci-attest.result }}", proof)
+        self.assertIn("verify-image-attestation.sh", proof)
+
+    def test_native_attestations_cover_both_manifests_and_each_executable(self):
+        source = job("native-attest")
+        self.assertIn("            artifacts/SHA256SUMS\n", source)
+        self.assertIn("            artifacts/BINARY-SHA256SUMS\n", source)
+        self.assertIn("subject-checksums: artifacts/BINARY-SHA256SUMS", source)
+        owner = job("release-draft")
+        self.assertIn("binary-manifest \"$REF_NAME\" artifacts > artifacts/BINARY-SHA256SUMS",
+                      owner)
+        self.assertIn("            artifacts/BINARY-SHA256SUMS\n", owner)
+
+    def test_post_publication_receipt_is_read_only(self):
+        source = job("release-immutable-proof")
+        self.assertIn("    needs: finalize\n", source)
+        self.assertRegex(source, r"(?m)^      attestations: read$")
+        self.assertRegex(source, r"(?m)^      contents: read$")
+        self.assertNotRegex(source, r"(?m)^      [a-z-]+: write$")
+        self.assertIn("verify-immutable-release.sh", source)
+        self.assertIn("release-payload.py names", source)
+
 
 class ReleaseRouting(unittest.TestCase):
     """Pin explicit rejoin policy; the release run proves GitHub scheduling."""
@@ -127,12 +161,18 @@ class ReleaseRouting(unittest.TestCase):
                          "needs.npm-wasm-pack.result == 'success' && "
                          "needs.release-payload.result == 'success'")
 
-    def test_stable_pointers_rejoin_only_after_successful_publication(self):
+    def test_stable_pointers_rejoin_only_after_the_immutable_publication_is_proven(self):
         for name in ("bump-formula", "move-latest"):
             with self.subTest(job=name):
+                self.assertIn("    needs: [finalize, release-immutable-proof]\n", job(name))
                 self.assertEqual(self.condition(name),
                                  "always() && needs.finalize.result == 'success' && "
+                                 "needs.release-immutable-proof.result == 'success' && "
                                  "!contains(needs.finalize.outputs.version, '-')")
+
+    def test_receipt_runs_for_every_publication_the_finalizer_accepts(self):
+        self.assertEqual(self.condition("release-immutable-proof"),
+                         "always() && needs.finalize.result == 'success'")
 
 
 class ReplayInput(unittest.TestCase):

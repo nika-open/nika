@@ -137,7 +137,16 @@ without an explicit operator decision.
    registries must agree on one spelling. The workflow validates that
    coordinate in its first job, before builds and before any publication write.
 
+   Published releases are immutable: GitHub's repository setting must be on
+   before the tag, because it applies only to releases published after it.
+   The workflow cannot read that setting (it needs administration access), so
+   the operator confirms it; the post-publication receipt then proves it. A
+   release published while the setting was off fails that receipt on every
+   run: Homebrew and `latest` stay on the previous release, and the next patch
+   ships once the setting is on.
+
    ```sh
+   gh api repos/nika-open/nika/immutable-releases --jq .enabled   # true
    git tag v<NEXT> && git push origin v<NEXT>
    ```
 
@@ -169,7 +178,9 @@ without an explicit operator decision.
    asset inventory refuses to replay such a tag. Its attestations are served
    under the `supernovae-st` organization only, so verifying them needs
    `--owner supernovae-st --signer-repo supernovae-st/nika`, a form
-   `verify-release-attestations.sh` does not take. All live and
+   `verify-release-attestations.sh` does not take. A tag up to v0.126.1 has
+   no `BINARY-SHA256SUMS` asset, so the asset inventory refuses to replay it
+   as well. All live and
    replay release trains share one global publication lane because Homebrew and
    the container `latest` tag are cross-version mutable pointers. GitHub
    publication explicitly uses `make_latest=legacy` for stable releases and
@@ -186,7 +197,9 @@ without an explicit operator decision.
    non-reproducible rebuilds stop rather than silently refresh public bytes. A
    missing asset is filled only after the occupied set compares byte-for-byte.
    A stable replay always converges Homebrew and `latest`, including recovery
-   after either post-public job failed. Already-correct pointers no-op;
+   after either post-public job failed. Both wait for the post-publication
+   receipt, which proves the release immutable and every asset covered by its
+   GitHub release attestation. Already-correct pointers no-op;
    prereleases never run these jobs. Before either possible write, the workflow
    proves this release is the newest public stable SemVer, so an old-tag replay
    fails rather than downgrading a floating pointer.
@@ -207,8 +220,8 @@ without an explicit operator decision.
    helper comes from the exact workflow commit, so a historical tag does not
    need to contain future release tooling. SLSA provenance is created only by
    the original tag-push context and exposed as a verified run artifact; the
-   isolated asset-convergence writer then attaches it with the other seven
-   exact assets, so a later run can recover it. Draft release reads require
+   isolated asset-convergence writer then attaches it with the other exact
+   assets, so a later run can recover it. Draft release reads require
    push access even in a public repository. The existing draft preparer alone
    reads the initial OCI marker and, on manual replay, downloads exactly one
    existing statement by immutable asset ID. It supplies the marker decision
@@ -218,7 +231,8 @@ without an explicit operator decision.
    the other lane's intentional skip. Asset convergence explicitly rejoins that
    result: GitHub's transitive skip cannot suppress it, but any failed,
    cancelled or skipped direct prerequisite still refuses the writer. Stable
-   pointers likewise require successful finalization before their rejoin.
+   pointers likewise require successful finalization and the immutability
+   receipt before their rejoin.
    Manual replay refuses branch-context regeneration. Every push and replay
    provenance lane, plus the read-only
    final proof, runs the pinned `slsa-verifier` against the four native subjects,
@@ -260,7 +274,8 @@ without an explicit operator decision.
    exact `image@digest`; if the marker is absent, an occupied version tag is
    never adopted as authority. Release publication then crosses three disjoint
    authorities. The asset-convergence job has contents-write only, downloads the
-   exact run artifacts, and stages/verifies the eight GitHub assets with
+   exact run artifacts, and stages/verifies the GitHub assets named by
+   `release-payload.py names`, the one source of those names, with
    workflow-SHA first-party tooling; it receives no SLSA, npm, Docker, package,
    or deploy-key authority. Asset census and upload use the immutable release
    ID, occupied bytes download by asset ID, and every write is preceded by a
@@ -269,14 +284,19 @@ without an explicit operator decision.
    the unavoidable read/POST gap still cannot redirect the ID-scoped upload and
    is refused by the post-write read. The final proof has
    contents/attestations/packages
-   read only and verifies the checksum manifest, native attestations, tag-bound
-   SLSA, npm SRI, the marker owner's digest, OCI identity, and stopped-container payload
-   bytes. Finally, the contents/discussions writer downloads the exact artifacts
-   again and independently compares all eight current GitHub assets byte-for-byte,
-   checks the checksum manifest, and re-reads release identity, state, and marker
+   read only and verifies the checksum manifest, the attestations of the
+   archives, both checksum manifests and each executable they install,
+   tag-bound SLSA, npm SRI, the marker owner's digest, OCI identity,
+   stopped-container payload bytes and the image's attestation. Finally, the
+   contents/discussions writer downloads the exact artifacts again and
+   independently compares every current GitHub asset byte-for-byte, checks the
+   checksum manifest, and re-reads release identity, state, and marker
    immediately before either accepting an already-public replay or PATCHing the
-   draft. It trusts only the read-only proof's digest for immutable external
-   registries and invokes no SLSA, npm, or Docker verifier. The tap deploy key is
+   draft. The notes name the image by digest: the writer fills their image
+   slot with the proven digest in its own PATCH while the release is still a
+   draft, and refuses notes that name any other image digest. It trusts only
+   the read-only proof's digest for immutable external registries and invokes
+   no SLSA, npm, or Docker verifier. The tap deploy key is
    reduced to a boolean readiness result and unset before the step that receives
    the step-local GitHub token.
    OCI labels are identity metadata, not proof of binary bytes.
@@ -322,10 +342,12 @@ without an explicit operator decision.
 | Asset | Proof it carries |
 |---|---|
 | `nika-{macos,linux}-{arm64,x64}-<ver>.tar.gz` | the four platform binaries |
-| `SHA256SUMS` | checksum manifest (proof 1) |
-| GitHub native attestation | `gh attestation verify` (proof 2) |
+| `SHA256SUMS` | checksum manifest of the archives |
+| `BINARY-SHA256SUMS` | digest of the `nika` executable each archive installs |
+| GitHub release attestation | the published release is immutable; `gh release verify` and `gh release verify-asset` (proof 1) |
+| GitHub build attestation | the archives, both manifests, each executable and the image digest; `gh attestation verify` (proofs 2 and 4) |
 | `multiple.intoto.jsonl` | SLSA provenance asset, offline-verifiable (proof 3) |
-| `ghcr.io/nika-open/nika:<ver>` | immutable multi-arch image, bit-identical to the tarballs |
+| `ghcr.io/nika-open/nika:<ver>` | immutable multi-arch image, bit-identical to the tarballs, named by digest in the notes |
 | `ghcr.io/nika-open/nika:latest` | stable-only floating pointer, moved after finalization |
 | Homebrew formula bump | `nika-open/homebrew-tap` (deploy-key scoped) |
 | `nika-open-nika-check-wasm-<ver>.tgz` (+ `.sha256`) | the npm tarball, byte-identical to what `npm publish` ships — attested like the binaries |
@@ -340,24 +362,33 @@ or changed marker on replay.
 ## What a user can prove
 
 ```sh
-sha256sum -c SHA256SUMS --ignore-missing            # macOS: shasum -a 256 -c
+gh release verify v<ver> --repo nika-open/nika
+gh release verify-asset v<ver> nika-<platform>-<ver>.tar.gz --repo nika-open/nika
 gh attestation verify nika-<platform>-<ver>.tar.gz --repo nika-open/nika
+gh attestation verify SHA256SUMS --repo nika-open/nika
+sha256sum -c SHA256SUMS --ignore-missing            # macOS: shasum -a 256 -c
+gh attestation verify "$(command -v nika)" --repo nika-open/nika
 slsa-verifier verify-artifact nika-<platform>-<ver>.tar.gz \
   --provenance-path multiple.intoto.jsonl \
   --source-uri github.com/nika-open/nika --source-tag v<ver>
+gh attestation verify oci://ghcr.io/nika-open/nika@<digest> --repo nika-open/nika
 gh attestation verify nika-open-nika-check-wasm-<ver>.tgz --repo nika-open/nika
 npm audit signatures                                # in a project depending on the package
 ```
 
-These commands hold from v0.124.5. Releases up to v0.124.4 were built and
+The release, manifest, executable and image commands hold from the first
+release published under this contract (after v0.126.1); the notes of each
+release name its image digest. The archive, SLSA and npm commands hold from
+v0.124.5. Releases up to v0.124.4 were built and
 signed in `supernovae-st/nika`, and GitHub serves their attestations under
 the `supernovae-st` organization only: replace `--repo nika-open/nika` with
 `--owner supernovae-st --signer-repo supernovae-st/nika`, pass
 `--source-uri github.com/supernovae-st/nika` to `slsa-verifier`, and verify
 their npm tarball as `supernovae-st-nika-check-wasm-<ver>.tgz`.
 
-Three independent chains cover the native artifacts: the checksum manifest,
-GitHub's signed attestation, and the SLSA generator's intoto statement. npm's
+Independent chains cover the native artifacts: GitHub's release attestation
+of the immutable release, GitHub's build attestation of the archives, both
+manifests and each executable, and the SLSA generator's intoto statement. npm's
 registry provenance is requested during the original publish, but this release
 barrier's replay proof for npm is the registry's exact sha512 SRI. Any claimed
 chain failing is a stop-the-line event.

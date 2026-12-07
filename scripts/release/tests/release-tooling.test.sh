@@ -466,7 +466,9 @@ grep -q '^      contents: write' <<<"$assets_job" \
 grep -q 'ref: \${{ github.workflow_sha }}' <<<"$assets_job" \
   || fail 'asset convergence does not use workflow-SHA first-party tooling'
 grep -q 'release-assets-barrier.sh' <<<"$assets_job" \
-  || fail 'asset convergence bypasses the exact eight-asset helper'
+  || fail 'asset convergence bypasses the exact named-asset helper'
+grep -q 'release-payload.py names' <<<"$assets_job" \
+  || fail 'asset convergence does not read the one source of asset names'
 grep -q 'RELEASE_ID:.*needs.release-draft.outputs.release-id' <<<"$assets_job" \
   || fail 'asset convergence does not receive the immutable release ID'
 grep -q 'RELEASE_SHA:.*needs.release-draft.outputs.sha' <<<"$assets_job" \
@@ -493,6 +495,8 @@ grep -q '^      - release-assets-converge' <<<"$final_proof_job" \
   || fail 'final proof does not depend on exact asset convergence'
 grep -q '^      - native-attest' <<<"$final_proof_job" \
   || fail 'final proof does not account for tag-context native attestations'
+grep -q '^      - oci-attest' <<<"$final_proof_job" \
+  || fail 'final proof does not account for the tag-context image attestation'
 grep -q '^      - provenance-result' <<<"$final_proof_job" \
   || fail 'final proof does not depend on provenance completion'
 grep -q '^      - npm-wasm-publish' <<<"$final_proof_job" \
@@ -511,7 +515,8 @@ for proof in \
   verify-slsa-provenance.sh \
   npm-publish-immutable.sh \
   oci-coordinate-immutable.sh \
-  verify-oci-payload.sh; do
+  verify-oci-payload.sh \
+  verify-image-attestation.sh; do
   grep -q "$proof" <<<"$final_proof_job" \
     || fail "read-only final proof omits ${proof}"
 done
@@ -522,7 +527,7 @@ for artifact in release-payload release-provenance; do
     || fail "read-only final proof does not download ${artifact}"
 done
 
-finalizer="$(sed -n '/^  finalize:/,/^  move-latest:/p' \
+finalizer="$(sed -n '/^  finalize:/,/^  release-immutable-proof:/p' \
   "$ROOT/.github/workflows/release.yml")"
 grep -q 'if: always()' <<<"$finalizer" \
   || fail 'finalizer can be skipped by a failed prerequisite'
@@ -602,8 +607,8 @@ if grep -q 'gh release upload\|gh release download\|releases/tags/' <<<"$asset_h
 fi
 bump_job="$(sed -n '/^  bump-formula:/,/^  npm-wasm-pack:/p' \
   "$ROOT/.github/workflows/release.yml")"
-grep -q '^    needs: finalize' <<<"$bump_job" \
-  || fail 'Homebrew does not depend on finalization'
+grep -q '^    needs: \[finalize, release-immutable-proof\]' <<<"$bump_job" \
+  || fail 'Homebrew does not wait for the immutable publication receipt'
 if grep -q 'needs.finalize.outputs.transitioned' <<<"$bump_job"; then
   fail 'post-public Homebrew recovery is still gated on this run finalizing'
 fi
@@ -612,8 +617,8 @@ grep -q "!contains(needs.finalize.outputs.version, '-')" <<<"$bump_job" \
 grep -q 'assert-newest-public-stable.sh' <<<"$bump_job" \
   || fail 'Homebrew pointer can downgrade to an old public stable'
 latest_job="$(sed -n '/^  move-latest:/,$p' "$ROOT/.github/workflows/release.yml")"
-grep -q '^    needs: finalize' <<<"$latest_job" \
-  || fail 'GHCR latest does not depend on finalization'
+grep -q '^    needs: \[finalize, release-immutable-proof\]' <<<"$latest_job" \
+  || fail 'GHCR latest does not wait for the immutable publication receipt'
 if grep -q 'needs.finalize.outputs.transitioned' <<<"$latest_job"; then
   fail 'post-public latest recovery is still gated on this run finalizing'
 fi
@@ -644,7 +649,7 @@ if grep -q 'discover ' <<<"$docker_job"; then
 fi
 grep -q 'verify-oci-payload.sh' <<<"$docker_job" \
   || fail 'the candidate digest is not payload-bound before persistence'
-proof_job="$(sed -n '/^  oci-proof:/,/^  oci-marker:/p' \
+proof_job="$(sed -n '/^  oci-proof:/,/^  oci-attest:/p' \
   "$ROOT/.github/workflows/release.yml")"
 grep -q '^    needs: \[release-draft, docker, release-payload\]' <<<"$proof_job" \
   || fail 'pre-marker OCI proof does not depend on digest construction'
@@ -657,6 +662,30 @@ if grep -q '^      contents: write\|^      packages: write' <<<"$proof_job"; the
 fi
 grep -q 'verify-oci-payload.sh' <<<"$proof_job" \
   || fail 'pre-marker OCI proof does not compare stopped-container bytes'
+oci_attest_job="$(sed -n '/^  oci-attest:/,/^  oci-marker:/p' \
+  "$ROOT/.github/workflows/release.yml")"
+grep -q "^    if: github.event_name == 'push'" <<<"$oci_attest_job" \
+  || fail 'the image attestation can be minted outside tag context'
+# The GitHub context is matched literally.
+# shellcheck disable=SC2016
+grep -q 'subject-digest: \${{ needs.oci-proof.outputs.digest }}' <<<"$oci_attest_job" \
+  || fail 'the image attestation does not name the read-only proven digest'
+grep -q 'push-to-registry: false' <<<"$oci_attest_job" \
+  || fail 'the image attestation writes to the image repository'
+if grep -q '^      contents: write\|^      packages:\|uses: docker/' <<<"$oci_attest_job"; then
+  fail 'the image attestation job holds release, package or Docker authority'
+fi
+receipt_job="$(sed -n '/^  release-immutable-proof:/,/^  move-latest:/p' \
+  "$ROOT/.github/workflows/release.yml")"
+grep -q 'verify-immutable-release.sh' <<<"$receipt_job" \
+  || fail 'no post-publication receipt proves the release immutable'
+if grep -q '^      [a-z-]*: write' <<<"$receipt_job"; then
+  fail 'the post-publication receipt holds write authority'
+fi
+grep -q 'gh release verify-asset' "$ROOT/scripts/release/verify-immutable-release.sh" \
+  || fail 'the receipt does not check each asset against the release attestation'
+grep -q 'draft=true' "$ROOT/scripts/release/release-digest-marker.sh" \
+  || fail 'a published release can still gain a digest marker'
 marker_job="$(sed -n '/^  oci-marker:/,/^  oci-version:/p' \
   "$ROOT/.github/workflows/release.yml")"
 grep -q '^    needs: \[release-draft, oci-proof\]' <<<"$marker_job" \
@@ -719,6 +748,8 @@ grep -q 'original tag-push run' "$ROOT/docs/RELEASING.md" \
   || fail 'public replay docs do not explain missing-provenance recovery'
 bash "$ROOT/scripts/release/tests/immutable-assets.test.sh" >/dev/null \
   || fail 'the immutable asset replay regression failed'
+bash "$ROOT/scripts/release/tests/immutable-release.test.sh" >/dev/null \
+  || fail 'the attestation verifiers or the immutability receipt regression failed'
 bash "$ROOT/scripts/release/tests/publication-barrier.test.sh" >/dev/null \
   || fail 'the cross-registry publication barrier regression failed'
 bash "$ROOT/scripts/release/tests/npm-oidc-diagnostic.test.sh" >/dev/null \

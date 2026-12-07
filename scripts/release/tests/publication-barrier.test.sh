@@ -70,6 +70,7 @@ names=(
   "nika-linux-arm64-${VERSION}.tar.gz"
   "nika-linux-x64-${VERSION}.tar.gz"
   SHA256SUMS
+  BINARY-SHA256SUMS
   multiple.intoto.jsonl
   "nika-open-nika-check-wasm-${VERSION}.tgz"
   "nika-open-nika-check-wasm-${VERSION}.tgz.sha256"
@@ -110,7 +111,7 @@ if [ "$endpoint" = 'repos/nika-open/nika/releases/123' ]; then
   if printf '%s\n' "$*" | grep -Fq 'upload_url'; then
     printf 'https://uploads.github.com/repos/nika-open/nika/releases/123/assets{?name,label}\n'
   else
-    printf '123\t%s\ttrue\tfalse\n' "$TAG"
+    printf '123\t%s\t%s\tfalse\n' "$TAG" "${FIXTURE_DRAFT:-true}"
   fi
   exit 0
 fi
@@ -163,12 +164,12 @@ GH_TOKEN=test PATH="$BIN:$PATH" REMOTE="$REMOTE" LOG="$LOG" \
   bash "$ROOT/scripts/release/release-assets-barrier.sh" \
   stage nika-open/nika "$RELEASE_ID" "$TAG" "$RELEASE_SHA" \
   "${assets[@]}" >/dev/null
-[ "$(wc -l <"$LOG" | tr -d ' ')" = 8 ] || fail 'first publish did not upload eight assets'
+[ "$(wc -l <"$LOG" | tr -d ' ')" = "${#names[@]}" ] || fail 'first publish did not upload every asset'
 GH_TOKEN=test PATH="$BIN:$PATH" REMOTE="$REMOTE" LOG="$LOG" \
   bash "$ROOT/scripts/release/release-assets-barrier.sh" \
   stage nika-open/nika "$RELEASE_ID" "$TAG" "$RELEASE_SHA" \
   "${assets[@]}" >/dev/null
-[ "$(wc -l <"$LOG" | tr -d ' ')" = 8 ] || fail 'identical replay uploaded again'
+[ "$(wc -l <"$LOG" | tr -d ' ')" = "${#names[@]}" ] || fail 'identical replay uploaded again'
 
 # Every individual missing asset is healable after all occupied identities pass.
 for name in "${names[@]}"; do
@@ -236,6 +237,27 @@ after="$(wc -l <"$LOG" | tr -d ' ')"
   || fail 'tag move before upload filled the original release asset'
 rm -f "$TAG_MOVED_FILE"
 cp "$LOCAL/${names[0]}" "$REMOTE/${names[0]}"
+
+# A published release is verified, never written: a missing asset refuses
+# before any upload, and a complete one replays with no write.
+rm "$REMOTE/${names[0]}"
+before="$(wc -l <"$LOG" | tr -d ' ')"
+published_rc=0
+FIXTURE_DRAFT=false GH_TOKEN=test PATH="$BIN:$PATH" REMOTE="$REMOTE" \
+  LOG="$LOG" bash "$ROOT/scripts/release/release-assets-barrier.sh" \
+  stage nika-open/nika "$RELEASE_ID" "$TAG" "$RELEASE_SHA" \
+  "${assets[@]}" >"$TEST_ROOT/published-missing.out" 2>&1 || published_rc=$?
+[ "$published_rc" = 73 ] || fail "a published release gained an asset (rc=$published_rc)"
+grep -Fq 'REFUSED a published release cannot gain an asset' \
+  "$TEST_ROOT/published-missing.out" \
+  || fail 'a published release with a missing asset refused for another reason'
+[ "$(wc -l <"$LOG" | tr -d ' ')" = "$before" ] || fail 'a published release received an upload'
+cp "$LOCAL/${names[0]}" "$REMOTE/${names[0]}"
+FIXTURE_DRAFT=false GH_TOKEN=test PATH="$BIN:$PATH" REMOTE="$REMOTE" LOG="$LOG" \
+  bash "$ROOT/scripts/release/release-assets-barrier.sh" \
+  stage nika-open/nika "$RELEASE_ID" "$TAG" "$RELEASE_SHA" \
+  "${assets[@]}" >/dev/null
+[ "$(wc -l <"$LOG" | tr -d ' ')" = "$before" ] || fail 'a complete published release was written'
 
 # Tag peeling and movement are judged before writes.
 cat >"$BIN/git" <<'EOF'
@@ -1183,6 +1205,22 @@ if env "${release_env[@]}" \
   2222222222222222222222222222222222222222 "$OTHER_DIGEST" >/dev/null 2>&1; then
   fail 'digest marker drift passed'
 fi
+# A published release never gains a marker: an absent one refuses, no PATCH.
+printf 'curated release body\n' >"$RELEASE_BODY"
+printf 'false\n' >"$RELEASE_DRAFT"
+: >"$MARKER_PATCH_LOG"
+marker_rc=0
+env "${release_env[@]}" \
+  bash "$ROOT/scripts/release/release-digest-marker.sh" stage \
+  nika-open/nika 123 "$TAG" "$RELEASE_SHA" "$DIGEST" \
+  >"$TEST_ROOT/published-marker.out" 2>&1 || marker_rc=$?
+[ "$marker_rc" = 73 ] || fail "a published release gained a marker (rc=$marker_rc)"
+grep -Fq 'REFUSED a published release cannot gain a marker' \
+  "$TEST_ROOT/published-marker.out" \
+  || fail 'a published release refused its marker for another reason'
+[ ! -s "$MARKER_PATCH_LOG" ] || fail 'a published release received a marker PATCH'
+printf 'true\n' >"$RELEASE_DRAFT"
+cp "$TEST_ROOT/valid-release-body" "$RELEASE_BODY"
 printf 'v9.9.8\n' >"${RELEASE_BODY}.tag"
 if env "${release_env[@]}" \
   bash "$ROOT/scripts/release/read-release-state.sh" nika-open/nika 123 \

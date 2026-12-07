@@ -385,6 +385,11 @@ jobs:
         run: |
           set -euo pipefail
           (cd artifacts && cat ./*.tar.gz.sha256 | sort > SHA256SUMS)
+          # The digest of the `nika` executable each archive installs. Written
+          # here, before any registry write, so a generator defect stops the
+          # train while every write is still a draft.
+          python3 .release-tooling/scripts/release/release-payload.py \
+            binary-manifest "$REF_NAME" artifacts > artifacts/BINARY-SHA256SUMS
           # Subjects for the SLSA generator job below — sha256 of every
           # shipped tarball, base64 one-line, per the generator contract.
           echo "hashes=$(cd artifacts && sha256sum nika-*.tar.gz | base64 -w0)" >> "$GITHUB_OUTPUT"
@@ -392,6 +397,10 @@ jobs:
             echo "## Checksums"
             echo '```'
             cat artifacts/SHA256SUMS
+            echo '```'
+            echo "## Executables"
+            echo '```'
+            cat artifacts/BINARY-SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -401,6 +410,7 @@ jobs:
           path: |
             artifacts/nika-*.tar.gz
             artifacts/SHA256SUMS
+            artifacts/BINARY-SHA256SUMS
           if-no-files-found: error
       - name: Create or reuse the GitHub draft
         id: release
@@ -488,10 +498,19 @@ jobs:
         with:
           name: release-payload
           path: artifacts
-      - name: Attest build provenance (verifiable via `gh attestation verify`)
+      - name: Attest build provenance (archives and checksum manifests · `gh attestation verify`)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: 'artifacts/nika-*.tar.gz'
+          subject-path: |
+            artifacts/nika-*.tar.gz
+            artifacts/SHA256SUMS
+            artifacts/BINARY-SHA256SUMS
+      # One subject per line of the manifest: the `nika` executable each
+      # archive installs, verifiable once extracted or installed.
+      - name: Attest build provenance (the executable each archive installs)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: artifacts/BINARY-SHA256SUMS
 
   provenance:
     # The scorecard-visible provenance: this reusable workflow builds and
@@ -647,17 +666,18 @@ jobs:
 
   bump-formula:
     name: bump homebrew tap
-    needs: finalize
-    if: ${{ always() && needs.finalize.result == 'success' && !contains(needs.finalize.outputs.version, '-') }}
+    needs: [finalize, release-immutable-proof]
+    if: ${{ always() && needs.finalize.result == 'success' && needs.release-immutable-proof.result == 'success' && !contains(needs.finalize.outputs.version, '-') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.finalize.outputs.sha }}
           persist-credentials: false
-      # The payload is the four tarballs + SHA256SUMS (+ the npm pair), never
-      # the per-build `.tar.gz.sha256` sidecars: the formula digests come from
-      # that manifest (v0.119.0 published, then died here on a sidecar lookup).
+      # The payload is the names release-payload.py lists (the archives, both
+      # manifests, the npm pair), never the per-build `.tar.gz.sha256`
+      # sidecars: the formula digests come from SHA256SUMS (v0.119.0
+      # published, then died here on a sidecar lookup).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-payload
@@ -1061,6 +1081,27 @@ jobs:
             "$IMAGE" "$DIGEST" "$VERSION" artifacts
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
+  oci-attest:
+    # Tag-context only, like native-attest: a manual replay verifies the
+    # existing image attestation in the read-only final proof, never re-mints.
+    # The statement stays in GitHub's attestation store; nothing is pushed to
+    # the image repository, so this job holds no package permission.
+    name: attest ghcr digest
+    needs: [release-draft, oci-proof]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Attest build provenance (the image index · `gh attestation verify oci://`)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ needs.oci-proof.outputs.digest }}
+          push-to-registry: false
+
   oci-marker:
     # This job stages only the already-proven digest. It has no package
     # permission, Docker action, registry login, or image execution surface.
@@ -1168,7 +1209,7 @@ jobs:
         with:
           name: release-provenance
           path: artifacts
-      - name: Stage and verify exactly eight immutable assets
+      - name: Stage and verify exactly the named immutable assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.release-draft.outputs.release-id }}
@@ -1177,17 +1218,10 @@ jobs:
           TAG: ${{ needs.release-draft.outputs.tag }}
         run: |
           set -euo pipefail
-          version="${TAG#v}"
-          assets=(
-            "artifacts/nika-macos-arm64-${version}.tar.gz"
-            "artifacts/nika-macos-x64-${version}.tar.gz"
-            "artifacts/nika-linux-arm64-${version}.tar.gz"
-            "artifacts/nika-linux-x64-${version}.tar.gz"
-            artifacts/SHA256SUMS
-            artifacts/multiple.intoto.jsonl
-            "artifacts/nika-open-nika-check-wasm-${version}.tgz"
-            "artifacts/nika-open-nika-check-wasm-${version}.tgz.sha256"
-          )
+          # release-payload.py is the one source of the asset names.
+          names="$(python3 .release-tooling/scripts/release/release-payload.py names "$TAG")"
+          mapfile -t assets <<<"$names"
+          assets=("${assets[@]/#/artifacts/}")
           bash .release-tooling/scripts/release/release-assets-barrier.sh \
             stage "$REPO" "$RELEASE_ID" "$TAG" "$RELEASE_SHA" "${assets[@]}"
           bash .release-tooling/scripts/release/release-assets-barrier.sh \
@@ -1203,6 +1237,7 @@ jobs:
       - release-payload
       - release-assets-converge
       - native-attest
+      - oci-attest
       - provenance-result
       - npm-wasm-pack
       - npm-wasm-publish
@@ -1222,6 +1257,7 @@ jobs:
           DRAFT_RESULT: ${{ needs.release-draft.result }}
           EVENT_NAME: ${{ github.event_name }}
           NATIVE_ATTEST_RESULT: ${{ needs.native-attest.result }}
+          OCI_ATTEST_RESULT: ${{ needs.oci-attest.result }}
           PAYLOAD_RESULT: ${{ needs.release-payload.result }}
           NPM_RESULT: ${{ needs.npm-wasm-publish.result }}
           OCI_RESULT: ${{ needs.oci-version.result }}
@@ -1237,10 +1273,14 @@ jobs:
               exit 73
             }
           done
+          # Attestations are minted in tag context only; a replay verifies the
+          # existing ones below and never mints replacements.
           if [ "$EVENT_NAME" = push ]; then
             [ "$NATIVE_ATTEST_RESULT" = success ]
+            [ "$OCI_ATTEST_RESULT" = success ]
           else
             [ "$NATIVE_ATTEST_RESULT" = skipped ]
+            [ "$OCI_ATTEST_RESULT" = skipped ]
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1308,6 +1348,8 @@ jobs:
           [ "$digest" = "$PROVEN_DIGEST" ]
           bash .release-tooling/scripts/release/verify-oci-payload.sh \
             "$IMAGE" "$digest" "$VERSION" artifacts
+          bash .release-tooling/scripts/release/verify-image-attestation.sh \
+            "$TAG" "$RELEASE_SHA" "$REPO" "$IMAGE" "$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   finalize:
@@ -1390,10 +1432,51 @@ jobs:
         if: steps.publish.outputs.transitioned != 'true'
         run: echo "release visibility was already public; stable pointers will converge behind the newest-release guard" >> "$GITHUB_STEP_SUMMARY"
 
+  release-immutable-proof:
+    # Read-only receipt after publication: the release is immutable and its
+    # release attestation covers every asset. The stable pointers (Homebrew,
+    # GHCR latest) move only after it.
+    name: prove the published release is immutable
+    needs: finalize
+    if: ${{ always() && needs.finalize.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      attestations: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tooling
+          persist-credentials: false
+          sparse-checkout: scripts/release
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-payload
+          path: artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-provenance
+          path: artifacts
+      - name: Prove immutability and the release attestation of every asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.finalize.outputs.release-id }}
+          RELEASE_SHA: ${{ needs.finalize.outputs.sha }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.finalize.outputs.tag }}
+        run: |
+          set -euo pipefail
+          names="$(python3 .release-tooling/scripts/release/release-payload.py names "$TAG")"
+          mapfile -t assets <<<"$names"
+          bash .release-tooling/scripts/release/verify-immutable-release.sh \
+            "$REPO" "$RELEASE_ID" "$TAG" "$RELEASE_SHA" "${assets[@]/#/artifacts/}"
+
   move-latest:
     name: move ghcr latest after publication
-    needs: finalize
-    if: ${{ always() && needs.finalize.result == 'success' && !contains(needs.finalize.outputs.version, '-') }}
+    needs: [finalize, release-immutable-proof]
+    if: ${{ always() && needs.finalize.result == 'success' && needs.release-immutable-proof.result == 'success' && !contains(needs.finalize.outputs.version, '-') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

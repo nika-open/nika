@@ -11,7 +11,7 @@
 //! it the run's own cancel token ([`StandingWorld::stop_with`]), which the latch cancels so that
 //! the run's seams stop. The embedder's token is never the one handed here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,7 +23,10 @@ use crate::standing_reads::{Entry, Mode, StandingReads};
 /// project-relative path, its size and its sha256.
 #[derive(Clone, Default)]
 pub struct Inventory {
-    files: BTreeMap<String, Entry>,
+    pub(crate) files: BTreeMap<String, Entry>,
+    /// The folders the read reach holds, by project-relative path: a folder the record holds
+    /// with no file in it is still one whose listing must agree.
+    pub(crate) folders: BTreeSet<String>,
 }
 
 impl Inventory {
@@ -41,6 +44,11 @@ impl Inventory {
     /// Hold the file at `path` (project-relative) with the size and sha256 of `bytes`.
     pub fn insert_bytes(&mut self, path: impl Into<String>, bytes: &[u8]) {
         self.files.insert(path.into(), Entry::of(bytes));
+    }
+
+    /// Hold the folder at `path` (project-relative).
+    pub fn insert_folder(&mut self, path: impl Into<String>) {
+        self.folders.insert(path.into());
     }
 
     /// How many files it holds.
@@ -61,6 +69,7 @@ impl std::fmt::Debug for Inventory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inventory")
             .field("files", &self.files.len())
+            .field("folders", &self.folders.len())
             .finish()
     }
 }
@@ -131,6 +140,7 @@ impl StandingWorld {
                     reason: error.to_string(),
                 }
             })?;
+        let reads = reads.with_folders(inventory.folders);
         Ok(Self {
             reads: Arc::new(reads),
         })

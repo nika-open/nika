@@ -159,6 +159,16 @@ impl StandingReads {
         })
     }
 
+    /// Hold `folders` too (project-relative): a folder the record holds with no file in it.
+    #[must_use]
+    pub(crate) fn with_folders(mut self, folders: impl IntoIterator<Item = String>) -> Self {
+        for folder in folders {
+            self.folded.insert(folder.to_lowercase());
+            self.dirs.insert(folder);
+        }
+        self
+    }
+
     /// Let a gate pass on the record: `true` unless a mismatch already dropped it. A second gate
     /// finds the record passed and passes too.
     pub(crate) fn try_pass(&self) -> bool {
@@ -285,6 +295,9 @@ impl StandingReads {
         let Some(rel) = self.judged_path(path) else {
             return Ok(());
         };
+        if is_engine_folder(&rel) {
+            return Ok(());
+        }
         let known = rel.is_empty() || self.files.contains_key(&rel) || self.dirs.contains(&rel);
         if known == exists {
             Ok(())
@@ -303,7 +316,7 @@ impl StandingReads {
         let listed: BTreeSet<String> = entries
             .iter()
             .filter_map(|entry| self.rel(entry).or_else(|| self.rel(&dir.join(entry))))
-            .filter(|rel| !self.state.contains(rel))
+            .filter(|rel| !self.state.contains(rel) && !is_engine_folder(rel))
             .collect();
         let held: BTreeSet<String> = (self.files.keys().chain(self.dirs.iter()))
             .filter(|rel| parent_of(rel) == dir_rel && !self.state.contains(*rel))
@@ -439,6 +452,12 @@ impl std::fmt::Debug for StandingReads {
             .field("halted", &self.halt.get().is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// The engine's own folder at the project root: its state, never a part of the world a record
+/// binds. Neither the inventory nor a listing of the root counts it; a read below it is judged.
+pub(crate) fn is_engine_folder(rel: &str) -> bool {
+    rel == ".nika"
 }
 
 /// The name a path outside the root is judged under (never a project-relative path).

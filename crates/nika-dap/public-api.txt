@@ -1260,6 +1260,522 @@ pub type nika_dap::chain::Verdict::Output = T
 pub const nika_dap::chain::CHAIN_GENESIS: &[u8]
 pub const nika_dap::chain::MAX_LINE_BYTES: usize
 pub fn nika_dap::chain::walk(raw: &str) -> nika_dap::chain::Verdict
+pub mod nika_dap::consent
+#[non_exhaustive] pub enum nika_dap::consent::EffectLevel
+pub nika_dap::consent::EffectLevel::LaunchesPrograms
+pub nika_dap::consent::EffectLevel::ReadsOnly
+pub nika_dap::consent::EffectLevel::SendsOut
+pub nika_dap::consent::EffectLevel::WritesInside
+pub nika_dap::consent::EffectLevel::WritesOutside
+impl nika_dap::consent::EffectLevel
+pub const fn nika_dap::consent::EffectLevel::as_str(self) -> &'static str
+pub fn nika_dap::consent::EffectLevel::keeps_its_expiry(self) -> bool
+pub const fn nika_dap::consent::EffectLevel::said(self) -> &'static str
+impl core::clone::Clone for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::clone(&self) -> nika_dap::consent::EffectLevel
+impl core::cmp::Eq for nika_dap::consent::EffectLevel
+impl core::cmp::Ord for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::cmp(&self, other: &nika_dap::consent::EffectLevel) -> core::cmp::Ordering
+impl core::cmp::PartialEq for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::eq(&self, other: &nika_dap::consent::EffectLevel) -> bool
+impl core::cmp::PartialOrd for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::partial_cmp(&self, other: &nika_dap::consent::EffectLevel) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_dap::consent::EffectLevel
+impl core::marker::StructuralPartialEq for nika_dap::consent::EffectLevel
+impl serde_core::ser::Serialize for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<D> owo_colors::OwoColorize for nika_dap::consent::EffectLevel
+impl<Q, K> equivalent::Comparable<K> for nika_dap::consent::EffectLevel where Q: core::cmp::Ord + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::compare(&self, key: &K) -> core::cmp::Ordering
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::consent::EffectLevel where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::consent::EffectLevel where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::consent::EffectLevel where U: core::convert::From<T>
+pub fn nika_dap::consent::EffectLevel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::EffectLevel where U: core::convert::Into<T>
+pub type nika_dap::consent::EffectLevel::Error = core::convert::Infallible
+pub fn nika_dap::consent::EffectLevel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::EffectLevel where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::EffectLevel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::EffectLevel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::EffectLevel where T: core::clone::Clone
+pub type nika_dap::consent::EffectLevel::Owned = T
+pub fn nika_dap::consent::EffectLevel::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::EffectLevel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::EffectLevel where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::EffectLevel where T: ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::EffectLevel where T: ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::EffectLevel where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::EffectLevel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::EffectLevel
+pub fn nika_dap::consent::EffectLevel::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::EffectLevel where T: core::clone::Clone
+pub fn nika_dap::consent::EffectLevel::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::EffectLevel where T: 'static
+pub fn nika_dap::consent::EffectLevel::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::consent::EffectLevel where T: core::marker::Copy
+pub fn nika_dap::consent::EffectLevel::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> serde_core::de::DeserializeOwned for nika_dap::consent::EffectLevel where T: for<'de> serde_core::de::Deserialize<'de>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::EffectLevel where T: ?core::marker::Sized
+pub fn nika_dap::consent::EffectLevel::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::EffectLevel::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::EffectLevel
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::EffectLevel
+impl<T> typenum::type_operators::Same for nika_dap::consent::EffectLevel
+pub type nika_dap::consent::EffectLevel::Output = T
+#[non_exhaustive] pub enum nika_dap::consent::Expiry
+pub nika_dap::consent::Expiry::Default
+pub nika_dap::consent::Expiry::In(u64)
+pub nika_dap::consent::Expiry::Never
+impl core::clone::Clone for nika_dap::consent::Expiry
+pub fn nika_dap::consent::Expiry::clone(&self) -> nika_dap::consent::Expiry
+impl core::cmp::Eq for nika_dap::consent::Expiry
+impl core::cmp::PartialEq for nika_dap::consent::Expiry
+pub fn nika_dap::consent::Expiry::eq(&self, other: &nika_dap::consent::Expiry) -> bool
+impl core::fmt::Debug for nika_dap::consent::Expiry
+pub fn nika_dap::consent::Expiry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::consent::Expiry
+impl core::marker::StructuralPartialEq for nika_dap::consent::Expiry
+impl<D> owo_colors::OwoColorize for nika_dap::consent::Expiry
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::consent::Expiry where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::consent::Expiry where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::consent::Expiry where U: core::convert::From<T>
+pub fn nika_dap::consent::Expiry::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::Expiry where U: core::convert::Into<T>
+pub type nika_dap::consent::Expiry::Error = core::convert::Infallible
+pub fn nika_dap::consent::Expiry::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::Expiry where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::Expiry::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::Expiry::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::Expiry where T: core::clone::Clone
+pub type nika_dap::consent::Expiry::Owned = T
+pub fn nika_dap::consent::Expiry::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::Expiry::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::Expiry where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::Expiry where T: ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::Expiry where T: ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::Expiry where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::Expiry::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::Expiry
+pub fn nika_dap::consent::Expiry::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::Expiry where T: core::clone::Clone
+pub fn nika_dap::consent::Expiry::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::Expiry where T: 'static
+pub fn nika_dap::consent::Expiry::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::consent::Expiry where T: core::marker::Copy
+pub fn nika_dap::consent::Expiry::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::Expiry where T: ?core::marker::Sized
+pub fn nika_dap::consent::Expiry::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::Expiry::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::Expiry
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::Expiry
+impl<T> typenum::type_operators::Same for nika_dap::consent::Expiry
+pub type nika_dap::consent::Expiry::Output = T
+#[non_exhaustive] pub enum nika_dap::consent::RecordRefused
+pub nika_dap::consent::RecordRefused::Expiry(alloc::string::String)
+pub nika_dap::consent::RecordRefused::NoCeiling
+pub nika_dap::consent::RecordRefused::NoPermits
+impl core::clone::Clone for nika_dap::consent::RecordRefused
+pub fn nika_dap::consent::RecordRefused::clone(&self) -> nika_dap::consent::RecordRefused
+impl core::cmp::Eq for nika_dap::consent::RecordRefused
+impl core::cmp::PartialEq for nika_dap::consent::RecordRefused
+pub fn nika_dap::consent::RecordRefused::eq(&self, other: &nika_dap::consent::RecordRefused) -> bool
+impl core::error::Error for nika_dap::consent::RecordRefused
+impl core::fmt::Debug for nika_dap::consent::RecordRefused
+pub fn nika_dap::consent::RecordRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_dap::consent::RecordRefused
+pub fn nika_dap::consent::RecordRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_dap::consent::RecordRefused
+impl<D> owo_colors::OwoColorize for nika_dap::consent::RecordRefused
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::consent::RecordRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::consent::RecordRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::consent::RecordRefused where U: core::convert::From<T>
+pub fn nika_dap::consent::RecordRefused::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::RecordRefused where U: core::convert::Into<T>
+pub type nika_dap::consent::RecordRefused::Error = core::convert::Infallible
+pub fn nika_dap::consent::RecordRefused::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::RecordRefused where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::RecordRefused::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::RecordRefused::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::RecordRefused where T: core::clone::Clone
+pub type nika_dap::consent::RecordRefused::Owned = T
+pub fn nika_dap::consent::RecordRefused::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::RecordRefused::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_dap::consent::RecordRefused where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_dap::consent::RecordRefused where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::RecordRefused where T: ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::RecordRefused where T: ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::RecordRefused where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::RecordRefused::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::RecordRefused
+pub fn nika_dap::consent::RecordRefused::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::RecordRefused where T: core::clone::Clone
+pub fn nika_dap::consent::RecordRefused::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> iri_string::format::ToStringFallible for nika_dap::consent::RecordRefused where T: core::fmt::Display
+pub fn nika_dap::consent::RecordRefused::try_to_string(&self) -> core::result::Result<alloc::string::String, alloc::collections::TryReserveError>
+impl<T> nika_error::traits::AsAny for nika_dap::consent::RecordRefused where T: 'static
+pub fn nika_dap::consent::RecordRefused::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::RecordRefused where T: ?core::marker::Sized
+pub fn nika_dap::consent::RecordRefused::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::RecordRefused::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::RecordRefused
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::RecordRefused
+impl<T> typenum::type_operators::Same for nika_dap::consent::RecordRefused
+pub type nika_dap::consent::RecordRefused::Output = T
+#[non_exhaustive] pub enum nika_dap::consent::Standing
+pub nika_dap::consent::Standing::CopiesDiffer
+pub nika_dap::consent::Standing::Expired
+pub nika_dap::consent::Standing::Live
+pub nika_dap::consent::Standing::Revoked
+pub nika_dap::consent::Standing::UnknownFormat
+impl core::clone::Clone for nika_dap::consent::Standing
+pub fn nika_dap::consent::Standing::clone(&self) -> nika_dap::consent::Standing
+impl core::cmp::Eq for nika_dap::consent::Standing
+impl core::cmp::PartialEq for nika_dap::consent::Standing
+pub fn nika_dap::consent::Standing::eq(&self, other: &nika_dap::consent::Standing) -> bool
+impl core::fmt::Debug for nika_dap::consent::Standing
+pub fn nika_dap::consent::Standing::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::consent::Standing
+impl core::marker::StructuralPartialEq for nika_dap::consent::Standing
+impl<D> owo_colors::OwoColorize for nika_dap::consent::Standing
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::consent::Standing where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::Standing::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::consent::Standing where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::Standing::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::consent::Standing where U: core::convert::From<T>
+pub fn nika_dap::consent::Standing::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::Standing where U: core::convert::Into<T>
+pub type nika_dap::consent::Standing::Error = core::convert::Infallible
+pub fn nika_dap::consent::Standing::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::Standing where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::Standing::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::Standing::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::Standing where T: core::clone::Clone
+pub type nika_dap::consent::Standing::Owned = T
+pub fn nika_dap::consent::Standing::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::Standing::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::Standing where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::Standing::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::Standing where T: ?core::marker::Sized
+pub fn nika_dap::consent::Standing::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::Standing where T: ?core::marker::Sized
+pub fn nika_dap::consent::Standing::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::Standing where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::Standing::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::Standing
+pub fn nika_dap::consent::Standing::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::Standing where T: core::clone::Clone
+pub fn nika_dap::consent::Standing::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::Standing where T: 'static
+pub fn nika_dap::consent::Standing::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::consent::Standing where T: core::marker::Copy
+pub fn nika_dap::consent::Standing::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::Standing where T: ?core::marker::Sized
+pub fn nika_dap::consent::Standing::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::Standing::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::Standing
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::Standing
+impl<T> typenum::type_operators::Same for nika_dap::consent::Standing
+pub type nika_dap::consent::Standing::Output = T
+#[non_exhaustive] pub enum nika_dap::consent::StoreError
+pub nika_dap::consent::StoreError::Guard(alloc::string::String)
+pub nika_dap::consent::StoreError::Project
+pub nika_dap::consent::StoreError::Project::path: std::path::PathBuf
+pub nika_dap::consent::StoreError::Project::why: alloc::string::String
+pub nika_dap::consent::StoreError::Revoked(alloc::string::String)
+impl core::clone::Clone for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::clone(&self) -> nika_dap::consent::StoreError
+impl core::cmp::Eq for nika_dap::consent::StoreError
+impl core::cmp::PartialEq for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::eq(&self, other: &nika_dap::consent::StoreError) -> bool
+impl core::convert::From<nika_runtime::guard_ledger::LedgerError> for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::from(error: nika_runtime::guard_ledger::LedgerError) -> Self
+impl core::error::Error for nika_dap::consent::StoreError
+impl core::fmt::Debug for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_dap::consent::StoreError
+impl<D> owo_colors::OwoColorize for nika_dap::consent::StoreError
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::consent::StoreError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::consent::StoreError where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::consent::StoreError where U: core::convert::From<T>
+pub fn nika_dap::consent::StoreError::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::StoreError where U: core::convert::Into<T>
+pub type nika_dap::consent::StoreError::Error = core::convert::Infallible
+pub fn nika_dap::consent::StoreError::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::StoreError where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::StoreError::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::StoreError::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::StoreError where T: core::clone::Clone
+pub type nika_dap::consent::StoreError::Owned = T
+pub fn nika_dap::consent::StoreError::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::StoreError::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_dap::consent::StoreError where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_dap::consent::StoreError where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::StoreError where T: ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::StoreError where T: ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::StoreError where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::StoreError::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::StoreError where T: core::clone::Clone
+pub fn nika_dap::consent::StoreError::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> iri_string::format::ToStringFallible for nika_dap::consent::StoreError where T: core::fmt::Display
+pub fn nika_dap::consent::StoreError::try_to_string(&self) -> core::result::Result<alloc::string::String, alloc::collections::TryReserveError>
+impl<T> nika_error::traits::AsAny for nika_dap::consent::StoreError where T: 'static
+pub fn nika_dap::consent::StoreError::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::StoreError where T: ?core::marker::Sized
+pub fn nika_dap::consent::StoreError::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::StoreError::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::StoreError
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::StoreError
+impl<T> typenum::type_operators::Same for nika_dap::consent::StoreError
+pub type nika_dap::consent::StoreError::Output = T
+#[non_exhaustive] pub struct nika_dap::consent::Grant
+pub nika_dap::consent::Grant::ceiling_usd: core::option::Option<f64>
+pub nika_dap::consent::Grant::effect_level: core::option::Option<nika_dap::consent::EffectLevel>
+pub nika_dap::consent::Grant::operator: alloc::string::String
+pub nika_dap::consent::Grant::shown_hash: alloc::string::String
+pub nika_dap::consent::Grant::state_paths: alloc::vec::Vec<alloc::string::String>
+pub nika_dap::consent::Grant::step: alloc::string::String
+pub nika_dap::consent::Grant::workflow: alloc::string::String
+pub nika_dap::consent::Grant::world_hash: alloc::string::String
+impl nika_dap::consent::Grant
+pub fn nika_dap::consent::Grant::new(operator: impl core::convert::Into<alloc::string::String>, (workflow, step): (impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>), shown_hash: impl core::convert::Into<alloc::string::String>, world_hash: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_dap::consent::Grant::record(self, now_ms: u64, expiry: nika_dap::consent::Expiry) -> core::result::Result<nika_dap::consent::StandingRecord, nika_dap::consent::RecordRefused>
+pub fn nika_dap::consent::Grant::with_ceiling(self, ceiling_usd: core::option::Option<f64>) -> Self
+pub fn nika_dap::consent::Grant::with_effect_level(self, level: core::option::Option<nika_dap::consent::EffectLevel>) -> Self
+pub fn nika_dap::consent::Grant::with_state_paths(self, paths: alloc::vec::Vec<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_dap::consent::Grant
+pub fn nika_dap::consent::Grant::clone(&self) -> nika_dap::consent::Grant
+impl core::cmp::PartialEq for nika_dap::consent::Grant
+pub fn nika_dap::consent::Grant::eq(&self, other: &nika_dap::consent::Grant) -> bool
+impl core::fmt::Debug for nika_dap::consent::Grant
+pub fn nika_dap::consent::Grant::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_dap::consent::Grant
+impl<D> owo_colors::OwoColorize for nika_dap::consent::Grant
+impl<T, U> core::convert::Into<U> for nika_dap::consent::Grant where U: core::convert::From<T>
+pub fn nika_dap::consent::Grant::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::Grant where U: core::convert::Into<T>
+pub type nika_dap::consent::Grant::Error = core::convert::Infallible
+pub fn nika_dap::consent::Grant::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::Grant where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::Grant::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::Grant::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::Grant where T: core::clone::Clone
+pub type nika_dap::consent::Grant::Owned = T
+pub fn nika_dap::consent::Grant::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::Grant::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::Grant where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::Grant::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::Grant where T: ?core::marker::Sized
+pub fn nika_dap::consent::Grant::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::Grant where T: ?core::marker::Sized
+pub fn nika_dap::consent::Grant::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::Grant where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::Grant::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::Grant
+pub fn nika_dap::consent::Grant::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::Grant where T: core::clone::Clone
+pub fn nika_dap::consent::Grant::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::Grant where T: 'static
+pub fn nika_dap::consent::Grant::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::Grant where T: ?core::marker::Sized
+pub fn nika_dap::consent::Grant::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::Grant::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::Grant
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::Grant
+impl<T> typenum::type_operators::Same for nika_dap::consent::Grant
+pub type nika_dap::consent::Grant::Output = T
+#[non_exhaustive] pub struct nika_dap::consent::StandingRecord
+pub nika_dap::consent::StandingRecord::ceiling_usd: f64
+pub nika_dap::consent::StandingRecord::effect_level: nika_dap::consent::EffectLevel
+pub nika_dap::consent::StandingRecord::expires_at_ms: core::option::Option<u64>
+pub nika_dap::consent::StandingRecord::granted_at_ms: u64
+pub nika_dap::consent::StandingRecord::not_covered: alloc::vec::Vec<alloc::string::String>
+pub nika_dap::consent::StandingRecord::operator: alloc::string::String
+pub nika_dap::consent::StandingRecord::record_format: u32
+pub nika_dap::consent::StandingRecord::shown_hash: alloc::string::String
+pub nika_dap::consent::StandingRecord::state_paths: alloc::vec::Vec<alloc::string::String>
+pub nika_dap::consent::StandingRecord::step: alloc::string::String
+pub nika_dap::consent::StandingRecord::workflow: alloc::string::String
+pub nika_dap::consent::StandingRecord::world_hash: alloc::string::String
+impl nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::expired(&self, now_ms: u64) -> bool
+pub fn nika_dap::consent::StandingRecord::id(&self) -> alloc::string::String
+pub fn nika_dap::consent::StandingRecord::left_seconds(&self, now_ms: u64) -> core::option::Option<u64>
+impl core::clone::Clone for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::clone(&self) -> nika_dap::consent::StandingRecord
+impl core::cmp::PartialEq for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::eq(&self, other: &nika_dap::consent::StandingRecord) -> bool
+impl core::fmt::Debug for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_dap::consent::StandingRecord
+impl serde_core::ser::Serialize for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<D> owo_colors::OwoColorize for nika_dap::consent::StandingRecord
+impl<T, U> core::convert::Into<U> for nika_dap::consent::StandingRecord where U: core::convert::From<T>
+pub fn nika_dap::consent::StandingRecord::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::StandingRecord where U: core::convert::Into<T>
+pub type nika_dap::consent::StandingRecord::Error = core::convert::Infallible
+pub fn nika_dap::consent::StandingRecord::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::StandingRecord where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::StandingRecord::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::StandingRecord::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::StandingRecord where T: core::clone::Clone
+pub type nika_dap::consent::StandingRecord::Owned = T
+pub fn nika_dap::consent::StandingRecord::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::StandingRecord::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::StandingRecord where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::StandingRecord::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::StandingRecord where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingRecord::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::StandingRecord where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingRecord::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::StandingRecord where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::StandingRecord::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::StandingRecord where T: core::clone::Clone
+pub fn nika_dap::consent::StandingRecord::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::StandingRecord where T: 'static
+pub fn nika_dap::consent::StandingRecord::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> serde_core::de::DeserializeOwned for nika_dap::consent::StandingRecord where T: for<'de> serde_core::de::Deserialize<'de>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::StandingRecord where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingRecord::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::StandingRecord::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::StandingRecord
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::StandingRecord
+impl<T> typenum::type_operators::Same for nika_dap::consent::StandingRecord
+pub type nika_dap::consent::StandingRecord::Output = T
+pub struct nika_dap::consent::StandingStores
+impl nika_dap::consent::StandingStores
+pub fn nika_dap::consent::StandingStores::applying(&self, (workflow, step, shown_hash): (&str, &str, &str), operator: &str, now_ms: u64) -> core::result::Result<core::option::Option<(alloc::string::String, nika_dap::consent::StandingRecord)>, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::grant(&self, record: nika_dap::consent::StandingRecord) -> core::result::Result<alloc::string::String, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::key(&self, fresh: impl core::ops::function::FnOnce() -> [u8; 32]) -> core::result::Result<[u8; 32], nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::list(&self, now_ms: u64) -> core::result::Result<alloc::vec::Vec<(alloc::string::String, nika_dap::consent::StandingRecord, nika_dap::consent::Standing)>, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::open(root: &std::path::Path, home: &nika_runtime::guard_ledger::GuardHome) -> core::result::Result<Self, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::revoke(&self, id: &str) -> core::result::Result<bool, nika_dap::consent::StoreError>
+impl<D> owo_colors::OwoColorize for nika_dap::consent::StandingStores
+impl<T, U> core::convert::Into<U> for nika_dap::consent::StandingStores where U: core::convert::From<T>
+pub fn nika_dap::consent::StandingStores::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::StandingStores where U: core::convert::Into<T>
+pub type nika_dap::consent::StandingStores::Error = core::convert::Infallible
+pub fn nika_dap::consent::StandingStores::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::StandingStores where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::StandingStores::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::StandingStores::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dap::consent::StandingStores where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::StandingStores::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::StandingStores where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingStores::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::StandingStores where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingStores::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dap::consent::StandingStores
+pub fn nika_dap::consent::StandingStores::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dap::consent::StandingStores where T: 'static
+pub fn nika_dap::consent::StandingStores::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::StandingStores where T: ?core::marker::Sized
+pub fn nika_dap::consent::StandingStores::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::StandingStores::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::StandingStores
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::StandingStores
+impl<T> typenum::type_operators::Same for nika_dap::consent::StandingStores
+pub type nika_dap::consent::StandingStores::Output = T
+#[non_exhaustive] pub struct nika_dap::consent::WorldParts
+pub nika_dap::consent::WorldParts::inputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub nika_dap::consent::WorldParts::inventory: alloc::string::String
+pub nika_dap::consent::WorldParts::models: alloc::collections::btree::map::BTreeMap<alloc::string::String, (alloc::string::String, alloc::string::String)>
+pub nika_dap::consent::WorldParts::project_file: core::option::Option<alloc::vec::Vec<u8>>
+pub nika_dap::consent::WorldParts::snapshot: alloc::string::String
+impl nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::new(snapshot: impl core::convert::Into<alloc::string::String>, inventory: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_dap::consent::WorldParts::with_input(self, name: impl core::convert::Into<alloc::string::String>, value: serde_json::value::Value) -> Self
+pub fn nika_dap::consent::WorldParts::with_model(self, task: impl core::convert::Into<alloc::string::String>, model: impl core::convert::Into<alloc::string::String>, endpoint: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_dap::consent::WorldParts::with_project_file(self, bytes: alloc::vec::Vec<u8>) -> Self
+impl core::clone::Clone for nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::clone(&self) -> nika_dap::consent::WorldParts
+impl core::cmp::PartialEq for nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::eq(&self, other: &nika_dap::consent::WorldParts) -> bool
+impl core::default::Default for nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::default() -> nika_dap::consent::WorldParts
+impl core::fmt::Debug for nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_dap::consent::WorldParts
+impl<D> owo_colors::OwoColorize for nika_dap::consent::WorldParts
+impl<T, U> core::convert::Into<U> for nika_dap::consent::WorldParts where U: core::convert::From<T>
+pub fn nika_dap::consent::WorldParts::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::consent::WorldParts where U: core::convert::Into<T>
+pub type nika_dap::consent::WorldParts::Error = core::convert::Infallible
+pub fn nika_dap::consent::WorldParts::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::consent::WorldParts where U: core::convert::TryFrom<T>
+pub type nika_dap::consent::WorldParts::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::consent::WorldParts::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::consent::WorldParts where T: core::clone::Clone
+pub type nika_dap::consent::WorldParts::Owned = T
+pub fn nika_dap::consent::WorldParts::clone_into(&self, target: &mut T)
+pub fn nika_dap::consent::WorldParts::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::consent::WorldParts where T: 'static + ?core::marker::Sized
+pub fn nika_dap::consent::WorldParts::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::consent::WorldParts where T: ?core::marker::Sized
+pub fn nika_dap::consent::WorldParts::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::consent::WorldParts where T: ?core::marker::Sized
+pub fn nika_dap::consent::WorldParts::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::consent::WorldParts where T: core::clone::Clone
+pub unsafe fn nika_dap::consent::WorldParts::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::consent::WorldParts
+pub fn nika_dap::consent::WorldParts::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::consent::WorldParts where T: core::clone::Clone
+pub fn nika_dap::consent::WorldParts::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::consent::WorldParts where T: 'static
+pub fn nika_dap::consent::WorldParts::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::consent::WorldParts where T: ?core::marker::Sized
+pub fn nika_dap::consent::WorldParts::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::consent::WorldParts::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::consent::WorldParts
+impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::WorldParts
+impl<T> typenum::type_operators::Same for nika_dap::consent::WorldParts
+pub type nika_dap::consent::WorldParts::Output = T
+impl<T> zvariant::optional::NoneValue for nika_dap::consent::WorldParts where T: core::default::Default
+pub type nika_dap::consent::WorldParts::NoneType = T
+pub fn nika_dap::consent::WorldParts::null_value() -> T
+pub const nika_dap::consent::LONGEST_MS: u64
+pub const nika_dap::consent::NOT_COVERED: [&str; 5]
+pub const nika_dap::consent::RECORD_FORMAT: u32
+pub fn nika_dap::consent::effect_level(permits: core::option::Option<&nika_cap::permits::Permits>, agent_on_a_seat: bool) -> core::option::Option<nika_dap::consent::EffectLevel>
+pub fn nika_dap::consent::hit(id: &str, record: &nika_dap::consent::StandingRecord, now_ms: u64) -> nika_runtime::approval::standing::StandingHit
+pub fn nika_dap::consent::keyed(key: &[u8; 32], bytes: &[u8]) -> alloc::string::String
+pub fn nika_dap::consent::world_hash(key: &[u8; 32], parts: &nika_dap::consent::WorldParts) -> alloc::string::String
 pub mod nika_dap::continuation
 #[non_exhaustive] pub enum nika_dap::continuation::ResumeNotice
 pub nika_dap::continuation::ResumeNotice::AccessChanged

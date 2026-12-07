@@ -1903,6 +1903,7 @@ dependencies = [
  "nika-chart",
  "nika-dataflow",
  "nika-extract",
+ "nika-fs",
  "nika-fx",
  "nika-kernel",
  "nika-types",

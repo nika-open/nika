@@ -1174,8 +1174,10 @@ impl SpawnedHarness {
         model: Option<&str>,
         timeout: std::time::Duration,
     ) -> Result<crate::SessionOffer, HarnessError> {
-        let scratch = tempfile::tempdir().map_err(|error| HarnessError::Unavailable {
-            reason: format!("a session offer cannot create its scratch directory: {error}"),
+        let scratch = crate::scratch::private("nika-offer-", None).map_err(|error| {
+            HarnessError::Unavailable {
+                reason: format!("a session offer cannot create its scratch directory: {error}"),
+            }
         })?;
         let deadline = tokio::time::Instant::now() + timeout;
         let reading = self.offer_in(scratch.path(), model, timeout);

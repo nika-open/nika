@@ -60,14 +60,13 @@ nika-cap = { path = "../nika-cap", version = "0.126.1" }
 # past it is a typed failure in every evaluator, where it used to end the
 # process. L1.5→L0 downward (layering-clean).
 nika-dataflow = { path = "../nika-dataflow", version = "0.126.1" }
+# The standing consent inventory walks the read reach through descriptor-rooted owned
+# folders (never through a link); the tests also use the REAL filesystem (TokioFs).
+# L1.5→L1 downward (layering-clean).
+nika-fs          = { path = "../nika-fs", version = "0.126.1" }
 
 [dev-dependencies]
 nika-kernel-mock = { path = "../nika-kernel-mock", version = "0.126.1" }
-# test-only: the REAL filesystem (TokioFs) — the permits.fs boundary tests
-# need a true `canonicalize` (resolves `..` + symlinks) against a /tmp scratch
-# dir; MockFs::canonicalize is a no-op, so the escape cases can only be proven
-# against the production impl. dev-only · L1.5→L1 downward (layering-clean).
-nika-fs          = { path = "../nika-fs", version = "0.126.1" }
 # test-only: the REAL exec runner (TokioShell) — the `system` voice's stubbed
 # synthesizer binaries are spawned through the production spawn path
 # (composed env · concurrent stdin · kill on drop), not a fake. dev-only ·

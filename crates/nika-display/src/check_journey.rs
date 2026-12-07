@@ -153,10 +153,10 @@ pub(crate) fn secrets_rung(out: &mut String, report: &CheckReport, t: Theme) {
         } else {
             format!("egress.to {via}")
         };
-        let _ = writeln!(
-            out,
-            " {warn} {label} sanctioned · secret `{name}` → {dest} · {tail}"
-        );
+        let derived = (report.data_journey.secrets_used.iter())
+            .any(|s| &s.name == name && s.derived_to.contains(dest));
+        let what = if derived { Sent::Result } else { Sent::Secret }.what(name);
+        let _ = writeln!(out, " {warn} {label} sanctioned · {what} → {dest} · {tail}");
     }
 }
 
@@ -485,19 +485,20 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
         t.paint(Role::Strong, "JOURNEY"),
         t.paint(Role::Dim, &summary)
     );
-    for (name, dest, route) in flows {
+    for (name, dest, sent) in flows {
         // No consent clears a secret in a route (the SECRETS refusal says
         // so): the row names the remedy, never a consent to review.
-        let next = if route {
+        let next = if sent == Sent::Route {
             "no egress rule clears a route: name the model, or read it from `inputs:` or `const:`"
         } else {
             "review consent before the run"
         };
         let _ = writeln!(
             out,
-            " {} {} secret `{name}` flows to {dest} · {next}",
+            " {} {} {} flows to {dest} · {next}",
             t.paint(Role::Warn, if t.ascii { "!" } else { "⚠" }),
             t.paint(Role::Strong, "JOURNEY"),
+            sent.what(name),
         );
     }
     for (row, ok) in &rows {
@@ -556,23 +557,51 @@ fn remote_mcp_rows(report: &CheckReport) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// Every `(secret, destination, route)` the JOURNEY rung names: each
+/// What a JOURNEY row says goes to its destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Sent {
+    /// The secret: a task names it in what it sends.
+    Secret,
+    /// A result obtained with the secret, which only another task's record
+    /// brings ([`nika_check::SecretUse::derived_to`]).
+    Result,
+    /// The model route of a task whose `model:` the secret reaches.
+    Route,
+}
+
+impl Sent {
+    /// The subject of the row.
+    fn what(self, name: &str) -> String {
+        match self {
+            Self::Result => format!("a result obtained with secret `{name}`"),
+            Self::Secret | Self::Route => format!("secret `{name}`"),
+        }
+    }
+}
+
+/// Every `(secret, destination, what)` the JOURNEY rung names: each
 /// external destination of a secret, and the model route of each task whose
 /// `model:` it reaches, in name order within the secret.
-fn named_flows(j: &nika_check::DataJourney) -> Vec<(&str, String, bool)> {
+fn named_flows(j: &nika_check::DataJourney) -> Vec<(&str, String, Sent)> {
     let mut flows = Vec::new();
     for s in &j.secrets_used {
-        let mut rows: Vec<(String, bool)> = s.flows_to.iter().map(|d| (d.clone(), false)).collect();
+        let mut rows: Vec<(String, Sent)> = (s.flows_to.iter())
+            .map(|d| {
+                let sent = if s.derived_to.contains(d) {
+                    Sent::Result
+                } else {
+                    Sent::Secret
+                };
+                (d.clone(), sent)
+            })
+            .collect();
         rows.extend(
             s.routes
                 .iter()
-                .map(|task| (format!("the model route of `{task}`"), true)),
+                .map(|task| (format!("the model route of `{task}`"), Sent::Route)),
         );
         rows.sort();
-        flows.extend(
-            rows.into_iter()
-                .map(|(d, route)| (s.name.as_str(), d, route)),
-        );
+        flows.extend(rows.into_iter().map(|(d, sent)| (s.name.as_str(), d, sent)));
     }
     flows
 }

@@ -296,6 +296,83 @@ fn a_leak_carried_by_a_keyed_fetch_offers_the_connection_first() {
     );
 }
 
+/// A response that rides a second record keeps the same repair: the connection is offered for the
+/// keyed fetch that received the secret, and the carried repair names that fetch beside the
+/// record the leaking task reads.
+#[test]
+fn a_leak_two_records_from_a_keyed_fetch_offers_the_same_connection() {
+    let yaml = "nika: w\npermits:\n  net: { http: [\"api.example.com\", \"sink.example.com\"] }\n  tools: [\"nika:fetch\", \"nika:jq\"]\nsecrets:\n  token:\n    source: env\n    key: T\n    egress:\n      - { to: \"nika:fetch\", host: \"api.example.com\" }\ntasks:\n  serp:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \"https://api.example.com/v1/search\"\n        headers: { X-Api-Token: \"${{ secrets.token }}\" }\n        mode: raw\n  pick:\n    with: { got: \"${{ tasks.serp.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { expression: \".choice\", input: \"${{ with.got }}\" } }\n  send:\n    with: { body: \"${{ tasks.pick.output }}\" }\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://sink.example.com/in\", method: POST, body: \"${{ with.body }}\" } }\n";
+    let report = judged(yaml, &map());
+    let fix_at = |task: &str| {
+        (report.findings.iter())
+            .find(|f| f.code.as_deref() == Some("NIKA-SEC-006") && f.task.as_deref() == Some(task))
+            .map_or_else(
+                || panic!("the leak into `{task}` is refused"),
+                |f| f.message.clone(),
+            )
+    };
+    // The connection offer names the call that received the secret, never the record's reader.
+    let offered = |fix: &str| {
+        let lead = fix.split("through the project connection `api`").next();
+        lead.and_then(|lead| lead.rsplit("fix: ").next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let pick = fix_at("pick");
+    assert!(
+        pick.contains("through the project connection `api`"),
+        "{pick}"
+    );
+    assert!(offered(&pick).contains("`serp`"), "{pick}");
+    assert!(
+        pick.contains("`pick` reads the record of `serp`, which received the secret, and"),
+        "{pick}"
+    );
+    let send = fix_at("send");
+    assert!(
+        send.contains("through the project connection `api`"),
+        "{send}"
+    );
+    assert!(offered(&send).contains("`serp`"), "{send}");
+    assert!(!offered(&send).contains("`pick`"), "{send}");
+    assert!(
+        send.contains(
+            "`send` reads the record of `pick`, which carries the record of `serp`, the task \
+             that received the secret, and"
+        ),
+        "{send}"
+    );
+}
+
+/// A workflow output that returns a record two records past a keyed fetch is refused, and the
+/// refusal names the task that received the secret, never the record's reader as receiving it.
+#[test]
+fn an_output_two_records_from_a_keyed_fetch_names_the_task_that_received_the_secret() {
+    let yaml = "nika: w\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\", \"nika:jq\"]\nsecrets:\n  token:\n    source: env\n    key: T\n    egress:\n      - { to: \"nika:fetch\", host: \"api.example.com\" }\ntasks:\n  serp:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \"https://api.example.com/v1/search\"\n        headers: { X-Api-Token: \"${{ secrets.token }}\" }\n        mode: raw\n  pick:\n    with: { got: \"${{ tasks.serp.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { expression: \".choice\", input: \"${{ with.got }}\" } }\noutputs:\n  r: \"${{ tasks.pick.output }}\"\n";
+    let refusal = |yaml: &str| {
+        let report = judged(yaml, &map());
+        (report.findings.iter())
+            .find(|f| f.code.as_deref() == Some("NIKA-SEC-007"))
+            .map_or_else(
+                || panic!("the output is refused: {:?}", codes(&report)),
+                |f| f.message.clone(),
+            )
+    };
+    let two = refusal(yaml);
+    assert!(
+        two.contains(
+            "the value is the record of `pick`, which carries the record of `serp`, the task that \
+             received the secret; to report its outcome"
+        ),
+        "{two}"
+    );
+    let one = refusal(&yaml.replace("tasks.pick.output }}\"\n", "tasks.serp.output }}\"\n"));
+    assert!(
+        one.contains("the value is the record of `serp`, which received the secret; to report"),
+        "{one}"
+    );
+}
+
 /// Not wired yet, and failing closed: a child workflow is judged without its parent's project
 /// connections, so a child that calls one refuses the composed parent; and `check_project`, the
 /// map-less entry the debug adapter's evidence loader calls, refuses a connection fetch.

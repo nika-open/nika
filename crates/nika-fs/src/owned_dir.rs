@@ -166,6 +166,8 @@ impl OwnedDir {
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 return Err(ContainedRead::NotRegular);
             }
+            // A socket or a device that refuses to open is another node, never a missing file.
+            Err(_) if self.names_another_node(relative) => return Err(ContainedRead::NotRegular),
             Err(_) => return Err(ContainedRead::Missing),
         };
         let mut bytes = Vec::new();
@@ -200,10 +202,114 @@ impl OwnedDir {
         false
     }
 
+    /// Whether the last component of `relative` is a node that is neither a regular file nor a
+    /// link nor a folder (a socket, a device, a FIFO), looked at without following a link.
+    fn names_another_node(&self, relative: &Path) -> bool {
+        let Some(name) = relative.file_name() else {
+            return false;
+        };
+        let parent = match relative.parent() {
+            Some(dirs) if !dirs.as_os_str().is_empty() => {
+                let Ok(mut parent) = self.fd.try_clone() else {
+                    return false;
+                };
+                for component in dirs.components() {
+                    let Component::Normal(part) = component else {
+                        return false;
+                    };
+                    match open_dir(&parent, part) {
+                        Ok(dir) => parent = dir,
+                        Err(_) => return false,
+                    }
+                }
+                parent
+            }
+            _ => match self.fd.try_clone() {
+                Ok(fd) => fd,
+                Err(_) => return false,
+            },
+        };
+        let Ok(stat) = fstatat(&parent, name, AtFlags::AT_SYMLINK_NOFOLLOW) else {
+            return false;
+        };
+        let kind = stat.st_mode & SFlag::S_IFMT.bits();
+        ![SFlag::S_IFREG, SFlag::S_IFLNK, SFlag::S_IFDIR]
+            .iter()
+            .any(|regular| kind == regular.bits())
+    }
+
+    /// Whether `error`, from opening a child as a folder, says the child is no folder (a file,
+    /// another node) or a link: the child is then judged as a file, never followed.
+    #[must_use]
+    pub fn not_a_folder(error: &io::Error) -> bool {
+        matches!(
+            error.raw_os_error().map(nix::errno::Errno::from_raw),
+            Some(nix::errno::Errno::ENOTDIR | nix::errno::Errno::ELOOP)
+        )
+    }
+
     /// Borrow the held directory descriptor.
     #[must_use]
     pub fn as_file(&self) -> &File {
         &self.fd
+    }
+
+    /// Whether the held folder belongs to the effective user and nobody else may read, write or
+    /// enter it (no group or other permission bit).
+    ///
+    /// # Errors
+    /// The held folder cannot be examined.
+    pub fn is_private(&self) -> io::Result<bool> {
+        Ok(private(&self.fd.metadata()?))
+    }
+
+    /// Read at most `cap` bytes of the contained regular file `name`, opened once without
+    /// following a link, when that file belongs to the effective user with no group or other
+    /// permission bit: the file judged is the file read. `None` when it is absent.
+    ///
+    /// # Errors
+    /// `PermissionDenied` when the file is shared with another user · `InvalidData` when it is
+    /// over `cap` or not UTF-8 · any open or read error, a link or another node included.
+    pub fn read_private_capped(&self, name: &str, cap: u64) -> io::Result<Option<String>> {
+        validate_component(name)?;
+        let file = match open_regular_file(&self.fd, OsStr::new(name)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !private(&file.metadata()?) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "owned directory: the file is shared with another user",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "owned directory: the file is over its cap",
+            ));
+        }
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "owned directory: not UTF-8"))
+    }
+
+    /// Write `body` whole under a fresh spare name, then link it in as `name`, so that `name`
+    /// never names a part of a file; the spare is removed whatever happens.
+    ///
+    /// # Errors
+    /// `AlreadyExists` when `name` exists (the first whole file is kept) · any write, sync or
+    /// link error.
+    pub fn write_once_linked(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        validate_component(name)?;
+        let (spare, mut file) = self.create_spare(name)?;
+        let written = file.write_all(body).and_then(|()| file.sync_all());
+        drop(file);
+        let linked = written.and_then(|()| self.hard_link(&spare, name));
+        let removed = self.remove(&spare);
+        linked.and(removed)
     }
 
     /// The path this capability was opened as. It is an identity for display
@@ -655,6 +761,16 @@ pub enum ContainedRead {
     NotRegular,
 }
 
+/// Whether `meta` belongs to the effective user with no group or other permission bit.
+#[allow(
+    clippy::verbose_bit_mask,
+    reason = "a permission mask reads as the bits it names"
+)]
+fn private(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.uid() == nix::unistd::geteuid().as_raw() && meta.mode() & 0o077 == 0
+}
+
 /// A reader of the contained regular files under the folder `base` (an empty `base` is the
 /// working folder): the folder resolves once to its real path, then each read is
 /// [`OwnedDir::read_contained`] under `limit`. A folder that does not open reads nothing.
@@ -765,6 +881,56 @@ fn io_error(error: nix::errno::Errno) -> io::Error {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// The name of a file written once and linked in names it whole: a second write finds it
+    /// and keeps the first bytes, no spare is left, and the file is the owner's alone.
+    #[test]
+    fn a_linked_file_is_whole_and_kept_first() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().expect("root");
+        let dir = OwnedDir::open(root.path()).expect("dir");
+        dir.write_once_linked("key", b"first\n").expect("first");
+        let again = dir.write_once_linked("key", b"second\n").expect_err("kept");
+        assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(root.path().join("key")).unwrap(), b"first\n");
+        let mut names = dir.names().unwrap();
+        names.sort();
+        assert_eq!(names, ["key"], "no spare is left behind");
+        let mode = std::fs::metadata(root.path().join("key"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// A private read judges the file it reads: a shared file, a file over its cap and a link
+    /// are refused, an absent file is none.
+    #[test]
+    fn a_private_read_judges_the_file_it_reads() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().expect("root");
+        let dir = OwnedDir::open(root.path()).expect("dir");
+        assert_eq!(dir.read_private_capped("absent", 8).unwrap(), None);
+        dir.write_once_linked("mine", b"secret").unwrap();
+        assert_eq!(
+            dir.read_private_capped("mine", 8).unwrap().as_deref(),
+            Some("secret")
+        );
+        let over = dir
+            .read_private_capped("mine", 5)
+            .expect_err("over its cap");
+        assert_eq!(over.kind(), io::ErrorKind::InvalidData);
+        let shared = root.path().join("shared");
+        std::fs::write(&shared, b"x").unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let refused = dir.read_private_capped("shared", 8).expect_err("shared");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        std::os::unix::fs::symlink(root.path().join("mine"), root.path().join("link")).unwrap();
+        assert!(
+            dir.read_private_capped("link", 8).is_err(),
+            "a link is never read, nor none"
+        );
+    }
 
     /// A directory reached through a symbolic link is still refused, and the refusal names the
     /// link and the path it resolves to, never a bare « Not a directory » (NIK-249).

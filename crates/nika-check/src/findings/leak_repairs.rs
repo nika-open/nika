@@ -47,6 +47,7 @@ fn leak(reason: LeakReason) -> SecretLeak {
         trace: "secrets.token → with.t → push".to_owned(),
         reason,
         carrier: None,
+        origin: None,
         undecided: None,
         hosts: hosts(),
     }
@@ -207,7 +208,7 @@ fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
     carried.carrier = Some("login".to_owned());
     let text = leak_fix(&carried, &crate::ConnectionLane::default());
     assert!(
-        text == carried_fix("push", "token", "login"),
+        text == carried_fix("push", "token", "login", None),
         "a carried secret is told to keep its rule"
     );
     assert!(
@@ -223,6 +224,33 @@ fn a_carried_secret_keeps_its_rule_whatever_the_reason() {
             "{widening}: the repair of a carried secret names no widening"
         );
     }
+}
+
+/// A secret that rode two records is named at both: the record the task reads, and the task
+/// that received the secret, which the record it reads never did.
+#[test]
+fn a_secret_carried_through_two_records_names_the_task_that_received_it() {
+    let mut carried = leak(LeakReason::CapabilityMissing {
+        host: "crm.example.com".to_owned(),
+    });
+    carried.carrier = Some("pick".to_owned());
+    carried.origin = Some("login".to_owned());
+    let text = leak_fix(&carried, &crate::ConnectionLane::default());
+    assert_eq!(
+        text,
+        "fix: keep the `egress:` of `secrets.token` as it is — `push` reads the record of \
+         `pick`, which carries the record of `login`, the task that received the secret, and \
+         every field of that record (`.status` too) carries it. Bind it in `with:` and test it \
+         only in `when:` (a guard is not an argument), or order `push` with \
+         `after: { pick: success }` and pass a literal; otherwise restructure so `push` does \
+         not read `pick`"
+    );
+    carried.origin = Some("pick".to_owned());
+    assert_eq!(
+        leak_fix(&carried, &crate::ConnectionLane::default()),
+        carried_fix("push", "token", "pick", None),
+        "one record: the task read is the one that received the secret"
+    );
 }
 
 /// A secret in a route is refused whatever its `egress:`, however it got there: the route's

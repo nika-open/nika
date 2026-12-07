@@ -839,3 +839,44 @@ fn every_path_slot_the_owner_names_has_its_own_field() {
     );
     assert_eq!(path_arg_of("a_slot_added_later"), UNKNOWN_PATH_ARG);
 }
+
+/// A task given the secret itself, beside a record that also carries it, is read as given the
+/// secret: of two chains, the one that names the secret wins over the record's, at equal length
+/// even when the record is read first, and when it is the longer of the two.
+#[test]
+fn a_chain_that_names_the_secret_beats_a_record_that_carries_it() {
+    let login = "  login:\n    exec:\n      command: [printf, \"${{ secrets.token }}\"]\n";
+    let tie = format!(
+        "nika: w\nsecrets:\n  token: {{ source: env, key: T }}\npermits:\n  exec: [printf]\ntasks:\n{login}  send:\n    with: {{ o: \"${{{{ tasks.login.output }}}}\", t: \"${{{{ secrets.token }}}}\" }}\n    exec:\n      command: [printf, \"${{{{ with.o }}}}\", \"${{{{ with.t }}}}\"]\n"
+    );
+    let longer = format!(
+        "nika: w\nsecrets:\n  token: {{ source: env, key: T }}\npermits:\n  exec: [printf]\ntasks:\n{login}  send:\n    for_each: {{ items: [\"${{{{ secrets.token }}}}\"] }}\n    with: {{ o: \"${{{{ tasks.login.output }}}}\", k: \"${{{{ item }}}}\" }}\n    exec:\n      command: [printf, \"${{{{ with.o }}}}\", \"${{{{ with.k }}}}\"]\n"
+    );
+    for (case, yaml) in [("tie", tie), ("longer", longer)] {
+        let (wf, f) = facts(&yaml);
+        let trace = f
+            .effect_taint(idx(&wf, "send"))
+            .expect("the secret reaches `send`");
+        assert_eq!(trace.carrier(), None, "{case}: {}", trace.render());
+        assert_eq!(trace.origin(), None, "{case}: {}", trace.render());
+        assert!(
+            !trace.render().contains("tasks.login.output"),
+            "{case}: {}",
+            trace.render()
+        );
+        // The refusal of `send` repairs a task that names the secret, never a record's reader.
+        let report = crate::check(&wf);
+        let refusal = (report.findings.iter())
+            .find(|r| {
+                r.code.as_deref() == Some("NIKA-SEC-006") && r.task.as_deref() == Some("send")
+            })
+            .map_or_else(
+                || panic!("{case}: `send` is refused"),
+                |r| r.message.clone(),
+            );
+        assert!(
+            !refusal.contains("reads the record of"),
+            "{case}: {refusal}"
+        );
+    }
+}

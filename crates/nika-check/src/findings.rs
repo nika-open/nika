@@ -159,7 +159,7 @@ fn leak_fix(l: &SecretLeak, connections: &crate::ConnectionLane) -> String {
         return fix;
     }
     if let Some(carrier) = l.carrier.as_ref().filter(|_| !route) {
-        return carried_fix(task, secret, carrier);
+        return carried_fix(task, secret, carrier, l.origin.as_deref());
     }
     match &l.reason {
         R::NoEgress => format!(
@@ -368,11 +368,14 @@ fn self_destination_fix(l: &SecretLeak) -> String {
 /// ADR-157 §6: a secret a fetch sent in a header taints its response, and a project connection
 /// sends the key itself, so its response carries none. When the leak rides such a fetch's record,
 /// the connection is offered first and the carried repair (the rule kept, a guard or an order)
-/// second: a repair never widens the rule. `None` when no connection would serve the carrier.
+/// second: a repair never widens the rule. The fetch is the record's origin, the task that
+/// received the secret, however many records lie between it and the leak. `None` when no
+/// connection would serve that fetch.
 fn connection_fix(l: &SecretLeak, connections: &crate::ConnectionLane) -> Option<String> {
-    let offer = (connections.connection_offers.iter())
-        .find(|offer| l.carrier.as_deref() == Some(offer.task.as_str()))?;
-    let kept = carried_fix(&l.task, &l.secret, &offer.task);
+    let carrier = l.carrier.as_deref()?;
+    let origin = l.origin.as_deref().unwrap_or(carrier);
+    let offer = (connections.connection_offers.iter()).find(|offer| offer.task == origin)?;
+    let kept = carried_fix(&l.task, &l.secret, carrier, Some(origin));
     Some(format!(
         "fix: {} · or {}",
         offer.repair(),
@@ -381,15 +384,30 @@ fn connection_fix(l: &SecretLeak, connections: &crate::ConnectionLane) -> Option
 }
 
 /// The repair for a secret that reaches `task` through `carrier`'s record:
-/// keep the rule, read the record only where no value crosses.
-fn carried_fix(task: &str, secret: &str, carrier: &str) -> String {
+/// keep the rule, read the record only where no value crosses. When the
+/// secret entered an earlier record (`origin`), the repair names that task
+/// too: `carrier` never received the secret itself.
+fn carried_fix(task: &str, secret: &str, carrier: &str, origin: Option<&str>) -> String {
+    let received = received(carrier, origin);
     format!(
         "fix: keep the `egress:` of `secrets.{secret}` as it is — `{task}` reads the record of \
-         `{carrier}`, which received the secret, and every field of that record (`.status` \
-         too) carries it. Bind it in `with:` and test it only in `when:` (a guard is not an \
-         argument), or order `{task}` with `after: {{ {carrier}: success }}` and pass a \
-         literal; otherwise restructure so `{task}` does not read `{carrier}`"
+         {received} and every field of that record (`.status` too) carries it. Bind it in \
+         `with:` and test it only in `when:` (a guard is not an argument), or order `{task}` \
+         with `after: {{ {carrier}: success }}` and pass a literal; otherwise restructure so \
+         `{task}` does not read `{carrier}`"
     )
+}
+
+/// The task a record read names, said with the task that received the secret itself: the
+/// carrier alone when it received it, or the carrier with the first record's task.
+fn received(carrier: &str, origin: Option<&str>) -> String {
+    match origin.filter(|origin| *origin != carrier) {
+        Some(origin) => format!(
+            "`{carrier}`, which carries the record of `{origin}`, the task that received the \
+             secret,"
+        ),
+        None => format!("`{carrier}`, which received the secret,"),
+    }
 }
 
 /// The secrets half of the fold (leaks + output egresses) — extracted
@@ -420,9 +438,10 @@ fn push_secret_rows(out: &mut Vec<UnifiedFinding>, report: &CheckReport) {
         let or_declassify = match &e.carrier {
             Some(carrier) if !crate::flow::is_own_value(&e.trace) => format!(
                 " and keep the `egress:` of `secrets.{}` as it is — the value is the record of \
-                 `{carrier}`, which received the secret; to report its outcome, return the \
-                 output of a task that tests that record only in `when:`",
-                e.secret
+                 {}; to report its outcome, return the output of a task that tests that record \
+                 only in `when:`",
+                e.secret,
+                received(carrier, e.origin.as_deref()).trim_end_matches(',')
             ),
             _ => String::new(),
         };

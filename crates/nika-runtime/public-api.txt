@@ -1034,8 +1034,12 @@ impl nika_runtime::guard_ledger::GuardFolder
 pub fn nika_runtime::guard_ledger::GuardFolder::approved<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::lock(&self) -> core::result::Result<nika_runtime::guard_ledger::GuardLock, nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::path(&self) -> &std::path::Path
+pub fn nika_runtime::guard_ledger::GuardFolder::private(&self) -> core::result::Result<(), nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::root(&self) -> &std::path::Path
+pub fn nika_runtime::guard_ledger::GuardFolder::standing<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardFolder::standing_key(&self, fresh: impl core::ops::function::FnOnce() -> [u8; 32]) -> core::result::Result<[u8; 32], nika_runtime::guard_ledger::LedgerError>
 pub fn nika_runtime::guard_ledger::GuardFolder::write_approved<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime::guard_ledger::LedgerError>
+pub fn nika_runtime::guard_ledger::GuardFolder::write_standing<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime::guard_ledger::LedgerError>
 impl core::fmt::Debug for nika_runtime::guard_ledger::GuardFolder
 pub fn nika_runtime::guard_ledger::GuardFolder::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_runtime::guard_ledger::GuardFolder

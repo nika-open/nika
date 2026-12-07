@@ -2,8 +2,8 @@ schema = "nika/model-pricing@1.3"
 
 [meta]
 source = "https://models.dev/api.json"
-as_of = "2026-11-24"
-source_sha256_16 = "32e77823e43dd1d5"
+as_of = "2026-12-07"
+source_sha256_16 = "714b6a39e6b90953"
 
 # ── GENERATED · do not hand-edit ────────────────────────────
 # Source: models.dev (MIT · anomalyco/models.dev) — see [meta].
@@ -27,6 +27,7 @@ source_sha256_16 = "32e77823e43dd1d5"
 
 # ── anthropic (19 models) ──
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `claude-sonnet-4`
 [[rules]]
 provider = "anthropic"
 model_pattern = "claude-sonnet-4-5-20250929"
@@ -62,6 +63,7 @@ context_window_tokens = 200000
 open_weights = false
 status = "deprecated"
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `claude-sonnet-4`
 [[rules]]
 provider = "anthropic"
 model_pattern = "claude-sonnet-4-5"
@@ -239,12 +241,13 @@ open_weights = false
 
 # ── deepseek (6 models) ──
 
+# corrected from https://api-docs.deepseek.com/quick_start/pricing: served by deepseek-flash, at its peak rate, which over-states an off-peak call
 [[rules]]
 provider = "deepseek"
 model_pattern = "deepseek-v4-flash-vision-exp"
-input_per_million = 0.15
-output_per_million = 0.6
-cache_read_per_million = 0.003
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.006
 max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = true
@@ -253,16 +256,17 @@ status = "deprecated"
 [[rules]]
 provider = "deepseek"
 model_pattern = "deepseek-reasoner"
-input_per_million = 0.15
-output_per_million = 0.6
+input_per_million = 0.3
+output_per_million = 1.2
 status = "deprecated"
 
+# corrected from https://api-docs.deepseek.com/quick_start/pricing: served by deepseek-flash, at its peak rate, which over-states an off-peak call
 [[rules]]
 provider = "deepseek"
 model_pattern = "deepseek-v4-flash"
-input_per_million = 0.15
-output_per_million = 0.6
-cache_read_per_million = 0.003
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.006
 max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = true
@@ -291,11 +295,11 @@ open_weights = true
 [[rules]]
 provider = "deepseek"
 model_pattern = "deepseek-chat"
-input_per_million = 0.15
-output_per_million = 0.6
+input_per_million = 0.3
+output_per_million = 1.2
 status = "deprecated"
 
-# ── google (39 models) ──
+# ── google (37 models) ──
 
 [[rules]]
 provider = "google"
@@ -431,9 +435,8 @@ provider = "google"
 model_pattern = "gemini-2.5-flash-image"
 input_per_million = 0.3
 output_per_million = 2.5
-cache_read_per_million = 0.075
 max_output_tokens = 32768
-context_window_tokens = 32768
+context_window_tokens = 65536
 open_weights = false
 status = "deprecated"
 
@@ -510,28 +513,10 @@ status = "deprecated"
 
 [[rules]]
 provider = "google"
-model_pattern = "lyria-3-clip-preview"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 65536
-context_window_tokens = 1048576
-open_weights = false
-
-[[rules]]
-provider = "google"
 model_pattern = "gemini-flash-latest"
 input_per_million = 0.75
 output_per_million = 3.75
 cache_read_per_million = 0.075
-max_output_tokens = 65536
-context_window_tokens = 1048576
-open_weights = false
-
-[[rules]]
-provider = "google"
-model_pattern = "lyria-3-pro-preview"
-input_per_million = 0.0
-output_per_million = 0.0
 max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
@@ -650,9 +635,9 @@ open_weights = false
 [[rules]]
 provider = "google"
 model_pattern = "gemini-2.5-pro"
-input_per_million = 1.25
-output_per_million = 10.0
-cache_read_per_million = 0.125
+input_per_million = 0.75
+output_per_million = 3.75
+cache_read_per_million = 0.075
 max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
@@ -668,6 +653,7 @@ cache_read_per_million = 0.2
 max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "google"
@@ -688,7 +674,7 @@ max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
 
-# ── groq (10 models) ──
+# ── groq (9 models) ──
 
 [[rules]]
 provider = "groq"
@@ -713,9 +699,9 @@ status = "beta"
 [[rules]]
 provider = "groq"
 model_pattern = "openai/gpt-oss-safeguard-20b"
-input_per_million = 0.075
-output_per_million = 0.3
-cache_read_per_million = 0.0375
+input_per_million = 0.17
+output_per_million = 0.36
+cache_read_per_million = 0.09
 max_output_tokens = 65536
 context_window_tokens = 131072
 open_weights = true
@@ -744,9 +730,9 @@ status = "deprecated"
 [[rules]]
 provider = "groq"
 model_pattern = "openai/gpt-oss-120b"
-input_per_million = 0.15
-output_per_million = 0.6
-cache_read_per_million = 0.075
+input_per_million = 0.33
+output_per_million = 0.71
+cache_read_per_million = 0.17
 max_output_tokens = 65536
 context_window_tokens = 131072
 open_weights = true
@@ -755,24 +741,13 @@ energy = { wh_per_mtok_out = 11.0, provenance = "independent-measured", scope = 
 [[rules]]
 provider = "groq"
 model_pattern = "openai/gpt-oss-20b"
-input_per_million = 0.075
-output_per_million = 0.3
-cache_read_per_million = 0.0375
+input_per_million = 0.17
+output_per_million = 0.36
+cache_read_per_million = 0.09
 max_output_tokens = 65536
 context_window_tokens = 131072
 open_weights = true
 energy = { wh_per_mtok_out = 7.9, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.0284 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
-
-[[rules]]
-provider = "groq"
-model_pattern = "qwen/qwen3.6-27b"
-input_per_million = 0.6
-output_per_million = 3.0
-cache_read_per_million = 0.3
-max_output_tokens = 16384
-context_window_tokens = 131072
-open_weights = true
-status = "deprecated"
 
 [[rules]]
 provider = "groq"
@@ -793,31 +768,121 @@ max_output_tokens = 4096
 context_window_tokens = 4096
 open_weights = true
 
-# ── huggingface (94 models) ──
+# ── huggingface (112 models) ──
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+input_per_million = 0.1
+output_per_million = 0.4
+cache_read_per_million = 0.08
+max_output_tokens = 8192
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
+input_per_million = 0.06
+output_per_million = 0.16
+cache_read_per_million = 0.03
+max_output_tokens = 262144
+context_window_tokens = 262144
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "meta-llama/Llama-4-Maverick-17B-128E-Instruct"
+input_per_million = 0.35
+output_per_million = 1.0
+cache_read_per_million = 0.17
+max_output_tokens = 16384
+context_window_tokens = 524288
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16"
+input_per_million = 0.5
+output_per_million = 2.15
+cache_read_per_million = 0.1
+max_output_tokens = 128000
+context_window_tokens = 262144
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8"
+input_per_million = 0.075
+output_per_million = 0.4
+max_output_tokens = 262144
+context_window_tokens = 262144
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16"
+input_per_million = 0.06
+output_per_million = 0.24
+cache_read_per_million = 0.012
+max_output_tokens = 262144
+context_window_tokens = 262144
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "meta-llama/Llama-4-Scout-17B-16E-Instruct"
+input_per_million = 0.1
+output_per_million = 0.3
+max_output_tokens = 16384
+context_window_tokens = 327680
+open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp"
-input_per_million = 0.44
-output_per_million = 1.32
+input_per_million = 0.2156
+output_per_million = 0.6468
+cache_read_per_million = 0.00686
 max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "zai-org/AutoGLM-Phone-9B-Multilingual"
-input_per_million = 0.035
-output_per_million = 0.138
-max_output_tokens = 65536
-context_window_tokens = 65536
+model_pattern = "dphn/Dolphin-Mistral-24B-Venice-Edition"
+input_per_million = 0.2
+output_per_million = 0.9
+max_output_tokens = 8192
+context_window_tokens = 128000
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "CohereLabs/command-a-plus-05-2026-bf16"
+input_per_million = 0.3
+output_per_million = 1.5
+cache_read_per_million = 0.15
+max_output_tokens = 64000
+context_window_tokens = 192000
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "meta-models/Muse-Spark-Open-816B-A42B"
+input_per_million = 1.25
+output_per_million = 4.25
+cache_read_per_million = 0.15
+max_output_tokens = 131072
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-input_per_million = 0.3
-output_per_million = 1.2
+input_per_million = 0.051
+output_per_million = 0.25
+cache_read_per_million = 0.0021
 max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
@@ -825,8 +890,9 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-Coder-480B-A35B-Instruct"
-input_per_million = 2.0
-output_per_million = 2.0
+input_per_million = 0.3
+output_per_million = 1.0
+cache_read_per_million = 0.1
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
@@ -834,27 +900,18 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-235B-A22B-Instruct-2507"
-input_per_million = 0.855
-output_per_million = 2.565
+input_per_million = 0.09
+output_per_million = 0.55
 max_output_tokens = 16384
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "Qwen/Qwen3-235B-A22B-Thinking-2507"
-input_per_million = 0.3
-output_per_million = 3.0
-max_output_tokens = 81920
-context_window_tokens = 262144
-open_weights = true
-energy = { wh_per_mtok_out = 176.0, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.6336 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
-
-[[rules]]
-provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4-Flash-0731"
-input_per_million = 0.14
-output_per_million = 0.28
+input_per_million = 0.06
+output_per_million = 0.18
+cache_read_per_million = 0.015
 max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
@@ -862,8 +919,8 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
-input_per_million = 0.07
-output_per_million = 0.26
+input_per_million = 0.15
+output_per_million = 0.6
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
@@ -880,17 +937,38 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "meta-llama/Llama-3.3-70B-Instruct"
-input_per_million = 0.59
-output_per_million = 0.79
-max_output_tokens = 4096
+input_per_million = 0.1
+output_per_million = 0.32
+max_output_tokens = 128000
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "mistralai/Mistral-Large-4-1T-A52B"
+input_per_million = 0.7
+output_per_million = 2.1
+cache_read_per_million = 0.07
+max_output_tokens = 262144
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "tngtech/DeepSeek-TNG-R1T2-Chimera"
+input_per_million = 1.0
+output_per_million = 2.625
+cache_read_per_million = 0.02
+max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-30B-A3B-Instruct-2507"
-input_per_million = 0.09
+input_per_million = 0.1
 output_per_million = 0.3
+cache_read_per_million = 0.1
 max_output_tokens = 16384
 context_window_tokens = 262144
 open_weights = true
@@ -898,8 +976,8 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-Next-80B-A3B-Instruct"
-input_per_million = 0.25
-output_per_million = 1.0
+input_per_million = 0.09
+output_per_million = 1.1
 max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
@@ -907,89 +985,86 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-VL-235B-A22B-Instruct"
-input_per_million = 0.3
-output_per_million = 1.5
+input_per_million = 0.2
+output_per_million = 0.88
+cache_read_per_million = 0.11
 max_output_tokens = 32768
-context_window_tokens = 131072
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "Qwen/Qwen3-VL-235B-A22B-Thinking"
-input_per_million = 0.98
-output_per_million = 3.95
-max_output_tokens = 32768
-context_window_tokens = 131072
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4-Pro-0813"
-input_per_million = 1.32
-output_per_million = 3.96
+input_per_million = 1.3
+output_per_million = 2.6
+cache_read_per_million = 0.1
 max_output_tokens = 384000
-context_window_tokens = 1000000
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "inclusionAI/LingSante-3.1-air-VL"
+input_per_million = 0.12
+output_per_million = 0.36
+cache_read_per_million = 0.024
+max_output_tokens = 32768
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "meta-llama/Llama-3.1-8B-Instruct"
-input_per_million = 0.06
-output_per_million = 0.06
+input_per_million = 0.02
+output_per_million = 0.04
 max_output_tokens = 4096
 context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "meta-llama/Llama-3.2-1B-Instruct"
-input_per_million = 0.027
-output_per_million = 0.201
-max_output_tokens = 32000
-context_window_tokens = 60000
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
 model_pattern = "meta-llama/Llama-3.2-3B-Instruct"
-input_per_million = 0.0509
-output_per_million = 0.335
-max_output_tokens = 80000
-context_window_tokens = 80000
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "moonshotai/Kimi-K2-Instruct-0905"
-input_per_million = 1.0
-output_per_million = 3.0
-max_output_tokens = 16384
-context_window_tokens = 262144
+input_per_million = 0.05
+output_per_million = 0.33
+max_output_tokens = 131072
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "thinkingmachines/Inkling-2-Small"
-input_per_million = 0.3
-output_per_million = 1.0
-max_output_tokens = 131072
+input_per_million = 0.15
+output_per_million = 0.5
+cache_read_per_million = 0.03
+max_output_tokens = 262144
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen2.5-Coder-32B-Instruct"
-input_per_million = 0.06
-output_per_million = 0.2
+input_per_million = 0.66
+output_per_million = 1.0
 max_output_tokens = 8192
-context_window_tokens = 131072
+context_window_tokens = 32768
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
+input_per_million = 0.5
+output_per_million = 1.0
+cache_read_per_million = 0.05
+max_output_tokens = 131072
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4.1-Flash"
-input_per_million = 0.3
-output_per_million = 1.2
+input_per_million = 0.0503
+output_per_million = 0.48
+cache_read_per_million = 0.018
 max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
@@ -997,53 +1072,118 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "thinkingmachines/Inkling-2-Mini"
-input_per_million = 0.12
-output_per_million = 0.5
+input_per_million = 0.06
+output_per_million = 0.24
+cache_read_per_million = 0.012
 max_output_tokens = 65536
-context_window_tokens = 262144
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-VL-30B-A3B-Instruct"
-input_per_million = 0.2
-output_per_million = 0.7
+input_per_million = 0.15
+output_per_million = 0.6
 max_output_tokens = 32768
-context_window_tokens = 131072
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "thinkingmachines/Inkling-Small"
-input_per_million = 0.5
+input_per_million = 0.45
 output_per_million = 1.2
+cache_read_per_million = 0.1
 max_output_tokens = 524288
 context_window_tokens = 524288
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "deepseek-ai/DeepSeek-V4-Flash"
+model_pattern = "ByteDance-Seed/UI-TARS-1.5-7B"
+input_per_million = 0.1
+output_per_million = 0.2
+cache_read_per_million = 0.1
+max_output_tokens = 128000
+context_window_tokens = 128000
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "XiaomiMiMo/MiMo-V2.6-Flash-RL"
 input_per_million = 0.14
 output_per_million = 0.28
+cache_read_per_million = 0.003
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "deepseek-ai/DeepSeek-V4-Flash"
+input_per_million = 0.09
+output_per_million = 0.18
+cache_read_per_million = 0.018
 max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
+model_pattern = "inclusionAI/Ling-3.0-flash-VL"
+input_per_million = 0.06
+output_per_million = 0.18
+cache_read_per_million = 0.012
+max_output_tokens = 32768
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "reflection/Beam-1.0-501B-A23B"
+input_per_million = 0.25
+output_per_million = 1.0
+cache_read_per_million = 0.05
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
 model_pattern = "MiniMaxAI/MiniMax-M3.1-Flash"
-input_per_million = 0.15
-output_per_million = 0.6
-max_output_tokens = 512000
-context_window_tokens = 1000000
+input_per_million = 0.135
+output_per_million = 0.54
+cache_read_per_million = 0.0135
+max_output_tokens = 524288
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "Qwen/Qwen2.5-VL-72B-Instruct"
+input_per_million = 0.8
+output_per_million = 1.0
+cache_read_per_million = 0.4
+max_output_tokens = 8192
+context_window_tokens = 128000
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "anthracite-org/magnum-v4-72b"
+input_per_million = 2.5
+output_per_million = 5.0
+cache_read_per_million = 2.5
+max_output_tokens = 4096
+context_window_tokens = 32768
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-R1-0528"
-input_per_million = 3.0
-output_per_million = 5.0
+input_per_million = 0.5
+output_per_million = 2.15
+cache_read_per_million = 0.35
 max_output_tokens = 32768
 context_window_tokens = 163840
 open_weights = true
@@ -1051,10 +1191,11 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V3-0324"
-input_per_million = 0.27
-output_per_million = 1.12
-max_output_tokens = 163840
-context_window_tokens = 163840
+input_per_million = 1.0
+output_per_million = 2.625
+cache_read_per_million = 0.02
+max_output_tokens = 131072
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
@@ -1068,47 +1209,108 @@ open_weights = true
 
 [[rules]]
 provider = "huggingface"
+model_pattern = "meta-models/Muse-Glimmer-30B"
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.04
+max_output_tokens = 131072
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "openai/gpt-oss-safeguard-20b"
+input_per_million = 0.07
+output_per_million = 0.2
+max_output_tokens = 131072
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "XiaomiMiMo/MiMo-V2.6-Pro-RL"
+input_per_million = 0.387
+output_per_million = 0.783
+cache_read_per_million = 0.00324
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V4-Pro"
-input_per_million = 0.435
-output_per_million = 0.87
-cache_read_per_million = 0.003625
+input_per_million = 0.89
+output_per_million = 1.5069
+cache_read_per_million = 0.2
 max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "moonshotai/Kimi-K2-Instruct"
+model_pattern = "NousResearch/Hermes-4-405B"
 input_per_million = 1.0
 output_per_million = 3.0
-max_output_tokens = 16384
+cache_read_per_million = 0.2
+max_output_tokens = 117964
 context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "moonshotai/Kimi-K2-Thinking"
-input_per_million = 0.6
-output_per_million = 2.5
-cache_read_per_million = 0.15
-max_output_tokens = 262144
+model_pattern = "ibm-granite/granite-4.2-8b"
+input_per_million = 0.06
+output_per_million = 0.15
+cache_read_per_million = 0.015
+max_output_tokens = 117964
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "inclusionAI/Ling-3.0-flash"
+input_per_million = 0.06
+output_per_million = 0.18
+cache_read_per_million = 0.012
+max_output_tokens = 32768
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "Qwen/Qwen2.5-72B-Instruct"
+input_per_million = 0.36
+output_per_million = 0.4
+max_output_tokens = 8192
+context_window_tokens = 32768
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "Qwen/Qwen3-VL-8B-Instruct"
+input_per_million = 0.25
+output_per_million = 0.75
+cache_read_per_million = 0.12
+max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V3.1"
-input_per_million = 0.27
-output_per_million = 1.0
+input_per_million = 0.25
+output_per_million = 0.95
+cache_read_per_million = 0.13
 max_output_tokens = 8192
-context_window_tokens = 131072
+context_window_tokens = 163840
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V3.2"
-input_per_million = 0.28
-output_per_million = 0.4
+input_per_million = 0.26
+output_per_million = 0.38
+cache_read_per_million = 0.13
 max_output_tokens = 65536
 context_window_tokens = 163840
 open_weights = true
@@ -1116,8 +1318,9 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "google/gemma-4-26B-A4B-it"
-input_per_million = 0.13
-output_per_million = 0.4
+input_per_million = 0.07
+output_per_million = 0.24
+cache_read_per_million = 0.046
 max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
@@ -1125,53 +1328,29 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "moonshotai/Kimi-K2.7-Code"
-input_per_million = 0.95
-output_per_million = 4.0
+input_per_million = 0.6
+output_per_million = 3.0
+cache_read_per_million = 0.12
 max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "stepfun-ai/Step-3.5-Flash"
-input_per_million = 0.1
-output_per_million = 0.3
-max_output_tokens = 256000
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "stepfun-ai/Step-3.7-Flash"
-input_per_million = 0.2
-output_per_million = 1.15
-max_output_tokens = 256000
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "MiniMaxAI/MiniMax-M1-80k"
-input_per_million = 0.55
-output_per_million = 2.2
-max_output_tokens = 80000
-context_window_tokens = 1000000
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "XiaomiMiMo/MiMo-V2.5-Pro"
-input_per_million = 1.0
-output_per_million = 3.0
-max_output_tokens = 131072
-context_window_tokens = 1048576
+model_pattern = "Undi95/ReMM-SLERP-L2-13B"
+input_per_million = 0.3
+output_per_million = 0.5
+cache_read_per_million = 0.2
+max_output_tokens = 5529
+context_window_tokens = 6144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "moonshotai/Kimi-K3.1-Pro"
-input_per_million = 2.0
-output_per_million = 10.0
+input_per_million = 1.34
+output_per_million = 6.7
+cache_read_per_million = 0.134
 max_output_tokens = 1048576
 context_window_tokens = 1048576
 open_weights = true
@@ -1181,8 +1360,19 @@ provider = "huggingface"
 model_pattern = "thinkingmachines/Inkling"
 input_per_million = 1.0
 output_per_million = 4.05
+cache_read_per_million = 0.17
 max_output_tokens = 1048576
 context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "LiquidAI/LFM2.5-24B-A2B"
+input_per_million = 0.05
+output_per_million = 0.7
+cache_read_per_million = 0.025
+max_output_tokens = 128000
+context_window_tokens = 128000
 open_weights = true
 
 [[rules]]
@@ -1203,30 +1393,39 @@ open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "deepseek-ai/DeepSeek-R1"
-input_per_million = 0.7
-output_per_million = 2.5
-max_output_tokens = 32768
-context_window_tokens = 64000
+model_pattern = "Qwen/Qwen3.8-Flash-Next"
+input_per_million = 0.15
+output_per_million = 0.5
+cache_read_per_million = 0.03
+max_output_tokens = 131072
+context_window_tokens = 262144
 open_weights = true
-energy = { wh_per_mtok_out = 660.1, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 2.3762 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "Sao10K/L3-8B-Lunaris-v1"
+input_per_million = 0.04
+output_per_million = 0.05
+max_output_tokens = 7372
+context_window_tokens = 8192
+open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "deepseek-ai/DeepSeek-V3"
-input_per_million = 0.4
-output_per_million = 1.3
+input_per_million = 0.32
+output_per_million = 0.89
 max_output_tokens = 8192
-context_window_tokens = 64000
+context_window_tokens = 163840
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "MiniMaxAI/MiniMax-M2.1"
-input_per_million = 0.3
-output_per_million = 1.2
-max_output_tokens = 131072
-context_window_tokens = 204800
+model_pattern = "Gryphe/MythoMax-L2-13b"
+input_per_million = 0.08
+output_per_million = 0.11
+max_output_tokens = 3200
+context_window_tokens = 4096
 open_weights = true
 
 [[rules]]
@@ -1234,35 +1433,26 @@ provider = "huggingface"
 model_pattern = "MiniMaxAI/MiniMax-M2.5"
 input_per_million = 0.3
 output_per_million = 1.2
-cache_read_per_million = 0.03
-max_output_tokens = 131072
-context_window_tokens = 204800
+cache_read_per_million = 0.06
+max_output_tokens = 65536
+context_window_tokens = 65536
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "MiniMaxAI/MiniMax-M2.7"
-input_per_million = 0.3
-output_per_million = 1.2
-cache_read_per_million = 0.06
+input_per_million = 0.6
+output_per_million = 1.8
 max_output_tokens = 131072
-context_window_tokens = 204800
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "Qwen/Qwen3.5-122B-A10B"
-input_per_million = 0.4
-output_per_million = 3.2
-max_output_tokens = 65536
-context_window_tokens = 262144
+context_window_tokens = 196608
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.5-397B-A17B"
-input_per_million = 0.6
-output_per_million = 3.6
+input_per_million = 0.45
+output_per_million = 3.0
+cache_read_per_million = 0.22
 max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
@@ -1270,12 +1460,24 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.8-2.4T-A95B"
-input_per_million = 2.5
-output_per_million = 6.25
+input_per_million = 2.0
+output_per_million = 6.0
+cache_read_per_million = 0.25
 max_output_tokens = 131072
+context_window_tokens = 1000000
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "RadixArk/DaisyRose-27B"
+input_per_million = 0.15
+output_per_million = 1.875
+cache_read_per_million = 0.0375
+max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `zai-org/GLM-4.6`
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-4.6V-Flash"
@@ -1288,10 +1490,20 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3-Coder-Next"
-input_per_million = 0.2
-output_per_million = 1.5
+input_per_million = 0.12
+output_per_million = 0.8
+cache_read_per_million = 0.07
 max_output_tokens = 65536
 context_window_tokens = 262144
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
+model_pattern = "RekaAI/reka-edge-2603"
+input_per_million = 0.1
+output_per_million = 0.1
+max_output_tokens = 14745
+context_window_tokens = 16384
 open_weights = true
 
 [[rules]]
@@ -1324,8 +1536,9 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "google/gemma-4-31B-it"
-input_per_million = 0.14
-output_per_million = 0.4
+input_per_million = 0.34
+output_per_million = 0.1
+cache_read_per_million = 0.1
 max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
@@ -1333,53 +1546,38 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-4.7-Flash"
-input_per_million = 0.0
-output_per_million = 0.0
+input_per_million = 0.0605
+output_per_million = 0.4
 max_output_tokens = 128000
-context_window_tokens = 200000
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-5.3-Flash"
-input_per_million = 0.15
-output_per_million = 0.5
+input_per_million = 0.0375
+output_per_million = 0.125
+cache_read_per_million = 0.0075
 max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "MiniMaxAI/MiniMax-M2"
-input_per_million = 0.3
-output_per_million = 1.2
-max_output_tokens = 131072
-context_window_tokens = 204800
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
 model_pattern = "MiniMaxAI/MiniMax-M3"
-input_per_million = 0.3
-output_per_million = 1.2
-max_output_tokens = 512000
-context_window_tokens = 524288
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "Qwen/Qwen3-235B-A22B"
-input_per_million = 0.2
-output_per_million = 0.8
-max_output_tokens = 16384
-context_window_tokens = 40960
+input_per_million = 0.23
+output_per_million = 0.96
+cache_read_per_million = 0.05
+max_output_tokens = 524288
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.5-35B-A3B"
-input_per_million = 0.25
-output_per_million = 2.0
+input_per_million = 0.14
+output_per_million = 1.0
+cache_read_per_million = 0.05
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
@@ -1387,26 +1585,19 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.6-35B-A3B"
-input_per_million = 0.15
-output_per_million = 0.95
+input_per_million = 0.1
+output_per_million = 0.89
+cache_read_per_million = 0.035
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "XiaomiMiMo/MiMo-V2.5"
-input_per_million = 0.4
-output_per_million = 2.0
-max_output_tokens = 131072
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
 model_pattern = "google/gemma-3-4b-it"
-input_per_million = 0.05
-output_per_million = 0.1
+input_per_million = 0.04
+output_per_million = 0.05
+cache_read_per_million = 0.02
 max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
@@ -1416,7 +1607,6 @@ provider = "huggingface"
 model_pattern = "moonshotai/Kimi-K2.5"
 input_per_million = 0.6
 output_per_million = 3.0
-cache_read_per_million = 0.1
 max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
@@ -1424,9 +1614,9 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "moonshotai/Kimi-K2.6"
-input_per_million = 0.95
-output_per_million = 4.0
-cache_read_per_million = 0.16
+input_per_million = 0.57
+output_per_million = 2.4
+cache_read_per_million = 0.114
 max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
@@ -1434,13 +1624,15 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "openai/gpt-oss-120b"
-input_per_million = 0.25
-output_per_million = 0.69
+input_per_million = 0.03
+output_per_million = 0.15
+cache_read_per_million = 0.03
 max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
 energy = { wh_per_mtok_out = 11.0, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.0397 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `tencent/Hy4`
 [[rules]]
 provider = "huggingface"
 model_pattern = "tencent/Hy4-preview"
@@ -1452,11 +1644,12 @@ open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "zai-org/GLM-4.5-Air"
-input_per_million = 0.13
-output_per_million = 0.85
-max_output_tokens = 98304
-context_window_tokens = 131072
+model_pattern = "LiquidAI/LFM3-1.7B"
+input_per_million = 0.08
+output_per_million = 0.2
+cache_read_per_million = 0.02
+max_output_tokens = 8192
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
@@ -1470,18 +1663,29 @@ open_weights = true
 
 [[rules]]
 provider = "huggingface"
+model_pattern = "Qwen/Qwen4-35B-A3B"
+input_per_million = 0.04
+output_per_million = 0.3
+max_output_tokens = 262144
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
 model_pattern = "moonshotai/Kimi-K3"
-input_per_million = 3.0
-output_per_million = 15.0
-max_output_tokens = 1000000
-context_window_tokens = 1000000
+input_per_million = 0.276
+output_per_million = 9.6
+cache_read_per_million = 0.13
+max_output_tokens = 1048576
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "openai/gpt-oss-20b"
-input_per_million = 0.1
-output_per_million = 0.5
+input_per_million = 0.018
+output_per_million = 0.09
+cache_read_per_million = 0.009
 max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
@@ -1490,17 +1694,18 @@ energy = { wh_per_mtok_out = 7.9, provenance = "independent-measured", scope = "
 [[rules]]
 provider = "huggingface"
 model_pattern = "tencent/Hy4-flash"
-input_per_million = 0.035
-output_per_million = 0.1405
+input_per_million = 0.05
+output_per_million = 0.2
+cache_read_per_million = 0.003
 max_output_tokens = 65536
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.5-27B"
-input_per_million = 0.3
-output_per_million = 2.4
+input_per_million = 0.26
+output_per_million = 2.6
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
@@ -1508,8 +1713,8 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.6-27B"
-input_per_million = 0.47
-output_per_million = 3.19
+input_per_million = 0.32
+output_per_million = 3.2
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
@@ -1517,21 +1722,14 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "Qwen/Qwen3.8-27B"
-input_per_million = 0.4
-output_per_million = 3.0
-max_output_tokens = 32768
-context_window_tokens = 262144
+input_per_million = 0.04
+output_per_million = 1.35
+cache_read_per_million = 0.018
+max_output_tokens = 131072
+context_window_tokens = 1000000
 open_weights = true
 
-[[rules]]
-provider = "huggingface"
-model_pattern = "zai-org/GLM-4.5V"
-input_per_million = 0.6
-output_per_million = 1.8
-max_output_tokens = 16384
-context_window_tokens = 65536
-open_weights = true
-
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `zai-org/GLM-4.6`
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-4.6V"
@@ -1543,41 +1741,54 @@ open_weights = true
 
 [[rules]]
 provider = "huggingface"
+model_pattern = "Amazon-FMR/Ergo"
+input_per_million = 0.8
+output_per_million = 2.5
+cache_read_per_million = 0.03
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "huggingface"
 model_pattern = "Qwen/Qwen3.5-9B"
-input_per_million = 0.17
-output_per_million = 0.25
+input_per_million = 0.085
+output_per_million = 0.125
+cache_read_per_million = 0.0765
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "zai-org/GLM-4.5"
-input_per_million = 0.6
-output_per_million = 2.2
-max_output_tokens = 98304
-context_window_tokens = 131072
+model_pattern = "microsoft/phi-4"
+input_per_million = 0.07
+output_per_million = 0.14
+max_output_tokens = 16384
+context_window_tokens = 16384
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-4.6"
-input_per_million = 0.55
-output_per_million = 2.2
+input_per_million = 0.43
+output_per_million = 1.75
+cache_read_per_million = 0.08
 max_output_tokens = 131072
-context_window_tokens = 204800
+context_window_tokens = 202752
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-4.7"
-input_per_million = 0.6
-output_per_million = 2.2
-cache_read_per_million = 0.11
+input_per_million = 0.4
+output_per_million = 1.75
+cache_read_per_million = 0.08
 max_output_tokens = 131072
-context_window_tokens = 204800
+context_window_tokens = 202752
 open_weights = true
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `zai-org/GLM-5`
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-5.1"
@@ -1591,69 +1802,61 @@ open_weights = true
 [[rules]]
 provider = "huggingface"
 model_pattern = "zai-org/GLM-5.2"
-input_per_million = 1.4
-output_per_million = 4.4
-max_output_tokens = 131072
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
-model_pattern = "zai-org/GLM-5.3"
-input_per_million = 1.4
-output_per_million = 4.4
+input_per_million = 0.5625
+output_per_million = 1.8
+cache_read_per_million = 0.105
 max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "Qwen/Qwen3-32B"
-input_per_million = 0.29
-output_per_million = 0.59
-max_output_tokens = 16384
-context_window_tokens = 131072
+model_pattern = "zai-org/GLM-5.3"
+input_per_million = 0.0698
+output_per_million = 1.32
+max_output_tokens = 131072
+context_window_tokens = 1048576
 open_weights = true
-energy = { wh_per_mtok_out = 86.6, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.3116 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "Qwen/Qwen3-8B"
-input_per_million = 0.07
-output_per_million = 0.18
+model_pattern = "Qwen/Qwen3-14B"
+input_per_million = 0.12
+output_per_million = 0.24
 max_output_tokens = 32768
 context_window_tokens = 40960
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
+model_pattern = "Qwen/Qwen3-32B"
+input_per_million = 0.08
+output_per_million = 0.28
+max_output_tokens = 16384
+context_window_tokens = 40960
+open_weights = true
+energy = { wh_per_mtok_out = 86.6, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.3116 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
+
+[[rules]]
+provider = "huggingface"
 model_pattern = "zai-org/GLM-5"
 input_per_million = 1.0
 output_per_million = 3.2
-cache_read_per_million = 0.2
 max_output_tokens = 131072
 context_window_tokens = 202752
 open_weights = true
 
 [[rules]]
 provider = "huggingface"
-model_pattern = "tencent/Hy3"
-input_per_million = 0.14
-output_per_million = 0.58
-max_output_tokens = 128000
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "huggingface"
 model_pattern = "tencent/Hy4"
-input_per_million = 0.417
-output_per_million = 1.2505
+input_per_million = 0.834
+output_per_million = 2.501
+cache_read_per_million = 0.042
 max_output_tokens = 65536
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
-# ── mistral (24 models) ──
+# ── mistral (23 models) ──
 
 [[rules]]
 provider = "mistral"
@@ -1664,6 +1867,7 @@ cache_read_per_million = 0.007
 max_output_tokens = 128000
 context_window_tokens = 1048576
 open_weights = true
+status = "beta"
 
 [[rules]]
 provider = "mistral"
@@ -1706,7 +1910,7 @@ output_per_million = 2.1
 cache_read_per_million = 0.07
 max_output_tokens = 262144
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 # corrected from https://docs.mistral.ai/inference/pricing: no cached-input price on the pricing page
 [[rules]]
@@ -1722,7 +1926,7 @@ open_weights = true
 provider = "mistral"
 model_pattern = "voxtral-small-latest"
 input_per_million = 0.1
-output_per_million = 0.4
+output_per_million = 0.3
 max_output_tokens = 32000
 context_window_tokens = 32768
 open_weights = true
@@ -1793,7 +1997,7 @@ open_weights = true
 provider = "mistral"
 model_pattern = "voxtral-small-2507"
 input_per_million = 0.1
-output_per_million = 0.4
+output_per_million = 0.3
 max_output_tokens = 32000
 context_window_tokens = 32768
 open_weights = true
@@ -1837,6 +2041,7 @@ cache_read_per_million = 0.03
 max_output_tokens = 4096
 context_window_tokens = 256000
 open_weights = true
+status = "deprecated"
 
 [[rules]]
 provider = "mistral"
@@ -1846,7 +2051,7 @@ output_per_million = 2.1
 cache_read_per_million = 0.07
 max_output_tokens = 262144
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "mistral"
@@ -1857,6 +2062,7 @@ cache_read_per_million = 0.03
 max_output_tokens = 8192
 context_window_tokens = 256000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "mistral"
@@ -1870,17 +2076,6 @@ open_weights = false
 
 [[rules]]
 provider = "mistral"
-model_pattern = "zai-glm-5-2"
-input_per_million = 1.4
-output_per_million = 4.4
-cache_read_per_million = 0.14
-max_output_tokens = 131072
-context_window_tokens = 1048576
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "mistral"
 model_pattern = "zai-glm-5-3"
 input_per_million = 1.4
 output_per_million = 4.4
@@ -1891,16 +2086,15 @@ open_weights = true
 
 [[rules]]
 provider = "mistral"
-model_pattern = "glm-5-2"
+model_pattern = "zai-glm-5-4"
 input_per_million = 1.4
 output_per_million = 4.4
 cache_read_per_million = 0.14
-max_output_tokens = 131072
+max_output_tokens = 128000
 context_window_tokens = 1048576
-open_weights = true
-status = "deprecated"
+open_weights = false
 
-# ── nvidia (52 models) ──
+# ── nvidia (31 models) ──
 
 [[rules]]
 provider = "nvidia"
@@ -1922,50 +2116,11 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "nvidia/llama-3.1-nemotron-ultra-253b-v1"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 128000
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/llama-3.1-nemotron-70b-instruct"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 8192
-context_window_tokens = 128000
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
 model_pattern = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 input_per_million = 0.0
 output_per_million = 0.0
 max_output_tokens = 8192
 context_window_tokens = 1048576
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/riva-translate-4b-instruct-v1.1"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 4096
-context_window_tokens = 128000
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/llama-nemotron-rerank-vl-1b-v2"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 4096
-context_window_tokens = 10240
 open_weights = true
 
 [[rules]]
@@ -1986,50 +2141,12 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "nvidia/llama-nemotron-embed-vl-1b-v2"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 2048
-context_window_tokens = 8192
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "mistralai/mistral-medium-3-instruct"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 32768
-context_window_tokens = 131072
-open_weights = false
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "meta/llama-3.2-11b-vision-instruct"
+model_pattern = "nvidia/riva-translate-4b-instruct-v2"
 input_per_million = 0.0
 output_per_million = 0.0
 max_output_tokens = 4096
-context_window_tokens = 128000
+context_window_tokens = 8192
 open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "meta/llama-3.2-90b-vision-instruct"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 8192
-context_window_tokens = 128000
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "mistralai/mistral-7b-instruct-v0.3"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 65536
-context_window_tokens = 65536
-open_weights = true
-status = "deprecated"
 
 [[rules]]
 provider = "nvidia"
@@ -2045,6 +2162,15 @@ provider = "nvidia"
 model_pattern = "black-forest-labs/flux_2-klein-4b"
 input_per_million = 0.0
 output_per_million = 0.0
+open_weights = true
+
+[[rules]]
+provider = "nvidia"
+model_pattern = "mistralai/mistral-large-4-1t-a52b"
+input_per_million = 0.0
+output_per_million = 0.0
+max_output_tokens = 262144
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
@@ -2065,20 +2191,20 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "google/diffusiongemma-26b-a4b-it"
+model_pattern = "nvidia/ising-calibration-1.5-31b"
 input_per_million = 0.0
 output_per_million = 0.0
 max_output_tokens = 32768
-context_window_tokens = 250000
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "deepseek-ai/deepseek-v4.1-flash"
+model_pattern = "thinkingmachines/inkling-2-small"
 input_per_million = 0.0
 output_per_million = 0.0
-max_output_tokens = 384000
-context_window_tokens = 1000000
+max_output_tokens = 131072
+context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
@@ -2099,16 +2225,6 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "mistralai/magistral-small-2506"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 32768
-context_window_tokens = 32768
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
 model_pattern = "black-forest-labs/flux.1-dev"
 input_per_million = 0.0
 output_per_million = 0.0
@@ -2125,21 +2241,12 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "nvidia/cosmos-transfer2_5-2b"
+model_pattern = "nvidia/nemotron-3.5-bolt-e4b"
 input_per_million = 0.0
 output_per_million = 0.0
-max_output_tokens = 4096
+max_output_tokens = 65536
+context_window_tokens = 65536
 open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/rerank-qa-mistral-4b"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 4096
-context_window_tokens = 128000
-open_weights = true
-status = "deprecated"
 
 [[rules]]
 provider = "nvidia"
@@ -2147,15 +2254,6 @@ model_pattern = "nvidia/magpie-tts-zeroshot"
 input_per_million = 0.0
 output_per_million = 0.0
 max_output_tokens = 4096
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/nemotron-voicechat"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 8192
-context_window_tokens = 128000
 open_weights = true
 
 [[rules]]
@@ -2169,13 +2267,12 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "nvidia/cosmos-reason2-8b"
+model_pattern = "moonshotai/kimi-k3.1-pro"
 input_per_million = 0.0
 output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 131072
+max_output_tokens = 65536
+context_window_tokens = 1048576
 open_weights = true
-status = "deprecated"
 
 [[rules]]
 provider = "nvidia"
@@ -2197,15 +2294,6 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "meta/llama-guard-4-12b"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 163840
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
 model_pattern = "poolside/laguna-xs-2.1"
 input_per_million = 0.0
 output_per_million = 0.0
@@ -2215,68 +2303,10 @@ open_weights = true
 
 [[rules]]
 provider = "nvidia"
-model_pattern = "google/gemma-3-12b-it"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 131072
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "google/gemma-4-31b-it"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 256000
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "meta/muse-glimmer-30b"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 131072
-context_window_tokens = 131072
-open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "google/gemma-3-4b-it"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 16384
-context_window_tokens = 131072
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "moonshotai/kimi-k2.6"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 262144
-context_window_tokens = 262144
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
 model_pattern = "qwen/qwen-image-edit"
 input_per_million = 0.0
 output_per_million = 0.0
 open_weights = false
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "moonshotai/kimi-k3"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 1048576
-context_window_tokens = 1048576
-open_weights = true
-status = "deprecated"
 
 [[rules]]
 provider = "nvidia"
@@ -2293,25 +2323,6 @@ model_pattern = "nvidia/studiovoice"
 input_per_million = 0.0
 output_per_million = 0.0
 open_weights = true
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/usdvalidate"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 4096
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "openai/gpt-oss-20b"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 131072
-context_window_tokens = 131072
-open_weights = true
-energy = { wh_per_mtok_out = 7.9, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.0284 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
 
 [[rules]]
 provider = "nvidia"
@@ -2347,38 +2358,30 @@ input_per_million = 0.0
 output_per_million = 0.0
 open_weights = false
 
+# ── openai (48 models) ──
+
 [[rules]]
-provider = "nvidia"
-model_pattern = "nvidia/usdcode"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 4096
-context_window_tokens = 128000
+provider = "openai"
+model_pattern = "gpt-6.2-astra-healthcare"
+input_per_million = 8.0
+output_per_million = 40.0
+cache_read_per_million = 0.4
+cache_write_per_million = 10.0
+max_output_tokens = 128000
+context_window_tokens = 1050000
 open_weights = false
-status = "deprecated"
-
-[[rules]]
-provider = "nvidia"
-model_pattern = "z-ai/glm-5.3"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 131072
-context_window_tokens = 1000000
-open_weights = true
-status = "deprecated"
-
-# ── openai (46 models) ──
 
 [[rules]]
 provider = "openai"
 model_pattern = "gpt-daybreak-blue-latest"
-input_per_million = 4.0
-output_per_million = 20.0
-cache_read_per_million = 0.4
-cache_write_per_million = 5.0
+input_per_million = 5.0
+output_per_million = 30.0
+cache_read_per_million = 0.5
+cache_write_per_million = 6.25
 max_output_tokens = 128000
 context_window_tokens = 1050000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openai"
@@ -2389,6 +2392,38 @@ cache_read_per_million = 1.25
 cache_write_per_million = 15.625
 max_output_tokens = 128000
 context_window_tokens = 400000
+open_weights = false
+status = "deprecated"
+
+[[rules]]
+provider = "openai"
+model_pattern = "gpt-6-astra-healthcare"
+input_per_million = 10.0
+output_per_million = 50.0
+cache_read_per_million = 1.0
+max_output_tokens = 128000
+context_window_tokens = 1050000
+open_weights = false
+
+[[rules]]
+provider = "openai"
+model_pattern = "gpt-6.1-sol-healthcare"
+input_per_million = 2.0
+output_per_million = 10.0
+cache_read_per_million = 0.1
+max_output_tokens = 128000
+context_window_tokens = 1050000
+open_weights = false
+
+[[rules]]
+provider = "openai"
+model_pattern = "gpt-6.2-sol-healthcare"
+input_per_million = 2.0
+output_per_million = 10.0
+cache_read_per_million = 0.1
+cache_write_per_million = 2.5
+max_output_tokens = 128000
+context_window_tokens = 1050000
 open_weights = false
 
 [[rules]]
@@ -2417,15 +2452,6 @@ output_per_million = 0.0
 max_output_tokens = 1536
 context_window_tokens = 8192
 open_weights = false
-
-[[rules]]
-provider = "openai"
-model_pattern = "chatgpt-image-latest"
-input_per_million = 5.0
-output_per_million = 10.0
-cache_read_per_million = 1.25
-open_weights = false
-status = "deprecated"
 
 # kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `gpt-5.2`
 [[rules]]
@@ -2541,15 +2567,6 @@ open_weights = false
 
 [[rules]]
 provider = "openai"
-model_pattern = "gpt-image-1.5"
-input_per_million = 5.0
-output_per_million = 10.0
-cache_read_per_million = 1.25
-open_weights = false
-status = "deprecated"
-
-[[rules]]
-provider = "openai"
 model_pattern = "gpt-4.1-mini"
 input_per_million = 0.4
 output_per_million = 1.6
@@ -2644,10 +2661,10 @@ open_weights = false
 [[rules]]
 provider = "openai"
 model_pattern = "gpt-5.6-sol"
-input_per_million = 4.0
-output_per_million = 20.0
-cache_read_per_million = 0.4
-cache_write_per_million = 5.0
+input_per_million = 5.0
+output_per_million = 30.0
+cache_read_per_million = 0.5
+cache_write_per_million = 6.25
 max_output_tokens = 128000
 context_window_tokens = 1050000
 open_weights = false
@@ -2796,10 +2813,10 @@ open_weights = false
 [[rules]]
 provider = "openai"
 model_pattern = "gpt-5.6"
-input_per_million = 4.0
-output_per_million = 20.0
-cache_read_per_million = 0.4
-cache_write_per_million = 5.0
+input_per_million = 5.0
+output_per_million = 30.0
+cache_read_per_million = 0.5
+cache_write_per_million = 6.25
 max_output_tokens = 128000
 context_window_tokens = 1050000
 open_weights = false
@@ -2862,7 +2879,7 @@ open_weights = false
 status = "deprecated"
 tokenizer = "o200k_base"
 
-# ── openrouter (384 models) ──
+# ── openrouter (371 models) ──
 
 [[rules]]
 provider = "openrouter"
@@ -2920,16 +2937,6 @@ max_output_tokens = 16384
 context_window_tokens = 256000
 open_weights = true
 
-# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `nvidia/nemotron-3.5-content-safety`
-[[rules]]
-provider = "openrouter"
-model_pattern = "nvidia/nemotron-3.5-content-safety:free"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 8192
-context_window_tokens = 128000
-open_weights = true
-
 # kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `nvidia/nemotron-3-super-120b-a12b`
 [[rules]]
 provider = "openrouter"
@@ -2961,21 +2968,22 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "google/gemini-3.1-flash-image-preview"
-input_per_million = 0.5
-output_per_million = 3.0
-max_output_tokens = 58982
-context_window_tokens = 65536
-open_weights = false
+model_pattern = "deepseek/deepseek-v4.1-flash-1017:tee"
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.006
+max_output_tokens = 384000
+context_window_tokens = 1048576
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "dots-studio/dots-3-note-preview:free"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 460800
-context_window_tokens = 512000
-open_weights = true
+model_pattern = "google/gemini-3.1-flash-image-preview"
+input_per_million = 0.5
+output_per_million = 3.0
+max_output_tokens = 65536
+context_window_tokens = 65536
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -3000,6 +3008,17 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "~deepseek/deepseek-flash-latest:tee"
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.006
+max_output_tokens = 943718
+context_window_tokens = 1048576
+open_weights = false
+
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `baidu/ernie-5.5-flash-preview`
+[[rules]]
+provider = "openrouter"
 model_pattern = "baidu/ernie-5.5-flash-preview:free"
 input_per_million = 0.0
 output_per_million = 0.0
@@ -3012,18 +3031,9 @@ provider = "openrouter"
 model_pattern = "google/gemini-3.1-flash-lite-image"
 input_per_million = 0.25
 output_per_million = 1.5
-max_output_tokens = 58982
+max_output_tokens = 4096
 context_window_tokens = 65536
 open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "nvidia/nemotron-3.5-content-safety"
-input_per_million = 0.2
-output_per_million = 0.2
-max_output_tokens = 117964
-context_window_tokens = 131072
-open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -3036,19 +3046,9 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "qwen/qwen3-235b-a22b-thinking-2507"
-input_per_million = 0.45
-output_per_million = 3.5
-max_output_tokens = 16384
-context_window_tokens = 128000
-open_weights = true
-energy = { wh_per_mtok_out = 176.0, provenance = "independent-measured", scope = "gpu", source = "ml.energy leaderboard Dec 2025 \u00b7 B200 \u00b7 vLLM \u00b7 problem-solving \u00b7 0.6336 J/token (arXiv 2505.06371)", measured_at = "2025-12" }
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "~deepseek/deepseek-v4-flash-latest"
-input_per_million = 0.047
-output_per_million = 0.3
+input_per_million = 0.0458
+output_per_million = 0.27
 cache_read_per_million = 0.035
 max_output_tokens = 943718
 context_window_tokens = 1048576
@@ -3057,10 +3057,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v4.1-flash-1017"
-input_per_million = 0.03
+input_per_million = 0.02
 output_per_million = 0.2
 cache_read_per_million = 0.001
-max_output_tokens = 393216
+max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
 
@@ -3107,10 +3107,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "meta-llama/llama-3.3-70b-instruct"
-input_per_million = 0.71
-output_per_million = 0.71
-cache_read_per_million = 0.71
-max_output_tokens = 115200
+input_per_million = 0.59
+output_per_million = 0.79
+cache_read_per_million = 0.295
+max_output_tokens = 32768
 context_window_tokens = 131072
 open_weights = true
 
@@ -3127,9 +3127,9 @@ open_weights = true
 provider = "openrouter"
 model_pattern = "nvidia/nemotron-3-ultra-550b-a55b"
 input_per_million = 0.5
-output_per_million = 2.2
+output_per_million = 2.15
 cache_read_per_million = 0.1
-max_output_tokens = 16384
+max_output_tokens = 128000
 context_window_tokens = 262144
 open_weights = true
 
@@ -3147,7 +3147,7 @@ provider = "openrouter"
 model_pattern = "qwen/qwen3-coder-30b-a3b-instruct"
 input_per_million = 0.07
 output_per_million = 0.28
-max_output_tokens = 235929
+max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
@@ -3164,11 +3164,21 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "inclusionai/lingsante-3.1-air-vl"
+input_per_million = 0.12
+output_per_million = 0.36
+cache_read_per_million = 0.024
+max_output_tokens = 32768
+context_window_tokens = 131072
+open_weights = true
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "meta-llama/llama-3.1-8b-instruct"
 input_per_million = 0.05
 output_per_million = 0.08
 cache_read_per_million = 0.025
-max_output_tokens = 117964
+max_output_tokens = 4096
 context_window_tokens = 131072
 open_weights = true
 
@@ -3177,18 +3187,8 @@ provider = "openrouter"
 model_pattern = "meta-llama/llama-3.2-3b-instruct"
 input_per_million = 0.05
 output_per_million = 0.33
-max_output_tokens = 117964
+max_output_tokens = 131072
 context_window_tokens = 131072
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "mistralai/mixtral-8x22b-instruct"
-input_per_million = 2.0
-output_per_million = 6.0
-cache_read_per_million = 0.2
-max_output_tokens = 52428
-context_window_tokens = 65536
 open_weights = true
 
 [[rules]]
@@ -3206,7 +3206,7 @@ provider = "openrouter"
 model_pattern = "qwen/qwen-2.5-coder-32b-instruct"
 input_per_million = 0.66
 output_per_million = 1.0
-max_output_tokens = 29491
+max_output_tokens = 8192
 context_window_tokens = 32768
 open_weights = true
 
@@ -3216,7 +3216,7 @@ model_pattern = "qwen/qwen3-30b-a3b-instruct-2507"
 input_per_million = 0.1
 output_per_million = 0.3
 cache_read_per_million = 0.1
-max_output_tokens = 235929
+max_output_tokens = 16384
 context_window_tokens = 262144
 open_weights = true
 
@@ -3226,7 +3226,7 @@ model_pattern = "qwen/qwen3-next-80b-a3b-instruct"
 input_per_million = 0.1
 output_per_million = 1.1
 cache_read_per_million = 0.07
-max_output_tokens = 235929
+max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
 
@@ -3243,10 +3243,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "thinkingmachines/inkling-2-small"
-input_per_million = 0.3
-output_per_million = 1.0
+input_per_million = 0.15
+output_per_million = 0.5
 cache_read_per_million = 0.03
-max_output_tokens = 943718
+max_output_tokens = 262144
 context_window_tokens = 1048576
 open_weights = true
 
@@ -3255,26 +3255,17 @@ provider = "openrouter"
 model_pattern = "deepseek/deepseek-v3.1-terminus"
 input_per_million = 0.27
 output_per_million = 1.0
-max_output_tokens = 147456
+max_output_tokens = 163840
 context_window_tokens = 163840
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v4-flash-0731"
-input_per_million = 0.047
-output_per_million = 0.3
-cache_read_per_million = 0.035
-max_output_tokens = 943718
-context_window_tokens = 1048576
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "inclusionai/ling-3.2-flash:free"
-input_per_million = 0.0
-output_per_million = 0.0
-max_output_tokens = 262144
+input_per_million = 0.06
+output_per_million = 0.18
+cache_read_per_million = 0.015
+max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
 
@@ -3301,12 +3292,22 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "thinkingmachines/inkling-2-mini"
-input_per_million = 0.075
-output_per_million = 0.3
-cache_read_per_million = 0.015
+input_per_million = 0.06
+output_per_million = 0.24
+cache_read_per_million = 0.012
 max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = true
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "upstage/solar-pro-4-contributor"
+input_per_million = 0.09
+output_per_million = 0.36
+cache_read_per_million = 0.018
+max_output_tokens = 131072
+context_window_tokens = 524288
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -3332,10 +3333,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "~deepseek/deepseek-flash-latest"
-input_per_million = 0.03
+input_per_million = 0.02
 output_per_million = 0.2
 cache_read_per_million = 0.001
-max_output_tokens = 393216
+max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = false
 
@@ -3383,7 +3384,7 @@ model_pattern = "nvidia/nemotron-3-nano-30b-a3b"
 input_per_million = 0.06
 output_per_million = 0.24
 cache_read_per_million = 0.012
-max_output_tokens = 235929
+max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
 
@@ -3417,11 +3418,11 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "ricursiveai/ripple-65b-preview"
-input_per_million = 0.1
-output_per_million = 0.3
-cache_read_per_million = 0.025
-max_output_tokens = 131072
-context_window_tokens = 1048576
+input_per_million = 0.2
+output_per_million = 0.6
+cache_read_per_million = 0.02
+max_output_tokens = 117964
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
@@ -3458,6 +3459,27 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "~google/gemini-hydrogen-latest"
+input_per_million = 1.5
+output_per_million = 7.5
+cache_read_per_million = 0.075
+cache_write_per_million = 0.083333
+max_output_tokens = 943718
+context_window_tokens = 1048576
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "baidu/ernie-5.5-flash-preview"
+input_per_million = 0.28
+output_per_million = 1.13
+cache_read_per_million = 0.028
+max_output_tokens = 921600
+context_window_tokens = 1024000
+open_weights = true
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "baidu/ernie-light-dt-1.0-intl"
 input_per_million = 1.13
 output_per_million = 3.94
@@ -3471,7 +3493,7 @@ provider = "openrouter"
 model_pattern = "bytedance-seed/seed-2-1-turbo"
 input_per_million = 0.5
 output_per_million = 2.5
-max_output_tokens = 235929
+max_output_tokens = 256000
 context_window_tokens = 262144
 open_weights = false
 
@@ -3487,10 +3509,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v4-pro-0813"
-input_per_million = 0.111
-output_per_million = 4.44
-cache_read_per_million = 0.097
-max_output_tokens = 943718
+input_per_million = 0.3
+output_per_million = 4.4
+cache_read_per_million = 0.3
+max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = true
 
@@ -3552,7 +3574,7 @@ provider = "openrouter"
 model_pattern = "google/gemini-nano-banana-2.1"
 input_per_million = 1.5
 output_per_million = 7.5
-max_output_tokens = 58982
+max_output_tokens = 32768
 context_window_tokens = 65536
 open_weights = false
 
@@ -3568,21 +3590,12 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "moondream/moondream3.1-9b-a2b"
-input_per_million = 0.3
-output_per_million = 2.5
-max_output_tokens = 4096
-context_window_tokens = 32000
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "nvidia/nemotron-3.5-lightning"
-input_per_million = 0.05
-output_per_million = 0.2
-cache_read_per_million = 0.01
-max_output_tokens = 235929
-context_window_tokens = 1048576
+input_per_million = 0.06
+output_per_million = 0.16
+cache_read_per_million = 0.03
+max_output_tokens = 32768
+context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
@@ -3608,9 +3621,9 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "reflection/beam-1.0-501b-a23b"
-input_per_million = 0.25
+input_per_million = 0.3
 output_per_million = 1.0
-cache_read_per_million = 0.05
+cache_read_per_million = 0.04
 max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
@@ -3627,13 +3640,13 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "unbiased/pareto-26.10-preview"
-input_per_million = 0.8
-output_per_million = 3.2
-cache_read_per_million = 0.03
-max_output_tokens = 131072
-context_window_tokens = 1048576
-open_weights = false
+model_pattern = "tngtech/deepseek-r1t2-chimera"
+input_per_million = 1.0
+output_per_million = 2.625
+cache_read_per_million = 0.02
+max_output_tokens = 32768
+context_window_tokens = 131072
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -3649,22 +3662,12 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "~deepseek/deepseek-pro-latest"
-input_per_million = 0.0999
-output_per_million = 5.0
-cache_read_per_million = 0.0999
+input_per_million = 0.3
+output_per_million = 4.4
+cache_read_per_million = 0.3
 max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "anthracite-org/magnum-v4-72b"
-input_per_million = 2.5
-output_per_million = 5.0
-cache_read_per_million = 2.5
-max_output_tokens = 4096
-context_window_tokens = 32768
-open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -3687,10 +3690,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v4.1-flash"
-input_per_million = 0.14
-output_per_million = 0.42
-cache_read_per_million = 0.0042
-max_output_tokens = 393216
+input_per_million = 0.0503
+output_per_million = 0.48
+cache_read_per_million = 0.018
+max_output_tokens = 384000
 context_window_tokens = 1048576
 open_weights = true
 
@@ -3767,16 +3770,6 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "mistralai/mistral-large-2407"
-input_per_million = 2.0
-output_per_million = 6.0
-cache_read_per_million = 0.2
-max_output_tokens = 104857
-context_window_tokens = 131072
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "mistralai/mistral-large-2512"
 input_per_million = 0.5
 output_per_million = 1.5
@@ -3792,17 +3785,8 @@ input_per_million = 1.5
 output_per_million = 7.5
 max_output_tokens = 209715
 context_window_tokens = 262144
-open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "mistralai/mistral-medium-3.1"
-input_per_million = 0.44
-output_per_million = 2.2
-cache_read_per_million = 0.044
-max_output_tokens = 104857
-context_window_tokens = 131072
-open_weights = false
+open_weights = true
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -3825,29 +3809,20 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "moondream/moondream3-preview"
-input_per_million = 0.3
-output_per_million = 2.5
-max_output_tokens = 4096
-context_window_tokens = 32000
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "nvidia/nemotron-3.5-super-vl"
 input_per_million = 0.15
 output_per_million = 0.47
 cache_read_per_million = 0.02
-max_output_tokens = 943718
+max_output_tokens = 8192
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "openai/gpt-oss-safeguard-20b"
-input_per_million = 0.075
-output_per_million = 0.3
-cache_read_per_million = 0.0375
+input_per_million = 0.17
+output_per_million = 0.36
+cache_read_per_million = 0.09
 max_output_tokens = 65536
 context_window_tokens = 131072
 open_weights = true
@@ -3868,9 +3843,20 @@ model_pattern = "qwen/qwen2.5-vl-72b-instruct"
 input_per_million = 0.8
 output_per_million = 1.0
 cache_read_per_million = 0.4
-max_output_tokens = 115200
+max_output_tokens = 8192
 context_window_tokens = 128000
 open_weights = true
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "~google/gemini-carbon-latest"
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
+cache_write_per_million = 0.375
+max_output_tokens = 943718
+context_window_tokens = 1048576
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -3911,7 +3897,7 @@ model_pattern = "deepseek/deepseek-chat-v3.1"
 input_per_million = 0.25
 output_per_million = 0.95
 cache_read_per_million = 0.13
-max_output_tokens = 147456
+max_output_tokens = 32768
 context_window_tokens = 163840
 open_weights = true
 
@@ -3962,7 +3948,7 @@ output_per_million = 2.1
 cache_read_per_million = 0.07
 max_output_tokens = 262144
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -4003,11 +3989,31 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "xiaomi/mimo-v2.6-flash-mopd"
+input_per_million = 0.5
+output_per_million = 1.0
+cache_read_per_million = 0.05
+max_output_tokens = 32768
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "~google/gemini-flash-latest"
 input_per_million = 1.5
 output_per_million = 7.5
 cache_read_per_million = 0.075
 cache_write_per_million = 0.083333
+max_output_tokens = 943718
+context_window_tokens = 1048576
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "~moonshotai/kimi-pro-latest"
+input_per_million = 0.2403
+output_per_million = 8.1523
+cache_read_per_million = 0.2
 max_output_tokens = 943718
 context_window_tokens = 1048576
 open_weights = false
@@ -4070,7 +4076,7 @@ provider = "openrouter"
 model_pattern = "deepseek/deepseek-v3.2-exp"
 input_per_million = 0.27
 output_per_million = 0.41
-max_output_tokens = 147456
+max_output_tokens = 163840
 context_window_tokens = 163840
 open_weights = true
 
@@ -4125,9 +4131,9 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "inclusionai/ling-3.1-flash"
-input_per_million = 0.075
-output_per_million = 0.225
-cache_read_per_million = 0.015
+input_per_million = 0.3
+output_per_million = 0.9
+cache_read_per_million = 0.06
 max_output_tokens = 262144
 context_window_tokens = 1048576
 open_weights = true
@@ -4135,22 +4141,12 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "minimax/minimax-m3.1-flash"
-input_per_million = 0.1
-output_per_million = 0.4
-cache_read_per_million = 0.025
-max_output_tokens = 943718
+input_per_million = 0.075
+output_per_million = 0.3
+cache_read_per_million = 0.0075
+max_output_tokens = 524288
 context_window_tokens = 1048576
 open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "mistralai/mistral-medium-3"
-input_per_million = 0.44
-output_per_million = 2.2
-cache_read_per_million = 0.044
-max_output_tokens = 104857
-context_window_tokens = 131072
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -4199,6 +4195,27 @@ output_per_million = 2.5
 cache_read_per_million = 0.2
 max_output_tokens = 1800000
 context_window_tokens = 2000000
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "~google/gemini-neon-latest"
+input_per_million = 3.0
+output_per_million = 15.0
+cache_read_per_million = 0.15
+cache_write_per_million = 0.083333
+max_output_tokens = 65536
+context_window_tokens = 1048576
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "~z-ai/glm-flash-latest:tee"
+input_per_million = 0.08
+output_per_million = 0.5
+cache_read_per_million = 0.012
+max_output_tokens = 943718
+context_window_tokens = 1048576
 open_weights = false
 
 [[rules]]
@@ -4281,9 +4298,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-r1-0528"
-input_per_million = 0.571
-output_per_million = 2.286
-max_output_tokens = 32000
+input_per_million = 0.5
+output_per_million = 2.15
+cache_read_per_million = 0.35
+max_output_tokens = 32768
 context_window_tokens = 163840
 open_weights = true
 
@@ -4302,40 +4320,21 @@ open_weights = false
 provider = "openrouter"
 model_pattern = "google/gemma-4-26b-a4b-it"
 input_per_million = 0.09
-output_per_million = 0.3
-cache_read_per_million = 0.05
-max_output_tokens = 235929
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "inclusionai/ling-3.0-tiny"
-input_per_million = 0.015
-output_per_million = 0.045
-cache_read_per_million = 0.003
-max_output_tokens = 250000
+output_per_million = 0.27
+cache_read_per_million = 0.045
+max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "moonshotai/kimi-k2.7-code"
-input_per_million = 0.6
-output_per_million = 3.0
-cache_read_per_million = 0.12
-max_output_tokens = 235929
+input_per_million = 0.63
+output_per_million = 3.5
+cache_read_per_million = 0.15
+max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "openai/gpt-3.5-turbo-0613"
-input_per_million = 1.0
-output_per_million = 2.0
-max_output_tokens = 3685
-context_window_tokens = 4095
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -4362,7 +4361,7 @@ model_pattern = "qwen/qwen3-235b-a22b-2507"
 input_per_million = 0.14
 output_per_million = 0.8
 cache_read_per_million = 0.05
-max_output_tokens = 117964
+max_output_tokens = 16384
 context_window_tokens = 262144
 open_weights = true
 
@@ -4372,13 +4371,13 @@ model_pattern = "qwen/qwen3-vl-8b-instruct"
 input_per_million = 0.25
 output_per_million = 0.75
 cache_read_per_million = 0.12
-max_output_tokens = 235929
+max_output_tokens = 32768
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "recursive/flint-v1.0:free"
+model_pattern = "recursive/flint-v1.1:free"
 input_per_million = 0.0
 output_per_million = 0.0
 max_output_tokens = 235929
@@ -4417,10 +4416,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "~google/gemini-pro-latest"
-input_per_million = 2.0
-output_per_million = 10.0
-cache_read_per_million = 0.1
-cache_write_per_million = 0.1875
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
+cache_write_per_million = 0.375
 max_output_tokens = 943718
 context_window_tokens = 1048576
 open_weights = false
@@ -4458,9 +4457,9 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v4-pro"
-input_per_million = 1.28
-output_per_million = 2.56
-cache_read_per_million = 0.108
+input_per_million = 0.89
+output_per_million = 1.5069
+cache_read_per_million = 0.2
 max_output_tokens = 393216
 context_window_tokens = 1048576
 open_weights = true
@@ -4472,9 +4471,19 @@ input_per_million = 1.5
 output_per_million = 7.5
 cache_read_per_million = 0.075
 cache_write_per_million = 0.083333
-max_output_tokens = 943718
+max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "inclusionai/ling-3.2-air"
+input_per_million = 0.5
+output_per_million = 1.0
+cache_read_per_million = 0.05
+max_output_tokens = 32768
+context_window_tokens = 262144
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -4498,21 +4507,12 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "moonshotai/kimi-k3.1-pro"
-input_per_million = 0.2403
-output_per_million = 8.4023
-cache_read_per_million = 0.2
-max_output_tokens = 943718
+input_per_million = 0.253
+output_per_million = 8.1
+cache_read_per_million = 0.18
+max_output_tokens = 1048576
 context_window_tokens = 1048576
 open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "openai/gpt-3.5-turbo-16k"
-input_per_million = 3.0
-output_per_million = 4.0
-max_output_tokens = 4096
-context_window_tokens = 16385
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -4601,18 +4601,8 @@ model_pattern = "thinkingmachines/inkling"
 input_per_million = 1.0
 output_per_million = 4.05
 cache_read_per_million = 0.17
-max_output_tokens = 471859
+max_output_tokens = 524288
 context_window_tokens = 1048576
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "undi95/remm-slerp-l2-13b"
-input_per_million = 0.3
-output_per_million = 0.5
-cache_read_per_million = 0.2
-max_output_tokens = 5529
-context_window_tokens = 6144
 open_weights = true
 
 [[rules]]
@@ -4670,18 +4660,6 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "google/gemini-2.5-flash"
-input_per_million = 0.3
-output_per_million = 2.5
-cache_read_per_million = 0.03
-cache_write_per_million = 0.083333
-max_output_tokens = 65535
-context_window_tokens = 1048576
-open_weights = false
-status = "deprecated"
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "google/gemini-3.5-flash"
 input_per_million = 1.5
 output_per_million = 9.0
@@ -4724,26 +4702,7 @@ max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
 
-[[rules]]
-provider = "openrouter"
-model_pattern = "mistralai/devstral-2512"
-input_per_million = 0.4
-output_per_million = 2.0
-cache_read_per_million = 0.04
-max_output_tokens = 209715
-context_window_tokens = 262144
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "mistralai/mistral-large"
-input_per_million = 2.0
-output_per_million = 6.0
-cache_read_per_million = 0.2
-max_output_tokens = 102400
-context_window_tokens = 128000
-open_weights = false
-
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `openai/gpt-5-image`
 [[rules]]
 provider = "openrouter"
 model_pattern = "openai/gpt-5-image-mini"
@@ -4786,19 +4745,19 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "sao10k/l3.1-euryale-70b"
-input_per_million = 0.85
-output_per_million = 0.85
-max_output_tokens = 16384
-context_window_tokens = 131072
-open_weights = true
+model_pattern = "scaledown/toolcall:free"
+input_per_million = 0.0
+output_per_million = 0.0
+max_output_tokens = 900000
+context_window_tokens = 1000000
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "~moonshotai/kimi-latest"
-input_per_million = 0.19
-output_per_million = 10.6066
-cache_read_per_million = 0.19
+input_per_million = 0.1453
+output_per_million = 12.2894
+cache_read_per_million = 0.14
 max_output_tokens = 943718
 context_window_tokens = 1048576
 open_weights = false
@@ -4826,16 +4785,6 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "~unbiased/pareto-latest"
-input_per_million = 0.8
-output_per_million = 3.2
-cache_read_per_million = 0.03
-max_output_tokens = 131072
-context_window_tokens = 1048576
-open_weights = false
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "amazon/nova-premier-v1"
 input_per_million = 2.5
 output_per_million = 12.5
@@ -4848,41 +4797,40 @@ status = "deprecated"
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-chat"
-input_per_million = 0.2574
-output_per_million = 1.0287
-max_output_tokens = 16000
+input_per_million = 0.32
+output_per_million = 0.89
+max_output_tokens = 16384
 context_window_tokens = 163840
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "deepseek/deepseek-v3.2"
-input_per_million = 0.26
-output_per_million = 0.38
-cache_read_per_million = 0.13
-max_output_tokens = 147456
+input_per_million = 0.28
+output_per_million = 0.42
+cache_read_per_million = 0.028
+max_output_tokens = 65536
 context_window_tokens = 163840
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "google/gemini-4-carbon"
-input_per_million = 2.0
-output_per_million = 10.0
-cache_read_per_million = 0.1
-cache_write_per_million = 0.1875
-max_output_tokens = 943718
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
+cache_write_per_million = 0.375
+max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "gryphe/mythomax-l2-13b"
-input_per_million = 0.3
-output_per_million = 0.5
-cache_read_per_million = 0.2
-max_output_tokens = 7372
-context_window_tokens = 8192
+input_per_million = 0.08
+output_per_million = 0.11
+max_output_tokens = 3200
+context_window_tokens = 4096
 open_weights = true
 
 [[rules]]
@@ -4915,16 +4863,6 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "mistralai/mistral-saba"
-input_per_million = 0.2
-output_per_million = 0.6
-cache_read_per_million = 0.02
-max_output_tokens = 26214
-context_window_tokens = 32768
-open_weights = false
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "openai/gpt-5.4-image-2"
 input_per_million = 8.0
 output_per_million = 15.0
@@ -4936,10 +4874,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "openai/gpt-5.6-sol-pro"
-input_per_million = 4.0
-output_per_million = 20.0
-cache_read_per_million = 0.4
-cache_write_per_million = 5.0
+input_per_million = 5.0
+output_per_million = 30.0
+cache_read_per_million = 0.5
+cache_write_per_million = 6.25
 max_output_tokens = 128000
 context_window_tokens = 1050000
 open_weights = false
@@ -5020,10 +4958,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "qwen/qwen3.5-397b-a17b"
-input_per_million = 0.45
-output_per_million = 3.0
-cache_read_per_million = 0.22
-max_output_tokens = 81920
+input_per_million = 0.5
+output_per_million = 3.6
+cache_read_per_million = 0.3
+max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
@@ -5033,8 +4971,8 @@ model_pattern = "qwen/qwen3.8-2.4t-a95b"
 input_per_million = 2.0
 output_per_million = 6.0
 cache_read_per_million = 0.25
-max_output_tokens = 65536
-context_window_tokens = 1048576
+max_output_tokens = 131072
+context_window_tokens = 1000000
 open_weights = true
 
 [[rules]]
@@ -5063,10 +5001,11 @@ model_pattern = "stepfun/step-3.7-flash"
 input_per_million = 0.2
 output_per_million = 1.15
 cache_read_per_million = 0.04
-max_output_tokens = 230400
+max_output_tokens = 256000
 context_window_tokens = 256000
 open_weights = true
 
+# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `stepfun/step-5`
 [[rules]]
 provider = "openrouter"
 model_pattern = "stepfun/step-5-preview"
@@ -5088,10 +5027,30 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "upstage/solar-mini-4-5"
+input_per_million = 0.01
+output_per_million = 0.04
+cache_read_per_million = 0.001
+max_output_tokens = 131072
+context_window_tokens = 524288
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "xiaomi/mimo-v2.6-flash"
 input_per_million = 0.14
 output_per_million = 0.28
 cache_read_per_million = 0.0028
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "z-ai/glm-5.3-flash:tee"
+input_per_million = 0.08
+output_per_million = 0.5
+cache_read_per_million = 0.012
 max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
@@ -5120,8 +5079,8 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "amazon/nova-2-lite-v1"
-input_per_million = 0.3
-output_per_million = 2.5
+input_per_million = 0.33
+output_per_million = 2.75
 max_output_tokens = 65535
 context_window_tokens = 1000000
 open_weights = false
@@ -5138,24 +5097,12 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "google/gemini-2.5-pro"
-input_per_million = 1.25
-output_per_million = 10.0
-cache_read_per_million = 0.125
+model_pattern = "google/gemini-4-argon"
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
 cache_write_per_million = 0.375
 max_output_tokens = 65536
-context_window_tokens = 1048576
-open_weights = false
-status = "deprecated"
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "google/gemini-4-argon"
-input_per_million = 2.0
-output_per_million = 10.0
-cache_read_per_million = 0.1
-cache_write_per_million = 0.1875
-max_output_tokens = 943718
 context_window_tokens = 1048576
 open_weights = false
 
@@ -5198,21 +5145,11 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "meta/muse-glimmer-30b"
-input_per_million = 0.35
-output_per_million = 1.5
+input_per_million = 0.3
+output_per_million = 1.2
 cache_read_per_million = 0.04
-max_output_tokens = 117964
+max_output_tokens = 16384
 context_window_tokens = 131072
-open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "nex-agi/nex-n2.5-mini"
-input_per_million = 0.025
-output_per_million = 0.1
-cache_read_per_million = 0.0025
-max_output_tokens = 235929
-context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
@@ -5241,7 +5178,7 @@ model_pattern = "qwen/qwen3-coder-next"
 input_per_million = 0.12
 output_per_million = 0.8
 cache_read_per_million = 0.07
-max_output_tokens = 235929
+max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
@@ -5266,16 +5203,6 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "unbiased/pareto-26.10"
-input_per_million = 0.8
-output_per_million = 3.2
-cache_read_per_million = 0.03
-max_output_tokens = 131072
-context_window_tokens = 1048576
-open_weights = false
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "amazon/nova-micro-v1"
 input_per_million = 0.035
 output_per_million = 0.14
@@ -5290,17 +5217,16 @@ input_per_million = 3.0
 output_per_million = 15.0
 cache_read_per_million = 0.15
 cache_write_per_million = 0.083333
-max_output_tokens = 943718
+max_output_tokens = 65536
 context_window_tokens = 1048576
 open_weights = false
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "google/gemma-3-4b-it"
-input_per_million = 0.04
-output_per_million = 0.05
-cache_read_per_million = 0.02
-max_output_tokens = 117964
+input_per_million = 0.05
+output_per_million = 0.1
+max_output_tokens = 16384
 context_window_tokens = 131072
 open_weights = true
 
@@ -5310,18 +5236,18 @@ model_pattern = "meta/muse-spark-open"
 input_per_million = 1.25
 output_per_million = 4.25
 cache_read_per_million = 0.15
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "minimax/minimax-m2.5"
-input_per_million = 0.27
-output_per_million = 0.95
-cache_read_per_million = 0.03
-max_output_tokens = 32768
-context_window_tokens = 198000
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.06
+max_output_tokens = 65536
+context_window_tokens = 65536
 open_weights = true
 
 [[rules]]
@@ -5339,17 +5265,17 @@ model_pattern = "moonshotai/kimi-k2.5"
 input_per_million = 0.5
 output_per_million = 2.5
 cache_read_per_million = 0.15
-max_output_tokens = 235929
+max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "moonshotai/kimi-k2.6"
-input_per_million = 0.65
-output_per_million = 3.41
-cache_read_per_million = 0.15
-max_output_tokens = 235929
+input_per_million = 0.95
+output_per_million = 4.0
+cache_read_per_million = 0.16
+max_output_tokens = 262144
 context_window_tokens = 262144
 open_weights = true
 
@@ -5361,16 +5287,6 @@ output_per_million = 1.9
 max_output_tokens = 131072
 context_window_tokens = 262144
 open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "nex-agi/nex-n2.5-pro"
-input_per_million = 0.075
-output_per_million = 0.25
-cache_read_per_million = 0.015
-max_output_tokens = 235929
-context_window_tokens = 262144
-open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -5468,10 +5384,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "qwen/qwen3.6-35b-a3b"
-input_per_million = 0.05
-output_per_million = 0.7
-cache_read_per_million = 0.025
-max_output_tokens = 235929
+input_per_million = 0.12
+output_per_million = 0.9
+cache_read_per_million = 0.108
+max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
@@ -5497,9 +5413,9 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "sakana/sakana-namazu"
-input_per_million = 0.95
-output_per_million = 4.0
-cache_read_per_million = 0.15
+input_per_million = 1.9
+output_per_million = 6.0
+cache_read_per_million = 0.3
 max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = false
@@ -5512,27 +5428,16 @@ output_per_million = 0.05
 max_output_tokens = 7372
 context_window_tokens = 8192
 open_weights = true
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "unbiased/pareto-26.9"
-input_per_million = 2.5
-output_per_million = 7.5
-cache_read_per_million = 0.25
-max_output_tokens = 131072
-context_window_tokens = 262144
+model_pattern = "stealth/tinsel-alpha"
+input_per_million = 0.0
+output_per_million = 0.0
+max_output_tokens = 943718
+context_window_tokens = 1048576
 open_weights = false
-
-# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `xiaomi/mimo-v2.5`
-[[rules]]
-provider = "openrouter"
-model_pattern = "xiaomi/mimo-v2.5-pro"
-input_per_million = 0.435
-output_per_million = 0.87
-cache_read_per_million = 0.0036
-max_output_tokens = 131072
-context_window_tokens = 1050000
-open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -5559,7 +5464,7 @@ model_pattern = "meta/muse-spark-1.1"
 input_per_million = 1.25
 output_per_million = 4.25
 cache_read_per_million = 0.15
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
 
@@ -5569,7 +5474,7 @@ model_pattern = "meta/muse-spark-1.2"
 input_per_million = 1.25
 output_per_million = 4.25
 cache_read_per_million = 0.15
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
 
@@ -5579,7 +5484,7 @@ model_pattern = "meta/muse-spark-1.3"
 input_per_million = 1.25
 output_per_million = 4.25
 cache_read_per_million = 0.15
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
 
@@ -5608,7 +5513,7 @@ model_pattern = "openai/gpt-4.1-nano"
 input_per_million = 0.1
 output_per_million = 0.4
 cache_read_per_million = 0.03
-max_output_tokens = 942818
+max_output_tokens = 32768
 context_window_tokens = 1047576
 open_weights = false
 
@@ -5657,10 +5562,9 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "openai/gpt-oss-120b"
-input_per_million = 0.05
-output_per_million = 0.25
-cache_read_per_million = 0.05
-max_output_tokens = 117964
+input_per_million = 0.09
+output_per_million = 0.36
+max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
 
@@ -5719,19 +5623,9 @@ model_pattern = "tencent/hy4-preview"
 input_per_million = 0.834
 output_per_million = 2.501
 cache_read_per_million = 0.042
-max_output_tokens = 64000
+max_output_tokens = 262144
 context_window_tokens = 1048576
 open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "upstage/solar-mini4"
-input_per_million = 0.05
-output_per_million = 0.2
-cache_read_per_million = 0.005
-max_output_tokens = 131072
-context_window_tokens = 524288
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -5741,7 +5635,7 @@ output_per_million = 1.25
 cache_read_per_million = 0.075
 max_output_tokens = 131072
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -5785,32 +5679,32 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "minimax/minimax-m3"
-input_per_million = 0.23
-output_per_million = 0.96
-cache_read_per_million = 0.05
-max_output_tokens = 235929
+input_per_million = 0.3
+output_per_million = 1.2
+cache_read_per_million = 0.06
+max_output_tokens = 512000
 context_window_tokens = 1048576
 open_weights = true
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "minimax/minimax-m4"
+input_per_million = 0.8
+output_per_million = 3.1
+cache_read_per_million = 0.05
+max_output_tokens = 524288
+context_window_tokens = 1000000
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "moonshotai/kimi-k3"
 input_per_million = 0.192
-output_per_million = 16.0
+output_per_million = 15.9
 cache_read_per_million = 0.182
-max_output_tokens = 943718
+max_output_tokens = 1048576
 context_window_tokens = 1048576
 open_weights = true
-
-# kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `openai/gpt-4`
-[[rules]]
-provider = "openrouter"
-model_pattern = "openai/gpt-4-turbo"
-input_per_million = 10.0
-output_per_million = 30.0
-max_output_tokens = 4096
-context_window_tokens = 128000
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -5831,6 +5725,7 @@ cache_read_per_million = 1.25
 max_output_tokens = 128000
 context_window_tokens = 400000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -5862,10 +5757,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "openai/gpt-5.6-sol"
-input_per_million = 4.0
-output_per_million = 20.0
-cache_read_per_million = 0.4
-cache_write_per_million = 5.0
+input_per_million = 5.0
+output_per_million = 30.0
+cache_read_per_million = 0.5
+cache_write_per_million = 6.25
 max_output_tokens = 128000
 context_window_tokens = 1050000
 open_weights = false
@@ -5909,7 +5804,7 @@ model_pattern = "openai/gpt-oss-20b"
 input_per_million = 0.03
 output_per_million = 0.13
 cache_read_per_million = 0.03
-max_output_tokens = 117964
+max_output_tokens = 131072
 context_window_tokens = 131072
 open_weights = true
 
@@ -5955,6 +5850,16 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "qwen/qwen4-35b-a3b"
+input_per_million = 0.06
+output_per_million = 0.36
+cache_read_per_million = 0.003
+max_output_tokens = 65536
+context_window_tokens = 1048576
+open_weights = true
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "upstage/solar-pro4"
 input_per_million = 0.15
 output_per_million = 0.6
@@ -5968,17 +5873,17 @@ provider = "openrouter"
 model_pattern = "z-ai/glm-4.7-flash"
 input_per_million = 0.0605
 output_per_million = 0.4
-max_output_tokens = 117964
-context_window_tokens = 200000
+max_output_tokens = 131072
+context_window_tokens = 131072
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "z-ai/glm-5.3-flash"
-input_per_million = 0.12
-output_per_million = 0.38
-cache_read_per_million = 0.02
-max_output_tokens = 943718
+input_per_million = 0.0356
+output_per_million = 0.0815
+cache_read_per_million = 0.03
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
 
@@ -5998,7 +5903,7 @@ model_pattern = "fireworks/ember-1"
 input_per_million = 3.0
 output_per_million = 15.0
 cache_read_per_million = 0.3
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
 
@@ -6031,6 +5936,7 @@ cache_read_per_million = 0.025
 max_output_tokens = 128000
 context_window_tokens = 400000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6041,6 +5947,7 @@ cache_read_per_million = 0.005
 max_output_tokens = 128000
 context_window_tokens = 400000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6105,12 +6012,12 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "tencent/hy4-flash"
-input_per_million = 0.035
-output_per_million = 0.1405
-cache_read_per_million = 0.0015
+input_per_million = 0.07
+output_per_million = 0.281
+cache_read_per_million = 0.003
 max_output_tokens = 65536
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -6157,19 +6064,9 @@ model_pattern = "meta/muse-wonder"
 input_per_million = 4.0
 output_per_million = 20.0
 cache_read_per_million = 0.2
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "nex-agi/nex-n2.6"
-input_per_million = 0.12
-output_per_million = 0.4
-cache_read_per_million = 0.024
-max_output_tokens = 235929
-context_window_tokens = 262144
-open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -6179,6 +6076,7 @@ output_per_million = 120.0
 max_output_tokens = 128000
 context_window_tokens = 400000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6231,9 +6129,10 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "qwen/qwen3.6-27b"
-input_per_million = 0.32
-output_per_million = 3.2
-max_output_tokens = 81920
+input_per_million = 0.25
+output_per_million = 2.0
+cache_read_per_million = 0.025
+max_output_tokens = 65536
 context_window_tokens = 262144
 open_weights = true
 
@@ -6251,9 +6150,9 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "qwen/qwen3.8-27b"
-input_per_million = 0.035
-output_per_million = 1.5
-cache_read_per_million = 0.0175
+input_per_million = 0.06
+output_per_million = 1.96
+cache_read_per_million = 0.059
 max_output_tokens = 131072
 context_window_tokens = 1024000
 open_weights = true
@@ -6269,21 +6168,10 @@ open_weights = true
 
 [[rules]]
 provider = "openrouter"
-model_pattern = "xiaomi/mimo-v2.5"
-input_per_million = 0.4
-output_per_million = 2.0
-cache_read_per_million = 0.08
-max_output_tokens = 65536
-context_window_tokens = 1000000
-open_weights = true
-status = "deprecated"
-
-[[rules]]
-provider = "openrouter"
 model_pattern = "z-ai/glm-4.5-air"
-input_per_million = 0.13
-output_per_million = 0.85
-cache_read_per_million = 0.025
+input_per_million = 0.2
+output_per_million = 1.1
+cache_read_per_million = 0.03
 max_output_tokens = 98304
 context_window_tokens = 131072
 open_weights = true
@@ -6301,12 +6189,22 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "~z-ai/glm-latest"
-input_per_million = 0.0699
-output_per_million = 1.4
-cache_read_per_million = 0.0689
-max_output_tokens = 943718
+input_per_million = 1.2
+output_per_million = 4.0
+cache_read_per_million = 0.22
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = false
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "amazon/ergo-1.0"
+input_per_million = 1.0
+output_per_million = 3.0
+cache_read_per_million = 0.03
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -6324,8 +6222,7 @@ model_pattern = "meta/muse-ember"
 input_per_million = 0.1
 output_per_million = 0.5
 cache_read_per_million = 0.004
-cache_write_per_million = 0.125
-max_output_tokens = 943718
+max_output_tokens = 524288
 context_window_tokens = 1048576
 open_weights = false
 
@@ -6337,6 +6234,7 @@ output_per_million = 0.14
 max_output_tokens = 14745
 context_window_tokens = 16384
 open_weights = true
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6350,9 +6248,10 @@ open_weights = false
 [[rules]]
 provider = "openrouter"
 model_pattern = "qwen/qwen3.5-9b"
-input_per_million = 0.17
-output_per_million = 0.25
-max_output_tokens = 235929
+input_per_million = 0.085
+output_per_million = 0.125
+cache_read_per_million = 0.0765
+max_output_tokens = 40960
 context_window_tokens = 262144
 open_weights = true
 status = "deprecated"
@@ -6473,22 +6372,22 @@ open_weights = false
 
 [[rules]]
 provider = "openrouter"
+model_pattern = "stepfun/step-5"
+input_per_million = 1.0
+output_per_million = 2.7
+cache_read_per_million = 0.1
+max_output_tokens = 65536
+context_window_tokens = 1048576
+open_weights = false
+
+[[rules]]
+provider = "openrouter"
 model_pattern = "x-ai/grok-4.20"
 input_per_million = 1.25
 output_per_million = 2.5
 cache_read_per_million = 0.2
 max_output_tokens = 1800000
 context_window_tokens = 2000000
-open_weights = false
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "mancer/weaver"
-input_per_million = 0.3
-output_per_million = 0.5
-cache_read_per_million = 0.3
-max_output_tokens = 6000
-context_window_tokens = 8000
 open_weights = false
 
 [[rules]]
@@ -6509,6 +6408,7 @@ output_per_million = 80.0
 max_output_tokens = 100000
 context_window_tokens = 200000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6516,7 +6416,7 @@ model_pattern = "x-ai/grok-4.3"
 input_per_million = 1.25
 output_per_million = 2.5
 cache_read_per_million = 0.2
-max_output_tokens = 900000
+max_output_tokens = 30000
 context_window_tokens = 1000000
 open_weights = false
 
@@ -6526,7 +6426,7 @@ model_pattern = "x-ai/grok-4.5"
 input_per_million = 2.0
 output_per_million = 6.0
 cache_read_per_million = 0.3
-max_output_tokens = 450000
+max_output_tokens = 500000
 context_window_tokens = 500000
 open_weights = false
 
@@ -6536,7 +6436,7 @@ model_pattern = "x-ai/grok-4.6"
 input_per_million = 2.0
 output_per_million = 6.0
 cache_read_per_million = 0.5
-max_output_tokens = 450000
+max_output_tokens = 500000
 context_window_tokens = 500000
 open_weights = false
 
@@ -6546,7 +6446,7 @@ model_pattern = "x-ai/grok-4.7"
 input_per_million = 2.0
 output_per_million = 6.0
 cache_read_per_million = 0.5
-max_output_tokens = 450000
+max_output_tokens = 500000
 context_window_tokens = 500000
 open_weights = false
 
@@ -6559,25 +6459,17 @@ cache_read_per_million = 0.11
 max_output_tokens = 16384
 context_window_tokens = 65536
 open_weights = true
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "z-ai/glm-4.6v"
 input_per_million = 0.3
 output_per_million = 0.9
-cache_read_per_million = 0.055
+cache_read_per_million = 0.05
 max_output_tokens = 32768
 context_window_tokens = 131072
 open_weights = true
-
-[[rules]]
-provider = "openrouter"
-model_pattern = "openai/gpt-4"
-input_per_million = 30.0
-output_per_million = 60.0
-max_output_tokens = 4096
-context_window_tokens = 8191
-open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -6588,6 +6480,7 @@ cache_read_per_million = 0.125
 max_output_tokens = 128000
 context_window_tokens = 400000
 open_weights = false
+status = "deprecated"
 
 [[rules]]
 provider = "openrouter"
@@ -6607,17 +6500,17 @@ input_per_million = 0.5
 output_per_million = 2.0
 cache_read_per_million = 0.1
 max_output_tokens = 131072
-context_window_tokens = 204800
+context_window_tokens = 202752
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "z-ai/glm-4.7"
-input_per_million = 0.6
-output_per_million = 2.2
-cache_read_per_million = 0.11
+input_per_million = 0.4
+output_per_million = 1.75
+cache_read_per_million = 0.08
 max_output_tokens = 131072
-context_window_tokens = 204800
+context_window_tokens = 202752
 open_weights = true
 
 [[rules]]
@@ -6633,22 +6526,32 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "z-ai/glm-5.2"
-input_per_million = 0.62
-output_per_million = 2.42
-cache_read_per_million = 0.14
-max_output_tokens = 943718
+input_per_million = 0.007
+output_per_million = 5.8
+cache_read_per_million = 0.006
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
 
 [[rules]]
 provider = "openrouter"
 model_pattern = "z-ai/glm-5.3"
-input_per_million = 0.0699
+input_per_million = 0.0697
 output_per_million = 1.4
 cache_read_per_million = 0.0689
-max_output_tokens = 943718
+max_output_tokens = 131072
 context_window_tokens = 1048576
 open_weights = true
+
+[[rules]]
+provider = "openrouter"
+model_pattern = "z-ai/glm-5.4"
+input_per_million = 1.4
+output_per_million = 4.4
+cache_read_per_million = 0.26
+max_output_tokens = 131072
+context_window_tokens = 1048576
+open_weights = false
 
 [[rules]]
 provider = "openrouter"
@@ -6663,12 +6566,12 @@ open_weights = true
 [[rules]]
 provider = "openrouter"
 model_pattern = "tencent/hy4"
-input_per_million = 0.417
-output_per_million = 1.2505
-cache_read_per_million = 0.021
+input_per_million = 0.834
+output_per_million = 2.501
+cache_read_per_million = 0.042
 max_output_tokens = 65536
 context_window_tokens = 1048576
-open_weights = false
+open_weights = true
 
 [[rules]]
 provider = "openrouter"
@@ -6689,6 +6592,7 @@ cache_read_per_million = 0.5
 max_output_tokens = 100000
 context_window_tokens = 200000
 open_weights = false
+status = "deprecated"
 
 # ── xai (7 models) ──
 

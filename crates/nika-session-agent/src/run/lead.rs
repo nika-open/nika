@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use super::{Agent, AgentError, Outcome, pairs};
 use crate::event::AgentEvent;
 use crate::steer::QueueMode;
-use crate::tree::{EntryKind, Tree, late_replies};
+use crate::tree::{Entry, EntryKind, Tree, late_replies};
 
 /// What a call reaching the relay between turns reads.
 const NO_TURN: &str = "No turn is under way: nothing runs until the person writes.";
@@ -241,6 +241,47 @@ fn said(block: &ContentBlock) -> Option<String> {
         ContentBlock::ToolUse { name, .. } => Some(format!("The author called `{name}`.")),
         _ => None,
     }
+}
+
+/// The author's words a turn's card shows beside the call that ended it: the text of its last
+/// message ([`Tree::last_said`]), except on a turn an ACP agent led ([`LED_TURN`]) that waits on
+/// an `ask` whose questions all have words of their own. A led turn's words are all its messages
+/// (its progress, the question said again), so that card is its questions alone: the words stay
+/// in the tree and in the [`transcript`] a new agent session reads.
+#[must_use]
+pub fn said_beside_the_call(tree: &Tree) -> String {
+    let branch = tree.branch();
+    let begun = (branch.iter())
+        .rposition(|e| matches!(e.kind, EntryKind::User { .. } | EntryKind::Note { .. }));
+    let turn = begun.map_or(branch.as_slice(), |k| {
+        branch.get(k + 1..).unwrap_or_default()
+    });
+    let led =
+        (turn.iter()).any(|e| matches!(&e.kind, EntryKind::Fact { name, .. } if name == LED_TURN));
+    let asked = (tree.parked())
+        .is_some_and(|(call, name)| name == "ask" && turn.iter().any(|e| asks(e, call)));
+    if led && asked {
+        String::new()
+    } else {
+        tree.last_said()
+    }
+}
+
+/// Whether `entry` holds the call `call` of `ask`, its questions all with words: a blank one
+/// among them leaves the card the author's words.
+fn asks(entry: &Entry, call: &str) -> bool {
+    let EntryKind::Assistant { content, .. } = &entry.kind else {
+        return false;
+    };
+    content.iter().any(|block| match block {
+        ContentBlock::ToolUse { id, name, input } if id == call && name == "ask" => {
+            let questions = input["questions"].as_array().map_or(&[][..], Vec::as_slice);
+            !questions.is_empty()
+                && (questions.iter())
+                    .all(|q| q["question"].as_str().is_some_and(|q| !q.trim().is_empty()))
+        }
+        _ => false,
+    })
 }
 
 impl Agent<'_> {

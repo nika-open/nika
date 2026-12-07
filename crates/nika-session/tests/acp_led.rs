@@ -225,8 +225,8 @@ impl World {
             .collect()
     }
 
-    /// The Session tree kept beside the history, one JSON value per line.
-    fn tree(&self) -> Vec<Value> {
+    /// The text of the Session tree kept beside the history.
+    fn tree_text(&self) -> String {
         let sessions = self.path("home").join(".nika/sessions");
         let found = std::fs::read_dir(&sessions)
             .unwrap()
@@ -234,8 +234,12 @@ impl World {
             .map(|entry| entry.path().join("tree.jsonl"))
             .find(|path| path.exists())
             .expect("the tree is kept beside the history");
-        let text = std::fs::read_to_string(found).unwrap();
-        text.lines()
+        std::fs::read_to_string(found).unwrap()
+    }
+
+    /// The Session tree kept beside the history, one JSON value per line.
+    fn tree(&self) -> Vec<Value> {
+        (self.tree_text().lines())
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
@@ -338,14 +342,12 @@ fn workflows(root: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// The agent asked through `ask`: one question, under the Session's own identity.
+/// The agent asked through `ask`: one question, under the Session's own identity. The card is
+/// the ask's question alone: the agent's words of that turn stay in the tree (NIK-602).
 fn assert_asked(asked: &Value) {
     assert_eq!(kind(asked), "question", "{asked:#}");
     let text = asked["outcome"]["text"].as_str().unwrap();
-    assert!(
-        text.starts_with("Je te propose deux sources tech.") && text.contains("Quelles sources"),
-        "{text}"
-    );
+    assert_eq!(text, "Quelles sources d'actualités tech veux-tu ?");
     assert_eq!(asked["shown"]["waiting"]["kind"], "question", "{asked:#}");
     let question = &asked["shown"]["work"]["questions"][0];
     assert_eq!(question["key"], "plan");
@@ -487,6 +489,20 @@ fn an_acp_agent_leads_the_session_with_nikas_tools() {
     assert_eq!(written[0].1, digest());
     assert_agent_read(&world);
     assert_tree_kept(&world);
+    // The agent's words of the asking turn left its card, not the conversation: the transcript
+    // a new agent session opens with still carries them, after the question it asked.
+    let kept = nika_session_agent::Tree::replay(&world.tree_text()).unwrap();
+    let so_far = nika_session_agent::run::transcript(&kept).unwrap();
+    let expected = format!(
+        "The person (cited as u1): {REQUEST}\n\
+        The author asked: Quelles sources d'actualités tech veux-tu ?\n\
+        The author said: Je te propose deux sources tech.\n\
+        The person answered (cited as u2): {ACCEPT}\n\
+        The author called `candidate_write`.\n\
+        The author called `propose`.\n\
+        The author said: Voici le workflow : Hacker News et TechCrunch, résumé dans ./news/digest.md."
+    );
+    assert_eq!(so_far, expected);
     // Each call of Nika's tools reached the host as a tool step, in order; the foreign tool,
     // refused at its permission, never ran.
     let steps_seen = [

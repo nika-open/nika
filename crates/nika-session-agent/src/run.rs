@@ -28,7 +28,7 @@ use crate::tree::{EntryId, EntryKind, Tree, TreeError, calls};
 
 mod lead;
 
-pub use lead::{Beat, Conversant, LED_TURN, Led, LedEnd, Relay, transcript};
+pub use lead::{Beat, Conversant, LED_TURN, Led, LedEnd, Relay, said_beside_the_call, transcript};
 
 /// What the model reads after a call that repeats the previous one exactly, reply included.
 const REPEATED: &str = "\n\n(Nika: this call and its reply repeat the previous call exactly.)";

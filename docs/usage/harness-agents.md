@@ -241,8 +241,14 @@ and a conversation. When it finds one, the session fails as a refusal that
 task fails `NIKA-INFER-001`; an `agent:` task whose run declares its access,
 and an ACP `infer:` turn always, record the class `refused` and the
 diagnostic `NIKA-1805` in `error.details.access`. A `.codex` that is a link
-counts as present, wherever it leads and even when it leads nowhere. Move the
-entry out of the project, or run the task from a directory that has none.
+counts as present, wherever it leads and even when it leads nowhere. Move
+the entry out of the project. `nika run` opens these sessions in the
+directory it started in, so starting it in a directory outside the
+repository is the other way out; the session then works in that directory.
+Started in the same directory, `nika check` says it before the run, with the
+`codex-project` hint, when the file it checks opens sessions of this seat
+over ACP. The native `infer:` route (`codex exec`) is not concerned: it runs
+in a scratch directory of its own and ignores the project's configuration.
 
 - The seat is recognised in three forms: the `codex` row, a command whose
   file is named `codex-acp`, or a row that declares one of the names

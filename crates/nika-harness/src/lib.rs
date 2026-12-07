@@ -42,6 +42,7 @@ pub mod spawn;
 pub mod wire;
 
 pub use authoring::acp::applies_max_turns;
+pub use authoring::acp::codex::project_config as codex_project_config;
 pub use client::{IDLE_TIMEOUT_SECS, MAX_LINE_BYTES, drive, drive_with_idle};
 pub use conversation::{
     Conversation, ConversationSetup, ToolOffer, Transport, TurnEnd, TurnEvent, TurnStream,

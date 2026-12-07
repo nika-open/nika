@@ -206,6 +206,19 @@ const ROWS: &[(&str, &str)] = &[
          name. Advisory (`is_clean` ignores it), and the run is unchanged",
     ),
     (
+        "codex-project",
+        "a run of this file started here (`nika run` opens its seat sessions in the folder it \
+         starts in) would open Codex seat sessions over ACP (an `agent:` task the access plan \
+         seats on Codex, or an `infer:` task on the seat held to `acp`), and the seat \
+         refuses such a session: a `.codex` entry lies in this folder or in a parent up to its \
+         repository root, codex-acp trusts the folder a session opens in, and Codex would apply \
+         that configuration outside Nika's judgment. The hint names the entries. Move the entry \
+         out of the project, or start `nika run` in a folder outside the repository (the \
+         session then works in that folder). The native `infer:` route runs in a scratch folder \
+         of its own and is not concerned. Advisory (`is_clean` ignores it); the run judges \
+         again and still refuses",
+    ),
+    (
         "harness",
         "an `agent:` task the access plan seats on a harness (`run.access` · `--access` · a \
          discovered seat) runs the harness's OWN tools. Nika holds the session in the measured \

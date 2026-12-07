@@ -104,6 +104,7 @@ mod trust;
 mod unused_answers;
 mod usage;
 mod workflow_call;
+mod world_stop;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -348,6 +349,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// The held project received harness images land in (one finite room per
     /// operation); `run` joins any operation a dropped task left in flight.
     image_room: Option<Arc<nika_runtime_laws::image_room::ImageRoom>>,
+    /// The unwind tasks a changed world kept from starting (spec 03 §unwind, guarantee 1's
+    /// exception): the only unwind tasks a stop settles, `cancelled` · `world_changed`.
+    unwinds_kept: std::sync::Mutex<std::collections::BTreeSet<String>>,
     cancel: Option<CancelCtx>,
     /// The FROZEN execution-access plan (One Door · wave 1): resolved
     /// once by the composer, consumed here — the admission belt, the
@@ -454,6 +458,10 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         clock: C,
         config: RuntimeConfig,
     ) -> Self {
+        // Under a standing consent record the run stops on its own token, which the record's
+        // latch cancels (handed to it when the run starts); an operator's token, handed later,
+        // becomes its parent.
+        let run_stop = (config.standing_world.as_ref()).map(|_| CancelCtx::new());
         Self {
             shell,
             invoke,
@@ -493,7 +501,8 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             boot_access_fields: Vec::new(),
             harness_seat_id: None,
             image_room: None,
-            cancel: None,
+            unwinds_kept: std::sync::Mutex::default(),
+            cancel: run_stop,
             access_plan: None,
             inspect: None,
             mcp_plane: false,
@@ -632,9 +641,16 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     /// flight, which fails `NIKA-CANCEL-001`, while other in-flight work
     /// completes and is counted.
     #[must_use]
+    ///
+    /// Under a standing consent record the run stops on a child of `cancel`: the operator's
+    /// Stop reaches it, and the record's latch cancels the child, never the embedder's token.
     pub fn with_cancel(mut self, cancel: CancelCtx) -> Self {
-        let _installed = self.invoke.install_run_stop(cancel.clone());
-        self.cancel = Some(cancel);
+        let run = match &self.config.standing_world {
+            Some(_) => cancel.child(),
+            None => cancel,
+        };
+        let _installed = self.invoke.install_run_stop(run.clone());
+        self.cancel = Some(run);
         self
     }
 
@@ -1171,6 +1187,15 @@ where
         {
             return Err(refused);
         }
+        // A run held to a standing consent record stops on its own token: the root run hands it
+        // to the record's latch (a child run's token descends from it, so the latch reaches the
+        // child too), and its `mcp:` calls stop on it (kept when installed already).
+        if let (Some(world), Some(run)) = (&self.config.standing_world, &self.cancel) {
+            if self.run_depth == 0 {
+                world.stop_with(run.clone());
+            }
+            let _installed = self.invoke.install_run_stop(run.clone());
+        }
         // The MCP plane reaches remote servers under this run's own boundary, lent afresh by
         // every run, and withdrawn when it ends.
         self.invoke.bind_mcp_run(self.mcp_scope.clone());
@@ -1580,7 +1605,10 @@ where
         records.extend(wave_records);
         self.publish_inspect(records, run_ledger);
 
-        if let Some(p) = paused {
+        // A changed world outranks a pause (as a guarded file's change does): a run that paused
+        // at a second gate after the read that found the change stops instead, so a resume can
+        // never carry a decision onto the changed world.
+        if let Some(p) = paused.filter(|_| !self.world_stopped()) {
             let named = (wf, workflow_name);
             let closing = (run_ledger, sealed);
             let held = (&mut *records, &mut *cache_hits);
@@ -1590,9 +1618,11 @@ where
             return Ok(Some(outcome));
         }
 
-        // The budget's boundary and the operator's (#1353): the run's terminal.
+        // A changed world's boundary, the budget's and the operator's (#1353): the run's
+        // terminal. The world ranks first: its latch cancels the run's token too.
         let cancelled = self.cancel.as_ref().is_some_and(CancelCtx::is_cancelled);
-        if run_ledger.tripped() || cancelled {
+        let world = self.world_changed();
+        if world.is_some() || run_ledger.tripped() || cancelled {
             // Parked recoveries resolve against what RAN before the
             // abort cancels the rest — no task is left frameless.
             recover::resolve_at_abort(
@@ -1606,13 +1636,13 @@ where
             );
             let changed = self.guarded_change(sealed, None).await;
             let outcome = abort::abort_unran(
-                wf,
+                (wf, &self.kept_unwinds()),
                 workflow_name,
                 std::mem::take(records),
                 std::mem::take(cache_hits),
                 &self.prompt_answers,
                 &run_ledger.snapshot_at(self.clock.now()),
-                (cancelled, changed.as_ref()),
+                (abort::Stop::of(world, cancelled), changed.as_ref()),
                 stamper,
                 sink,
             );
@@ -1723,17 +1753,21 @@ where
         let mut wave_records: BTreeMap<String, DataflowTaskRecord> = BTreeMap::new();
         let mut paused: Option<WorkflowPause> = None;
         let mut finishes = std::pin::pin!(
-            futures_util::stream::iter(members.iter().take_while(|_| !ledger.tripped()).map(
-                |&task| {
-                    // Keep the pipeline out of the stream's by-value item slots.
-                    // Buffered retains its polling frame while a workflow task
-                    // polls a child runtime on this same thread.
-                    Box::pin(self.run_task_pipeline(
-                        task, wf, frozen, bags, permits, types, resume_ctx, ledger, jq_clock,
-                        run_start,
-                    ))
-                },
-            ))
+            // A changed world stops pulling too: a task queued behind the cap never starts.
+            futures_util::stream::iter(
+                members
+                    .iter()
+                    .take_while(|_| !ledger.tripped() && !self.world_stopped())
+                    .map(|&task| {
+                        // Keep the pipeline out of the stream's by-value item slots.
+                        // Buffered retains its polling frame while a workflow task
+                        // polls a child runtime on this same thread.
+                        Box::pin(self.run_task_pipeline(
+                            task, wf, frozen, bags, permits, types, resume_ctx, ledger, jq_clock,
+                            run_start,
+                        ))
+                    })
+            )
             .buffered(cap)
         );
         while let Some(finish) = finishes.next().await {

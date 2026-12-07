@@ -168,7 +168,7 @@ pub struct OutcomeTransitions {
     pub trace_format: u32,
     /// The four terminal classes, in canon order.
     pub classes: Vec<&'static str>,
-    /// class → its legal causes (canon order · the 10 rows).
+    /// class → its legal causes (canon order · the 11 rows).
     pub legal: Vec<(&'static str, Vec<&'static str>)>,
     /// class → its payload fields (`?`-suffixed = optional).
     pub payload: Vec<(&'static str, Vec<&'static str>)>,
@@ -538,11 +538,11 @@ mod tests {
     }
 
     #[test]
-    fn outcome_table_has_the_four_classes_and_ten_rows() {
+    fn outcome_table_has_the_four_classes_and_eleven_rows() {
         let t = table();
         assert_eq!(t.classes, ["success", "failure", "skipped", "cancelled"]);
         let rows: usize = t.legal.iter().map(|(_, causes)| causes.len()).sum();
-        assert_eq!(rows, 10, "spec 13 · the table is exactly 10 rows");
+        assert_eq!(rows, 11, "spec 13 · the table is exactly 11 rows");
         // Every legal/payload key IS a class, and every class has both.
         for (key, _) in t.legal.iter().chain(&t.payload) {
             assert!(t.classes.contains(key), "unknown class {key}");
@@ -567,7 +567,10 @@ mod tests {
             ["verb_error", "timeout", "retry_exhausted"]
         );
         assert_eq!(causes("skipped"), ["gate", "error_skip"]);
-        assert_eq!(causes("cancelled"), ["upstream", "operator", "budget"]);
+        assert_eq!(
+            causes("cancelled"),
+            ["upstream", "operator", "budget", "world_changed"]
+        );
     }
 
     #[test]

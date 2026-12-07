@@ -1283,6 +1283,8 @@ pub nika_dap::continuation::ResumeNotice::SeatChanged::recorded: alloc::string::
 pub nika_dap::continuation::ResumeNotice::Skipped
 pub nika_dap::continuation::ResumeNotice::Skipped::note: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::SourceChanged
+pub nika_dap::continuation::ResumeNotice::StandingGatesAskAgain
+pub nika_dap::continuation::ResumeNotice::StandingGatesAskAgain::tasks: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::continuation::ResumeNotice::Truncated
 pub nika_dap::continuation::ResumeNotice::Truncated::note: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::Unchained
@@ -1481,6 +1483,7 @@ pub fn nika_dap::continuation::live_lanes(plan: &nika_providers::plan::Execution
 pub fn nika_dap::continuation::read_journal(path: &std::path::Path, label: &str) -> core::result::Result<alloc::string::String, nika_dap::continuation::ResumeRefusal>
 pub fn nika_dap::continuation::recorded_facts(events: &[nika_event::event::Event]) -> core::result::Result<core::option::Option<nika_runtime::run_facts::RunFacts>, alloc::string::String>
 pub fn nika_dap::continuation::refused_for_a_changed_guarded_file(events: &[nika_event::event::Event]) -> bool
+pub fn nika_dap::continuation::stopped_for_a_changed_world(events: &[nika_event::event::Event]) -> bool
 pub mod nika_dap::cost_journal
 pub mod nika_dap::cost_journal::reconcile
 #[non_exhaustive] pub enum nika_dap::cost_journal::reconcile::Evidence
@@ -4461,6 +4464,7 @@ pub type nika_dap::resume::TrustVerdict::Output = T
 pub nika_dap::resume::PlanFold::keyless: usize
 pub nika_dap::resume::PlanFold::paused: core::option::Option<nika_runtime::approval::PausedApproval>
 pub nika_dap::resume::PlanFold::plan: nika_runtime::resume::ResumePlan
+pub nika_dap::resume::PlanFold::standing_asked: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::resume::PlanFold::unreadable: usize
 pub nika_dap::resume::PlanFold::withheld: usize
 impl<D> owo_colors::OwoColorize for nika_dap::resume::PlanFold

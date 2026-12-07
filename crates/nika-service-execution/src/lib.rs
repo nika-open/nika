@@ -473,14 +473,22 @@ impl ServiceExecutionDriver {
     /// is bound: the same emitter and sandbox root either way, so an account
     /// never moves where effects land.
     /// What a child of this Run composes with: the parent Run's account,
-    /// never a fresh one, so its uncertainty stays; and its host's provider
-    /// gate, so a child's calls count against the same cap as its parent's.
-    /// `None` when the parent holds neither.
-    fn child_config(&self, run: Option<&nika_schema::types::RunDecl>) -> Option<RuntimeConfig> {
-        (self.child_account.is_some() || self.child_gate.is_some()).then(|| {
+    /// never a fresh one, so its uncertainty stays; its host's provider
+    /// gate, so a child's calls count against the same cap as its parent's;
+    /// and the reads of a parent held to a standing consent record, which
+    /// the child's reads are judged against too. `None` when the parent holds
+    /// none of them.
+    fn child_config(
+        &self,
+        run: Option<&nika_schema::types::RunDecl>,
+        world: Option<&nika_builtin::StandingWorld>,
+    ) -> Option<RuntimeConfig> {
+        let held = self.child_account.is_some() || self.child_gate.is_some() || world.is_some();
+        held.then(|| {
             let mut config = RuntimeConfig::new(None, RunSeams::of(run).jitter_seed);
             config.inference_admission.clone_from(&self.child_account);
             config.provider_gate.clone_from(&self.child_gate);
+            config.standing_world = world.cloned();
             config
         })
     }
@@ -1389,26 +1397,19 @@ impl ChildRunner for ServiceExecutionDriver {
             {
                 return Err(refusal(&error.spec_code(), error.wire_message()));
             }
-            let child_permits = effective_permits(
-                workflow.permits.as_ref().map(|permits| &permits.value),
-                call.parent_permits.as_ref(),
-            );
-            let caps = RuntimeCapabilities {
-                fs: fs_boundary_of_permits(Some(&child_permits)),
-                net: net_boundary_of_permits(Some(&child_permits)),
-                exec_tasks: workflow
-                    .tasks
-                    .iter()
-                    .any(|task| matches!(task.value.action, RawAction::Exec(_))),
-                permits_declared: workflow.permits.is_some() || call.parent_permits.is_some(),
-            };
+            let caps = child_caps(&workflow, &call);
             let model = workflow
                 .model
                 .as_ref()
                 .map_or("", |model| model.value.as_str());
             let run = workflow.run.as_ref().map(|run| &run.value);
             let runtime = self
-                .base_runtime(model, caps, run, self.child_config(run))
+                .base_runtime(
+                    model,
+                    caps,
+                    run,
+                    self.child_config(run, call.stop.world.as_ref()),
+                )
                 .map_err(|error| refusal("NIKA-COMP-001", format!("child runtime: {error}")))?
                 // A child binds no connection (ADR-157): checked with no map, a child runs with
                 // none, so check and run judge it alike.
@@ -1419,6 +1420,11 @@ impl ChildRunner for ServiceExecutionDriver {
                 .with_source_sha256(sha256_hex(source.as_bytes()))
                 .with_run_depth(call.depth)
                 .with_run_facts(call.run_facts);
+            // The child stops with its caller: the operator's Stop and a changed world reach it.
+            let runtime = match call.stop.run.clone() {
+                Some(run) => runtime.with_cancel(run),
+                None => runtime,
+            };
             let mut reader = |authored: &str| {
                 let skill = resolve_logical(&logical, authored)?;
                 self.snapshot
@@ -1476,6 +1482,23 @@ impl ChildRunner for ServiceExecutionDriver {
                 paused: None,
             })
         })
+    }
+}
+
+/// A child's capabilities: its own boundary met with its caller's (spec 14 laws 3/4).
+fn child_caps(workflow: &RawWorkflow, call: &ChildCall) -> RuntimeCapabilities {
+    let child_permits = effective_permits(
+        workflow.permits.as_ref().map(|permits| &permits.value),
+        call.parent_permits.as_ref(),
+    );
+    RuntimeCapabilities {
+        fs: fs_boundary_of_permits(Some(&child_permits)),
+        net: net_boundary_of_permits(Some(&child_permits)),
+        exec_tasks: workflow
+            .tasks
+            .iter()
+            .any(|task| matches!(task.value.action, RawAction::Exec(_))),
+        permits_declared: workflow.permits.is_some() || call.parent_permits.is_some(),
     }
 }
 

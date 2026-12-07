@@ -343,6 +343,7 @@ pub nika_dataflow::record::TerminalCause::RetryExhausted
 pub nika_dataflow::record::TerminalCause::Timeout
 pub nika_dataflow::record::TerminalCause::Upstream
 pub nika_dataflow::record::TerminalCause::VerbError
+pub nika_dataflow::record::TerminalCause::WorldChanged
 impl nika_dataflow::record::TerminalCause
 pub const fn nika_dataflow::record::TerminalCause::as_str(self) -> &'static str
 impl core::clone::Clone for nika_dataflow::record::TerminalCause
@@ -599,6 +600,7 @@ pub nika_dataflow::TerminalCause::RetryExhausted
 pub nika_dataflow::TerminalCause::Timeout
 pub nika_dataflow::TerminalCause::Upstream
 pub nika_dataflow::TerminalCause::VerbError
+pub nika_dataflow::TerminalCause::WorldChanged
 impl nika_dataflow::record::TerminalCause
 pub const fn nika_dataflow::record::TerminalCause::as_str(self) -> &'static str
 impl core::clone::Clone for nika_dataflow::record::TerminalCause

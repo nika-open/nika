@@ -161,6 +161,60 @@ fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
     }
 }
 
+/// A journal whose terminal frame settled a run a changed world stopped (`NIKA-SEC-010`
+/// `approval.world_changed`) does not continue; another `NIKA-SEC-010` refusal still folds.
+#[test]
+fn a_run_stopped_for_a_changed_world_does_not_continue() {
+    let terminal = |message: &str| {
+        Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(2),
+            EventKind::WorkflowFailed,
+        )
+        .with_field(KeyValue::new("workflow", text("hello")))
+        .with_field(KeyValue::new("status", text("failed")))
+        .with_field(KeyValue::new("cause", text("refused")))
+        .with_field(KeyValue::new("error_code", text("NIKA-SEC-010")))
+        .with_field(KeyValue::new("error_message", text(message)))
+    };
+    let wf = parsed(HELLO);
+    let dir = tempfile::tempdir().expect("dir");
+    let stopped = journal(
+        dir.path(),
+        &[
+            boot("hello", HELLO, ENGINE),
+            terminal(
+                "NIKA-SEC-010 · approval.world_changed · `data/notes.txt`: its bytes differ from \
+                 the record's",
+            ),
+        ],
+    );
+    let label = stopped.display().to_string();
+    let ask = ResumeAsk::new(&stopped, &label, &wf, HELLO, ENGINE);
+    match judged(&ask, &stopped).0 {
+        Err(ResumeRefusal::Refused(message)) => assert_eq!(
+            message,
+            "this run stopped because the world a standing consent record bound changed · \
+             review the change, then start a new run"
+        ),
+        other => panic!("a run a changed world stopped does not continue: {other:?}"),
+    }
+    let other = tempfile::tempdir().expect("dir");
+    let path = journal(
+        other.path(),
+        &[
+            boot("hello", HELLO, ENGINE),
+            terminal("NIKA-SEC-010 · approval.consumed · x"),
+        ],
+    );
+    let label = path.display().to_string();
+    let ask = ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE);
+    assert!(
+        judged(&ask, &path).0.is_ok(),
+        "another refusal of the code folds"
+    );
+}
+
 #[test]
 fn another_workflow_refuses_before_anything_is_said_of_it() {
     let dir = tempfile::tempdir().expect("dir");

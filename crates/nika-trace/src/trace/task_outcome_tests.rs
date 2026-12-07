@@ -411,7 +411,7 @@ fn recovered_outcome_has_string_or_null_provenance_without_a_marker() {
 
 #[test]
 fn cancelled_causes_are_recorded_but_a_cache_hit_cannot_claim_recovery() {
-    for cause in ["upstream", "operator", "budget"] {
+    for cause in ["upstream", "operator", "budget", "world_changed"] {
         let got = row(&[outcome(
             EventKind::TaskCancelled,
             "task",

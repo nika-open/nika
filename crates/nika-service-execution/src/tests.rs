@@ -350,15 +350,7 @@ impl ChildTraceFactory for RecordedChildTrace {
 }
 
 fn child_call() -> ChildCall {
-    ChildCall {
-        target: "./child.nika".to_owned(),
-        args: BTreeMap::new(),
-        depth: 1,
-        remaining_budget_usd: None,
-        deadline: None,
-        parent_permits: None,
-        run_facts: nika_runtime::RunFacts::default(),
-    }
+    ChildCall::new("./child.nika", BTreeMap::new(), 1)
 }
 
 fn codex_probe() -> nika_providers::probe::ProviderProbe {
@@ -422,10 +414,7 @@ fn a_registry_child_is_refused_at_run_as_a_present_limit() -> TestResult<()> {
         "nika: child\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: child }\n";
     let driver = admitted_driver(&[("root.nika", root), ("child.nika", child)])?;
     let runtime = driver.compose("openai/gpt-4.1")?;
-    let call = ChildCall {
-        target: "registry:acme/x@1.0.0".to_owned(),
-        ..child_call()
-    };
+    let call = ChildCall::new("registry:acme/x@1.0.0", BTreeMap::new(), 1);
     let Err(refusal) = runtime.child_driver.load_child(&call) else {
         return Err("a registry child must be refused".into());
     };
@@ -692,11 +681,7 @@ async fn a_child_literal_inside_the_parent_glob_is_read_at_run() -> TestResult<(
             globs.iter().map(|glob| (*glob).to_owned()).collect(),
             Vec::new(),
         ));
-        ChildCall {
-            target: target.to_owned(),
-            parent_permits: Some(parent),
-            ..child_call()
-        }
+        ChildCall::new(target, BTreeMap::new(), 1).with_parent_permits(Some(parent))
     };
     let not_run = |refusal: ChildRunRefusal| std::io::Error::other(refusal.message);
 
@@ -752,11 +737,7 @@ async fn a_childs_vision_file_is_read_under_the_meet_of_both_boundaries() -> Tes
             globs.iter().map(|glob| (*glob).to_owned()).collect(),
             Vec::new(),
         ));
-        ChildCall {
-            target: target.to_owned(),
-            parent_permits: Some(parent),
-            ..child_call()
-        }
+        ChildCall::new(target, BTreeMap::new(), 1).with_parent_permits(Some(parent))
     };
     let not_run = |refusal: ChildRunRefusal| std::io::Error::other(refusal.message);
 
@@ -1705,6 +1686,66 @@ async fn a_root_run_refused_for_a_created_project_file_holds_it() -> TestResult<
         ServiceExecutionStatus::Succeeded,
         "{:?}",
         ran.error()
+    );
+    Ok(())
+}
+
+/// A child of a run held to a standing consent record reads through the same record and stops
+/// with its caller: a held file the child finds changed after the gate is refused
+/// `NIKA-SEC-010`, and the latch cancels the caller's run token, the one the record holds.
+#[tokio::test]
+async fn a_child_that_finds_the_world_changed_stops_its_caller() -> TestResult<()> {
+    let reader = "nika: reader\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./references/**\"] }\ntasks:\n  read:\n    invoke: { tool: \"nika:read\", args: { path: \"./references/notes.txt\" } }\n";
+    let root = "nika: root\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./references/**\"] }\ntasks:\n  call:\n    invoke: { workflow: \"./reader.nika\" }\n";
+    let directory = tempfile::tempdir()?;
+    let driver = project_driver(
+        &directory,
+        &[
+            ("root.nika", root),
+            ("reader.nika", reader),
+            ("references/notes.txt", "beta\n"),
+        ],
+    )?;
+    let mut inventory = nika_builtin::Inventory::new();
+    inventory.insert_bytes("references/notes.txt", b"alpha\n");
+    // Rooted where the child's reads resolve (macOS keeps temporary folders under `/private`).
+    let world = nika_builtin::StandingWorld::enforce(
+        directory.path().canonicalize()?,
+        &["./references/**".to_owned()],
+        inventory,
+        Vec::<String>::new(),
+    )?;
+    assert!(world.try_pass(), "a gate passed on the record");
+    // The caller's run hands its own token to the record's latch when it starts.
+    let caller = nika_types::cancel::CancelCtx::new();
+    world.stop_with(caller.clone());
+    let mut stop = nika_runtime::child::ChildStop::default();
+    stop.run = Some(caller.child());
+    stop.world = Some(world.clone());
+    let mut parent = Permits::new();
+    parent.tools = Some(vec!["nika:read".to_owned()]);
+    parent.fs = Some(nika_schema::types::FsPermits::new(
+        vec!["./references/**".to_owned()],
+        Vec::new(),
+    ));
+    let call = ChildCall::new("./reader.nika", BTreeMap::new(), 1)
+        .with_parent_permits(Some(parent))
+        .with_stop(stop);
+    let ran = driver
+        .run_child(call)
+        .await
+        .map_err(|refusal| std::io::Error::other(refusal.message))?;
+    assert!(!ran.ok, "the child's read is refused");
+    let (code, message) = ran.failure.ok_or("the child names its failure")?;
+    assert_eq!(code, "NIKA-SEC-010", "{message}");
+    let why = world.changed().unwrap_or_default();
+    assert!(
+        why.contains("references/notes.txt") && why.contains("its bytes differ"),
+        "the held file is judged under its own name: {why}"
+    );
+    assert!(
+        caller.is_cancelled(),
+        "the child's latch stops its caller's run"
     );
     Ok(())
 }

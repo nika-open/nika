@@ -405,6 +405,12 @@ fn say(notice: &ResumeNotice, label: &str) {
             tasks.len(),
             tasks.join(" · ")
         ),
+        ResumeNotice::StandingGatesAskAgain { tasks } => eprintln!(
+            "nika run: --resume: {} gate(s) a standing consent record decided ask again ({}) · \
+             a record applies only in a fresh run",
+            tasks.len(),
+            tasks.join(" · ")
+        ),
         // ResumeNotice is #[non_exhaustive]: a notice newer than this CLI is
         // still said, never dropped.
         other => eprintln!("nika run: --resume: {other:?}"),

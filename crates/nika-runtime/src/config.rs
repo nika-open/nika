@@ -64,6 +64,11 @@ pub struct RuntimeConfig {
     /// run's teardown moves only what the run created. `None` = nothing
     /// recorded (the teardown then moves nothing it cannot place).
     pub write_origins: Option<std::sync::Arc<nika_builtin::WriteOrigins>>,
+    /// The reads of a run under a standing consent record (spec 10, standing consent (b)):
+    /// the builtin plane judges every read against them, a gate passes on the record only
+    /// while they agree, and the run stops at its next wave boundary once a read after a gate
+    /// found the world the record bound changed. `None` = no record holds this run.
+    pub standing_world: Option<nika_builtin::StandingWorld>,
     /// The host's bound on the provider calls in flight ACROSS its runs
     /// (a resident serving many jobs). Every round-trip this run's
     /// providers send takes one slot first. `None` = only the run's own
@@ -102,6 +107,7 @@ impl RuntimeConfig {
             sandbox_waived: false,
             project_root_fingerprint: None,
             write_origins: None,
+            standing_world: None,
             provider_gate: None,
         }
     }
@@ -114,6 +120,13 @@ impl RuntimeConfig {
         gate: std::sync::Arc<dyn nika_providers::ProviderCallGate>,
     ) -> Self {
         self.provider_gate = Some(gate);
+        self
+    }
+
+    /// Hold the run to a standing consent record's reads (builder).
+    #[must_use]
+    pub fn with_standing_world(mut self, world: nika_builtin::StandingWorld) -> Self {
+        self.standing_world = Some(world);
         self
     }
 

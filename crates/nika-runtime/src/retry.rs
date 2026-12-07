@@ -150,7 +150,8 @@ where
         // Debits PER ATTEMPT — a retry storm is never invisible.
         let error = failed.debit_and_fold(ledger, failed_cost, failed_unpriced);
         // An effect replay veto wins over `on_codes`, after the attempt is debited.
-        let delay = if retry_forbidden || operator_cancelled {
+        // A run a changed world stopped starts no attempt (spec 13 `world_changed`).
+        let delay = if retry_forbidden || operator_cancelled || self.world_stopped() {
             None
         } else {
             self.retry_delay(task, &error, attempt, max_attempts, jitter_key)

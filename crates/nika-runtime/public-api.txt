@@ -356,14 +356,22 @@ pub const nika_runtime::approval::APPROVAL_CODE: &str
 pub const nika_runtime::approval::APPROVAL_MAX_TICKETS_PER_RUN: u32
 pub const nika_runtime::approval::APPROVAL_TTL_SECONDS: u32
 pub mod nika_runtime::child
-pub struct nika_runtime::child::ChildCall
+#[non_exhaustive] pub struct nika_runtime::child::ChildCall
 pub nika_runtime::child::ChildCall::args: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub nika_runtime::child::ChildCall::deadline: core::option::Option<core::time::Duration>
 pub nika_runtime::child::ChildCall::depth: u32
 pub nika_runtime::child::ChildCall::parent_permits: core::option::Option<nika_cap::permits::Permits>
 pub nika_runtime::child::ChildCall::remaining_budget_usd: core::option::Option<f64>
 pub nika_runtime::child::ChildCall::run_facts: nika_runtime::RunFacts
+pub nika_runtime::child::ChildCall::stop: nika_runtime::child::ChildStop
 pub nika_runtime::child::ChildCall::target: alloc::string::String
+impl nika_runtime::child::ChildCall
+pub fn nika_runtime::child::ChildCall::new(target: impl core::convert::Into<alloc::string::String>, args: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, depth: u32) -> Self
+pub fn nika_runtime::child::ChildCall::with_deadline(self, deadline: core::option::Option<core::time::Duration>) -> Self
+pub fn nika_runtime::child::ChildCall::with_parent_permits(self, permits: core::option::Option<nika_cap::permits::Permits>) -> Self
+pub fn nika_runtime::child::ChildCall::with_remaining_budget_usd(self, remaining: core::option::Option<f64>) -> Self
+pub fn nika_runtime::child::ChildCall::with_run_facts(self, facts: nika_runtime::RunFacts) -> Self
+pub fn nika_runtime::child::ChildCall::with_stop(self, stop: nika_runtime::child::ChildStop) -> Self
 impl core::clone::Clone for nika_runtime::child::ChildCall
 pub fn nika_runtime::child::ChildCall::clone(&self) -> nika_runtime::child::ChildCall
 impl core::fmt::Debug for nika_runtime::child::ChildCall
@@ -546,6 +554,49 @@ impl<T> tracing::instrument::Instrument for nika_runtime::child::ChildRunSummary
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::child::ChildRunSummary
 impl<T> typenum::type_operators::Same for nika_runtime::child::ChildRunSummary
 pub type nika_runtime::child::ChildRunSummary::Output = T
+#[non_exhaustive] pub struct nika_runtime::child::ChildStop
+pub nika_runtime::child::ChildStop::run: core::option::Option<nika_types::cancel::CancelCtx>
+pub nika_runtime::child::ChildStop::world: core::option::Option<nika_builtin::standing_world::StandingWorld>
+impl core::clone::Clone for nika_runtime::child::ChildStop
+pub fn nika_runtime::child::ChildStop::clone(&self) -> nika_runtime::child::ChildStop
+impl core::default::Default for nika_runtime::child::ChildStop
+pub fn nika_runtime::child::ChildStop::default() -> nika_runtime::child::ChildStop
+impl core::fmt::Debug for nika_runtime::child::ChildStop
+pub fn nika_runtime::child::ChildStop::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_runtime::child::ChildStop
+impl<T, U> core::convert::Into<U> for nika_runtime::child::ChildStop where U: core::convert::From<T>
+pub fn nika_runtime::child::ChildStop::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::child::ChildStop where U: core::convert::Into<T>
+pub type nika_runtime::child::ChildStop::Error = core::convert::Infallible
+pub fn nika_runtime::child::ChildStop::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::child::ChildStop where U: core::convert::TryFrom<T>
+pub type nika_runtime::child::ChildStop::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::child::ChildStop::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::child::ChildStop where T: core::clone::Clone
+pub type nika_runtime::child::ChildStop::Owned = T
+pub fn nika_runtime::child::ChildStop::clone_into(&self, target: &mut T)
+pub fn nika_runtime::child::ChildStop::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::child::ChildStop where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::child::ChildStop::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::child::ChildStop where T: ?core::marker::Sized
+pub fn nika_runtime::child::ChildStop::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::child::ChildStop where T: ?core::marker::Sized
+pub fn nika_runtime::child::ChildStop::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::child::ChildStop where T: core::clone::Clone
+pub unsafe fn nika_runtime::child::ChildStop::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::child::ChildStop
+pub fn nika_runtime::child::ChildStop::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::child::ChildStop where T: core::clone::Clone
+pub fn nika_runtime::child::ChildStop::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::child::ChildStop where T: 'static
+pub fn nika_runtime::child::ChildStop::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::child::ChildStop where T: ?core::marker::Sized
+pub fn nika_runtime::child::ChildStop::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::child::ChildStop::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::child::ChildStop
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::child::ChildStop
+impl<T> typenum::type_operators::Same for nika_runtime::child::ChildStop
+pub type nika_runtime::child::ChildStop::Output = T
 pub const nika_runtime::child::MAX_RUN_DEPTH: u32
 pub trait nika_runtime::child::ChildRunner: core::marker::Send + core::marker::Sync
 pub fn nika_runtime::child::ChildRunner::run_child<'a>(&'a self, call: nika_runtime::child::ChildCall) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<nika_runtime::child::ChildOutcome, nika_runtime::child::ChildRunRefusal>> + 'a)>>
@@ -726,6 +777,7 @@ pub nika_runtime::config::RuntimeConfig::sandbox_backend: core::option::Option<a
 pub nika_runtime::config::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::config::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::config::RuntimeConfig::sandbox_waived: bool
+pub nika_runtime::config::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::config::RuntimeConfig::wave_parallelism: core::option::Option<core::num::nonzero::NonZeroUsize>
 pub nika_runtime::config::RuntimeConfig::write_origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>
 impl nika_runtime::config::RuntimeConfig
@@ -739,6 +791,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_write_origins(self, origins: alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>) -> Self
 impl core::clone::Clone for nika_runtime::config::RuntimeConfig
 pub fn nika_runtime::config::RuntimeConfig::clone(&self) -> nika_runtime::config::RuntimeConfig
@@ -1869,6 +1922,7 @@ pub nika_runtime::RuntimeConfig::sandbox_backend: core::option::Option<alloc::st
 pub nika_runtime::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::RuntimeConfig::sandbox_waived: bool
+pub nika_runtime::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::RuntimeConfig::wave_parallelism: core::option::Option<core::num::nonzero::NonZeroUsize>
 pub nika_runtime::RuntimeConfig::write_origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>
 impl nika_runtime::config::RuntimeConfig
@@ -1882,6 +1936,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_write_origins(self, origins: alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>) -> Self
 impl core::clone::Clone for nika_runtime::config::RuntimeConfig
 pub fn nika_runtime::config::RuntimeConfig::clone(&self) -> nika_runtime::config::RuntimeConfig

@@ -106,22 +106,30 @@ where
                 Err(err) => return Dispatched::template_err(&note, &RuntimeError::from(err)),
             },
         };
-        let call = crate::child::ChildCall {
-            target: target.value.clone(),
-            args: args.into_iter().collect(),
-            depth: child_depth,
-            remaining_budget_usd: child_budget,
-            deadline,
-            parent_permits: scope.permits().cloned(),
-            // The child serves this run's instant (spec 04 §`run`): the
-            // facts as this run opened with them, at its opening stamp.
-            run_facts: self
-                .run_facts
-                .resolved(nika_types::timestamp::Timestamp::from_unix_ns(
-                    run_start.unix_ns(),
-                ))
-                .told(),
-        };
+        // The child serves this run's instant (spec 04 §`run`): the facts as this run opened
+        // with them, at its opening stamp.
+        let facts = (self.run_facts)
+            .resolved(nika_types::timestamp::Timestamp::from_unix_ns(
+                run_start.unix_ns(),
+            ))
+            .told();
+        let call = crate::child::ChildCall::new(
+            target.value.clone(),
+            args.into_iter().collect(),
+            child_depth,
+        )
+        .with_remaining_budget_usd(child_budget)
+        .with_deadline(deadline)
+        .with_parent_permits(scope.permits().cloned())
+        .with_run_facts(facts)
+        // The child stops with this run: the operator's Stop and a changed world reach it.
+        .with_stop(crate::child::ChildStop {
+            run: self
+                .cancel
+                .as_ref()
+                .map(nika_types::cancel::CancelCtx::child),
+            world: self.config.standing_world.clone(),
+        });
         match nika_runtime_laws::stack::grown(|| runner.run_child(call)).await {
             Ok(out) => Self::settle_child_outcome(&note, &target.value, out, contract),
             Err(refusal) => Dispatched::comp_refusal(&note, &refusal.code, refusal.message),

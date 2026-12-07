@@ -56,6 +56,7 @@ pub(crate) mod net_payload;
 pub(crate) mod net_traverse;
 pub mod permits;
 pub(crate) mod standing_reads;
+mod standing_world;
 pub mod tts;
 pub(crate) mod wire;
 pub mod witness;
@@ -79,6 +80,7 @@ pub use image::ImageKeys;
 pub use live::LiveInspect;
 pub use net_echo::ConnectionEcho;
 pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
+pub use standing_world::{Inventory, ReachRefused, StandingWorld};
 pub use tts::{SpeechFuture, SpeechRunner, SystemSynth, SystemVoice, TtsKeys};
 pub use write_origins::{CreatedFile, WriteOrigin, WriteOrigins};
 
@@ -421,10 +423,12 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
 
     /// Check every judged read of this run against a standing consent record's inventory.
     #[must_use]
-    #[allow(
-        dead_code,
-        reason = "the door that holds a record arrives with the record stores"
-    )]
+    pub fn with_standing_world(self, world: &StandingWorld) -> Self {
+        self.with_standing_reads(Some(Arc::clone(world.reads())))
+    }
+
+    /// [`Self::with_standing_world`] on the reads themselves (the crate's own tests).
+    #[must_use]
     pub(crate) fn with_standing_reads(
         mut self,
         reads: Option<Arc<standing_reads::StandingReads>>,

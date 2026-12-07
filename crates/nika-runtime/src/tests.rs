@@ -52,6 +52,7 @@ mod tool_warning;
 mod transport_receipt;
 mod unread_ready_spend;
 mod usage_split;
+mod world_stop;
 
 /// The F-O1 integrity label for the pre-existing frame tests below —
 /// they exercise the frame surface, not the label: a trusted settle

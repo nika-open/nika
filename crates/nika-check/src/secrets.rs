@@ -57,6 +57,11 @@ pub struct SecretLeak {
     /// secret, so its repair never proposes an `egress:` rule.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carrier: Option<String>,
+    /// The task that received the secret itself, when a record brought it here: `carrier` after
+    /// one record, the first record's task along a longer chain. A keyed fetch there is the call
+    /// a connection repairs.
+    #[serde(skip)]
+    pub(crate) origin: Option<String>,
     /// The first secret this request carries that no `egress:` rule lets reach the sink's host
     /// ([`crate::destination`]): when it is set, a host grant is not the repair.
     #[serde(skip)]
@@ -110,6 +115,10 @@ pub struct SecretEgress {
     /// The task whose captured output carries the secret into this entry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carrier: Option<String>,
+    /// The task that received the secret itself, when a record brought it here (see
+    /// [`SecretLeak`]'s field of the same name).
+    #[serde(skip)]
+    pub(crate) origin: Option<String>,
 }
 
 /// Report every effect-leak from the precomputed flow facts, one row per
@@ -151,6 +160,7 @@ pub(super) fn scan_leaks(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<SecretLeak> 
                     permits,
                 ),
                 carrier: trace.carrier().map(str::to_owned),
+                origin: trace.origin().map(str::to_owned),
                 undecided: destinations.undecided(id),
                 hosts: super::declass::SinkHosts::of(
                     egress_of(wf, &trace.secret),
@@ -220,6 +230,7 @@ fn route_leaks<'f>(
             // A route is refused whatever its `egress:`, so no host is asked about; the record
             // that carried the secret is still named.
             carrier: trace.carrier().map(str::to_owned),
+            origin: trace.origin().map(str::to_owned),
             undecided: None,
             hosts: super::declass::SinkHosts::default(),
         })
@@ -248,8 +259,8 @@ fn route_leaks<'f>(
 #[must_use]
 pub fn secret_route_leaks(wf: &RawWorkflow) -> Vec<SecretLeak> {
     // The check's own wave order: the sweeps find the same leaks in any order,
-    // but on a tie between two paths of one length the flow keeps the first it
-    // meets, so this order names the path the check finding names.
+    // but on a tie between two paths of one kind and one length the flow keeps
+    // the first it meets, so this order names the path the check finding names.
     let (_, waves, _) = crate::dag_facts(wf);
     let flow = super::flow::analyze_flow(wf, &waves);
     wf.tasks
@@ -269,6 +280,7 @@ pub(super) fn scan_egresses(flow: &FlowFacts) -> Vec<SecretEgress> {
             secret: trace.secret.clone(),
             trace: trace.render(),
             carrier: trace.carrier().map(str::to_owned),
+            origin: trace.origin().map(str::to_owned),
         })
         .collect()
 }

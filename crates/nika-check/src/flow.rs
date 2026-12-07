@@ -40,7 +40,8 @@
 //!   its model in the file it saves and in its output, and a file builtin
 //!   names the path it read or wrote.
 //!
-//! Every slot holds one trace PER SECRET, the most direct one found (fewest
+//! Every slot holds one trace PER SECRET, the most direct one found (a chain
+//! that names the secret itself before one a record carried, then the fewest
 //! hops; a tie keeps the trace read first), so a record that carries two
 //! secrets passes both on and each sink judges each of them.
 //!
@@ -118,6 +119,11 @@ pub struct TaintTrace {
     /// a place the author sent the secret, so no `egress:` rule is proposed
     /// for it.
     carrier: Option<Arc<str>>,
+    /// The first task whose record carried the secret: the task that received
+    /// the secret itself (a keyed fetch, an `exec` given the key). It equals
+    /// `carrier` after one record and stays put along a longer chain, so a
+    /// repair can name the call that brought the secret in.
+    origin: Option<Arc<str>>,
 }
 
 impl TaintTrace {
@@ -131,6 +137,7 @@ impl TaintTrace {
             }),
             hops: 0,
             carrier: None,
+            origin: None,
         }
     }
 
@@ -146,6 +153,7 @@ impl TaintTrace {
             // One allocated hop each: the count cannot outgrow memory, let alone `usize`.
             hops: self.hops.saturating_add(1),
             carrier: self.carrier.clone(),
+            origin: self.origin.clone(),
         }
     }
 
@@ -155,12 +163,19 @@ impl TaintTrace {
     fn via_record(&self, task: &Arc<str>, output: &str) -> Self {
         let mut next = self.via(output.to_owned());
         next.carrier = Some(Arc::clone(task));
+        next.origin = Some(Arc::clone(self.origin.as_ref().unwrap_or(task)));
         next
     }
 
     /// The nearest task whose record carried the secret, if any.
     pub(crate) fn carrier(&self) -> Option<&str> {
         self.carrier.as_deref()
+    }
+
+    /// The first task whose record carried the secret, if any: the task that
+    /// received the secret itself.
+    pub(crate) fn origin(&self) -> Option<&str> {
+        self.origin.as_deref()
     }
 
     /// The chain rendered for a diagnostic (`secrets.x → with.t → ...`),
@@ -832,13 +847,21 @@ fn merge_record(records: &mut Records, idx: usize, record: Taints) -> bool {
     moved
 }
 
-/// Keep `trace` when no trace of its secret is held or when it has fewer hops
-/// than the one held. A tie keeps the one held: the first read, in reading
-/// order (references as written, a fold's members as declared), or from an
-/// earlier sweep. Whether it was kept.
+/// Keep `trace` when no trace of its secret is held, when it names the secret
+/// itself and the one held came through a record, or, both alike, when it has
+/// fewer hops. A tie keeps the one held: the first read, in reading order
+/// (references as written, a fold's members as declared), or from an earlier
+/// sweep. Whether it was kept.
 fn keep_most_direct(held: &mut Taints, trace: TaintTrace) -> bool {
     match held.get_mut(trace.secret.as_str()) {
-        Some(kept) if kept.hops <= trace.hops => false,
+        // A chain that names the secret itself beats one a record carried, whatever their
+        // lengths: a task given the secret directly is never read as receiving it from a
+        // record. Between two of a kind, fewer hops wins.
+        Some(kept)
+            if (kept.carrier.is_some(), kept.hops) <= (trace.carrier.is_some(), trace.hops) =>
+        {
+            false
+        }
         Some(kept) => {
             *kept = trace;
             true

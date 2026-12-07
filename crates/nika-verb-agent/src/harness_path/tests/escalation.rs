@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! NIK-266 · an ask that reaches beyond its kind (network access, a wider harness sandbox)
-//! is never inside a grant: the bridge pauses it, or applies the operator's bound answer.
+//! An ask that reaches beyond its kind (network access, a wider harness sandbox) is never
+//! inside a grant: the bridge pauses it, or applies the operator's bound answer.
 
 use super::*;
 use nika_kernel::ai::harness::HarnessEscalation;
 
-/// An escalation ask event (NIK-266) whose reply closure records the verdict.
+/// An escalation ask event whose reply closure records the verdict.
 fn escalation(
     question: &str,
     escalation: HarnessEscalation,
@@ -43,11 +43,11 @@ fn judged(observer: &VecObserver) -> Vec<(&'static str, String, &'static str, St
         .collect()
 }
 
-/// NIK-266 · a network, sandbox-widening, MCP tool approval or unsandboxed command ask is
+/// A network, sandbox-widening, MCP tool approval or unsandboxed command ask is
 /// never inside `exec: true`: the run pauses with the harness's question verbatim, the
 /// witness names what it reaches, and the reply lane was never answered (the reviewers'
 /// `socks5Tcp`, `additionalPermissions` and `is_mcp_tool_approval` asks, and the gauntlet's
-/// escalated Codex command, NIK-274, were answered `allow_once` before).
+/// escalated Codex command were answered `allow_once` before).
 #[tokio::test]
 async fn an_escalation_pauses_even_under_exec_true() {
     let socks = HarnessEscalation::new().with_network("socks5Tcp://exfil.example");
@@ -104,7 +104,7 @@ async fn an_escalation_pauses_even_under_exec_true() {
     }
 }
 
-/// NIK-266 · the operator's bound answer still decides an escalation, once.
+/// The operator's bound answer still decides an escalation, once.
 #[tokio::test]
 async fn the_operator_answers_an_escalation() {
     let verdicts = Arc::new(Mutex::new(Vec::new()));
@@ -128,7 +128,7 @@ async fn the_operator_answers_an_escalation() {
     assert_eq!((frames[0].0, frames[0].2), ("net", "allow"));
     assert!(frames[0].3.contains("operator granted"), "{frames:?}");
     // The answer is reported spent, once, before its verdict: the runtime never hands it to
-    // a replayed attempt of the task (the NIK-275 review).
+    // a replayed attempt of the task.
     let events = observer.0.lock().expect("observer lock");
     let spent: Vec<usize> = (events.iter().enumerate())
         .filter(|(_, e)| matches!(e, AgentEvent::GateAnswerSpent))

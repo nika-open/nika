@@ -14,8 +14,8 @@
 //! - a task `schema:` is the ENGINE's to enforce: the prompt carries it and
 //!   the final message is validated here (`NIKA-464` · wire
 //!   `NIKA-INFER-002` on a miss). A miss gets ONE repair prompt on the
-//!   same session, which still holds the agent's work (`harness_repair`,
-//!   NIK-402); a new session would replay that work, so a retry never
+//!   same session, which still holds the agent's work (`harness_repair`);
+//!   a new session would replay that work, so a retry never
 //!   carries the repair;
 //! - a `tools:` whitelist refuses — the harness runs its OWN tools;
 //!   the enforceable boundary is the permission bridge (B5), and a
@@ -555,7 +555,7 @@ fn noticed(notice: nika_kernel::ai::harness::HarnessNotice) -> AgentEvent {
 /// The delegated session's request: the prompt, the system, the model the lane resolved,
 /// the authored effort — which the session applies through its own option and reads
 /// back before the prompt, or refuses (typed, under the declaration) — the
-/// confinement the workflow's `permits:` require of the session's own mode (NIK-266), and
+/// confinement the workflow's `permits:` require of the session's own mode, and
 /// the task's declared turn limit, which only a seat that is sent it reaches
 /// ([`refuse_unenforceable`]). An undeclared limit sends none: the native loop's default of
 /// 10 turns is the native loop's, never a seat's. The stop the runtime may ask of the turn
@@ -594,7 +594,7 @@ fn session_request(seat: &HarnessSeat, input: &AgentInput) -> HarnessRequest {
     request
 }
 
-/// The most restrictive confinement the declared boundary allows (NIK-266): no
+/// The most restrictive confinement the declared boundary allows: no
 /// `permits.fs.write` grant (an absent block is zero authority, F-O8) holds the
 /// session read-only; a write grant admits a workspace-write mode. Neither ever
 /// admits a mode that approves on its own — the client selects only measured
@@ -722,7 +722,7 @@ async fn store_image(
 }
 
 /// The judged facts of one ask beat, with its question and reply lane (B5): a plain ask's
-/// kind, paths, command and URL; an escalation's (NIK-266) beside the network target and
+/// kind, paths, command and URL; an escalation's beside the network target and
 /// the sandbox widening it asks, which no grant covers. `None` for every other beat.
 fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionReply)> {
     match event {
@@ -998,7 +998,7 @@ mod tests {
     use nika_error::traits::NikaErrorCode as _;
     use nika_kernel::ai::harness::{HarnessEventStream, HarnessOutcome, PermissionReply};
 
-    /// NIK-266 · the bridge's escalation asks (network · sandbox widening).
+    /// The bridge's escalation asks (network · sandbox widening).
     mod escalation;
 
     async fn run_on_harness(
@@ -1342,7 +1342,7 @@ mod tests {
         HarnessSeat::new(Arc::new(backend), "/tmp")
     }
 
-    /// NIK-266 · the declared write grants decide the confinement: no
+    /// The declared write grants decide the confinement: no
     /// `fs.write` (or no permits at all, zero authority) holds the session
     /// read-only; any write grant admits workspace-write — never more.
     #[test]
@@ -1380,7 +1380,7 @@ mod tests {
         }
     }
 
-    /// NIK-266 · the session the verb opens is rooted at the seat (the
+    /// The session the verb opens is rooted at the seat (the
     /// admitted project) and REQUIRES the confinement its permits project —
     /// the old request carried no confinement at all, so the harness kept
     /// whatever self-approving mode it started in.
@@ -1455,7 +1455,7 @@ mod tests {
         assert_eq!(opened, [&session]);
     }
 
-    /// NIK-266 · the confinement the session settled and a client method it
+    /// The confinement the session settled and a client method it
     /// was refused both ride the `permit_checked` witness, BEFORE the outcome.
     #[tokio::test]
     async fn the_session_confinement_and_a_refused_client_call_are_witnessed() {
@@ -1551,7 +1551,7 @@ mod tests {
         assert_eq!(gate_label(&think), "think");
         let bare = HarnessAskFacts::new();
         assert_eq!(gate_label(&bare), "<undeclared>");
-        // NIK-266 · what an ask reaches beyond its kind names the gate first.
+        // What an ask reaches beyond its kind names the gate first.
         let net = HarnessAskFacts::new()
             .with_kind(Some("execute".to_owned()))
             .with_command(vec!["curl".to_owned()])

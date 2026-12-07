@@ -442,6 +442,15 @@ capabilities:
     reachable_by: "nika check F with run.access: { via: antigravity, profile: draw } and no .agents/agents definition named draw"
     proven_by: rust
     issue: 2031
+  # judged by crates/nika-cli-host/src/oracle/codex_project_tests.rs and
+  # crates/nika-cli/src/verbs/check/tests/codex_project.rs
+  - id: check.codex-project-config
+    kind: operator-teaching
+    declared_at: crates/nika-cli-host/src/oracle/codex_project.rs:35
+    shipped_when: "default"
+    reachable_by: "nika check F with run.access: { via: codex } and an agent: task, started in a folder whose repository holds .codex/config.toml"
+    proven_by: rust
+    issue: 2125
   # judged by crates/nika-harness/src/client/image_requests/tests.rs,
   # crates/nika-harness/src/spawn/antigravity_request_tests.rs and
   # crates/nika-runtime-laws/src/secret/image_requests/tests.rs

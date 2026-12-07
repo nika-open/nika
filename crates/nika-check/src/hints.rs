@@ -179,6 +179,8 @@ pub struct Hint {
     /// [`Hint::harness`] — since this crate has no notion of a seat)
     /// · `agent-profile` (composed by the CLI check door from the project's agent
     /// definitions — [`Hint::agent_profile`] — since this crate reads no folder)
+    /// · `codex-project` (composed by the CLI check door from the `.codex` entries on the
+    /// path of the folder a run would start in — [`Hint::codex_project`] — for the same reason)
     /// (additive · agents route on it; the module doc describes each).
     /// The paid-run family ([`PAID_RUN_KINDS`]) is what [`paid_ready`]
     /// reads — never `is_clean`.
@@ -225,6 +227,15 @@ impl Hint {
     #[must_use]
     pub fn agent_profile(advice: String) -> Self {
         hint("agent-profile", "-", advice)
+    }
+
+    /// The `codex-project` hint (#2125): a run started where the check door runs would open
+    /// its Codex seat sessions over ACP there, and the seat refuses a session whose folder, or
+    /// a parent up to the repository root, holds a `.codex` entry. A workflow-level row. The
+    /// CLI check door composes it; the static scan never mints it.
+    #[must_use]
+    pub fn codex_project(advice: String) -> Self {
+        hint("codex-project", "-", advice)
     }
 
     /// The `mcp-pins` hint a door composes from the operator's approval record: an MCP server

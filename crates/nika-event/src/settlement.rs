@@ -148,8 +148,11 @@ pub enum RunCause {
     /// unstarted tasks were cancelled.
     Operator,
     /// The runtime refused the run: before any task ran (no access path · an
-    /// unsatisfied pin · a missing input), or because a guarded file (a
-    /// project file or an MCP state file) changed during the run (NIKA-1713).
+    /// unsatisfied pin · a missing input), because a guarded file (a
+    /// project file or an MCP state file) changed during the run (NIKA-1713),
+    /// or because a read after a gate passed on a standing consent record
+    /// found the world the record bound changed (NIKA-SEC-010
+    /// `approval.world_changed`).
     Refused,
 }
 

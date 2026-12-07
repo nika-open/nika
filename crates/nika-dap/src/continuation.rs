@@ -35,6 +35,10 @@ use crate::resume::{
 const REFUSED_RUN: &str =
     "this run was refused because a guarded file changed · review the change, then start a new run";
 
+/// The refusal of a resume of a run a changed world stopped (spec 10, standing consent (b)).
+const WORLD_CHANGED_RUN: &str = "this run stopped because the world a standing consent record \
+                                 bound changed · review the change, then start a new run";
+
 /// The attestation a run resumed from a journal with no chain carries.
 const UNCHAINED: &str = "the trace carries no tamper-evidence chain (a stream capture or a \
                          pre-0.96 journal) — the records were trusted without verification";
@@ -228,6 +232,12 @@ pub enum ResumeNotice {
         /// The gate tasks.
         tasks: Vec<String>,
     },
+    /// Gates a standing consent record decided in an earlier leg ask again: a record applies
+    /// only in a fresh run (spec 10 (k)).
+    StandingGatesAskAgain {
+        /// The gate tasks.
+        tasks: Vec<String>,
+    },
 }
 
 /// Why a resume does not proceed.
@@ -318,6 +328,11 @@ pub fn continue_from(
     if refused_for_a_changed_guarded_file(&events) {
         return Err(ResumeRefusal::Refused(REFUSED_RUN.to_owned()));
     }
+    // Nor does a run a changed world stopped: its gates passed on a record that no longer
+    // vouches for the world, and continuing it would act on that world.
+    if stopped_for_a_changed_world(&events) {
+        return Err(ResumeRefusal::Refused(WORLD_CHANGED_RUN.to_owned()));
+    }
     // Facts fold only after the trust, project, source and access judgments.
     let run_facts = recorded_facts(&events).map_err(ResumeRefusal::Refused)?;
     let fold = crate::resume::fold_plan(&events);
@@ -333,6 +348,13 @@ pub fn continue_from(
         notice(ResumeNotice::Keyless { count: keyless });
     }
     let mut plan = fold.plan;
+    // A standing consent record applies only in a fresh run (spec 10 (k)): the fold left out
+    // every gate one decided, and they ask again.
+    if !fold.standing_asked.is_empty() {
+        notice(ResumeNotice::StandingGatesAskAgain {
+            tasks: fold.standing_asked,
+        });
+    }
     if unverified.is_some() {
         // A decision is a credential, and the chain that bound it is waived.
         let asked = crate::resume::strip_gate_records(&mut plan, ask.workflow);
@@ -363,6 +385,20 @@ pub fn refused_for_a_changed_guarded_file(events: &[Event]) -> bool {
         settled.state == RunState::Failed
             && settled.cause == RunCause::Refused
             && (settled.error.as_ref()).is_some_and(|error| error.code == changed)
+    })
+}
+
+/// Whether the last terminal frame of `events` settled the run `failed` · `refused` with
+/// `NIKA-SEC-010` `approval.world_changed`: a read after a gate passed on a standing consent
+/// record found the world the record bound changed. Such a run is not continued.
+#[must_use]
+pub fn stopped_for_a_changed_world(events: &[Event]) -> bool {
+    RunSettlement::from_events(events).is_some_and(|settled| {
+        settled.state == RunState::Failed
+            && settled.cause == RunCause::Refused
+            && (settled.error.as_ref()).is_some_and(|error| {
+                error.code == "NIKA-SEC-010" && error.message.contains("approval.world_changed")
+            })
     })
 }
 

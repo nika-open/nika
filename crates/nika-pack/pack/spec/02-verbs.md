@@ -753,23 +753,53 @@ total, in an `agent:` loop's spend or against a cost cap. It stays data:
 an `invoke:` task's output carries it unchanged, and in an `agent:` loop
 the tool result reaches the model unchanged.
 
-An engine that enforces a cost cap MUST refuse a call that reads
-**unpriced**, and only that reading, with the engine's budget refusal, as
-for an unpriced `infer:`:
+An engine that enforces a cost cap MUST refuse, with the engine's budget
+refusal, a call that reads **unpriced**, as for an unpriced `infer:`, and
+a call that reads **priced** whose price the cap cannot admit, as for a
+draw ([§Harness images](#harness-images--images-normative)):
 
 - a literal `invoke:` of a tool that reads unpriced refuses the run
-  before any task runs;
-- a call an `agent:` loop makes that reads unpriced is refused before
-  its request is sent, and nothing is sent. The refusal fails the task
-  with `NIKA-AGENT-008`, a `budget_error` (`failure` · `verb_error`), as
-  an `agent:` loop whose budget runs out does, the last assistant message
-  preserved at `error.details.partial_output`: a cost cap is never fed
-  back to the model as a tool error.
+  before any task runs. A literal `invoke:` whose price the cap cannot
+  admit when its turn comes is not sent: the task fails with the
+  engine's budget refusal, a `budget_error` (`failure` · `verb_error`),
+  and the run stops as when its spend reaches the cap: a task not yet
+  started settles `cancelled` (`budget`), and work in flight completes
+  and is counted ([13](./13-outcomes.md));
+- a call an `agent:` loop makes that reads unpriced, or whose price the
+  cap cannot admit, is refused before its request is sent, and nothing
+  is sent. The refusal fails the task with `NIKA-AGENT-008`, a
+  `budget_error` (`failure` · `verb_error`), as an `agent:` loop whose
+  budget runs out does, the last assistant message preserved at
+  `error.details.partial_output`: a cost cap is never fed back to the
+  model as a tool error.
 
-A **local** call and a **declared free** call are admitted under a cap,
-and a local call counts unpriced, as a local model does. The price data
+Each request, a retried one included, is judged before it is sent. A
+**local** call and a **declared free** call are admitted under a cap,
+and a local call counts unpriced, as a local model does. How a cap counts
+what it leaves while calls are in flight is engine data. The price data
 is engine data, not language surface, as every rate is
 ([07 §the spend-honesty law](./07-conformance.md#the-spend-honesty-law--normative--cost-and-energy-alike)).
+
+**What the record of a call says** (additive). The terminal frame of an
+`invoke:` task that calls an `mcp:` tool carries the call's spend under
+its reading, as fields of the frame beside its `output`, never read from
+the output. A **priced** call carries `cost_usd`, its price per call
+times the requests sent, a retried one included, and a **declared free**
+call carries `cost_usd: 0`, a proven zero. Either carries three markers:
+`cost_basis: catalog_price_x_calls`, the origin of the figure;
+`cost_as_of`, the date the price was read from its source (`YYYY-MM-DD`);
+and `mcp_catalog`, the id of the catalog entry the server is bound to. A
+**local** call carries `cost_unpriced: local_tool` and an **unpriced**
+call `cost_unpriced: missing_catalog_price`, with no `cost_usd` and none
+of the three markers: absent, never zero. A call none of whose
+requests was sent carries no spend field. A run's cost total keys the
+spend by the call's tool, `mcp:<server>/<tool>` as the workflow writes
+it, in `cost_by_source` ([17](./17-trace.md)). The priced and declared
+free calls an `agent:` loop makes join the task's spend on its terminal
+frame, as a draw's do. A local or unpriced call an `agent:` loop makes
+leaves the task's spend unpriced, its frame naming `cost_unpriced`
+(`missing_catalog_price` before `local_tool`); an `agent:` frame carries
+none of the three markers.
 *(Measured residual, 2026-12-03 · `nika 0.126.1` — the reference engine
 gives no MCP call a reading: it prices none and names no local tool. It
 counts the top-level `cost_usd` of any tool's output as spend, an MCP
@@ -910,7 +940,7 @@ Do not confuse this loop intrinsic with parent→child composition
   recover the partial explicitly via `on_error:` if it is acceptable).
 - Case 3 (`max_tokens_total` exhausted) → same shape · `NIKA-AGENT-002`.
 - A final response (case 1) that the provider cut at the turn's output cap (`max_tokens`) is not a completion → same shape · `NIKA-AGENT-006` · the cut message at `error.details.partial_output` (the rule of `NIKA-INFER-005`).
-- A cost cap that refuses an unpriced `mcp:` call the loop makes → same shape · `NIKA-AGENT-008` · nothing is sent ([§the cost of an MCP call](#the-cost-of-an-mcp-call-normative)).
+- A cost cap that refuses an `mcp:` call the loop makes, one that reads unpriced or whose price the cap cannot admit → same shape · `NIKA-AGENT-008` · nothing is sent ([§the cost of an MCP call](#the-cost-of-an-mcp-call-normative)).
 
 **Tool-call errors inside the loop are fed back, not fatal** · a failing tool
 call returns its typed error to the MODEL as the tool result (the standard
@@ -919,7 +949,8 @@ continues against its budgets. Two exceptions **fail the task
 immediately** · a `security_error` (whitelist violation `NIKA-SEC-002` ·
 blocklist · a `draw:` reference outside `permits.fs.read`, `NIKA-SEC-004`):
 security boundaries are not negotiation material for a model; and a cost
-cap's refusal of an unpriced `mcp:` call, or of a `draw:` call that reads
+cap's refusal of an `mcp:` call that reads unpriced or whose price the
+cap cannot admit, or of a `draw:` call that reads
 unpriced or that the cap cannot admit (`NIKA-AGENT-008` · `budget_error` ·
 [§the cost of an MCP call](#the-cost-of-an-mcp-call-normative) ·
 [§Harness images](#harness-images--images-normative)).

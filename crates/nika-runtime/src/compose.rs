@@ -859,8 +859,14 @@ pub fn production_runtime_with_emitter(
     // File builtins enforce permits.fs (NIKA-SEC-004). Same Arc as runtime.
     let inspect = Arc::new(LiveInspect::new());
     let root = sandbox_root.clone();
+    let plane = builtin_plane(root, Arc::clone(&http), &seams, emitter, &inspect, caps.fs);
+    // A run held to a standing consent record: every builtin read is judged against it.
+    let plane = match &runtime_config.standing_world {
+        Some(world) => plane.with_standing_world(world),
+        None => plane,
+    };
     let dispatcher: Arc<ProdDispatcher> = Arc::new(
-        builtin_plane(root, Arc::clone(&http), &seams, emitter, &inspect, caps.fs)
+        plane
             // Images use fixed provider endpoints and their 600s transport ceiling;
             // the fetch idle guard is unsuitable. Resolve keys only at this boundary.
             .with_image_plane(Arc::clone(&provider_http), image_keys_from_env())

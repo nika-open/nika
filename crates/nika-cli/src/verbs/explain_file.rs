@@ -304,6 +304,9 @@ struct FailedRun {
     /// The run was refused because a guarded file changed while it ran (`NIKA-1713`): it does
     /// not resume, and a new run starts once the change is reviewed.
     refused: bool,
+    /// The run stopped because the world a standing consent record bound changed
+    /// (`NIKA-SEC-010` · `approval.world_changed`): it does not resume either.
+    world_changed: bool,
     /// The tamper-evidence verdict over the raw journal.
     chain: ChainNote,
 }
@@ -314,8 +317,9 @@ impl FailedRun {
     /// a parallel parser.
     fn fold(dir: &Path, name: &str, raw: &str, events: &[Event]) -> Self {
         let refused = nika_dap::continuation::refused_for_a_changed_guarded_file(events);
+        let world_changed = nika_dap::continuation::stopped_for_a_changed_world(events);
         // A refused run's verdict is the run's, named on its terminal frame, never a task's.
-        let failed = if refused {
+        let failed = if refused || world_changed {
             None
         } else {
             events
@@ -334,7 +338,8 @@ impl FailedRun {
                     .and_then(|e| str_field(e, "detail"))
             })
             .map(str::to_owned);
-        let resumable = !refused && !nika_dap::resume::fold_plan(events).plan.is_empty();
+        let resumable =
+            !refused && !world_changed && !nika_dap::resume::fold_plan(events).plan.is_empty();
         let chain = match nika_dap::chain::walk(raw) {
             nika_dap::chain::Verdict::Intact { .. } => ChainNote::Intact,
             nika_dap::chain::Verdict::Broken { .. } => ChainNote::Broken,
@@ -346,6 +351,7 @@ impl FailedRun {
             cause,
             resumable,
             refused,
+            world_changed,
             chain,
         }
     }
@@ -494,6 +500,11 @@ fn recovery_section(s: &mut String, path: &str, failure: &FailedRun) {
         let _ = writeln!(
             s,
             "  start    nika run {path}   # a guarded file changed: review the change, then start a new run"
+        );
+    } else if failure.world_changed {
+        let _ = writeln!(
+            s,
+            "  start    nika run {path}   # the world a standing consent record bound changed: review the change, then start a new run"
         );
     } else if failure.resumable {
         let _ = writeln!(

@@ -203,6 +203,15 @@ where
         // anything renders, journaled like any cleanup failure.
         let routes = super::SecretRoutes::of(wf);
         for (index, cleanup) in cleanups {
+            // A run a changed world stopped starts no unwind (spec 03 §unwind, guarantee 1's
+            // exception): the task settles cancelled · world_changed at the wave boundary.
+            if let Some(why) = self.world_changed() {
+                Self::journal_cleanup_kept(witness, index, &why);
+                if let Ok(mut kept) = self.unwinds_kept.lock() {
+                    kept.insert(cleanup.id.value.clone());
+                }
+                continue;
+            }
             if let Some(refused) = routes.refusal(&cleanup.id.value) {
                 Self::journal_cleanup_failure(witness, index, refused);
                 continue;
@@ -374,6 +383,20 @@ where
     /// at the permit/sandbox boundary (NIKA-SEC-004) lands here with
     /// its code — no longer pixel-identical to a dead trigger. Successful
     /// dispatch carries its own explicit outcome witness above.
+    /// An unwind a changed world kept from starting: journaled beside a failed cleanup, the
+    /// task itself settling `cancelled` · `world_changed` at the wave boundary.
+    fn journal_cleanup_kept(witness: &crate::witness::PermitWitness, index: usize, why: &str) {
+        witness.record(
+            "on_finally",
+            format!("cleanup #{index}"),
+            "skipped",
+            format!(
+                "cleanup not started — the world a standing consent record bound changed, and \
+                 no unwind starts after that (spec 03 §unwind guarantee 1) · {why}"
+            ),
+        );
+    }
+
     fn journal_cleanup_failure(
         witness: &crate::witness::PermitWitness,
         index: usize,

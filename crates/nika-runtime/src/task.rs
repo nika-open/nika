@@ -433,6 +433,10 @@ where
             )
             .await
         };
+        // A run a changed world stopped: a started task the stop refused or stopped fails.
+        if let Some(why) = self.world_changed() {
+            crate::world_stop::settle_under_the_stop(&mut settle, &why);
+        }
         // F-P4 · the ask RESOLVED (or not) — the attestation assembles
         // here and the settle spine journals it (`approval_decided`).
         let approval = self
@@ -706,7 +710,7 @@ where
         };
         let ran = RanTask {
             note: if matches!(&result, RunResult::OperatorCancelled(_)) {
-                "for_each · cancelled by the operator".to_owned()
+                crate::world_stop::fan_out_stop_note(self.world_stopped())
             } else {
                 fan_out::fan_note(
                     total,
@@ -922,6 +926,10 @@ where
                 let mut failed_cost: Option<f64> = None;
                 let mut failed_unpriced: Option<nika_types::cost::UnpricedReason> = None;
                 loop {
+                    let spent = (failed_cost, failed_unpriced); // a changed world: no attempt
+                    if let Some(stopped) = self.stopped_before(attempt, &mut retries, spent) {
+                        return Err(retain_failed_calls(stopped, &failed_calls));
+                    }
                     let dispatched = self
                         .dispatch(
                             &task.action,
@@ -967,15 +975,39 @@ where
                     }
                 }
             });
-
             self.race_budget(attempts, budget, (&stopped, &seat_stop))
                 .await
         };
+        let parts = (note, retries, agent_buffer, attempt_marks);
+        self.attempts_settled((task, scope), outcome, parts, started, witness)
+    }
+
+    /// The task's record once its attempts settled (split out of `attempt_loop` at the 100-line
+    /// ratchet): its note, retries, agent events and time, read once the attempts settled, so a
+    /// stop during them keeps the failure from `on_error`.
+    fn attempts_settled(
+        &self,
+        (task, scope): (&RawTask, &Scope<'_>),
+        outcome: Result<DispatchOk, FailedOutcome>,
+        (note, retries, agent_buffer, attempt_marks): (
+            String,
+            Vec<RetryStamp>,
+            crate::agent_events::BufferingObserver,
+            Vec<usize>,
+        ),
+        started: std::time::Instant,
+        witness: &PermitWitness,
+    ) -> RanTask {
         let duration_ms = self.since_ms(started);
         let note = attempt_note(note, &task.action);
         let agent_events = stamp_attempts(agent_buffer.into_events(), &attempt_marks);
         let attempts = (note, retries, agent_events, duration_ms);
-        settled_task((task, scope), outcome, attempts, witness.take())
+        settled_task(
+            (task, scope, self.world_stopped()),
+            outcome,
+            attempts,
+            witness.take(),
+        )
     }
 
     /// Race the attempt future against the task's ONE `timeout:` budget
@@ -1086,7 +1118,7 @@ fn attempt_note(mut note: String, action: &RawAction) -> String {
 /// ratchet): the outcome folded into its result, evidence and usage, beside the attempts' note,
 /// retries, agent events and time, and the permit decisions they took.
 fn settled_task(
-    (task, scope): (&RawTask, &Scope<'_>),
+    (task, scope, stopped): (&RawTask, &Scope<'_>, bool),
     outcome: Result<DispatchOk, FailedOutcome>,
     (note, retries, agent_events, duration_ms): (
         String,
@@ -1096,7 +1128,7 @@ fn settled_task(
     ),
     decisions: Vec<crate::witness::PermitDecision>,
 ) -> RanTask {
-    let (result, evidence, usage) = dispatch_result(task, scope, outcome);
+    let (result, evidence, usage) = dispatch_result((task, scope), outcome, stopped);
     RanTask {
         note,
         retries,
@@ -1471,9 +1503,9 @@ fn eval_gate(gate: &WhenGate, scope: &Scope<'_>) -> Result<bool, RuntimeError> {
 /// finding (never a warn), and a post-gate verb failure keeps the passed
 /// gate's attestation.
 fn dispatch_result(
-    task: &RawTask,
-    scope: &Scope<'_>,
+    (task, scope): (&RawTask, &Scope<'_>),
     outcome: Result<DispatchOk, FailedOutcome>,
+    stopped: bool,
 ) -> (
     RunResult,
     Option<crate::dispatch::commit::CommitEvidence>,
@@ -1518,6 +1550,15 @@ fn dispatch_result(
             model: cost_source,
             access,
         },
+        // A run a changed world stopped: neither `on_error` nor `retry:` applies to a verb the
+        // stop stopped, or the read or the stop refused (spec 13 `world_changed`). Any other
+        // failure of a task in flight keeps its own armor.
+        Err(failed) if stopped && failed.operator_cancelled => {
+            RunResult::OperatorCancelled(Box::new(failed))
+        }
+        Err(failed) if stopped && crate::world_stop::is_world_refusal(&failed.record) => {
+            crate::world_stop::failed_without_armor(failed)
+        }
         Err(failed) => apply_on_error(task, scope, failed),
     };
     (result, evidence, usage)

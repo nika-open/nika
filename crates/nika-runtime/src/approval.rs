@@ -1307,7 +1307,13 @@ where
             (Some(standing), None, false)
                 if mode == "confirm" && task.for_each.is_none() && !self.is_resumed_run() =>
             {
-                standing.hit(step, &shown_hash)
+                // A record applies only while every read so far agreed with its inventory: a
+                // difference before this gate drops it, and the gate asks. Offering the record
+                // to the gate passes it, so a difference found later stops the run.
+                standing.hit(step, &shown_hash).filter(|_| {
+                    (self.config.standing_world.as_ref())
+                        .is_none_or(nika_builtin::StandingWorld::try_pass)
+                })
             }
             _ => None,
         };

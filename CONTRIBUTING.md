@@ -142,7 +142,12 @@ Before modifying any crate, know these:
 - **L5** binary: `nika` (≤ 500 LOC composition root · the `nika` bin target is already born in L4's `nika-cli`; L5 will own it, never rename it · ADR-135).
 
 Strict **downward** dependencies only. No upward imports.
-Enforced by `scripts/ci/check-layering.sh` + `cargo-deny`.
+Enforced by the `Layer discipline` workflow (`.github/workflows/layering.yml`)
+on every pull request that touches a manifest: `scripts/ci/check-layering.sh`
+refuses an upward edge, `scripts/hygiene/check-layer-deps.sh` refuses a
+third-party dep banned at the crate's layer, and both are proven to go red by
+`scripts/hygiene/tests/layer-discipline.test.sh` in the same job. `cargo-deny`
+keeps its own tokio and reqwest bans on the dependency graph.
 
 Forward-compat is non-negotiable. Public API surface is protected by
 `cargo public-api` + `cargo semver-checks` + `cargo deny` +

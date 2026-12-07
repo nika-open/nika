@@ -1,0 +1,56 @@
+name: Layer discipline
+
+# Two hygiene vectors decide whether a crate may depend on another crate
+# (21, check-layering) and whether a layer may pull a third-party crate at
+# all (33, check-layer-deps). Until this job existed both ran only in the
+# nightly dashboard, which opens an issue the morning after: a pull request
+# from a fork, or from anyone who never installed the pre-push hook, met no
+# layer check at all and could merge an upward edge green (NIK-588).
+#
+# Both scripts read [workspace.metadata.diamond] from the root Cargo.toml, so
+# a crate that adds an edge must touch a manifest: the paths filter follows
+# the files the scripts actually read. Source files change nothing here.
+#
+# Security note: no `run:` step expands an expression, so no input is
+# interpolated into a shell. The job needs neither cargo nor the network,
+# both gates read manifests only.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'scripts/ci/check-layering.sh'
+      - 'scripts/hygiene/check-layer-deps.sh'
+      - 'scripts/hygiene/tests/layer-discipline.test.sh'
+      - '.github/workflows/layering.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: layering-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  layers:
+    name: upward edges and per-layer bans
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Downward-only dependency flow
+        run: bash scripts/ci/check-layering.sh
+
+      - name: Per-layer third-party bans
+        run: bash scripts/hygiene/check-layer-deps.sh
+
+      # A guard nobody has seen fail is decoration. The mutation proof seeds
+      # an upward edge, a banned dep and an emptied metadata harvest, and
+      # fails if either gate stops catching them. It runs here so a green
+      # layer job never means "the scripts exit 0 for another reason".
+      - name: The two gates are proven to go red
+        run: bash scripts/hygiene/tests/layer-discipline.test.sh

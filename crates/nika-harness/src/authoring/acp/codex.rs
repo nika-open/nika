@@ -420,15 +420,16 @@ fn is_home(dir: &Path, entry: &Path, link: bool, home: &Path) -> bool {
                 .is_some_and(|parent| resolved(dir) == Some(parent)))
 }
 
-/// [`project_entries`] for the adapter environment `env`, judged: a session that would see a
-/// project configuration does not open, and neither does one whose directory holds `..`,
-/// which the walk could not judge as Codex reads it. The Codex home is not counted only when
-/// the environment names it as an absolute path.
+/// The `.codex` entries a session opened in `cwd` would see (`project_entries`), judged for the
+/// adapter environment `env`: a session that would see a project configuration does not open,
+/// and neither does one whose directory holds `..`, which the walk could not judge as Codex
+/// reads it. The Codex home is not counted only when the environment names it as an absolute
+/// path.
 ///
 /// # Errors
 /// The entries the session would see, each named, and that Codex would apply them; or the
 /// directory holds `..`.
-pub(crate) fn project_config(cwd: &Path, env: &BTreeMap<String, String>) -> Result<(), String> {
+pub fn project_config(cwd: &Path, env: &BTreeMap<String, String>) -> Result<(), String> {
     let absolute = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     if (absolute.components()).any(|part| part == std::path::Component::ParentDir) {
         return Err(format!(
@@ -448,9 +449,11 @@ pub(crate) fn project_config(cwd: &Path, env: &BTreeMap<String, String>) -> Resu
     let named: Vec<String> = found.iter().map(Entry::named).collect();
     Err(format!(
         "Codex would apply the project configuration {} to this session: codex-acp trusts the \
-         session's directory, and Codex reads the `.codex` entry of that directory and of each \
-         parent up to the repository root; no session was opened; no fallback (move the entry \
-         out of the project, or run the task from a directory that has none)",
+         directory the session opens in (for `nika run`, the one it started in), and Codex \
+         reads the `.codex` entry of that directory and of each parent up to the repository \
+         root; no session was opened; no fallback (move the entry out of the project, or start \
+         `nika run` in a directory outside this repository; the session then works in that \
+         directory)",
         named.join(" · ")
     ))
 }

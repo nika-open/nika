@@ -299,7 +299,8 @@ pub struct Verdict {
     pub drift: Vec<String>,
     /// What the permits boundary covers, and does not, on each `agent:` task the plan seats
     /// on a harness (NIK-266) — advisory `harness` hints beside the report's own. A door that
-    /// reads the project adds the `agent-profile` hint here ([`agent_profile_hint`], #2031).
+    /// reads the project adds the `agent-profile` hint ([`agent_profile_hint`], #2031) and the
+    /// `codex-project` hint ([`codex_project_hint`], #2125) here.
     pub harness: Vec<nika_check::Hint>,
     /// What was judged with the filesystem.
     pub judged: Judged,
@@ -1732,6 +1733,13 @@ pub use agent_profile::agent_profile_hint;
 
 #[cfg(test)]
 mod agent_profile_tests;
+
+/// A run whose Codex seat sessions the project's `.codex` entries would refuse (#2125).
+mod codex_project;
+pub use codex_project::codex_project_hint;
+
+#[cfg(test)]
+mod codex_project_tests;
 
 /// What a seat cannot honour, judged from its declared capabilities (D2).
 mod seat_fields;

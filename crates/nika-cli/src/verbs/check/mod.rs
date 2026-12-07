@@ -463,6 +463,11 @@ fn run_source_with_profile_and_slots(
         .then(|| nika_cli_host::source::execution_project(path).ok())
         .flatten()
         .map(|(_, _, project)| project);
+    // `nika run` opens its seat sessions in the folder it starts in: a run started here is the
+    // one the `codex-project` hint (#2125) judges.
+    let launch = (path != "-")
+        .then(std::env::current_dir)
+        .and_then(Result::ok);
     let out = match render_checked_with_profile(
         source.source(),
         path,
@@ -474,7 +479,7 @@ fn run_source_with_profile_and_slots(
         native_strict,
         profile,
         access_pin,
-        project.as_deref(),
+        (project.as_deref(), launch.as_deref()),
         theme,
     ) {
         Ok(out) => out,
@@ -512,7 +517,7 @@ pub(crate) fn run_admitted_pair(
         false,
         Profile::Advisory,
         None,
-        None,
+        (None, None),
         theme,
     ) {
         Ok(out) => out,
@@ -637,15 +642,17 @@ fn snapshot_project(path: &str) -> Result<(nika_fs::OwnedDir, std::path::PathBuf
 /// rung, the frozen plan under `access_pin`, the layered verdicts, the
 /// grade and the drift rows — this verb only renders them.
 ///
-/// `project` is the folder a door that names the file may read (`nika check`): a declared
-/// Antigravity profile no definition there carries is the `agent-profile` hint (#2031). A door
-/// that renders admitted bytes passes `None` and reopens nothing.
+/// `folders` are the folders a door that names the file may read (`nika check`): in the project,
+/// a declared Antigravity profile no definition there carries is the `agent-profile` hint
+/// (#2031); in the folder a run would start in, a `.codex` entry the Codex seat would refuse is
+/// the `codex-project` hint (#2125). A door that renders admitted bytes passes `None` for both
+/// and reopens nothing.
 fn fold_verdicts(
     wf: &nika_schema::raw::RawWorkflow,
     report: &CheckReport,
     skills: &nika_schema::ResolvedSkills,
     access_pin: Option<&str>,
-    project: Option<&std::path::Path>,
+    (project, launch): (Option<&std::path::Path>, Option<&std::path::Path>),
 ) -> nika_cli_host::oracle::Verdict {
     let mut verdict = nika_cli_host::oracle::judge(
         wf,
@@ -658,6 +665,10 @@ fn fold_verdicts(
         (verdict.harness).extend(nika_cli_host::oracle::agent_profile_hint(
             wf, project, access_pin,
         ));
+    }
+    if let Some(launch) = launch {
+        let hint = nika_cli_host::oracle::codex_project_hint(wf, report, &verdict.plan, launch);
+        (verdict.harness).extend(hint);
     }
     verdict
 }
@@ -708,12 +719,12 @@ fn render_checked_with_profile(
     native_strict: bool,
     profile: Profile,
     access_pin: Option<&str>,
-    project: Option<&std::path::Path>,
+    folders: (Option<&std::path::Path>, Option<&std::path::Path>),
     theme: Theme,
 ) -> Result<VerbOutput, nika_vocab::project::ProjectError> {
     let ambient = budget::from_cwd()?;
     let lanes = nika_cli_host::oracle::Lanes::new(native_strict, profile == Profile::Operational);
-    let verdict = fold_verdicts(wf, report, skills, access_pin, project);
+    let verdict = fold_verdicts(wf, report, skills, access_pin, folders);
     // The risk grade (P0-6): a pure projection — advisory by default;
     // `--profile operational` gates on it and on ACCESS READY (ADR-123).
     // The lane rows are typed ONCE: the footers below and the machine

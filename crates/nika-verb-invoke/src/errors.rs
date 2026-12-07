@@ -70,6 +70,8 @@ pub enum VerbInvokeError {
     /// (`tasks.X.error.details`). A separate variant keeps that one's fields
     /// source-compatible; read the details with [`Self::details`], or with
     /// [`Self::details_of`] through the engine's `&dyn NikaErrorCode` seam.
+    /// A refusal its tool judged before the request left rides it too, for
+    /// that word ([`Self::never_sent`]), with no details.
     #[error("tool `{tool}` reported an error: {content_tail}")]
     #[diagnostic(code(nika::verb::invoke_tool_reported_error))]
     #[non_exhaustive]
@@ -79,7 +81,8 @@ pub enum VerbInvokeError {
         /// Tail of the tool's error content (capped).
         content_tail: String,
         /// The tool's own failure metadata: its spec code, its retry class
-        /// and its typed details (present on this variant by construction).
+        /// and its typed details, or its word that the call never left (at
+        /// least one of the two present on this variant by construction).
         meta: ToolErrorMeta,
     },
 }
@@ -116,14 +119,15 @@ impl VerbInvokeError {
     }
 
     /// Build the tool-reported error from the tool's whole failure metadata:
-    /// the detailed variant when the tool surfaced typed details, else the
-    /// coded report exactly as before.
+    /// the detailed variant when the tool surfaced typed details or said the
+    /// call never left ([`ToolErrorMeta::not_sent`]), else the coded report
+    /// exactly as before.
     pub(crate) fn tool_reported_meta(
         tool: impl Into<String>,
         content: &str,
         meta: ToolErrorMeta,
     ) -> Self {
-        if meta.details.is_none() {
+        if meta.details.is_none() && !meta.not_sent {
             return Self::tool_reported_coded(tool, content, meta.spec_code, meta.transient);
         }
         Self::ToolReportedDetailed {
@@ -144,18 +148,24 @@ impl VerbInvokeError {
 
     /// Whether this failed call certainly reached no tool: its id did not
     /// resolve ([`Self::UnresolvableTool`] · an `mcp:` server the registry
-    /// does not name), or the run stopped it before it was sent (its typed
-    /// stopped call says `not_sent`). An `mcp:` call's reading counts nothing
-    /// for such a call. A refusal a tool reports only by its code (an
-    /// unapproved tool, a pin that drifted, an unreadable registry) is not
-    /// told apart here.
+    /// does not name), its tool refused it before its request was written
+    /// ([`ToolErrorMeta::not_sent`] · an MCP server not approved, tools that
+    /// drifted from their pins), or the run stopped it before it was sent
+    /// (its typed stopped call says `not_sent`). An `mcp:` call's reading
+    /// counts nothing for such a call. A refusal a tool reports only by its
+    /// code, without that word, is not told apart here.
     #[must_use]
     pub fn never_sent(&self) -> bool {
-        matches!(self, Self::UnresolvableTool { .. })
-            || self
-                .details()
-                .and_then(|details| details.stopped_call.as_deref())
-                .is_some_and(|call| call.outcome == StopOutcome::NotSent)
+        match self {
+            Self::UnresolvableTool { .. } => true,
+            Self::ToolReportedDetailed { meta, .. } => {
+                meta.not_sent
+                    || (meta.details.as_ref())
+                        .and_then(|details| details.stopped_call.as_deref())
+                        .is_some_and(|call| call.outcome == StopOutcome::NotSent)
+            }
+            Self::ToolReportedError { .. } | Self::Dispatch { .. } => false,
+        }
     }
 
     /// [`Self::details`] through the engine's verb-agnostic seam: the runtime
@@ -364,9 +374,10 @@ mod tests {
         assert!(!uncoded.is_transient());
     }
 
-    /// A call certainly reached no tool when its id did not resolve or the
-    /// run stopped it before it was sent; a call stopped once sent, a coded
-    /// refusal and a dispatch failure may have, as far as the engine knows.
+    /// A call certainly reached no tool when its id did not resolve, its tool
+    /// refused it before its request was written, or the run stopped it
+    /// before it was sent; a call stopped once sent, a coded refusal without
+    /// that word and a dispatch failure may have, as far as the engine knows.
     #[test]
     fn a_never_sent_call_is_an_unresolved_or_unsent_one() {
         use nika_kernel::tool_executor::{ToolCall, ToolResult};
@@ -395,6 +406,32 @@ mod tests {
             !unapproved.never_sent(),
             "a coded refusal is not told apart"
         );
+        // The same refusal, its tool saying it never left: unsent, with its
+        // code, retry class and message unchanged, and no details to keep.
+        for (code, transient) in [("NIKA-MCP-006", false), ("NIKA-MCP-003", true)] {
+            let refused = VerbInvokeError::tool_reported_meta(
+                "mcp:s/t",
+                "not approved",
+                ToolErrorMeta::new(Some(code.to_owned()), transient).with_not_sent(),
+            );
+            let coded = VerbInvokeError::tool_reported_coded(
+                "mcp:s/t",
+                "not approved",
+                Some(code.to_owned()),
+                transient,
+            );
+            assert!(refused.never_sent(), "{code}");
+            assert_eq!(
+                (
+                    refused.spec_code(),
+                    refused.is_transient(),
+                    refused.to_string()
+                ),
+                (coded.spec_code(), coded.is_transient(), coded.to_string()),
+                "{code}"
+            );
+            assert_eq!(refused.details(), None, "{code}");
+        }
         let dispatch = VerbInvokeError::Dispatch {
             source: ToolExecError::NotAvailable {
                 reason: "down".to_owned(),

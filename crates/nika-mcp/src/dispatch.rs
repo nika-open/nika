@@ -21,6 +21,9 @@
 //!    (`NIKA-MCP-002`); a dead pipe drops the session so the next call
 //!    reconnects and re-verifies.
 //!
+//! Every refusal before step 4 says the call never left (`refusals`): its
+//! reading counts nothing.
+//!
 //! One session per server is kept for the run: the spawn (or the HTTP
 //! handshake) + verify cost is paid once, and every call after the first is
 //! one request on the open session. Calls to one server wait their turn on
@@ -61,6 +64,9 @@ use crate::pin::{PINS_PATH, PinError, PinStore, Verify};
 use crate::reading::McpPrices;
 use crate::remote::McpRunContext;
 use crate::session::{CallOutcome, McpConnectDyn, McpSessionDyn, StdioConnector};
+
+mod refusals;
+use refusals::{refusal, unsent_refusal};
 
 /// How long the end of a run waits for a call still holding a server's
 /// session (a stopped call sending its cancel). Past it, that session is
@@ -351,7 +357,7 @@ impl McpToolPlane {
         };
         let world = match self.world() {
             Ok(world) => world,
-            Err(err) => return Ok(refusal(&id, err, false)),
+            Err(err) => return Ok(unsent_refusal(&id, err, false)),
         };
         let Some(config) = world.servers.iter().find(|c| c.name == server) else {
             return Err(not_found());
@@ -369,7 +375,7 @@ impl McpToolPlane {
                 tool: tool.to_owned(),
                 pinned,
             };
-            return Ok(refusal(&id, &err, false));
+            return Ok(unsent_refusal(&id, &err, false));
         }
         if let Some(why) = world.approvals.refusal(server) {
             let err = PinError::Unrecorded {
@@ -377,7 +383,7 @@ impl McpToolPlane {
                 tool: tool.to_owned(),
                 why,
             };
-            return Ok(refusal(&id, &err, false));
+            return Ok(unsent_refusal(&id, &err, false));
         }
         let slot = self.slot(server);
         let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -405,7 +411,7 @@ impl McpToolPlane {
                 }
                 Err(err) => {
                     let transient = config.url.is_some() && err.is_transient();
-                    return Ok(refusal(&id, &err, transient));
+                    return Ok(unsent_refusal(&id, &err, transient));
                 }
             }
         }
@@ -641,14 +647,6 @@ fn split_ref(name: &str) -> Option<(&str, &str)> {
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
 }
 
-/// A refusal as the tool's OWN error result: the message is the error's
-/// Display (one voice · `NIKA-MCP-*` in brackets), the metadata carries the
-/// code so `on_codes:` filters on it and the retry class.
-fn refusal(id: &str, err: &PinError, transient: bool) -> ToolResult {
-    ToolResult::error(id, err.to_string())
-        .with_error_meta(ToolErrorMeta::new(err.code().map(str::to_owned), transient))
-}
-
 /// The tool's answer onto the kernel result: text on `content`, the typed
 /// value on `structured`, an MCP `isError` as a coded tool failure, a call
 /// the run stopped as [`ToolResult::stopped`].
@@ -684,6 +682,7 @@ mod tests {
 
     mod binding;
     mod readings;
+    mod unsent;
 
     /// A scripted server: what `tools/list` serves, what `tools/call`
     /// answers, and a log of every call — no subprocess.

@@ -575,10 +575,12 @@ impl<T> nika_error::traits::AsAny for nika_verb_invoke::mcp::McpPlane where T: '
 pub fn nika_verb_invoke::mcp::McpPlane::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_invoke::McpPrice
 pub nika_verb_invoke::McpPrice::as_of: alloc::string::String
+pub nika_verb_invoke::McpPrice::catalog: alloc::string::String
 pub nika_verb_invoke::McpPrice::source: alloc::string::String
 pub nika_verb_invoke::McpPrice::usd_per_call: f64
 impl nika_verb_invoke::McpPrice
 pub fn nika_verb_invoke::McpPrice::new(usd_per_call: f64, source: impl core::convert::Into<alloc::string::String>, as_of: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_verb_invoke::McpPrice::with_catalog(self, catalog: impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_verb_invoke::McpPrice
 pub fn nika_verb_invoke::McpPrice::clone(&self) -> nika_verb_invoke::McpPrice
 impl core::cmp::PartialEq for nika_verb_invoke::McpPrice

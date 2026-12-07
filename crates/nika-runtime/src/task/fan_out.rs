@@ -18,6 +18,7 @@ use crate::bags::ValueBags;
 use crate::errors::RuntimeError;
 use crate::expr::{self, Scope};
 use crate::record::TaskErrorRecord;
+use crate::usage::UsageSplit;
 
 /// Collection over item-free boundary bindings. Empty → `skipped`. A
 /// collection longer than `max_items` → refused before the first item
@@ -502,6 +503,25 @@ fn identity_from_note(note: &str) -> String {
         .map(|(_, id)| id.to_owned())
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| note.to_owned())
+}
+
+/// The fan-out's receipt on its terminal frame: every yielded iteration's
+/// provider calls, in index order, and the markers of the price an `mcp:`
+/// call's figure was read from, the first iteration's that carries them
+/// (every item calls the task's one tool).
+pub(super) fn fan_usage(
+    usages: BTreeMap<usize, Option<Box<UsageSplit>>>,
+) -> Option<Box<UsageSplit>> {
+    let usages: Vec<Box<UsageSplit>> = usages.into_values().flatten().collect();
+    let calls: Vec<_> = usages
+        .iter()
+        .flat_map(|usage| usage.inference_calls.iter().cloned())
+        .collect();
+    let priced_by = usages.iter().find_map(|usage| usage.mcp_price.clone());
+    UsageSplit::default()
+        .with_calls(&calls)
+        .with_mcp_price(priced_by)
+        .carried()
 }
 
 pub(super) fn budget_stop_record(denied: usize) -> TaskErrorRecord {

@@ -66,10 +66,12 @@ impl McpPrices {
 
     /// The price the data holds for `tool` on the registry entry `config`: the
     /// row of the catalog entry it is bound to, at the remote URL it is
-    /// reached at for a remote server, when the rules admit that row.
+    /// reached at for a remote server, when the rules admit that row. The
+    /// price names that entry by its catalog id (the row's), never by the
+    /// alias the registry's `catalog` field may write.
     fn price(&self, config: &McpServerConfig, tool: &str) -> Option<McpPrice> {
         let row = (self.data).row(config.catalog.as_deref(), config.url.as_deref(), tool)?;
-        Some(McpPrice::new(row.priced_usd()?, row.source, row.as_of))
+        Some(McpPrice::new(row.priced_usd()?, row.source, row.as_of).with_catalog(row.server))
     }
 }
 

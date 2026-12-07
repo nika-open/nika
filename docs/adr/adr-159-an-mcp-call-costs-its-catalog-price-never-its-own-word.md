@@ -19,7 +19,7 @@ inv: []
 shadow_zones: []
 nika_codes: ["NIKA-MCP-004", "NIKA-MCP-006", "NIKA-MCP-007", "NIKA-1709", "NIKA-1704", "NIKA-AGENT-008"]
 timeline: "v0.127"
-follow_ups: ["the first sourced MCP tool prices", "the spend of a priced MCP call in the run's ledger under its tool id with its catalog entry on the frame", "an agent's priced MCP call past what the cap leaves fed back to the loop as NIKA-1704", "the MCP price record in a run's boot pin beside the model and media records"]
+follow_ups: ["the first sourced MCP tool prices", "a cost cap's admission of an MCP call's price before its request: an agent's call that reads unpriced or whose price the cap cannot admit refused with NIKA-AGENT-008, a budget_error never fed back to the model; a literal invoke: whose price the cap cannot admit not sent, its task failed with a budget_error and the run stopped as when its spend reaches the cap", "the MCP price record in a run's boot pin beside the model and media records"]
 ---
 
 # ADR-159: An MCP call costs its catalog price, never its own word
@@ -133,12 +133,41 @@ A refusal under a cap names a remedy that stays true while the table is empty:
 - a remote server: "Bind the server to a catalog entry whose remotes include its URL and that
   prices this tool, or run without a cost cap."
 
-### 7. The spend, later
+### 7. The spend
 
-The spend of a priced call stays keyed by its tool id in `cost_by_source`; the catalog entry it
-was priced on rides the frame as `mcp_catalog`. An agent's priced call that costs more than the
-cap leaves is fed back to the loop as `NIKA-1704`; `NIKA-AGENT-008` stays for an unpriced call
-alone. Both land after the binding.
+The terminal frame of an `invoke:` task that calls an `mcp:` tool carries the call's spend under
+its reading, as fields of the frame beside its output, never read from the output:
+
+- a priced call carries `cost_usd`, its price per call times the requests sent, a retried one
+  included, and a declared free call `cost_usd: 0`, a proven zero;
+- either carries three markers: `cost_basis: catalog_price_x_calls`, the origin of the figure;
+  `cost_as_of`, the `as_of` of the price row (`YYYY-MM-DD`); and `mcp_catalog`, the catalog id
+  of the row, the entry the registry binds the server to, never the alias its `catalog` field
+  may write;
+- a local call carries `cost_unpriced: local_tool` and an unpriced call
+  `cost_unpriced: missing_catalog_price`, with no `cost_usd` and none of the markers;
+- a call none of whose requests was sent carries no spend field: a failure that certainly never
+  left (`VerbInvokeError::never_sent`) counts nothing, whatever its reading, a priced one
+  included. Such is a tool no configured server resolves, and every refusal the plane judges
+  before it writes the call's request: an unreadable registry, a server the project has not
+  approved or whose entry changed since its approval (`NIKA-MCP-006`), a connect that failed, and
+  tools that drifted from their pins (`NIKA-MCP-003`). The refusal says so on its result
+  (`ToolErrorMeta::not_sent`); a failure once the request may have left never does.
+
+`McpPrice` names the catalog entry it is held on (`McpPrice::catalog`, set by
+`McpPrice::with_catalog` from the row). A price held on no entry, as an embedder's plane may
+build, still records its `cost_usd`, with none of the three markers. The markers ride the task's
+receipt from the dispatch that read the price to the terminal frame, whatever the task became,
+and the frame writes them beside a recorded figure only, so a figure an earlier attempt counted
+is still named when a retry never left. The spend stays keyed by its tool id in
+`cost_by_source`. An `agent:` loop's priced and declared free calls join its spend, and its frame
+carries none of the three markers.
+
+The cap's admission of a price lands after the record. Under a cost cap, a call an `agent:` loop
+makes that reads unpriced, or whose price the cap cannot admit, is refused before its request is
+sent and fails the task with `NIKA-AGENT-008`, a `budget_error`, never fed back to the model. A
+literal `invoke:` whose price the cap cannot admit when its turn comes is not sent: its task
+fails with a `budget_error`, and the run stops as when its spend reaches the cap.
 
 ### 8. The check floor
 
@@ -208,6 +237,13 @@ child.
   whose `crates/nika-check/src/mcp_cost.rs` reads the registry and adds the rows to the envelope;
   `crates/nika-runtime/src/admit.rs` (`mcp_floor`) · the floor at launch;
   `crates/nika-display/src/check_render/cost/mcp.rs` · the row and the floor beside `est out`.
+- `crates/nika-verb-invoke/src/mcp_reading.rs` (`McpPrice::catalog`, `McpReading::counts_failure`),
+  `crates/nika-runtime/src/usage/mcp_price.rs` (`McpSpendMarkers`, `push_mcp_price_fields`) and
+  `crates/nika-runtime/src/dispatch/commit.rs` (`with_mcp_spend`) · the record of a call;
+  `crates/nika-runtime/tests/mcp_cost_record.rs` · its frames.
+- `crates/nika-mcp/src/dispatch/refusals.rs` (`unsent_refusal`) and
+  `crates/nika-mcp/src/dispatch/tests/unsent.rs` · a refusal before the request says the call
+  never left (`ToolErrorMeta::not_sent`, read by `VerbInvokeError::never_sent`).
 - `crates/nika-mcp/src/dispatch/tests/binding.rs`, `crates/nika-mcp/src/dispatch/tests/readings.rs`,
   `crates/nika-mcp/src/catalog_binding/tests.rs` and `crates/nika-check/tests/remote_mcp_catalog.rs`
   · the binding under approval, the readings, the vet and the check.
@@ -235,9 +271,13 @@ child.
 - **Binding.** Not pinned: the approval record holds it, and a changed binding refuses that
   server alone (`NIKA-MCP-006`) until approved again.
 - **Table.** A hand-written Rust table checked by tests; no code generation.
-- **Spend.** `cost_by_source` keeps its tool-id keys; `mcp_catalog` rides the frame.
-- **Agent.** A priced call past what is left is fed back as `NIKA-1704`; `NIKA-AGENT-008` stays
-  for an unpriced call.
+- **Spend.** `cost_by_source` keeps its tool-id keys; a priced or declared free figure rides the
+  frame with `cost_basis`, `cost_as_of` and `mcp_catalog`, and a call that never left counts
+  nothing.
+- **Agent.** A call that reads unpriced, or whose price the cap cannot admit, is refused before
+  its request and fails the task with `NIKA-AGENT-008`, a `budget_error`, never fed back to the
+  model. A literal `invoke:` whose price the cap cannot admit is not sent: its task fails with a
+  `budget_error` and the run stops as when its spend reaches the cap.
 
 ## Related
 
@@ -246,4 +286,4 @@ child.
 ## Notes
 
 - **Status.** Proposed on 6 December 2026. The binding, the row rule, the readings and the
-  remedies ship first; the spend of a priced call and the agent's feedback follow.
+  remedies ship first; the record of a call follows, then the cap's admission of a price.

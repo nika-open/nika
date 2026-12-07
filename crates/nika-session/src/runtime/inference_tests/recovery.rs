@@ -281,3 +281,59 @@ fn a_restated_request_reads_as_said_in_the_recovery_card() {
     );
     assert!(!card.contains("your correction"), "{card}");
 }
+
+/// A refused intelligence on an app's native route is offered the same app over ACP first,
+/// when the app's version is one the engine refuses and the census saw its ACP speaker, with
+/// the model named or none; a seat whose speaker was not seen, a version not read refused (and
+/// not readable here: host programs are off in tests, so nothing is spawned), or a session
+/// already on ACP is offered the three ways on alone.
+#[cfg(all(feature = "access-harness", unix))]
+#[test]
+fn a_refused_native_seat_is_offered_its_acp_route_first() {
+    use nika_types::access::HarnessTransport;
+    const THREE: &str = "\n    · say it again to try once more with the same intelligence\n    · `/intelligence` to choose another one\n    · keep going without it: the facts still answer, and work Nika reads on its own compiles\n  « what happened? » repeats this card";
+    let ways_of =
+        |adapter: bool, refused: bool, transport: HarnessTransport, model: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = crate::runtime::tests::ready_with(dir.path(), vec![]);
+            s.intelligence.kind = IntelligenceKind::Harness {
+                seat: "codex".to_owned(),
+                transport,
+            };
+            s.intelligence.model = model.map(str::to_owned);
+            s.reasoner = Box::new(Failing(Arc::new(AtomicUsize::new(0))));
+            let seat = crate::intelligence::SeatSeen::new("codex".to_owned(), true, true, true)
+                .with_adapter(adapter)
+                .with_native_refusal(refused.then(|| "codex-cli 0.175 is not measured".to_owned()));
+            s.census = Some(IntelligenceCensus::new(vec![seat], Vec::new(), Vec::new()));
+            let TurnOutcome::Refusal(card) = s.turn(SMALL_TALK) else {
+                panic!("a failed seat refuses the turn")
+            };
+            assert_eq!(card.class, RefusalClass::IntelligenceRefused);
+            card.text
+                .split_once("\n  To continue:")
+                .expect("the ways on")
+                .1
+                .to_owned()
+        };
+    let native = HarnessTransport::Native;
+    assert_eq!(
+        ways_of(true, true, native, None),
+        format!(
+            "\n    · `/intelligence 1 acp:codex` to use the same app over ACP, which this seat admits{THREE}"
+        )
+    );
+    assert_eq!(
+        ways_of(true, true, native, Some("codex/gpt-6-sol")),
+        format!(
+            "\n    · `/intelligence 1 acp:codex/gpt-6-sol` to use the same app over ACP, which this seat admits{THREE}"
+        )
+    );
+    for ways in [
+        ways_of(false, true, native, None),
+        ways_of(true, false, native, None),
+        ways_of(true, true, HarnessTransport::Acp, None),
+    ] {
+        assert_eq!(ways, THREE);
+    }
+}

@@ -18,6 +18,10 @@
 //! again, and the seat may still refuse it (its sign-in, a model it does
 //! not carry).
 
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
 use super::{CodexExec, InferGradeError, control_dir, execution};
 
 /// Make the Codex seat's spawn-time attestation ahead of any request, for
@@ -37,6 +41,96 @@ use super::{CodexExec, InferGradeError, control_dir, execution};
 /// the route then.
 pub fn codex_preflight_sync() -> Result<(u32, u32), InferGradeError> {
     on_own_runtime(&CodexExec::new())
+}
+
+/// The Codex seat's native route as a selection reads it: the version alone, judged as a run
+/// judges it before its prompt (`--version` names the product, on a minor the tool-free
+/// profile was measured on). The selection judges the version only; the run still judges
+/// everything (its features, its catalog) before its prompt, and never reads this.
+///
+/// `Some(reason)`, in the run's own words, when this machine's `codex` answers a version the
+/// engine refuses. `None` when it answers a measured minor, when no answer came within
+/// `limit` (unknown is never refused), when no `codex` is on `PATH`, and when host programs
+/// are switched off: nothing is spawned then.
+#[must_use]
+pub fn codex_native_refusal(limit: Duration) -> Option<String> {
+    if crate::hosts_switched_off() {
+        return None;
+    }
+    reading_of(&codex_on_path()?, limit).ok().flatten()
+}
+
+/// The first `codex` file on `PATH`.
+fn codex_on_path() -> Option<PathBuf> {
+    #[allow(clippy::disallowed_methods)] // PATH walk · presence only, as the probe's
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("codex"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// One binary's version judged within `limit`: `Ok(Some(reason))` refused, `Ok(None)` a
+/// measured minor, `Err(())` no answer (a binary that does not start, too slow).
+fn reading_of(binary: &Path, limit: Duration) -> Result<Option<String>, ()> {
+    let answer = version_answer(binary, limit).ok_or(())?;
+    let judged = super::judge_identity(binary, &answer)
+        .and_then(|version| super::tool_free::admit_version(version).map(|_| ()));
+    match judged {
+        Ok(()) => Ok(None),
+        Err(InferGradeError::Refused { witness }) => Ok(Some(crate::quote::quoted(&witness))),
+        Err(_) => Err(()),
+    }
+}
+
+/// The most a version answer may weigh on each stream before it is read as no answer.
+const MAX_VERSION_BYTES: usize = 64 * 1024;
+
+/// `binary --version` in its own process group, bounded by `limit`: past it the whole group
+/// (the native binary an npm launcher starts included) is killed and nothing is answered. An
+/// answer heavier than [`MAX_VERSION_BYTES`] is no answer either.
+fn version_answer(binary: &Path, limit: Duration) -> Option<String> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?;
+                runtime.block_on(async {
+                    let child = tokio::process::Command::new(binary)
+                        .arg("--version")
+                        .env_clear()
+                        .envs(super::codex_env())
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .kill_on_drop(true)
+                        .process_group(0)
+                        .spawn()
+                        .ok()?;
+                    let group = child.id();
+                    match tokio::time::timeout(limit, child.wait_with_output()).await {
+                        Ok(Ok(output))
+                            if output.stdout.len() <= MAX_VERSION_BYTES
+                                && output.stderr.len() <= MAX_VERSION_BYTES =>
+                        {
+                            Some(format!(
+                                "{}\n{}",
+                                String::from_utf8_lossy(&output.stdout),
+                                String::from_utf8_lossy(&output.stderr)
+                            ))
+                        }
+                        _ => {
+                            crate::spawn::kill_probe_group(group);
+                            None
+                        }
+                    }
+                })
+            })
+            .join()
+            .ok()
+            .flatten()
+    })
 }
 
 fn on_own_runtime(codex: &CodexExec) -> Result<(u32, u32), InferGradeError> {
@@ -167,5 +261,92 @@ mod tests {
             "{}",
             failed.witness()
         );
+    }
+
+    /// A minor that was never measured is read as refused, in the run's own words, one
+    /// bounded line.
+    #[test]
+    fn the_selection_reads_an_unmeasured_minor_as_refused() {
+        let prelude =
+            "if [ \"${1:-}\" = --version ]; then printf '%s\\n' 'codex-cli 0.175.0'; exit 0; fi";
+        let (_dir, bin) = scripted_codex_with(prelude, CAPTURING_BODY);
+        let refusal = reading_of(&bin, Duration::from_secs(10))
+            .expect("the version answered")
+            .expect("0.175 is not measured");
+        for term in ["0.175", "0.160, 0.162, 0.174", "no prompt is sent"] {
+            assert!(refusal.contains(term), "missing {term:?} in {refusal}");
+        }
+        assert!(!refusal.contains('\n'), "{refusal}");
+    }
+
+    /// A measured minor is no refusal.
+    #[test]
+    fn the_selection_reads_a_measured_minor_as_open() {
+        let (_dir, bin) = scripted_codex(CAPTURING_BODY);
+        assert_eq!(reading_of(&bin, Duration::from_secs(10)), Ok(None));
+    }
+
+    /// Whether `pid` is a process that still runs: gone, or a zombie waiting to be reaped,
+    /// is not running.
+    fn still_runs(pid: &str) -> bool {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        // `output()` spawns at once: it is built inside the runtime it needs.
+        let stat = runtime
+            .block_on(async {
+                tokio::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", pid])
+                    .output()
+                    .await
+            })
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default();
+        !stat.is_empty() && !stat.starts_with('Z')
+    }
+
+    /// A binary slower than the bound is unknown, never refused; the reading does not wait
+    /// for it, and the whole process group it started stops running after it.
+    #[test]
+    fn a_binary_slower_than_the_bound_is_unknown_and_its_group_is_killed() {
+        let prelude = "if [ \"${1:-}\" = --version ]; then /bin/sleep 30 & echo $! > \"$(dirname \"$0\")/grandchild.pid\"; wait; fi";
+        let (dir, bin) = scripted_codex_with(prelude, CAPTURING_BODY);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            reading_of(&bin, Duration::from_secs(1)),
+            Err(()),
+            "too slow is unknown, never refused"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        let pid_file = dir.path().join("grandchild.pid");
+        let pid = (0..20)
+            .find_map(|_| {
+                let read = std::fs::read_to_string(&pid_file).ok();
+                if read.is_none() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                read
+            })
+            .expect("the grandchild started");
+        let stopped = (0..30).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            !still_runs(pid.trim())
+        });
+        assert!(stopped, "the grandchild outlived the bound");
+    }
+
+    /// With host programs switched off nothing is spawned and nothing is refused.
+    #[test]
+    fn the_host_switch_keeps_the_selection_from_spawning() {
+        assert!(
+            crate::hosts_switched_off(),
+            "the workspace's test environment keeps host programs off"
+        );
+        assert_eq!(codex_native_refusal(Duration::from_secs(1)), None);
     }
 }

@@ -19,6 +19,20 @@ pub fn card(
     kept: &[String],
     not_done: &str,
 ) -> String {
+    card_with_route(headline, reason, seat, kept, not_done, None)
+}
+
+/// [`card`] with another route of the same app, one the host found admitted for this seat:
+/// offered first among the ways on, when the host names one.
+#[must_use]
+pub fn card_with_route(
+    headline: &str,
+    reason: &str,
+    seat: Option<&str>,
+    kept: &[String],
+    not_done: &str,
+    route: Option<&str>,
+) -> String {
     let mut text = format!("{headline} — {reason}");
     if let Some(seat) = seat {
         let _ = write!(text, "\n  {seat}");
@@ -30,8 +44,15 @@ pub fn card(
         }
     }
     let _ = write!(text, "\n  {not_done}");
+    text.push_str("\n  To continue:");
+    if let Some(route) = route {
+        let _ = write!(
+            text,
+            "\n    · `/intelligence {route}` to use the same app over ACP, which this seat admits"
+        );
+    }
     text.push_str(
-            "\n  To continue:\n    · say it again to try once more with the same intelligence\n    · `/intelligence` to choose another one\n    · keep going without it: the facts still answer, and work Nika reads on its own compiles\n  « what happened? » repeats this card",
+            "\n    · say it again to try once more with the same intelligence\n    · `/intelligence` to choose another one\n    · keep going without it: the facts still answer, and work Nika reads on its own compiles\n  « what happened? » repeats this card",
         );
     text
 }
@@ -102,5 +123,41 @@ pub const fn conversation_note(
         Some("[The earlier proposal or gate expired. Fresh validation and consent are required.]")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    const WAYS: &str = "\n  To continue:\n    · say it again to try once more with the same intelligence\n    · `/intelligence` to choose another one\n    · keep going without it: the facts still answer, and work Nika reads on its own compiles\n  « what happened? » repeats this card";
+
+    /// The route the host verified is the first way on; the three ways stay after it.
+    #[test]
+    fn a_route_that_answers_is_offered_first() {
+        let shown = card_with_route(
+            "I couldn't use codex",
+            "the seat could not answer: refused",
+            Some("seat: codex"),
+            &[],
+            "nothing was written",
+            Some("1 acp:codex/<model>"),
+        );
+        assert_eq!(
+            shown,
+            "I couldn't use codex — the seat could not answer: refused\n  seat: codex\n  nothing was written\n  To continue:\n    · `/intelligence 1 acp:codex/<model>` to use the same app over ACP, which this seat admits\n    · say it again to try once more with the same intelligence\n    · `/intelligence` to choose another one\n    · keep going without it: the facts still answer, and work Nika reads on its own compiles\n  « what happened? » repeats this card"
+        );
+    }
+
+    /// With no route named, the card is the one it always was.
+    #[test]
+    fn no_route_leaves_the_card_as_it_was() {
+        let kept = vec!["your request".to_owned()];
+        let plain = card("h", "r", None, &kept, "n");
+        assert_eq!(plain, card_with_route("h", "r", None, &kept, "n", None));
+        assert_eq!(
+            plain,
+            format!("h — r\n  I still have:\n    ✓ your request\n  n{WAYS}")
+        );
     }
 }

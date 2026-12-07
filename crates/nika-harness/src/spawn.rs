@@ -103,7 +103,7 @@ async fn stop_probe(child: &mut tokio::process::Child) {
 /// `codex-acp` per second under a doctor-polling editor extension, the
 /// process table full within the hour. `None` (no pid) or a group already
 /// gone is nothing to do.
-fn kill_probe_group(group: Option<u32>) {
+pub(crate) fn kill_probe_group(group: Option<u32>) {
     let Some(pid) = group.and_then(|g| i32::try_from(g).ok()) else {
         return;
     };

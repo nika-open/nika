@@ -62,17 +62,37 @@ pub fn export(
         Err(e) => return VerbOutput::env(e.to_string()),
     };
     if json {
-        return VerbOutput::ok(
-            serde_json::to_string_pretty(&pack.manifest).unwrap_or_else(|_| "null".to_owned()),
-        );
+        let text =
+            serde_json::to_string_pretty(&pack.manifest).unwrap_or_else(|_| "null".to_owned());
+        return verdict(chain_broken(&pack.manifest), text);
     }
     let dir = out.map_or_else(
         || nika_dap::evidence::default_out(Path::new(trace)),
         Path::to_path_buf,
     );
     match nika_dap::evidence::write(&dir, &pack) {
-        Ok(()) => VerbOutput::ok(human_summary(&dir, &pack.manifest)),
+        Ok(()) => verdict(
+            chain_broken(&pack.manifest),
+            human_summary(&dir, &pack.manifest),
+        ),
         Err(e) => VerbOutput::env(e.to_string()),
+    }
+}
+
+/// Did the chain walk break? The one fact the exit code answers on.
+fn chain_broken(manifest: &Value) -> bool {
+    manifest["trace"]["chain"].as_str() == Some("broken")
+}
+
+/// The pack still exports over a broken chain — the damage IS the
+/// evidence — but the code says what `nika trace verify` already says
+/// about the same journal (2), so a script keyed on the status never
+/// reads a forged run as intact (NIK-570).
+fn verdict(broken: bool, text: String) -> VerbOutput {
+    if broken {
+        VerbOutput::file(text)
+    } else {
+        VerbOutput::ok(text)
     }
 }
 
@@ -91,6 +111,13 @@ fn clip(text: &str) -> String {
 fn human_summary(dir: &Path, manifest: &Value) -> String {
     use std::fmt::Write as _;
     let mut out = format!("evidence pack: {}", dir.display());
+    if chain_broken(manifest) {
+        let _ = write!(
+            out,
+            "\n  VERDICT — CHAIN BROKEN: the seal does not stand on this journal, and nothing \
+             from the break on is verified"
+        );
+    }
     let head = manifest["trace"]["head"]
         .as_str()
         .map_or_else(|| "no head".to_owned(), |h| format!("head {}", clip(h)));
@@ -241,6 +268,40 @@ mod tests {
         assert!(out.contains("receipt.json — proves 25f10a4ad96f…"), "{out}");
         let without = human_summary(dir, &manifest(None, &Value::Null));
         assert!(!without.contains("receipt.json — proves"), "{without}");
+    }
+
+    /// A broken chain exits the FILE class (2) and the summary says it
+    /// first — the same verdict `nika trace verify` reaches on the same
+    /// file, which is the whole point: two proof commands that disagree
+    /// about one journal leave a script a coin flip (NIK-570). The test
+    /// therefore feeds ONE damaged file to BOTH.
+    #[test]
+    fn a_broken_chain_exits_like_trace_verify() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traces/resumed.ndjson");
+        let raw = std::fs::read_to_string(&fixture).expect("fixture");
+        let mut lines: Vec<String> = raw.lines().map(str::to_owned).collect();
+        assert!(lines.len() > 2, "the fixture must have a covered line");
+        // A trailing space is a byte change in the raw line the chain
+        // hashes — enough to break the walk, without touching the JSON.
+        lines[1].push(' ');
+        let dir =
+            std::env::temp_dir().join(format!("nika-evidence-verdict-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let damaged = dir.join("damaged.ndjson");
+        std::fs::write(&damaged, lines.join("\n") + "\n").expect("staged");
+        let path = damaged.to_string_lossy().into_owned();
+
+        let verified = crate::trace_verify::verify(&path);
+        let exported = export(&path, Some(&dir.join("pack")), None, false, false);
+        assert_eq!(verified.code, super::super::exit::FILE, "{}", verified.text);
+        assert_eq!(
+            exported.code, verified.code,
+            "evidence and verify must agree: {}",
+            exported.text
+        );
+        assert!(exported.text.contains("CHAIN BROKEN"), "{}", exported.text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A pack error maps to the environment class with its text

@@ -78,7 +78,9 @@ without an explicit operator decision.
    Run `bash scripts/hygiene/check-all.sh` before tagging: both fire
    there, and both were earned by a release that shipped without them.
 
-3. **Regenerate the estate manifest.**
+3. **Regenerate the estate manifest**, on the release prep branch
+   `release/X.Y.Z` of this repository (the estate workflow lets only that
+   branch's pull request carry the manifest).
 
    ```sh
    python3 scripts/estate.py --write && git add estate.yaml

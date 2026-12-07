@@ -1772,6 +1772,7 @@ pub nika_check::Hint::kind: &'static str
 pub nika_check::Hint::task: alloc::string::String
 impl nika_check::Hint
 pub fn nika_check::Hint::agent_profile(advice: alloc::string::String) -> Self
+pub fn nika_check::Hint::codex_project(advice: alloc::string::String) -> Self
 pub fn nika_check::Hint::harness(task: &str, advice: alloc::string::String) -> Self
 pub fn nika_check::Hint::is_paid_run(&self) -> bool
 pub fn nika_check::Hint::mcp_pins(task: &str, advice: alloc::string::String) -> Self

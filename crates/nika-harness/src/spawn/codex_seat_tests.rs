@@ -103,9 +103,11 @@ fn scratch_in(parent: &Path) -> PathBuf {
 fn refusal_naming(entry: &Path) -> String {
     format!(
         "Codex would apply the project configuration `{}` to this session: codex-acp trusts \
-         the session's directory, and Codex reads the `.codex` entry of that directory and of \
-         each parent up to the repository root; no session was opened; no fallback (move the \
-         entry out of the project, or run the task from a directory that has none)",
+         the directory the session opens in (for `nika run`, the one it started in), and \
+         Codex reads the `.codex` entry of that directory and of each parent up to the \
+         repository root; no session was opened; no fallback (move the entry out of the \
+         project, or start `nika run` in a directory outside this repository; the session \
+         then works in that directory)",
         entry.display()
     )
 }

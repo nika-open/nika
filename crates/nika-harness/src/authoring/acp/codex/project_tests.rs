@@ -45,10 +45,11 @@ fn paths(found: Vec<Entry>) -> Vec<PathBuf> {
 fn refusal(named: &str) -> String {
     format!(
         "Codex would apply the project configuration {named} to this session: codex-acp \
-         trusts the session's directory, and Codex reads the `.codex` entry of that \
-         directory and of each parent up to the repository root; no session was opened; \
-         no fallback (move the entry out of the project, or run the task from a directory \
-         that has none)"
+         trusts the directory the session opens in (for `nika run`, the one it started in), \
+         and Codex reads the `.codex` entry of that directory and of each parent up to the \
+         repository root; no session was opened; no fallback (move the entry out of the \
+         project, or start `nika run` in a directory outside this repository; the session \
+         then works in that directory)"
     )
 }
 

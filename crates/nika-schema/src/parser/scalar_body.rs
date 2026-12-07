@@ -5,12 +5,17 @@
 //! skeleton of the mapping it meant, written so the parser accepts it as
 //! taught. Split from `verbs.rs` under its line budget.
 
+use super::tool_call::{TaughtCall, taught_call};
+
 /// The longest authored text a refusal reflects back before eliding it.
 const REFLECTED_CHARS: usize = 60;
 
 /// A non-mapping `infer:` · `invoke:` · `agent:` body, refused with the one-line skeleton of
 /// its mapping (#1600): an authored scalar is reflected into the field it most likely meant.
+/// A tool is taught the call [`taught_call`] teaches for it, the one a builtin written as a task
+/// key is taught too.
 pub(super) fn scalar_body_teaching(verb: &str, scalar: Option<&str>) -> String {
+    let lead = format!("`{verb}:` body must be a YAML mapping");
     let skeleton = match (verb, scalar.map(str::trim)) {
         ("invoke", Some(target)) if names_a_workflow(target) => {
             format!("`invoke: {{ workflow: {target} }}` (a child workflow)")
@@ -19,18 +24,21 @@ pub(super) fn scalar_body_teaching(verb: &str, scalar: Option<&str>) -> String {
             let tool = target
                 .and_then(tool_reference)
                 .unwrap_or_else(|| "nika:<name>".to_owned());
-            let args = args_skeleton(&tool);
-            format!(
-                "`invoke: {{ tool: {tool}, args: {args} }}` (a tool), or \
-                 `invoke: {{ workflow: ./child.nika }}` (a child workflow)"
-            )
+            match taught_call(&tool) {
+                TaughtCall::Invoke(call) => format!(
+                    "`{call}` (a tool), or `invoke: {{ workflow: ./child.nika }}` \
+                     (a child workflow)"
+                ),
+                // No `invoke:` form calls it: the refusal says where it runs instead.
+                TaughtCall::AgentLoop(sentence) => return format!("{lead}, but {sentence}"),
+            }
         }
         (_, Some(text)) if !text.is_empty() => {
             format!("`{verb}: {{ prompt: {} }}`", reflected(text))
         }
         _ => format!("`{verb}: {{ prompt: \"…\" }}`"),
     };
-    format!("`{verb}:` body must be a YAML mapping — write {skeleton}")
+    format!("{lead} — write {skeleton}")
 }
 
 /// The tool reference a scalar `invoke:` target names, spelled the way `tool:` accepts it: a
@@ -50,22 +58,6 @@ fn tool_reference(target: &str) -> Option<String> {
         return Some(target.to_owned());
     }
     nika_catalog::find_builtin(target).map(|builtin| format!("nika:{}", builtin.name))
-}
-
-/// The `args:` mapping taught for a `tool:` (#2126): the keys its catalog entry requires
-/// unconditionally, as `{ key: …, … }`. A key another argument makes necessary (an `op`'s own
-/// keys) is not named. `{ … }` when the tool requires none unconditionally, or when this layer
-/// cannot know them (an `mcp:` tool, a `nika:` name the catalog does not hold).
-fn args_skeleton(tool: &str) -> String {
-    let builtin = tool
-        .strip_prefix("nika:")
-        .and_then(nika_catalog::find_builtin);
-    let required = match builtin {
-        Some(builtin) if !builtin.required.is_empty() => builtin.required,
-        _ => return "{ … }".to_owned(),
-    };
-    let keys: Vec<String> = required.iter().map(|key| format!("{key}: …")).collect();
-    format!("{{ {} }}", keys.join(", "))
 }
 
 /// A child workflow's target: a `.nika` path or a pinned `registry:` reference.

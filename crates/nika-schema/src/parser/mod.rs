@@ -32,6 +32,7 @@ mod scalar_body;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod teaching_tests;
+mod tool_call;
 #[cfg(test)]
 mod type_sweep;
 mod value;

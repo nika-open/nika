@@ -588,7 +588,10 @@ should be a single pass given the crate's size (~490 LOC).
 
 - **`nika-schema`** (L0) — re-exports the types at the same module path
   (§6 Step 4); `check/permits_fit.rs` and `check/infer_permits.rs` become
-  callers of the pure predicate instead of owning it.
+  callers of the pure predicate instead of owning it. Its parser reads
+  `builtin_invoke_refusal` to teach a builtin written as a task key or a
+  scalar `invoke:` body: a builtin that needs the agent loop is taught as a
+  tool of that loop, never as a standalone `invoke:`.
 - **`nika-runtime`** (L3) — exec-sink `NIKA-SEC-004` enforcement;
   direct-import migration optional/deferred (§6 Step 5).
 - **`nika-cli`** (L4) — field access only, zero changes.
@@ -620,4 +623,4 @@ the conscious DAG decision ADR-027 requires; the alternative (keeping permits
 inline) would deny `nika-policy`/runtime the lean, parser-free reuse that is the
 whole reason to extract `nika-cap`.
 
-The standalone-invoke context law is exported as `builtin_invoke_refusal`. Both static checking and builtin discovery use it: `nika:done` and `nika:compose` require the agent loop. An absent refusal is not proof of valid arguments, permits or an installed unknown tool. Compose checks a draft; it does not spawn or run it.
+The standalone-invoke context law is exported as `builtin_invoke_refusal`. Static checking, builtin discovery and the parser's teaching use it: `nika:done` and `nika:compose` require the agent loop, and a parse refusal never teaches either as a standalone `invoke:`. An absent refusal is not proof of valid arguments, permits or an installed unknown tool. Compose checks a draft; it does not spawn or run it.

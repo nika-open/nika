@@ -111,7 +111,7 @@ fn a_reading_covers_a_revision_only_when_it_asks_for_a_change_first() {
 }
 
 /// A revision the person never saw is saved only on words that say save or run: a creation or
-/// copy request is proposed first, whatever a reading makes of it (NIK-199, live gauntlet r09,
+/// copy request is proposed first, whatever a reading makes of it (live gauntlet r09,
 /// 2026-10-17).
 #[test]
 fn an_unseen_revision_needs_words_that_say_save_or_run() {

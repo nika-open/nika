@@ -2344,6 +2344,7 @@ version = "0.126.1"
 dependencies = [
  "marked-yaml",
  "miette",
+ "nika-cap",
  "nika-catalog",
  "nika-error",
  "nika-source",

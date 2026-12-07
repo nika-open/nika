@@ -19,13 +19,16 @@ publish                = false  # Foundation crate — never on crates.io. See f
 # this crate for reuse without pulling the parser; inlining it back to stay
 # at 3 would defeat the extraction + re-introduce the check⇄run scanner
 # drift. (The analyzer + check ladder — and the nika-cap permits edge they
-# needed — descended to nika-check 2026-07-21 · the 15k wall.) High fan-in
-# is intentional for the schema assembler hub (ADR-027 · marker-based
-# exemption).
+# needed — descended to nika-check 2026-07-21 · the 15k wall. nika-cap is
+# read here again for ONE fact, the builtin context law, so a parse refusal
+# never teaches the standalone `invoke:` the check refuses; it was already
+# in this crate's graph through nika-vocab.) High fan-in is intentional for
+# the schema assembler hub (ADR-027 · marker-based exemption).
 nika-source  = { path = "../nika-source", version = "0.126.1" } # spans + file registry (size-cap split of THIS unit · D-2026-07-09-N1 · re-exported at src/source)
 nika-vocab   = { path = "../nika-vocab", version = "0.126.1" }  # .nika config vocabulary (size-cap split of THIS unit · 3rd member · re-exported at src/types)
 nika-error   = { path = "../nika-error", version = "0.126.1" }
 nika-catalog = { path = "../nika-catalog", version = "0.126.1" }
+nika-cap     = { path = "../nika-cap", version = "0.126.1" }     # builtin_invoke_refusal — the agent-loop-only builtins a refusal never teaches as an `invoke:`
 nika-types   = { path = "../nika-types", version = "0.126.1" }   # ExtractMode — fetch arg-shape rules (one closed vocabulary)
 nika-tmpl    = { path = "../nika-tmpl", version = "0.126.1" }   # the ${{ }} language crate (island lexer + expression grammar · check⇄run parity)
 

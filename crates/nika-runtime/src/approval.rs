@@ -10,6 +10,12 @@
 //! definition of every task the answer unleashes: a paused answer never
 //! carries over to one of those tasks edited after the question, and a
 //! decision the trace journaled never carries over to one edited after it.
+//!
+//! A gate may also take its decision from a standing consent record the run
+//! was handed ([`standing`]): that decision is attested as such, never as a
+//! fresh one.
+
+pub mod standing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -238,7 +244,8 @@ pub(crate) struct ApprovalAttestation {
     pub task: String,
     pub mode: String,
     pub decision: &'static str,
-    /// Provenance: `resume`, `cli`, `policy`, `builtin`, or `engine`.
+    /// Provenance: `resume`, `cli`, `policy`, `builtin`, `engine`, or
+    /// `standing` (a standing consent record, [`standing::SOURCE`]).
     pub source: &'static str,
     pub shown_hash: String,
     pub digest: Option<String>,
@@ -257,6 +264,9 @@ pub(crate) struct ApprovalAttestation {
     /// WHAT was answered — the decided value, rendered (spec 04 value
     /// rendering). `None` on a refusal (nothing was decided).
     pub answer: Option<String>,
+    /// The standing consent record an allow was taken from: its own
+    /// `consent_reused` frame rides beside this one.
+    pub standing: Option<standing::StandingHit>,
 }
 
 impl ApprovalAttestation {
@@ -317,6 +327,9 @@ pub(crate) enum Gate {
     NotPrompt,
     /// Run the possibly answer-bound task.
     Run(Box<RawTask>),
+    /// Settle the gate `true` from a standing consent record, without
+    /// dispatching the prompt: no prompter is asked.
+    Standing,
     /// Refuse before the task starts and retain the attestation.
     Refused(Box<Refusal>),
 }
@@ -380,6 +393,8 @@ struct StepEntry {
     source: &'static str,
     /// The gate's resolved `message` (#1284 · rides the attestation).
     question: Option<String>,
+    /// The standing consent record the step's decision was taken from.
+    standing: Option<standing::StandingHit>,
 }
 
 #[derive(Default)]
@@ -397,6 +412,10 @@ struct BookInner {
     mints: u32,
     /// The folded resume authority (set by the composer).
     paused: Option<PausedApproval>,
+    /// Whether resume authority was ever folded into this run: it stays set
+    /// once the paused ticket is consumed or expires, so a resumed run is
+    /// never taken for a fresh one.
+    resumed: bool,
 }
 
 /// Per-run approval state shared across concurrent task pipelines.
@@ -485,7 +504,22 @@ impl ApprovalBook {
 
     /// Inject folded resume authority (`None` for a fresh run).
     pub(crate) fn set_paused(&self, paused: Option<PausedApproval>) {
-        self.lock().paused = paused;
+        let mut inner = self.lock();
+        inner.resumed |= paused.is_some();
+        inner.paused = paused;
+    }
+
+    /// Whether resume authority was ever folded into this run (a resumed run,
+    /// where a standing consent record never applies), consumed or not.
+    pub(crate) fn is_resumed(&self) -> bool {
+        self.lock().resumed
+    }
+
+    /// Record that `step`'s decision is taken from a standing consent record.
+    fn take_standing(&self, step: &str, hit: standing::StandingHit) {
+        if let Some(entry) = self.lock().steps.get_mut(step) {
+            entry.standing = Some(hit);
+        }
     }
 
     /// The ticket a step minted this run (the pause payload attaches it).
@@ -610,6 +644,7 @@ impl ApprovalBook {
         let entry = inner.steps.get(task)?;
         let (ticket, mode, source) = (entry.ticket.clone(), entry.mode.clone(), entry.source);
         let question = entry.question.clone();
+        let standing = entry.standing.clone();
         let mut answer_text = crate::record::render_value(&value);
         let proposed = if mode == "confirm" && matches!(value, Value::Bool(false)) {
             ApprovalDecision::Deny
@@ -629,6 +664,13 @@ impl ApprovalBook {
         } else {
             proposed
         };
+        // A decision that is not the record's yes (an embedder's prompter
+        // that asked anyway and heard no) is never attested as a record's.
+        let source = if source == standing::SOURCE && decision != ApprovalDecision::Allow {
+            "builtin"
+        } else {
+            source
+        };
         Some(ApprovalAttestation {
             task: task.to_owned(),
             mode,
@@ -643,6 +685,7 @@ impl ApprovalBook {
             operator: inner.operator.clone(),
             question,
             answer: Some(answer_text),
+            standing: standing.filter(|_| decision == ApprovalDecision::Allow),
         })
     }
 }
@@ -881,6 +924,7 @@ fn remember_step(
             mode: mode.to_owned(),
             source,
             question: question.map(str::to_owned),
+            standing: None,
         },
     );
 }
@@ -914,6 +958,7 @@ fn refusal(
             operator: inner.operator.clone(),
             question: None,
             answer: None,
+            standing: None,
         },
     }
 }
@@ -1215,6 +1260,17 @@ where
         }
     }
 
+    /// A resumed run: a leg that continues a recorded trace, a resume plan,
+    /// or resume authority folded in at any point. A standing consent record
+    /// never applies there: the tasks a resume replays from the journal may
+    /// hold what an earlier world produced.
+    fn is_resumed_run(&self) -> bool {
+        self.resumed_from.is_some()
+            || self.resumed_by_plan
+            || !self.resume_plan.is_empty()
+            || self.approvals.is_resumed()
+    }
+
     /// Apply the bounded approval gate before a prompt runs.
     pub(crate) fn approval_gate(
         &self,
@@ -1234,10 +1290,8 @@ where
             // The content shape is canonicalizable; still fail closed.
             return Gate::Refused(Box::new(self.approvals.uncanonical(step, &mode)));
         };
-        let answer = self.prompt_answers.get(step);
-        let source = if answer.is_some() {
-            "cli"
-        } else if matches!(
+        let supplied = self.prompt_answers.get(step);
+        let defaulted = matches!(
             &task.action,
             RawAction::Invoke(invoke)
                 if invoke
@@ -1245,13 +1299,27 @@ where
                     .as_ref()
                     .and_then(|args| args.value.get("default"))
                     .is_some()
-        ) {
-            "policy"
-        } else {
-            // The generic tool seam cannot prove a human answered.
-            "builtin"
+        );
+        // A standing consent record is asked only where a person would be:
+        // a confirm gate with no supplied answer and no `default:`, in a run
+        // that is not resumed. A supplied answer, a refusal included, wins.
+        let held = match (&self.standing, supplied, defaulted) {
+            (Some(standing), None, false)
+                if mode == "confirm" && task.for_each.is_none() && !self.is_resumed_run() =>
+            {
+                standing.hit(step, &shown_hash)
+            }
+            _ => None,
         };
-        match self.approvals.admit(
+        let affirmative = Value::Bool(true);
+        let (answer, source) = match (supplied, &held) {
+            (Some(answer), _) => (Some(answer), "cli"),
+            (None, _) if defaulted => (None, "policy"),
+            (None, Some(_)) => (Some(&affirmative), standing::SOURCE),
+            // The generic tool seam cannot prove a human answered.
+            (None, None) => (None, "builtin"),
+        };
+        let verdict = self.approvals.admit(
             step,
             &mode,
             &shown_hash,
@@ -1259,7 +1327,12 @@ where
             answer,
             source,
             question.as_deref(),
-        ) {
+        );
+        if let (Admit::Run { .. }, Some(hit)) = (&verdict, held) {
+            self.approvals.take_standing(step, hit);
+            return Gate::Standing;
+        }
+        match verdict {
             Admit::Run { bind } => match bind {
                 Some(value) => {
                     self.approvals

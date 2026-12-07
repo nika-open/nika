@@ -270,6 +270,29 @@ fn a_journal_without_a_chain_is_trusted_unverified_or_refused_when_one_is_requir
     assert!(said.is_empty(), "{said:?}");
 }
 
+/// A frame of a kind this build does not read is said, and the frames after it still fold.
+#[test]
+fn a_resume_says_the_frames_it_skipped() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("capture.ndjson");
+    let line = serde_json::to_string(&boot("hello", HELLO, ENGINE)).expect("event json");
+    let mut later: serde_json::Value = serde_json::from_str(&line).expect("json");
+    later["kind"] = serde_json::Value::String("a_later_kind".to_owned());
+    std::fs::write(&path, format!("{line}\n{later}\n")).expect("capture");
+    let (wf, label) = (parsed(HELLO), path.display().to_string());
+    let ask = ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE);
+    let (result, said) = judged(&ask, &path);
+    result.expect("trusted unverified");
+    assert!(
+        said.contains(&ResumeNotice::Skipped {
+            note: format!(
+                "{label}: 1 frame(s) of a kind this build does not read were skipped (a_later_kind ×1)"
+            )
+        }),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn a_moved_access_lane_refuses_unless_the_resume_judges_none() {
     let dir = tempfile::tempdir().expect("dir");

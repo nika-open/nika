@@ -112,19 +112,42 @@ fn settle_failed_before_start(
 /// Emit one `approval_decided` frame for a decided ticket (NEP-0013 law
 /// 4) — the one emission site, shared by the Ran path (between
 /// `task_started` and the terminal frame) and the refusal path (before
-/// `task_failed`).
+/// `task_failed`). A decision taken from a standing consent record is
+/// followed, in the same chain, by its own `consent_reused` frame.
 fn emit_approval(
     approval: Option<&crate::approval::ApprovalAttestation>,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
-    if let Some(attestation) = approval {
-        emit(
-            stamper,
-            sink,
-            EventKind::ApprovalDecided,
-            &attestation.fields(),
-        );
+    let Some(attestation) = approval else {
+        return;
+    };
+    emit(
+        stamper,
+        sink,
+        EventKind::ApprovalDecided,
+        &attestation.fields(),
+    );
+    if let Some(hit) = &attestation.standing {
+        let mut fields = vec![
+            ("task", s(&attestation.task)),
+            ("record", s(&hit.record)),
+            ("shown_hash", s(&attestation.shown_hash)),
+            ("world_hash", s(&hit.world_hash)),
+            ("effect_level", s(&hit.effect_level)),
+        ];
+        // An absent field reads as unrecorded: a record with no expiry says so.
+        match hit.expires_in_seconds {
+            Some(seconds) => {
+                fields.push(("expiry", s("set")));
+                fields.push((
+                    "expires_in_seconds",
+                    i(i64::try_from(seconds).unwrap_or(i64::MAX)),
+                ));
+            }
+            None => fields.push(("expiry", s("none"))),
+        }
+        emit(stamper, sink, EventKind::ConsentReused, &fields);
     }
 }
 

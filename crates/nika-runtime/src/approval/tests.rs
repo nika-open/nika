@@ -678,11 +678,14 @@ async fn run_gated(yaml: &str, seams: Seams) -> (RunOutcome, VecSink) {
 }
 
 /// What a composer hands the runtime beside the seams: the closure digest
-/// of each child workflow a task names, and the runner of those children.
+/// of each child workflow a task names, the runner of those children, and
+/// the standing consent the door hands the run.
 #[derive(Default)]
 struct Composed {
     closures: BTreeMap<String, String>,
     runner: Option<Arc<dyn crate::child::ChildRunner>>,
+    standing: Option<crate::approval::standing::StandingConsent>,
+    resumed_from: Option<String>,
 }
 
 /// [`run_gated`] over a composed runtime, with every tool call the run made.
@@ -726,6 +729,8 @@ async fn run_composed(
     .with_prompt_pause(seams.pause)
     .with_prompt_answers(seams.answers)
     .with_paused_approval(seams.paused)
+    .with_standing(composed.standing)
+    .with_resumed_from(composed.resumed_from)
     .with_child_closures(composed.closures);
     if let Some(plan) = seams.plan {
         runtime = runtime.with_resume_plan(plan);
@@ -1291,3 +1296,5 @@ fn a_claim_in_any_bound_store_refuses_the_replay() {
 }
 
 mod binding;
+
+mod standing_gate;

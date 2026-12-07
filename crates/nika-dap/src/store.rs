@@ -286,6 +286,9 @@ pub enum DoubtWhy {
     NoRunIdentity,
     /// The frames carry more than one execution id.
     ConflictingIdentity,
+    /// The reader skipped whole frames of a kind this build does not read:
+    /// the facts they carry are unknown — the reader's own note.
+    SkippedFrames(String),
 }
 
 /// One folded journal whose facts may be incomplete.
@@ -417,7 +420,7 @@ fn read_meta(path: &Path) -> Result<(TraceMeta, Vec<DoubtWhy>), SkipWhy> {
         .find(|e| e.kind == EventKind::WorkflowStarted);
     let field = |key: &str| started.and_then(|e| str_field(e, key)).map(str::to_owned);
     let run_id = crate::resume::trace_run_id(&recovered.events);
-    let doubts = doubts(&recovered, started.is_some(), run_id.is_some());
+    let doubts = doubts(&recovered, &name, started.is_some(), run_id.is_some());
     // The values the journal keeps beside it are its bytes too (the retention budget).
     let bytes = meta.len().saturating_add(crate::spill::kept_bytes(path));
     let children = cited_children(&recovered.events).into_iter();
@@ -467,15 +470,22 @@ fn at(timestamp: nika_types::timestamp::Timestamp) -> Option<SystemTime> {
     SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(ms))
 }
 
-/// What a recovered journal cannot vouch for: a torn suffix, a missing
-/// opening frame or run identity, more than one execution id.
-fn doubts(recovered: &RecoveredTrace, opened: bool, identified: bool) -> Vec<DoubtWhy> {
+/// What a recovered journal cannot vouch for: a torn suffix, frames of a
+/// kind this build does not read, a missing opening frame or run identity,
+/// more than one execution id.
+fn doubts(
+    recovered: &RecoveredTrace,
+    label: &str,
+    opened: bool,
+    identified: bool,
+) -> Vec<DoubtWhy> {
     let mut doubts: Vec<DoubtWhy> = recovered
         .truncated_note
         .clone()
         .into_iter()
         .map(DoubtWhy::TornSuffix)
         .collect();
+    doubts.extend(recovered.skipped_note(label).map(DoubtWhy::SkippedFrames));
     if !opened {
         doubts.push(DoubtWhy::NoOpeningFrame);
     } else if !identified {

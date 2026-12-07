@@ -130,6 +130,15 @@ fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
     }
 }
 
+/// `nika:write` with its probes on the view it writes through (the tests' shorthand).
+#[cfg(test)]
+pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
+    fs: &F,
+    args: &Args,
+) -> BuiltinOutcome {
+    write_probed(fs, fs, args).await
+}
+
 /// `nika:write` — write a file, return its path. `overwrite:` default
 /// true · `create_dirs:` default false (stdlib §write). A BINARY
 /// `content:` value — the opaque-bytes object an upstream tool produced
@@ -138,10 +147,16 @@ fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
 /// read→write round-trips bytes without a decoder step in the workflow.
 /// `path:` names a FILE, never a directory · a directory-shaped path is a
 /// coded refusal that teaches the file-inside form (see `directory_refusal`).
-pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
-    fs: &F,
-    args: &Args,
-) -> BuiltinOutcome {
+///
+/// Its target probes (is the path a directory, a file in the way, an existing file under
+/// `overwrite: false`, a missing parent) run on `probe`, the write side's view, and the write
+/// itself on `fs`, the judged view that judges where it lands. The probes look at where an
+/// output goes, never at what a workflow reads.
+pub(crate) async fn write_probed<F, P>(fs: &F, probe: &P, args: &Args) -> BuiltinOutcome
+where
+    F: FsReadDyn + FsWriteDyn + FsMetaDyn,
+    P: FsReadDyn + FsMetaDyn,
+{
     const C1: &str = "NIKA-BUILTIN-WRITE-001";
     const C2: &str = "NIKA-BUILTIN-WRITE-002";
     let path = req_str(args, "path", C1)?;
@@ -157,7 +172,7 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
     // writes over 6 of the agent's 11 turns. Refuse BEFORE any effect and
     // teach the file-inside form · the refusal never creates the directory
     // (no new effect class), it only names the one the author meant.
-    if names_a_directory(path) || is_existing_dir(fs, path).await {
+    if names_a_directory(path) || is_existing_dir(probe, path).await {
         return Err(directory_refusal(C1, path));
     }
     // The `Not a directory (os error 20)` half: a FILE stands where a parent
@@ -167,11 +182,11 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
     // `path already exists: out/replies` — the seam's parent creation, not
     // the cause — for the rest of the run. Name the file, its size, and the
     // fact that nothing here deletes it.
-    if let Some((blocker, len)) = file_in_the_way(fs, path).await {
+    if let Some((blocker, len)) = file_in_the_way(probe, path).await {
         return Err(file_in_the_way_refusal(C1, path, &blocker, len));
     }
 
-    if !overwrite && fs.exists(Path::new(path)).await {
+    if !overwrite && probe.exists(Path::new(path)).await {
         return Err(BuiltinFailure::new(
             C2,
             format!("`{path}` exists and overwrite: false"),
@@ -192,7 +207,7 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
             fs.create_dir_all(parent)
                 .await
                 .map_err(|e| BuiltinFailure::new(C1, format!("create_dirs failed: {e}")))?;
-        } else if !fs.exists(parent).await {
+        } else if !probe.exists(parent).await {
             return Err(BuiltinFailure::new(
                 C1,
                 format!(
@@ -401,12 +416,12 @@ pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> Buil
 /// operation on the same file.
 pub(crate) async fn remove<F: FsReadDyn + FsWriteDyn>(
     fs: &F,
+    judged: &crate::judged_fs::JudgedFs<'_, F>,
     boundary: &FsBoundary,
     args: &Args,
 ) -> BuiltinOutcome {
     let path = removal_args(args)?;
     boundary.enforce(fs, path, FsAccess::Write).await?;
-    let judged = crate::judged_fs::JudgedFs::new(fs, boundary);
     judged.remove_regular(Path::new(path)).await?.map_err(|e| {
         BuiltinFailure::new(
             "NIKA-BUILTIN-REMOVE_FILE-002",

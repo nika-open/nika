@@ -224,6 +224,11 @@ async fn resolve_collision_free<F: FsReadDyn + FsWriteDyn>(
         }
         // Occupied: identical content = idempotent re-run; different
         // content (a truncated-sha collision) = probe the next suffix.
+        // This read stays on the landing fs: its bytes are only compared with
+        // the output's own digest and never handed to the workflow, so it
+        // tells whether this exact output is already there and nothing more
+        // (where the read and write reaches overlap, the record judges the
+        // workflow's own reads of that folder through the judged view).
         if let Ok(existing) = fs.read(&candidate).await
             && sha256_hex(&existing) == sha
         {

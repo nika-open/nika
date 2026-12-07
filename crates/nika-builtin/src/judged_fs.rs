@@ -51,6 +51,7 @@ use nika_kernel::io::fs::{
 
 use crate::BuiltinFailure;
 use crate::permits::{FsAccess, FsBoundary, Landing, SEC_DENIED};
+use crate::standing_reads::StandingReads;
 
 /// The hard bound on the re-judge loop · a path that keeps resolving to a
 /// symlink past this many hops is a storm: refuse, never hang.
@@ -63,13 +64,75 @@ const MAX_HOPS: u8 = 8;
 pub(crate) struct JudgedFs<'a, F> {
     inner: &'a F,
     boundary: &'a FsBoundary,
+    /// The run's reads under a standing consent record (or in witness of one): every read,
+    /// existence probe and listing is checked against its inventory, on the bytes before any
+    /// decoding. `None` outside such a run.
+    standing: Option<&'a StandingReads>,
 }
 
 impl<'a, F> JudgedFs<'a, F> {
     /// Wrap `inner` so every read is boundary-judged at open time and
     /// fd-pinned against the enforce→open swap (NEP-0009 law 6).
     pub(crate) fn new(inner: &'a F, boundary: &'a FsBoundary) -> Self {
-        Self { inner, boundary }
+        Self {
+            inner,
+            boundary,
+            standing: None,
+        }
+    }
+
+    /// The same view, its reads also checked against a standing consent record's inventory.
+    pub(crate) fn with_standing(mut self, standing: Option<&'a StandingReads>) -> Self {
+        self.standing = standing;
+        self
+    }
+
+    /// A read's outcome: a failure is judged against the inventory first (a file the record
+    /// holds that cannot be read is a difference), then returned as it was, or as the latch's
+    /// refusal when the failure latched the run.
+    fn unless_failed<T>(&self, path: &Path, read: Result<T, FsError>) -> Result<T, FsError> {
+        read.map_err(|error| match self.standing.map(|s| s.check_failed(path)) {
+            Some(Err(latched)) => latched,
+            _ => error,
+        })
+    }
+
+    /// The bytes a read hands the workflow, once checked against the inventory.
+    fn checked(&self, path: &Path, bytes: Bytes) -> Result<Bytes, FsError> {
+        if let Some(standing) = self.standing {
+            standing.check_read(path, &bytes)?;
+        }
+        Ok(bytes)
+    }
+
+    /// Once the run is latched (a read found the world a standing consent record bound changed
+    /// after its gate), every operation of the judged view refuses: no read is served, no
+    /// probe answered, no write landed, whatever the call was doing.
+    fn halted(&self) -> Result<(), FsError> {
+        self.standing
+            .map_or(Ok(()), StandingReads::refuse_if_halted)
+    }
+
+    /// A folder a listing or a walk could not open: a missing one is judged as absent (a folder
+    /// the record holds that is gone is a difference); the error is returned as it was, or as the
+    /// latch's refusal when it latched the run.
+    fn missing_folder(&self, path: &Path, error: FsError) -> FsError {
+        match (&error, self.standing) {
+            (FsError::NotFound { .. }, Some(standing)) => {
+                match standing.check_exists(path, false) {
+                    Err(latched) => latched,
+                    Ok(()) => error,
+                }
+            }
+            _ => error,
+        }
+    }
+
+    /// An existence probe's answer, checked against the inventory: a disagreement after a gate
+    /// latches the run (the call is refused on its way out).
+    fn probed(&self, path: &Path, exists: bool) -> Result<(), FsError> {
+        self.standing
+            .map_or(Ok(()), |standing| standing.check_exists(path, exists))
     }
 }
 
@@ -81,27 +144,40 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
     /// having no real disk to open); when it withholds a credential store,
     /// the read is judged on the file it opened ([`Self::read_withheld`]).
     async fn read_bytes(&self, path: &Path) -> Result<Bytes, FsError> {
-        if self.boundary.is_declared() {
-            return self.read_pinned(path).await.map_err(PinError::into_fs);
-        }
-        match self.read_withheld(path).await? {
-            Some(bytes) => Ok(bytes),
-            None => self.inner.read(path).await,
-        }
+        self.halted()?;
+        let read = if self.boundary.is_declared() {
+            self.read_pinned(path).await.map_err(PinError::into_fs)
+        } else {
+            match self.read_withheld(path).await {
+                Ok(Some(bytes)) => Ok(bytes),
+                Ok(None) => self.inner.read(path).await,
+                Err(e) => Err(e),
+            }
+        };
+        let bytes = self.unless_failed(path, read)?;
+        self.checked(path, bytes)
     }
 
     /// The judged string read · same delegation law, then the pinned
     /// bytes decoded (non-UTF-8 stays the `InvalidData` class the ops
     /// already map, e.g. `NIKA-BUILTIN-READ-003`).
     async fn read_string(&self, path: &Path) -> Result<String, FsError> {
-        let bytes = if self.boundary.is_declared() {
-            self.read_pinned(path).await.map_err(PinError::into_fs)?
+        self.halted()?;
+        let read = if self.boundary.is_declared() {
+            self.read_pinned(path).await.map_err(PinError::into_fs)
         } else {
-            match self.read_withheld(path).await? {
-                Some(bytes) => bytes,
-                None => return self.inner.read_to_string(path).await,
+            match self.read_withheld(path).await {
+                Ok(Some(bytes)) => Ok(bytes),
+                Ok(None) if self.standing.is_none() => {
+                    return self.inner.read_to_string(path).await;
+                }
+                // Under a record the bytes are checked before they are decoded.
+                Ok(None) => self.inner.read(path).await,
+                Err(e) => Err(e),
             }
         };
+        let bytes = self.unless_failed(path, read)?;
+        let bytes = self.checked(path, bytes)?;
         String::from_utf8(bytes.to_vec()).map_err(|e| FsError::InvalidData {
             path: path.display().to_string(),
             reason: e.to_string(),
@@ -184,6 +260,24 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
     }
 }
 
+/// A refusal the judged view carried inside an `Io` error, back under its own code: the
+/// boundary's `NIKA-SEC-004`, a withheld credential store's `NIKA-AUTH-012`, or a standing
+/// consent record's world changed (`NIKA-SEC-010`). Every other error stays the op's to map.
+pub(crate) fn judged_refusal(error: &FsError) -> Option<BuiltinFailure> {
+    if let Some(changed) = crate::standing_reads::world_changed_refusal(error) {
+        return Some(changed);
+    }
+    let FsError::Io { reason } = error else {
+        return None;
+    };
+    [SEC_DENIED, crate::permits::AUTH_STORE]
+        .into_iter()
+        .find_map(|code| {
+            let message = reason.strip_prefix(code)?.strip_prefix(" · ")?;
+            Some(BuiltinFailure::new(code, message))
+        })
+}
+
 /// The pin's own coded refusal for the path that cannot be resolved at
 /// open time (a ↔ b loop · an unreadable component): the exec arm's
 /// `fs.path_mismatch` voice (NEP-0009 law 3), the `NIKA-SEC-004` class
@@ -255,6 +349,9 @@ impl<F: FsReadDyn + FsWriteDyn> JudgedFs<'_, F> {
         self.boundary
             .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Write)
             .await?;
+        if let Err(halted) = self.halted() {
+            return Ok(Err(halted));
+        }
         Ok(self.inner.remove_regular_file(path).await)
     }
 }
@@ -269,10 +366,20 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
     }
 
     async fn exists(&self, path: &Path) -> bool {
-        self.inner.exists(path).await
+        if self.halted().is_err() {
+            return false;
+        }
+        let exists = self.inner.exists(path).await;
+        // A disagreement after a gate latches the run; the dispatcher refuses the call.
+        let _ = self.probed(path, exists);
+        exists
     }
 
+    /// Resolution is the engine's own (the boundary's judgment, the walk's report of the folders
+    /// it left out): it hands the workflow no file, so it is not judged against a standing
+    /// consent record; a latched run still refuses it.
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.halted()?;
         self.inner.canonicalize(path).await
     }
 
@@ -284,6 +391,26 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
     /// link renamed in, a parent folder swapped) or a handle on procfs while the environment is
     /// withheld is refused, and its bytes never come back.
     async fn read_contained(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
+        self.halted()?;
+        let contained = self.read_contained_judged(path, limit).await;
+        // Every refusal and failure of the bounded read is judged against the record first.
+        let read = self.unless_failed(path, contained)?;
+        if let Some(standing) = self.standing {
+            match &read {
+                BoundedRead::Whole(bytes) => standing.check_read(path, bytes)?,
+                BoundedRead::Over { len } => standing.check_over(path, *len)?,
+                // A form a later kernel adds is not judged by this build: fail closed.
+                _ => standing.unknown_read(path)?,
+            }
+        }
+        Ok(read)
+    }
+}
+
+impl<F: FsReadDyn> JudgedFs<'_, F> {
+    /// The bounded read's own judgments: the at-open re-judgment, the backend's contained walk,
+    /// then the withheld stores judged on the identity of the file the walk opened.
+    async fn read_contained_judged(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
         let refused = |denied| PinError::Denied(denied).into_fs();
         (self.boundary)
             .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Read)
@@ -328,6 +455,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     /// file of that folder, before the write and after a write that created
     /// it; an error of the write names the path as written.
     async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        self.halted()?;
         let landing = self.before_write(path).await?;
         (self.inner.write(&landing.target, contents).await)
             .map_err(|error| landing.spelled(error, path))?;
@@ -336,6 +464,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
 
     /// The exclusive write, judged as `write` is.
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        self.halted()?;
         let landing = self.before_write(path).await?;
         (self.inner.write_new(&landing.target, contents).await)
             .map_err(|error| landing.spelled(error, path))?;
@@ -343,10 +472,12 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
+        self.halted()?;
         self.inner.create_dir_all(path).await
     }
 
     async fn remove_file(&self, path: &Path) -> Result<(), FsError> {
+        self.halted()?;
         self.inner.remove_file(path).await
     }
 
@@ -354,23 +485,47 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     /// reached, never the refusing default. The callable goes through
     /// [`JudgedFs::remove_regular`], which re-judges the write boundary first.
     async fn remove_regular_file(&self, path: &Path) -> Result<(), FsError> {
+        self.halted()?;
         self.inner.remove_regular_file(path).await
     }
 }
 
 impl<F: FsMetaDyn> FsMetaDyn for JudgedFs<'_, F> {
     async fn metadata(&self, path: &Path) -> Result<FileMetadata, FsError> {
-        self.inner.metadata(path).await
+        self.halted()?;
+        let found = self.inner.metadata(path).await;
+        match &found {
+            Ok(_) => self.probed(path, true)?,
+            Err(FsError::NotFound { .. }) => self.probed(path, false)?,
+            Err(_) => {}
+        }
+        found
     }
 }
 
 impl<F: FsListDyn> FsListDyn for JudgedFs<'_, F> {
     async fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
-        self.inner.list_dir(path).await
+        self.halted()?;
+        let entries = match self.inner.list_dir(path).await {
+            Ok(entries) => entries,
+            Err(error) => return Err(self.missing_folder(path, error)),
+        };
+        if let Some(standing) = self.standing {
+            standing.check_listing(path, &entries)?;
+        }
+        Ok(entries)
     }
 
     async fn glob(&self, root: &Path, pattern: &str) -> Result<Vec<PathBuf>, FsError> {
-        self.inner.glob(root, pattern).await
+        self.halted()?;
+        let matches = match self.inner.glob(root, pattern).await {
+            Ok(matches) => matches,
+            Err(error) => return Err(self.missing_folder(root, error)),
+        };
+        if let Some(standing) = self.standing {
+            standing.check_glob(root, pattern, &matches)?;
+        }
+        Ok(matches)
     }
 }
 

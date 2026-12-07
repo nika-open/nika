@@ -317,6 +317,25 @@ without an explicit operator decision.
    separate specification record; it is not a live projection of every event. The binary train may finish before
    this cross-repository record update, but the release contract does not.
 
+## Pages that pin a version (site and docs)
+
+Two reader surfaces sit outside this repository and can go stale silently: the site's
+installation page and a few docs pages that write a version into a command (image tag, `nix`
+ref, `git clone --branch`, `npm install`). They are not part of the tag train and nothing here
+fails when they lag.
+
+**Rule: on a security release, the same day.** A published version with an advisory behind it
+is a bad first command, so a tag whose `Fixed` list touches a security code means the pinned
+commands move to that tag before the announcement of the release, not after. Both repositories
+carry their own gate (`release-heal` and the docs `gate`); a red there is the reminder, and
+`nika-open/nika-docs` also holds the SDK contract and the release catalog that follow the
+published version.
+
+**Prefer not pinning at all** where the surface allows it. A page that installs "the latest
+stable release" never lags; a page that writes a version must be reached by the heal lane that
+rewrites it. When a page has to pin (a reproducibility step, a verification example), the pin
+is a literal with the current version and the page is on the heal lane's list.
+
 ## What the machine publishes (per tag)
 
 | Asset | Proof it carries |

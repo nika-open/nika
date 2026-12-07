@@ -34,6 +34,12 @@ const GUARD_FORMAT: u32 = 1;
 const APPROVED: &str = "approved.json";
 /// The record a refused run writes.
 const HELD: &str = "held.json";
+/// The operator's copy of the project's standing consent records.
+const STANDING: &str = "standing.json";
+/// The key the project's standing consent records hash their values with.
+const STANDING_KEY: &str = "standing.key";
+/// What a standing consent folder or key shared with another user is told.
+const ALONE: &str = "must belong to you alone (no group or other permission)";
 /// The lock every read-modify-write of the folder holds.
 const LOCK: &str = "guard.lock";
 /// The largest record read: a record over it is refused, never cut.
@@ -373,6 +379,97 @@ impl GuardFolder {
         self.write(APPROVED, body)
     }
 
+    /// The operator's copy of this project's standing consent records (`standing.json`), read as
+    /// `T`, the body its owner defines; `None` when nothing is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when the record cannot be read · [`LedgerError::Corrupt`] when it is
+    /// not a record of this project in this format, or not a `T`.
+    pub fn standing<T: DeserializeOwned>(&self) -> Result<Option<T>, LedgerError> {
+        self.read::<T>(STANDING)
+    }
+
+    /// Replace the operator's copy of this project's standing consent records with `body`, as
+    /// one new owner-only file. Hold [`Self::lock`] around the read and the write.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when it cannot be written.
+    pub fn write_standing<T: Serialize>(&self, body: &T) -> Result<(), LedgerError> {
+        self.write(STANDING, body)
+    }
+
+    /// Refuse this folder when it is shared with another user: it must belong to the effective
+    /// user, with no group or other permission bit.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when it is shared, or cannot be examined.
+    pub fn private(&self) -> Result<(), LedgerError> {
+        match self.dir.is_private() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(LedgerError::Io {
+                path: self.path().to_path_buf(),
+                why: ALONE.to_owned(),
+            }),
+            Err(error) => Err(LedgerError::io(self.path(), "cannot be examined", &error)),
+        }
+    }
+
+    /// The key this project's standing consent records hash their values with
+    /// (`standing.key`, an owner-only file of 64 hex digits): read when it exists, otherwise
+    /// made once from `fresh`, written whole before it bears its name (when another writer
+    /// named one first, that key is kept). The folder and the key must belong to the effective
+    /// user alone; the key judged is the key read.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when the folder or the key is shared, or cannot be read or made ·
+    /// [`LedgerError::Corrupt`] when the file holds anything but 64 hex digits.
+    pub fn standing_key(&self, fresh: impl FnOnce() -> [u8; 32]) -> Result<[u8; 32], LedgerError> {
+        self.private()?;
+        let path = self.path().join(STANDING_KEY);
+        let text = if let Some(text) = self.read_key(&path)? {
+            text
+        } else {
+            let hex = fresh().iter().fold(String::new(), |mut hex, byte| {
+                use std::fmt::Write as _;
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
+            let made = self
+                .dir
+                .write_once_linked(STANDING_KEY, format!("{hex}\n").as_bytes());
+            // Another writer named a whole key first: that key is kept.
+            if let Err(error) = made
+                && error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(LedgerError::io(&path, "cannot be made", &error));
+            }
+            self.read_key(&path)?.unwrap_or_default()
+        };
+        parse_key(text.trim()).ok_or_else(|| LedgerError::Corrupt {
+            path,
+            why: "a standing consent key is 64 hex digits".to_owned(),
+        })
+    }
+
+    /// The key file's text, read from the one descriptor its privacy is judged on.
+    fn read_key(&self, path: &Path) -> Result<Option<String>, LedgerError> {
+        match self.dir.read_private_capped(STANDING_KEY, 1024) {
+            Ok(text) => Ok(text),
+            // Shared with another user, or closed to its owner: either way not a key to use.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(LedgerError::Io {
+                    path: path.to_path_buf(),
+                    why: format!("{ALONE}, and readable by you"),
+                })
+            }
+            Err(error) => Err(LedgerError::io(path, "cannot be read", &error)),
+        }
+    }
+
     /// The project files held in this folder, by name.
     pub(crate) fn held(&self) -> Result<BTreeMap<String, SealRecord>, LedgerError> {
         let held = self.read::<Held>(HELD)?;
@@ -431,6 +528,18 @@ impl GuardFolder {
         let written = self.dir.write_atomic(name, &text);
         written.map_err(|error| LedgerError::io(&path, "cannot be written", &error))
     }
+}
+
+/// The 32 bytes 64 hex digits spell, `None` for anything else.
+fn parse_key(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0_u8; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    }
+    Some(key)
 }
 
 /// A record on disk: its format, the project it belongs to, then its body.

@@ -39,8 +39,10 @@ pub use announce::announce_trace;
 pub const MAX_RUN_DEPTH: u32 = 8;
 
 /// One child-workflow call — everything the parent knows at the call
-/// site, handed to the injected [`ChildRunner`].
+/// site, handed to the injected [`ChildRunner`]. Built with
+/// [`ChildCall::new`] and its builders: a later field breaks no caller.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChildCall {
     /// The static target as written (`./child.nika` ·
     /// `registry:owner/name@version`) — check proved it resolvable
@@ -71,6 +73,75 @@ pub struct ChildCall {
     /// caller's instant and covers its silence. The runner tells them to the
     /// child run ([`crate::Runtime::with_run_facts`]).
     pub run_facts: crate::RunFacts,
+    /// How the child stops with its caller: the caller's run token, whose child the child
+    /// runs on (the operator's Stop and a changed world reach it), and the reads of a run held
+    /// to a standing consent record, which the child's reads are judged against too. The
+    /// runner hands the token to [`crate::Runtime::with_cancel`] and the world to the child's
+    /// [`crate::RuntimeConfig::with_standing_world`].
+    pub stop: ChildStop,
+}
+
+/// How a child run stops with its caller ([`ChildCall::stop`]).
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ChildStop {
+    /// A child of the caller's run token. `None` = the caller runs with none.
+    pub run: Option<nika_types::cancel::CancelCtx>,
+    /// The reads of the caller's run under a standing consent record. `None` = no record.
+    pub world: Option<nika_builtin::StandingWorld>,
+}
+
+impl ChildCall {
+    /// A call of `target` with its rendered `args`, at nesting `depth`, with no budget, no
+    /// deadline, no parent permits, the default run facts and no stop.
+    #[must_use]
+    pub fn new(target: impl Into<String>, args: BTreeMap<String, Value>, depth: u32) -> Self {
+        Self {
+            target: target.into(),
+            args,
+            depth,
+            remaining_budget_usd: None,
+            deadline: None,
+            parent_permits: None,
+            run_facts: crate::RunFacts::default(),
+            stop: ChildStop::default(),
+        }
+    }
+
+    /// The parent's remaining budget (USD).
+    #[must_use]
+    pub fn with_remaining_budget_usd(mut self, remaining: Option<f64>) -> Self {
+        self.remaining_budget_usd = remaining;
+        self
+    }
+
+    /// The parent task's `timeout:` budget.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Option<Duration>) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
+    /// The parent run's declared capability boundary.
+    #[must_use]
+    pub fn with_parent_permits(mut self, permits: Option<Permits>) -> Self {
+        self.parent_permits = permits;
+        self
+    }
+
+    /// The calling run's facts.
+    #[must_use]
+    pub fn with_run_facts(mut self, facts: crate::RunFacts) -> Self {
+        self.run_facts = facts;
+        self
+    }
+
+    /// How the child stops with its caller.
+    #[must_use]
+    pub fn with_stop(mut self, stop: ChildStop) -> Self {
+        self.stop = stop;
+        self
+    }
 }
 
 /// What the parent records about a finished child run — the trace-forest

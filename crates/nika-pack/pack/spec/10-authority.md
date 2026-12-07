@@ -278,15 +278,147 @@ binding to the resumed run and that its decision was not already
 consumed; where it cannot, it MUST refuse the reuse, and proceeding
 needs a fresh ticket and a new affirmative decision. A
 chain-verification waiver and an unexpired TTL are never substitutes
-for fresh consent · (3) **rate-limited** — at most N=5
+for fresh consent; the one exception to fresh consent is **standing
+consent**, below · (3) **rate-limited** — at most N=5
 approvals per run; identical prompts dedup (the same content hash rides
 one ticket, attested `dedup`); a heterogeneous batch is refused at
 check (one prompt gates one action of one class); the N+1th prompt is a
 typed HALT (`security_error`), never a queue · (4) **attested** — every
 decision emits a hash-chained `approval_decided` event (ticket digest ·
-shown hash · decision · remaining TTL · scope), and the digests rise to
+shown hash · decision · source · remaining TTL · scope), and the digests rise to
 the receipt · (5) **revocable before execution only** — never after:
 the receipt shows what executed under which authority.
+
+**Standing consent · the one exception to (2) (normative)** · a person
+MAY let an affirmative decision **stand** for later runs of the
+unchanged workflow: a **standing consent record**. An engine MAY offer
+it; one that does MUST hold every clause below. Where a record applies
+to a gate, the later run mints its own ticket, takes that ticket's
+affirmative decision from the record, and does not re-prompt. A record
+is not a ticket and replays none: every refusal of (2) stands, a
+record never supplies the new decision such a refusal demands, and
+where no record applies (2) reads as if this paragraph were absent.
+A record applies only to a confirm-mode gate (its answer is yes or no),
+and only in the runs (k) names. Where the engine cannot establish a
+clause for the run at hand, the record does not apply. A gate passed on
+a record counts as one of the N approvals of (3)
+· (a) **a separate act of a person** — a record is created only by an
+explicit act of a person, distinct from answering the gate: after an
+affirmative answer the person is offered to keep it and says yes to
+that as well, or the person grants it through a command dedicated to
+it. An engine MUST NOT create a record by default, from a policy, from
+a `default:` on the gate, or at the request of an agent. The decision a
+record keeps MUST be an affirmative decision a person took at that
+gate: never one taken from a record (source `standing`), from a
+`default:`, nor from an answer an agent supplied. The yes to the record
+itself MUST be typed after the offer appeared, never taken from input
+typed before it. Before the person says yes to the record,
+the engine MUST show a **card**: the step and what it showed, the
+effect level (e), the expiry (d), the cost ceiling (f) and the list
+(c) of what the record does not cover; where the level is *sends out*
+or *launches programs*, a plain sentence that later runs will act
+without anyone looking. An explicit refusal always wins over any
+record: the gate settles `false`
+· (b) **one step, two hashes** — the record binds the step it was
+granted at, the content hash that step's ticket binds (1), and a
+**world hash** over the run's world: the workflow and every child
+workflow it calls, at any depth, each by at least its semantic hash
+([15](./15-proof.md)) — an engine MAY bind more (the source bytes),
+never less · the skills it loads · its `permits:` block · the
+resolved value of each input, a default included · the pin of each
+MCP server it calls · the resolved model of each task, with the
+endpoint it reaches (an overridden base address included) · an
+inventory of every file its `permits.fs.read` can reach, its children's
+included, with a checksum each, where a file added or removed is a
+difference. A child workflow resolved only while the run runs cannot
+be bound: the record does not apply. Any difference in the step or in
+either hash means the record does not apply and the gate re-prompts.
+Once a gate has passed on a record, a file the run reads that the
+inventory does not hold, or whose bytes differ from it, or that the
+inventory holds and the run can no longer read, other than a path (c)
+names, is refused and the run stops there, its unstarted tasks
+`cancelled` · `world_changed` ([13](./13-outcomes.md)): a difference
+found after the gate never re-prompts
+· (c) **what it cannot bind, said in the record** — content fetched
+from the network · what an MCP tool returns · the programs an `exec:`
+task launches · environment values · secret values, wherever the
+engine reads them from. The files the granting run itself wrote (the
+workflow's own state), named in the record by path, are left out of
+the inventory and join that list; no other file is. The record MUST
+carry the list as **not covered**, and a reader of the record MUST be
+able to see it
+· (d) **expiring** — every record carries an expiry, 31 days by
+default. At *writes outside the project* and above (e), the expiry
+MUST NOT be removed and MUST NOT lie more than 31 days after the
+grant, because neither what a later run sends, nor what a launched
+program does, nor what it writes outside the project is bound by the
+record. Below that level the person MAY remove it. An expired record
+does not apply and the gate re-prompts
+· (e) **`permits:` required** — a workflow with no `permits:` block
+MUST NOT receive a record. The record names the **effect level** it
+lets through, one of five in ascending order: *reads only* · *writes
+inside the project* · *writes outside the project* · *sends out* ·
+*launches programs*. The level is computed from the `permits:` block
+and the tasks it governs, and the record MUST state the highest one
+they reach, never a lower one: *launches programs* for any `exec:`
+grant and any `agent:` task on a seat (an application that brings tools of its own);
+*sends out* for any network grant, any `mcp:` tool grant (a glob
+included, because the record cannot bound what a tool server does with
+what it receives), a `tools:` entry `*`, and any built-in tool that
+sends (a fetch, a notification, a model or media call that leaves the
+machine); *writes outside the project* for a `permits.fs.write` glob
+that can match a path outside the project root, read lexically against
+the project root the workflow resolves against, as the path laws do
+([02](./02-verbs.md) · an absolute or `~` form, or a leading `..` once
+`.` and `..` are resolved); *writes inside the project* for any other
+write grant; *reads only* otherwise. The record states its cost
+ceiling (f) beside the level. A record never widens `permits:`
+· (f) **a cost ceiling per run** — the record carries a cost ceiling,
+and every run it lets through is capped at it (the run's cost cap ·
+[13](./13-outcomes.md) · cause `budget`); it never raises a cap the
+run was given. The ceiling is finite: a grant with none is refused.
+Where records apply to several gates of one run, the lowest of their
+ceilings caps the run, from its start. The ceiling is per run, never
+cumulative across runs
+· (g) **this operator, this project** — the record binds the operator
+who granted it and the project it was granted in. It is kept twice,
+one copy with the project and one by the operator, and it applies only
+where the two agree in every field. A copy of the project carries no
+authority
+· (h) **trifecta gates** — a gate the lethal-trifecta law requires
+([§The credited gate](#the-credited-gate-normative)) MAY receive a
+record under (a) to (g). The expiry stays wherever (d) keeps it, and
+the card of (a) carries its plain sentence
+· (i) **attested** — two event kinds are the attestation of a gate
+passed on a record: the `approval_decided` of the ticket the run
+minted (4), its decision's source named `standing`, and beside it a
+hash-chained `consent_reused` event of its own (the record's digest ·
+the shown hash · the world hash · the record's remaining time · the
+effect level). No attestation shows the reuse as a fresh decision.
+The receipt says that nobody was asked at that gate and names the
+record's digest and its remaining time, so a reader tells a reused
+decision from a fresh one
+· (j) **revocable** — at any time; never retroactive: a revocation
+rewrites no receipt. It holds from the next gate that would read the
+record, in a run already started included; a decision already taken
+in that run stands, and the effects it already let through are not
+undone. The operator's copy carries the revocation:
+restoring the project's copy restores nothing
+· (k) **where it applies** — only in a fresh run the operator starts
+directly: a command run, or a beat the operator armed. Never in a
+resumed run or any leg of one, whose earlier legs read what the
+record's world no longer holds, nor in a run started on someone else's
+request: a service request, a tool call over MCP, a session or agent
+loop, a try-out run.
+
+**What standing consent does not claim** · it does not prove that the
+party who granted a record was a person rather than a process acting
+as the same operating-system user. It does not judge the content (c)
+names: a later run acts on what it fetches, on what a tool returns, on
+what a program does, on what the environment holds and on the state
+it rewrote, with nobody looking. Its two copies (g) protect against a
+copied or restored project only: a process running as the same user
+can write both, raise an expiry or a ceiling, or erase a revocation.
 
 **Reference-engine storage note (nonnormative)** · the reference engine
 records approval claims in an operator store and in a store bound to the
@@ -294,7 +426,9 @@ run's project (`<project>/.nika/approval-claims`); those locations are
 implementation details, not the law above. Historical traces and resumes
 that waive chain verification (`--resume-unverified`) need separate
 qualification of their lineage and replay protection: their TTL alone
-does not establish single-use authority.
+does not establish single-use authority. Standing consent is specified
+ahead of the reference engine; where an engine keeps the two copies of
+a record is an implementation detail in the same way.
 
 ## The affirmative-consent law · *normative · NEP-0020*
 
@@ -399,6 +533,11 @@ the same credited gate clears it
 tools an application on a seat brings of its own (a shell, a web search)
 are outside this reading of `tools:`: the ruling on them is still owed, as
 it is for the order law above.
+
+Credit is judged on the file, at check time. A standing consent record
+([§The two judges that remain](#the-two-judges-that-remain)) changes
+none of it: the record decides only whether a credited gate re-prompts
+in a later run.
 
 ## Secret flow refusals carry their codes (normative)
 
@@ -864,6 +1003,16 @@ to give.
 - **No new verbs, no `approve:`.** The human gate rides the existing
   `nika:prompt` pause; a dedicated approval surface (delegation ·
   quorum · `via:`) is future work with its own chapter.
+- **No standing consent in the file.** A standing consent is an
+  operator's record about a workflow, never part of one: no envelope
+  key, no `nika:prompt` argument and no `default:` grants or requires
+  it, and `nika check` neither reads nor judges a record. It is not the
+  delegation the line above defers: it lets through the operator who
+  granted it, in the project where it was granted, and nobody else.
+- **No trace kind minted here.** This chapter names `approval_decided`
+  and `consent_reused` as attestations. The closed kind vocabulary of
+  [17](./17-trace.md) names neither yet: it gains both when a reference
+  engine emits them.
 - **No law inheritance.** A file's law is the file's — composition
   across `invoke: { workflow: <path> }` calls judges the callee by the same
   unconditional laws (the ceiling algebra is reserved, unwired).

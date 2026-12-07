@@ -594,6 +594,7 @@ pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::new(fs: alloc::sync::
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_fs_boundary(self, boundary: nika_builtin::permits::FsBoundary) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_image_plane(self, http: alloc::sync::Arc<H>, keys: nika_builtin::image::ImageKeys) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_jq_clock(self, clock: nika_cap::expr::JqClock) -> Self
+pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_standing_world(self, world: &nika_builtin::StandingWorld) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_system_voice(self, voice: nika_builtin::SystemVoice) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_tts_plane(self, http: alloc::sync::Arc<H>, keys: nika_builtin::tts::TtsKeys) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_write_origins(self, origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>) -> Self
@@ -843,6 +844,48 @@ impl<T> nika_error::traits::AsAny for nika_builtin::image::ImageKeys where T: 's
 pub fn nika_builtin::image::ImageKeys::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::image::ImageKeys
 pub type nika_builtin::image::ImageKeys::Output = T
+pub struct nika_builtin::Inventory
+impl nika_builtin::Inventory
+pub fn nika_builtin::Inventory::insert(&mut self, path: impl core::convert::Into<alloc::string::String>, len: u64, sha256: [u8; 32])
+pub fn nika_builtin::Inventory::insert_bytes(&mut self, path: impl core::convert::Into<alloc::string::String>, bytes: &[u8])
+pub fn nika_builtin::Inventory::is_empty(&self) -> bool
+pub fn nika_builtin::Inventory::len(&self) -> usize
+pub fn nika_builtin::Inventory::new() -> Self
+impl core::clone::Clone for nika_builtin::Inventory
+pub fn nika_builtin::Inventory::clone(&self) -> nika_builtin::Inventory
+impl core::default::Default for nika_builtin::Inventory
+pub fn nika_builtin::Inventory::default() -> nika_builtin::Inventory
+impl core::fmt::Debug for nika_builtin::Inventory
+pub fn nika_builtin::Inventory::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_builtin::Inventory
+impl<T, U> core::convert::Into<U> for nika_builtin::Inventory where U: core::convert::From<T>
+pub fn nika_builtin::Inventory::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::Inventory where U: core::convert::Into<T>
+pub type nika_builtin::Inventory::Error = core::convert::Infallible
+pub fn nika_builtin::Inventory::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::Inventory where U: core::convert::TryFrom<T>
+pub type nika_builtin::Inventory::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::Inventory::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::Inventory where T: core::clone::Clone
+pub type nika_builtin::Inventory::Owned = T
+pub fn nika_builtin::Inventory::clone_into(&self, target: &mut T)
+pub fn nika_builtin::Inventory::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::Inventory where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::Inventory::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::Inventory where T: ?core::marker::Sized
+pub fn nika_builtin::Inventory::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::Inventory where T: ?core::marker::Sized
+pub fn nika_builtin::Inventory::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::Inventory where T: core::clone::Clone
+pub unsafe fn nika_builtin::Inventory::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::Inventory
+pub fn nika_builtin::Inventory::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::Inventory where T: core::clone::Clone
+pub fn nika_builtin::Inventory::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::Inventory where T: 'static
+pub fn nika_builtin::Inventory::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::Inventory
+pub type nika_builtin::Inventory::Output = T
 pub struct nika_builtin::LiveInspect
 impl nika_builtin::live::LiveInspect
 pub fn nika_builtin::live::LiveInspect::new() -> Self
@@ -1007,6 +1050,95 @@ impl<T> outref::AsOut<T> for nika_builtin::NullEmitter where T: core::marker::Co
 pub fn nika_builtin::NullEmitter::as_out(&mut self) -> outref::Out<'_, T>
 impl<T> typenum::type_operators::Same for nika_builtin::NullEmitter
 pub type nika_builtin::NullEmitter::Output = T
+pub struct nika_builtin::ReachRefused
+impl core::clone::Clone for nika_builtin::ReachRefused
+pub fn nika_builtin::ReachRefused::clone(&self) -> nika_builtin::ReachRefused
+impl core::cmp::Eq for nika_builtin::ReachRefused
+impl core::cmp::PartialEq for nika_builtin::ReachRefused
+pub fn nika_builtin::ReachRefused::eq(&self, other: &nika_builtin::ReachRefused) -> bool
+impl core::error::Error for nika_builtin::ReachRefused
+impl core::fmt::Debug for nika_builtin::ReachRefused
+pub fn nika_builtin::ReachRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_builtin::ReachRefused
+pub fn nika_builtin::ReachRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_builtin::ReachRefused
+impl<D> owo_colors::OwoColorize for nika_builtin::ReachRefused
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::ReachRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::ReachRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::ReachRefused where U: core::convert::From<T>
+pub fn nika_builtin::ReachRefused::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::ReachRefused where U: core::convert::Into<T>
+pub type nika_builtin::ReachRefused::Error = core::convert::Infallible
+pub fn nika_builtin::ReachRefused::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::ReachRefused where U: core::convert::TryFrom<T>
+pub type nika_builtin::ReachRefused::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::ReachRefused::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::ReachRefused where T: core::clone::Clone
+pub type nika_builtin::ReachRefused::Owned = T
+pub fn nika_builtin::ReachRefused::clone_into(&self, target: &mut T)
+pub fn nika_builtin::ReachRefused::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_builtin::ReachRefused where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_builtin::ReachRefused where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::ReachRefused where T: ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::ReachRefused where T: ?core::marker::Sized
+pub fn nika_builtin::ReachRefused::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::ReachRefused where T: core::clone::Clone
+pub unsafe fn nika_builtin::ReachRefused::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::ReachRefused
+pub fn nika_builtin::ReachRefused::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::ReachRefused where T: core::clone::Clone
+pub fn nika_builtin::ReachRefused::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::ReachRefused where T: 'static
+pub fn nika_builtin::ReachRefused::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::ReachRefused
+pub type nika_builtin::ReachRefused::Output = T
+pub struct nika_builtin::StandingWorld
+impl nika_builtin::StandingWorld
+pub fn nika_builtin::StandingWorld::changed(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_builtin::StandingWorld::enforce(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
+pub fn nika_builtin::StandingWorld::has_changed(&self) -> bool
+pub fn nika_builtin::StandingWorld::reads_matched(&self) -> bool
+pub fn nika_builtin::StandingWorld::stop_with(&self, run: nika_types::cancel::CancelCtx)
+pub fn nika_builtin::StandingWorld::try_pass(&self) -> bool
+pub fn nika_builtin::StandingWorld::witness(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
+impl core::clone::Clone for nika_builtin::StandingWorld
+pub fn nika_builtin::StandingWorld::clone(&self) -> nika_builtin::StandingWorld
+impl core::fmt::Debug for nika_builtin::StandingWorld
+pub fn nika_builtin::StandingWorld::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_builtin::StandingWorld
+impl<T, U> core::convert::Into<U> for nika_builtin::StandingWorld where U: core::convert::From<T>
+pub fn nika_builtin::StandingWorld::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::StandingWorld where U: core::convert::Into<T>
+pub type nika_builtin::StandingWorld::Error = core::convert::Infallible
+pub fn nika_builtin::StandingWorld::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::StandingWorld where U: core::convert::TryFrom<T>
+pub type nika_builtin::StandingWorld::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::StandingWorld::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::StandingWorld where T: core::clone::Clone
+pub type nika_builtin::StandingWorld::Owned = T
+pub fn nika_builtin::StandingWorld::clone_into(&self, target: &mut T)
+pub fn nika_builtin::StandingWorld::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::StandingWorld where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::StandingWorld::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::StandingWorld where T: ?core::marker::Sized
+pub fn nika_builtin::StandingWorld::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::StandingWorld where T: ?core::marker::Sized
+pub fn nika_builtin::StandingWorld::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::StandingWorld where T: core::clone::Clone
+pub unsafe fn nika_builtin::StandingWorld::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::StandingWorld
+pub fn nika_builtin::StandingWorld::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::StandingWorld where T: core::clone::Clone
+pub fn nika_builtin::StandingWorld::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::StandingWorld where T: 'static
+pub fn nika_builtin::StandingWorld::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::StandingWorld
+pub type nika_builtin::StandingWorld::Output = T
 pub struct nika_builtin::SystemVoice
 impl nika_builtin::SystemVoice
 pub fn nika_builtin::SystemVoice::new(runner: alloc::sync::Arc<dyn nika_builtin::SpeechRunner>, synth: nika_builtin::SystemSynth) -> Self

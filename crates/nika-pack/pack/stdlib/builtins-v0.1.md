@@ -937,6 +937,8 @@ builtin that passes on a figure from its input (`nika:jq`,
 `nika:json_merge_patch`) prices nothing, and an `mcp:` tool's figure is
 its server's word about itself
 ([02 §the cost of an MCP call](../spec/02-verbs.md#the-cost-of-an-mcp-call-normative)).
+The engine's own price for an `mcp:` call rides its task's frame, never
+the tool's output, with the catalog basis `catalog_price_x_calls`.
 
 **Security (engine MUST)** · provider endpoints are ENGINE-FIXED constants
 (never workflow data — the provider egress is engine transport, exactly like

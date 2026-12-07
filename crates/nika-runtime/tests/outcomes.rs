@@ -6,7 +6,7 @@
 //!
 //! - **Table parity** · the engine's `legal()` == the vendored pack's
 //!   `canon.yaml` `outcome_transitions` (the SAME table, never a
-//!   private copy) + the 4×10 complement refuses.
+//!   private copy) + the 4×11 complement refuses.
 //! - **One test per ROW** · real mock runs (parse → check → run)
 //!   producing each legal `(class, cause)` + its payload laws.
 //! - **`trace_format: 2`** · the opening frame names the format; every
@@ -47,7 +47,7 @@ const ALL_STATUSES: [TaskStatus; 4] = [
     TaskStatus::Cancelled,
 ];
 
-const ALL_CAUSES: [TerminalCause; 10] = [
+const ALL_CAUSES: [TerminalCause; 11] = [
     TerminalCause::Normal,
     TerminalCause::Recovered,
     TerminalCause::VerbError,
@@ -58,6 +58,7 @@ const ALL_CAUSES: [TerminalCause; 10] = [
     TerminalCause::Upstream,
     TerminalCause::Operator,
     TerminalCause::Budget,
+    TerminalCause::WorldChanged,
 ];
 
 fn status_of(wire: &str) -> TaskStatus {
@@ -236,7 +237,7 @@ fn pack_table() -> nika_pack::OutcomeTransitions {
 // ─── the ONE-table parity gate ────────────────────────────────────────────
 
 /// The engine's `legal()` IS the pack's `outcome_transitions.legal` —
-/// exhaustive 4×10 in BOTH directions, plus the class/cause universes
+/// exhaustive 4×11 in BOTH directions, plus the class/cause universes
 /// and the trace-format binding. The gate of the wave.
 #[test]
 fn table_parity_with_the_vendored_pack() {
@@ -256,7 +257,7 @@ fn table_parity_with_the_vendored_pack() {
         .iter()
         .flat_map(|(_, causes)| causes.iter().copied())
         .collect();
-    assert_eq!(pack_causes.len(), 10, "the table is exactly 10 rows");
+    assert_eq!(pack_causes.len(), 11, "the table is exactly 11 rows");
     for wire in &pack_causes {
         let _ = cause_of(wire); // panics on an unknown cause
     }
@@ -294,10 +295,10 @@ fn table_parity_with_the_vendored_pack() {
     );
 }
 
-/// The complement refuses: exactly 10 of the 40 pairs admit — every
+/// The complement refuses: exactly 11 of the 44 pairs admit — every
 /// pair outside the table is an engine bug, never a state.
 #[test]
-fn the_thirty_pair_complement_refuses() {
+fn the_thirty_three_pair_complement_refuses() {
     let mut admitted = 0usize;
     for class in ALL_STATUSES {
         for cause in ALL_CAUSES {
@@ -306,7 +307,7 @@ fn the_thirty_pair_complement_refuses() {
             }
         }
     }
-    assert_eq!(admitted, 10, "10 legal rows · 30 refused");
+    assert_eq!(admitted, 11, "11 legal rows · 33 refused");
 }
 
 // ─── one test per ROW (real mock runs) ────────────────────────────────────

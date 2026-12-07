@@ -685,6 +685,8 @@ struct Composed {
     closures: BTreeMap<String, String>,
     runner: Option<Arc<dyn crate::child::ChildRunner>>,
     standing: Option<crate::approval::standing::StandingConsent>,
+    /// The reads the record binds (spec 10 standing consent (b)), when the run holds them.
+    world: Option<nika_builtin::StandingWorld>,
     resumed_from: Option<String>,
 }
 
@@ -713,6 +715,10 @@ async fn run_composed(
     let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
     let played = tools.clone();
     let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
+    let mut config = RuntimeConfig::default().with_approval_operator("alice-ci".to_owned());
+    if let Some(world) = composed.world {
+        config = config.with_standing_world(world);
+    }
     let mut runtime = Runtime::new(
         ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
@@ -724,7 +730,7 @@ async fn run_composed(
             "mock/echo",
         ),
         MockClock::new(),
-        RuntimeConfig::default().with_approval_operator("alice-ci".to_owned()),
+        config,
     )
     .with_prompt_pause(seams.pause)
     .with_prompt_answers(seams.answers)

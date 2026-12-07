@@ -35,11 +35,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use nika_kernel::io::fs::FsError;
+use nika_types::cancel::CancelCtx;
 use sha2::{Digest, Sha256};
 
 use crate::BuiltinFailure;
@@ -96,6 +97,9 @@ pub(crate) struct StandingReads {
     mode: Mode,
     phase: AtomicU8,
     halt: OnceLock<String>,
+    /// Every cancel token handed to the latch (the run's own, never the embedder's): the
+    /// latch cancels them all, so no token handed later can disarm an earlier one.
+    stop: Mutex<Vec<CancelCtx>>,
     matched: AtomicBool,
 }
 
@@ -150,6 +154,7 @@ impl StandingReads {
             mode,
             phase: AtomicU8::new(OPEN),
             halt: OnceLock::new(),
+            stop: Mutex::new(Vec::new()),
             matched: AtomicBool::new(true),
         })
     }
@@ -161,6 +166,31 @@ impl StandingReads {
             Ok(_) | Err(PASSED) => true,
             Err(_) => false,
         }
+    }
+
+    /// Hand a cancel token the latch cancels: every token handed is kept and cancelled with
+    /// the others, and one handed once the run is latched is cancelled at once (read under the
+    /// same lock the latch cancels under, so no token slips between the two).
+    pub(crate) fn stop_with(&self, run: CancelCtx) {
+        let Ok(mut tokens) = self.stop.lock() else {
+            // A poisoned lock cannot keep the token: it stops at once (fail closed).
+            run.cancel();
+            return;
+        };
+        if self.halted().is_some() {
+            run.cancel();
+        }
+        tokens.push(run);
+    }
+
+    /// Cancel every token handed, once the latch is set.
+    fn stop_every_token(&self) {
+        // A poisoned lock still holds the tokens: they stop all the same (fail closed).
+        let tokens = self
+            .stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tokens.iter().for_each(CancelCtx::cancel);
     }
 
     /// Why the run is latched to stop, once a mismatch was found after a gate passed.
@@ -387,6 +417,8 @@ impl StandingReads {
             Err(_) => {
                 let said = format!("`{}`: {why}", path.display());
                 let _ = self.halt.set(said.clone());
+                // The run's seams stop with it: no task, attempt or item starts after this read.
+                self.stop_every_token();
                 Err(FsError::Io {
                     reason: format!("{WORLD_CHANGED}{said}"),
                 })

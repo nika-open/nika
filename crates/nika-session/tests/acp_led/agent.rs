@@ -7,9 +7,11 @@
 //! and plays its scenario (`scenario.json` beside it): one list of steps per prompt — a call of
 //! one of Nika's tools after asking its permission, a foreign tool whose permission it asks,
 //! words, a wait for `session/cancel`, a marker it leaves or one it waits for (the child's cue
-//! to queue a line mid-turn). Opened with no tool server, it is the seat's one-shot completion
-//! (the verifier's closed choice, its schema in the prompt): it approves and notes the question
-//! under `oneshots`. Everything it sees is noted under `observed/`.
+//! to queue a line mid-turn), a turn it reports failed once (`fail_once`: the result's Air
+//! `sessionFailure` to a client that says it reads one, else its title as words, as codex-acp
+//! 1.13.1 does; an agent spawned again skips it). Opened with no tool server, it is the seat's
+//! one-shot completion (the verifier's closed choice, its schema in the prompt): it approves and
+//! notes the question under `oneshots`. Everything it sees is noted under `observed/`.
 
 /// The script, installed as `bin/claude-agent-acp`.
 pub(crate) const AGENT: &str = r#"#!/usr/bin/env python3
@@ -35,6 +37,9 @@ def note(name, value):
 init = recv()
 if init is None:
     sys.exit(0)
+air = (init["params"].get("clientCapabilities", {}).get("_meta", {}).get("jetbrains", {})
+       .get("air", {}))
+TYPED = air.get("version", 0) >= 1 and "sessionFailure" in air.get("capabilities", [])
 send({"jsonrpc": "2.0", "id": init["id"], "result": {"protocolVersion": 1,
       "agentInfo": {"name": "@agentclientprotocol/claude-agent-acp", "title": "Claude Agent",
                     "version": "0.81.1"},
@@ -128,8 +133,16 @@ for turn in TURNS:
         break
     note("prompts", prompt["params"]["prompt"][0]["text"])
     stop = "end_turn"
+    failure = None
     for step in turn:
-        if "call" in step:
+        if "fail_once" in step:
+            failed = os.path.join(OBSERVED, "failed")
+            if os.path.exists(failed):
+                continue
+            open(failed, "w").close()
+            failure = step["fail_once"]
+            break
+        elif "call" in step:
             outcome = permission(step["id"], "mcp__nika__" + step["call"])
             if outcome.get("optionId") != "allow-once":
                 note("refused", step["call"])
@@ -163,6 +176,13 @@ for turn in TURNS:
                 if os.path.exists(marker):
                     break
                 time.sleep(0.02)
+    if failure is not None and TYPED:
+        send({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn",
+              "_meta": {"jetbrains": {"air": {"version": 1, "sessionFailure": failure}}}}})
+        continue
+    if failure is not None:
+        update({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": failure["title"]}})
     send({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": stop}})
 
 line = recv()

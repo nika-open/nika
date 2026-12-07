@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use nika_kernel::ai::harness::HarnessError;
+use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
 
@@ -723,6 +723,162 @@ async fn a_quota_failure_ends_the_turn_in_the_adapters_words() {
     let _ = script.await.expect("the script ends");
 }
 
+/// codex-acp 1.13.1's `model` option, offering `values` with `current` selected.
+fn codex_models(current: &str, values: &[&str]) -> Value {
+    let options: Vec<Value> = (values.iter())
+        .map(|value| json!({"value": value, "name": value}))
+        .collect();
+    json!({"id": "model", "name": "Model", "category": "model", "type": "select",
+        "currentValue": current, "options": options})
+}
+
+/// A model the sign-in cannot use: codex-acp 1.13.1 reports it as the turn's typed failure (a
+/// 400 `model_not_found`, under `service`, retry offered) to a client that says it reads one.
+/// The turn fails in the adapter's words with the models the session offered, never as an
+/// answer, and the conversation takes the next line.
+#[tokio::test]
+async fn a_rejected_model_fails_the_turn_with_the_offered_models_and_the_talk_goes_on() {
+    let (mut agent, read, write) = pipe();
+    let rejected = "The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT \
+                    account.";
+    let script = tokio::spawn(async move {
+        let hello = agent.expect("initialize").await;
+        let capabilities = hello["params"]["clientCapabilities"].clone();
+        let info = json!({"name": "@agentclientprotocol/codex-acp", "title": "Codex",
+            "version": "1.13.1"});
+        let init = json!({"protocolVersion": 1, "agentInfo": info,
+            "agentCapabilities": {"loadSession": true}});
+        agent.reply(&hello["id"], init).await;
+        let models = codex_models("gpt-6.1-sol", &["gpt-6.1-sol", "gpt-6-sol"]);
+        let with_models = |mode: &str| {
+            let mut options = codex_modes(mode);
+            options.as_array_mut().expect("a list").push(models.clone());
+            options
+        };
+        let new = agent.expect("session/new").await;
+        let configured = json!({"sessionId": "s-1", "configOptions": with_models("agent")});
+        agent.reply(&new["id"], configured).await;
+        let mode = agent.expect("session/set_config_option").await;
+        assert_eq!(mode["params"]["value"], "read-only", "{mode}");
+        let applied = json!({"configOptions": with_models("read-only")});
+        agent.reply(&mode["id"], applied).await;
+        let prompt = agent.expect("session/prompt").await;
+        let failure = json!({"id": "turn-1:error", "revision": 1, "category": "service",
+            "severity": "error", "title": rejected, "actions": ["retry"]});
+        let failed = json!({"stopReason": "end_turn", "usage": null,
+            "_meta": {"jetbrains": {"air": {"version": 1, "sessionFailure": failure}}}});
+        agent.reply(&prompt["id"], failed).await;
+        let next = agent.expect("session/prompt").await;
+        agent.update(text("agent_message_chunk", "Done.")).await;
+        agent
+            .reply(&next["id"], json!({"stopReason": "end_turn"}))
+            .await;
+        let _ = agent.read().await;
+        capabilities
+    });
+    let codex = Opening {
+        setup: ConversationSetup::new(),
+        offer: codex_offer(),
+        profile: Profile::Codex,
+        cwd: PathBuf::from("/scratch/conversation"),
+    };
+    let conversation = open(read, write, codex, ()).await.expect("opens");
+    let seen = all_beats(
+        conversation
+            .prompt("Write the invoice workflow.")
+            .expect("a turn"),
+    )
+    .await;
+    let [
+        Err(HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason,
+        }),
+    ] = seen.as_slice()
+    else {
+        panic!("the rejection fails the turn: {seen:?}");
+    };
+    assert_eq!(
+        (*category, *retry_offered),
+        (TurnFailureCategory::Service, true)
+    );
+    assert_eq!(
+        reason,
+        &format!(
+            "the harness reported a failed turn (error · service): {rejected} · the models \
+             this session offers: gpt-6.1-sol, gpt-6-sol"
+        )
+    );
+    let next = beats(conversation.prompt("Try again.").expect("the next line")).await;
+    assert_eq!(
+        next.first(),
+        Some(&TurnEvent::Answer {
+            text: "Done.".to_owned()
+        })
+    );
+    assert_eq!(ended(next.last()).0, TurnEnd::EndTurn);
+    drop(conversation);
+    let capabilities = script.await.expect("the script ends");
+    let read = json!({"_meta": {"jetbrains": {"air": {
+        "version": 1, "capabilities": ["sessionFailure"]}}}});
+    assert_eq!(capabilities, read);
+}
+
+/// A failure that rides with a turn the person stopped gives way to the stop, as on an agent
+/// task's path; a turn the agent ended `cancelled` on its own, with no Stop, keeps its failure.
+#[tokio::test]
+async fn a_stopped_turn_ends_as_a_stop_whatever_failure_rides_with_it() {
+    let (mut agent, read, write) = pipe();
+    let failed = |stop: &str| {
+        let failure = json!({"id": "turn-1:error", "revision": 1, "category": "service",
+            "severity": "error", "title": "Turn aborted.", "actions": ["retry"]});
+        json!({"stopReason": stop,
+            "_meta": {"jetbrains": {"air": {"version": 1, "sessionFailure": failure}}}})
+    };
+    let script = tokio::spawn(async move {
+        codex_handshake(&mut agent).await;
+        let stopped = agent.expect("session/prompt").await;
+        agent
+            .update(text("agent_thought_chunk", "Reading the brief."))
+            .await;
+        agent.expect("session/cancel").await;
+        agent.reply(&stopped["id"], failed("end_turn")).await;
+        let own = agent.expect("session/prompt").await;
+        agent.reply(&own["id"], failed("cancelled")).await;
+        agent.read().await
+    });
+    let codex = Opening {
+        setup: ConversationSetup::new(),
+        offer: codex_offer(),
+        profile: Profile::Codex,
+        cwd: PathBuf::from("/scratch/conversation"),
+    };
+    let conversation = open(read, write, codex, ()).await.expect("opens");
+    let mut first = conversation
+        .prompt("Write the invoice workflow.")
+        .expect("a turn");
+    let thought = first.next_beat().await.expect("a beat").expect("a thought");
+    assert!(matches!(thought, TurnEvent::Thought { .. }), "{thought:?}");
+    conversation.stop();
+    let rest = all_beats(first).await;
+    let [Ok(TurnEvent::Ended { end, record })] = rest.as_slice() else {
+        panic!("the stopped turn ends as a stop: {rest:?}");
+    };
+    assert_eq!(*end, TurnEnd::EndTurn);
+    assert_eq!(record["stop"], json!({"requested": 1, "cancel_sent": true}));
+    let own = all_beats(conversation.prompt("Go on.").expect("a turn")).await;
+    let [Err(HarnessError::TurnFailed { reason, .. })] = own.as_slice() else {
+        panic!("a cancel the agent chose keeps its failure: {own:?}");
+    };
+    assert_eq!(
+        reason,
+        "the harness reported a failed turn (error · service): Turn aborted."
+    );
+    drop(conversation);
+    let _ = script.await.expect("the script ends");
+}
+
 /// codex-acp 1.13.1 never names the MCP call it asks about: it announces the call with the
 /// server and tool Codex routed it to, then asks by the call's id alone (or in Codex's words).
 /// Nika's own `candidate_write` is allowed once either way; an id never announced or no longer
@@ -850,10 +1006,10 @@ async fn a_conversation_never_selects_a_model_through_the_legacy_list() {
     }
 }
 
-/// A conversation does not say it reads notices (its `initialize` sends the empty object, so an
-/// adapter writes them in the answer the person reads), and a notice sent anyway is never its
-/// answer: one before the session opens is accepted, and those of a turn are status, beside
-/// the answer's own text.
+/// A conversation does not say it reads notices (its `initialize` says only that it reads a
+/// turn's typed failure, so an adapter writes notices in the answer the person reads), and a
+/// notice sent anyway is never its answer: one before the session opens is accepted, and those
+/// of a turn are status, beside the answer's own text.
 #[tokio::test]
 async fn a_conversation_does_not_say_it_reads_notices_and_one_is_never_its_answer() {
     let (mut agent, read, write) = pipe();
@@ -902,7 +1058,9 @@ async fn a_conversation_does_not_say_it_reads_notices_and_one_is_never_its_answe
     assert_eq!(frames["other_update"], 0);
     drop(conversation);
     let capabilities = script.await.expect("the script ends");
-    assert_eq!(capabilities.to_string(), "{}");
+    let read = json!({"_meta": {"jetbrains": {"air": {
+        "version": 1, "capabilities": ["sessionFailure"]}}}});
+    assert_eq!(capabilities, read, "a typed failure, no notices");
 }
 
 /// An agent message chunk, with its `messageId` when given.

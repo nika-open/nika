@@ -156,6 +156,24 @@ pub(super) fn offered_values(option: Option<&Value>, models: Option<&Value>) -> 
     names
 }
 
+/// The models the agent offers, on one bounded line for a failed turn's reason: at most
+/// [`crate::offer::MAX_OFFERED_VALUES`] values, each a short graphic-ASCII token
+/// ([`crate::offer::token`]), comma-separated, the rest counted, as the session offer carries
+/// them. Empty when the agent offers none.
+pub(super) fn offered_line(option: Option<&Value>, models: Option<&Value>) -> String {
+    let listed = offered_values(option, models);
+    if listed.is_empty() {
+        return String::new();
+    }
+    let (kept, cut) = crate::offer::bounded(listed);
+    let (names, omitted) = crate::offer::tokens(&kept, cut);
+    match (names.is_empty(), omitted) {
+        (true, _) => format!("{omitted} not shown"),
+        (false, 0) => names.join(", "),
+        (false, _) => format!("{} (+{omitted} more)", names.join(", ")),
+    }
+}
+
 /// Every model the agent offers, for the refusal's teaching line.
 pub(super) fn offered_names(option: Option<&Value>, models: Option<&Value>) -> String {
     let names = offered_values(option, models);
@@ -267,6 +285,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A failed turn names the offered models on one bounded line: an entry that is no short
+    /// graphic-ASCII token (a line break, a terminal escape, a space, more than 160 bytes) is
+    /// never shown, at most 64 are kept (the overlong one is set aside before the 64 are
+    /// taken), and the rest are counted; an agent that offers none gets no line.
+    #[test]
+    fn the_offered_models_of_a_failed_turn_fit_one_bounded_line() {
+        let mut values: Vec<String> = ["bad\nline", "\u{1b}[31mred", "two words"]
+            .map(str::to_owned)
+            .to_vec();
+        values.push("x".repeat(161));
+        values.extend((0..70).map(|n| format!("m{n}")));
+        let options: Vec<Value> = (values.iter())
+            .map(|value| json!({"value": value, "name": value}))
+            .collect();
+        let option = json!({"id": "model", "category": "model", "currentValue": "m0",
+            "options": options});
+        let shown: Vec<String> = (0..61).map(|n| format!("m{n}")).collect();
+        assert_eq!(
+            offered_line(Some(&option), None),
+            format!("{} (+13 more)", shown.join(", "))
+        );
+        let hostile = json!({"id": "model", "category": "model",
+            "options": [{"value": "a\u{7}b"}, {"value": "c d"}]});
+        assert_eq!(offered_line(Some(&hostile), None), "2 not shown");
+        assert_eq!(offered_line(None, None), "");
+    }
 
     /// A session advertising the qualified id verbatim (as value and display name, or as a legacy
     /// `modelId`) is matched by the exact request before the provider prefix is dropped; a session

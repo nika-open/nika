@@ -39,8 +39,9 @@ fn doctor_json_states_its_scope() {
 
 /// A harness seat whose login check did not answer, built from the parts the doctor reads: the
 /// row is `unknown` (never a warning about a sign-in nobody observed), counted as such, the exit
-/// code unchanged, and no sign-in taught.
+/// code unchanged, and no sign-in taught. Harness seats exist only with `access-harness`.
 #[test]
+#[cfg(feature = "access-harness")]
 fn an_unanswered_login_check_is_an_unknown_row() {
     let finding = super::harness_finding_from_parts(
         "claude",

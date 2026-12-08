@@ -324,7 +324,7 @@ mod tests {
             ("mcp:*", "mcp:files/read", false),
             ("nika*", "nika:read", false),
             ("mcp:f*s/re*d", "mcp:files/read", true),
-            ("mcp:f*s/re*d", "mcp:files/reload", false),
+            ("mcp:f*s/re*d", "mcp:files/reset", false),
         ] {
             assert_eq!(glob_matches(entry, id), admitted, "{entry} · {id}");
         }

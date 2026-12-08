@@ -188,14 +188,15 @@ endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.c
 source = "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md"
 limits_source = "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md"
 route_source = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
-as_of = "2026-10-16"
-source_sha256 = "5afb8d587e02be517ecf973aeb941cddc8c90cf834037ddc23fb9f74f95296e8"
-limits_sha256 = "5afb8d587e02be517ecf973aeb941cddc8c90cf834037ddc23fb9f74f95296e8"
+as_of = "2026-12-07"
+source_sha256 = "811be9b4d82372f7b16e2bfbcc8e27467f2e24dc33297d67e189f5d45832ab64"
+limits_sha256 = "811be9b4d82372f7b16e2bfbcc8e27467f2e24dc33297d67e189f5d45832ab64"
 context_tokens = 272000
 max_output_tokens = 128000
-input_nano_per_token = 4000
-output_nano_per_token = 20000
-cached_nano_per_token = 400
+input_nano_per_token = 5000
+output_nano_per_token = 30000
+cached_nano_per_token = 500
+cache_write_nano_per_token = 6250
 
 [[tariffs]]
 provider = "openai"

@@ -374,9 +374,10 @@ mod route_tests {
         assert!(InferenceTariff::new("gemini", "gemini-2.0-flash", STEM).is_none());
     }
 
-    /// The newer `OpenAI` models read the markdown form of their model pages of 2026-10-16: a
+    /// The newer `OpenAI` models read the markdown form of their model pages of 2026-10-16
+    /// (GPT-5.6 Sol's re-read on 2026-12-07, when it listed higher prices): a
     /// 1,050,000-token window admitted up to the 272,000-token lower tier, 128K output, the
-    /// GPT-6 family's cache-write rate and the snapshot each reply names.
+    /// cache-write rate a page lists and the snapshot each reply names.
     #[test]
     fn newer_openai_direct_rows_read_their_model_pages() {
         const API: &str = "https://api.openai.com/v1/chat/completions";
@@ -387,7 +388,7 @@ mod route_tests {
                 [5_000, 30_000, 500],
                 None,
             ),
-            ("gpt-5.6-sol", None, [4_000, 20_000, 400], None),
+            ("gpt-5.6-sol", None, [5_000, 30_000, 500], Some(6_250)),
             ("gpt-6-astra", None, [10_000, 50_000, 1_000], Some(12_500)),
             ("gpt-6-sol", None, [2_000, 10_000, 200], Some(2_500)),
             ("gpt-6.1-sol", None, [2_000, 10_000, 100], Some(2_500)),

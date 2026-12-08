@@ -74,6 +74,9 @@ pub(crate) struct HarnessRun {
     pub(crate) reported_only: usize,
     /// What the read of the seat's session folder found, on a route with one.
     pub(crate) folder: Option<nika_kernel::ai::harness::HarnessFolderRead>,
+    /// On a task that declares `images.draw`, why the calls of the engine's image tool drew
+    /// nothing, in the engine's own words (`None` when every call drew, or none was made).
+    pub(crate) draws: Option<String>,
 }
 
 impl HarnessRun {
@@ -87,6 +90,7 @@ impl HarnessRun {
             received,
             reported_only,
             folder: None,
+            draws: None,
         }
     }
 
@@ -227,6 +231,7 @@ where
             received,
             reported_only,
             folder,
+            draws,
         } = run;
         let message = message(&output.output);
         if let Some(save) = &request.save {
@@ -235,6 +240,7 @@ where
                 return Err(VerbAgentError::NoImage {
                     reported: reported_only,
                     folder: folder.map(|read| read.state.why().to_owned()),
+                    draws,
                     partial_output: whole_text(&output, &message),
                     spend: Box::default(),
                 });

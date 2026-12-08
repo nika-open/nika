@@ -371,8 +371,9 @@ pub enum VerbAgentError {
     /// declared file is never left unwritten behind a success.
     #[error(
         "the task declares `images: {{ save: }}` and its session delivered no image bytes \
-         ({reported} path(s) the harness reported were not opened, by design){}",
-        folder_words(.folder.as_deref())
+         ({reported} path(s) the harness reported were not opened, by design){}{}",
+        folder_words(.folder.as_deref()),
+        folder_words(.draws.as_deref())
     )]
     #[diagnostic(code(nika::verb::agent_no_image))]
     NoImage {
@@ -381,6 +382,10 @@ pub enum VerbAgentError {
         /// On a seat whose images are read from its session folder, why that read gave none
         /// (spec 17 §Harness image folder reads): « its session folder held no new image ».
         folder: Option<String>,
+        /// On a task that declares `images.draw`, why the calls of the engine's image tool drew
+        /// nothing: each rule in the engine's own words, with the builtin's code for a call its
+        /// provider failed, never the provider's own text (spec 02 §Harness images).
+        draws: Option<String>,
         /// What the turn gave, as a failure keeps it (`error.details.partial_output`): its
         /// whole text, every message on a line of its own, when the turn held several
         /// messages; otherwise its one message, or under `schema:` the object validated in it,
@@ -656,8 +661,9 @@ fn access_details(source: &HarnessError) -> serde_json::Value {
     serde_json::json!({ "access": access })
 }
 
-/// The end of a missing image's message on a seat whose images are read from its session
-/// folder: why that read gave none.
+/// One clause at the end of a missing image's message: on a seat whose images are read from its
+/// session folder, why that read gave none; on a task that declares `images.draw`, why its calls
+/// drew nothing.
 fn folder_words(folder: Option<&str>) -> String {
     folder.map_or_else(String::new, |why| format!("; {why}"))
 }
@@ -932,6 +938,7 @@ mod tests {
         let err = VerbAgentError::NoImage {
             reported: 1,
             folder: None,
+            draws: None,
             partial_output: "I saved it to ~/.codex/generated_images".to_owned(),
             spend: Box::default(),
         };
@@ -991,6 +998,7 @@ mod tests {
         let absent = VerbAgentError::NoImage {
             reported: 0,
             folder: Some("its session folder was absent after the turns".to_owned()),
+            draws: None,
             partial_output: String::new(),
             spend: Box::default(),
         };

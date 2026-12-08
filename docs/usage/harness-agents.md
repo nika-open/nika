@@ -144,6 +144,14 @@ release is refused there too. The `gemini-cli` seat judges what
 and says that a version Nika has not read speaks a dialect it cannot judge,
 with no release to install.
 
+The `codex` seat's install lines name that same release. When Codex is
+installed without its adapter, the message says
+`npm i -g @agentclientprotocol/codex-acp@1.13.1`, and so does the install
+pointer `nika doctor` prints for the seat. The package now publishes a 2.x
+major, outside the seat's range, so an install without a version gets an
+adapter the seat refuses. The `claude-code` lines name no release: on
+2026-12-08, every release of its package is inside the seat's range.
+
 On the `codex` and `claude-code` seats, when the adapter names itself as one
 of the two rows' adapters, a model named for a run or for a Session
 conversation is selected only through the session's model option and read

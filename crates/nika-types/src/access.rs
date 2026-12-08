@@ -310,7 +310,9 @@ impl HarnessRuntime {
     }
 
     /// Dummy-readable line when the product CLI is present but the ACP
-    /// speaker is not (`claude` without `claude-agent-acp`).
+    /// speaker is not (`claude` without `claude-agent-acp`). On the `codex`
+    /// seat the install line names the release to install, the newest one
+    /// the seat's boundary was measured on.
     #[must_use]
     pub fn acp_missing(&self) -> alloc::string::String {
         if self.detect_bin == self.acp_bin {
@@ -322,11 +324,27 @@ impl HarnessRuntime {
         } else {
             alloc::format!(
                 "{} is installed, but Nika talks to it through ACP. Install `{}` \
-                 (`npm i -g @agentclientprotocol/{}`) or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+                 (`npm i -g {}`) or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
                 self.display,
                 self.acp_bin,
-                self.acp_bin
+                self.acp_install()
             )
+        }
+    }
+
+    /// What `npm i -g` is given to install the ACP speaker: its maintained package and, on a
+    /// seat of [`INSTALL_NAMES_RELEASE`], `@` the newest release the seat's boundary was
+    /// measured on.
+    fn acp_install(&self) -> alloc::string::String {
+        let package = alloc::format!("@agentclientprotocol/{}", self.acp_bin);
+        let measured = if INSTALL_NAMES_RELEASE.contains(&self.id) {
+            HarnessBoundary::for_seat(self.id).and_then(|row| row.releases.iter().max().copied())
+        } else {
+            None
+        };
+        match measured {
+            Some(release) => alloc::format!("{package}@{release}"),
+            None => package,
         }
     }
 
@@ -341,6 +359,13 @@ impl HarnessRuntime {
         )
     }
 }
+
+/// The seats whose install line names a release. The adapter package of such a seat now
+/// publishes a major the seat's version pin does not accept, so an install without a version
+/// gets an adapter the seat refuses at the handshake. The release named is the newest one the
+/// seat's boundary was measured on ([`HarnessBoundary::releases`]), the one that refusal
+/// names too.
+const INSTALL_NAMES_RELEASE: [&str; 1] = ["codex"];
 
 /// HOW an execution is paid for — declared before the run, recorded in
 /// the trace. Distinct from cost EVIDENCE (`Cost` · `UnpricedReason`):
@@ -1175,6 +1200,37 @@ mod tests {
             HarnessRuntime::CLAUDE_CODE.detect_bin,
             HarnessRuntime::CLAUDE_CODE.acp_bin
         );
+    }
+
+    /// The Codex line names the release to install, the newest one the seat's boundary was
+    /// measured on: its package now publishes a major the seat's pin does not accept, so the
+    /// line without a version would install an adapter the seat refuses. The sentence reads
+    /// the release from the measured row. A seat off the list names its package alone.
+    #[test]
+    fn the_codex_install_line_names_the_release_its_boundary_was_measured_on() {
+        assert_eq!(
+            HarnessRuntime::CODEX.acp_missing(),
+            "Codex is installed, but Nika talks to it through ACP. \
+             Install `codex-acp` (`npm i -g @agentclientprotocol/codex-acp@1.13.1`) \
+             or choose an API key or a local engine instead (`nika doctor --verbose` lists them)."
+        );
+        for seat in INSTALL_NAMES_RELEASE {
+            let runtime = HarnessRuntime::lookup(seat).expect("a listed seat ships");
+            let row = HarnessBoundary::for_seat(seat).expect("a listed seat is measured");
+            let newest = row.releases.iter().max().expect("a measured release");
+            let package = alloc::format!("@agentclientprotocol/{}", runtime.acp_bin);
+            assert!(row.agents.iter().any(|name| *name == package), "{seat}");
+            let line = alloc::format!("(`npm i -g {package}@{newest}`)");
+            assert!(runtime.acp_missing().contains(&line), "{seat}: {line}");
+        }
+        for runtime in HarnessRuntime::ALL {
+            let listed = INSTALL_NAMES_RELEASE.contains(&runtime.id);
+            if listed || runtime.detect_bin == runtime.acp_bin {
+                continue;
+            }
+            let line = alloc::format!("(`npm i -g @agentclientprotocol/{}`)", runtime.acp_bin);
+            assert!(runtime.acp_missing().contains(&line), "{}", runtime.id);
+        }
     }
 
     #[test]

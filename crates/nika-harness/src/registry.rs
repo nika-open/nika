@@ -341,7 +341,11 @@ fn codex_row() -> Result<AdapterRow, HarnessError> {
             args: &["login", "status"],
         },
         directory_auth: None,
-        package: "@agentclientprotocol/codex-acp (npm i -g · wraps the codex CLI's own auth · @zed-industries/codex-acp is deprecated)",
+        // The install line names a release: the package now publishes a 2.x major, outside the
+        // pin above, so an install without a version gets an adapter the handshake refuses.
+        // The release is the newest one the seat's boundary was measured on; a test holds this
+        // line, that row, the pin and the missing-speaker sentence together.
+        package: "@agentclientprotocol/codex-acp (npm i -g @agentclientprotocol/codex-acp@1.13.1, the release this seat was measured on · wraps the codex CLI's own auth · @zed-industries/codex-acp is deprecated)",
     })
 }
 
@@ -613,6 +617,44 @@ mod tests {
         assert_eq!(
             grok.adapter.args,
             vec!["agent".to_owned(), "stdio".to_owned()]
+        );
+    }
+
+    /// The Codex install pointer names a release, because its package now publishes a major
+    /// the pin does not accept. That release is the newest one the seat's boundary was
+    /// measured on, the pin accepts it, and the sentence for a missing ACP speaker installs
+    /// the same package at the same release: none of the four moves without the others. The
+    /// `claude-code` pointer names no release.
+    #[test]
+    fn the_codex_install_pointer_names_the_measured_release_the_pin_accepts() {
+        use nika_types::access::{HarnessBoundary, HarnessRuntime};
+
+        let rows = registry_with(&no_env).expect("loads");
+        let row = rows.iter().find(|r| r.adapter.id == "codex").expect("row");
+        let boundary = HarnessBoundary::for_seat("codex").expect("a measured seat");
+        let newest = boundary.releases.iter().max().expect("a measured release");
+        let pin = row.adapter.version_pin.as_ref().expect("a pinned row");
+        assert!(pin.accepts(newest.major, newest.minor), "{newest}");
+        assert!(!pin.accepts(2, 0), "the major npm installs by default");
+
+        let install = format!("npm i -g @agentclientprotocol/codex-acp@{newest}");
+        assert_eq!(install, "npm i -g @agentclientprotocol/codex-acp@1.13.1");
+        assert!(row.package.contains(&install), "{}", row.package);
+        let sentence = HarnessRuntime::CODEX.acp_missing();
+        assert!(sentence.contains(&format!("(`{install}`)")), "{sentence}");
+        assert!(
+            boundary.agents.contains(&"@agentclientprotocol/codex-acp"),
+            "the package installed is the one the measured row answers as"
+        );
+
+        let claude = rows
+            .iter()
+            .find(|r| r.adapter.id == "claude-code")
+            .expect("row");
+        assert!(
+            !claude.package.contains("claude-agent-acp@"),
+            "{}",
+            claude.package
         );
     }
 

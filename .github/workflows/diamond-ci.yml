@@ -131,7 +131,7 @@ jobs:
       # installs the desktop libs.
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
           components: clippy, rustfmt
       # The tests leg builds and runs the whole battery in one debug target, and it outgrew the
       # runner's free disk (2026-10-07: the runner's own log write died with ENOSPC mid-battery).
@@ -297,7 +297,7 @@ jobs:
             libegl1-mesa-dev libgl1-mesa-dev libgbm-dev pkg-config
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond
@@ -344,8 +344,8 @@ jobs:
           # warn-and-return-error lets proptest fall back instead of aborting,
           # keeping strict-provenance UB detection intact.
           MIRIFLAGS: "-Zmiri-strict-provenance -Zmiri-isolation-error=warn"
-          # The repo's rust-toolchain.toml pins stable 1.91, which overrides the
-          # action's nightly when cargo runs — and 1.91 has no miri component.
+          # The repo's rust-toolchain.toml pins stable 1.94, which overrides the
+          # action's nightly when cargo runs — and 1.94 has no miri component.
           # Force the nightly toolchain (that carries miri) for this step only.
           RUSTUP_TOOLCHAIN: nightly
           # miri is ~100-1000x slower than native; the default 256 proptest
@@ -366,7 +366,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond-access-harness
@@ -420,7 +420,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond-acp-quarantine
@@ -460,7 +460,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           shared-key: diamond-semver

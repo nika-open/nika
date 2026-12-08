@@ -1,0 +1,130 @@
+name: Codex Seat Watch
+
+# Daily: is the latest codex-cli release a minor the Codex seat was measured on?
+#
+# The seat's native `infer:` route admits only the codex-cli minors its
+# empty-tools profile was measured on, so a new minor is refused until the
+# probe is re-run on it. This job reads the release npm tags `latest` and the
+# measured minors (scripts/codex-seat/minor-watch.sh), and on a schedule
+# opens one issue per unmeasured minor, before users meet the refusal. The
+# issue carries the label `codex-seat-watch` and a marker naming its minor:
+# the watch finds it by them, open or closed, so a minor is filed once and a
+# closed issue stays closed. The procedure that follows is in
+# scripts/codex-seat/README.md.
+#
+# Security note: no `run:` step expands `${{ }}`; the release number reaches
+# the github-script step through `env:` and is checked there against
+# major.minor.patch before it is written into an issue.
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/codex-seat/**'
+      - 'crates/nika-harness/data/codex-tool-free-profile.json'
+      - '.github/workflows/codex-seat-watch.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: codex-seat-watch-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: latest codex-cli against the measured minors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # one labelled issue per unmeasured minor, on a schedule or a dispatch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # `shell: bash` adds pipefail: a watch that cannot read the registry fails the job
+      # instead of passing through `tee`.
+      - name: Compare the latest release with the measured minors
+        id: watch
+        shell: bash
+        run: bash scripts/codex-seat/minor-watch.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Say an unmeasured minor on a pull request
+        if: github.event_name == 'pull_request' && steps.watch.outputs.measured == 'no'
+        env:
+          MINOR: ${{ steps.watch.outputs.minor }}
+        run: echo "::warning ::codex-cli $MINOR is not a measured minor (scripts/codex-seat/README.md)"
+
+      - name: Open the issue for an unmeasured minor
+        if: github.event_name != 'pull_request' && steps.watch.outputs.measured == 'no'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          VERSION: ${{ steps.watch.outputs.version }}
+          MINOR: ${{ steps.watch.outputs.minor }}
+          LIST: ${{ steps.watch.outputs.list }}
+        with:
+          script: |
+            const { VERSION, MINOR, LIST } = process.env;
+            if (!/^\d+\.\d+\.\d+$/.test(VERSION) || !/^\d+\.\d+$/.test(MINOR)) {
+              core.setFailed(`unexpected release number: ${JSON.stringify(VERSION)}`);
+              return;
+            }
+            const { owner, repo } = context.repo;
+            const label = 'codex-seat-watch';
+            const title = `codex-cli ${MINOR} is not measured for the Codex seat`;
+            const marker = `<!-- codex-seat-watch minor=${MINOR} -->`;
+            // Open or closed: a minor is filed once, and a closed issue is an answer.
+            const filed = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'all',
+              labels: label,
+              per_page: 100,
+            });
+            const known = filed.find(issue => !issue.pull_request
+              && (issue.title === title || (issue.body || '').includes(marker)));
+            if (known) {
+              core.info(`already filed: #${known.number} (${known.state})`);
+              return;
+            }
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: label });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: label,
+                color: 'ededed',
+                description: 'One issue per codex-cli minor the Codex seat is not measured on',
+              });
+            }
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const body = [
+              `npm tags codex-cli **${VERSION}** as \`latest\`. The Codex seat's empty-tools profile was measured on ${LIST.split(',').join(', ')}, not on ${MINOR}.`,
+              '',
+              `Until ${MINOR} is measured, an \`infer:\` task on the Codex seat's native route is refused before any prompt for a user who runs codex-cli ${MINOR}.`,
+              '',
+              'Re-run the probe on this minor and add it to the profile: `scripts/codex-seat/README.md`.',
+              '',
+              `Run: ${run}`,
+              '',
+              marker,
+            ].join('\n');
+            const created = await github.rest.issues.create({
+              owner,
+              repo,
+              title,
+              body,
+              labels: [label],
+            });
+            if (!created.data.labels.some(held => (held.name || held) === label)) {
+              core.setFailed(`#${created.data.number} was opened without the label ${label}: the next run cannot find it`);
+              return;
+            }
+            core.info(`opened: #${created.data.number} ${title}`);

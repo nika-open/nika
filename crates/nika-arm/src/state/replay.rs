@@ -158,8 +158,7 @@ fn journal_names(dir: &OwnedDir) -> io::Result<Vec<String>> {
 pub(super) fn latest_archive(dir: &OwnedDir) -> io::Result<Option<String>> {
     Ok(journal_names(dir)?
         .into_iter()
-        .filter(|name| name != HISTORY)
-        .next_back())
+        .rfind(|name| name != HISTORY))
 }
 
 #[cfg(test)]

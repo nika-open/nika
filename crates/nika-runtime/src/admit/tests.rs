@@ -709,6 +709,62 @@ fn a_seated_run_under_a_cap_still_refuses_the_media_it_cannot_afford_or_price() 
     assert!(msg.contains("no catalog price for task `og`"), "{msg}");
 }
 
+/// Seated on a harness, a model the catalog prices is the subscription's to bound too: its API
+/// price is not the run's floor, since the cap meters the priced builtins only. The same file
+/// on a key keeps that floor and refuses. A seat's run used to be refused by the API price of
+/// the very model its seat serves.
+#[test]
+fn a_seated_run_is_not_refused_by_the_api_price_of_its_seated_model() {
+    const PRICED: &str = "openai/gpt-4.1-mini";
+    let wf = parse(&format!(
+        "nika: seated-priced\nmodel: \"{PRICED}\"\npermits: {{}}\ntasks:\n  ping:\n    infer: {{ prompt: \"PONG\", max_tokens: 16000 }}\n"
+    ));
+    let report = nika_check::check(&wf);
+    assert!(
+        report.cost.min_path_total_usd > 0.01,
+        "the fixture's API floor is above the cap"
+    );
+    let seated = plan_of(&[(PRICED, "openai", "codex", AccessClass::Harness)]);
+    assert!(seated_on_harness(&wf, (None, &BTreeMap::new()), &seated));
+    let started = launch_under_a_cap(&wf, Some(&seated));
+    assert!(
+        started.is_ok(),
+        "seated, the model's API price is not the floor: {started:?}"
+    );
+    let keyed = plan_of(&[(PRICED, "openai", "openai", AccessClass::Api)]);
+    let err = launch_under_a_cap(&wf, Some(&keyed))
+        .expect_err("on a key, the model's API price is the floor");
+    assert_eq!(err.spec_code(), "NIKA-1709");
+    let msg = err.to_string();
+    assert!(msg.contains("unavoidable cost floor"), "{msg}");
+    assert!(msg.contains("$0.010000"), "the cap rides: {msg}");
+}
+
+/// The same law at dispatch, for a model only the run decides: a call a harness seat serves is
+/// not refused by its model's API price, while the same call on a key meets that floor
+/// (NIKA-1704) before its request.
+#[test]
+fn a_run_decided_call_on_a_harness_is_not_refused_by_its_api_price() {
+    const PRICED: &str = "openai/gpt-4.1-mini";
+    let wf = parse(
+        "nika: picked\npermits: { exec: [\"true\"] }\ntasks:\n  pick:\n    exec: { command: [\"true\"] }\n  ask:\n    with: { m: \"${{ tasks.pick.output }}\" }\n    infer: { prompt: hello, model: \"${{ with.m }}\", max_tokens: 16000 }\n",
+    );
+    let task = &(wf.tasks.iter())
+        .find(|t| t.value.id.value == "ask")
+        .expect("the fixture names ask")
+        .value;
+    let none = BTreeMap::new();
+    let seated = run_decided_refusal((&wf, task), (&none, None), PRICED, Some(0.01), true);
+    assert!(
+        seated.is_none(),
+        "on a harness the call's API price is not its floor: {seated:?}"
+    );
+    let (code, why) = run_decided_refusal((&wf, task), (&none, None), PRICED, Some(0.01), false)
+        .expect("on a key the call meets its floor");
+    assert_eq!(code, "NIKA-1704");
+    assert!(why.contains("exceeds the $0.010000 left"), "{why}");
+}
+
 /// A run with no frozen plan is not seated for the cap, whatever seat it declares: a seat id
 /// alone does not prove a seat is attached for every call, so the cap still refuses.
 #[test]

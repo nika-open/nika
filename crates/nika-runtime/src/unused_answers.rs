@@ -62,15 +62,23 @@ pub(crate) fn of(
 ) -> BTreeMap<String, AnswerUnused> {
     answers
         .keys()
-        .filter_map(|id| {
-            let why = match records.get(id).map(|record| (record.status, record.cause)) {
-                None | Some((TaskStatus::Cancelled, _)) => AnswerUnused::NotReached,
-                Some((TaskStatus::Skipped, TerminalCause::Gate)) => skipped(wf, id),
-                Some(_) => return None,
-            };
-            Some((id.clone(), why))
-        })
+        .filter_map(|id| Some((id.clone(), why(wf, records, id)?)))
         .collect()
+}
+
+/// Why the task `id` did not reach its step in the run that left `records`: its `when:`
+/// closed, it was skipped, the run did not reach it. `None` when it ran. A case file's unused
+/// sample is told the same way (`samples.rs`).
+pub(crate) fn why(
+    wf: &RawWorkflow,
+    records: &BTreeMap<String, TaskRecord>,
+    id: &str,
+) -> Option<AnswerUnused> {
+    match records.get(id).map(|record| (record.status, record.cause)) {
+        None | Some((TaskStatus::Cancelled, _)) => Some(AnswerUnused::NotReached),
+        Some((TaskStatus::Skipped, TerminalCause::Gate)) => Some(skipped(wf, id)),
+        Some(_) => None,
+    }
 }
 
 /// A gate skip is the `when:`'s when the task declares one and does not fan

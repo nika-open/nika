@@ -17,13 +17,11 @@ use nika_builtin::Inventory;
 use nika_event::{Event, EventKind};
 use nika_types::resource::Value as FieldValue;
 
-use super::{EffectLevel, Grant, effect_level, sidecar, world_hash};
+use super::record::CLOCK_SKEW_MS;
+use super::{EffectLevel, Grant, bound_world, effect_level, sidecar};
 
 /// The longest a decision may wait for its grant: a day.
 pub const DECISION_LIFE_MS: u64 = 24 * 60 * 60 * 1000;
-
-/// How far ahead of the clock a frame may lie before the journal is refused.
-const CLOCK_SKEW_MS: u64 = 60 * 1000;
 
 /// One leg of the chain, as the command read it.
 #[derive(Debug, Clone)]
@@ -190,6 +188,10 @@ impl fmt::Display for GrantRefused {
             Self::NotAConfirmGate => "only a confirm gate, asked once, can be kept",
             Self::AnotherOperator => "another operator decided the gate",
             Self::NoCeiling => "every run of the chain must have a cost cap",
+            Self::NoWorld(why) if why == "none" => {
+                "the run took no world: it was held to a standing consent, or it could never be \
+                 granted one"
+            }
             Self::NoWorld(why) => return write!(f, "the run's world was not established ({why})"),
             Self::InventoryGone => "the inventory a run took is gone or altered",
             Self::ReadsDiffered => "a read of the run did not agree with its world",
@@ -370,11 +372,7 @@ fn one_world(ask: &GrantAsk<'_>, state: &[String]) -> Result<String, GrantRefuse
     let mut world: Option<String> = None;
     for leg in ask.legs {
         let (static_digest, inventory) = inventory_of(ask, leg)?;
-        let hash = world_hash(
-            &ask.key,
-            &static_digest,
-            &inventory.without_state(state).digest(),
-        );
+        let hash = bound_world(&ask.key, &static_digest, &inventory, state);
         if world.get_or_insert_with(|| hash.clone()) != &hash {
             return Err(GrantRefused::WorldChanged);
         }

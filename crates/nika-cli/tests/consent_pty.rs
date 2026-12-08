@@ -145,7 +145,9 @@ fn exit_code(session: &mut LoggedSession) -> i32 {
 #[test]
 fn a_standing_consent_is_kept_listed_replaced_and_revoked() {
     let scratch = Scratch::new();
-    let first = scratch.grant(&scratch.run_answered());
+    // Two runs a person answered, before any record lets the gate through.
+    let (one, two) = (scratch.run_answered(), scratch.run_answered());
+    let first = scratch.grant(&one);
     let listed = scratch.list();
     let lines: Vec<&str> = listed
         .lines()
@@ -165,7 +167,7 @@ fn a_standing_consent_is_kept_listed_replaced_and_revoked() {
         assert!(line.contains(part), "{part:?} in {line}");
     }
 
-    let second = scratch.grant(&scratch.run_answered());
+    let second = scratch.grant(&two);
     assert_ne!(second, first);
     let listed = scratch.list();
     assert!(listed.contains(&second), "{listed}");
@@ -181,6 +183,65 @@ fn a_standing_consent_is_kept_listed_replaced_and_revoked() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("revoked · record {second}")));
     assert!(scratch.list().contains("no standing consent record"));
+}
+
+/// A run of the workflow with no terminal, and what its journal holds.
+fn unattended(scratch: &Scratch, args: &[&str], marker: Option<&str>) -> (Option<i32>, String) {
+    let before = scratch.traces();
+    let mut run = scratch.command(&["run", "ship.nika", "--no-gc"]);
+    run.args(args).stdin(std::process::Stdio::null());
+    if let Some(marker) = marker {
+        run.env(marker, "1");
+    }
+    let out = run.output().expect("run");
+    let journal = (scratch.traces().into_iter())
+        .find(|trace| !before.contains(trace))
+        .map(|trace| std::fs::read_to_string(trace).expect("journal"))
+        .expect("a journal");
+    (out.status.code(), journal)
+}
+
+/// A later run of the unchanged workflow passes the gate on the kept yes, with nobody at the
+/// terminal, under the record's ceiling; a refusal wins, and an agent host, a
+/// changed file and a revocation each leave the gate to a person.
+#[test]
+fn a_kept_yes_lets_later_runs_of_the_unchanged_workflow_through() {
+    const PAUSED: Option<i32> = Some(4);
+    let scratch = Scratch::new();
+    let asked = unattended(&scratch, &[], None);
+    assert_eq!(asked.0, PAUSED, "no record: the gate asks");
+    let id = scratch.grant(&scratch.run_answered());
+
+    let (code, journal) = unattended(&scratch, &["--max-cost-usd", "5"], None);
+    assert_eq!(code, Some(0), "{journal}");
+    assert_eq!(journal.matches("\"consent_reused\"").count(), 1);
+    assert!(journal.contains(&id), "the journal names the record");
+    assert!(
+        journal.contains("max_cost_usd\\\":1.0"),
+        "the record's ceiling, below the one given: {journal}"
+    );
+    assert!(
+        !journal.contains("reads_matched"),
+        "no record from this run"
+    );
+
+    let (code, journal) = unattended(&scratch, &["--answer", "ask=false"], None);
+    assert_eq!(code, Some(0), "a refusal settles the gate false");
+    assert!(!journal.contains("consent_reused"), "a refusal wins");
+
+    let (code, journal) = unattended(&scratch, &[], Some("CLAUDECODE"));
+    assert_eq!(code, PAUSED, "an agent host started it");
+    assert!(!journal.contains("consent_reused"));
+
+    let notes = scratch.root.join("data/notes.txt");
+    std::fs::write(&notes, b"beta\n").expect("notes");
+    assert_eq!(unattended(&scratch, &[], None).0, PAUSED, "a file changed");
+    std::fs::write(&notes, b"alpha\n").expect("notes");
+    assert_eq!(unattended(&scratch, &[], None).0, Some(0), "as it was");
+
+    let revoked = scratch.command(&["consent", "revoke", &id]).status();
+    assert!(revoked.expect("revoke").success());
+    assert_eq!(unattended(&scratch, &[], None).0, PAUSED, "revoked");
 }
 
 /// Everything a finished command said, on either stream.

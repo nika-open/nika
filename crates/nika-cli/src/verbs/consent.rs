@@ -352,7 +352,11 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
     let mut text = String::new();
     for (id, record, state) in shown {
         let state = match state {
+            Standing::Live if ends_soon(&record) => {
+                "live, ends within three days: revoke it, run again and keep the new yes to renew it"
+            }
             Standing::Live => "live",
+            Standing::AheadOfClock => "granted later than the clock says (applies nowhere)",
             Standing::Expired => "expired",
             Standing::CopiesDiffer => "copies differ (applies nowhere)",
             _ => "unknown format (applies nowhere)",
@@ -410,7 +414,13 @@ fn duration_ms(text: &str) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(unit_ms)
 }
 
-fn now_ms() -> u64 {
+/// Whether `record` expires within three days.
+fn ends_soon(record: &nika_dap::consent::StandingRecord) -> bool {
+    const SOON_SECONDS: u64 = 3 * 24 * 3600;
+    (record.left_seconds(now_ms())).is_some_and(|left| left < SOON_SECONDS)
+}
+
+pub(crate) fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |since| {
         u64::try_from(since.as_millis()).unwrap_or(u64::MAX)

@@ -9,6 +9,7 @@ One folder = one concern. Keep it this way.
 scripts/
 ├── adr/          ADR DX scripts — schema validation, index generation, scaffolding
 ├── ci/           CI ratchets — LOC caps, unwrap scan, clippy, tests, etc.
+├── codex-seat/   Codex seat profile — daily watch for a new codex-cli minor, offline probe
 ├── hooks/        Git hook scripts (lefthook integration)
 └── hygiene/      31 drift vectors dashboard — keeps ecosystem in sync
 ```

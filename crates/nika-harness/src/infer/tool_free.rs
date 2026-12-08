@@ -16,7 +16,11 @@
 //! never run) and the catalog's inert `request_user_input_async`.
 //!
 //! A new codex-cli minor is a new, unmeasured tool surface: it refuses
-//! until the probe is re-run and the minor is added here.
+//! until the probe is re-run and the minor is added here and to
+//! `data/codex-tool-free-profile.json`, which a test pins equal to this
+//! profile. A daily watch reads that file and opens an issue when the latest
+//! codex-cli release is a minor it does not list; `scripts/codex-seat/`
+//! holds the watch, the probe and the procedure.
 //!
 //! From codex-cli 0.174 the flags are half of the profile: a model's own
 //! catalog entry puts tools in front of it whatever the flags say, so such
@@ -248,6 +252,40 @@ mod tests {
         }
         assert!(DISABLED_FEATURES.contains(&"shell_tool"));
         assert!(DISABLED_FEATURES.contains(&"code_mode_host"));
+    }
+
+    /// `data/codex-tool-free-profile.json` is the profile the codex-seat watch and probe read
+    /// (`scripts/codex-seat/`): the same measured minors with their form, the same disabled
+    /// features and the same overrides, in the same order.
+    #[test]
+    fn the_profile_file_the_watch_and_the_probe_read_is_this_profile() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../data/codex-tool-free-profile.json"))
+                .expect("the profile file is JSON");
+        let strings = |key: &str| -> Vec<String> {
+            (file[key].as_array().expect(key).iter())
+                .map(|value| value.as_str().expect(key).to_owned())
+                .collect()
+        };
+        let measured: Vec<(String, String)> = (file["measured"].as_array().expect("measured"))
+            .iter()
+            .map(|row| {
+                let field = |name: &str| row[name].as_str().expect(name).to_owned();
+                (field("minor"), field("profile"))
+            })
+            .collect();
+        let expected: Vec<(String, String)> = (MEASURED.iter())
+            .map(|((major, minor), profile)| {
+                let form = match profile {
+                    Profile::Flags => "flags",
+                    Profile::FlagsAndCatalog => "flags-and-catalog",
+                };
+                (format!("{major}.{minor}"), form.to_owned())
+            })
+            .collect();
+        assert_eq!(measured, expected);
+        assert_eq!(strings("disabled_features"), DISABLED_FEATURES);
+        assert_eq!(strings("config_overrides"), CONFIG_OVERRIDES);
     }
 
     #[test]

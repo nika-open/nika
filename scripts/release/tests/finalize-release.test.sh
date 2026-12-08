@@ -165,6 +165,21 @@ RELEASE_TAG=v9.9.9
 RELEASE_PRERELEASE=false
 notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
 
+# The proven digest is `sha256:` and 64 lowercase hex digits, checked before
+# any read or write.
+printf 'true\n' >"$RELEASE_DRAFT"
+for bad in "sha256:$(printf '%063d' 7)" "sha256:$(printf '%064d' 7)a" \
+  "SHA256:$(printf '%064d' 7)" "sha256:$(printf '%063d' 7)A" \
+  "ghcr.io/nika-open/nika@sha256:$(printf '%064d' 7)"; do
+  digest_rc=0
+  : >"$PATCH_LOG"
+  DIGEST="$bad" run_finalizer full true >"$TEST_ROOT/digest.out" 2>&1 || digest_rc=$?
+  [ "$digest_rc" = 64 ] || fail "digest ${bad}: exit ${digest_rc}, expected 64"
+  grep -Fqx 'release finalizer: invalid digest' "$TEST_ROOT/digest.out" \
+    || fail "digest ${bad} was refused for another reason"
+  [ ! -s "$PATCH_LOG" ] || fail "digest ${bad} reached PATCH"
+done
+
 # An empty current GitHub asset set refuses both draft publication and an
 # already-public validation success.
 for draft in true false; do

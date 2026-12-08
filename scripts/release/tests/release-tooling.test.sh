@@ -466,7 +466,7 @@ grep -q '^      contents: write' <<<"$assets_job" \
 grep -q 'ref: \${{ github.workflow_sha }}' <<<"$assets_job" \
   || fail 'asset convergence does not use workflow-SHA first-party tooling'
 grep -q 'release-assets-barrier.sh' <<<"$assets_job" \
-  || fail 'asset convergence bypasses the exact named-asset helper'
+  || fail 'asset convergence does not go through the exact named-asset helper'
 grep -q 'release-payload.py names' <<<"$assets_job" \
   || fail 'asset convergence does not read the one source of asset names'
 grep -q 'RELEASE_ID:.*needs.release-draft.outputs.release-id' <<<"$assets_job" \
@@ -665,7 +665,7 @@ grep -q 'verify-oci-payload.sh' <<<"$proof_job" \
 oci_attest_job="$(sed -n '/^  oci-attest:/,/^  oci-marker:/p' \
   "$ROOT/.github/workflows/release.yml")"
 grep -q "^    if: github.event_name == 'push'" <<<"$oci_attest_job" \
-  || fail 'the image attestation can be minted outside tag context'
+  || fail 'the image attestation job is not limited to tag context'
 # The GitHub context is matched literally.
 # shellcheck disable=SC2016
 grep -q 'subject-digest: \${{ needs.oci-proof.outputs.digest }}' <<<"$oci_attest_job" \
@@ -685,7 +685,7 @@ fi
 grep -q 'gh release verify-asset' "$ROOT/scripts/release/verify-immutable-release.sh" \
   || fail 'the receipt does not check each asset against the release attestation'
 grep -q 'draft=true' "$ROOT/scripts/release/release-digest-marker.sh" \
-  || fail 'a published release can still gain a digest marker'
+  || fail 'the digest marker does not require a draft release'
 marker_job="$(sed -n '/^  oci-marker:/,/^  oci-version:/p' \
   "$ROOT/.github/workflows/release.yml")"
 grep -q '^    needs: \[release-draft, oci-proof\]' <<<"$marker_job" \

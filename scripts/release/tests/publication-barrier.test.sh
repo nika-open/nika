@@ -247,7 +247,7 @@ FIXTURE_DRAFT=false GH_TOKEN=test PATH="$BIN:$PATH" REMOTE="$REMOTE" \
   LOG="$LOG" bash "$ROOT/scripts/release/release-assets-barrier.sh" \
   stage nika-open/nika "$RELEASE_ID" "$TAG" "$RELEASE_SHA" \
   "${assets[@]}" >"$TEST_ROOT/published-missing.out" 2>&1 || published_rc=$?
-[ "$published_rc" = 73 ] || fail "a published release gained an asset (rc=$published_rc)"
+[ "$published_rc" = 73 ] || fail "an asset staged on a published release: exit $published_rc, expected 73"
 grep -Fq 'REFUSED a published release cannot gain an asset' \
   "$TEST_ROOT/published-missing.out" \
   || fail 'a published release with a missing asset refused for another reason'
@@ -1214,7 +1214,7 @@ env "${release_env[@]}" \
   bash "$ROOT/scripts/release/release-digest-marker.sh" stage \
   nika-open/nika 123 "$TAG" "$RELEASE_SHA" "$DIGEST" \
   >"$TEST_ROOT/published-marker.out" 2>&1 || marker_rc=$?
-[ "$marker_rc" = 73 ] || fail "a published release gained a marker (rc=$marker_rc)"
+[ "$marker_rc" = 73 ] || fail "a marker staged on a published release: exit $marker_rc, expected 73"
 grep -Fq 'REFUSED a published release cannot gain a marker' \
   "$TEST_ROOT/published-marker.out" \
   || fail 'a published release refused its marker for another reason'

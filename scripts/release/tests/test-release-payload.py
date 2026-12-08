@@ -168,7 +168,7 @@ class Payload(unittest.TestCase):
         result = run_payload("names", TAG)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [*NAMES, "multiple.intoto.jsonl"])
-        self.assertEqual(NAMES[-2:], [NPM, NPM + ".sha256"])
+        self.assertEqual(result.stdout.splitlines()[-3:-1], [NPM, NPM + ".sha256"])
         self.assertNotEqual(run_payload("names", "9.9.9").returncode, 0)
 
     def test_attested_names_are_the_payload_without_the_npm_sidecar(self):
@@ -192,7 +192,7 @@ class Payload(unittest.TestCase):
             self.assertEqual(digest, sha256(self.executables[name]))
         self.assertEqual(run_payload("check-binaries", TAG, self.original).returncode, 0)
 
-    def test_tampered_or_incomplete_binary_manifest_is_refused(self):
+    def test_altered_or_incomplete_binary_manifest_is_refused(self):
         path = self.original / BINARY
         good = path.read_text()
         first, *rest = good.splitlines(keepends=True)
@@ -206,9 +206,12 @@ class Payload(unittest.TestCase):
                 ("reordered", "".join([*rest, first]), differs),
                 ("wrong digest", other + first[64:] + "".join(rest), differs),
                 ("escaped name", good.replace("  nika-", "  ../nika-", 1), differs),
-                ("one space", good.replace("  ", " ", 1), differs)):
+                ("one space", good.replace("  ", " ", 1), differs),
+                ("CRLF line endings", good.replace("\n", "\r\n"), differs),
+                ("CR line endings", good.replace("\n", "\r"), differs)):
             with self.subTest(case=case):
-                path.write_text(bad)
+                # Bytes, so the file holds exactly the line endings of the case.
+                path.write_bytes(bad.encode())
                 self.assert_refused(self.select("workflow_dispatch"), message)
                 self.assertEqual(run_payload("check-binaries", TAG, self.original).returncode, 73)
         path.write_text(good)
@@ -223,7 +226,14 @@ class Payload(unittest.TestCase):
                 ("symlink", [("nika", b"/usr/bin/true", tarfile.SYMTYPE)]),
                 ("directory", [("nika", b"", tarfile.DIRTYPE)]),
                 ("twice", [("nika", executable, tarfile.REGTYPE),
-                           ("nika", b"shadow", tarfile.REGTYPE)])):
+                           ("nika", b"shadow", tarfile.REGTYPE)]),
+                ("dot-slash alone", [("./nika", executable, tarfile.REGTYPE)]),
+                ("dot-slash twin", [("nika", executable, tarfile.REGTYPE),
+                                    ("./nika", b"shadow", tarfile.REGTYPE)]),
+                ("rooted twin", [("nika", executable, tarfile.REGTYPE),
+                                 ("/nika", b"shadow", tarfile.REGTYPE)]),
+                ("dot-dot twin", [("nika", executable, tarfile.REGTYPE),
+                                  ("completions/../nika", b"shadow", tarfile.REGTYPE)])):
             with self.subTest(case=case):
                 archive(native, members)
                 # Keep SHA256SUMS true to the bytes: the executable check alone refuses.

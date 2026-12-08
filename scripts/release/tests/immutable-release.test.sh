@@ -52,7 +52,11 @@ case "$1 $2" in
     fi
     ;;
   'release verify')
-    [ "${FIXTURE_RELEASE_VERIFY:-ok}" = ok ] || exit 1
+    case "${FIXTURE_RELEASE_VERIFY:-ok}" in
+      ok) ;;
+      third) [ "$(grep -c '^release verify v' "$CALLS")" -ge 3 ] || exit 1 ;;
+      *) exit 1 ;;
+    esac
     ;;
   'release verify-asset')
     [ "$(basename "$4")" != "${FIXTURE_UNCOVERED:-}" ] || exit 1
@@ -68,6 +72,11 @@ case "$1 $2" in
     exit 90
     ;;
 esac
+EOF
+# The receipt's wait between two reads: logged, never slept.
+cat >"$BIN/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"$CALLS"
 EOF
 chmod +x "$BIN"/*
 
@@ -170,6 +179,23 @@ NIKA_RELEASE_ATTESTATION_SECONDS=1 FIXTURE_RELEASE_VERIFY=missing \
   expect_rc 69 'no release attestation' receipt
 [ "$(grep -c '^release verify v9.9.9' "$CALLS")" = 1 ] \
   || fail 'a one-cadence budget did not stop after one read'
+if grep -q '^sleep ' "$CALLS"; then
+  fail 'a one-cadence budget waited after its only read'
+fi
+# An attestation served late is read once per cadence, inside the budget.
+NIKA_RELEASE_ATTESTATION_SECONDS=90 FIXTURE_RELEASE_VERIFY=third \
+  expect_rc 0 'release attestation served on the third read' receipt
+[ "$(grep -c '^release verify v9.9.9' "$CALLS")" = 3 ] \
+  || fail 'a three-cadence budget did not read three times'
+[ "$(grep -c '^sleep 30$' "$CALLS")" = 2 ] \
+  || fail 'the receipt did not wait one cadence between two reads'
+[ "$(grep -c '^release verify-asset v9.9.9 ' "$CALLS")" = "${#release_assets[@]}" ] \
+  || fail 'a late release attestation skipped the asset checks'
+NIKA_RELEASE_ATTESTATION_SECONDS=89 FIXTURE_RELEASE_VERIFY=third \
+  expect_rc 69 'release attestation served after the budget' receipt
+[ "$(grep -c '^release verify v9.9.9' "$CALLS")" = 2 ] \
+  || fail 'a two-cadence budget did not stop after two reads'
+grep -q 'after 89s' "$TEST_ROOT/out" || fail 'the refusal does not name the budget it was given'
 for budget in 0 010 abc 100000; do
   NIKA_RELEASE_ATTESTATION_SECONDS="$budget" expect_rc 64 "budget ${budget}" receipt
   [ ! -s "$CALLS" ] || fail "an invalid budget ${budget} reached gh"

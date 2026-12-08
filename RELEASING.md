@@ -146,8 +146,8 @@ without an explicit operator decision.
    ships once the setting is on.
 
    ```sh
-   gh api repos/nika-open/nika/immutable-releases --jq .enabled   # true
-   git tag v<NEXT> && git push origin v<NEXT>
+   [ "$(gh api repos/nika-open/nika/immutable-releases --jq .enabled)" = true ] \
+     && git tag v<NEXT> && git push origin v<NEXT>
    ```
 
    The tag push runs the lefthook pre-push gate again, on the tagged commit:
@@ -206,7 +206,7 @@ without an explicit operator decision.
    There is an unavoidable short post-public window before the downstream
    Homebrew commit lands, because the formula cannot safely point at a draft.
    The Homebrew leg reads its four digests from the payload's `SHA256SUMS`
-   manifest (proof 1, the file a user verifies), never from the per-build
+   manifest (the file a user verifies), never from the per-build
    `.tar.gz.sha256` sidecars, which stay in the build artifacts: v0.119.0
    went public on 2026-09-13 and then died on that sidecar lookup, leaving the
    tap one version behind until a stable replay converged it. While a tag's
@@ -260,9 +260,10 @@ without an explicit operator decision.
    Container creation cannot implicitly pull a replacement; no image content
    is executed, and both native binary hashes must still match.
    The marker job has contents-write only and performs no Docker operation.
-   Both release metadata PATCHes (marker and final publication) explicitly
-   carry the tag and target SHA just verified by the shared release-state
-   reader. Omitting these fields is not an identity-preservation guarantee:
+   All three release metadata PATCHes (marker, notes digest and final
+   publication) explicitly carry the tag and target SHA just verified by the
+   shared release-state reader. Omitting these fields is not an
+   identity-preservation guarantee:
    the 0.118.5 marker write returned success but left an `untagged-*` draft.
    Its Git tag remained intact and the marker was written, so this was a
    partial mutation, not a rollback. Post-write reads still refuse drift;

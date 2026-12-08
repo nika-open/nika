@@ -11,6 +11,7 @@ release scripts read them through the `names` subcommand.
 import argparse
 import hashlib
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
@@ -70,12 +71,17 @@ def verify_checksums(directory, manifest, expected):
             raise ValueError(f"checksum mismatch: {name}")
 
 
+def installs_nika(member):
+    """Whether a member extracts to `nika` at the root, however it spells the path."""
+    return posixpath.normpath(member.name.lstrip("/")) == "nika"
+
+
 def executable_digest(archive):
     """sha256 of the one regular `nika` member an archive installs, read in place."""
     try:
         with tarfile.open(regular(archive), "r:gz") as bundle:
-            members = [m for m in bundle.getmembers() if m.name == "nika"]
-            if len(members) != 1 or not members[0].isreg():
+            members = [m for m in bundle.getmembers() if installs_nika(m)]
+            if len(members) != 1 or members[0].name != "nika" or not members[0].isreg():
                 raise ValueError(f"expected one regular nika executable in {archive.name}")
             return hashlib.file_digest(bundle.extractfile(members[0]), "sha256").hexdigest()
     except (tarfile.TarError, EOFError, zlib.error) as error:
@@ -90,7 +96,9 @@ def binary_manifest(tag, directory):
 
 
 def verify_binary_manifest(tag, directory):
-    if regular(directory / BINARY_MANIFEST).read_text() != binary_manifest(tag, directory):
+    # Bytes, not text: a text read folds line endings before the comparison.
+    expected = binary_manifest(tag, directory).encode()
+    if regular(directory / BINARY_MANIFEST).read_bytes() != expected:
         raise ValueError(f"{BINARY_MANIFEST} differs from the archives' executables")
 
 

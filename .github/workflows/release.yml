@@ -1090,6 +1090,7 @@ jobs:
     needs: [release-draft, oci-proof]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       attestations: write
       contents: read
@@ -1440,6 +1441,8 @@ jobs:
     needs: finalize
     if: ${{ always() && needs.finalize.result == 'success' }}
     runs-on: ubuntu-24.04
+    # The receipt waits five minutes at most for the release attestation.
+    timeout-minutes: 15
     permissions:
       attestations: read
       contents: read

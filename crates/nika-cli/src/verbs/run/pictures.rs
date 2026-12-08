@@ -465,15 +465,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A question among plain words, or of another kind, reads nothing, its journal included.
+    /// A `choice` question draws the image its run saved; the same pause of another kind draws
+    /// nothing.
+    #[test]
+    fn only_a_choice_question_draws_its_choices() {
+        use nika_event::EventKind;
+        use nika_types::resource::{KeyValue, Value};
+        let dir = room("kinds");
+        let image = dir.join("v1.png").to_string_lossy().into_owned();
+        std::fs::write(&image, png(64, 64)).expect("image");
+        let line = |kind, ms, key: &str, value: String| {
+            let event = crate::display::demo::bare_event(kind, ms)
+                .with_field(KeyValue::new("task", Value::String("draw".to_owned())))
+                .with_field(KeyValue::new(key, Value::String(value)));
+            serde_json::to_string(&event).expect("an event line")
+        };
+        let output = serde_json::json!({"path": image.as_str()}).to_string();
+        let note = "invoke · nika:image_fx".to_owned();
+        let journal = dir.join("run.ndjson");
+        let lines = [
+            line(EventKind::TaskStarted, 0, "note", note),
+            line(EventKind::TaskCompleted, 1, "output", output),
+        ];
+        std::fs::write(&journal, lines.join("\n")).expect("a paused run");
+        let strip = |mode: &str| {
+            let choices = vec![image.clone()];
+            let pause = WorkflowPause::new("pick".into(), mode.into(), None, choices);
+            choice_strip(&pause, &journal, drawing())
+        };
+        assert!(strip("choice").is_some_and(|drawn| drawn.contains("1 · v1.png")));
+        assert_eq!(strip("confirm"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A question among plain words reads nothing, its journal included.
     #[test]
     fn a_question_among_plain_words_reads_nothing() {
         let journal = Path::new("/nowhere/never-read.ndjson");
-        for (mode, choice) in [("choice", "yes"), ("confirm", "a.png")] {
-            let choices = vec![choice.to_owned()];
-            let pause = WorkflowPause::new("pick".into(), mode.into(), None, choices);
-            assert_eq!(choice_strip(&pause, journal, drawing()), None);
-        }
+        let choices = ["yes", "no"].map(String::from).to_vec();
+        let pause = WorkflowPause::new("pick".into(), "choice".into(), None, choices);
+        assert_eq!(choice_strip(&pause, journal, drawing()), None);
         assert!(image_name("./out/A.JPEG") && image_name("x.webp") && !image_name("x.json"));
     }
 

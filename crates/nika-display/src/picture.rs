@@ -46,7 +46,8 @@ pub fn choose(
         return None;
     }
     let set = |name: &str| var(name).is_some_and(|value| !value.is_empty());
-    match var(PICTURES_ENV).as_deref().map(str::trim) {
+    let named = var(PICTURES_ENV).map(|value| value.trim().to_ascii_lowercase());
+    match named.as_deref() {
         Some("off" | "0" | "false" | "no") => return None,
         Some("kitty") => return Some(Pictures::Kitty),
         Some("iterm2") => return Some(Pictures::Iterm2),
@@ -513,7 +514,7 @@ mod tests {
             None
         );
         assert_eq!(
-            pick(&[("TERM_PROGRAM", "iTerm.app"), (PICTURES_ENV, "off")]),
+            pick(&[("TERM_PROGRAM", "iTerm.app"), (PICTURES_ENV, "OFF")]),
             None
         );
         let forced = pick(&[("TERM_PROGRAM", "vscode"), (PICTURES_ENV, "kitty")]);

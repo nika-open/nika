@@ -320,6 +320,7 @@ fn run_once(
     // Bound to the bytes and the world (children, skills) the Session checked, as a machine
     // lane's child is (`--expect-source`, `--expect-world`): this capture runs, or nothing does.
     let mut host = nika_cli_host::lane::RunHostOptions::from(None)
+        .with_door(nika_cli_host::lane::RunDoor::Session)
         .with_expected_source(Some(run.expected_source()));
     host.expected_world = Some(run.expected_world());
     let verdict = crate::verbs::run::run_verdict(

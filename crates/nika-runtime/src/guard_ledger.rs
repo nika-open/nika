@@ -417,6 +417,25 @@ impl GuardFolder {
         }
     }
 
+    /// The project's standing key when one was made, read only: `None` when there is none yet.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::standing_key`], when the folder or the key is shared, unreadable or corrupt.
+    pub fn existing_standing_key(&self) -> Result<Option<[u8; 32]>, LedgerError> {
+        self.private()?;
+        let path = self.path().join(STANDING_KEY);
+        match self.read_key(&path)? {
+            Some(text) => parse_key(text.trim())
+                .map(Some)
+                .ok_or_else(|| LedgerError::Corrupt {
+                    path,
+                    why: "a standing key is 64 hex digits".to_owned(),
+                }),
+            None => Ok(None),
+        }
+    }
+
     /// The key this project's standing consent records hash their values with
     /// (`standing.key`, an owner-only file of 64 hex digits): read when it exists, otherwise
     /// made once from `fresh`, written whole before it bears its name (when another writer

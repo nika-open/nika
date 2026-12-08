@@ -317,6 +317,7 @@ pub(crate) fn emit_prologue(
     model_override: Option<&str>,
     access: Vec<(&'static str, FieldValue)>,
     harness_seat: Option<&str>,
+    standing: Vec<(&'static str, FieldValue)>,
     opening_stamp: (nika_types::id::EventId, nika_types::timestamp::Timestamp),
     run_facts: Option<&crate::run_facts::ResolvedRunFacts>,
     stamper: &mut dyn Stamper,
@@ -371,6 +372,8 @@ pub(crate) fn emit_prologue(
     }
     opening.extend(access);
     opening.extend(harness_seat.map(|seat| ("harness_seat", s(seat))));
+    // Spec 10, standing consent (b): the world at admission, for a later grant to recombine.
+    opening.extend(standing);
     // Stamped by hand (not via `emit`) so the opening frame's id comes
     // back as the run nonce — the F-P4 approval scope.
     let (nonce, ts) = opening_stamp;

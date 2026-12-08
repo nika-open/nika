@@ -197,6 +197,10 @@ builtins. Copy, fill, check.
   sidecar · the workflow itself never changes) · `nika sign --check <file>`
   verifies · `nika run --require-signature <file>` refuses an unsigned or
   invalidly-signed workflow BEFORE anything executes (exit 2).
+- `nika consent grant|list|revoke` — a standing consent: the person who typed
+  yes at a confirm gate keeps it for later runs of the unchanged workflow,
+  lists the records and revokes one. Only a person at a terminal keeps one;
+  an agent never grants it.
 - `nika trace evidence <run>` — export the evidence pack: journal + manifest
   (hash · boundary · trifecta · sandbox · seal grade) + receipt + VERIFY.md.
 - `nika dap` — step a recorded run under a debugger UI, forward AND back.

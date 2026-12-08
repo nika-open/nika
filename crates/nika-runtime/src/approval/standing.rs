@@ -16,6 +16,91 @@ use std::sync::Arc;
 /// The `approval_decided` source of a decision taken from a standing consent record.
 pub const SOURCE: &str = "standing";
 
+/// Whether `wf` holds a gate a standing consent record could stand for (spec 10, standing
+/// consent): a direct `nika:prompt` whose mode is `confirm` or known only at run, outside a
+/// `for_each`, with no `default:`. A workflow with none can never be granted a record, so no
+/// door walks its world or journals it.
+#[must_use]
+pub fn has_standing_gate(wf: &nika_schema::raw::RawWorkflow) -> bool {
+    wf.tasks.iter().any(|task| {
+        let task = &task.value;
+        let args = match &task.action {
+            nika_schema::raw::RawAction::Invoke(invoke) => invoke.args.as_ref().map(|a| &a.value),
+            _ => None,
+        };
+        let mode = args.and_then(|args| args.get("mode"));
+        let confirm = mode.is_none_or(|mode| {
+            mode.as_str()
+                .is_none_or(|mode| mode == "confirm" || mode.contains("${{"))
+        });
+        super::is_prompt_task(task)
+            && task.for_each.is_none()
+            && args.and_then(|args| args.get("default")).is_none()
+            && confirm
+    })
+}
+
+/// What a run or arm leg's opening frame says of its world at admission (spec 10, standing
+/// consent (b)), for a later grant to recombine: the keyed digest of its static members and
+/// the sha256 of its inventory sidecar, or why its world could not be established (the leg can
+/// then be neither granted nor reused).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StandingAdmission {
+    /// The world was established.
+    #[non_exhaustive]
+    Bound {
+        /// The keyed digest of the static members.
+        world: String,
+        /// The sha256 of the inventory sidecar's bytes.
+        inventory: String,
+        /// The workflow, by its path from the root the world was taken at.
+        workflow: String,
+    },
+    /// Why it could not be.
+    Unavailable(String),
+}
+
+impl StandingAdmission {
+    /// A world established: its static digest, its sidecar's sha256, and the workflow's path.
+    #[must_use]
+    pub fn bound(
+        world: impl Into<String>,
+        inventory: impl Into<String>,
+        workflow: impl Into<String>,
+    ) -> Self {
+        Self::Bound {
+            world: world.into(),
+            inventory: inventory.into(),
+            workflow: workflow.into(),
+        }
+    }
+
+    /// A world that could not be established, and why.
+    #[must_use]
+    pub fn unavailable(why: impl Into<String>) -> Self {
+        Self::Unavailable(why.into())
+    }
+
+    /// The opening frame's fields: `standing_world`, `standing_inventory` and
+    /// `standing_workflow`, or `standing_unavailable`.
+    pub(crate) fn fields(&self) -> Vec<(&'static str, nika_types::resource::Value)> {
+        match self {
+            Self::Bound {
+                world,
+                inventory,
+                workflow,
+                ..
+            } => vec![
+                ("standing_world", crate::s(world)),
+                ("standing_inventory", crate::s(inventory)),
+                ("standing_workflow", crate::s(workflow)),
+            ],
+            Self::Unavailable(why) => vec![("standing_unavailable", crate::s(why))],
+        }
+    }
+}
+
 /// The record that lets one gate through, as the gate attests it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]

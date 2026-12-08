@@ -26,9 +26,9 @@
 //! TOTAL (any pattern × any candidate, never panics, O(n·m), property-tested:
 //! the candidate is MODEL-controlled input).
 //!
-//! This is not the `permits.tools` grant matcher ([`crate::glob_matches`]):
-//! a grant is one pattern with a trailing `*` at a segment boundary, read on
-//! its own; a whitelist is an ordered rule list.
+//! The `permits.tools` grant matcher ([`crate::glob_matches`]) reads each
+//! pattern the same way, except the bare `*`, which a grant reads as every
+//! tool; a whitelist adds order and negation over a rule list.
 
 /// One parsed rule: a glob pattern and its negation flag.
 #[derive(Debug, Clone)]
@@ -122,7 +122,7 @@ impl ToolWhitelist {
 
 /// Pattern token: literal char, `*` (bounded), or `**` (unbounded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tok {
+pub(crate) enum Tok {
     Lit(char),
     /// `*`: any run of characters EXCEPT `/` and `:`.
     Star,
@@ -130,7 +130,7 @@ enum Tok {
     DoubleStar,
 }
 
-fn compile(pattern: &str) -> Vec<Tok> {
+pub(crate) fn compile(pattern: &str) -> Vec<Tok> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut tokens = Vec::with_capacity(chars.len());
     let mut i = 0;
@@ -152,37 +152,46 @@ fn compile(pattern: &str) -> Vec<Tok> {
 }
 
 /// May a bounded `*` swallow `c`? (`**` swallows anything.)
-fn star_admits(c: char) -> bool {
+pub(crate) fn star_admits(c: char) -> bool {
     c != '/' && c != ':'
 }
 
-/// Glob match via bottom-up DP: `dp[i][j]` = `pattern[i..]` matches
-/// `candidate[j..]`. O(n·m), total, and CORRECT when bounded `*` and
-/// unbounded `**` are interleaved (a single backtrack slot forgets an
-/// earlier `**` when a later `*` dead-ends on a separator: the `**a*b` vs
-/// `a/ab` class, pinned by test). The table is tiny (tool ids are short).
+/// Whether the one glob `pattern` admits the tool id `id` (02's reading, the grant's too).
+pub(crate) fn pattern_admits(pattern: &str, id: &str) -> bool {
+    let id: Vec<char> = id.chars().collect();
+    glob_match(&compile(pattern), &id)
+}
+
+/// Glob match by one forward pass over the pattern: `reached[j]` holds
+/// when the tokens read so far match `candidate[..j]`. O(n·m) time and
+/// O(m) space, total, and CORRECT when bounded `*` and unbounded `**` are
+/// interleaved (each token moves every reachable position at once, so an
+/// earlier `**` is never forgotten when a later `*` dead-ends on a
+/// separator: the `**a*b` vs `a/ab` class, pinned by test).
 fn glob_match(pattern: &[Tok], candidate: &[char]) -> bool {
-    let n = pattern.len();
-    let m = candidate.len();
-    let mut dp = vec![vec![false; m + 1]; n + 1];
-    dp[n][m] = true;
-    for i in (0..n).rev() {
-        // pattern[i..] vs the empty tail: only trailing stars survive.
-        dp[i][m] = matches!(pattern[i], Tok::Star | Tok::DoubleStar) && dp[i + 1][m];
-    }
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            dp[i][j] = match pattern[i] {
-                Tok::Lit(l) => l == candidate[j] && dp[i + 1][j + 1],
-                // `*`: consume zero (advance the pattern) OR one admitted
-                // char (advance the candidate, same star).
-                Tok::Star => dp[i + 1][j] || (star_admits(candidate[j]) && dp[i][j + 1]),
-                // `**`: consume zero OR any one char.
-                Tok::DoubleStar => dp[i + 1][j] || dp[i][j + 1],
-            };
+    let mut reached = vec![false; candidate.len() + 1];
+    let mut next = reached.clone();
+    reached[0] = true;
+    for tok in pattern {
+        match *tok {
+            Tok::Lit(l) => {
+                next[0] = false;
+                for (j, &c) in candidate.iter().enumerate() {
+                    next[j + 1] = reached[j] && c == l;
+                }
+            }
+            // A star takes nothing, or one more admitted character.
+            Tok::Star | Tok::DoubleStar => {
+                next[0] = reached[0];
+                for (j, &c) in candidate.iter().enumerate() {
+                    let takes = *tok == Tok::DoubleStar || star_admits(c);
+                    next[j + 1] = reached[j + 1] || (next[j] && takes);
+                }
+            }
         }
+        std::mem::swap(&mut reached, &mut next);
     }
-    dp[0][0]
+    reached[candidate.len()]
 }
 
 /// The pattern positions alive once `prefix` is consumed (an NFA run over

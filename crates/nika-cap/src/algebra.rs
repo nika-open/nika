@@ -186,6 +186,27 @@ mod tests {
         assert!(i.allows_tool("nika:read") && !i.allows_tool("nika:write"));
     }
 
+    /// Two grants whose stars sit anywhere meet in 02's reading, and the meet never admits a
+    /// tool either side refuses.
+    #[test]
+    fn intersect_reads_a_star_anywhere() {
+        let i = tools(&["mcp:*/*"]).intersect(&tools(&["mcp:files/*", "mcp:f*s/read"]));
+        assert!(i.allows_tool("mcp:files/read") && i.allows_tool("mcp:fs/read"));
+        assert!(!i.allows_tool("mcp:other/read") && !i.allows_tool("mcp:files/a/b"));
+        // The meet keeps only a pattern one side contains, so it is conservative: neither
+        // `mcp:*/read` nor `mcp:files/*` contains the other, and the meet drops
+        // `mcp:files/read`, which both admit (fail-closed).
+        let j = tools(&["mcp:*/read"]).intersect(&tools(&["mcp:files/*"]));
+        for id in [
+            "mcp:files/read",
+            "mcp:files/write",
+            "mcp:other/read",
+            "mcp:files/a/read",
+        ] {
+            assert!(!j.allows_tool(id), "{id}");
+        }
+    }
+
     fn env(list: &[&str]) -> Permits {
         Permits {
             env: Some(list.iter().map(|s| (*s).to_owned()).collect()),

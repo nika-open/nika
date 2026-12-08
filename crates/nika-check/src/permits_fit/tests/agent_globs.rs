@@ -25,6 +25,9 @@ fn an_agent_glob_fits_only_inside_a_grant() {
         ("nika:*", "nika:*"),
         ("nika:**", "nika:connectome/*"),
         ("nika:**", "nika:**"),
+        ("mcp:*/*", "mcp:files/*"),
+        ("mcp:*/*", "mcp:*/read"),
+        ("mcp:*/read", "mcp:files/read"),
     ] {
         assert_eq!(tool_escapes(grant, entry), 0, "{entry} within {grant}");
     }
@@ -32,6 +35,8 @@ fn an_agent_glob_fits_only_inside_a_grant() {
         ("nika:*", "nika:**"),
         ("nika:*", "nika:connectome/*"),
         ("nika:connectome/*", "nika:**"),
+        ("mcp:*/read", "mcp:*/*"),
+        ("mcp:*/*", "mcp:files/**"),
     ] {
         assert_eq!(tool_escapes(grant, entry), 1, "{entry} beyond {grant}");
     }

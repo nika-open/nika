@@ -1,12 +1,13 @@
 - **The embedded model pricing snapshot is refreshed from models.dev as of
   2026-12-07.** 663 priced rows replace 681: 74 added (among them four
-  GPT-6 healthcare models and Z.ai's GLM 5.4 on Mistral), 92 retired
-  upstream removed (among them OpenAI's `gpt-image-1.5` and
-  `chatgpt-image-latest` and Google's two Lyria 3 previews), and 17
-  statuses changed upstream recorded. Among them `gemini-4-argon` is now
-  `deprecated` (Google routes it to Gemini 4 Carbon from 2026-12-15), so
-  model choices stop offering it. `gpt-5.6` and `gpt-daybreak-blue-latest`
-  move to $5 input and $30 output per million tokens, as GPT-5.6 Sol does.
+  GPT-6 healthcare models and Z.ai's GLM 5.4 on Mistral), 92 removed
+  because models.dev no longer lists them (among them OpenAI's
+  `gpt-image-1.5` and `chatgpt-image-latest` and Google's two Lyria 3
+  previews), and 17 status changes from models.dev recorded. Among them,
+  `gemini-4-argon` is now `deprecated` (Google routes it to Gemini 4
+  Carbon from 2026-12-15), so model choices stop offering it. `gpt-5.6`
+  and `gpt-daybreak-blue-latest` move to $5 input and $30 output per
+  million tokens, as GPT-5.6 Sol does.
   The four DeepSeek names no admission tariff covers, all served by Flash
   (`deepseek-v4-flash`, its vision preview and the retired `deepseek-chat`
   and `deepseek-reasoner`), are priced at Flash's peak rate, $0.30 input

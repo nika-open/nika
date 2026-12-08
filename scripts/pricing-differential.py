@@ -18,6 +18,9 @@
 # route-dependent pricing) and nvidia (their NIM catalog is a different
 # animal) are SKIPPED and the report says so. A model present in one
 # catalog only is NOT a skew — catalogs cover different frontiers.
+# LiteLLM files many rows under "<provider>/<model>" (gemini/, groq/,
+# mistral/, xai/, deepseek/, moonshot/): those are read under the bare
+# model name ours carries, never over a bare row of the same provider.
 #
 # The snapshot is judged as the engine prices it. A first-party USD
 # admission tariff (inference-admission.toml) owns its route's rates and
@@ -47,10 +50,13 @@ PROVIDER_MAP = {
     "anthropic": "anthropic",
     "openai": "openai",
     "google": "gemini",
+    # a tariff the snapshot lacks adds its row under the engine's own id
+    "gemini": "gemini",
     "groq": "groq",
     "mistral": "mistral",
     "xai": "xai",
     "deepseek": "deepseek",
+    "moonshot": "moonshot",
 }
 SKIPPED = ("openrouter", "huggingface", "nvidia")
 
@@ -71,30 +77,36 @@ _DEEPSEEK = (
     "is the pre-V4 list. Rows die when LiteLLM drops or reprices the "
     "aliases."
 )
-_ALIAS = (
-    "floating-alias lag 2026-07-29: models.dev resolves the -latest "
-    "alias against the 3.5 generation (GA on ai.google.dev), LiteLLM "
-    "still against 2.5 — rows die when LiteLLM re-resolves."
+_IMAGE = (
+    "read 2026-12-07 on Google's pricing page: Gemini 3.1 Flash Image and "
+    "Gemini 3 Pro Image bill text and thinking output at $3 and $12 per "
+    "million tokens and image output at $60 and $120. Our two preview rows "
+    "carry the image rate, the one these models mostly bill; LiteLLM's is "
+    "the text one. Rows die when LiteLLM prices image output."
 )
-_NONTEXT = (
-    "non-text output priced as text by LiteLLM 2026-07-29: the audio/"
-    "image output token rate is the expensive one (ai.google.dev TTS "
-    "audio-out $10/M · openai image-out $30/M) and models.dev carries "
-    "it — rows die when LiteLLM prices the real modality."
+_PROMO = (
+    "read 2026-12-07 on Google's pricing page: Gemini 3.6 Flash and 3.8 "
+    "Flash cost $0.75 input and $3.75 output per million tokens through "
+    "2026-12-31, then $1.50 and $7.50 from 2027-01-01. Our admission "
+    "tariffs carry the 2027 price, over-stating a call for those days "
+    "rather than under-stating one after them. Rows die when LiteLLM "
+    "moves to the 2027 price."
 )
 LEDGER: dict[tuple[str, str, str], tuple[float, float, str]] = {
     ("deepseek", "deepseek-reasoner", "input_per_million"): (0.3, 0.28, _DEEPSEEK),
     ("deepseek", "deepseek-reasoner", "output_per_million"): (1.2, 0.42, _DEEPSEEK),
     ("deepseek", "deepseek-chat", "input_per_million"): (0.3, 0.28, _DEEPSEEK),
     ("deepseek", "deepseek-chat", "output_per_million"): (1.2, 0.42, _DEEPSEEK),
-    ("google", "gemini-flash-latest", "input_per_million"): (1.5, 0.3, _ALIAS),
-    ("google", "gemini-flash-latest", "output_per_million"): (9.0, 2.5, _ALIAS),
-    ("google", "gemini-flash-lite-latest", "input_per_million"): (0.25, 0.1, _ALIAS),
-    ("google", "gemini-flash-lite-latest", "output_per_million"): (1.5, 0.4, _ALIAS),
-    ("google", "gemini-2.5-flash-preview-tts", "input_per_million"): (0.5, 0.3, _NONTEXT),
-    ("google", "gemini-2.5-flash-preview-tts", "output_per_million"): (10.0, 2.5, _NONTEXT),
-    ("openai", "gpt-image-2", "output_per_million"): (30.0, 10.0, _NONTEXT),
+    ("google", "gemini-3.1-flash-image-preview", "output_per_million"): (60.0, 3.0, _IMAGE),
+    ("google", "gemini-3-pro-image-preview", "output_per_million"): (120.0, 12.0, _IMAGE),
+    ("google", "gemini-3.6-flash", "input_per_million"): (1.5, 0.75, _PROMO),
+    ("google", "gemini-3.6-flash", "output_per_million"): (7.5, 3.75, _PROMO),
+    ("google", "gemini-3.8-flash", "input_per_million"): (1.5, 0.75, _PROMO),
+    ("google", "gemini-3.8-flash", "output_per_million"): (7.5, 3.75, _PROMO),
 }
+# The LEDGER keys that forgave a skew in this run; the others are named
+# as unused, so a row whose disagreement healed is seen and removed.
+LEDGER_HITS: set[tuple[str, str, str]] = set()
 
 
 def load_ours() -> list[dict]:
@@ -103,8 +115,10 @@ def load_ours() -> list[dict]:
 
 def load_admission() -> tuple[list[dict], dict[str, list[str]]]:
     """The admission tariffs, and each catalog provider's aliases."""
-    tariffs = tomllib.load(open(ADMISSION, "rb"))["tariffs"]
-    providers = tomllib.load(open(PROVIDERS, "rb"))["providers"]
+    with open(ADMISSION, "rb") as f:
+        tariffs = tomllib.load(f)["tariffs"]
+    with open(PROVIDERS, "rb") as f:
+        providers = tomllib.load(f)["providers"]
     return tariffs, {p["id"]: p.get("aliases", []) for p in providers}
 
 
@@ -153,13 +167,29 @@ def load_litellm(path: str | None):
         sys.exit(2)
 
 
-def compare(ours: list[dict], theirs: dict) -> tuple[int, int, list[str], int]:
-    """(compared, agreed, unexplained-lines, ledger-hits)."""
-    # index LiteLLM by (provider, bare key)
+def index_litellm(theirs: dict) -> dict[tuple[str, str], dict]:
+    """LiteLLM by (provider, key), each prefixed key also under its bare name.
+
+    A "<provider>/<model>" key whose prefix is its own litellm_provider is
+    reachable as (provider, model) too, unless a bare row already holds that
+    pair: the bare row wins."""
     idx = {}
     for key, v in theirs.items():
         if isinstance(v, dict) and "litellm_provider" in v:
             idx[(v["litellm_provider"], key)] = v
+    for key, v in theirs.items():
+        if isinstance(v, dict) and "litellm_provider" in v:
+            prefix, sep, bare = key.partition("/")
+            if sep and prefix == v["litellm_provider"]:
+                idx.setdefault((prefix, bare), v)
+    return idx
+
+
+def compare(ours: list[dict], theirs: dict) -> tuple[int, int, list[str], int]:
+    """(compared, agreed, unexplained-lines, ledger-hits).
+
+    Every LEDGER key that forgave a skew is added to LEDGER_HITS."""
+    idx = index_litellm(theirs)
     compared = agreed = ledgered = 0
     bad: list[str] = []
     for r in ours:
@@ -186,9 +216,11 @@ def compare(ours: list[dict], theirs: dict) -> tuple[int, int, list[str], int]:
             if denom == 0 or abs(mine - their_m) / denom <= TOL:
                 agreed += 1
                 continue
-            row = LEDGER.get((r["provider"], r["model_pattern"], field))
+            key = (r["provider"], r["model_pattern"], field)
+            row = LEDGER.get(key)
             if row is not None and abs(row[0] - mine) < 1e-12 and abs(row[1] - their_m) / max(their_m, 1e-12) <= TOL:
                 ledgered += 1
+                LEDGER_HITS.add(key)
                 print(f"LEDGER {r['provider']}/{r['model_pattern']} {field} · {row[2]}")
                 continue
             bad.append(
@@ -208,13 +240,27 @@ def main() -> int:
     compared, agreed, bad, ledgered = compare(ours, theirs)
     for line in bad:
         print(line)
+    unused = unused_ledger()
+    for line in unused:
+        print(line)
     print(
         f"\npricing-differential · {owned} rows priced by their admission tariff · "
         f"{compared} prices compared · {agreed} agree · "
         f"{ledgered} ledgered · {len(bad)} unexplained · "
+        f"{len(unused)} unused ledger row(s) · "
         f"skipped providers: {', '.join(SKIPPED)} (aggregators/NIM · by design)"
     )
     return 4 if bad else 0
+
+
+def unused_ledger() -> list[str]:
+    """One line per LEDGER row that forgave no skew in this run."""
+    return [
+        f"LEDGER UNUSED {p}/{m} {f}: it forgave no skew in this run; "
+        "remove it, or correct it if its skew is listed above"
+        for (p, m, f) in sorted(LEDGER)
+        if (p, m, f) not in LEDGER_HITS
+    ]
 
 
 def selftest() -> int:
@@ -261,6 +307,50 @@ def selftest() -> int:
                           {"gemini": ["google"]})
     cases.append(("a EUR or resold tariff projects nothing",
                   owned == 0 and rows == snapshot))
+    prefixed = {
+        "gemini/m5": {"litellm_provider": "gemini",
+                      "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+        "m6": {"litellm_provider": "openai",
+               "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+        "openai/m6": {"litellm_provider": "openai",
+                      "input_cost_per_token": 9e-6, "output_cost_per_token": 9e-6},
+        "vertex_ai/m7": {"litellm_provider": "gemini",
+                         "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+    }
+    mine = [{"provider": p, "model_pattern": m,
+             "input_per_million": 1.0, "output_per_million": 2.0}
+            for p, m in (("google", "m5"), ("openai", "m6"), ("google", "m7"))]
+    c, a, bad, led = compare(mine, prefixed)
+    cases.append(("a key prefixed by its own provider is compared, a bare row wins",
+                  c == 4 and a == 4 and not bad))
+    shapes = {
+        "m8": {"litellm_provider": "vertex_ai-language-models",
+               "input_cost_per_token": 9e-6, "output_cost_per_token": 9e-6},
+        "gemini/m8": {"litellm_provider": "gemini",
+                      "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+        "groq/openai/m9": {"litellm_provider": "groq",
+                           "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+    }
+    mine = [{"provider": p, "model_pattern": m,
+             "input_per_million": 1.0, "output_per_million": 2.0}
+            for p, m in (("google", "m8"), ("groq", "openai/m9"))]
+    c, a, bad, led = compare(mine, shapes)
+    cases.append(("another provider's bare key hides no prefixed one, the first slash splits",
+                  c == 4 and a == 4 and not bad))
+    mine = [{"provider": "gemini", "model_pattern": "m8",
+             "input_per_million": 1.0, "output_per_million": 2.0}]
+    c, a, bad, led = compare(mine, shapes)
+    cases.append(("a row under the engine's own provider id is compared",
+                  c == 2 and a == 2 and not bad))
+    LEDGER_HITS.clear()
+    LEDGER[("openai", "m2", "input_per_million")] = (1.0, 2.0, "selftest row")
+    LEDGER[("openai", "m1", "output_per_million")] = (5.0, 10.0, "healed row")
+    compare(ours, theirs)
+    unused = [u for u in unused_ledger() if "/m1 " in u or "/m2 " in u]
+    cases.append(("a ledger row no skew needed is named unused, a used one is not",
+                  len(unused) == 1 and "openai/m1 output_per_million" in unused[0]))
+    del LEDGER[("openai", "m2", "input_per_million")]
+    del LEDGER[("openai", "m1", "output_per_million")]
     ok = all(v for _, v in cases)
     for name, v in cases:
         print(f"{'ok  ' if v else 'FAIL'}  {name}")

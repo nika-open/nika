@@ -552,6 +552,56 @@ mod tests {
         assert_eq!(refusal(QUERY.at_remote(REMOTE)), None);
     }
 
+    /// A read date is exactly `YYYY-MM-DD`: ten bytes, a dash fifth and
+    /// eighth, digits elsewhere, and a day its month holds. April, June,
+    /// September and November hold 30 days; February holds 28, and 29 in a
+    /// leap year.
+    #[test]
+    fn a_read_date_is_ten_bytes_two_dashes_and_a_day_its_month_holds() {
+        let at = "the price of `query` on catalog entry `search`";
+        let refusal = |date: &'static str| {
+            let mut row = QUERY;
+            row.as_of = date;
+            mcp_price_row_refusal(&row, &[])
+        };
+        for date in [
+            "2026-01-31",
+            "2026-02-28",
+            "2024-02-29",
+            "2000-02-29",
+            "2026-04-30",
+            "2026-06-30",
+            "2026-09-30",
+            "2026-11-30",
+        ] {
+            assert_eq!(refusal(date), None, "{date}");
+        }
+        for date in [
+            "2026-12-041",
+            "2026/12-04",
+            "2026-12/04",
+            "2026-+4-01",
+            "2026-00-10",
+            "2026-06-00",
+            "2026-01-32",
+            "2024-02-30",
+            "2000-02-30",
+            "2026-04-31",
+            "2026-06-31",
+            "2026-09-31",
+            "2026-11-31",
+            "2026-02-29",
+            "2100-02-29",
+        ] {
+            assert_eq!(
+                refusal(date),
+                Some(format!(
+                    "{at} was read on `{date}`, which is not a calendar date (YYYY-MM-DD)"
+                ))
+            );
+        }
+    }
+
     /// A tool of one entry is priced once per remote URL: a second row at the
     /// same remote URL, or a second row for every way it is reached, is
     /// refused; a row at another remote URL is not.

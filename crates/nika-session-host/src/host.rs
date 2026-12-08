@@ -43,6 +43,11 @@ use crate::wire::{
     ActivityWire, Body, Busy, Command, Frame, Outcome, Refused, Snapshot, TurnPhase,
 };
 
+/// The worker polls the whole Session, Compiler and provider future of a turn, like the
+/// terminal's turn thread, so it reserves the same stack. A debug build needs a little more
+/// than the platform's ordinary 2 MiB for one composed proposal, with no recursion.
+const TURN_STACK_BYTES: usize = 8 * 1024 * 1024;
+
 /// What a client's command became.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -580,6 +585,7 @@ impl SessionHost {
         let worker = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("nika-session-host".to_owned())
+            .stack_size(TURN_STACK_BYTES)
             .spawn(move || worker::serve(runtime, door, &worker, &receive))?;
         Ok(Self {
             shared,

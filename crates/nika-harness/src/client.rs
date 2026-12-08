@@ -1212,12 +1212,16 @@ const SIGN_IN_KIND: &str = "authentication_failed";
 // Its error line carries the adapter's own words for it (`wire::parse_line`).
 use wire::QUOTA_KIND;
 
-/// The reason a harness the app no longer signs in for is unavailable: our own words, never the
-/// adapter's (its prose may carry account details).
-pub(crate) const SIGN_IN_EXPIRED: &str = "the app's sign-in has expired or was revoked";
+/// The reason a harness whose app refuses the account is unavailable: our own words, never the
+/// adapter's (its prose may carry account details). ACP's `auth_required` (`-32000`) carries more
+/// than a lost sign-in: adapters also answer it for a plan that does not include the app and for a
+/// client the service no longer serves, and signing in again heals neither, so the words name all
+/// three.
+pub(crate) const SIGN_IN_EXPIRED: &str = "the app refused this account: its sign-in has expired or was revoked, or its plan or client \
+     is not served";
 
-/// The unavailable harness a lost sign-in leaves: no retry heals it before the human signs in
-/// again in the app.
+/// The unavailable harness a refused account leaves: no retry heals it before the human signs
+/// in again, or changes the account's plan, in the app.
 pub(crate) fn signed_out() -> HarnessError {
     HarnessError::Unavailable {
         reason: SIGN_IN_EXPIRED.to_owned(),
@@ -1255,7 +1259,8 @@ const INTERNAL_ERROR: i64 = -32603;
 /// (`ErrorCode`, <https://agentclientprotocol.com/protocol/v1/schema>):
 ///
 /// - the adapter's typed `authentication_failed` kind, or `-32000` (authentication required):
-///   a lost sign-in, final until the human signs in again;
+///   a refused account (a lost sign-in, or a plan or client the app does not serve), final
+///   until the human signs in again or changes the plan;
 /// - `-32603` (internal error): a session that did not open, which a retry may open (codex-acp
 ///   answered `session/new` on a loaded machine with it, « workspace routing discovery timed
 ///   out »), unless it carries codex-acp's `usageLimitExceeded` kind, an exhausted quota no

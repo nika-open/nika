@@ -242,6 +242,8 @@ pub(super) fn open<'a>(
         sent: 0,
         recorded_bytes: 0,
         spent: Spend::default(),
+        undrawn: Vec::new(),
+        failed_code: None,
     };
     Ok(Some((mount, desk)))
 }
@@ -284,6 +286,10 @@ pub(super) struct DrawDesk<'a> {
     /// The text bytes the attempt's records hold.
     recorded_bytes: usize,
     spent: Spend,
+    /// Each call that drew nothing: its rule, and the builtin's code when its provider failed.
+    undrawn: Vec<(&'static str, Option<String>)>,
+    /// The builtin's code of the last call its provider failed, until `serve` keeps it.
+    failed_code: Option<String>,
 }
 
 /// What the attempt's draws spent (C-D3): their priced USD, and why the rest is unknown.
@@ -312,8 +318,11 @@ impl DrawDesk<'_> {
     /// `ran` with the attempt's draw spend: on its output, or on its failure.
     pub(super) fn charged(
         self,
-        ran: Result<crate::harness_images::HarnessRun, VerbAgentError>,
+        mut ran: Result<crate::harness_images::HarnessRun, VerbAgentError>,
     ) -> Result<crate::harness_images::HarnessRun, VerbAgentError> {
+        if let Ok(run) = &mut ran {
+            run.draws = undrawn_words(&self.undrawn);
+        }
         let Spend {
             usd,
             priced,
@@ -372,8 +381,9 @@ impl DrawDesk<'_> {
             Some(rule) => Err(rule),
             None => self.drawn(&id, request, observer).await,
         };
-        if drawn.is_ok() {
-            record.set_status(ToolCallStatus::Completed);
+        match &drawn {
+            Ok(_) => record.set_status(ToolCallStatus::Completed),
+            Err(rule) => self.undrawn.push((*rule, self.failed_code.take())),
         }
         // Whether its request went out: the record says so, and `max:` counts it.
         record.set_request_sent(self.sent > sent_before);
@@ -445,7 +455,12 @@ impl DrawDesk<'_> {
         }
         // Its request went out: the call counts against `max:` from here, drawn or not.
         self.sent = self.sent.saturating_add(1);
-        let output = invoked.map_err(|_| PROVIDER_FAILED)?;
+        let output = invoked.map_err(|error| {
+            self.failed_code = crate::reported_code(&error)
+                .filter(|code| is_engine_code(code))
+                .map(str::to_owned);
+            PROVIDER_FAILED
+        })?;
         drawn_image(output.structured.as_ref()).ok_or(NO_IMAGE)
     }
 
@@ -542,6 +557,52 @@ impl DrawDesk<'_> {
         }
         args
     }
+}
+
+/// Why the attempt's calls drew nothing, in the engine's own words: each distinct rule once,
+/// with how many calls it answered and the builtin's codes for a provider's failure, the
+/// rules joined by ` · ` since a rule holds `;`; `None` when every call drew or none was made.
+fn undrawn_words(undrawn: &[(&'static str, Option<String>)]) -> Option<String> {
+    let mut rules: Vec<(&'static str, usize, Vec<&str>)> = Vec::new();
+    for &(rule, ref code) in undrawn {
+        if !rules.iter().any(|&(seen, ..)| seen == rule) {
+            rules.push((rule, 0, Vec::new()));
+        }
+        if let Some((_, count, codes)) = rules.iter_mut().find(|(seen, ..)| *seen == rule) {
+            *count = count.saturating_add(1);
+            if let Some(code) = code.as_deref()
+                && !codes.contains(&code)
+            {
+                codes.push(code);
+            }
+        }
+    }
+    if rules.is_empty() {
+        return None;
+    }
+    let told: Vec<String> = (rules.iter())
+        .map(|(rule, count, codes)| {
+            let codes = if codes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", codes.join(", "))
+            };
+            format!("{count} call(s): {rule}{codes}")
+        })
+        .collect();
+    Some(format!(
+        "the engine's image tool drew nothing for {}",
+        told.join(" · ")
+    ))
+}
+
+/// Whether `code` is an engine code (`NIKA-` and upper-case letters, digits, `-` and `_`), the
+/// only text of a failed call that reaches the task's failure.
+fn is_engine_code(code: &str) -> bool {
+    code.starts_with("NIKA-")
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 /// The first image of the builtin's value, its bytes and the type read from them; `None` when

@@ -364,7 +364,7 @@ direct command does not meet the task's grade or failed.
 
 | Key | Value |
 |---|---|
-| `class` | `unavailable` (the adapter is absent, or the application's sign-in is gone) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed, or, on Antigravity, ended it as finished without running it) |
+| `class` | `unavailable` (the adapter is absent, or the application refused the account: its sign-in is gone, or its plan or client is not served) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed, or, on Antigravity, ended it as finished without running it) |
 | `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
 | `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other, and for a turn Antigravity did not run |
 | `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |

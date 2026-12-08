@@ -29,7 +29,9 @@ owns this identity.
 The root ceremony defines the visibility barrier and its residual authority.
 It is not a cross-registry transaction: already-published bytes are immutable
 and recovery converges forward, never by moving tags or replacing divergent
-assets. Keep failed tags intact.
+assets. Keep failed tags intact. A published GitHub release is immutable too:
+its tag and assets cannot change, so a defect found after publication ships as
+the next patch version.
 
 Dispatch an existing-tag replay from the current workflow with `--ref main`;
 the separate tag input identifies the immutable source. Missing tag-context

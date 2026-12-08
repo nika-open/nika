@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use super::{
     AFTER_THE_STOP, DrawTools, NOT_EDITABLE, NOT_KEPT, NOT_SESSION_PATH, NOT_TAKEN, PAST_MAX,
-    REFUSED_AFTER_THE_STOP, SERVES_THE_TOOL, STOPPED, TOOL,
+    PROVIDER_FAILED, REFUSED_AFTER_THE_STOP, SERVES_THE_TOOL, STOPPED, TOOL,
 };
 use crate::harness_images::HarnessRun;
 use crate::harness_path::{BuiltinCall, HarnessSeat};
@@ -56,6 +56,10 @@ const SENT: &str = "Draw one image with the draw_image tool.\n\
 const BOAT: &str = "A small red paper boat on calm blue water, soft morning light.";
 /// A prompt the builtin refuses as written, before any request.
 const REFUSED_PROMPT: &str = "a boat described at a length the model does not take";
+/// A prompt whose request the provider fails (code 003), in words that carry a masked key.
+const FAILED_PROMPT: &str = "a boat the provider will not draw";
+/// The provider's own words for that failure, which no failure of the task may carry.
+const PROVIDER_WORDS: &str = "openai HTTP 401: Incorrect API key provided: sk-proj-****abcd";
 
 fn b64(bytes: &[u8]) -> String {
     base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
@@ -180,6 +184,9 @@ impl DrawTools for Tools {
                 "NIKA-BUILTIN-IMAGE_GENERATE-001",
                 "the prompt is longer than the model takes",
             )),
+            _ if call.args["prompt"] == FAILED_PROMPT => {
+                Err(refused("NIKA-BUILTIN-IMAGE_GENERATE-003", PROVIDER_WORDS))
+            }
             _ => Ok(json!({"images": [{"index": 0, "mime_type": "image/png",
                 "bytes_base64": b64(&PNG)}], "cost_usd": 0.04})),
         };
@@ -1035,6 +1042,90 @@ async fn a_call_refused_before_its_request_does_not_use_up_max() {
         [json!(false), json!(true)],
         "the refused call sent nothing"
     );
+}
+
+/// A call whose provider fails after its request is answered with the rule alone. The run then
+/// says why its calls drew nothing, in the engine's words with the builtin's code (so a save's
+/// `NIKA-AGENT-007` names the cause), and never in the provider's own words.
+#[tokio::test]
+async fn a_call_its_provider_fails_is_named_by_its_rule_and_code_only() {
+    let answers = Answers::default();
+    let calls = vec![
+        call(DrawRequest::new(FAILED_PROMPT, None, None), &answers),
+        call(DrawRequest::new(FAILED_PROMPT, None, None), &answers),
+    ];
+    let server = Server::with(calls);
+    let backend = answered_then(&answers, 2, vec![completed("no boat")]);
+    let (tools, events) = (Tools::default(), Events::default());
+    let run = attempt(
+        &served_seat(&backend, &server),
+        drawing("mock/m", 2, SENT),
+        &tools,
+        &events,
+    )
+    .await
+    .unwrap();
+    assert!(run.received.is_empty(), "nothing was drawn");
+    let answers = answers.lock().unwrap().clone();
+    let refused = DrawAnswer::Refused {
+        text: PROVIDER_FAILED.to_owned(),
+    };
+    assert_eq!(answers, [refused.clone(), refused]);
+    assert_eq!(
+        run.draws.as_deref(),
+        Some(
+            "the engine's image tool drew nothing for 2 call(s): the image model's provider \
+             failed; nothing was drawn (NIKA-BUILTIN-IMAGE_GENERATE-003)"
+        )
+    );
+    let said = format!("{:?}{answers:?}{:?}", run.draws, events.all());
+    assert!(!said.contains("sk-proj") && !said.contains("401"), "{said}");
+}
+
+/// The draw words name each rule once, in the order met, with how many calls it answered, and
+/// keep a builtin's code only when it is an engine code.
+#[test]
+fn the_draw_words_name_each_rule_once_and_only_engine_codes() {
+    assert_eq!(super::undrawn_words(&[]), None);
+    let failed = || Some("NIKA-BUILTIN-IMAGE_GENERATE-003".to_owned());
+    let words = super::undrawn_words(&[
+        (PROVIDER_FAILED, failed()),
+        (PAST_MAX, None),
+        (PROVIDER_FAILED, failed()),
+    ]);
+    let expected = format!(
+        "the engine's image tool drew nothing for 2 call(s): {PROVIDER_FAILED} \
+         (NIKA-BUILTIN-IMAGE_GENERATE-003) · 1 call(s): {PAST_MAX}"
+    );
+    assert_eq!(words.as_deref(), Some(expected.as_str()));
+    assert!(super::is_engine_code("NIKA-BUILTIN-IMAGE_GENERATE-003"));
+    for text in [
+        "openai HTTP 401",
+        "nika-builtin-x",
+        "NIKA-X 401",
+        "NIKA-sk-proj",
+    ] {
+        assert!(!super::is_engine_code(text), "{text}");
+    }
+}
+
+/// Every call drawn leaves the run's draw words empty.
+#[tokio::test]
+async fn a_run_whose_calls_all_drew_has_no_draw_words() {
+    let answers = Answers::default();
+    let server = Server::with(vec![call(DrawRequest::new(BOAT, None, None), &answers)]);
+    let backend = answered_then(&answers, 1, vec![completed("one boat")]);
+    let (tools, events) = (Tools::default(), Events::default());
+    let run = attempt(
+        &served_seat(&backend, &server),
+        drawing("mock/m", 1, SENT),
+        &tools,
+        &events,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run.received.len(), 1);
+    assert_eq!(run.draws, None);
 }
 
 /// Once the task's stop is asked, a call is refused with the rule alone, its record written,

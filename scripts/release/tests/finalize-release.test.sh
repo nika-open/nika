@@ -30,6 +30,9 @@ make_assets() {
       >"$ARTIFACTS/nika-${platform}-${version}.tar.gz"
   done
   (cd "$ARTIFACTS" && sha256sum nika-*.tar.gz | LC_ALL=C sort >SHA256SUMS)
+  for platform in linux-arm64 linux-x64 macos-arm64 macos-x64; do
+    printf '%064d  nika-%s-%s/nika\n' 1 "$platform" "$version"
+  done >"$ARTIFACTS/BINARY-SHA256SUMS"
   printf 'tag-bound provenance\n' >"$ARTIFACTS/multiple.intoto.jsonl"
   printf 'npm package bytes for %s\n' "$version" \
     >"$ARTIFACTS/nika-open-nika-check-wasm-${version}.tgz"
@@ -64,6 +67,20 @@ if [ "${1:-}" = --method ]; then method="$2"; shift 2; fi
 endpoint="$1"
 shift
 if [ "$method" = PATCH ]; then
+  body=''
+  body_tag=untagged-fixture
+  for arg in "$@"; do
+    case "$arg" in
+      tag_name=*) body_tag="${arg#tag_name=}" ;;
+      body=*) body="${arg#body=}" ;;
+    esac
+  done
+  if [ -n "$body" ]; then
+    printf 'body tag_name=%s\n' "$body_tag" >>"$PATCH_LOG"
+    [ "${BODY_PATCH_MODE:-write}" = ignore ] || printf '%s\n' "$body" >"$RELEASE_BODY"
+    printf '%s\n' "${POST_PATCH_TAG:-$body_tag}" >"${RELEASE_BODY}.tag"
+    exit 0
+  fi
   printf '%s\n' "$*" >>"$PATCH_LOG"
   # Body/state-only updates can orphan a draft. The real 0.118.5 run
   # supplies the counterexample; explicitly bound writes preserve the tag.
@@ -117,6 +134,15 @@ EOF
 
 chmod +x "$BIN"/*
 
+# The rendered notes name the image in Install and in Verify, next to the
+# digest marker. render-notes.sh leaves a slot; the finalizer fills it.
+notes_body() {
+  printf 'docker run --rm ghcr.io/nika-open/nika:%s@%s --version\n' \
+    "${RELEASE_TAG#v}" "$1"
+  printf 'gh attestation verify oci://ghcr.io/nika-open/nika@%s\n' "$1"
+  printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST"
+}
+
 run_finalizer() {
   local asset_mode="$1"
   local tap_ready="$2"
@@ -128,6 +154,7 @@ run_finalizer() {
     STATE_MODE="${STATE_MODE:-ok}" \
     POST_PATCH_TAG="${POST_PATCH_TAG:-}" \
     FINALIZE_COMMIT_THEN_ERROR="${FINALIZE_COMMIT_THEN_ERROR:-0}" \
+    BODY_PATCH_MODE="${BODY_PATCH_MODE:-write}" \
     bash "$ROOT/scripts/release/finalize-release.sh" \
     nika-open/nika 123 "$RELEASE_TAG" "$SHA" "$DIGEST" \
     "$ARTIFACTS" "$tap_ready"
@@ -136,7 +163,22 @@ run_finalizer() {
 make_assets 9.9.9
 RELEASE_TAG=v9.9.9
 RELEASE_PRERELEASE=false
-printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST" >"$RELEASE_BODY"
+notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
+
+# The proven digest is `sha256:` and 64 lowercase hex digits, checked before
+# any read or write.
+printf 'true\n' >"$RELEASE_DRAFT"
+for bad in "sha256:$(printf '%063d' 7)" "sha256:$(printf '%064d' 7)a" \
+  "SHA256:$(printf '%064d' 7)" "sha256:$(printf '%063d' 7)A" \
+  "ghcr.io/nika-open/nika@sha256:$(printf '%064d' 7)"; do
+  digest_rc=0
+  : >"$PATCH_LOG"
+  DIGEST="$bad" run_finalizer full true >"$TEST_ROOT/digest.out" 2>&1 || digest_rc=$?
+  [ "$digest_rc" = 64 ] || fail "digest ${bad}: exit ${digest_rc}, expected 64"
+  grep -Fqx 'release finalizer: invalid digest' "$TEST_ROOT/digest.out" \
+    || fail "digest ${bad} was refused for another reason"
+  [ ! -s "$PATCH_LOG" ] || fail "digest ${bad} reached PATCH"
+done
 
 # An empty current GitHub asset set refuses both draft publication and an
 # already-public validation success.
@@ -166,11 +208,11 @@ for draft in true false; do
 done
 
 # A bad checksum manifest, marker drift, and release read failure each refuse
-# both success paths even when all eight asset names and bytes otherwise match.
+# both success paths even when every asset name and byte otherwise matches.
 for failure in checksum marker state; do
   for draft in true false; do
     make_assets 9.9.9
-    printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST" >"$RELEASE_BODY"
+    notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
     STATE_MODE=ok
     case "$failure" in
       checksum)
@@ -201,7 +243,7 @@ unset STATE_MODE
 
 # Already-public success is available only after the mutable proof reruns.
 make_assets 9.9.9
-printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST" >"$RELEASE_BODY"
+notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
 printf 'false\n' >"$RELEASE_DRAFT"
 : >"$PATCH_LOG"
 result="$(run_finalizer full false)"
@@ -217,7 +259,42 @@ if run_finalizer full false >"$TEST_ROOT/tap-not-ready.out" 2>&1; then
 fi
 [ ! -s "$PATCH_LOG" ] || fail 'missing tap readiness reached PATCH'
 
-# Stable draft publication uses the exact non-regressing Latest policy.
+# Notes that do not name exactly the proven image refuse while still a draft:
+# a second image digest, a slot the body write left behind, or a draft from
+# a workflow that rendered no slot at all.
+for case in second-digest leftover-slot no-slot; do
+  printf 'true\n' >"$RELEASE_DRAFT"
+  : >"$PATCH_LOG"
+  BODY_PATCH_MODE='write'
+  case "$case" in
+    second-digest)
+      {
+        notes_body "$DIGEST"
+        printf 'docker pull ghcr.io/nika-open/nika@sha256:%064d\n' 9
+      } >"$RELEASE_BODY"
+      ;;
+    leftover-slot)
+      notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
+      BODY_PATCH_MODE=ignore
+      ;;
+    no-slot) printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST" >"$RELEASE_BODY" ;;
+  esac
+  export BODY_PATCH_MODE
+  if run_finalizer full true >"$TEST_ROOT/notes-${case}.out" 2>&1; then
+    fail "notes case ${case} passed"
+  fi
+  grep -Fq 'REFUSED notes that do not name exactly the proven image digest' \
+    "$TEST_ROOT/notes-${case}.out" || fail "notes case ${case} refused for another reason"
+  if grep -Fq 'draft=false' "$PATCH_LOG"; then
+    fail "notes case ${case} reached the publication PATCH"
+  fi
+  [ "$(cat "$RELEASE_DRAFT")" = true ] || fail "notes case ${case} left the draft state"
+done
+unset BODY_PATCH_MODE
+
+# Stable draft publication fills the image slot in its own draft-time PATCH,
+# then publishes with the exact non-regressing Latest policy.
+notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
 printf 'true\n' >"$RELEASE_DRAFT"
 : >"$PATCH_LOG"
 FINALIZE_COMMIT_THEN_ERROR="1"
@@ -225,8 +302,21 @@ export FINALIZE_COMMIT_THEN_ERROR
 result="$(run_finalizer full true)"
 unset FINALIZE_COMMIT_THEN_ERROR
 [ "$result" = 'transitioned=true' ] || fail 'fully proven stable draft did not publish'
-grep -Fqx -- "-f tag_name=$RELEASE_TAG -f target_commitish=$SHA -F draft=false -f discussion_category_name=Announcements -f make_latest=legacy" \
-  "$PATCH_LOG" || fail 'stable finalizer PATCH arguments drifted'
+[ "$(sed -n 1p "$PATCH_LOG")" = "body tag_name=$RELEASE_TAG" ] \
+  || fail 'the image slot was not filled by a coordinate-carrying PATCH before publication'
+[ "$(sed -n 2p "$PATCH_LOG")" = "-f tag_name=$RELEASE_TAG -f target_commitish=$SHA -F draft=false -f discussion_category_name=Announcements -f make_latest=legacy" ] \
+  || fail 'stable finalizer PATCH arguments drifted'
+[ "$(wc -l <"$PATCH_LOG" | tr -d ' ')" = 2 ] || fail 'stable finalizer wrote more than twice'
+! grep -Fq NIKA_IMAGE_DIGEST "$RELEASE_BODY" || fail 'the published notes kept the image slot'
+[ "$(grep -c "ghcr.io/nika-open/nika.*@${DIGEST}" "$RELEASE_BODY")" = 2 ] \
+  || fail 'the published notes do not name the proven image digest twice'
+
+# A retry after the slot was filled publishes without writing the notes again.
+printf 'true\n' >"$RELEASE_DRAFT"
+: >"$PATCH_LOG"
+result="$(run_finalizer full true)"
+[ "$result" = 'transitioned=true' ] || fail 'a retry with filled notes did not publish'
+[ "$(wc -l <"$PATCH_LOG" | tr -d ' ')" = 1 ] || fail 'a retry rewrote the filled notes'
 
 # A successful write response is not permission to accept a different tag.
 printf 'true\n' >"$RELEASE_DRAFT"
@@ -248,7 +338,7 @@ grep -Fq 'REFUSED tag v9.9.8' "$TEST_ROOT/post-patch-drift.out" \
 make_assets 9.9.9-preview.1
 RELEASE_TAG=v9.9.9-preview.1
 RELEASE_PRERELEASE=true
-printf '<!-- nika-ghcr-digest: %s -->\n' "$DIGEST" >"$RELEASE_BODY"
+notes_body NIKA_IMAGE_DIGEST >"$RELEASE_BODY"
 printf 'true\n' >"$RELEASE_DRAFT"
 : >"$PATCH_LOG"
 result="$(run_finalizer full false)"

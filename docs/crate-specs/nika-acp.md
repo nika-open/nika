@@ -194,13 +194,14 @@ claude-agent-acp 0.81.1 both implement, so a turn the adapter could not complete
 with the adapter's title. On the agent path a turn whose prompt went out and
 failed, this way or otherwise, first sends `HarnessEvent::TurnFailed` with what
 it left, the `usage` claude-agent-acp sends beside its `sessionFailure`
-included: the seat was asked and its cost is unknown. For a lost sign-in (a
-`login` failure, an error answer `-32000`) the rule is: a lost sign-in counts
-no call unless the seat reported output with it; then it keeps its counts and
-counts one call, so the beat is sent with them, and otherwise none is sent.
+included: the seat was asked and its cost is unknown. For a refused account (a
+`login` failure, an error answer `-32000`: a lost sign-in, or a plan or client
+the app does not serve) the rule is: a refused account counts no call unless
+the seat reported output with it; then it keeps its counts and counts one
+call, so the beat is sent with them, and otherwise none is sent.
 Counts such as 3 tokens in and 0 out beside a typed failure show no output.
 The adapter's actions classify the failure: `login` (`auth_required`) is the
-expired sign-in (`HarnessError::Unavailable`, in Nika's words), `retry` a
+refused account (`HarnessError::Unavailable`, in Nika's words), `retry` a
 transient session failure, any other a refusal; codex-acp offers `retry` on a
 429 retry exhaustion and on a rejected model, whose 400 it reports as a
 `service` failure. This holds on `infer:` as on `agent:`. Without the extension

@@ -180,6 +180,7 @@ pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::partial_output: allo
 pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::errors::VerbAgentError::McpCostCapped::tool: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::NoImage
+pub nika_verb_agent::errors::VerbAgentError::NoImage::draws: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::partial_output: alloc::string::String
 pub nika_verb_agent::errors::VerbAgentError::NoImage::reported: usize
@@ -901,6 +902,7 @@ pub nika_verb_agent::VerbAgentError::McpCostCapped::partial_output: alloc::strin
 pub nika_verb_agent::VerbAgentError::McpCostCapped::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_agent::VerbAgentError::McpCostCapped::tool: alloc::string::String
 pub nika_verb_agent::VerbAgentError::NoImage
+pub nika_verb_agent::VerbAgentError::NoImage::draws: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::partial_output: alloc::string::String
 pub nika_verb_agent::VerbAgentError::NoImage::reported: usize

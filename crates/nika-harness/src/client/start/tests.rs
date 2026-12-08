@@ -250,7 +250,7 @@ async fn an_error_answer_to_session_new_is_classified_like_one_to_the_prompt() {
         (
             expired,
             "NIKA-1803",
-            "harness unavailable: the app's sign-in has expired or was revoked",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
         ),
         (
             rejected,
@@ -287,16 +287,24 @@ async fn an_error_answer_to_session_new_is_classified_like_one_to_the_prompt() {
 }
 
 /// Each ACP error code answered to `session/new` is read by its own meaning, and a code the
-/// schema does not define fails closed: `-32000` (authentication required) is a lost sign-in,
-/// final, like the typed kind; `-32002` (resource not found) and an undefined code are final
-/// refusals, never a retried session.
+/// schema does not define fails closed: `-32000` (authentication required) is a refused
+/// account (a lost sign-in, a plan or a client not served), final, like the typed kind;
+/// `-32002` (resource not found) and an undefined code are final refusals, never a retried
+/// session.
 #[tokio::test]
 async fn an_auth_required_or_undefined_code_at_session_new_is_final() {
     let cases = [
         (
             json!({"code":-32000,"message":"Authentication required"}),
             "NIKA-1803",
-            "harness unavailable: the app's sign-in has expired or was revoked",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
+        ),
+        // A client the service no longer serves rides the same code (measured on gemini-cli
+        // 0.68.0, 2026-12-07): the same words, never the adapter's.
+        (
+            json!({"code":-32000,"message":"This client is no longer supported for this account"}),
+            "NIKA-1803",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
         ),
         (
             json!({"code":-32002,"message":"Resource not found"}),
@@ -348,7 +356,14 @@ async fn an_error_answer_to_the_prompt_is_read_by_its_code() {
         (
             json!({"code":-32000,"message":"Authentication required"}),
             "NIKA-1803",
-            "harness unavailable: the app's sign-in has expired or was revoked",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
+        ),
+        // A plan that does not include the app rides the same code on the prompt (measured on
+        // kimi-code 2.7.3, 2026-12-07): the same words, never the adapter's.
+        (
+            json!({"code":-32000,"message":"Authentication required: the plan does not include this app"}),
+            "NIKA-1803",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
         ),
         (
             json!({"code":-32042,"message":"Quota spent"}),
@@ -364,7 +379,7 @@ async fn an_error_answer_to_the_prompt_is_read_by_its_code() {
             json!({"code":-32603,"message":"Internal error",
                 "data":{"errorKind":"authentication_failed"}}),
             "NIKA-1803",
-            "harness unavailable: the app's sign-in has expired or was revoked",
+            "harness unavailable: the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served",
         ),
         (
             json!({"code":-32603,"message":"Internal error","data":{

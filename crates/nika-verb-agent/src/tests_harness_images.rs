@@ -340,6 +340,41 @@ async fn a_reported_path_alone_is_never_saved_and_the_task_fails_agent_007() {
     );
 }
 
+/// A save whose draw calls drew nothing fails NIKA-AGENT-007 naming why: the run's draw words
+/// reach the failure through `deliver_images`, after the bytes the harness never sent.
+#[tokio::test]
+async fn a_save_whose_draws_drew_nothing_names_why() {
+    let (verb, _, tools) = seated(Vec::new(), MockToolExecutor::new());
+    let output = crate::AgentOutput::new(
+        crate::AgentValue::Text("no boat".to_owned()),
+        nika_kernel::runtime::agent::AgentStopReason::Completed,
+        1,
+        0,
+    );
+    let mut run = crate::harness_images::HarnessRun::new(output, Vec::new(), 0);
+    run.draws = Some(
+        "the engine's image tool drew nothing for 1 call(s): the image model's provider \
+         failed; nothing was drawn (NIKA-BUILTIN-IMAGE_GENERATE-003)"
+            .to_owned(),
+    );
+    let request = AgentImages::new(Some("./out/boat.png".to_owned()));
+    let err = verb
+        .deliver_images(&request, None, run, &crate::NoopObserver)
+        .await
+        .expect_err("nothing was drawn");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    let said = err.to_string();
+    assert!(
+        said.ends_with("(NIKA-BUILTIN-IMAGE_GENERATE-003)"),
+        "{said}"
+    );
+    assert!(
+        matches!(&err, VerbAgentError::NoImage { draws: Some(_), .. }),
+        "{err:?}"
+    );
+    assert!(tools.captured_calls().is_empty(), "nothing is written");
+}
+
 /// A turn that completed and reported its counts, whose declared save then fails
 /// NIKA-AGENT-007: the seat was asked, so the failure keeps what the adapter reported
 /// (`AgentEvent::HarnessTurnFailed`), once.

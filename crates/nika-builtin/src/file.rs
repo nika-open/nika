@@ -317,7 +317,7 @@ fn directory_refusal(code: &'static str, path: &str) -> BuiltinFailure {
 /// string is verbatim, a JSON string you built by
 /// hand (e.g. `nika:jq … | tojson`) is NOT double-encoded — the two paths
 /// produce identical bytes.
-fn write_content(args: &Args, code: &'static str) -> Result<Vec<u8>, BuiltinFailure> {
+pub(crate) fn write_content(args: &Args, code: &'static str) -> Result<Vec<u8>, BuiltinFailure> {
     match args.get("content") {
         Some(serde_json::Value::String(text)) => Ok(text.clone().into_bytes()),
         Some(serde_json::Value::Object(obj)) if obj.contains_key("bytes_base64") => {
@@ -355,7 +355,11 @@ fn write_content(args: &Args, code: &'static str) -> Result<Vec<u8>, BuiltinFail
 /// Read-modify-write: the kernel `write` is atomic per-write (temp +
 /// rename), but concurrent edits of the SAME path can lose an update —
 /// the engine's DAG ordering is the serialization layer for that.
-pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
+/// It answers with the path and the text it wrote.
+pub(crate) async fn edit_landing<F: FsReadDyn + FsWriteDyn>(
+    fs: &F,
+    args: &Args,
+) -> Result<(serde_json::Value, String), BuiltinFailure> {
     const C1: &str = "NIKA-BUILTIN-EDIT-001";
     const C2: &str = "NIKA-BUILTIN-EDIT-002";
     let path = req_str(args, "path", C1)?;
@@ -400,7 +404,13 @@ pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> Buil
             store_refusal(&e)
                 .unwrap_or_else(|| BuiltinFailure::new(C2, format!("write after edit failed: {e}")))
         })?;
-    Ok(serde_json::Value::String(path.to_owned()))
+    Ok((serde_json::Value::String(path.to_owned()), edited))
+}
+
+/// [`edit_landing`] answering with the path alone (the tests' form).
+#[cfg(test)]
+pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
+    edit_landing(fs, args).await.map(|(path, _)| path)
 }
 
 /// `nika:remove_file` (builtins-v0.1.md `§nika:remove_file`) — remove ONE

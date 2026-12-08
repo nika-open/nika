@@ -905,6 +905,10 @@ pub fn nika_builtin::Inventory::folders(&self) -> impl core::iter::traits::itera
 pub fn nika_builtin::Inventory::walk(root: &std::path::Path, reach: &[alloc::string::String], left_out: nika_builtin::LeftOut<'_>, bounds: nika_builtin::InventoryBounds) -> core::result::Result<Self, nika_builtin::InventoryRefused>
 pub fn nika_builtin::Inventory::without_state(&self, state: &[alloc::string::String]) -> Self
 impl nika_builtin::Inventory
+pub fn nika_builtin::Inventory::from_json(value: &serde_json::value::Value) -> core::option::Option<Self>
+pub fn nika_builtin::Inventory::keyed(&self, key: impl core::ops::function::Fn(&[u8; 32]) -> [u8; 32]) -> Self
+pub fn nika_builtin::Inventory::to_json(&self) -> serde_json::value::Value
+impl nika_builtin::Inventory
 pub fn nika_builtin::Inventory::insert(&mut self, path: impl core::convert::Into<alloc::string::String>, len: u64, sha256: [u8; 32])
 pub fn nika_builtin::Inventory::insert_bytes(&mut self, path: impl core::convert::Into<alloc::string::String>, bytes: &[u8])
 pub fn nika_builtin::Inventory::insert_folder(&mut self, path: impl core::convert::Into<alloc::string::String>)
@@ -1260,7 +1264,8 @@ pub fn nika_builtin::StandingWorld::has_changed(&self) -> bool
 pub fn nika_builtin::StandingWorld::reads_matched(&self) -> bool
 pub fn nika_builtin::StandingWorld::stop_with(&self, run: nika_types::cancel::CancelCtx)
 pub fn nika_builtin::StandingWorld::try_pass(&self) -> bool
-pub fn nika_builtin::StandingWorld::witness(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
+pub fn nika_builtin::StandingWorld::witness(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, keyer: impl core::ops::function::Fn(&[u8; 32]) -> [u8; 32] + core::marker::Send + core::marker::Sync + 'static) -> core::result::Result<Self, nika_builtin::ReachRefused>
+pub fn nika_builtin::StandingWorld::written(&self) -> alloc::vec::Vec<(alloc::string::String, core::option::Option<alloc::string::String>)>
 impl core::clone::Clone for nika_builtin::StandingWorld
 pub fn nika_builtin::StandingWorld::clone(&self) -> nika_builtin::StandingWorld
 impl core::fmt::Debug for nika_builtin::StandingWorld
@@ -1433,6 +1438,7 @@ impl<T> nika_error::traits::AsAny for nika_builtin::write_origins::WriteOrigins 
 pub fn nika_builtin::write_origins::WriteOrigins::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::write_origins::WriteOrigins
 pub type nika_builtin::write_origins::WriteOrigins::Output = T
+pub const nika_builtin::LISTING_FORMAT: u64
 pub const nika_builtin::NAMESPACE: &str
 pub const nika_builtin::TOOLS_EXPORT_VERSION: u32
 pub trait nika_builtin::Emitter: core::marker::Send + core::marker::Sync

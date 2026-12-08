@@ -20,6 +20,7 @@ nika-cap    = { path = "../nika-cap", version = "0.126.1" }     # BuiltinEffect 
 nika-vocab  = { path = "../nika-vocab", version = "0.126.1" }   # the project file (traces.keep — the retention ladder's file rung · D-2026-08-11-N5)
 nika-providers = { path = "../nika-providers", version = "0.126.1" }  # the account's observation law (admission::observation_*), read beside its serializer
 nika-runtime = { path = "../nika-runtime", version = "0.126.1" }  # the proof layer (preimage · receipt · semantic hash) — seal canonicalization + the evidence pack's fold
+nika-builtin = { path = "../nika-builtin", version = "0.126.1" }  # the standing consent inventory its sidecars keep (L4→L1.5 downward)
 nika-kernel = { path = "../nika-kernel", version = "0.126.1" }   # the HttpPostDyn seam the anchor's submit rides
 nika-store  = { path = "../nika-store", version = "0.126.1" }    # F-P8 signed memory — the teardown's `covers["memory"]` fold substrate (memory::attend)
 nika-fs     = { path = "../nika-fs", version = "0.126.1" }      # descriptor-rooted cost observation journal + its writer lease (cost_journal · descended from nika-cli-host 2026-09-28)

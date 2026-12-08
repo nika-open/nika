@@ -23,6 +23,11 @@ pub(super) struct AdmittedWorld {
     /// What this leg's `nika:write`/`nika:edit` created or changed, read
     /// by its teardown: a failed run moves only the files it created.
     pub(super) write_origins: std::sync::Arc<nika_runtime::WriteOrigins>,
+    /// The door that started the run: every leg of it keeps it.
+    door: nika_cli_host::lane::RunDoor,
+    /// The leg's witness of its world, when a standing consent record could be granted from
+    /// it (spec 10, standing consent (b)), taken fresh on every leg.
+    pub(super) standing: Option<super::standing_door::Witness>,
 }
 
 impl AdmittedWorld {
@@ -67,7 +72,58 @@ impl AdmittedWorld {
             task_scope: None,
             trace,
             write_origins: std::sync::Arc::new(nika_runtime::WriteOrigins::new(staging)),
+            door: nika_cli_host::lane::RunDoor::Embedded,
+            standing: None,
         })
+    }
+
+    /// The first leg of a run: the door that started it, and its world taken fresh.
+    fn witnessed(
+        mut self,
+        request: &CliExecutionRequest<'_>,
+        wf: &nika_schema::raw::RawWorkflow,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        plan: &nika_providers::ExecutionAccessPlan,
+    ) -> Self {
+        self.door = request.door;
+        self.standing =
+            self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
+        self
+    }
+
+    /// Every leg of the run keeps the door that started it.
+    fn with_door(mut self, door: nika_cli_host::lane::RunDoor) -> Self {
+        self.door = door;
+        self
+    }
+
+    /// The leg's world at admission, taken fresh, when a record could be granted from it
+    /// (spec 10, standing consent (b)).
+    pub(super) fn standing_witness(
+        &self,
+        file: &str,
+        journaled: bool,
+        wf: &nika_schema::raw::RawWorkflow,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        plan: &nika_providers::ExecutionAccessPlan,
+    ) -> Option<super::standing_door::Witness> {
+        let withheld = self.driver.withheld().files();
+        // The root the run's file builtins resolve against, so the witness judges their reads.
+        let root = self.driver.sandbox_root();
+        let leg = super::standing_door::Leg {
+            door: self.door,
+            journaled,
+            wf,
+            snapshot: &self.snapshot_digest,
+            root: &root,
+            file,
+            home: nika_runtime::guard_ledger::GuardHome::from_env(),
+            traces: std::path::Path::new(nika_dap::store::TRACE_DIR),
+            inputs,
+            plan,
+            withheld: &withheld,
+        };
+        super::standing_door::witness(&leg)
     }
 
     fn with_task_scope(
@@ -108,7 +164,8 @@ impl AdmittedWorld {
             &self.probes,
         )
         .ok_or_else(|| Box::new(admitted_root_refusal(output_json)))?
-        .with_task_scope(self.task_scope.as_deref(), output_json)?;
+        .with_task_scope(self.task_scope.as_deref(), output_json)?
+        .with_door(self.door);
         Ok((session, world))
     }
 }
@@ -133,6 +190,9 @@ struct CliExecutionRequest<'a> {
     review_channel: nika_cli_host::run_cost::ReviewChannel,
     invocation_cost: Option<f64>,
     run_facts: nika_runtime::RunFacts,
+    /// The door that started the run: only `nika run` and an armed beat witness a world a
+    /// standing consent record may later be granted from.
+    door: nika_cli_host::lane::RunDoor,
 }
 
 impl CliExecutionRequest<'_> {
@@ -238,6 +298,7 @@ pub(crate) fn run_arm_context(
         review_channel: nika_cli_host::run_cost::ReviewChannel::Unavailable,
         invocation_cost: Some(shot.ceiling()),
         run_facts: arm_run_facts(shot),
+        door: nika_cli_host::lane::RunDoor::Arm,
     };
     run_admitted_context(context, &request, shot.root().to_path_buf())
 }
@@ -335,6 +396,7 @@ pub(super) fn run_admitted(
         },
         invocation_cost,
         run_facts: nika_runtime::RunFacts::default(),
+        door: host.door,
     };
     let session = service.begin(admitted);
     let outcome = run_admitted_context_over(session.context(), &request, display_root, &probes);
@@ -485,6 +547,7 @@ fn run_admitted_context_over(
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
+    let world = world.witnessed(request, &wf, &inputs.values, &plan);
     let cancel = nika_types::cancel::CancelCtx::new();
     let runtime = match composed_runtime(
         request.model_override,
@@ -764,6 +827,7 @@ mod tests {
             review_channel: nika_cli_host::run_cost::ReviewChannel::Unavailable,
             invocation_cost: None,
             run_facts: nika_runtime::RunFacts::default(),
+            door: nika_cli_host::lane::RunDoor::Embedded,
         };
         let session = service.begin(admitted);
         let outcome =
@@ -803,6 +867,7 @@ mod tests {
             review_channel: nika_cli_host::run_cost::ReviewChannel::Unavailable,
             invocation_cost: None,
             run_facts: nika_runtime::RunFacts::default(),
+            door: nika_cli_host::lane::RunDoor::Embedded,
         };
         let rehearsal = inputs::InputBindings::Rehearsal(&[], "");
         let line = "may reach: nika.sh — the mock replaces the model, not the network";

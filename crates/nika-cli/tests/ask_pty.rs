@@ -61,6 +61,17 @@ fn spawn_gate_run(dir: &std::path::Path) -> LoggedSession {
 }
 
 fn spawn_workflow(dir: &std::path::Path, source: &str, args: &[&str]) -> LoggedSession {
+    spawn_with_env(dir, source, args, &[])
+}
+
+/// [`spawn_workflow`] with no agent-host marker in the child's environment (`CI` included,
+/// which runners set), then `env` on top.
+fn spawn_with_env(
+    dir: &std::path::Path,
+    source: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> LoggedSession {
     std::fs::write(dir.join("gate.nika"), source).expect("fixture written");
     let home = dir.join("home");
     std::fs::create_dir(&home).expect("isolated approval claim store");
@@ -76,6 +87,12 @@ fn spawn_workflow(dir: &std::path::Path, source: &str, args: &[&str]) -> LoggedS
     cmd.env("NO_COLOR", "1");
     cmd.env("HOME", home);
     cmd.env_remove("NIKA_NO_TRACE_FILE");
+    for marker in nika_cli_host::agent_host::AGENT_HOST_MARKERS {
+        cmd.env_remove(marker);
+    }
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
     let session = OsSession::spawn(cmd).expect("pty spawn");
     let mut session = expectrl::session::log(session, std::io::stderr()).expect("log tee");
     session.set_expect_timeout(Some(Duration::from_secs(30)));
@@ -291,5 +308,90 @@ fn walking_away_leaves_the_durable_pause() {
             .all(|j| !j.contains("\"kind\":\"workflow_failed\"")),
         "a pause is never a failure:\n{}",
         journals.join("\n────\n")
+    );
+}
+
+/// The `answered` field of every `approval_decided` the journals hold, in no order.
+fn answered(dir: &std::path::Path) -> Vec<Option<String>> {
+    let mut found = Vec::new();
+    for journal in trace_journals(dir) {
+        let recovered =
+            nika_dap::recover::recover_events(&journal, "leg").expect("readable journal");
+        for event in recovered.events {
+            if event.kind != nika_event::EventKind::ApprovalDecided {
+                continue;
+            }
+            let value = (event.fields.iter())
+                .find(|field| field.key == "answered")
+                .and_then(|field| match &field.value {
+                    nika_types::resource::Value::String(text) => Some(text.clone()),
+                    _ => None,
+                });
+            found.push(value);
+        }
+    }
+    found
+}
+
+/// Answer the paused gate `y` on the terminal and let the run finish.
+fn answer_yes(p: &mut LoggedSession) {
+    p.expect("[y/N]").expect("the ask fired");
+    p.send_line("y").expect("the human answers");
+    p.expect(Eof).expect("conversation ends");
+    assert_eq!(exit_code(p), 0, "answered gate completes the run");
+}
+
+/// An answer typed at the terminal ask is attested as such; with an agent-host marker in the
+/// environment, the same answer is not.
+#[test]
+fn only_an_answer_typed_at_a_terminal_no_agent_host_marks_is_attested_as_typed() {
+    let typed = fresh_dir("typed");
+    let mut p = spawn_gate_run(typed.path());
+    answer_yes(&mut p);
+    assert_eq!(answered(typed.path()), [Some("terminal".to_owned())]);
+
+    let marked = fresh_dir("marked");
+    let mut p = spawn_with_env(marked.path(), GATED, &[], &[("GEMINI_CLI", "1")]);
+    answer_yes(&mut p);
+    assert_eq!(
+        answered(marked.path()),
+        [None],
+        "a marker: the answer is not attested as typed"
+    );
+}
+
+/// A manual resume with `--answer` binds the same ticket, and is never attested as typed.
+#[test]
+fn a_manual_resume_is_never_attested_as_typed() {
+    let dir = fresh_dir("manual");
+    let dir = dir.path();
+    let mut p = spawn_gate_run(dir);
+    p.expect("[y/N]").expect("the ask fired");
+    p.send(ControlCode::EndOfTransmission).expect("^D");
+    p.expect(Eof).expect("ends");
+    assert_eq!(exit_code(&mut p), 4, "the pause stands");
+    let paused = std::fs::read_dir(dir.join(".nika/traces"))
+        .expect("trace dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|x| x == "ndjson"))
+        .expect("the paused journal");
+    let mut cmd = hostless::command(bin());
+    cmd.args(["run", "gate.nika", "--no-gc", "--resume"])
+        .arg(&paused)
+        .args(["--answer", "ask=true"])
+        .current_dir(dir)
+        .env("HOME", dir.join("home"))
+        .env("NO_COLOR", "1")
+        .env_remove("NIKA_NO_TRACE_FILE");
+    for marker in nika_cli_host::agent_host::AGENT_HOST_MARKERS {
+        cmd.env_remove(marker);
+    }
+    let status = cmd.status().expect("the resume runs");
+    assert!(status.success(), "the resume completes the run");
+    assert_eq!(
+        answered(dir),
+        [None],
+        "a manual resume is not the terminal ask"
     );
 }

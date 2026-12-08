@@ -12,6 +12,7 @@
 
 pub mod arm;
 pub mod check;
+pub mod consent;
 pub mod context;
 pub mod examples;
 pub mod explain_file;

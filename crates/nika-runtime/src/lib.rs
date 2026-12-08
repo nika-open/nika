@@ -1143,8 +1143,11 @@ where
     /// standing consent (b)): whether every judged read agreed, and the writes that landed.
     fn closing_snapshot(&self, run_ledger: &ledger::RunLedger) -> ledger::LedgerSnapshot {
         let mut snapshot = run_ledger.snapshot_at(self.clock.now());
-        snapshot.standing =
-            (self.config.standing_world.as_ref()).map(|world| ledger::StandingEnd {
+        // Only a witnessed run says how its reads and writes met its world: a run held to a
+        // record is never the run another one is granted from.
+        snapshot.standing = (self.config.standing_world.as_ref())
+            .filter(|world| !world.holds_a_record())
+            .map(|world| ledger::StandingEnd {
                 reads_matched: world.reads_matched(),
                 written: world.written(),
             });

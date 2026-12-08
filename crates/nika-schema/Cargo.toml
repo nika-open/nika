@@ -42,7 +42,6 @@ miette     = { workspace = true }
 # the emitted⊆registered ratchet cross-checks every statically-emittable
 # spec code against the embedded canon registry (spec/05-errors.md SSOT)
 nika-pack  = { path = "../nika-pack", version = "0.126.1" }
-rstest     = { workspace = true }
 serde_json = { workspace = true }
 criterion  = { workspace = true }  # gate-7 benches · the parse hot path
 
@@ -51,7 +50,7 @@ name = "parse_bench"
 harness = false
 
 [package.metadata.cargo-machete]
-ignored = ["rstest", "serde-saphyr", "criterion"]  # macro-invisible dev + parse-backend + bench-harness uses machete cannot see
+ignored = ["serde-saphyr", "criterion"]  # parse-backend + bench-harness uses machete cannot see
 
 [lints]
 workspace = true

@@ -27,12 +27,11 @@ serde   = ["dep:serde", "dep:serde_json", "nika-types/serde", "nika-error/serde"
 [dev-dependencies]
 insta       = { workspace = true }
 proptest    = { workspace = true }
-rstest      = { workspace = true }
 serde_json  = { workspace = true }
 uuid        = { workspace = true }
 
 [package.metadata.cargo-machete]
-ignored = ["insta", "rstest"]  # dev-deps used in #[cfg(test)] blocks
+ignored = ["insta"]  # dev-dep used in #[cfg(test)] blocks
 
 [package.metadata.lore]
 daemon      = "scribe"

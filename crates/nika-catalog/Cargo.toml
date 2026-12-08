@@ -58,7 +58,6 @@ nika-catalog-codegen = { path = "../nika-catalog-codegen", version = "0.126.1" }
 criterion  = { workspace = true }
 insta      = { workspace = true }
 proptest   = { workspace = true }
-rstest     = { workspace = true }
 serde_json = { workspace = true }
 
 [[bench]]
@@ -75,4 +74,4 @@ workspace = true
 # phf_codegen/toml/criterion/proptest dropped from ignore (no longer deps
 # OR machete now traces them · it warns on stale ignores).
 [package.metadata.cargo-machete]
-ignored = ["phf", "phf_shared", "rstest", "nika-catalog-codegen"]
+ignored = ["phf", "phf_shared", "nika-catalog-codegen"]

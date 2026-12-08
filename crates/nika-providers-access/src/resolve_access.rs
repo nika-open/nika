@@ -670,14 +670,32 @@ pub fn picked_by_default(id: &str) -> bool {
     HarnessRuntime::lookup(id).is_none_or(|rt| rt.needs_account)
 }
 
-/// First ready harness id in G-3 order (detected + signed in), among the seats a default may
-/// pick ([`picked_by_default`]).
+/// The shipped runtimes in the order every default reads them: G-3, less the seats a default
+/// never picks ([`picked_by_default`]), with a seat whose sign-in file cannot say whether its
+/// service still serves the account ([`HarnessRuntime::sign_in_unjudged`]: `gemini-cli`) after
+/// every other one, Antigravity included. It stays pickable when it is the only ready seat.
+fn default_order() -> impl Iterator<Item = HarnessRuntime> {
+    let (judged, unjudged): (Vec<_>, Vec<_>) = (HarnessRuntime::ALL.into_iter())
+        .filter(|rt| rt.needs_account)
+        .partition(|rt| rt.sign_in_unjudged.is_none());
+    judged.into_iter().chain(unjudged)
+}
+
+/// The place of the seat `id` in the order every default reads (G-3, a seat whose sign-in is
+/// not judged last); a seat no default picks, or an id outside the vocabulary, ranks after
+/// them all. The census's ready seats, its `best` path, the doctor's ladder and the seat escape
+/// line sort by it, as [`first_ready_harness`] walks it.
+#[must_use]
+pub fn default_rank(id: &str) -> usize {
+    default_order()
+        .position(|rt| rt.id == id)
+        .unwrap_or(usize::MAX)
+}
+
+/// First ready harness id in the default order ([`default_rank`]: detected + signed in).
 #[must_use]
 pub fn first_ready_harness(probes: &[ProviderProbe]) -> Option<&str> {
-    for rt in HarnessRuntime::ALL
-        .into_iter()
-        .filter(|rt| rt.needs_account)
-    {
+    for rt in default_order() {
         if probes
             .iter()
             .any(|p| p.id == rt.id && p.key_present && p.readiness.configured)
@@ -695,10 +713,7 @@ pub fn first_ready_harness(probes: &[ProviderProbe]) -> Option<&str> {
 #[cfg(feature = "access-harness")]
 #[must_use]
 pub fn first_ready_infer_harness(probes: &[ProviderProbe]) -> Option<&str> {
-    let mut defaults = HarnessRuntime::ALL
-        .into_iter()
-        .filter(|rt| rt.needs_account);
-    defaults.find_map(|rt| {
+    default_order().find_map(|rt| {
         let ready = probes
             .iter()
             .any(|p| p.id == rt.id && p.readiness.configured);

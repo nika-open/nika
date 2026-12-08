@@ -580,6 +580,35 @@ fn a_seat_that_needs_no_account_is_used_only_when_named() {
     assert_eq!(refuse_pin(["mock/echo"], &[opencode], "opencode"), None);
 }
 
+/// A gemini-cli seat, whose sign-in file cannot say whether Google still serves the account,
+/// ranks after every other ready seat in a default, Antigravity included: with Codex ready the
+/// default is Codex; alone it is still picked; named, it is admitted as before.
+#[test]
+fn a_seat_whose_sign_in_is_not_judged_is_the_last_default() {
+    let gemini = harness_probe("gemini-cli", &["gemini"], true);
+    let codex = harness_probe("codex", &["openai"], true);
+    let antigravity = harness_probe("antigravity", &["antigravity"], true);
+    assert_eq!(
+        first_ready_harness(&[gemini.clone(), codex.clone()]),
+        Some("codex")
+    );
+    assert_eq!(
+        first_ready_harness(&[gemini.clone(), antigravity]),
+        Some("antigravity")
+    );
+    assert_eq!(
+        first_ready_harness(std::slice::from_ref(&gemini)),
+        Some("gemini-cli")
+    );
+    assert!(default_rank("gemini-cli") > default_rank("antigravity"));
+    assert!(default_rank("codex") < default_rank("gemini-cli"));
+    assert_eq!(default_rank("opencode"), usize::MAX, "named only");
+    assert_eq!(
+        refuse_pin(["mock/echo"], &[gemini, codex], "gemini-cli"),
+        None
+    );
+}
+
 #[test]
 fn a_codex_pin_stamps_requested_model_and_subscription_quota_without_a_price() {
     let probes = vec![harness_probe("codex", &["anthropic"], true)];

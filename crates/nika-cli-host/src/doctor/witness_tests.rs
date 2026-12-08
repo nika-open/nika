@@ -83,6 +83,35 @@ fn an_unstated_witness_names_no_mechanism() {
     );
 }
 
+/// gemini-cli's sign-in file cannot say whether Google still serves the account: the row says
+/// what it saw and what it did not judge, warns instead of calling it ready, and names what
+/// serves, Antigravity for a personal account (#2165).
+#[test]
+fn a_gemini_cli_sign_in_file_is_not_called_ready() {
+    let seen = harness_finding_witnessed(
+        "gemini-cli",
+        Some((0, 68)),
+        Some(true),
+        PACKAGE,
+        true,
+        None,
+        SignInWitness::HomeFile,
+    );
+    assert_eq!(seen.level, Level::Warn, "{}", seen.detail);
+    assert_eq!(
+        seen.detail,
+        "gemini-cli — Gemini CLI · detected (v0.68) · its sign-in file is present (never \
+         read) · whether its service still serves that account is not judged · \
+         `--access gemini-cli`"
+    );
+    let fix = seen.fix.expect("what serves");
+    assert!(
+        fix.contains("company licence") && fix.contains("API key"),
+        "{fix}"
+    );
+    assert!(fix.contains("`--access antigravity`"), "{fix}");
+}
+
 /// A seat that needs no account says so, and that it is used only when named.
 #[test]
 fn a_seat_that_needs_no_account_says_so() {

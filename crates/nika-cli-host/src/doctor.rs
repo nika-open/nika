@@ -1658,7 +1658,11 @@ fn harness_finding_witnessed(
     unknown: Option<&str>,
     witness: SignInWitness,
 ) -> Finding {
-    let display = nika_types::access::HarnessRuntime::lookup(id).map_or(id, |rt| rt.display);
+    let runtime = nika_types::access::HarnessRuntime::lookup(id);
+    let display = runtime.map_or(id, |rt| rt.display);
+    // A sign-in file that cannot say whether its service still serves the account (gemini-cli):
+    // what was seen, what was not judged and what serves, never « ready » (#2165).
+    let unjudged = runtime.and_then(|rt| rt.sign_in_unjudged);
     if id == "codex" && product_present && version.is_none() {
         return Finding {
             level: Level::Warn,
@@ -1670,6 +1674,18 @@ fn harness_finding_witnessed(
                  speaker · `--access {id}`"
             ),
             fix: Some(format!("install: {package} (only required for agent:)")),
+        };
+    }
+    if let (Some((major, minor)), Some(true), Some(serves)) = (version, authenticated, unjudged) {
+        return Finding {
+            level: Level::Warn,
+            label: "runtime".to_owned(),
+            detail: format!(
+                "{id} — {display} · detected (v{major}.{minor}) · {} · whether its service \
+                 still serves that account is not judged · `--access {id}`",
+                witness.signed_in()
+            ),
+            fix: Some(serves.to_owned()),
         };
     }
     match (product_present, version, authenticated) {

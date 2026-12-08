@@ -169,7 +169,21 @@ pub struct HarnessRuntime {
     /// provider may use what it receives to improve them, so no default ever picks it: it is
     /// used only when the person names it.
     pub needs_account: bool,
+    /// What still serves this seat, when its sign-in file cannot say whether the account behind
+    /// it is one its service still serves (`gemini-cli`: Google stopped serving personal accounts
+    /// on 2026-06-18, a company licence and an API key still served). `None` on every other
+    /// seat. Such a seat ranks after every other ready seat in a default
+    /// (`resolve_access::default_rank`), and `nika doctor` prints these words beside its
+    /// sign-in file instead of calling it ready.
+    pub sign_in_unjudged: Option<&'static str>,
 }
+
+/// What still serves Gemini CLI since Google stopped serving personal accounts on it, on
+/// 2026-06-18 (developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals,
+/// read 2026-12-08).
+const GEMINI_CLI_SERVED: &str = "Google serves Gemini CLI only to a company licence (Gemini Code \
+     Assist Standard or Enterprise) or an API key in its own home since 2026-06-18; a personal \
+     Google account works on Antigravity instead (`--access antigravity`)";
 
 impl HarnessRuntime {
     /// Gemini CLI (native ACP).
@@ -182,6 +196,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: Some(GEMINI_CLI_SERVED),
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -193,6 +208,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -204,6 +220,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -215,6 +232,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: false,
+        sign_in_unjudged: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -226,6 +244,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionBytes),
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -237,6 +256,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -248,6 +268,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -259,6 +280,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionFolder),
         serves_engine_tools: false,
         needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -270,6 +292,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: true,
         needs_account: true,
+        sign_in_unjudged: None,
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model

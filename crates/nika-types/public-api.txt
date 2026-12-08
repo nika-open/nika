@@ -891,6 +891,7 @@ pub nika_types::access::HarnessRuntime::image_channel: core::option::Option<nika
 pub nika_types::access::HarnessRuntime::needs_account: bool
 pub nika_types::access::HarnessRuntime::not_installed: &'static str
 pub nika_types::access::HarnessRuntime::serves_engine_tools: bool
+pub nika_types::access::HarnessRuntime::sign_in_unjudged: core::option::Option<&'static str>
 impl nika_types::access::HarnessRuntime
 pub const nika_types::access::HarnessRuntime::ALL: [Self; 9]
 pub const nika_types::access::HarnessRuntime::ANTIGRAVITY: Self

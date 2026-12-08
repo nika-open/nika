@@ -2823,6 +2823,7 @@ impl<T> nika_error::traits::AsAny for nika_check::SecretRequirement where T: 'st
 pub fn nika_check::SecretRequirement::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SecretUse
 pub nika_check::SecretUse::consents: alloc::vec::Vec<alloc::string::String>
+pub nika_check::SecretUse::derived_to: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::flows_to: alloc::vec::Vec<alloc::string::String>
 pub nika_check::SecretUse::name: alloc::string::String
 pub nika_check::SecretUse::pins: alloc::vec::Vec<alloc::string::String>

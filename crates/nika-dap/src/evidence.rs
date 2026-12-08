@@ -305,7 +305,7 @@ fn build_class(
         .map(|r| r.events)
         .map_err(|e| PackError::NotAJournal(format!("cannot parse {label}: {e}")))?;
     let started = started_facts(&events);
-    let seal = seal_facts(&events, &raw, keys);
+    let seal = seal_facts(&events, &raw, keys, chain.status == "broken");
     let outcome = outcome_of(&events);
     let anchors = Anchors {
         semantic: seal
@@ -465,7 +465,19 @@ fn seal_line_chain(raw: &str) -> Option<String> {
 /// Extract + grade the seal. Absent stays absent (`present: false` —
 /// the unsigned tier, never dressed up); present grades against the
 /// enrolled-key set with the key-unavailable case as `null` + reason.
-fn seal_facts(events: &[Event], raw: &str, keys: &[(String, String)]) -> SealFacts {
+///
+/// `chain_broken` is the walking chain's verdict, not the seal line's
+/// own claim: a signature over a head the chain can no longer reach
+/// signs bytes this file no longer holds (NIK-570). The two facts stay
+/// apart — `verifies` is the signature alone, `covers_chain` is whether
+/// it stands on the chain under it — so `verifies: true` next to a
+/// broken chain cannot be read as an intact run.
+fn seal_facts(
+    events: &[Event],
+    raw: &str,
+    keys: &[(String, String)],
+    chain_broken: bool,
+) -> SealFacts {
     let Some(sealed) = events
         .iter()
         .rev()
@@ -488,7 +500,8 @@ fn seal_facts(events: &[Event], raw: &str, keys: &[(String, String)]) -> SealFac
     let sig = str_field(sealed, "sig").map(str::to_owned);
     let covers_chain = covers
         .as_ref()
-        .map(|c| c.get("head").and_then(Value::as_str) == seal_line_chain(raw).as_deref());
+        .map(|c| c.get("head").and_then(Value::as_str) == seal_line_chain(raw).as_deref())
+        .map(|same| same && !chain_broken);
     let (verifies, reason) = grade_seal(covers.as_ref(), sig.as_deref(), key_id.as_deref(), keys);
     SealFacts {
         present: true,
@@ -1079,10 +1092,23 @@ fn render_verify_md(seal: &SealFacts, class: &Class) -> String {
 /// Plain, short, and honest about the unsigned case.
 fn seal_section(seal: &SealFacts) -> String {
     if seal.present {
+        // The seal can be a valid signature over bytes this file no
+        // longer holds: say that before the grading table, or a reader
+        // stopping at `verifies: true` reports an intact run (NIK-570).
+        let standing = if seal.covers_chain == Some(false) {
+            "**The seal does NOT stand on this journal.** The signature is valid and its \
+             `covers.head` matches the `run_sealed` line, but the chain from the first line to \
+             that line is BROKEN: an earlier line was edited, inserted, dropped or reordered. \
+             The seal signs bytes this file no longer holds, so `seal.verifies` alone is not an \
+             intact run. `pack.json → trace.chain` says `broken`, and `nika trace evidence` \
+             exits 2 for the same reason `nika trace verify` does.\n\n"
+        } else {
+            ""
+        };
         format!(
             r"## 2 · the seal
 
-`pack.json → seal.verifies` grades the ed25519 seal against the run keys
+{standing}`pack.json → seal.verifies` grades the ed25519 seal against the run keys
 enrolled HERE:
 - `true` — the signature over {{chain head · event count · workflow
   semantic hash · engine version}} verifies. The journal is attributable

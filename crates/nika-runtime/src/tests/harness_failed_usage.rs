@@ -506,9 +506,10 @@ async fn signed_out(answer: Answer) {
     );
 }
 
-/// The failure's message for a lost sign-in, unchanged.
-const SIGNED_OUT: &str = "agent inference failed: provider error: harness unavailable: the app's \
-                          sign-in has expired or was revoked";
+/// The failure's message for a refused account (a lost sign-in among them).
+const SIGNED_OUT: &str = "agent inference failed: provider error: harness unavailable: the app \
+                          refused this account: its sign-in has expired or was revoked, or its \
+                          plan or client is not served";
 
 /// A prompt result whose session failure offers `login` (the app's sign-in is gone), with
 /// `usage` when it sends one.

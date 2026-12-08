@@ -443,8 +443,7 @@ fn the_named_outcome_is_compared_with_the_journal_terminal() {
         let raw = std::fs::read(room.path().join(".nika/traces").join(file)).expect("raw");
         let last = raw
             .split(|b| *b == b'\n')
-            .filter(|l| !l.is_empty())
-            .next_back()
+            .rfind(|l| !l.is_empty())
             .expect("line");
         sha256_hex(last)
     };

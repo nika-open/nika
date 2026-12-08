@@ -299,3 +299,97 @@ fn a_held_file_that_cannot_be_read_is_a_difference_and_another_is_not() {
         "{message}"
     );
 }
+
+/// A landed write, in witness only: a clean path keeps its keyed checksum and is the run's
+/// state for every later read (a new folder above it included); a path that climbs or leaves
+/// the root is kept under its spelling, never judged; an enforced run keeps no landing.
+#[test]
+fn a_landed_write_is_state_in_witness_and_unjudged_when_it_climbs() {
+    let key = |sum: &[u8; 32]| {
+        let mut keyed = *sum;
+        keyed[0] ^= 1;
+        keyed
+    };
+    let r = reads(Mode::Witness).with_keyer(std::sync::Arc::new(key));
+    r.landed(Path::new("/project/data/new/report.md"), Some(b"done\n"));
+    r.landed(Path::new("data/../data/notes.txt"), Some(b"x"));
+    r.landed(Path::new("/elsewhere/x.txt"), Some(b"x"));
+    r.landed(Path::new("data/edited.txt"), None);
+    let written = r.written();
+    let sha: [u8; 32] = Sha256::digest(b"done\n").into();
+    assert_eq!(written.get("data/new/report.md"), Some(&Some(key(&sha))));
+    assert_eq!(written.get("data/../data/notes.txt"), Some(&None), "climbs");
+    assert_eq!(
+        written.get("/elsewhere/x.txt"),
+        Some(&None),
+        "outside the root"
+    );
+    assert_eq!(written.get("data/edited.txt"), Some(&None), "bytes unknown");
+    assert!(
+        r.check_read(Path::new("data/new/report.md"), b"done\n")
+            .is_ok()
+    );
+    assert!(
+        r.check_exists(Path::new("data/new"), true).is_ok(),
+        "its new folder is state"
+    );
+    assert!(r.reads_matched(), "the run's own writes never differ");
+    assert!(
+        !r.is_state("data"),
+        "a folder the admission held stays judged"
+    );
+    let enforced = reads(Mode::Enforce);
+    enforced.landed(Path::new("data/x.txt"), Some(b"x"));
+    assert!(
+        enforced.written().is_empty(),
+        "a record's state is fixed at grant"
+    );
+}
+
+/// The inventory's own bytes leave a path judged; other bytes make it state; a path that was
+/// state and lands back on the inventory's bytes is kept unjudged.
+#[test]
+fn a_landing_on_the_inventorys_bytes_stays_judged_and_a_round_trip_is_unjudged() {
+    let key = |sum: &[u8; 32]| *sum;
+    let alpha: [u8; 32] = Sha256::digest(b"alpha\n").into();
+    let r = reads(Mode::Witness).with_keyer(std::sync::Arc::new(key));
+    r.landed(Path::new("data/notes.txt"), Some(b"alpha\n"));
+    assert_eq!(r.written().get("data/notes.txt"), Some(&Some(alpha)));
+    assert!(
+        !r.is_state("data/notes.txt"),
+        "the inventory's own bytes: still judged"
+    );
+    assert!(r.check_read(Path::new("data/notes.txt"), b"other").is_ok());
+    assert!(!r.reads_matched(), "a read of other bytes is a difference");
+
+    let r = reads(Mode::Witness).with_keyer(std::sync::Arc::new(key));
+    r.landed(Path::new("data/notes.txt"), Some(b"other\n"));
+    assert!(
+        r.is_state("data/notes.txt"),
+        "other bytes: the run's own state"
+    );
+    assert!(
+        r.check_read(Path::new("data/notes.txt"), b"other\n")
+            .is_ok()
+    );
+    assert!(
+        r.reads_matched(),
+        "the run's own write is never a difference"
+    );
+    r.landed(Path::new("data/notes.txt"), Some(b"alpha\n"));
+    assert_eq!(
+        r.written().get("data/notes.txt"),
+        Some(&None),
+        "back after being state"
+    );
+    assert!(r.is_state("data/notes.txt"));
+}
+
+/// A path kept under its spelling never makes the folder it names state.
+#[test]
+fn a_spelled_path_makes_no_folder_state() {
+    let r = reads(Mode::Witness);
+    r.landed(Path::new("new/../data/x.txt"), Some(b"x"));
+    assert!(!r.is_state("new"));
+    assert_eq!(r.written().get("new/../data/x.txt"), Some(&None));
+}

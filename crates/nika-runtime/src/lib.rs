@@ -921,6 +921,15 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self
     }
 
+    /// Say that the answer bound to the paused ticket was typed at the terminal ask, after the
+    /// question showed (spec 10, standing consent (a)): its `approval_decided` says
+    /// `answered: terminal`. Only the terminal ask sets it.
+    #[must_use]
+    pub fn with_terminal_answer(self, terminal: bool) -> Self {
+        self.approvals.set_terminal_answer(terminal);
+        self
+    }
+
     /// Inject the COMPOSER-resolved Agent Skills (spec 02 §agent skills):
     /// each `skills:` path, exactly as written, mapped to its SKILL.md
     /// raw text. The composer (CLI) owns the file reads — `nika check`
@@ -1107,6 +1116,18 @@ where
         )
     }
 
+    /// The ledger's snapshot at the run's end, with what its standing world says then (spec 10,
+    /// standing consent (b)): whether every judged read agreed, and the writes that landed.
+    fn closing_snapshot(&self, run_ledger: &ledger::RunLedger) -> ledger::LedgerSnapshot {
+        let mut snapshot = run_ledger.snapshot_at(self.clock.now());
+        snapshot.standing =
+            (self.config.standing_world.as_ref()).map(|world| ledger::StandingEnd {
+                reads_matched: world.reads_matched(),
+                written: world.written(),
+            });
+        snapshot
+    }
+
     /// The prologue emission (extracted under the fn-length law — the
     /// boot section's arg marshalling, one line at the call site).
     fn emit_run_prologue(
@@ -1135,6 +1156,9 @@ where
             self.model_override.as_deref(),
             self.boot_access_fields.clone(),
             self.harness_seat_id.as_deref(),
+            (self.config.standing_admission.as_ref())
+                .map(crate::approval::standing::StandingAdmission::fields)
+                .unwrap_or_default(),
             opening_stamp,
             run_facts,
             stamper,
@@ -1434,7 +1458,7 @@ where
         let changed = self.guarded_change(sealed, None).await;
         let mut outputs = resolve_outputs(wf, &records, bags);
         crate::secret::scrub_outputs(&mut outputs, &bags.guarded());
-        let snapshot = run_ledger.snapshot_at(self.clock.now());
+        let snapshot = self.closing_snapshot(run_ledger);
         let unused = unused_answers::of(&self.prompt_answers, wf, &records);
         let (ok, settlement) = settlement::finalize_outputs(
             wf,
@@ -1641,7 +1665,7 @@ where
                 std::mem::take(records),
                 std::mem::take(cache_hits),
                 &self.prompt_answers,
-                &run_ledger.snapshot_at(self.clock.now()),
+                &self.closing_snapshot(run_ledger),
                 (abort::Stop::of(world, cancelled), changed.as_ref()),
                 stamper,
                 sink,
@@ -1665,7 +1689,7 @@ where
         sink: &mut dyn EventSink,
     ) -> RunOutcome {
         let changed = self.guarded_change(sealed, None).await;
-        let snapshot = run_ledger.snapshot_at(self.clock.now());
+        let snapshot = self.closing_snapshot(run_ledger);
         // The task the run paused at asks by pausing: its answer is not an unused one.
         let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
         unused.remove(&p.task);
@@ -1874,6 +1898,7 @@ fn emit_paused(
         notices.push(&mut fields);
     }
     fields.extend(unused_answers::field(unused));
+    fields.extend(snapshot.standing_fields());
     // The settlement so far rides the pause too (ADR-128): the tally and
     // the spend of what ran before the gate, the state `paused`.
     let settlement = settlement::settle_run(

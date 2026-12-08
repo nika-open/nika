@@ -5,7 +5,8 @@
 /// Environment labels are informational, never authenticated identities.
 /// Missing host labels remain unknown; no platform-specific syscall is needed.
 #[allow(clippy::disallowed_methods)]
-pub(super) fn identity() -> String {
+#[must_use]
+pub fn identity() -> String {
     let env = |name: &str| std::env::var(name).ok();
     crate::approval::compose_operator(
         env("NIKA_OPERATOR"),

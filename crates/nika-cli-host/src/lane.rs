@@ -13,7 +13,7 @@ mod request;
 pub use nika_onboard::run_line::{
     EXPECT_SOURCE, EXPECT_WORLD, resume_args, run_args, run_args_with_access,
 };
-pub use request::{RunHostOptions, SessionBinding};
+pub use request::{RunDoor, RunHostOptions, SessionBinding};
 mod review;
 pub use review::{PendingRun, RunProgress, drive_reviewed_child, drive_reviewed_child_observed};
 

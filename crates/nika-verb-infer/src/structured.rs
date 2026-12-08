@@ -62,15 +62,13 @@ pub(crate) fn extract_and_validate(
         return Validation::Invalid(vec!["no JSON value found in the model output".to_owned()]);
     };
 
-    let rendered: Vec<String> = validator
-        .iter_errors(&candidate)
-        .take(5)
-        .map(|e| {
-            let path = e.instance_path().to_string();
+    let rendered: Vec<String> = violations(validator, &candidate)
+        .into_iter()
+        .map(|(path, words)| {
             if path.is_empty() {
-                e.to_string()
+                words
             } else {
-                format!("at `{path}`: {e}")
+                format!("at `{path}`: {words}")
             }
         })
         .collect();
@@ -88,6 +86,41 @@ pub(crate) fn extract_and_validate(
         return Validation::Valid(repaired);
     }
     Validation::Invalid(rendered)
+}
+
+/// Judge `value` against `schema` with the structured lane's own validator, the one every
+/// `infer:` or `agent:` answer meets (`NIKA-INFER-002` when it does not). `Ok(())` when it
+/// conforms; otherwise its violations, at most five, each the JSON pointer of the value it
+/// names (`""` for the whole value) and the validator's words.
+///
+/// The value is judged as it is: nothing is extracted from text and nothing is coerced, so a
+/// value the lane would repair in a model's reply (a number written as a string) does not
+/// conform here. A schema that does not compile is one violation at `""` that says so.
+///
+/// # Errors
+///
+/// The violations, as `(pointer, words)` pairs.
+pub fn conforms(
+    value: &serde_json::Value,
+    schema: &serde_json::Value,
+) -> Result<(), Vec<(String, String)>> {
+    let validator = compile_schema(schema)
+        .map_err(|why| vec![(String::new(), format!("the schema does not compile: {why}"))])?;
+    let found = violations(&validator, value);
+    if found.is_empty() { Ok(()) } else { Err(found) }
+}
+
+/// The validator's violations of `candidate`, at most five: the JSON pointer of the value
+/// each names and the validator's words.
+fn violations(
+    validator: &jsonschema::Validator,
+    candidate: &serde_json::Value,
+) -> Vec<(String, String)> {
+    validator
+        .iter_errors(candidate)
+        .take(5)
+        .map(|e| (e.instance_path().to_string(), e.to_string()))
+        .collect()
 }
 
 /// Is the task schema UNDERSPECIFIED for a strict provider mode? — any
@@ -527,6 +560,36 @@ mod tests {
             "properties": { "k": { "type": "integer" } },
             "additionalProperties": false
         })));
+    }
+
+    /// `conforms` judges a value as it is, with the lane's validator: each violation names
+    /// the JSON pointer of the value it is about, the whole value is `""`, nothing is
+    /// coerced, and a schema that does not compile is one violation that says so.
+    #[test]
+    fn conforms_names_each_violation_by_its_pointer_and_coerces_nothing() {
+        assert_eq!(
+            conforms(&json!({ "name": "Ada", "age": 36 }), &person_schema()),
+            Ok(())
+        );
+        let negative = conforms(&json!({ "name": "Ada", "age": -3 }), &person_schema())
+            .expect_err("a negative age breaks `minimum: 0`");
+        assert_eq!(negative.len(), 1, "{negative:?}");
+        assert_eq!(negative[0].0, "/age");
+        assert!(negative[0].1.contains("-3"), "{negative:?}");
+        // The lane rescues `"36"` from a model's reply: a value judged here is not rescued.
+        let text_age = conforms(&json!({ "name": "Ada", "age": "36" }), &person_schema())
+            .expect_err("a string where an integer is declared");
+        assert_eq!(text_age[0].0, "/age");
+        let whole = conforms(&json!("Ada"), &person_schema()).expect_err("not an object");
+        assert_eq!(whole[0].0, "");
+        let broken = conforms(&json!(1), &json!({ "type": "definitely-not-a-type" }))
+            .expect_err("the schema does not compile");
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].0, "");
+        assert!(
+            broken[0].1.starts_with("the schema does not compile: "),
+            "{broken:?}"
+        );
     }
 
     #[test]

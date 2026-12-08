@@ -306,6 +306,7 @@ where
                 stopped: None,
                 // nor stops a seat's turn: its timeout drops the attempt at once.
                 seat_stop: None,
+                item: None, // a cleanup runs once, never per `for_each` item.
             },
             None,
         ));

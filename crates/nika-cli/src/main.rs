@@ -204,6 +204,13 @@ enum Command {
         #[command(subcommand)]
         action: verbs::key::KeyAction,
     },
+    /// Standing consent records: keep the yes typed at a confirm gate for later runs of the
+    /// unchanged workflow, list them, revoke them. Only a person at a terminal keeps one.
+    #[command(hide = true, display_order = 71)]
+    Consent {
+        #[command(subcommand)]
+        action: verbs::consent::ConsentAction,
+    },
     /// What this project has ARMED, and when each beat next fires.
     /// Read-only — it schedules nothing (the file proposes, the machine
     /// disposes). Exit `0` clean · `2` the registry refuses.
@@ -1057,6 +1064,7 @@ fn dispatch_verb(
             forecast,
         } => emit(&explain_dispatch(&code, json, forecast, plain_theme)),
         Command::Key { action } => emit(&verbs::key::run(action)),
+        Command::Consent { action } => emit(&verbs::consent::run(action)),
         Command::Arm(a) => emit(&arm_args::run(a)),
         Command::Serve(a) => emit(&verbs::serve::run(&a)),
         Command::Sign(args) => emit(&verbs::sign::run(&args)),
@@ -1219,6 +1227,7 @@ fn run_verb(
         args.no_gc,
         args.require_signature,
         nika_cli_host::lane::RunHostOptions::from(repair_target)
+            .with_door(nika_cli_host::lane::RunDoor::Cli)
             .with_cost_review_stdio(args.cost_review_stdio)
             .with_session_binding(args.binding.clone()),
     )

@@ -56,6 +56,7 @@ pub(crate) mod net_payload;
 pub(crate) mod net_traverse;
 pub mod permits;
 mod standing_inventory;
+mod standing_listing;
 pub(crate) mod standing_reads;
 mod standing_world;
 pub mod tts;
@@ -82,6 +83,7 @@ pub use live::LiveInspect;
 pub use net_echo::ConnectionEcho;
 pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
 pub use standing_inventory::{InventoryBounds, InventoryRefused, LeftOut};
+pub use standing_listing::LISTING_FORMAT;
 pub use standing_world::{Inventory, ReachRefused, StandingWorld};
 pub use tts::{SpeechFuture, SpeechRunner, SystemSynth, SystemVoice, TtsKeys};
 pub use write_origins::{CreatedFile, WriteOrigin, WriteOrigins};
@@ -779,6 +781,9 @@ where
         let written = file::write_probed(&self.judged(), self.landing_fs(), args).await;
         if written.is_ok() {
             self.note_written(args).await;
+            // The bytes that landed are the content's, built the one way the write built them.
+            let bytes = file::write_content(args, "NIKA-BUILTIN-WRITE-001").ok();
+            self.note_landed(args, bytes.as_deref());
         }
         written
     }
@@ -806,17 +811,31 @@ where
         }
     }
 
+    /// After a write landed, hand it to the standing witness (spec 10, standing consent (b)):
+    /// its bytes' keyed checksum is kept for the journal, and bytes other than the inventory's
+    /// make the path the run's own state. `bytes` are the ones the builtin wrote; `None` (they
+    /// could not be rebuilt) leaves the path unjudged.
+    fn note_landed(&self, args: &Args, bytes: Option<&[u8]>) {
+        let (Some(reads), Some(path)) = (
+            self.standing_reads.as_deref(),
+            args.get("path").and_then(serde_json::Value::as_str),
+        ) else {
+            return;
+        };
+        reads.landed(std::path::Path::new(path), bytes);
+    }
+
     /// `nika:edit` under the boundary: gated BOTH directions; the read
     /// phase rides the pin, the write phase the atomic lane.
     async fn guarded_edit(&self, args: &Args) -> BuiltinOutcome {
         self.enforce_fs_path(args, &[permits::FsAccess::Read, permits::FsAccess::Write])
             .await?;
         self.note_write_origin(args).await;
-        let edited = file::edit(&self.judged(), args).await;
-        if edited.is_ok() {
-            self.note_written(args).await;
-        }
-        edited
+        let (path, text) = file::edit_landing(&self.judged(), args).await?;
+        self.note_written(args).await;
+        // The bytes that landed are the text the edit wrote.
+        self.note_landed(args, Some(text.as_bytes()));
+        Ok(path)
     }
 
     /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE ·
@@ -1620,3 +1639,6 @@ mod boundary_dispatch_tests;
 mod raw_fs_ratchet_tests;
 #[cfg(test)]
 mod standing_dispatch_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod standing_witness_tests;

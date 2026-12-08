@@ -109,11 +109,20 @@ impl StandingWorld {
         inventory: Inventory,
         state: impl IntoIterator<Item = String>,
     ) -> Result<Self, ReachRefused> {
-        Self::build(root, reach, inventory, state, Mode::Enforce)
+        Ok(Self::wrap(Self::reads_of(
+            root,
+            reach,
+            inventory,
+            state,
+            Mode::Enforce,
+        )?))
     }
 
-    /// The reads of a run no record applies to yet: a difference is recorded
-    /// ([`Self::reads_matched`]), never refused.
+    /// The reads of a run no record applies to yet, a record may later be granted from: a
+    /// difference is recorded ([`Self::reads_matched`]), never refused. Its state starts empty:
+    /// each write that lands makes its path the run's own state for every later read, and
+    /// `keyer` keys the checksum of its bytes ([`Self::written`]) the way the inventory a
+    /// journal holds is keyed.
     ///
     /// # Errors
     ///
@@ -122,28 +131,32 @@ impl StandingWorld {
         root: PathBuf,
         reach: &[String],
         inventory: Inventory,
-        state: impl IntoIterator<Item = String>,
+        keyer: impl Fn(&[u8; 32]) -> [u8; 32] + Send + Sync + 'static,
     ) -> Result<Self, ReachRefused> {
-        Self::build(root, reach, inventory, state, Mode::Witness)
+        let reads = Self::reads_of(root, reach, inventory, Vec::new(), Mode::Witness)?;
+        Ok(Self::wrap(reads.with_keyer(Arc::new(keyer))))
     }
 
-    fn build(
+    fn reads_of(
         root: PathBuf,
         reach: &[String],
         inventory: Inventory,
         state: impl IntoIterator<Item = String>,
         mode: Mode,
-    ) -> Result<Self, ReachRefused> {
+    ) -> Result<StandingReads, ReachRefused> {
         let reads =
             StandingReads::new(root, reach, inventory.files, state, mode).map_err(|error| {
                 ReachRefused {
                     reason: error.to_string(),
                 }
             })?;
-        let reads = reads.with_folders(inventory.folders);
-        Ok(Self {
+        Ok(reads.with_folders(inventory.folders))
+    }
+
+    fn wrap(reads: StandingReads) -> Self {
+        Self {
             reads: Arc::new(reads),
-        })
+        }
     }
 
     /// Let a gate pass on the record: `true` unless a read before it already found the world
@@ -171,6 +184,21 @@ impl StandingWorld {
     #[must_use]
     pub fn reads_matched(&self) -> bool {
         self.reads.reads_matched()
+    }
+
+    /// The writes that landed in a witness run, in path order: each path (project-relative,
+    /// or as the run spelled it when it climbs or leaves the root) with the keyed checksum of
+    /// its bytes at its last landing, in hex; `None` for a path that is not judged.
+    #[must_use]
+    pub fn written(&self) -> Vec<(String, Option<String>)> {
+        (self.reads.written().into_iter())
+            .map(|(path, checksum)| {
+                (
+                    path,
+                    checksum.map(|sum| crate::standing_inventory::hex(&sum)),
+                )
+            })
+            .collect()
     }
 
     /// Hand a cancel token (a run's own): the read that finds the world changed after a gate

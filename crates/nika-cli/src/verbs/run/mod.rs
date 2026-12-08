@@ -27,6 +27,7 @@ mod ask;
 mod child_runner;
 pub(crate) mod inputs;
 mod sink;
+mod standing_door;
 
 pub use nika_dap::recover::{RecoveredTrace, recover_events};
 pub use sink::{FoldSink, RenderMode};
@@ -340,6 +341,10 @@ fn execute_and_ask(
         let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme) else {
             break;
         };
+        // Spec 10, standing consent (a): an answer read here, after the question showed, on a
+        // terminal no agent host marks, is the only one a standing consent may keep.
+        let terminal =
+            ask::tty_present() && nika_cli_host::agent_host::agent_host_marker().is_none();
         legs += 1;
         // The continuation runs under what the paused leg's ceiling leaves, never the whole
         // ceiling again (live gauntlet r04 B8): its spend before the gate counts.
@@ -370,7 +375,7 @@ fn execute_and_ask(
             (json, output_json, no_trace_file, !no_outputs, scoped),
             &rt,
             cancel,
-            world,
+            (world, terminal),
         );
     }
     verdict
@@ -395,9 +400,9 @@ fn answered_leg(
     (json, output_json, no_trace_file, outputs, scoped): (bool, bool, bool, bool, bool),
     rt: &tokio::runtime::Runtime,
     cancel: &nika_types::cancel::CancelCtx,
-    previous_world: &AdmittedWorld,
+    (previous_world, terminal): (&AdmittedWorld, bool),
 ) -> RunVerdict {
-    let (session, world) = match previous_world.readmit_leg(model_override, output_json) {
+    let (session, mut world) = match previous_world.readmit_leg(model_override, output_json) {
         Ok(leg) => leg,
         Err(verdict) => return *verdict,
     };
@@ -419,6 +424,8 @@ fn answered_leg(
     // pin and override, then judges it against the previous leg's recorded
     // lanes and validates that leg's approval ticket like any manual resume.
     let plan = world.driver.resolve_access_plan(model_override, access_pin);
+    // Every leg takes its own world, fresh: a new walk, a new sidecar, a new witness.
+    world.standing = world.standing_witness(file, !no_trace_file, wf, &inputs.values, &plan);
     // A refusal reaches BOTH machine faces: the `--output json` envelope
     // and the `--json` stream (the wave-7 gauntlet measured 0 bytes there).
     let setup = match resume_setup(
@@ -452,7 +459,9 @@ fn answered_leg(
     };
     // #1438 · the continuation listens like the first leg: the same
     // cancel, observed at the runtime's wave boundary.
-    let runtime = runtime.with_cancel(cancel.clone());
+    let runtime = runtime
+        .with_cancel(cancel.clone())
+        .with_terminal_answer(terminal);
     let carry = binding.resume_carry(model_override);
     let future = execute(
         &runtime,
@@ -692,9 +701,20 @@ fn run_config(
 ) -> nika_runtime::RuntimeConfig {
     let wf = world.driver.workflow();
     let seed = nika_runtime::RunSeams::of(wf.run.as_ref().map(|r| &r.value)).jitter_seed;
-    cost_config
+    let config = cost_config
         .unwrap_or_else(|| nika_runtime::RuntimeConfig::new(None, seed))
-        .with_write_origins(std::sync::Arc::clone(&world.write_origins))
+        .with_write_origins(std::sync::Arc::clone(&world.write_origins));
+    // Spec 10, standing consent (b): the world at admission and the witnessed reads.
+    match &world.standing {
+        Some(witness) => {
+            let config = config.with_standing_admission(witness.admission.clone());
+            match &witness.world {
+                Some(reads) => config.with_standing_world(reads.clone()),
+                None => config,
+            }
+        }
+        None => config,
+    }
 }
 
 /// Execute a CHECKED workflow with the MOCK provider and capture the typed

@@ -3,6 +3,24 @@
 //! Local Run launch configuration; negotiation is not an approval.
 use nika_display::check_render::RepairTarget;
 
+/// Which door started a run (spec 10, standing consent): only a person's `nika run` and an
+/// armed beat journal a world a standing consent record may later be granted from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunDoor {
+    /// `nika run`, typed by a person or a script.
+    Cli,
+    /// A beat `nika arm` fires.
+    Arm,
+    /// `nika try`: an example staged to a temporary file.
+    Try,
+    /// A run a Session requested.
+    Session,
+    /// Any other caller (an engine surface, a test): it journals nothing of the kind.
+    #[default]
+    Embedded,
+}
+
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct RunHostOptions {
@@ -12,6 +30,8 @@ pub struct RunHostOptions {
     pub expected_source: Option<String>,
     /// The closure the admitted world must have, or nothing runs (`--expect-world`).
     pub expected_world: Option<String>,
+    /// The door that started the run.
+    pub door: RunDoor,
 }
 
 /// What a Session's check judged, which the run it requests must capture (machine lane).
@@ -49,9 +69,20 @@ impl RunHostOptions {
         self.expected_source = witness;
         self
     }
+    /// Bind the run to what a Session checked: a run bound so is the Session's, whatever door
+    /// carried it.
     #[must_use]
     pub fn with_session_binding(mut self, binding: SessionBinding) -> Self {
         (self.expected_source, self.expected_world) = (binding.expect_source, binding.expect_world);
+        if self.expected_source.is_some() || self.expected_world.is_some() {
+            self.door = RunDoor::Session;
+        }
+        self
+    }
+    /// The door that starts the run.
+    #[must_use]
+    pub fn with_door(mut self, door: RunDoor) -> Self {
+        self.door = door;
         self
     }
 }

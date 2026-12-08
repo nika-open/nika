@@ -67,8 +67,14 @@ pub struct RuntimeConfig {
     /// The reads of a run under a standing consent record (spec 10, standing consent (b)):
     /// the builtin plane judges every read against them, a gate passes on the record only
     /// while they agree, and the run stops at its next wave boundary once a read after a gate
-    /// found the world the record bound changed. `None` = no record holds this run.
+    /// found the world the record bound changed. In witness (a run a record may later be
+    /// granted from), a difference only clears `reads_matched`, and every terminal frame says
+    /// it with the writes that landed. `None` = no record holds this run and none
+    /// may be granted from it.
     pub standing_world: Option<nika_builtin::StandingWorld>,
+    /// What the opening frame says of the world at admission (a run or arm leg a record may be
+    /// granted from). `None` = nothing said.
+    pub standing_admission: Option<crate::approval::standing::StandingAdmission>,
     /// The host's bound on the provider calls in flight ACROSS its runs
     /// (a resident serving many jobs). Every round-trip this run's
     /// providers send takes one slot first. `None` = only the run's own
@@ -108,6 +114,7 @@ impl RuntimeConfig {
             project_root_fingerprint: None,
             write_origins: None,
             standing_world: None,
+            standing_admission: None,
             provider_gate: None,
         }
     }
@@ -123,10 +130,20 @@ impl RuntimeConfig {
         self
     }
 
-    /// Hold the run to a standing consent record's reads (builder).
+    /// Hold the run to a standing consent record's reads, or witness them (builder).
     #[must_use]
     pub fn with_standing_world(mut self, world: nika_builtin::StandingWorld) -> Self {
         self.standing_world = Some(world);
+        self
+    }
+
+    /// Say on the opening frame what the world was at admission (builder).
+    #[must_use]
+    pub fn with_standing_admission(
+        mut self,
+        admission: crate::approval::standing::StandingAdmission,
+    ) -> Self {
+        self.standing_admission = Some(admission);
         self
     }
 

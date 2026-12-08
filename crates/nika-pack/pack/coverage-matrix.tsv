@@ -449,6 +449,7 @@ authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/069-agent-
 authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/070-agent-images-draw-outside-tools-refused
 authority	(positive)	positive-check	conformance/tests/core/authority/071-agent-images-draw-tools-glob-passes
 authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/072-agent-images-draw-with-fetch-refused
+authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/073-grant-star-before-colon-mcp-trifecta-refused
 authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/041-infer-vision-file-absent-permits-refused
 authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/042-infer-vision-file-outside-read-refused
 authority	(positive)	positive-check	conformance/tests/core/authority/043-infer-vision-file-inside-read-passes

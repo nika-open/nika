@@ -1267,6 +1267,7 @@ pub const fn nika_cap::shell_expands(c: char) -> bool
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static str>
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool
+pub fn nika_cap::tool_grant_may_reach_mcp(entry: &str) -> bool
 pub fn nika_cap::trifecta_verdict(permits: &nika_cap::Permits, subjects: &[nika_cap::TrifectaSubject], witnesses: &[nika_cap::TaintWitness], topo_order: &[usize]) -> nika_cap::TrifectaVerdict
 pub fn nika_cap::unbound_fs_args(tool: &str, args: core::option::Option<&serde_json::value::Value>, reads: &[alloc::string::String], writes: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_cap::whitelist_admits_ingress(tools: &nika_cap::ToolWhitelist) -> bool

@@ -408,7 +408,7 @@ where
         //    ask · dedup + rate-limit · the resumed `--answer` validated
         //    against the shown hash BEFORE it binds. ──
         let (gated, standing) =
-            match self.approval_gated_task(task, records, inputs, consts, resume_ctx) {
+            match self.approval_gated_task((task, wf), records, inputs, consts, resume_ctx) {
                 Ok(gated) => gated,
                 Err(refusal) => return *refusal,
             };
@@ -496,13 +496,13 @@ where
     #[allow(clippy::too_many_arguments)] // the run-scoped reads
     fn approval_gated_task<'a>(
         &self,
-        task: &'a RawTask,
+        (task, wf): (&'a RawTask, &RawWorkflow),
         records: &BTreeMap<String, TaskRecord>,
         inputs: &BTreeMap<String, Value>,
         consts: &BTreeMap<String, Value>,
         resume_ctx: &crate::resume::ResumeContext,
     ) -> Result<(std::borrow::Cow<'a, RawTask>, bool), Box<Finish>> {
-        match self.approval_gate(task, records, inputs, consts, resume_ctx) {
+        match self.approval_gate((task, wf), records, inputs, consts, resume_ctx) {
             crate::approval::Gate::NotPrompt => Ok((std::borrow::Cow::Borrowed(task), false)),
             crate::approval::Gate::Run(bound) => Ok((std::borrow::Cow::Owned(*bound), false)),
             crate::approval::Gate::Standing => Ok((std::borrow::Cow::Borrowed(task), true)),

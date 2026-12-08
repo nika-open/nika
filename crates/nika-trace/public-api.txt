@@ -1120,6 +1120,7 @@ pub fn nika_trace::run_view::RunFacts::executions(&self) -> &[nika_types::id::Ex
 pub fn nika_trace::run_view::RunFacts::gate(&self, workflow: &std::path::Path, message: &str, mode: &str, gated: &[alloc::string::String]) -> alloc::string::String
 pub fn nika_trace::run_view::RunFacts::gate_in(&self, workflow: &std::path::Path, message: &str, mode: &str, gated: &[alloc::string::String], french: bool) -> alloc::string::String
 pub fn nika_trace::run_view::RunFacts::of(trace: &std::path::Path, raw: &str) -> core::option::Option<Self>
+pub fn nika_trace::run_view::RunFacts::passed_on_a_record(&self) -> bool
 pub fn nika_trace::run_view::RunFacts::pause_approval_expired(&self, now_ms: i64) -> core::option::Option<bool>
 pub fn nika_trace::run_view::RunFacts::pause_choices(&self) -> core::option::Option<&[alloc::string::String]>
 pub fn nika_trace::run_view::RunFacts::pause_gate(&self) -> core::option::Option<(&str, &str, &str)>

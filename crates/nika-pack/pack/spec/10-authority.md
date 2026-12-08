@@ -1010,9 +1010,8 @@ to give.
   delegation the line above defers: it lets through the operator who
   granted it, in the project where it was granted, and nobody else.
 - **No trace kind minted here.** This chapter names `approval_decided`
-  and `consent_reused` as attestations. The closed kind vocabulary of
-  [17](./17-trace.md) names neither yet: it gains both when a reference
-  engine emits them.
+  and `consent_reused` as attestations; the closed kind vocabulary of
+  [17](./17-trace.md) holds both, with their fields.
 - **No law inheritance.** A file's law is the file's — composition
   across `invoke: { workflow: <path> }` calls judges the callee by the same
   unconditional laws (the ceiling algebra is reserved, unwired).

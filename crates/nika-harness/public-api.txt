@@ -1377,6 +1377,7 @@ impl<T> typenum::type_operators::Same for nika_harness::spawn::SpawnedHarness
 pub type nika_harness::spawn::SpawnedHarness::Output = T
 impl<TraitVariantBlanketType> nika_kernel_ai::harness::AgentBackend for nika_harness::spawn::SpawnedHarness where TraitVariantBlanketType: nika_kernel_ai::harness::AgentBackendDyn
 pub async fn nika_harness::spawn::SpawnedHarness::run_agent(&self, request: nika_kernel_ai::harness::HarnessRequest) -> core::result::Result<core::pin::Pin<alloc::boxed::Box<(dyn futures_core::stream::Stream<Item = core::result::Result<nika_kernel_ai::harness::HarnessEvent, nika_kernel_ai::harness::HarnessError>> + core::marker::Send)>>, nika_kernel_ai::harness::HarnessError>
+pub const nika_harness::spawn::SEAT_MARKER: &str
 pub fn nika_harness::spawn::compose_env(parent: &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, passthrough: &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub mod nika_harness::wire
 #[non_exhaustive] pub enum nika_harness::wire::Incoming
@@ -3126,6 +3127,7 @@ pub const nika_harness::IDLE_TIMEOUT_SECS: u64
 pub const nika_harness::MAX_LINE_BYTES: usize
 pub const nika_harness::MAX_OFFERED_VALUES: usize
 pub const nika_harness::MAX_OFFERED_VALUE_BYTES: usize
+pub const nika_harness::SEAT_MARKER: &str
 pub fn nika_harness::applies_max_turns(seat: &str) -> bool
 pub fn nika_harness::codex_project_config(cwd: &std::path::Path, env: &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub fn nika_harness::compose_env(parent: &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, passthrough: &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>

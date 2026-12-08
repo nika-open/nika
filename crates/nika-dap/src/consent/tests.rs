@@ -359,6 +359,36 @@ fn the_hit_names_the_record_and_its_time_left() {
     assert_eq!(hit.effect_level, "writes_inside");
 }
 
+/// A clock set back revives nothing: a record granted later than it says never applies, and
+/// once a run read a later time, an earlier one is not believed until a person grants again.
+#[test]
+fn a_clock_set_back_revives_no_record() {
+    let (home, project) = scratch("clock");
+    let stores = StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let granted = 40 * DAY_MS;
+    let kept = record("approve", granted);
+    let expired = kept.expires_at_ms.unwrap() + 1;
+    stores.grant(kept).unwrap();
+    let state = |now| stores.list(now).unwrap()[0].2;
+    assert_eq!(state(granted), Standing::Live);
+    assert_eq!(state(granted - DAY_MS), Standing::AheadOfClock);
+    assert_eq!(state(0), Standing::AheadOfClock);
+    assert!(stores.clock_holds(granted + 1).unwrap());
+    assert!(stores.clock_holds(granted).unwrap(), "within the skew");
+    assert!(stores.clock_holds(expired).unwrap());
+    assert!(!stores.clock_holds(granted + DAY_MS).unwrap(), "set back");
+    stores.grant(record("later", granted + DAY_MS)).unwrap();
+    assert!(
+        stores.clock_holds(granted + DAY_MS).unwrap(),
+        "a person granted at that time"
+    );
+    let left: Vec<String> = (stores.list(granted + DAY_MS).unwrap().into_iter())
+        .map(|(_, record, _)| record.step)
+        .collect();
+    assert_eq!(left, ["later"], "what had expired stays expired");
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
 #[test]
 fn a_record_binds_its_operator() {
     let (home, project) = scratch("operator");

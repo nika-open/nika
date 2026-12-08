@@ -250,6 +250,24 @@ pub(super) fn resumed_ceiling(resume: Option<&ResumeRequest>, machine: bool) -> 
     Some(left)
 }
 
+/// The cap of a run that was given `given`: a resumed run given none continues under what its
+/// ceiling leaves ([`resumed_ceiling`]), and one whose journals show a gate passed on a
+/// standing consent record does not go over that (spec 10, standing consent (f)).
+pub(super) fn cap_of(
+    given: Option<f64>,
+    resume: Option<&ResumeRequest>,
+    machine: bool,
+) -> Option<f64> {
+    let Some(given) = given else {
+        return resumed_ceiling(resume, machine);
+    };
+    let left = (resume.and_then(|resume| resume.trace.as_deref()))
+        .and_then(nika_trace::run_view::RunFacts::read)
+        .filter(nika_trace::run_view::RunFacts::passed_on_a_record)
+        .and_then(|facts| facts.ceiling_left());
+    Some(left.map_or(given, |left| given.min(left)))
+}
+
 /// Read, validate and fold the resume without opening or pruning durable claims.
 /// Run can reject a changed access lane before asking for spending authority.
 /// The returned setup must bind its durable replay protection before execution.

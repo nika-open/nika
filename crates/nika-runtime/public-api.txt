@@ -812,6 +812,7 @@ pub fn nika_runtime::compose::capabilities_of(wf: &nika_schema::raw::workflow::R
 pub fn nika_runtime::compose::config_from_env() -> nika_providers::registry::ProvidersConfig
 pub fn nika_runtime::compose::fs_boundary_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_builtin::permits::FsBoundary
 pub fn nika_runtime::compose::fs_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_builtin::permits::FsBoundary
+pub fn nika_runtime::compose::media_endpoints() -> [(&'static str, core::option::Option<alloc::string::String>); 2]
 pub fn nika_runtime::compose::net_boundary_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_http::NetBoundary
 pub fn nika_runtime::compose::net_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_http::NetBoundary
 pub fn nika_runtime::compose::operator_identity() -> alloc::string::String

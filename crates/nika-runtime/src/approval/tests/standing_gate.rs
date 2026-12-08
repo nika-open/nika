@@ -608,6 +608,23 @@ async fn a_record_whose_reads_agree_decides_the_gate_and_holds_the_rest_of_the_r
     );
 }
 
+/// A gate with a cleanup attached is always asked: a record would settle it without the
+/// cleanup its task owes.
+#[tokio::test]
+async fn a_record_decides_no_gate_that_has_a_cleanup() {
+    let lookup = recorded(Some(record_hit(Some(86_400))));
+    let cleaned = "nika: cleaned\npermits: { tools: [\"nika:prompt\", \"nika:uuid\"] }\ntasks:\n  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n  tidy:\n    after: { ask: unwind }\n    invoke: { tool: \"nika:uuid\" }\n";
+    let (outcome, sink, _) = run_composed(
+        cleaned,
+        seams(vec![blocked_prompt()], BTreeMap::new()),
+        with_standing(&lookup.consent),
+    )
+    .await;
+    assert!(outcome.paused.is_some(), "the gate asks");
+    assert!(reuses(&sink).is_empty());
+    assert_eq!(lookup.calls.load(Ordering::SeqCst), 0, "no record is asked");
+}
+
 /// A record with no reads held to it, or with reads only witnessed, never decides a gate.
 #[tokio::test]
 async fn a_record_decides_no_gate_of_a_run_whose_reads_are_not_held_to_it() {

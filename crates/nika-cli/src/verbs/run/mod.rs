@@ -339,9 +339,7 @@ fn execute_and_ask(
         if !ask::tty_present() {
             break;
         }
-        let strip = (leg.pause.mode == "choice")
-            .then(|| pictures::choice_strip(&leg.pause.choices, &leg.trace, theme))
-            .flatten();
+        let strip = pictures::choice_strip(&leg.pause, &leg.trace, theme);
         let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme, strip.as_deref()) else {
             break;
         };

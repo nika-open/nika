@@ -27,6 +27,8 @@ use std::io::{Read as _, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
+use nika_runtime::WorkflowPause;
+
 use crate::Theme;
 use crate::display::{fruit, picture, render};
 
@@ -98,13 +100,13 @@ pub(super) fn write_strip(out: &mut dyn Write, strip: &str) -> bool {
 /// The strip beside a `choice` question: each choice that names a file the paused run or a run
 /// it called saved (from its journal `trace` and the child journals it cites), labelled by the
 /// number the question lists it under. `None` when nothing can be drawn.
-pub(super) fn choice_strip(choices: &[String], trace: &Path, theme: Theme) -> Option<String> {
+pub(super) fn choice_strip(pause: &WorkflowPause, trace: &Path, theme: Theme) -> Option<String> {
     theme.pictures?;
-    // A question among plain words reads nothing.
-    if !choices.iter().any(|choice| image_name(choice)) {
+    // Another kind of question, or one among plain words, reads nothing.
+    if pause.mode != "choice" || !pause.choices.iter().any(|choice| image_name(choice)) {
         return None;
     }
-    strip_of(&choices_named(choices, &saved_in_tree(trace)), theme)
+    strip_of(&choices_named(&pause.choices, &saved_in_tree(trace)), theme)
 }
 
 /// The choices that name a path in `saved`, each labelled with the number the question lists
@@ -463,12 +465,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A question among plain words reads nothing, its journal included.
+    /// A question among plain words, or of another kind, reads nothing, its journal included.
     #[test]
     fn a_question_among_plain_words_reads_nothing() {
-        let choices = ["yes", "no"].map(String::from);
         let journal = Path::new("/nowhere/never-read.ndjson");
-        assert_eq!(choice_strip(&choices, journal, drawing()), None);
+        for (mode, choice) in [("choice", "yes"), ("confirm", "a.png")] {
+            let choices = vec![choice.to_owned()];
+            let pause = WorkflowPause::new("pick".into(), mode.into(), None, choices);
+            assert_eq!(choice_strip(&pause, journal, drawing()), None);
+        }
         assert!(image_name("./out/A.JPEG") && image_name("x.webp") && !image_name("x.json"));
     }
 

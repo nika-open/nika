@@ -1719,6 +1719,7 @@ impl<T> tracing::instrument::WithSubscriber for nika_dap::consent::RecordRefused
 impl<T> typenum::type_operators::Same for nika_dap::consent::RecordRefused
 pub type nika_dap::consent::RecordRefused::Output = T
 #[non_exhaustive] pub enum nika_dap::consent::Standing
+pub nika_dap::consent::Standing::AheadOfClock
 pub nika_dap::consent::Standing::CopiesDiffer
 pub nika_dap::consent::Standing::Expired
 pub nika_dap::consent::Standing::Live
@@ -1904,6 +1905,7 @@ pub nika_dap::consent::StandingRecord::step: alloc::string::String
 pub nika_dap::consent::StandingRecord::workflow: alloc::string::String
 pub nika_dap::consent::StandingRecord::world_hash: alloc::string::String
 impl nika_dap::consent::StandingRecord
+pub fn nika_dap::consent::StandingRecord::ahead_of(&self, now_ms: u64) -> bool
 pub fn nika_dap::consent::StandingRecord::expired(&self, now_ms: u64) -> bool
 pub fn nika_dap::consent::StandingRecord::id(&self) -> alloc::string::String
 pub fn nika_dap::consent::StandingRecord::left_seconds(&self, now_ms: u64) -> core::option::Option<u64>
@@ -1956,6 +1958,7 @@ pub type nika_dap::consent::StandingRecord::Output = T
 pub struct nika_dap::consent::StandingStores
 impl nika_dap::consent::StandingStores
 pub fn nika_dap::consent::StandingStores::applying(&self, (workflow, step, shown_hash): (&str, &str, &str), operator: &str, now_ms: u64) -> core::result::Result<core::option::Option<(alloc::string::String, nika_dap::consent::StandingRecord)>, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::clock_holds(&self, now_ms: u64) -> core::result::Result<bool, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::existing(root: &std::path::Path, home: &nika_runtime::guard_ledger::GuardHome) -> core::result::Result<core::option::Option<Self>, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::existing_key(&self) -> core::result::Result<core::option::Option<[u8; 32]>, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::grant(&self, record: nika_dap::consent::StandingRecord) -> core::result::Result<alloc::string::String, nika_dap::consent::StoreError>
@@ -2049,6 +2052,7 @@ pub fn nika_dap::consent::WorldParts::null_value() -> T
 pub const nika_dap::consent::LONGEST_MS: u64
 pub const nika_dap::consent::NOT_COVERED: [&str; 5]
 pub const nika_dap::consent::RECORD_FORMAT: u32
+pub fn nika_dap::consent::bound_world(key: &[u8; 32], static_digest: &str, keyed_inventory: &nika_builtin::standing_world::Inventory, state: &[alloc::string::String]) -> alloc::string::String
 pub fn nika_dap::consent::effect_level(permits: core::option::Option<&nika_cap::permits::Permits>, agent_on_a_seat: bool) -> core::option::Option<nika_dap::consent::EffectLevel>
 pub fn nika_dap::consent::fresh_key() -> core::io::error::Result<[u8; 32]>
 pub fn nika_dap::consent::hit(id: &str, record: &nika_dap::consent::StandingRecord, now_ms: u64) -> nika_runtime::approval::standing::StandingHit
@@ -4194,6 +4198,82 @@ pub fn nika_dap::inventory::collect_workflow_paths(root: &std::path::Path, dir: 
 pub fn nika_dap::inventory::collect_workflows(root: &std::path::Path) -> (alloc::vec::Vec<nika_dap::inventory::WorkflowFact>, bool, usize, bool)
 pub fn nika_dap::inventory::rollups(facts: &[nika_dap::inventory::WorkflowFact], runs: &[nika_event::fold::RunFact]) -> nika_dap::inventory::Rollups
 pub mod nika_dap::journal
+pub struct nika_dap::journal::JournalHealth
+impl nika_dap::journal::JournalHealth
+pub fn nika_dap::journal::JournalHealth::holds(&self) -> bool
+pub fn nika_dap::journal::JournalHealth::lost_a_reuse(&self) -> bool
+impl core::default::Default for nika_dap::journal::JournalHealth
+pub fn nika_dap::journal::JournalHealth::default() -> nika_dap::journal::JournalHealth
+impl core::fmt::Debug for nika_dap::journal::JournalHealth
+pub fn nika_dap::journal::JournalHealth::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_dap::journal::JournalHealth
+impl<T, U> core::convert::Into<U> for nika_dap::journal::JournalHealth where U: core::convert::From<T>
+pub fn nika_dap::journal::JournalHealth::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::journal::JournalHealth where U: core::convert::Into<T>
+pub type nika_dap::journal::JournalHealth::Error = core::convert::Infallible
+pub fn nika_dap::journal::JournalHealth::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::journal::JournalHealth where U: core::convert::TryFrom<T>
+pub type nika_dap::journal::JournalHealth::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::journal::JournalHealth::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dap::journal::JournalHealth where T: 'static + ?core::marker::Sized
+pub fn nika_dap::journal::JournalHealth::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::journal::JournalHealth where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalHealth::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::journal::JournalHealth where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalHealth::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dap::journal::JournalHealth
+pub fn nika_dap::journal::JournalHealth::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dap::journal::JournalHealth where T: 'static
+pub fn nika_dap::journal::JournalHealth::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::journal::JournalHealth where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalHealth::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::journal::JournalHealth::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::journal::JournalHealth
+impl<T> tracing::instrument::WithSubscriber for nika_dap::journal::JournalHealth
+impl<T> typenum::type_operators::Same for nika_dap::journal::JournalHealth
+pub type nika_dap::journal::JournalHealth::Output = T
+impl<T> zvariant::optional::NoneValue for nika_dap::journal::JournalHealth where T: core::default::Default
+pub type nika_dap::journal::JournalHealth::NoneType = T
+pub fn nika_dap::journal::JournalHealth::null_value() -> T
+pub struct nika_dap::journal::JournalWatch
+impl nika_dap::journal::JournalWatch
+pub fn nika_dap::journal::JournalWatch::new(health: alloc::sync::Arc<nika_dap::journal::JournalHealth>, stop: nika_types::cancel::CancelCtx) -> Self
+impl core::clone::Clone for nika_dap::journal::JournalWatch
+pub fn nika_dap::journal::JournalWatch::clone(&self) -> nika_dap::journal::JournalWatch
+impl<D> owo_colors::OwoColorize for nika_dap::journal::JournalWatch
+impl<T, U> core::convert::Into<U> for nika_dap::journal::JournalWatch where U: core::convert::From<T>
+pub fn nika_dap::journal::JournalWatch::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::journal::JournalWatch where U: core::convert::Into<T>
+pub type nika_dap::journal::JournalWatch::Error = core::convert::Infallible
+pub fn nika_dap::journal::JournalWatch::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::journal::JournalWatch where U: core::convert::TryFrom<T>
+pub type nika_dap::journal::JournalWatch::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::journal::JournalWatch::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::journal::JournalWatch where T: core::clone::Clone
+pub type nika_dap::journal::JournalWatch::Owned = T
+pub fn nika_dap::journal::JournalWatch::clone_into(&self, target: &mut T)
+pub fn nika_dap::journal::JournalWatch::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::journal::JournalWatch where T: 'static + ?core::marker::Sized
+pub fn nika_dap::journal::JournalWatch::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::journal::JournalWatch where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalWatch::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::journal::JournalWatch where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalWatch::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::journal::JournalWatch where T: core::clone::Clone
+pub unsafe fn nika_dap::journal::JournalWatch::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::journal::JournalWatch
+pub fn nika_dap::journal::JournalWatch::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::journal::JournalWatch where T: core::clone::Clone
+pub fn nika_dap::journal::JournalWatch::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::journal::JournalWatch where T: 'static
+pub fn nika_dap::journal::JournalWatch::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::journal::JournalWatch where T: ?core::marker::Sized
+pub fn nika_dap::journal::JournalWatch::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::journal::JournalWatch::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::journal::JournalWatch
+impl<T> tracing::instrument::WithSubscriber for nika_dap::journal::JournalWatch
+impl<T> typenum::type_operators::Same for nika_dap::journal::JournalWatch
+pub type nika_dap::journal::JournalWatch::Output = T
 pub struct nika_dap::journal::JsonSink<W: core::io::write::Write>
 impl<W: core::io::write::Write> nika_dap::journal::JsonSink<W>
 pub fn nika_dap::journal::JsonSink<W>::error(&self) -> core::option::Option<&core::io::error::Error>
@@ -4274,6 +4354,7 @@ pub fn nika_dap::journal::TraceFileSink::is_disabled(&self) -> bool
 pub fn nika_dap::journal::TraceFileSink::new(dir: impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn nika_dap::journal::TraceFileSink::path(&self) -> core::option::Option<&std::path::Path>
 pub fn nika_dap::journal::TraceFileSink::settle_sealed(&mut self, seal: impl core::ops::function::FnOnce(&mut Self)) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn nika_dap::journal::TraceFileSink::watched(self, watch: core::option::Option<nika_dap::journal::JournalWatch>) -> Self
 impl nika_dap::journal::TraceFileSink
 pub fn nika_dap::journal::TraceFileSink::write_record<T: serde_core::ser::Serialize>(&mut self, record: &T) -> core::io::error::Result<()>
 impl core::ops::drop::Drop for nika_dap::journal::TraceFileSink

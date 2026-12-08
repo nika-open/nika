@@ -812,6 +812,7 @@ pub fn nika_runtime::compose::capabilities_of(wf: &nika_schema::raw::workflow::R
 pub fn nika_runtime::compose::config_from_env() -> nika_providers::registry::ProvidersConfig
 pub fn nika_runtime::compose::fs_boundary_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_builtin::permits::FsBoundary
 pub fn nika_runtime::compose::fs_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_builtin::permits::FsBoundary
+pub fn nika_runtime::compose::media_endpoints() -> [(&'static str, core::option::Option<alloc::string::String>); 2]
 pub fn nika_runtime::compose::net_boundary_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_http::NetBoundary
 pub fn nika_runtime::compose::net_boundary_of_permits(permits: core::option::Option<&nika_cap::permits::Permits>) -> nika_http::NetBoundary
 pub fn nika_runtime::compose::operator_identity() -> alloc::string::String
@@ -1395,9 +1396,11 @@ pub nika_runtime::resume::PriorSuccess::approval_shown_hash: core::option::Optio
 pub nika_runtime::resume::PriorSuccess::def_hash: alloc::string::String
 pub nika_runtime::resume::PriorSuccess::input_hash: alloc::string::String
 pub nika_runtime::resume::PriorSuccess::output: serde_json::value::Value
+pub nika_runtime::resume::PriorSuccess::recovered: bool
 impl nika_runtime::resume::PriorSuccess
 pub fn nika_runtime::resume::PriorSuccess::new(def_hash: alloc::string::String, input_hash: alloc::string::String, output: serde_json::value::Value) -> Self
 pub fn nika_runtime::resume::PriorSuccess::with_approval_shown_hash(self, hash: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_runtime::resume::PriorSuccess::with_recovered(self, recovered: bool) -> Self
 impl core::clone::Clone for nika_runtime::resume::PriorSuccess
 pub fn nika_runtime::resume::PriorSuccess::clone(&self) -> nika_runtime::resume::PriorSuccess
 impl core::fmt::Debug for nika_runtime::resume::PriorSuccess

@@ -25,12 +25,11 @@ serde   = ["dep:serde", "dep:serde_json", "miette/serde", "nika-types/serde"]
 [dev-dependencies]
 insta       = { workspace = true }
 proptest    = { workspace = true }
-rstest      = { workspace = true }
 serde_json  = { workspace = true }
 expect-test = { workspace = true }  # inline snapshots, see ADR-015
 
 [package.metadata.cargo-machete]
-ignored = ["insta", "rstest"]  # dev-deps used in #[cfg(test)] blocks
+ignored = ["insta"]  # dev-dep used in #[cfg(test)] blocks
 
 [lints]
 workspace = true

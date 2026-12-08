@@ -306,8 +306,6 @@ pub struct PriorSuccess {
     /// decision bound (`approval_shown_hash`). `None` when the record
     /// carries none (an earlier engine): the decision is then never served.
     pub approval_shown_hash: Option<String>,
-    /// The task failed and its `on_error: recover:` supplied the output.
-    pub recovered: bool,
 }
 
 impl PriorSuccess {
@@ -319,30 +317,7 @@ impl PriorSuccess {
             input_hash,
             output,
             approval_shown_hash: None,
-            recovered: false,
         }
-    }
-
-    /// Whether `on_error: recover:` supplied the output (the journal's `task_recovered`).
-    #[must_use]
-    pub fn with_recovered(mut self, recovered: bool) -> Self {
-        self.recovered = recovered;
-        self
-    }
-
-    /// Whether `task` runs again whatever its hashes say: an output recovered from an expression
-    /// is computed again. A constant `recover:` is part of the definition, and one that reads
-    /// only `with`, `item` or `index` is part of the inputs.
-    pub(crate) fn runs_again(&self, task: &RawTask) -> bool {
-        let action = task
-            .on_error
-            .as_ref()
-            .map(|on_error| &on_error.value.action);
-        self.recovered
-            && matches!(
-                action,
-                Some(OnErrorAction::Recover(value)) if !reads_only_the_task(&value.value)
-            )
     }
 
     /// The content hash a journaled gate decision bound (the fold reads it
@@ -351,26 +326,6 @@ impl PriorSuccess {
     pub fn with_approval_shown_hash(mut self, hash: Option<String>) -> Self {
         self.approval_shown_hash = hash;
         self
-    }
-}
-
-/// Whether every expression in `template` reads only the task's own bindings: `with`, and a
-/// fan-out's `item` and `index`. A template that does not scan reads more.
-fn reads_only_the_task(template: &Value) -> bool {
-    use nika_schema::expression::{NamespaceRef, expr_refs, scan_templates};
-    let own = |r: &NamespaceRef| {
-        matches!(
-            r,
-            NamespaceRef::With(_) | NamespaceRef::Item | NamespaceRef::Index
-        )
-    };
-    match template {
-        Value::String(text) => scan_templates(text).is_ok_and(|islands| {
-            (islands.iter()).all(|island| expr_refs(&island.expr).iter().all(own))
-        }),
-        Value::Array(items) => items.iter().all(reads_only_the_task),
-        Value::Object(map) => map.values().all(reads_only_the_task),
-        _ => true,
     }
 }
 
@@ -663,8 +618,7 @@ pub(crate) fn settled(
             let Some(prior) = plan.get(&task.id.value) else {
                 return false;
             };
-            !prior.runs_again(task)
-                && definition_digest(task, ctx).is_some_and(|hash| hash == prior.def_hash)
+            definition_digest(task, ctx).is_some_and(|hash| hash == prior.def_hash)
         })
         .map(|task| task.id.value.clone())
         .collect()

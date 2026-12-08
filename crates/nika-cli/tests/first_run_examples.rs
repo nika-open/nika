@@ -286,3 +286,50 @@ fn argv_starter_returns_the_real_program_output() {
     assert_eq!(values["message"], "Hello from a confined program");
     assert!(has_task(&rig.verified_events(), "task_completed", "hello"));
 }
+
+/// A « no » at the human gate sends no file and no webhook on the three
+/// gated examples. The gate task's own answer is the only thing that closes
+/// the route: a value edge off a route is not a read of the answer, so the
+/// effects must consume `tasks.approve.output` themselves and every story
+/// these files tell has to survive the refused run.
+#[test]
+fn a_refused_gate_leaves_the_three_gated_examples_effect_free() {
+    for slug in [
+        "snippets/weekly-radar",
+        "incident-war-room",
+        "ceo-monday-brief",
+    ] {
+        let rig = Rig::new();
+        std::fs::write(
+            rig.work.join("lesson.nika"),
+            nika_pack::example(slug).expect("embedded"),
+        )
+        .expect("lesson");
+        let mut args = vec![
+            "run",
+            "lesson.nika",
+            "--model",
+            "mock/echo",
+            "--output",
+            "json",
+            "--answer",
+            "approve=false",
+        ];
+        // The two incident/brief files ping only when armed; arming them makes
+        // the webhook a real candidate of the refused run.
+        if slug != "snippets/weekly-radar" {
+            args.extend(["--var", "alert=true"]);
+        }
+        let out = rig.nika(&args);
+        assert!(out.status.success(), "{slug}: {}", transcript(&out));
+        let events = rig.verified_events();
+        assert!(!has_task(&events, "task_started", "save"), "{slug}: save");
+        assert!(!has_task(&events, "task_started", "alert"), "{slug}: alert");
+        let loose: Vec<_> = std::fs::read_dir(&rig.work)
+            .expect("workspace")
+            .map(|e| e.expect("entry").file_name())
+            .filter(|name| name != "lesson.nika" && name != ".nika")
+            .collect();
+        assert!(loose.is_empty(), "{slug}: wrote {loose:?}");
+    }
+}

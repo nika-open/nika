@@ -581,7 +581,10 @@ where
     ) -> Option<Finish> {
         let stamp = resume?;
         let prior = self.resume_plan.get(id)?;
-        if prior.def_hash != stamp.def_hash || prior.input_hash != stamp.input_hash {
+        if prior.def_hash != stamp.def_hash
+            || prior.input_hash != stamp.input_hash
+            || prior.runs_again(task)
+        {
             return None;
         }
         let mut settle = SettleAs::CacheHit {

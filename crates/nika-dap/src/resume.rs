@@ -731,16 +731,20 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         paused: fold_paused_approval(events),
         standing_asked: Vec::new(),
     };
+    let mut recovered = std::collections::BTreeSet::new();
     for event in events {
+        let Some(task) = str_field(event, "task") else {
+            continue;
+        };
+        if event.kind == EventKind::TaskRecovered {
+            recovered.insert(task);
+        }
         if !matches!(
             event.kind,
             EventKind::TaskCompleted | EventKind::TaskCacheHit
         ) {
             continue;
         }
-        let Some(task) = str_field(event, "task") else {
-            continue;
-        };
         let (Some(def), Some(input)) = (
             str_field(event, fields::DEF_HASH),
             str_field(event, fields::INPUT_HASH),
@@ -765,7 +769,8 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         fold.plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                .with_approval_shown_hash(approval),
+                .with_approval_shown_hash(approval)
+                .with_recovered(recovered.contains(task)),
         );
     }
     // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.

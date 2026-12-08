@@ -492,11 +492,11 @@ fn capture_mock_outputs_withholds_a_credential_file() {
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     let stores = nika_runtime::connections::WithheldStores::around(&[dir.as_path()]);
-    let (code, outputs) = super::capture_mock_outputs_with_answers(
+    let super::MockRun { code, outputs, .. } = super::capture_mock_outputs_with_answers(
         &wf,
         &report,
         BTreeMap::new(),
-        BTreeMap::new(),
+        (BTreeMap::new(), nika_runtime::SampleBook::default()),
         super::inputs::ValidatedInputs {
             values: BTreeMap::new(),
             origins: BTreeMap::new(),
@@ -530,11 +530,11 @@ fn capture_mock_outputs_withholds_the_process_environment() {
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     let stores = nika_runtime::connections::WithheldStores::around(&[dir.as_path()]);
-    let (code, _) = super::capture_mock_outputs_with_answers(
+    let super::MockRun { code, .. } = super::capture_mock_outputs_with_answers(
         &wf,
         &report,
         BTreeMap::new(),
-        BTreeMap::new(),
+        (BTreeMap::new(), nika_runtime::SampleBook::default()),
         super::inputs::ValidatedInputs {
             values: BTreeMap::new(),
             origins: BTreeMap::new(),

@@ -65,7 +65,10 @@ fn the_effect_level_is_the_highest_the_permits_reach() {
     assert_eq!(effect_level(Some(&net), false), Some(SendsOut));
     for tools in [
         vec!["mcp:s/t"],
-        vec!["mcp*"],
+        vec!["*:*/*"],
+        vec!["m*:*/*"],
+        vec!["*:mail/send"],
+        vec!["**/*"],
         vec!["*"],
         vec!["nika:fetch"],
         vec!["nika:*"],
@@ -79,6 +82,9 @@ fn the_effect_level_is_the_highest_the_permits_reach() {
     }
     let local = permits(|p| p.tools = Some(vec!["nika:read".to_owned(), "nika:jq".to_owned()]));
     assert_eq!(effect_level(Some(&local), false), Some(ReadsOnly));
+    // A `*` stops at the namespace colon: `mcp*` admits no tool id, so it sends nothing.
+    let no_tool = permits(|p| p.tools = Some(vec!["mcp*".to_owned(), "!mcp:s/t".to_owned()]));
+    assert_eq!(effect_level(Some(&no_tool), false), Some(ReadsOnly));
     for exec in [
         ExecPermit::Any,
         ExecPermit::Programs(vec!["git".to_owned()]),

@@ -1139,6 +1139,35 @@ mod tests {
         // Any mcp:* server is untrusted content by construction.
         let p = boundary(&["./private/**"], &["./out/**"], &[], &["mcp:browser/*"]);
         assert!(legs(&p, &ingress_subjects()).1, "an mcp grant is ingress");
+        // A star before the colon reaches the `mcp:` servers too (02's reading).
+        for grant in ["*:*/*", "m*:*/*", "*:files/read", "mc*:x/*", "**", "*"] {
+            let p = boundary(&["./private/**"], &["./out/**"], &[], &[grant]);
+            assert!(legs(&p, &ingress_subjects()).1, "{grant} reaches mcp");
+        }
+        for grant in [
+            "nika:read",
+            "nika:connectome/*",
+            "n*:read",
+            "nika:connectome/**",
+        ] {
+            assert!(!crate::tool_grant_admits_ingress(grant), "{grant}");
+        }
+        for (entry, reaches) in [
+            ("mcp:files/*", true),
+            ("*:*/*", true),
+            ("m*:x/*", true),
+            ("**/*", true),
+            ("**", true),
+            ("*", true),
+            ("mcp:", true),
+            ("mcp*", false),
+            ("nika:*", false),
+            ("nika:**", false),
+            ("!mcp:files/*", false),
+            ("n*:read", false),
+        ] {
+            assert_eq!(crate::tool_grant_may_reach_mcp(entry), reaches, "{entry}");
+        }
         // A negation-only list ADMITS nothing → ② falls.
         let p = boundary(
             &["./private/**"],

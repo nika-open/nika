@@ -72,10 +72,9 @@ impl Permits {
     /// Whether the tool id `tool` matches the declared `tools:` globs.
     ///
     /// Glob semantics follow the agent-whitelist rules (spec `02-verbs.md`
-    /// §tool whitelist glob semantics), read by [`glob_matches`]: an exact
-    /// id, a trailing `*` that stops at `/` and at the namespace colon
-    /// (`mcp:browser/*` · `nika:*`), or a trailing `**` that crosses both
-    /// (`nika:**` · `**`).
+    /// §tool whitelist glob semantics), read by [`glob_matches`]: a `*`
+    /// anywhere stops at `/` and at the namespace colon (`mcp:browser/*` ·
+    /// `mcp:*/read` · `nika:*`), and a `**` crosses both (`nika:**` · `**`).
     #[must_use]
     pub fn allows_tool(&self, tool: &str) -> bool {
         match &self.tools {
@@ -85,35 +84,19 @@ impl Permits {
     }
 
     /// Whether the declared `tools:` globs admit every tool id that the agent
-    /// whitelist entry `pattern` may admit. A tool id reads as with
-    /// [`Self::allows_tool`]. A glob is read with the whitelist's reach: a
-    /// single trailing `*` widens within one name, and any other star (`**`,
-    /// or a star inside the name) may cross a `/`. It fits only when one
-    /// starred grant admits a name of that reach after the text before its
-    /// first star: `nika:*` covers `nika:read`, `nika:r*` and `nika:f*`, never
-    /// `nika:**`, `nika:**l` nor `nika:connectome/*`, and `nika:f*` covers no
-    /// glob.
+    /// whitelist entry `pattern` may admit. Both read with the one tool
+    /// matcher, so the entry fits when one grant contains it: `nika:*` covers
+    /// `nika:read`, `nika:r*` and `nika:*`, and `mcp:*/*` covers
+    /// `mcp:files/*` and `mcp:*/read`; never `nika:**`, `nika:connectome/*`
+    /// nor `mcp:files/**`.
     #[must_use]
     pub fn covers_tool_pattern(&self, pattern: &str) -> bool {
         let Some(globs) = &self.tools else {
             return false;
         };
-        let Some(star) = pattern.find('*') else {
-            return globs.iter().any(|g| glob_matches(g, pattern));
-        };
-        let (prefix, stars) = pattern.split_at(star);
-        let reach = if stars == "*" {
-            format!("{prefix}x")
-        } else {
-            format!("{prefix}x/x")
-        };
-        // The grant's own text before its star must lead the entry's: a
-        // grant `nika:x*` admits `nika:x` only, never every name `nika:*` may.
-        globs.iter().any(|g| {
-            g.ends_with('*')
-                && prefix.starts_with(g.trim_end_matches('*'))
-                && glob_matches(g, &reach)
-        })
+        globs
+            .iter()
+            .any(|g| crate::subsume::tool_glob_contains(g, pattern))
     }
 
     /// Whether the engine variable `name` is declared for child passthrough.
@@ -226,67 +209,24 @@ impl<'de> Deserialize<'de> for ExecPermit {
     }
 }
 
-/// The tool-id separators. A tool id is `nika:<name>` or
-/// `mcp:<server>/<tool>`, so `:` and `/` are what divide one NAME from
-/// the next. Hosts and paths are NOT matched here — they carry their own
-/// matchers (`nika_types::net::host_glob_matches` · `fit::path_glob_matches`),
-/// which is why this one may reason about tool-id shape.
-const TOOL_SEGMENT_SEPARATORS: [char; 2] = [':', '/'];
-
 /// Glob match for tool ids, the `permits.tools` reading of spec `02-verbs.md` §tool whitelist
 /// glob semantics. Public since v0.105.x (NEP-0002 v2.0's whitelist classification needs the ONE
 /// matcher — a second spelling of the same rule would drift).
 ///
-/// - An entry with no trailing star admits exactly itself.
-/// - `*` alone admits every tool id, and so does `**` alone.
-/// - A trailing `*` matches any characters except `/` and the namespace colon: `nika:*` admits
-///   `nika:read`, never `nika:connectome/recall`, and `mcp:*` admits no MCP tool.
-/// - A trailing `**` crosses both: `nika:**` admits `nika:connectome/recall`.
-///
-/// Either star must also end on a name boundary: the prefix ends on `:`, `/` or a `.` the author
-/// wrote (the dotted family `mcp:files/files.*`), or the tail is empty, or (for `**`) the tail
-/// starts on a separator.
-///
-/// ⚠️ **The `*` used to be a bare `starts_with`, and that was a hole.** A
-/// grant reads as a family (`mcp:browser*` — "the browser server"), so a
-/// tail that crosses into a DIFFERENT name silently widened it:
-///
-/// ```text
-/// mcp:browser*  admitted  mcp:browser-evil     ← a different server
-/// mcp:brow*     admitted  mcp:browser-evil     ← and it need not even be close
-/// ```
-///
-/// With the name boundary above, a grant can only widen INTO the thing it
-/// named, never SIDEWAYS into a neighbour that merely shares a prefix.
+/// - A `*`, wherever it sits in the entry, matches any characters except `/` and the namespace
+///   colon: `mcp:*/*` admits `mcp:files/read` but never `mcp:files/a/b`, and `nika:*` admits
+///   `nika:read` but never `nika:connectome/recall`.
+/// - A `**` matches any characters, `/` and the colon included: `nika:**` admits
+///   `nika:connectome/recall`.
+/// - Every other character, a `.` included, matches itself.
+/// - A bare `*` admits every tool id, as a bare `**` does.
 #[must_use]
 pub fn glob_matches(glob: &str, value: &str) -> bool {
-    let (prefix, deep) = match glob.strip_suffix("**") {
-        Some(prefix) => (prefix, true),
-        None => match glob.strip_suffix('*') {
-            Some(prefix) => (prefix, false),
-            None => return glob == value,
-        },
-    };
-    // `**` alone admits every tool. A bare `*` is kept as the "every tool"
-    // grant until nika-open/nika-spec#463 decides.
-    if prefix.is_empty() {
+    // A bare `*` is kept as the "every tool" grant until nika-open/nika-spec#463 decides.
+    if glob == "*" {
         return true;
     }
-    let Some(rest) = value.strip_prefix(prefix) else {
-        return false;
-    };
-    // A single `*` stops at `/` and at the namespace colon (02).
-    if !deep && rest.contains(TOOL_SEGMENT_SEPARATORS) {
-        return false;
-    }
-    // A prefix that already ends on a separator has named its boundary
-    // explicitly. A prefix that ends on a `.` the author wrote names the
-    // dotted family (`mcp:files/files.*` admits `files.read`): the tail
-    // widens into that name.
-    rest.is_empty()
-        || prefix.ends_with(TOOL_SEGMENT_SEPARATORS)
-        || prefix.ends_with('.')
-        || rest.starts_with(TOOL_SEGMENT_SEPARATORS)
+    crate::tool_whitelist::pattern_admits(glob, value)
 }
 
 #[cfg(test)]
@@ -324,7 +264,7 @@ mod tests {
         assert!(!glob_matches("mcp:files/files.*", "mcp:files/read"));
         assert!(!glob_matches("mcp:files/files.*", "mcp:files/filesx.read"));
         assert!(glob_matches("mcp:files/*", "mcp:files/files.read"));
-        assert!(!glob_matches("mcp:files/files*", "mcp:files/filesx"));
+        assert!(glob_matches("mcp:files/files*", "mcp:files/filesx"));
     }
 
     #[test]
@@ -353,32 +293,41 @@ mod tests {
         assert!(!glob_matches("a", "ab"));
     }
 
-    /// ⭐ A grant may widen INTO the name it wrote, never SIDEWAYS into a
-    /// neighbour that merely shares a prefix. `starts_with` could not tell
-    /// the two apart, so `mcp:browser*` — which reads as "the browser
-    /// server" — admitted `mcp:browser-evil`.
+    /// A `*` never crosses a `/`, so a server-name star never reaches another server's tools;
+    /// a `**` crosses everything, as 02 reads it.
     #[test]
-    fn a_tail_never_crosses_into_a_different_name() {
-        // THE HOLE, closed. Both of these read as the browser server.
-        assert!(
-            !glob_matches("mcp:browser*", "mcp:browser-evil"),
-            "a neighbouring server must not ride a shared prefix"
-        );
-        assert!(
-            !glob_matches("mcp:brow*", "mcp:browser-evil"),
-            "and it need not even be a close prefix"
-        );
-        assert!(
-            !glob_matches("mcp:browser*", "mcp:browser-evil/navigate"),
-            "nor may its tools"
-        );
-
-        // The SAME name, however, still widens — that is what was meant —
-        // up to the `/`, which a single `*` never crosses; `**` does.
+    fn a_star_never_reaches_another_servers_tools() {
+        assert!(!glob_matches("mcp:browser*", "mcp:browser-evil/navigate"));
+        assert!(!glob_matches("mcp:brow*", "mcp:browser-evil/x"));
         assert!(glob_matches("mcp:browser*", "mcp:browser"));
         assert!(!glob_matches("mcp:browser*", "mcp:browser/navigate"));
         assert!(glob_matches("mcp:browser**", "mcp:browser/navigate"));
-        assert!(!glob_matches("mcp:browser**", "mcp:browser-evil/navigate"));
+        assert!(
+            glob_matches("mcp:browser**", "mcp:browser-evil/navigate"),
+            "a `**` crosses everything: one server's tools are `mcp:browser/*`"
+        );
+    }
+
+    /// 02 §tool whitelist glob semantics, wherever the `*` sits: the conformance oracle's rows.
+    #[test]
+    fn a_star_anywhere_is_a_glob() {
+        for (entry, id, admitted) in [
+            ("mcp:*/*", "mcp:files/read", true),
+            ("mcp:*/read", "mcp:files/read", true),
+            ("mcp:f*s/read", "mcp:files/read", true),
+            ("mcp:*/*", "mcp:files/a/b", false),
+            ("mcp:files/re*", "mcp:files/read", true),
+            ("mcp:files/re*", "mcp:files/remove", true),
+            ("nika:image_*", "nika:image_generate", true),
+            ("nika:*/recall", "nika:connectome/recall", true),
+            ("nika:*/recall", "nika:a/b/recall", false),
+            ("mcp:*", "mcp:files/read", false),
+            ("nika*", "nika:read", false),
+            ("mcp:f*s/re*d", "mcp:files/read", true),
+            ("mcp:f*s/re*d", "mcp:files/reset", false),
+        ] {
+            assert_eq!(glob_matches(entry, id), admitted, "{entry} · {id}");
+        }
     }
 
     /// 02 §tool whitelist glob semantics, per form: `*` matches any characters except `/` and
@@ -439,8 +388,8 @@ mod tests {
         assert!(!Permits::new().covers_tool_pattern("nika:read"));
     }
 
-    /// A whitelist glob keeps its own reach: a star inside a name widens it,
-    /// and a `**` anywhere may cross a `/`.
+    /// An agent glob fits a grant that contains it, wherever the stars of
+    /// either sit; a `**` fits only a `**`.
     #[test]
     fn an_agent_glob_is_read_with_the_whitelist_reach() {
         let grants = |tools: &[&str]| {
@@ -449,11 +398,13 @@ mod tests {
             p
         };
         for (grant, entry) in [
-            ("nika:f*", "nika:f*"),
             ("nika:*", "nika:**l"),
             ("mcp:*", "mcp:**d"),
             ("nika:fx", "nika:f*"),
-            ("mcp:files/*", "mcp:files/*.read"),
+            ("mcp:files/*.read", "mcp:files/*"),
+            ("mcp:*/read", "mcp:*/*"),
+            ("mcp:files/*", "mcp:*/*"),
+            ("mcp:*/*", "mcp:files/**"),
             ("nika:x*", "nika:*"),
             ("mcp:x/*", "mcp:**"),
             ("mcp:files/files.x*", "mcp:files/files.*"),
@@ -465,6 +416,13 @@ mod tests {
         }
         for (grant, entry) in [
             ("nika:*", "nika:f*"),
+            ("nika:f*", "nika:f*"),
+            ("mcp:files/*", "mcp:files/*.read"),
+            ("mcp:*/*", "mcp:files/*"),
+            ("mcp:*/*", "mcp:*/read"),
+            ("mcp:*/read", "mcp:*/read"),
+            ("mcp:*/read", "mcp:files/read"),
+            ("*:*/*", "mcp:files/*"),
             ("nika:**", "nika:**l"),
             ("mcp:**", "mcp:**d"),
             ("**", "mcp:files/*.read"),
@@ -476,8 +434,7 @@ mod tests {
         }
     }
 
-    /// Every idiom the spec teaches and the corpus writes puts the `*`
-    /// after a separator already, so the boundary rule costs them nothing.
+    /// Every idiom the spec teaches reads as it always did.
     #[test]
     fn the_taught_idioms_are_untouched() {
         assert!(glob_matches("mcp:browser/*", "mcp:browser/navigate"));

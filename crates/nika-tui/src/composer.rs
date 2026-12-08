@@ -397,26 +397,45 @@ const WRAP: WrapMode = WrapMode::WordOrGlyph;
 
 /// The rows one line takes wrapped at `width` the way the text area wraps it
 /// ([`WRAP`]): chunks fill a row until the next one would not fit, and a
-/// chunk wider than a whole row is cut between characters. The chunks follow
-/// the word boundaries the text area splits at, closely enough for sizing: a
-/// run of letters and digits (joined across one `'` `.` `:` between letters,
-/// one `,` `;` between digits), a run of katakana, a run of spaces, any
-/// other character alone, a wide character alone.
+/// chunk wider than a whole row is cut between characters. A blank that
+/// follows a word never starts a row: it stays at the end of the word's row,
+/// past the edge when the row is full, and only the rest of a run of blanks
+/// starts the next one. The chunks follow the word boundaries the text area
+/// splits at, closely enough for sizing: a run of letters and digits (joined
+/// across one `'` `.` `:` between letters, one `,` `;` between digits), a
+/// run of katakana, a run of spaces, any other character alone, a wide
+/// character alone.
 fn wrapped_rows(line: &str, width: usize, tab: u8) -> usize {
     let mut rows = 0usize;
     let mut used = 0usize;
     let mut open = false;
-    let mut chunks = word_chunks(line).into_iter().peekable();
-    while let Some(chunk) = chunks.peek() {
+    // The last character placed on a row so far.
+    let mut last = None;
+    let mut chunks = word_chunks(line);
+    let mut at = 0usize;
+    while let Some(&chunk) = chunks.get(at) {
+        if rows > 0 && !open && trails(chunk, last) {
+            // The row before keeps the blank; what is left of the run of
+            // blanks, if anything, starts this one.
+            let mut rest = chunk.chars();
+            last = rest.next();
+            let left = rest.as_str();
+            if left.is_empty() {
+                at += 1;
+            } else if let Some(slot) = chunks.get_mut(at) {
+                *slot = left;
+            }
+            continue;
+        }
         let cells = cells_from(chunk, used, tab);
         if used + cells <= width {
             used += cells;
             open = true;
-            chunks.next();
         } else if open {
             // The row is full: the chunk starts the next one.
             rows += 1;
             (used, open) = (0, false);
+            continue;
         } else {
             // A chunk wider than a whole row: cut between characters.
             let mut run = 0usize;
@@ -430,10 +449,17 @@ fn wrapped_rows(line: &str, width: usize, tab: u8) -> usize {
             }
             rows += 1;
             used = 0;
-            chunks.next();
         }
+        last = chunk.chars().next_back().or(last);
+        at += 1;
     }
     (rows + usize::from(open)).max(1)
+}
+
+/// Whether `chunk` is blank and comes after a character that is not: the
+/// blank the text area leaves at the end of the row before.
+fn trails(chunk: &str, last: Option<char>) -> bool {
+    chunk.chars().all(char::is_whitespace) && !last.is_some_and(char::is_whitespace)
 }
 
 /// The cells `text` takes when it starts at column `at` (a tab reaches the
@@ -675,12 +701,27 @@ mod tests {
         assert_eq!(composer.rows(200), 1);
     }
 
+    /// The rows the text area paints `text` on at `width`: down to the last
+    /// row that holds something other than blanks.
+    fn painted_rows(text: &str, width: u16) -> (u16, u16) {
+        use ratatui::layout::Rect;
+        let mut composer = Composer::new();
+        composer.paste(text);
+        let height = 60;
+        let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
+        composer.render(buffer.area, &mut buffer);
+        let painted = (0..height)
+            .rev()
+            .find(|&y| (0..width).any(|x| !buffer[(x, y)].symbol().trim().is_empty()))
+            .map_or(0, |y| y + 1);
+        (composer.rows(width), painted)
+    }
+
     /// The rows the composer asks for are the rows its text area paints, so
     /// the live area grows with the draft and never hides its last row: word
     /// wrap, a word wider than the row cut, a wide script, tabs, line breaks.
     #[test]
     fn rows_are_the_rows_the_text_area_paints() {
-        use ratatui::layout::Rect;
         for text in [
             "alpha beta gamma delta epsilon zeta eta theta iota kappa",
             "don't stop, e.g. 3.14 or 1,000 · it's fine: really",
@@ -690,16 +731,27 @@ mod tests {
             "first line\nsecond, longer line of the draft\nthird",
         ] {
             for width in [8u16, 13, 20, 33, 72] {
-                let mut composer = Composer::new();
-                composer.paste(text);
-                let height = 60;
-                let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
-                composer.render(buffer.area, &mut buffer);
-                let painted = (0..height)
-                    .rev()
-                    .find(|&y| (0..width).any(|x| !buffer[(x, y)].symbol().trim().is_empty()))
-                    .map_or(0, |y| y + 1);
-                assert_eq!(composer.rows(width), painted, "{text:?} at {width}");
+                let (asked, painted) = painted_rows(text, width);
+                assert_eq!(asked, painted, "{text:?} at {width}");
+            }
+        }
+    }
+
+    /// A blank after a word stays on the word's row, past the edge when the
+    /// word fills the row: three words as wide as the row take three rows
+    /// with one blank between them, and five with two, where the second
+    /// blank is alone on the row it starts.
+    #[test]
+    fn a_blank_after_a_word_does_not_start_a_row() {
+        for width in [8u16, 13, 20, 33, 72] {
+            let word = "x".repeat(usize::from(width));
+            for (gap, rows) in [(" ", 3u16), ("  ", 5)] {
+                let text = [word.as_str(); 3].join(gap);
+                assert_eq!(
+                    painted_rows(&text, width),
+                    (rows, rows),
+                    "{gap:?} at {width}"
+                );
             }
         }
     }

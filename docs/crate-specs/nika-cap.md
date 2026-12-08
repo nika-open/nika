@@ -133,9 +133,10 @@ pub struct NetPermits {
 #[non_exhaustive]
 pub enum ExecPermit { No, Any, Programs(Vec<String>) }
 
-/// Gitignore-style glob match — exact, or a single trailing `*` matching
-/// any (possibly empty) tail. Promoted `pub(crate)` → `pub` (nika-schema
-/// is now an external consumer).
+/// Tool-id glob match, the `permits.tools` reading of spec 02: a `*`
+/// anywhere matches any characters except `/` and `:`, a `**` matches any
+/// characters, the bare `*` admits every tool. The one tokenizer of the
+/// agent whitelist (`ToolWhitelist`) reads each pattern.
 #[must_use]
 pub fn glob_matches(glob: &str, value: &str) -> bool;
 ```
@@ -207,7 +208,7 @@ matcher it is enforced with: path globs as `glob_admits` walks them after
 `lexically_normalize` (`./` and `//` folded, byte case, `*` within one
 segment, `**` across any depth), hosts as `host_glob_matches` (ASCII case
 folded, a leading `*.` subdomain wildcard), tool ids as `glob_matches` (a
-trailing `*` stopping at a `:`/`/` boundary). A path pattern that leaves the
+`*` anywhere stopping at `:` and `/`, a `**` crossing both). A path pattern that leaves the
 workspace (`path_leaves_workspace`: absolute, `~`/`$HOME`-anchored, climbing)
 or names any `..` segment meets by exact spelling only: the run resolves it
 against the host, the operator home or a symlink, which no lexical
@@ -551,7 +552,8 @@ parameterized over the 5 predicate closures.
 | `prop_any_exec_allows_every_program` | `ExecPermit::Any` ⇒ `allows_program(p)` true ∀ arbitrary strings — the top element for the exec axis |
 | `prop_no_exec_denies_every_program` | `None` / `ExecPermit::No` ⇒ `allows_program` false ∀ strings, and `allows_exec() == false` |
 | `prop_exact_glob_matches_iff_equal` | a no-`*` glob matches iff byte-identical to the candidate |
-| `prop_trailing_star_matches_prefix_only` | `"<prefix>*"` matches iff `candidate.starts_with(prefix)` |
+| `the_tool_matcher_is_the_reading_of_02` (`subsume.rs`) | a tool glob matches an id exactly when 02's reading does (`*` any run without `/` or `:`, `**` any run), against a slow reference over generated globs and ids |
+| `generated_tool_containment_is_sound` (`subsume.rs`) | `tool_glob_contains(wide, narrow)` and `glob_matches(narrow, id)` ⟹ `glob_matches(wide, id)`, over generated globs and ids |
 | `prop_widening_is_monotone` | appending an arbitrary extra entry to any glob list never revokes a previously-allowed atom — ⊆-monotonicity |
 | `prop_union_is_the_join` | `union(p1,p2).allows(a) == p1.allows(a) OR p2.allows(a)`, across all 5 predicates |
 | `prop_intersect_is_the_meet` | `intersect(p1,p2).allows(a)` ⟹ `p1.allows(a) AND p2.allows(a)` (sound; incomparable globs meet to nothing), order-independent, and a workspace literal one side admits through the other side's glob survives it |

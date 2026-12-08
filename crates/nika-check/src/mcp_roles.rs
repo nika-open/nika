@@ -216,9 +216,9 @@ fn roles_of_value(declared: &serde_json::Value) -> McpToolRoles {
         .unwrap_or(McpToolRoles::new(true, true))
 }
 
-/// Every `mcp:` tool id or glob the workflow can reach: its `permits.tools`
-/// grants (a child workflow runs inside them), each `invoke:` target and
-/// each `agent:` whitelist entry. Negated entries admit nothing.
+/// Every tool id or glob the workflow can reach an `mcp:` server through: its
+/// `permits.tools` grants (a child workflow runs inside them), each `invoke:`
+/// target and each `agent:` whitelist entry. Negated entries admit nothing.
 fn reachable_grants(wf: &RawWorkflow) -> BTreeSet<String> {
     let granted = wf
         .permits
@@ -232,7 +232,7 @@ fn reachable_grants(wf: &RawWorkflow) -> BTreeSet<String> {
         .flat_map(|task| named_tools(&task.value.action));
     granted
         .chain(named)
-        .filter(|entry| entry.starts_with("mcp:"))
+        .filter(|entry| nika_cap::tool_grant_may_reach_mcp(entry))
         .map(str::to_owned)
         .collect()
 }
@@ -255,9 +255,6 @@ pub(crate) fn of_grants<'a>(
 ) -> McpToolRoles {
     let mut out = McpToolRoles::default();
     for grant in grants {
-        if !grant.starts_with("mcp:") {
-            continue;
-        }
         for (id, declared) in roles {
             if nika_cap::glob_matches(grant, id) {
                 out = out.union(*declared);
@@ -495,6 +492,17 @@ tasks:
         // A single `*` stops at `/`, so `mcp:*` admits no MCP tool; `mcp:**` admits every one.
         assert_eq!(of_grants(&roles, ["mcp:*"]), McpToolRoles::default());
         assert_eq!(of_grants(&roles, ["mcp:**"]), McpToolRoles::new(true, true));
+        assert_eq!(of_grants(&roles, ["*:*/*"]), McpToolRoles::new(true, true));
+        assert_eq!(
+            of_grants(&roles, ["mcp:*/read_inbox"]),
+            of_grants(&roles, ["mcp:mail/read_inbox"])
+        );
+        for entry in ["mcp:files/*", "*:*/*", "m*:x/*", "*", "**"] {
+            assert!(nika_cap::tool_grant_may_reach_mcp(entry), "{entry}");
+        }
+        for entry in ["nika:*", "nika:connectome/**", "!mcp:files/*", "n*:read"] {
+            assert!(!nika_cap::tool_grant_may_reach_mcp(entry), "{entry}");
+        }
     }
 
     #[test]

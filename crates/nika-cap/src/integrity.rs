@@ -137,9 +137,24 @@ impl Default for Integrity {
     }
 }
 
+/// Whether ONE `tools:` entry may admit an `mcp:` tool id, read with the one
+/// tool matcher (spec 02): the bare `*`, and any entry whose glob can match
+/// an id that begins with `mcp:` wherever its stars sit (`mcp:files/*` ·
+/// `*:*/*` · `m*:x/*` · `**`), may; `nika:*` and `mcp*` never do. A negated
+/// entry (`!…`) admits nothing.
+///
+/// THE shared predicate: the ingress leg, the declared MCP roles, the drift
+/// pass, the data journey and a standing consent's effect level all read it.
+#[must_use]
+pub fn tool_grant_may_reach_mcp(entry: &str) -> bool {
+    !entry.starts_with('!')
+        && (entry == "*" || ToolWhitelist::new([entry]).may_admit_prefixed("mcp:"))
+}
+
 /// Does ONE `tools:` grant entry admit untrusted-ingress content?
-/// `nika:fetch` (a glob like `nika:*` covers it) or any `mcp:*` server —
-/// server-provided content is untrusted by construction. A negated entry
+/// `nika:fetch` (a glob like `nika:*` covers it) or any `mcp:` server —
+/// server-provided content is untrusted by construction
+/// ([`tool_grant_may_reach_mcp`]). A negated entry
 /// (`!…`) ADMITS nothing and never counts; first-party local builtins
 /// (`nika:read` · `nika:write` · …) are not ingress.
 ///
@@ -149,10 +164,8 @@ impl Default for Integrity {
 /// ENGINE.md step 1).
 #[must_use]
 pub fn tool_grant_admits_ingress(grant: &str) -> bool {
-    !grant.starts_with('!')
-        && (grant.starts_with("mcp:")
-            || glob_matches(grant, "mcp:")
-            || glob_matches(grant, "nika:fetch"))
+    tool_grant_may_reach_mcp(grant)
+        || (!grant.starts_with('!') && glob_matches(grant, INGRESS_BUILTIN))
 }
 
 /// Does an agent's `tools:` whitelist admit an untrusted-ingress tool? It

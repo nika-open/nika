@@ -272,3 +272,4 @@ pub fn nika_verb_infer::InferVerb<H>::as_any(&self) -> &(dyn core::any::Any + 's
 impl<T> typenum::type_operators::Same for nika_verb_infer::InferVerb<H>
 pub type nika_verb_infer::InferVerb<H>::Output = T
 pub const nika_verb_infer::DEFAULT_SCHEMA_RETRY_BUDGET: u8
+pub fn nika_verb_infer::conforms(value: &serde_json::value::Value, schema: &serde_json::value::Value) -> core::result::Result<(), alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>

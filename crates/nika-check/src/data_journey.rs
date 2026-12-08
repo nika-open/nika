@@ -463,7 +463,7 @@ fn collect_agent_tool_effects(
         .map_or(&[][..], |n| n.http.as_slice());
     for tool in &action.tools {
         let name = tool.value.as_str();
-        if name.starts_with("mcp:") {
+        if nika_cap::tool_grant_may_reach_mcp(name) {
             touch("mcp.tool", name.to_owned());
             external.insert(name.to_owned());
             continue;

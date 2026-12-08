@@ -100,7 +100,8 @@ pub use sink::code_bearing_path_class;
 // trifecta Value) + the shared untrusted-ingress source predicates
 // (check≡run by construction).
 pub use integrity::{
-    Integrity, invoke_tool_is_ingress, tool_grant_admits_ingress, whitelist_admits_ingress,
+    Integrity, invoke_tool_is_ingress, tool_grant_admits_ingress, tool_grant_may_reach_mcp,
+    whitelist_admits_ingress,
 };
 pub use permits::{ExecPermit, FsPermits, NetPermits, Permits, glob_matches};
 // W4 « the authority » (spec 10) — the effect vocabulary. The `policy:`

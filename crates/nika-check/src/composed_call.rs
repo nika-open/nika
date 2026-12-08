@@ -873,7 +873,7 @@ fn held_grants(caller: Option<&Permits>, reach: &Reach) -> Permits {
                     .tools
                     .iter()
                     .flatten()
-                    .any(|t| nika_cap::glob_matches(g, t))
+                    .any(|t| single_tool(g).covers_tool_pattern(t))
                     || meets(&single_tool(g), bound, |p| p.tools.as_ref().map(Vec::len))
             })
             .cloned()

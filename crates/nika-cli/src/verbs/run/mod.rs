@@ -741,7 +741,7 @@ pub(crate) fn capture_mock_outputs(
         wf,
         report,
         skills,
-        BTreeMap::new(),
+        (BTreeMap::new(), nika_runtime::SampleBook::default()),
         inputs::ValidatedInputs {
             values: BTreeMap::new(),
             origins: BTreeMap::new(),
@@ -750,20 +750,35 @@ pub(crate) fn capture_mock_outputs(
         theme,
         &nika_runtime::connections::WithheldStores::default(),
     )
+    .map(|run| (run.code, run.outputs))
+}
+
+/// What a golden run leaves (`nika test`): its exit code, its typed `outputs:`, and its model
+/// steps by what answered them, a sample or the mock default, with the samples it did not
+/// serve.
+pub(crate) struct MockRun {
+    /// The run's exit code.
+    pub(crate) code: u8,
+    /// The workflow's typed `outputs:`.
+    pub(crate) outputs: BTreeMap<String, Value>,
+    /// The run's model steps, read from its outcome.
+    pub(crate) steps: nika_runtime::ModelSteps,
 }
 
 /// `capture_mock_outputs` with operator-bound prompt decisions for
-/// `nika test --answer TASK=VALUE`.
+/// `nika test --answer TASK=VALUE`, and the samples `nika test` admitted from the case file
+/// beside the workflow: the one door that hands a run any. `nika run`, a serve job
+/// and a child run never read a case file.
 pub(crate) fn capture_mock_outputs_with_answers(
     wf: &RawWorkflow,
     _report: &CheckReport,
     skills: BTreeMap<String, String>,
-    answers: BTreeMap<String, Value>,
+    (answers, samples): (BTreeMap<String, Value>, nika_runtime::SampleBook),
     inputs: inputs::ValidatedInputs,
     facts: nika_runtime::RunFacts,
     theme: Theme,
     withheld: &nika_runtime::connections::WithheldStores,
-) -> Result<(u8, BTreeMap<String, Value>), String> {
+) -> Result<MockRun, String> {
     let mock_wf = force_mock_models(wf);
     let mut mock_report = nika_check::check(&mock_wf);
     crate::verbs::stamp_judged_semantic(&mock_wf, &mut mock_report);
@@ -779,6 +794,7 @@ pub(crate) fn capture_mock_outputs_with_answers(
     let runtime = runtime
         .with_skills(skills)
         .with_prompt_answers(answers)
+        .with_samples(samples)
         .with_var_overrides(inputs.values)
         .with_input_origins(inputs.origins)
         .with_run_facts(facts);
@@ -806,7 +822,11 @@ pub(crate) fn capture_mock_outputs_with_answers(
         if code != exit::OK {
             sink.print_final();
         }
-        (code, outcome.outputs)
+        MockRun {
+            code,
+            outputs: outcome.outputs,
+            steps: outcome.model_steps,
+        }
     }))
 }
 

@@ -166,8 +166,9 @@ fn unrun_here(calls: &[Call]) -> String {
 }
 
 /// The tasks of `wf` that still carry the core's source-only hold and name only concrete `mcp:`
-/// tools: an `invoke:` of one, or an agent without skills whose `mcp:` tools are all concrete
-/// or a server's glob. A child workflow, a skill or a templated tool name keeps its hold.
+/// tools: an `invoke:` of one, or an agent without skills whose entries outside `nika:` are all
+/// concrete `mcp:` tools or a server's glob. A child workflow, a skill, a templated tool name or
+/// an entry that may reach a server without naming one (`*:*/*`) keeps its hold.
 fn held_steps(out: &CompileOutcome, wf: &RawWorkflow) -> Vec<(String, Vec<Call>)> {
     let held = |id: &str| {
         (out.diagnostics.iter()).any(|d| {
@@ -187,7 +188,7 @@ fn held_steps(out: &CompileOutcome, wf: &RawWorkflow) -> Vec<(String, Vec<Call>)
                     RawInvokeTarget::Workflow(_) => return None,
                 },
                 RawAction::Agent(agent) if agent.skills.is_empty() => (agent.tools.iter())
-                    .filter(|tool| tool.value.starts_with("mcp:"))
+                    .filter(|tool| !tool.value.starts_with('!') && !tool.value.starts_with("nika:"))
                     .map(|tool| call(&tool.value, None))
                     .collect::<Option<Vec<_>>>()?,
                 _ => return None,

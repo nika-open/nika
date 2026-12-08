@@ -91,6 +91,7 @@ mod retry_safety_tests;
 #[cfg(test)]
 mod run_clock_tests;
 mod run_facts;
+mod samples;
 /// The ONE OS-sandbox selection (ADR-095 Layer 6 · #888) — `pub` because
 /// `nika-mcp`'s spawn confinement rides the same decision (L4→L3).
 mod settle;
@@ -160,6 +161,7 @@ pub use nika_verb_invoke::{
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
+pub use samples::{ModelSteps, SampleBook, SampleRefusal, UnusedSample};
 pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // Descended to `nika-dataflow` at the 15k wall — paths preserved. The three
 // modules keep their historical `crate::{expr,jq,record}` names so every
@@ -205,6 +207,10 @@ pub struct RunOutcome {
     /// reach. Empty when every answer was used and on a run given none. The
     /// verdict never reads it.
     pub unused_answers: BTreeMap<String, AnswerUnused>,
+    /// The run's model steps by what answered them, a sample or the run's model, and the
+    /// samples it did not serve ([`Runtime::with_samples`]). Counted where each step
+    /// answered; no frame carries it.
+    pub model_steps: ModelSteps,
     /// Σ of METERED spend across the run (the same fold the terminal
     /// frame carries) · `None` when nothing was priced — absent is
     /// honest, a `0.0` nobody metered is not.
@@ -240,6 +246,7 @@ impl RunOutcome {
             cache_hits: Vec::new(),
             paused: None,
             unused_answers: BTreeMap::new(),
+            model_steps: ModelSteps::default(),
             total_cost_usd: None,
             priced_calls: 0,
             unpriced_calls: 0,
@@ -323,6 +330,10 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// task=value`): bound as the prompt's `default:` at dispatch (the
     /// answered branch), never part of the task's resume identity.
     prompt_answers: BTreeMap<String, Value>,
+    /// The sample answers `nika test` admitted from a case file, served where a step would
+    /// send its request, and the tally of the run's model steps ([`Self::with_samples`]).
+    /// Empty by default: every step asks its model.
+    samples: SampleBook,
     /// The standing consent this run may use, handed over by the door that
     /// starts it; `None` (the default) asks every gate as before.
     standing: Option<approval::standing::StandingConsent>,
@@ -482,6 +493,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             resumed_by_plan: false,
             pause_on_prompt: false,
             prompt_answers: BTreeMap::new(),
+            samples: SampleBook::default(),
             standing: None,
             model_override: None,
             source_sha256: None,
@@ -894,6 +906,17 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_prompt_answers(mut self, answers: BTreeMap<String, Value>) -> Self {
         self.prompt_answers = answers;
+        self
+    }
+
+    /// Supply the sample answers `nika test` read from a case file, each admitted against this
+    /// workflow's tasks before any task runs ([`SampleBook::admit`]): a step a sample answers
+    /// is served after every check that precedes its send, with no provider call and no usage.
+    /// An `agent:` sample is the loop's final result alone, with no turn played and no tool
+    /// run. A run handed none (the default) asks its model at every step.
+    #[must_use]
+    pub fn with_samples(mut self, samples: SampleBook) -> Self {
+        self.samples = samples;
         self
     }
 
@@ -1338,14 +1361,21 @@ where
             )
             .await?;
         if let Some(outcome) = early {
-            return Ok(outcome);
+            return Ok(self.with_model_steps(wf, outcome));
         }
         let parts = (records, ok, cache_hits);
         let closing = (&run_ledger, sealed);
         let outcome = self
             .close_run(wf, parts, bags, &workflow_name, closing, stamper, sink)
             .await;
-        Ok(outcome)
+        Ok(self.with_model_steps(wf, outcome))
+    }
+
+    /// The outcome with the run's model steps by what answered them, and the samples it did
+    /// not serve (`samples.rs`), read once every task settled.
+    fn with_model_steps(&self, wf: &RawWorkflow, mut outcome: RunOutcome) -> RunOutcome {
+        outcome.model_steps = self.samples.steps(wf, &outcome.records);
+        outcome
     }
 
     /// ADR-158 §4 · a remote MCP server bound to a connection sends its credential on every

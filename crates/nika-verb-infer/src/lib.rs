@@ -74,6 +74,7 @@ use nika_providers::{ProviderRegistry, TransportReport};
 pub use errors::VerbInferError;
 /// The explicit reasoning effort an input may ask (R4 B16), at the path its callers read.
 pub use nika_kernel::ai::provider::ReasoningEffort;
+pub use structured::conforms;
 pub use vision::VisionPart;
 
 /// Default schema-validation retry budget (provider re-calls AFTER the

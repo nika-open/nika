@@ -896,8 +896,7 @@ where
         let mut retries: Vec<RetryStamp> = Vec::new();
         // Outside the timeout-cancellable region — survives the attempt's drop (review F1).
         let agent_buffer = crate::agent_events::BufferingObserver::new();
-        // The `mcp:` call a dropped attempt stopped leaves its name here; the
-        // timeout reads it once the attempt is gone.
+        // The `mcp:` call a dropped attempt stopped leaves its name here, for the timeout to read.
         let stopped = ledger.stopped_slot(&task.id.value).child();
         let seat_stop = HarnessStop::new(); // a seat turn's stop at the timeout (`seat_stop.rs`)
         let mut attempt_marks: Vec<usize> = Vec::new();
@@ -914,6 +913,7 @@ where
                 let mut ctx = self.task_ctx((task, wf), budget, ledger, witness, run_start);
                 ctx.stopped = Some(stopped.clone());
                 ctx.seat_stop = Some(seat_stop.clone());
+                ctx.item = scope.index(); // the fan-out's item (`run_iteration`)
                 // B5 · one answer, one ask: a replay never re-arms an answer already spent.
                 ctx.gate_answer
                     .take_if(|_| agent_buffer.gate_answer_spent());

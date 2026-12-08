@@ -14,8 +14,8 @@
 #   - jq arithmetic · `add` sums the revenue column WITHOUT a model call
 #   - the root human gate · NEP-0002, and WHY it cannot sit anywhere else
 #   - `on_error: recover:` · the labelled stand-in when the untrusted fetch fails
-#   - the always-pattern · `after: {save: terminal}`, so an armed ping fires on
-#     every settled outcome — landed, failed, or declined. It rides `terminal`
+#   - the always-pattern · `after: {save: terminal}`, so an armed ping fires
+#     whether the approved brief landed or failed. It rides `terminal`
 #     and not `unwind` because 03 §unwind makes cleanup failures LOG-ONLY:
 #     an alert that cannot fail loudly is not an alert.
 #
@@ -245,8 +245,9 @@ tasks:
 
   # ── the ping · a TASK, not a cleanup hook ──
   #
-  # `after: {save: terminal}` admits all four settled states, so this fires
-  # whether the brief landed, failed, or was skipped by a « no » at the gate.
+  # `after: {save: terminal}` admits all four settled states, so the edge says
+  # when to look. `go` reads the ANSWER and says whether: the brief landing or
+  # failing pages the founders, a refusal sends nothing.
   # It deliberately does not ride an `unwind` edge: cleanup errors are LOGGED
   # and DO NOT PROPAGATE (03 §unwind · best-effort lane), so a webhook that
   # dies there dies in silence — measured: an unresolved secret in a cleanup
@@ -257,9 +258,10 @@ tasks:
       save: terminal
     with:
       armed: ${{ inputs.alert }}
+      go: ${{ tasks.approve.output }}
       outcome: ${{ tasks.save.status }}   # observe WHAT happened · same pass-set as the after edge
       day: ${{ tasks.stamp.day }}
-    when: ${{ with.armed == true }}       # OFF by default · a rehearsal touches no webhook
+    when: ${{ with.armed == true && with.go == true }}   # OFF by default · a rehearsal touches no webhook
     invoke:
       tool: "nika:notify"
       args:

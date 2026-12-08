@@ -111,7 +111,7 @@ showcase:
   - file: examples/ceo-monday-brief.nika
     name: ceo-monday-brief
     constructs: [extract, local_model, on_error, outputs, secrets, typed_inputs, when, with]
-    sha256_16: c848ab426a0a1050
+    sha256_16: 65f930eb19525973
   - file: examples/ci-failure-triage.nika
     name: ci-failure-triage
     constructs: [fail_fast, for_each, local_model, max_parallel, on_error, outputs, retry, schema, secrets, typed_inputs, when, with]
@@ -171,7 +171,7 @@ showcase:
   - file: examples/incident-war-room.nika
     name: incident-war-room
     constructs: [local_model, on_error, outputs, retry, schema, secrets, typed_inputs, when, with]
-    sha256_16: 21c99e16a95af7eb
+    sha256_16: 23aceea0b1492709
   - file: examples/invoice-chaser.nika
     name: invoice-chaser
     constructs: [local_model, outputs, when, with]
@@ -304,4 +304,4 @@ snippets:
   - file: examples/snippets/use-a-tool.nika
     sha256_16: 1c3ba3787698b765
   - file: examples/snippets/weekly-radar.nika
-    sha256_16: b6e5cae4ca614548
+    sha256_16: 885cd44cefe4d868

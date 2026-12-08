@@ -139,7 +139,7 @@
 //! - **write the assert does not gate** (`assert-quarantine`) — a
 //!   `nika:write`/`nika:edit` that can still finish when a `nika:assert`
 //!   fails: a failed run moves each file such a writer created into
-//!   `.nika/quarantine/<run>/` (see the `quarantine` module). Silent when
+//!   `.nika/quarantine/<run>/` (see `nika_check_analyzer::assert_quarantine`). Silent when
 //!   the assert gates every writer.
 //! - **the model names the verdict** (`infer-as-law`) — an `infer:`
 //!   prompt asks the model to assign a belt / pick a level / score
@@ -1478,6 +1478,13 @@ fn push_silent_literal_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
     }
 }
 
+/// The writes a red `nika:assert` can leave behind; the scan lives in the analysis substrate.
+fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
+    for (task, advice) in nika_check_analyzer::assert_quarantine::scan(wf) {
+        hints.push(hint("assert-quarantine", &task, advice));
+    }
+}
+
 pub(super) fn hint(kind: &'static str, task: &str, advice: String) -> Hint {
     Hint {
         kind,
@@ -1515,14 +1522,12 @@ mod jq_as_map;
 mod jq_read;
 mod jq_status_word;
 mod prompt_answer;
-mod quarantine;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
 use fs_literal_chars::push_fs_literal_chars_hints;
 use invoke::push_invoke_hints;
 use jq_status_word::push_jq_status_word_hints;
-use quarantine::push_assert_quarantine_hint;
 
 #[cfg(test)]
 mod tests;

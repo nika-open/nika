@@ -468,3 +468,40 @@ fn every_call_below_the_root_is_judged_on_its_own_args() {
     assert_eq!(typed.len(), 1, "{:?}", report.composition);
     assert!(typed[0].contains("nope"), "{typed:?}");
 }
+
+/// A file reached by a long route and by a short one is judged to the end of the short one,
+/// whichever the root calls first: the long route stops at the nesting limit.
+#[test]
+fn a_shorter_route_judges_what_the_depth_limit_left_out() {
+    // f1 -> f2 -> … -> f8 -> f9, and f9 alone needs `cat`, which no file above it grants.
+    let file = |path: &str| {
+        let number = path.strip_prefix("f").and_then(|p| p.strip_suffix(".nika"));
+        match number.and_then(|n| n.parse::<usize>().ok()) {
+            Some(9) => Ok("nika: f9\npermits: { exec: [echo, cat] }\ntasks:\n  leaf:\n    exec: { command: [cat, x] }\n".to_owned()),
+            Some(n) => Ok(format!(
+                "nika: f{n}\npermits: {{ exec: [echo] }}\ntasks:\n  next:\n    invoke: {{ workflow: './f{}.nika' }}\n",
+                n + 1
+            )),
+            None => Err(format!("no fixture for {path}")),
+        }
+    };
+    let refused_tasks = |calls: &[(&str, usize)]| {
+        let tasks: Vec<String> = (calls.iter())
+            .map(|(id, n)| format!("  {id}:\n    invoke: {{ workflow: './f{n}.nika' }}\n"))
+            .collect();
+        let root = format!(
+            "nika: f0\npermits: {{ exec: [echo] }}\ntasks:\n{}",
+            tasks.concat()
+        );
+        let workflow = parse(&root, FileId::new(0), ParseMode::Strict).expect("valid root");
+        let report = check_composed(&workflow, "f0.nika", &mut |path| file(path));
+        (report.composition.iter())
+            .map(|finding| (finding.code.to_owned(), finding.task.clone()))
+            .collect::<Vec<_>>()
+    };
+    let near = [("NIKA-COMP-002".to_owned(), "near".to_owned())];
+    assert_eq!(refused_tasks(&[("far", 1)]), [], "past the nesting limit");
+    assert_eq!(refused_tasks(&[("near", 7)]), near);
+    assert_eq!(refused_tasks(&[("far", 1), ("near", 7)]), near);
+    assert_eq!(refused_tasks(&[("near", 7), ("far", 1)]), near);
+}

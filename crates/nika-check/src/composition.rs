@@ -225,7 +225,7 @@ pub(super) fn scan_resolved_with(
         read,
         parsed: BTreeMap::new(),
         file_cap_hit: false,
-        judged: BTreeSet::new(),
+        judged: BTreeMap::new(),
         judged_cap_hit: false,
     };
     for task in &wf.tasks {
@@ -344,9 +344,10 @@ pub(super) struct GraphWalker<'a> {
     read: &'a mut dyn FnMut(&str) -> Result<String, String>,
     parsed: BTreeMap<String, RawWorkflow>,
     file_cap_hit: bool,
-    /// The (call site, composed boundary) pairs judged below the root: a file reached twice with
-    /// the same boundary gets the same answer.
-    judged: BTreeSet<(String, String)>,
+    /// The (call site, composed boundary) pairs judged below the root, each with the smallest
+    /// depth it was judged at: the same pair gets the same answer, except that a route nearer
+    /// the root also judges the calls the depth limit left out.
+    judged: BTreeMap<(String, String), usize>,
     judged_cap_hit: bool,
 }
 
@@ -664,14 +665,15 @@ fn judge_children(
         };
         let site = format!("{child_id}#{}", task.value.id.value);
         let judgment = (site, format!("{composed:?}"));
-        if walker.judged.contains(&judgment) {
+        let before = walker.judged.get(&judgment).copied();
+        if before.is_some_and(|before| before <= depth) {
             continue;
         }
-        if walker.judged.len() >= MAX_JUDGED_CALLS {
+        if before.is_none() && walker.judged.len() >= MAX_JUDGED_CALLS {
             walker.judged_cap_hit = true;
             return;
         }
-        walker.judged.insert(judgment);
+        walker.judged.insert(judgment, depth);
         judge_call(
             &JudgeCtx {
                 at: cx.at,

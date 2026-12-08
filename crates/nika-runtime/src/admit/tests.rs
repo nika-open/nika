@@ -711,8 +711,7 @@ fn a_seated_run_under_a_cap_still_refuses_the_media_it_cannot_afford_or_price() 
 
 /// Seated on a harness, a model the catalog prices is the subscription's to bound too: its API
 /// price is not the run's floor, since the cap meters the priced builtins only. The same file
-/// on a key keeps that floor and refuses. A seat's run used to be refused by the API price of
-/// the very model its seat serves.
+/// on a key keeps that floor and refuses.
 #[test]
 fn a_seated_run_is_not_refused_by_the_api_price_of_its_seated_model() {
     const PRICED: &str = "openai/gpt-4.1-mini";

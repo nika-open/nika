@@ -83,8 +83,22 @@ fn an_unstated_witness_names_no_mechanism() {
     );
 }
 
-/// The map the doctor reads its witnesses from, over the shipped table: the seven seats whose
-/// sign-in is a file and the two whose sign-in is a login command, and no seat it cannot tell.
+/// A seat that needs no account says so, and that it is used only when named.
+#[test]
+fn a_seat_that_needs_no_account_says_so() {
+    let ready = row(SignInWitness::NoAccount, Some(true));
+    assert_eq!(ready.level, Level::Ok, "{}", ready.detail);
+    assert_eq!(
+        ready.detail,
+        "kimi-code — Kimi Code · detected (v1.5) · needs no account · used only when named · \
+         `--access kimi-code`"
+    );
+    assert_eq!(ready.fix, None);
+}
+
+/// The map the doctor reads its witnesses from, over the shipped table: the six seats whose
+/// sign-in is a file, the two whose sign-in is a login command, the one that needs no account,
+/// and no seat it cannot tell.
 /// A row added to the table, or a new auth surface, changes this list on purpose.
 #[test]
 fn the_witness_map_covers_every_shipped_row() {
@@ -106,11 +120,11 @@ fn the_witness_map_covers_every_shipped_row() {
             "gemini-cli",
             "grok-build",
             "kimi-code",
-            "opencode",
             "qwen-code"
         ]
     );
     assert_eq!(of(SignInWitness::LoginCommand), ["claude-code", "codex"]);
+    assert_eq!(of(SignInWitness::NoAccount), ["opencode"]);
     assert_eq!(of(SignInWitness::Unstated), Vec::<&str>::new());
     assert_eq!(map.len(), rows.len(), "one witness per shipped row");
 }

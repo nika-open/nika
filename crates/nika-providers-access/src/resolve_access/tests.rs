@@ -550,6 +550,36 @@ fn a_ready_harness_pin_stamps_every_static_model() {
     assert_eq!(first_ready_harness(&probes), Some("claude-code"));
 }
 
+/// A seat that needs no account (`OpenCode`) is ready once installed, but no default picks it:
+/// it is used only when named. Alone, it leaves `--access harness` refused, with the way to
+/// name it; named, it is admitted; the order of the other seats is unchanged.
+#[test]
+fn a_seat_that_needs_no_account_is_used_only_when_named() {
+    let opencode = harness_probe("opencode", &["opencode"], true);
+    let codex = harness_probe("codex", &["openai"], true);
+    let claude = harness_probe("claude-code", &["anthropic"], true);
+    assert!(!picked_by_default("opencode"));
+    assert!(picked_by_default("codex"));
+    assert_eq!(first_ready_harness(std::slice::from_ref(&opencode)), None);
+    assert_eq!(
+        first_ready_harness(&[opencode.clone(), claude, codex.clone()]),
+        Some("codex"),
+        "G-3 order among the others"
+    );
+    match refuse_pin(["mock/echo"], std::slice::from_ref(&opencode), "harness") {
+        Some(PinRefusal::NoPath { message }) => {
+            assert!(message.contains("OpenCode"), "{message}");
+            assert!(message.contains("`--access opencode`"), "{message}");
+        }
+        other => panic!("OpenCode alone must not satisfy --access harness, got {other:?}"),
+    }
+    assert_eq!(
+        refuse_pin(["mock/echo"], &[opencode.clone(), codex], "harness"),
+        None
+    );
+    assert_eq!(refuse_pin(["mock/echo"], &[opencode], "opencode"), None);
+}
+
 #[test]
 fn a_codex_pin_stamps_requested_model_and_subscription_quota_without_a_price() {
     let probes = vec![harness_probe("codex", &["anthropic"], true)];

@@ -888,6 +888,7 @@ pub nika_types::access::HarnessRuntime::detect_bin: &'static str
 pub nika_types::access::HarnessRuntime::display: &'static str
 pub nika_types::access::HarnessRuntime::id: &'static str
 pub nika_types::access::HarnessRuntime::image_channel: core::option::Option<nika_types::access::SeatImageChannel>
+pub nika_types::access::HarnessRuntime::needs_account: bool
 pub nika_types::access::HarnessRuntime::not_installed: &'static str
 pub nika_types::access::HarnessRuntime::serves_engine_tools: bool
 impl nika_types::access::HarnessRuntime

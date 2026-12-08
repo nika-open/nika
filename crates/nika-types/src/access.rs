@@ -163,6 +163,12 @@ pub struct HarnessRuntime {
     /// `true` only on the seat the engine mounts its tool server on (`claude-code`). Static, so
     /// `check` refuses a draw on any other declared `run.access.via` without reaching the seat.
     pub serves_engine_tools: bool,
+    /// Whether the application needs an account to answer: `false` only on a seat that serves
+    /// models of its own to anyone (`opencode`, measured on `OpenCode` 2.4.4 on 2026-12-08 with an
+    /// empty home and no key). Such a seat is ready once installed, and its free models'
+    /// provider may use what it receives to improve them, so no default ever picks it: it is
+    /// used only when the person names it.
+    pub needs_account: bool,
 }
 
 impl HarnessRuntime {
@@ -175,6 +181,7 @@ impl HarnessRuntime {
         not_installed: "Gemini CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -185,6 +192,7 @@ impl HarnessRuntime {
         not_installed: "Qwen Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -195,6 +203,7 @@ impl HarnessRuntime {
         not_installed: "Kimi Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -205,6 +214,7 @@ impl HarnessRuntime {
         not_installed: "OpenCode is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: false,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -215,6 +225,7 @@ impl HarnessRuntime {
         not_installed: "Codex is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionBytes),
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -225,6 +236,7 @@ impl HarnessRuntime {
         not_installed: "GitHub Copilot CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -235,6 +247,7 @@ impl HarnessRuntime {
         not_installed: "Grok Build is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -245,6 +258,7 @@ impl HarnessRuntime {
         not_installed: "Antigravity is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionFolder),
         serves_engine_tools: false,
+        needs_account: true,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -255,6 +269,7 @@ impl HarnessRuntime {
         not_installed: "Claude Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: true,
+        needs_account: true,
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model

@@ -280,9 +280,15 @@ fn path_from_probe(p: &ProviderProbe) -> AccessPath {
 
 /// The harness seats a run can start on, ordered by the ratified
 /// runtime order (G-3) so two reads never disagree; an id outside the
-/// vocabulary ranks last, codepoint-stable.
+/// vocabulary ranks last, codepoint-stable. A seat that needs no account
+/// is not here: a run starts on it only when the person names it
+/// ([`crate::resolve_access::picked_by_default`]), so no default, ladder
+/// rung or escape line offers it.
 fn harness_ready(seats: &[SeatFact]) -> Vec<String> {
-    let mut ready: Vec<&SeatFact> = seats.iter().filter(|s| s.ready()).collect();
+    let mut ready: Vec<&SeatFact> = seats
+        .iter()
+        .filter(|s| s.ready() && crate::resolve_access::picked_by_default(&s.id))
+        .collect();
     ready.sort_by_key(|s| {
         HarnessRuntime::ALL
             .iter()
@@ -540,6 +546,26 @@ mod tests {
         assert_eq!(both.seats_ready, ["claude-code", "xai"]);
         assert_eq!(both.harness_ready(), ["claude-code"]);
         assert!(both.seat_escape().is_some(), "the pin keeps its tail");
+    }
+
+    /// A seat that needs no account (`OpenCode`) is ready once installed, but no default
+    /// offers it: it is not among the ready seats, so it is never `best`, never the ladder's
+    /// seat rung and never the escape line. Named, it is still a path (`--access opencode`).
+    #[test]
+    fn a_seat_that_needs_no_account_is_never_offered_by_default() {
+        let alone = AccessCensus::from_parts(&[], vec![seat("opencode", true, true, true)]);
+        assert!(alone.seats_ready.is_empty(), "{:?}", alone.seats_ready);
+        assert!(alone.harness_ready().is_empty());
+        assert!(alone.best.is_none());
+        assert_eq!(alone.seat_escape(), None);
+        let beside = AccessCensus::from_parts(
+            &[],
+            vec![
+                seat("opencode", true, true, true),
+                seat("codex", true, true, true),
+            ],
+        );
+        assert_eq!(beside.harness_ready(), ["codex"]);
     }
 
     #[test]

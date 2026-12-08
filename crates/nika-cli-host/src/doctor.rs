@@ -1516,7 +1516,8 @@ fn sign_in_witnesses(
 }
 
 /// What tells the doctor a seat is signed in: the seat's own login command, read from its exit
-/// code, or a sign-in file found under `$HOME`, whose content is never read.
+/// code, or a sign-in file found under `$HOME`, whose content is never read. A seat that needs
+/// no account has nothing to tell: it is ready once installed.
 #[cfg(feature = "access-harness")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SignInWitness {
@@ -1524,6 +1525,8 @@ enum SignInWitness {
     LoginCommand,
     /// A sign-in file was found, or no usable one was; its content is never read.
     HomeFile,
+    /// The seat needs no account: nothing is looked for, and no default picks it.
+    NoAccount,
     /// An auth surface this doctor does not know: its words claim no mechanism.
     Unstated,
 }
@@ -1538,6 +1541,7 @@ impl SignInWitness {
         match auth {
             nika_harness::AuthProbe::HomeFile(_) => Self::HomeFile,
             nika_harness::AuthProbe::Command { .. } => Self::LoginCommand,
+            nika_harness::AuthProbe::NoAccount => Self::NoAccount,
             _ => Self::Unstated,
         }
     }
@@ -1548,13 +1552,14 @@ impl SignInWitness {
             Self::LoginCommand => "its login command reports signed in",
             Self::Unstated => "signed in",
             Self::HomeFile => "its sign-in file is present (never read)",
+            Self::NoAccount => "needs no account · used only when named",
         }
     }
 
     /// The words of a seat that is not signed in.
     const fn signed_out(self) -> &'static str {
         match self {
-            Self::LoginCommand | Self::Unstated => "not signed in",
+            Self::LoginCommand | Self::Unstated | Self::NoAccount => "not signed in",
             Self::HomeFile => "not signed in (no usable sign-in file found)",
         }
     }

@@ -1294,6 +1294,31 @@ tool may already have drawn or billed. Once one is in the attempt's trace,
 no `retry:` replays the task, `on_codes:` included, even when no image
 arrived; the task fails with its own code and the request's frame stays.
 
+## The OpenCode seat
+
+OpenCode needs no account. On 8 December 2026, OpenCode 2.4.4 started with
+an empty home and no key in its environment answered a session on its own
+model (`opencode/big-pickle`, at a cost of 0) and called a tool of an HTTP
+MCP server. So Nika looks for no sign-in on this seat: an installed
+`opencode` (1.18 or later, 2.x included) is ready, and `nika doctor` says it
+"needs no account · used only when named".
+
+- Without an account, OpenCode answers on a free model, whose provider may
+  use what it receives to improve it ([OpenCode's model
+  page](https://opencode.ai/docs/console/models)). So Nika never picks this
+  seat on its own: it runs only when you name it, with `run.access.via:
+  opencode`, `--access opencode` or an `opencode/…` model.
+- `--access harness` and a plan that names no seat skip it. When OpenCode is
+  the only ready seat, `--access harness` is refused and names
+  `--access opencode`. The seat escape line and the readiness ladder of
+  `nika doctor` leave it out too.
+- Signing in to OpenCode, or giving it a provider in its own configuration,
+  adds that account's models to the session. Nika reads neither: the engine
+  passes the seat no key.
+- If OpenCode refuses a session, its own answer decides, as on every seat:
+  a refused account reads as one ([The code of a task that fails on a
+  seat](#the-code-of-a-task-that-fails-on-a-seat)).
+
 ## Reading the trace
 
 Each harness `agent:` task journals the frames below when it settles, after

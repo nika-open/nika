@@ -49,6 +49,11 @@ pub enum AuthProbe {
     /// A presence check under `$HOME` (the harness's account-selection
     /// file) — existence only; the file is never opened.
     HomeFile(&'static str),
+    /// No account to look for: the application answers without one, on models it serves to
+    /// anyone. The installed product is the whole readiness, and the session's own answer is
+    /// the verdict on anything more, as on every seat (a refused account reads `-32000`).
+    /// Nothing is read or run.
+    NoAccount,
 }
 
 /// Stronger metadata-only policy for an auth store directory whose
@@ -193,13 +198,18 @@ fn rows() -> Result<Vec<AdapterRow>, HarnessError> {
             // `agentInfo.name` → `OpenCode`, a `model` config option over every provider it
             // holds. Its auth store is its own (`opencode auth login`); the engine's env floor
             // passes it no key, so a seat runs on what the CLI itself holds.
+            // Measured 2026-12-08 (OpenCode 2.4.4, an empty home, no key in the environment):
+            // `initialize`, `session/new` and a prompt answer, the turn calls a tool of an HTTP
+            // MCP server, and the model is `opencode/big-pickle` at a cost of 0. No account is
+            // needed, and 2.x keeps no sign-in file a presence check could read (its accounts
+            // live in an SQLite store), so the row looks for none.
             adapter: HarnessAdapter::new("opencode", "opencode")?
                 .with_args(vec!["acp".to_owned()])
                 .with_identities(vec!["OpenCode".to_owned()])
                 .with_handshake_probe()
-                .with_version_pin(VersionPin::new((1, 18), 1)),
+                .with_version_pin(VersionPin::new((1, 18), 2)),
             serves: &["opencode"],
-            auth: AuthProbe::HomeFile(".local/share/opencode/auth.json"),
+            auth: AuthProbe::NoAccount,
             directory_auth: None,
             package: "opencode-ai (brew install opencode · npm i -g opencode-ai · https://opencode.ai/docs/acp)",
         },
@@ -666,7 +676,39 @@ mod tests {
                         "{rel} must never name a secret file"
                     );
                 }
+                // Nothing is looked for: no file, no command.
+                AuthProbe::NoAccount => {}
             }
+        }
+    }
+
+    /// `OpenCode` answers with no account (2.4.4, measured 2026-12-08), so its row looks for
+    /// none and admits the 2.x line; the registry and the runtime table say the same about
+    /// which seats need an account, so the probe and the default seat agree.
+    #[test]
+    fn opencode_needs_no_account_and_its_pin_admits_2x() {
+        let rows = registry_with(&no_env).expect("loads");
+        let row = rows
+            .iter()
+            .find(|r| r.adapter.id == "opencode")
+            .expect("opencode ships");
+        assert_eq!(row.auth, AuthProbe::NoAccount);
+        assert_eq!(
+            row.adapter
+                .version_pin
+                .as_ref()
+                .map(|p| (p.min, p.max_major)),
+            Some(((1, 18), 2))
+        );
+        for row in &rows {
+            let runtime = nika_types::access::HarnessRuntime::lookup(&row.adapter.id)
+                .expect("every row is a shipped runtime");
+            assert_eq!(
+                runtime.needs_account,
+                row.auth != AuthProbe::NoAccount,
+                "{}",
+                row.adapter.id
+            );
         }
     }
 }

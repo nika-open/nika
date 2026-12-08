@@ -205,6 +205,7 @@ pub(crate) fn finalize_outputs(
     };
     // An `--answer` the run did not use is said on its terminal frame.
     fields.extend(crate::unused_answers::field(unused));
+    fields.extend(snapshot.standing_fields());
     // The resolved map the run returns rides beside the settlement, bounded,
     // as the journal records a value: opaque bytes by length and digest.
     let journaled = crate::emit_task::journaled_outputs(outputs);
@@ -240,6 +241,7 @@ pub(crate) fn emit_changed(
         ("detail", s(&error.message)),
     ];
     fields.extend(crate::unused_answers::field(unused));
+    fields.extend(snapshot.standing_fields());
     let (state, cause) = (RunState::Failed, RunCause::Refused);
     let settlement = settle_run(records, snapshot, state, cause, Some(error));
     emit_terminal(stamper, sink, &fields, &settlement);
@@ -314,6 +316,7 @@ mod tests {
             budget: None,
             by_source: BTreeMap::new(),
             elapsed: Some(std::time::Duration::from_millis(1500)),
+            standing: None,
         }
     }
 

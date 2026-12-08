@@ -48,6 +48,12 @@ if [ "$(printf '%s' "$what" | wc -c | tr -d ' ')" -gt 64000 ]; then
 Read the [complete changes for ${tag}](https://github.com/${repo}/blob/${tag}/CHANGELOG.md). The full changelog is preserved in this release's source tree; the pull request index follows below."
 fi
 
+# The image is named by its digest. The digest is proven only late in the
+# release run, so the notes carry this slot and finalize-release.sh fills it
+# while the release is still a draft.
+image="ghcr.io/${repo}"
+image_digest='NIKA_IMAGE_DIGEST'
+
 # A prerelease is installed by its version only: Homebrew and the default
 # install script deliver the latest stable release, never this one.
 case "$version" in
@@ -57,14 +63,14 @@ stable release, not this one; pin this version instead:
 
 \`\`\`sh
 curl -LsSf https://nika.sh/install.sh | sh -s -- --version ${version}
-docker run --rm ghcr.io/${repo}:${version} --version
+docker run --rm ${image}:${version}@${image_digest} --version
 \`\`\`"
     ;;
   *)
     install="\`\`\`sh
 brew install nika-open/tap/nika              # macOS · Linux
 curl -LsSf https://nika.sh/install.sh | sh   # script install
-docker run --rm ghcr.io/${repo}:${version} --version
+docker run --rm ${image}:${version}@${image_digest} --version
 \`\`\`"
     ;;
 esac
@@ -78,28 +84,38 @@ ${what}
 
 ${install}
 
-Tarballs below: macOS arm64 / x64 · Linux x64 / arm64, plus \`SHA256SUMS\`.
+Tarballs below: macOS arm64 / x64 · Linux x64 / arm64, with \`SHA256SUMS\` for
+the archives and \`BINARY-SHA256SUMS\` for the \`nika\` executable each one installs.
 
-## Verify: three independent proofs
+## Verify: four independent proofs
 
 \`\`\`sh
-# 1 · checksum: the bytes you hold are the bytes CI hashed
-sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c
+# 1 · release: published immutable, every asset covered by GitHub's release attestation
+gh release verify ${tag} --repo ${repo}
+gh release verify-asset ${tag} nika-<platform>-${version}.tar.gz --repo ${repo}
 
-# 2 · attestation: GitHub-signed build provenance for this exact artifact
+# 2 · build provenance: the archive, the checksum manifests and the installed executable
 gh attestation verify nika-<platform>-${version}.tar.gz --repo ${repo}
+gh attestation verify SHA256SUMS --repo ${repo}
+sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c
+gh attestation verify "\$(command -v nika)" --repo ${repo}
 
 # 3 · SLSA provenance: the intoto asset, verifiable offline
 slsa-verifier verify-artifact nika-<platform>-${version}.tar.gz \\
   --provenance-path multiple.intoto.jsonl \\
   --source-uri github.com/${repo} --source-tag ${tag}
+
+# 4 · container image, named by digest
+gh attestation verify oci://${image}@${image_digest} --repo ${repo}
 \`\`\`
 
 ## Provenance
 
 Built from tag \`${tag}\` by [\`release.yml\`](https://github.com/${repo}/blob/${tag}/.github/workflows/release.yml)
-on GitHub-hosted runners. Provenance is published twice: GitHub's native
-build attestation (proof 2) and the SLSA generator's \`multiple.intoto.jsonl\`
-release asset (proof 3). The release itself is a claim on the
-machine-verified timeline: https://nika.sh/timeline
+on GitHub-hosted runners. This release is immutable: its tag and assets cannot
+change after publication. Provenance is published three ways: GitHub's release
+attestation (proof 1), GitHub's build attestation of the archives, both checksum
+manifests, each executable and the image (proofs 2 and 4), and the SLSA
+generator's \`multiple.intoto.jsonl\` release asset (proof 3). The release itself
+is a claim on the machine-verified timeline: https://nika.sh/timeline
 EOF

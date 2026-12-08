@@ -11,7 +11,7 @@ publish      = false  # Foundation crate — never on crates.io. See feedback_pu
 description  = "Deterministic in-memory test doubles for nika-kernel traits — L0.5"
 
 [package.metadata.cargo-machete]
-ignored = ["proptest", "rstest"]  # dev-deps used in #[cfg(test)] blocks
+ignored = ["proptest"]  # dev-dep used in #[cfg(test)] blocks
 
 [lints]
 workspace = true
@@ -27,5 +27,4 @@ uuid          = { workspace = true }
 
 [dev-dependencies]
 tokio    = { workspace = true, features = ["rt", "macros"] }
-rstest   = { workspace = true }
 proptest = { workspace = true }

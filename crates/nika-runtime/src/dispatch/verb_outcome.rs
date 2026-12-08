@@ -79,6 +79,14 @@ pub(super) fn infer_success(out: InferOutput, access: Option<AccessPlan>) -> Dis
     .with_access(access.map(|lane| lane.with_selection(out.selection)))
 }
 
+/// A model step its case file answered (`nika test` · `samples.rs`): the sample is the value,
+/// as the verb's own success carries it. No provider was called and no lane was ridden, so the
+/// step carries no usage, no spend, no served model and no access. An `agent:` sample is the
+/// loop's final result alone: no turn was played and no tool ran.
+pub(super) fn sample_success(verb: &str, value: Value) -> Dispatched {
+    Dispatched::ok(format!("{verb} · sample"), value, None)
+}
+
 /// The refusal of the lane a task's model rides, judged when the task runs (a model rendered
 /// at dispatch). The pin judge's own number is the task's code, with one exception: a seat
 /// that cannot run the task here (`NIKA-1803`) is a seat failure, so the task fails the spec's

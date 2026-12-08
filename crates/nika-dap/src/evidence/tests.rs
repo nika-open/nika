@@ -605,6 +605,33 @@ fn a_broken_chain_packs_loudly() {
     let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
 }
 
+/// A mid-journal edit under a SEALED journal: the signature still
+/// verifies (it signs the covers, and the seal line's own chain field
+/// is untouched), so `verifies: true` alone read as an intact run is
+/// the lie. `covers_chain` goes false and VERIFY.md says the seal does
+/// not stand (NIK-570).
+#[test]
+fn a_seal_over_a_broken_chain_does_not_stand() {
+    let (pk_box, sk) = keypair();
+    let (raw, _, fp, pk) = sealed_journal_with(&pk_box, &sk);
+    let broken = raw.replace("\"pay\"", "\"paz\"");
+    assert_ne!(broken, raw);
+    let (out, pack) = pack_over("seal-broken", &broken, None, &[(fp, pk)]);
+    assert_eq!(pack["trace"]["chain"], json!("broken"), "{pack}");
+    assert_eq!(pack["seal"]["verifies"], json!(true), "{pack}");
+    assert_eq!(
+        pack["seal"]["covers_chain"],
+        json!(false),
+        "a broken chain under the seal is not covered: {pack}"
+    );
+    let verify_md = std::fs::read_to_string(out.join("VERIFY.md")).expect("VERIFY.md");
+    assert!(
+        verify_md.contains("does NOT stand on this journal"),
+        "{verify_md}"
+    );
+    let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+}
+
 /// The default out dir is `<trace-stem>.evidence/` beside the
 /// journal; an existing dir refuses (evidence is never clobbered).
 #[test]
@@ -636,7 +663,7 @@ fn the_crafted_seal_verifies_through_the_pack() {
     let events = crate::recover::recover_events(&raw, "t")
         .expect("recovers")
         .events;
-    let facts = seal_facts(&events, &raw, &[(fp, pk)]);
+    let facts = seal_facts(&events, &raw, &[(fp, pk)], false);
     assert_eq!(facts.verifies, Some(true));
     assert_eq!(facts.covers_chain, Some(true));
 

@@ -133,6 +133,12 @@ pub struct SecretUse {
     /// it reaches (a provider id · a public host · an MCP tool id) — the
     /// rows the JOURNEY rung warns on.
     pub flows_to: Vec<String>,
+    /// The destinations of `flows_to` the secret reaches only through another
+    /// task's record: a result obtained with it (a keyed fetch's response, a
+    /// program's output), which the check treats as carrying the secret. The
+    /// JOURNEY rung names that result, not the secret, as what goes there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub derived_to: Vec<String>,
     /// The `infer:`/`agent:` tasks whose `model:` it reaches, and the media
     /// builtin calls whose `args.model` it reaches (each in `tasks` too): the
     /// provider receives the route a secret chooses, so each is an
@@ -256,8 +262,11 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
         for name in secrets_named_by(t, &declared) {
             secret_reach.entry(name).or_default();
         }
-        for (name, via) in secrets_reaching(idx, flow) {
+        for (name, via, carried) in secrets_reaching(idx, flow) {
             let reach = secret_reach.entry(name).or_default();
+            if matches!(via, Via::Effect) && !carried {
+                reach.named.insert(id.clone());
+            }
             let tasks = match via {
                 Via::Effect => &mut reach.effects,
                 Via::Route => &mut reach.routes,
@@ -454,7 +463,7 @@ fn collect_agent_tool_effects(
         .map_or(&[][..], |n| n.http.as_slice());
     for tool in &action.tools {
         let name = tool.value.as_str();
-        if name.starts_with("mcp:") {
+        if nika_cap::tool_grant_may_reach_mcp(name) {
             touch("mcp.tool", name.to_owned());
             external.insert(name.to_owned());
             continue;
@@ -573,6 +582,9 @@ fn secrets_named_by(task: &RawTask, declared: &BTreeSet<&str>) -> BTreeSet<Strin
 struct Reach {
     /// The tasks whose effect it reaches.
     effects: BTreeSet<String>,
+    /// The tasks of `effects` whose effect it reaches by name, not only
+    /// through another task's record.
+    named: BTreeSet<String>,
     /// The tasks whose model route it reaches: an `infer:`/`agent:` `model:`,
     /// a media builtin's `args.model`.
     routes: BTreeSet<String>,
@@ -604,18 +616,21 @@ enum Via {
 /// here, a task of the secret's with no destination. These are the facts the
 /// SECRETS verdict reads, so the destinations the journey names and the
 /// verdict cannot disagree: a secret a task binds or iterates over but never
-/// sends reaches nothing. NAMES only — law 13.
-fn secrets_reaching(idx: usize, flow: &FlowFacts) -> impl Iterator<Item = (String, Via)> + '_ {
-    let effects = flow
-        .effect_taints(idx)
-        .map(|trace| (trace.secret.clone(), Via::Effect));
+/// sends reaches nothing. The flag says whether only a record brought the
+/// secret (the most direct chain rides `tasks.<id>.output`). NAMES only — law 13.
+fn secrets_reaching(
+    idx: usize,
+    flow: &FlowFacts,
+) -> impl Iterator<Item = (String, Via, bool)> + '_ {
+    let effects = (flow.effect_taints(idx))
+        .map(|trace| (trace.secret.clone(), Via::Effect, trace.carrier().is_some()));
     let routes = flow.route_taints(idx).map(|(route, trace)| {
         let via = match route {
             Route::Model | Route::ToolModel => Via::Route,
             Route::WorkingDirectory | Route::ToolPath(_) => Via::Effect,
             Route::ImageSave => Via::Path,
         };
-        (trace.secret.clone(), via)
+        (trace.secret.clone(), via, trace.carrier().is_some())
     });
     effects.chain(routes)
 }
@@ -658,6 +673,14 @@ fn secret_uses(
                 .flatten()
                 .cloned()
                 .collect();
+            let named: BTreeSet<&String> = (reach.named.iter())
+                .filter_map(|t| task_external.get(t))
+                .flatten()
+                .collect();
+            let derived_to = (flows_to.iter())
+                .filter(|dest| !named.contains(dest))
+                .cloned()
+                .collect();
             let tasks: BTreeSet<String> = reach
                 .effects
                 .iter()
@@ -677,6 +700,7 @@ fn secret_uses(
                 name,
                 tasks: tasks.into_iter().collect(),
                 flows_to: flows_to.into_iter().collect(),
+                derived_to,
                 routes: reach.routes.into_iter().collect(),
                 consents,
                 pins,

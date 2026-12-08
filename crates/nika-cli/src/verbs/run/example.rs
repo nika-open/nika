@@ -292,7 +292,7 @@ pub fn example(
         // workspace's trace store is not this invocation's to collect.
         true,
         false, // examples are engine-staged content — unsigned-tolerant
-        None,
+        nika_cli_host::lane::RunHostOptions::default().with_door(nika_cli_host::lane::RunDoor::Try),
     );
     // The example's own envelope model — what we suggest overriding when a
     // run fails offline. A parse miss leaves it empty (the infer tip then

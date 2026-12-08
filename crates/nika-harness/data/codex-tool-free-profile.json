@@ -1,0 +1,49 @@
+{
+  "about": "The empty-tools profile of the Codex seat's native infer: route, as src/infer/tool_free.rs holds it: the codex-cli minors it was measured on with the form measured on each, the features it disables and the configuration it overrides. A test pins this file equal to the Rust constants. scripts/codex-seat/ reads it: the daily watch compares the latest codex-cli release with the measured minors, and the probe passes the same arguments to codex exec.",
+  "measured": [
+    { "minor": "0.160", "profile": "flags" },
+    { "minor": "0.162", "profile": "flags" },
+    { "minor": "0.174", "profile": "flags-and-catalog" }
+  ],
+  "disabled_features": [
+    "shell_tool",
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "browser_use",
+    "browser_use_external",
+    "browser_use_full_cdp_access",
+    "computer_use",
+    "in_app_browser",
+    "in_app_local_automation",
+    "image_generation",
+    "view_image",
+    "multi_agent",
+    "multi_agent_v2",
+    "skill_search",
+    "skill_mcp_dependency_install",
+    "tool_suggest",
+    "sleep_tool",
+    "hooks",
+    "goals",
+    "code_mode",
+    "code_mode_only",
+    "code_mode_host",
+    "workspace_dependencies",
+    "tool_call_mcp_elicitation",
+    "memories",
+    "request_permissions_tool",
+    "standalone_web_search",
+    "worktrees",
+    "realtime_conversation"
+  ],
+  "config_overrides": [
+    "web_search=\"disabled\"",
+    "agents.enabled=false",
+    "tools.update_plan.enabled=false",
+    "tools.experimental_request_user_input.enabled=false",
+    "skills.include_instructions=false",
+    "cloud.skills.enabled=false",
+    "mcp_servers={}"
+  ]
+}

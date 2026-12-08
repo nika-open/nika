@@ -91,6 +91,7 @@ mod retry_safety_tests;
 #[cfg(test)]
 mod run_clock_tests;
 mod run_facts;
+mod samples;
 /// The ONE OS-sandbox selection (ADR-095 Layer 6 · #888) — `pub` because
 /// `nika-mcp`'s spawn confinement rides the same decision (L4→L3).
 mod settle;
@@ -160,6 +161,7 @@ pub use nika_verb_invoke::{
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
+pub use samples::{ModelSteps, SampleBook, SampleRefusal, UnusedSample};
 pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // Descended to `nika-dataflow` at the 15k wall — paths preserved. The three
 // modules keep their historical `crate::{expr,jq,record}` names so every
@@ -205,6 +207,10 @@ pub struct RunOutcome {
     /// reach. Empty when every answer was used and on a run given none. The
     /// verdict never reads it.
     pub unused_answers: BTreeMap<String, AnswerUnused>,
+    /// The run's model steps by what answered them, a sample or the run's model, and the
+    /// samples it did not serve ([`Runtime::with_samples`]). Counted where each step
+    /// answered; no frame carries it.
+    pub model_steps: ModelSteps,
     /// Σ of METERED spend across the run (the same fold the terminal
     /// frame carries) · `None` when nothing was priced — absent is
     /// honest, a `0.0` nobody metered is not.
@@ -240,6 +246,7 @@ impl RunOutcome {
             cache_hits: Vec::new(),
             paused: None,
             unused_answers: BTreeMap::new(),
+            model_steps: ModelSteps::default(),
             total_cost_usd: None,
             priced_calls: 0,
             unpriced_calls: 0,
@@ -323,6 +330,10 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// task=value`): bound as the prompt's `default:` at dispatch (the
     /// answered branch), never part of the task's resume identity.
     prompt_answers: BTreeMap<String, Value>,
+    /// The sample answers `nika test` admitted from a case file, served where a step would
+    /// send its request, and the tally of the run's model steps ([`Self::with_samples`]).
+    /// Empty by default: every step asks its model.
+    samples: SampleBook,
     /// The standing consent this run may use, handed over by the door that
     /// starts it; `None` (the default) asks every gate as before.
     standing: Option<approval::standing::StandingConsent>,
@@ -482,6 +493,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             resumed_by_plan: false,
             pause_on_prompt: false,
             prompt_answers: BTreeMap::new(),
+            samples: SampleBook::default(),
             standing: None,
             model_override: None,
             source_sha256: None,
@@ -897,6 +909,17 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self
     }
 
+    /// Supply the sample answers `nika test` read from a case file, each admitted against this
+    /// workflow's tasks before any task runs ([`SampleBook::admit`]): a step a sample answers
+    /// is served after every check that precedes its send, with no provider call and no usage.
+    /// An `agent:` sample is the loop's final result alone, with no turn played and no tool
+    /// run. A run handed none (the default) asks its model at every step.
+    #[must_use]
+    pub fn with_samples(mut self, samples: SampleBook) -> Self {
+        self.samples = samples;
+        self
+    }
+
     /// Hand this run the standing consent it may use (spec 10 §standing
     /// consent): a confirm gate with no supplied answer and no `default:`, in
     /// a run that is not resumed, asks it before pausing, and a record that
@@ -918,6 +941,15 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_paused_approval(self, paused: Option<approval::PausedApproval>) -> Self {
         self.approvals.set_paused(paused);
+        self
+    }
+
+    /// Say that the answer bound to the paused ticket was typed at the terminal ask, after the
+    /// question showed (spec 10, standing consent (a)): its `approval_decided` says
+    /// `answered: terminal`. Only the terminal ask sets it.
+    #[must_use]
+    pub fn with_terminal_answer(self, terminal: bool) -> Self {
+        self.approvals.set_terminal_answer(terminal);
         self
     }
 
@@ -1107,6 +1139,21 @@ where
         )
     }
 
+    /// The ledger's snapshot at the run's end, with what its standing world says then (spec 10,
+    /// standing consent (b)): whether every judged read agreed, and the writes that landed.
+    fn closing_snapshot(&self, run_ledger: &ledger::RunLedger) -> ledger::LedgerSnapshot {
+        let mut snapshot = run_ledger.snapshot_at(self.clock.now());
+        // Only a witnessed run says how its reads and writes met its world: a run held to a
+        // record is never the run another one is granted from.
+        snapshot.standing = (self.config.standing_world.as_ref())
+            .filter(|world| !world.holds_a_record())
+            .map(|world| ledger::StandingEnd {
+                reads_matched: world.reads_matched(),
+                written: world.written(),
+            });
+        snapshot
+    }
+
     /// The prologue emission (extracted under the fn-length law — the
     /// boot section's arg marshalling, one line at the call site).
     fn emit_run_prologue(
@@ -1135,6 +1182,9 @@ where
             self.model_override.as_deref(),
             self.boot_access_fields.clone(),
             self.harness_seat_id.as_deref(),
+            (self.config.standing_admission.as_ref())
+                .map(crate::approval::standing::StandingAdmission::fields)
+                .unwrap_or_default(),
             opening_stamp,
             run_facts,
             stamper,
@@ -1338,14 +1388,21 @@ where
             )
             .await?;
         if let Some(outcome) = early {
-            return Ok(outcome);
+            return Ok(self.with_model_steps(wf, outcome));
         }
         let parts = (records, ok, cache_hits);
         let closing = (&run_ledger, sealed);
         let outcome = self
             .close_run(wf, parts, bags, &workflow_name, closing, stamper, sink)
             .await;
-        Ok(outcome)
+        Ok(self.with_model_steps(wf, outcome))
+    }
+
+    /// The outcome with the run's model steps by what answered them, and the samples it did
+    /// not serve (`samples.rs`), read once every task settled.
+    fn with_model_steps(&self, wf: &RawWorkflow, mut outcome: RunOutcome) -> RunOutcome {
+        outcome.model_steps = self.samples.steps(wf, &outcome.records);
+        outcome
     }
 
     /// ADR-158 §4 · a remote MCP server bound to a connection sends its credential on every
@@ -1434,7 +1491,7 @@ where
         let changed = self.guarded_change(sealed, None).await;
         let mut outputs = resolve_outputs(wf, &records, bags);
         crate::secret::scrub_outputs(&mut outputs, &bags.guarded());
-        let snapshot = run_ledger.snapshot_at(self.clock.now());
+        let snapshot = self.closing_snapshot(run_ledger);
         let unused = unused_answers::of(&self.prompt_answers, wf, &records);
         let (ok, settlement) = settlement::finalize_outputs(
             wf,
@@ -1641,7 +1698,7 @@ where
                 std::mem::take(records),
                 std::mem::take(cache_hits),
                 &self.prompt_answers,
-                &run_ledger.snapshot_at(self.clock.now()),
+                &self.closing_snapshot(run_ledger),
                 (abort::Stop::of(world, cancelled), changed.as_ref()),
                 stamper,
                 sink,
@@ -1665,7 +1722,7 @@ where
         sink: &mut dyn EventSink,
     ) -> RunOutcome {
         let changed = self.guarded_change(sealed, None).await;
-        let snapshot = run_ledger.snapshot_at(self.clock.now());
+        let snapshot = self.closing_snapshot(run_ledger);
         // The task the run paused at asks by pausing: its answer is not an unused one.
         let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
         unused.remove(&p.task);
@@ -1874,6 +1931,7 @@ fn emit_paused(
         notices.push(&mut fields);
     }
     fields.extend(unused_answers::field(unused));
+    fields.extend(snapshot.standing_fields());
     // The settlement so far rides the pause too (ADR-128): the tally and
     // the spend of what ran before the gate, the state `paused`.
     let settlement = settlement::settle_run(

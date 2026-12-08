@@ -3,6 +3,6 @@
   or `**`, and `nika*` or `mcp*` admits no tool. A grant that ends in `**` admits
   every tool under it: `**` admits every tool, `mcp:**` every MCP tool. `mcp:*`
   admits no MCP tool: use `mcp:**` or `mcp:<server>/*`. `mcp:browser*` admits no
-  tool of the `browser` server: use `mcp:browser/*` or `mcp:browser**`. An agent's
+  tool of the `browser` server: use `mcp:browser/*` or `mcp:browser/**`. An agent's
   `tools:` entry fits `permits.tools` only when one grant admits every tool the
   entry may admit.

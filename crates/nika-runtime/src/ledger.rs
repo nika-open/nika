@@ -100,6 +100,40 @@ pub(crate) struct LedgerSnapshot {
     pub by_source: BTreeMap<String, f64>,
     /// The run's elapsed time when known (#1247 · [`RunLedger::snapshot_at`]).
     pub elapsed: Option<std::time::Duration>,
+    /// What a run holding a standing world says at its end (spec 10, standing consent (b)):
+    /// whether every judged read agreed with its admission, and each write that landed with the
+    /// keyed checksum of its bytes (`None`: not judged). `None` = the run holds no standing world.
+    pub standing: Option<StandingEnd>,
+}
+
+/// A standing world's end of run, for the terminal frame.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StandingEnd {
+    pub reads_matched: bool,
+    pub written: Vec<(String, Option<String>)>,
+}
+
+impl LedgerSnapshot {
+    /// The terminal frame's `reads_matched` and `written_paths` (a JSON object, path → keyed
+    /// checksum or `unjudged`), when the run holds a standing world.
+    pub(crate) fn standing_fields(&self) -> Vec<(&'static str, crate::FieldValue)> {
+        let Some(end) = &self.standing else {
+            return Vec::new();
+        };
+        let written: serde_json::Map<String, serde_json::Value> = (end.written.iter())
+            .map(|(path, sum)| {
+                let sum = sum.as_deref().unwrap_or("unjudged");
+                (path.clone(), serde_json::Value::String(sum.to_owned()))
+            })
+            .collect();
+        vec![
+            ("reads_matched", crate::FieldValue::Bool(end.reads_matched)),
+            (
+                "written_paths",
+                crate::FieldValue::String(serde_json::Value::Object(written).to_string()),
+            ),
+        ]
+    }
 }
 
 impl RunLedger {
@@ -303,6 +337,7 @@ impl RunLedger {
             budget: self.budget,
             by_source: inner.by_source.clone(),
             elapsed: None,
+            standing: None,
         }
     }
 

@@ -412,7 +412,8 @@ impl CodexExec {
         let attested = self.probe_identity(control.path()).await?;
         let model = codex_model_arg(&request.requested_model);
         attested.admit_model(model)?;
-        let scratch = tempfile::tempdir().map_err(|e| execution(format!("scratch dir: {e}")))?;
+        let scratch = crate::scratch::private("nika-infer-", None)
+            .map_err(|e| execution(format!("scratch dir: {e}")))?;
         let schema_path = write_schema(scratch.path(), request.schema.as_ref())?;
         self.admit(&self.command.display().to_string())?;
         let mut command = tokio::process::Command::new(&self.command);
@@ -532,16 +533,7 @@ impl Attested {
 /// The directory that holds what a profile hands the seat, open to its
 /// owner alone (0700).
 fn control_dir() -> Result<tempfile::TempDir, InferGradeError> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("nika-codex-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    builder
-        .tempdir()
-        .map_err(|e| execution(format!("control dir: {e}")))
+    crate::scratch::private("nika-codex-", None).map_err(|e| execution(format!("control dir: {e}")))
 }
 
 /// The admitted one-shot adapters: `codex exec --json` (the P4 original) and the CLIs

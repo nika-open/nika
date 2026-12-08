@@ -489,6 +489,59 @@ pub fn nika_builtin::write_origins::WriteOrigins::as_any(&self) -> &(dyn core::a
 impl<T> typenum::type_operators::Same for nika_builtin::write_origins::WriteOrigins
 pub type nika_builtin::write_origins::WriteOrigins::Output = T
 pub const nika_builtin::write_origins::ORIGINAL_COPY_MAX: u64
+#[non_exhaustive] pub enum nika_builtin::InventoryRefused
+pub nika_builtin::InventoryRefused::Reach(alloc::string::String)
+pub nika_builtin::InventoryRefused::TooLarge
+pub nika_builtin::InventoryRefused::TooLarge::over: &'static str
+pub nika_builtin::InventoryRefused::Unreadable
+pub nika_builtin::InventoryRefused::Unreadable::path: alloc::string::String
+pub nika_builtin::InventoryRefused::Unreadable::why: alloc::string::String
+impl core::clone::Clone for nika_builtin::InventoryRefused
+pub fn nika_builtin::InventoryRefused::clone(&self) -> nika_builtin::InventoryRefused
+impl core::cmp::Eq for nika_builtin::InventoryRefused
+impl core::cmp::PartialEq for nika_builtin::InventoryRefused
+pub fn nika_builtin::InventoryRefused::eq(&self, other: &nika_builtin::InventoryRefused) -> bool
+impl core::error::Error for nika_builtin::InventoryRefused
+impl core::fmt::Debug for nika_builtin::InventoryRefused
+pub fn nika_builtin::InventoryRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_builtin::InventoryRefused
+pub fn nika_builtin::InventoryRefused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_builtin::InventoryRefused
+impl<D> owo_colors::OwoColorize for nika_builtin::InventoryRefused
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::InventoryRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::InventoryRefused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::InventoryRefused where U: core::convert::From<T>
+pub fn nika_builtin::InventoryRefused::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::InventoryRefused where U: core::convert::Into<T>
+pub type nika_builtin::InventoryRefused::Error = core::convert::Infallible
+pub fn nika_builtin::InventoryRefused::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::InventoryRefused where U: core::convert::TryFrom<T>
+pub type nika_builtin::InventoryRefused::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::InventoryRefused::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::InventoryRefused where T: core::clone::Clone
+pub type nika_builtin::InventoryRefused::Owned = T
+pub fn nika_builtin::InventoryRefused::clone_into(&self, target: &mut T)
+pub fn nika_builtin::InventoryRefused::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_builtin::InventoryRefused where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_builtin::InventoryRefused where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::InventoryRefused where T: ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::InventoryRefused where T: ?core::marker::Sized
+pub fn nika_builtin::InventoryRefused::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::InventoryRefused where T: core::clone::Clone
+pub unsafe fn nika_builtin::InventoryRefused::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::InventoryRefused
+pub fn nika_builtin::InventoryRefused::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::InventoryRefused where T: core::clone::Clone
+pub fn nika_builtin::InventoryRefused::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::InventoryRefused where T: 'static
+pub fn nika_builtin::InventoryRefused::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::InventoryRefused
+pub type nika_builtin::InventoryRefused::Output = T
 #[non_exhaustive] pub enum nika_builtin::SystemSynth
 pub nika_builtin::SystemSynth::EspeakNg
 pub nika_builtin::SystemSynth::EspeakNg::program: std::path::PathBuf
@@ -846,8 +899,19 @@ impl<T> typenum::type_operators::Same for nika_builtin::image::ImageKeys
 pub type nika_builtin::image::ImageKeys::Output = T
 pub struct nika_builtin::Inventory
 impl nika_builtin::Inventory
+pub fn nika_builtin::Inventory::digest(&self) -> alloc::string::String
+pub fn nika_builtin::Inventory::files(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, u64, alloc::string::String)>
+pub fn nika_builtin::Inventory::folders(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+pub fn nika_builtin::Inventory::walk(root: &std::path::Path, reach: &[alloc::string::String], left_out: nika_builtin::LeftOut<'_>, bounds: nika_builtin::InventoryBounds) -> core::result::Result<Self, nika_builtin::InventoryRefused>
+pub fn nika_builtin::Inventory::without_state(&self, state: &[alloc::string::String]) -> Self
+impl nika_builtin::Inventory
+pub fn nika_builtin::Inventory::from_json(value: &serde_json::value::Value) -> core::option::Option<Self>
+pub fn nika_builtin::Inventory::keyed(&self, key: impl core::ops::function::Fn(&[u8; 32]) -> [u8; 32]) -> Self
+pub fn nika_builtin::Inventory::to_json(&self) -> serde_json::value::Value
+impl nika_builtin::Inventory
 pub fn nika_builtin::Inventory::insert(&mut self, path: impl core::convert::Into<alloc::string::String>, len: u64, sha256: [u8; 32])
 pub fn nika_builtin::Inventory::insert_bytes(&mut self, path: impl core::convert::Into<alloc::string::String>, bytes: &[u8])
+pub fn nika_builtin::Inventory::insert_folder(&mut self, path: impl core::convert::Into<alloc::string::String>)
 pub fn nika_builtin::Inventory::is_empty(&self) -> bool
 pub fn nika_builtin::Inventory::len(&self) -> usize
 pub fn nika_builtin::Inventory::new() -> Self
@@ -886,6 +950,101 @@ impl<T> nika_error::traits::AsAny for nika_builtin::Inventory where T: 'static
 pub fn nika_builtin::Inventory::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::Inventory
 pub type nika_builtin::Inventory::Output = T
+#[non_exhaustive] pub struct nika_builtin::InventoryBounds
+pub nika_builtin::InventoryBounds::bytes: u64
+pub nika_builtin::InventoryBounds::files: usize
+pub nika_builtin::InventoryBounds::visited: usize
+impl nika_builtin::InventoryBounds
+pub const fn nika_builtin::InventoryBounds::new(files: usize, bytes: u64, visited: usize) -> Self
+impl core::clone::Clone for nika_builtin::InventoryBounds
+pub fn nika_builtin::InventoryBounds::clone(&self) -> nika_builtin::InventoryBounds
+impl core::cmp::Eq for nika_builtin::InventoryBounds
+impl core::cmp::PartialEq for nika_builtin::InventoryBounds
+pub fn nika_builtin::InventoryBounds::eq(&self, other: &nika_builtin::InventoryBounds) -> bool
+impl core::default::Default for nika_builtin::InventoryBounds
+pub fn nika_builtin::InventoryBounds::default() -> Self
+impl core::fmt::Debug for nika_builtin::InventoryBounds
+pub fn nika_builtin::InventoryBounds::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_builtin::InventoryBounds
+impl core::marker::StructuralPartialEq for nika_builtin::InventoryBounds
+impl<D> owo_colors::OwoColorize for nika_builtin::InventoryBounds
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::InventoryBounds where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::InventoryBounds::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::InventoryBounds where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::InventoryBounds::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::InventoryBounds where U: core::convert::From<T>
+pub fn nika_builtin::InventoryBounds::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::InventoryBounds where U: core::convert::Into<T>
+pub type nika_builtin::InventoryBounds::Error = core::convert::Infallible
+pub fn nika_builtin::InventoryBounds::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::InventoryBounds where U: core::convert::TryFrom<T>
+pub type nika_builtin::InventoryBounds::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::InventoryBounds::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::InventoryBounds where T: core::clone::Clone
+pub type nika_builtin::InventoryBounds::Owned = T
+pub fn nika_builtin::InventoryBounds::clone_into(&self, target: &mut T)
+pub fn nika_builtin::InventoryBounds::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::InventoryBounds where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::InventoryBounds::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::InventoryBounds where T: ?core::marker::Sized
+pub fn nika_builtin::InventoryBounds::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::InventoryBounds where T: ?core::marker::Sized
+pub fn nika_builtin::InventoryBounds::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::InventoryBounds where T: core::clone::Clone
+pub unsafe fn nika_builtin::InventoryBounds::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::InventoryBounds
+pub fn nika_builtin::InventoryBounds::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::InventoryBounds where T: core::clone::Clone
+pub fn nika_builtin::InventoryBounds::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::InventoryBounds where T: 'static
+pub fn nika_builtin::InventoryBounds::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_builtin::InventoryBounds where T: core::marker::Copy
+pub fn nika_builtin::InventoryBounds::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> typenum::type_operators::Same for nika_builtin::InventoryBounds
+pub type nika_builtin::InventoryBounds::Output = T
+#[non_exhaustive] pub struct nika_builtin::LeftOut<'a>
+pub nika_builtin::LeftOut::state: &'a [alloc::string::String]
+pub nika_builtin::LeftOut::withheld: &'a [nika_builtin::permits::WithheldFile]
+impl<'a> nika_builtin::LeftOut<'a>
+pub const fn nika_builtin::LeftOut<'a>::new(withheld: &'a [nika_builtin::permits::WithheldFile], state: &'a [alloc::string::String]) -> Self
+impl<'a> core::clone::Clone for nika_builtin::LeftOut<'a>
+pub fn nika_builtin::LeftOut<'a>::clone(&self) -> nika_builtin::LeftOut<'a>
+impl<'a> core::default::Default for nika_builtin::LeftOut<'a>
+pub fn nika_builtin::LeftOut<'a>::default() -> nika_builtin::LeftOut<'a>
+impl<'a> core::fmt::Debug for nika_builtin::LeftOut<'a>
+pub fn nika_builtin::LeftOut<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_builtin::LeftOut<'a>
+impl<D> owo_colors::OwoColorize for nika_builtin::LeftOut<'a>
+impl<T, U> core::convert::Into<U> for nika_builtin::LeftOut<'a> where U: core::convert::From<T>
+pub fn nika_builtin::LeftOut<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::LeftOut<'a> where U: core::convert::Into<T>
+pub type nika_builtin::LeftOut<'a>::Error = core::convert::Infallible
+pub fn nika_builtin::LeftOut<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::LeftOut<'a> where U: core::convert::TryFrom<T>
+pub type nika_builtin::LeftOut<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::LeftOut<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::LeftOut<'a> where T: core::clone::Clone
+pub type nika_builtin::LeftOut<'a>::Owned = T
+pub fn nika_builtin::LeftOut<'a>::clone_into(&self, target: &mut T)
+pub fn nika_builtin::LeftOut<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::LeftOut<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::LeftOut<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::LeftOut<'a> where T: ?core::marker::Sized
+pub fn nika_builtin::LeftOut<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::LeftOut<'a> where T: ?core::marker::Sized
+pub fn nika_builtin::LeftOut<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::LeftOut<'a> where T: core::clone::Clone
+pub unsafe fn nika_builtin::LeftOut<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::LeftOut<'a>
+pub fn nika_builtin::LeftOut<'a>::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::LeftOut<'a> where T: core::clone::Clone
+pub fn nika_builtin::LeftOut<'a>::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::LeftOut<'a> where T: 'static
+pub fn nika_builtin::LeftOut<'a>::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_builtin::LeftOut<'a> where T: core::marker::Copy
+pub fn nika_builtin::LeftOut<'a>::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> typenum::type_operators::Same for nika_builtin::LeftOut<'a>
+pub type nika_builtin::LeftOut<'a>::Output = T
 pub struct nika_builtin::LiveInspect
 impl nika_builtin::live::LiveInspect
 pub fn nika_builtin::live::LiveInspect::new() -> Self
@@ -1102,10 +1261,12 @@ impl nika_builtin::StandingWorld
 pub fn nika_builtin::StandingWorld::changed(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_builtin::StandingWorld::enforce(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
 pub fn nika_builtin::StandingWorld::has_changed(&self) -> bool
+pub fn nika_builtin::StandingWorld::holds_a_record(&self) -> bool
 pub fn nika_builtin::StandingWorld::reads_matched(&self) -> bool
 pub fn nika_builtin::StandingWorld::stop_with(&self, run: nika_types::cancel::CancelCtx)
 pub fn nika_builtin::StandingWorld::try_pass(&self) -> bool
-pub fn nika_builtin::StandingWorld::witness(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
+pub fn nika_builtin::StandingWorld::witness(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, keyer: impl core::ops::function::Fn(&[u8; 32]) -> [u8; 32] + core::marker::Send + core::marker::Sync + 'static) -> core::result::Result<Self, nika_builtin::ReachRefused>
+pub fn nika_builtin::StandingWorld::written(&self) -> alloc::vec::Vec<(alloc::string::String, core::option::Option<alloc::string::String>)>
 impl core::clone::Clone for nika_builtin::StandingWorld
 pub fn nika_builtin::StandingWorld::clone(&self) -> nika_builtin::StandingWorld
 impl core::fmt::Debug for nika_builtin::StandingWorld
@@ -1278,6 +1439,7 @@ impl<T> nika_error::traits::AsAny for nika_builtin::write_origins::WriteOrigins 
 pub fn nika_builtin::write_origins::WriteOrigins::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::write_origins::WriteOrigins
 pub type nika_builtin::write_origins::WriteOrigins::Output = T
+pub const nika_builtin::LISTING_FORMAT: u64
 pub const nika_builtin::NAMESPACE: &str
 pub const nika_builtin::TOOLS_EXPORT_VERSION: u32
 pub trait nika_builtin::Emitter: core::marker::Send + core::marker::Sync

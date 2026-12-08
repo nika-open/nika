@@ -223,8 +223,7 @@ pub(crate) fn read_digest(file: &Path) -> Option<String> {
 pub(crate) fn quant_of(file_name: &str) -> Option<String> {
     let stem = file_name.strip_suffix(".gguf").unwrap_or(file_name);
     stem.split(['-', '.'])
-        .filter(|seg| is_quant_token(seg))
-        .next_back()
+        .rfind(|seg| is_quant_token(seg))
         .map(str::to_uppercase)
 }
 

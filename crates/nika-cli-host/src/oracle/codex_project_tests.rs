@@ -23,7 +23,7 @@ const AGENT: &str = "  look:\n    agent:\n      prompt: \"read it\"\n";
 const TOOLED: &str =
     "  look:\n    agent:\n      prompt: \"read it\"\n      tools: [\"nika:read\"]\n";
 
-/// An `infer:` task: on the Codex seat it takes the native route unless the run says `acp`.
+/// An `infer:` task: on the Codex seat it never opens a session in the run's folder.
 const INFER: &str = "  say:\n    infer:\n      prompt: hi\n";
 
 /// A one-task workflow whose task is `task`, with `run.access: <access>` when there is one.
@@ -74,7 +74,7 @@ fn advice(source: &str, plan: &ExecutionAccessPlan, launch: &Path) -> Option<Str
 /// Whether `said` names the entry `config`, as the seat's refusal names it.
 fn names(said: &str, config: &Path) -> bool {
     said.contains(&format!(
-        "the project configuration `{}` to this session",
+        "move the Codex project configuration `{}` out of the project",
         config.display()
     ))
 }
@@ -94,17 +94,15 @@ fn an_agent_task_on_the_codex_seat_under_a_codex_config_is_named_before_the_run(
     .expect("a hint");
     let opening = format!(
         "a run started here (`{}`) opens its Codex seat sessions in this folder, and each would \
-         be refused before its prompt: Codex would apply the project configuration `{}` to this \
-         session",
+         be refused before its prompt: move the Codex project configuration `{}` out of the \
+         project, or start `nika run` in a directory outside this repository, where the \
+         session then works: Codex would apply that configuration to this session",
         project.display(),
         config.display()
     );
     assert!(said.starts_with(&opening), "{said}");
     assert!(
-        said.ends_with(
-            "no fallback (move the entry out of the project, or start `nika run` in a directory \
-             outside this repository; the session then works in that directory)"
-        ),
+        said.ends_with("no session was opened; no fallback"),
         "{said}"
     );
 }
@@ -118,20 +116,28 @@ fn a_folder_without_a_codex_entry_has_no_hint() {
     assert_eq!(advice(&codex, &unseated(), &project), None);
 }
 
-/// An `infer:` task takes the native route (`codex exec`, in a scratch folder of its own) unless
-/// the run declares `protocol: acp`: only then is it a session the folder's entry concerns.
+/// An `infer:` task never opens a session in the folder a run starts in, whatever its protocol:
+/// the native route (`codex exec`) and the ACP one-shot (`protocol: acp`, or a named profile,
+/// which holds the run to `acp`) each work in a new folder of their own in the temporary
+/// directory. Beside an `agent:` task on the seat, the hint still comes, for the `agent:` task.
 #[test]
-fn an_infer_task_is_concerned_over_acp_only() {
+fn an_infer_task_is_never_concerned_whatever_its_protocol() {
     let room = tempfile::tempdir().unwrap();
     let (project, config) = project_with_codex(room.path());
-    let native = workflow(Some("{ via: codex }"), INFER);
-    assert_eq!(advice(&native, &unseated(), &project), None);
-    let over_acp = workflow(Some("{ via: codex, protocol: acp }"), INFER);
-    let said = advice(&over_acp, &unseated(), &project).expect("a hint");
-    assert!(names(&said, &config), "{said}");
-    // A named profile holds the run to `acp` as well, as the run reads it.
-    let profiled = workflow(Some("{ via: codex, profile: review }"), INFER);
-    let said = advice(&profiled, &unseated(), &project).expect("a hint");
+    for access in [
+        "{ via: codex }",
+        "{ via: codex, protocol: acp }",
+        "{ via: codex, profile: review }",
+    ] {
+        let infer = workflow(Some(access), INFER);
+        assert_eq!(advice(&infer, &unseated(), &project), None, "{access}");
+        assert_eq!(advice(&infer, &pinned("codex"), &project), None, "{access}");
+    }
+    let both = workflow(
+        Some("{ via: codex, protocol: acp }"),
+        &format!("{INFER}{AGENT}"),
+    );
+    let said = advice(&both, &unseated(), &project).expect("a hint");
     assert!(names(&said, &config), "{said}");
 }
 

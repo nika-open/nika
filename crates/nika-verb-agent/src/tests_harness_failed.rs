@@ -235,7 +235,7 @@ fn declared() -> AccessRequirement {
 }
 
 /// The ACP client's words for a lost sign-in.
-const SIGNED_OUT: &str = "the app's sign-in has expired or was revoked";
+const SIGNED_OUT: &str = "the app refused this account: its sign-in has expired or was revoked, or its plan or client is not served";
 
 /// The client's words for a turn claude-agent-acp failed at its turn limit.
 const LIMIT: &str = "the harness reported a limit it reached and does not say which (turns, \

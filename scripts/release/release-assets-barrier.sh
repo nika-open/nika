@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Converge exactly eight assets on one immutable GitHub release identity.
+# Converge exactly the named release assets on one immutable GitHub release
+# identity. The names come from release-payload.py. Assets are uploaded only
+# while the release is a draft; a published release is verified, never written.
 set -euo pipefail
 
 if [ "$#" -lt 6 ]; then
@@ -19,18 +21,13 @@ case "$mode" in stage | verify) ;; *)
   ;;
 esac
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-version="${tag#v}"
 
-expected_names=(
-  "nika-macos-arm64-${version}.tar.gz"
-  "nika-macos-x64-${version}.tar.gz"
-  "nika-linux-arm64-${version}.tar.gz"
-  "nika-linux-x64-${version}.tar.gz"
-  SHA256SUMS
-  multiple.intoto.jsonl
-  "nika-open-nika-check-wasm-${version}.tgz"
-  "nika-open-nika-check-wasm-${version}.tgz.sha256"
-)
+names="$(python3 "$here/release-payload.py" names "$tag")"
+expected_names=()
+while IFS= read -r name; do
+  expected_names+=("$name")
+done <<<"$names"
+expected_count="${#expected_names[@]}"
 
 scratch="$(mktemp -d)"
 trap 'rm -r "$scratch"' EXIT
@@ -47,14 +44,14 @@ for asset in "$@"; do
   basename "$asset" >>"$local_manifest"
 done
 LC_ALL=C sort -o "$local_manifest" "$local_manifest"
-if [ "$(wc -l <"$local_manifest" | tr -d ' ')" -ne 8 ] \
+if [ "$(wc -l <"$local_manifest" | tr -d ' ')" -ne "$expected_count" ] \
   || [ "$(uniq -d "$local_manifest" | wc -l | tr -d ' ')" -ne 0 ]; then
   echo "release assets: REFUSED missing, extra, or duplicate local asset" >&2
   exit 73
 fi
 printf '%s\n' "${expected_names[@]}" | LC_ALL=C sort >"$scratch/expected"
 cmp -s "$scratch/expected" "$local_manifest" || {
-  echo "release assets: REFUSED local allowlist differs from the exact eight names" >&2
+  echo "release assets: REFUSED local allowlist differs from the exact ${expected_count} names" >&2
   diff -u "$scratch/expected" "$local_manifest" >&2 || true
   exit 73
 }
@@ -138,6 +135,13 @@ fi
 
 upload_url=""
 if [ "${#missing[@]}" -ne 0 ]; then
+  release_state="$(bash "$here/read-release-state.sh" \
+    "$repo" "$release_id" "$tag" "$sha")"
+  grep -qx 'draft=true' <<<"$release_state" || {
+    echo "release assets: REFUSED a published release cannot gain an asset" >&2
+    printf 'missing: %s\n' "${missing[@]##*/}" >&2
+    exit 73
+  }
   [ -n "${GH_TOKEN:-}" ] || {
     echo "release assets: GH_TOKEN is mandatory for asset upload" >&2
     exit 77
@@ -195,12 +199,12 @@ for asset in "${missing[@]}"; do
 done
 
 # Accept convergence only after the immutable ID still owns the expected tag
-# and every one of the exact eight asset IDs downloads to the expected bytes.
+# and every one of the exact named asset IDs downloads to the expected bytes.
 assert_identity
 load_inventory
 validate_inventory
-[ "$(wc -l <"$remote_manifest" | tr -d ' ')" = 8 ] || {
-  echo "release assets: final asset count is not 8" >&2
+[ "$(wc -l <"$remote_manifest" | tr -d ' ')" = "$expected_count" ] || {
+  echo "release assets: final asset count is not ${expected_count}" >&2
   exit 73
 }
 for asset in "$@"; do

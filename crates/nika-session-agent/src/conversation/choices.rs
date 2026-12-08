@@ -9,6 +9,7 @@
 //! the proposal does not show is open, no consent saves it. A question a default can stand for
 //! is never asked: the ask door refuses it ([`defaulted`]) and the proposal shows it here.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use nika_compile_fidelity::fidelity::resolution::{Resolution, ResolutionKind};
@@ -49,8 +50,15 @@ const OUTPUT_NOT_ASKED: &str = "an output in the project always has a name you c
                                 to change it, cited in `reopens`; if the request cannot be done \
                                 here, say so and why, and propose nothing";
 
+/// What the author reads when a question of an `ask` waits, through `after`, on a loop of its
+/// questions waiting for each other: it could never be answered, so it is not asked.
+const WAITS_NOT_ASKED: &str = "it waits, through `after`, on questions of this ask that wait for \
+                               each other in a loop, so it could never be answered and is not \
+                               asked: ask first the one the others need, without `after`";
+
 /// Why the ask door does not ask a question, as the same word on every route: the person settled
-/// it, left it to the author, or bound every value it offers; or a default can stand for it.
+/// it, left it to the author, or bound every value it offers; a default can stand for it; or it
+/// waits on a loop of questions of its `ask` waiting for each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NotAsked {
     /// The person settled it.
@@ -65,6 +73,8 @@ pub(super) enum NotAsked {
     Output,
     /// The person dropped it (« annuler »): asked again, it is refused.
     Dropped,
+    /// It waits on a loop of questions of its `ask` waiting for each other: it could never open.
+    Waits,
 }
 
 impl NotAsked {
@@ -77,17 +87,62 @@ impl NotAsked {
             Self::Default => "default",
             Self::Output => "output",
             Self::Dropped => "dropped",
+            Self::Waits => "waits",
         }
     }
 
-    /// The refusal the author reads for the question `key` that a default can stand for.
+    /// The refusal the author reads for the question `key` that a default can stand for, or
+    /// that waits on a loop of questions waiting for each other.
     pub(super) fn refusal(self, key: &str) -> Value {
         let why = match self {
             Self::Output => OUTPUT_NOT_ASKED,
+            Self::Waits => WAITS_NOT_ASKED,
             _ => DEFAULT_NOT_ASKED,
         };
         json!({"key": key, "reason": self.word(), "why": why})
     }
+}
+
+/// The questions one `ask` asks, each waiting only for questions this same call asks.
+/// A key the Session answers itself (settled, dropped, delegated, bound, defaulted), a key no
+/// question of the call carries and the question's own key hold nothing: the question opens
+/// now, since nothing would ever open it later. Then, from the questions open now, a question
+/// can be reached once every question it waits for can. Those left wait, through `after`, on a
+/// loop of questions waiting for each other: none of them is asked, each is refused into
+/// `refused` in the call's order, and the turn never holds a question nobody can answer.
+pub(super) fn waiting_on_asked(
+    asked: Vec<AskedQuestion>,
+    refused: &mut Vec<Value>,
+) -> Vec<AskedQuestion> {
+    let keys: Vec<String> = asked.iter().map(|q| q.key.clone()).collect();
+    let asked: Vec<AskedQuestion> = (asked.into_iter())
+        .map(|question| {
+            let waits = (question.after.iter())
+                .filter(|key| **key != question.key && keys.contains(key))
+                .cloned()
+                .collect();
+            question.after(waits)
+        })
+        .collect();
+    let mut reachable: BTreeSet<String> = (asked.iter())
+        .filter(|q| q.state == AskedState::Open)
+        .map(|q| q.key.clone())
+        .collect();
+    loop {
+        let grown: Vec<String> = (asked.iter())
+            .filter(|q| !reachable.contains(&q.key))
+            .filter(|q| q.after.iter().all(|key| reachable.contains(key)))
+            .map(|q| q.key.clone())
+            .collect();
+        if grown.is_empty() {
+            break;
+        }
+        reachable.extend(grown);
+    }
+    let (kept, waiting): (Vec<AskedQuestion>, Vec<AskedQuestion>) =
+        (asked.into_iter()).partition(|q| reachable.contains(&q.key));
+    refused.extend(waiting.iter().map(|q| NotAsked::Waits.refusal(&q.key)));
+    kept
 }
 
 /// Whether a default can stand for the question `asked`, so the ask door does not ask it: it

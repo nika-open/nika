@@ -37,6 +37,7 @@ pub mod probe;
 mod quote;
 pub mod registry;
 pub mod run_acp;
+mod scratch;
 mod session_folder;
 pub mod spawn;
 pub mod wire;

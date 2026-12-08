@@ -20,6 +20,7 @@ nika-cap    = { path = "../nika-cap", version = "0.126.1" }     # BuiltinEffect 
 nika-vocab  = { path = "../nika-vocab", version = "0.126.1" }   # the project file (traces.keep — the retention ladder's file rung · D-2026-08-11-N5)
 nika-providers = { path = "../nika-providers", version = "0.126.1" }  # the account's observation law (admission::observation_*), read beside its serializer
 nika-runtime = { path = "../nika-runtime", version = "0.126.1" }  # the proof layer (preimage · receipt · semantic hash) — seal canonicalization + the evidence pack's fold
+nika-builtin = { path = "../nika-builtin", version = "0.126.1" }  # the standing consent inventory its sidecars keep (L4→L1.5 downward)
 nika-kernel = { path = "../nika-kernel", version = "0.126.1" }   # the HttpPostDyn seam the anchor's submit rides
 nika-store  = { path = "../nika-store", version = "0.126.1" }    # F-P8 signed memory — the teardown's `covers["memory"]` fold substrate (memory::attend)
 nika-fs     = { path = "../nika-fs", version = "0.126.1" }      # descriptor-rooted cost observation journal + its writer lease (cost_journal · descended from nika-cli-host 2026-09-28)
@@ -29,7 +30,7 @@ sha2        = { workspace = true }                              # the chain prim
 keyring     = { version = "4" }                                 # the run-key custody (OS keychain first)
 minisign    = { version = "0.9", default-features = false }     # the seal + workflow signature primitive (the registry v0.2 voice, shared)
 serde      = { workspace = true }                             # protocol frames (Request derive)
-serde_json = { workspace = true }                             # DAP wire bodies + replay journal parse
+serde_json = { workspace = true, features = ["float_roundtrip"] }  # DAP wire bodies + replay journal parse · float_roundtrip: a standing consent ceiling reads back to the same bits, so its digest recomputes
 thiserror  = { workspace = true }                             # RecoverError — typed, never a bare String (FCI-019)
 url      = { workspace = true }                              # the drift scan's literal-URL host parse (pinned with the SSRF stack)
 # The trust plane, second leg (2026-07-20 · compute descends, render stays):
@@ -42,6 +43,7 @@ cms            = { workspace = true }   # the TSA token's CMS SignedData verific
 p384           = { workspace = true }   # the Sigstore TSA leaf's ECDSA P-384
 jiff           = { workspace = true }   # the sidecar's `anchored_at` RFC 3339 render
 uuid           = { workspace = true }   # the RFC 3161 nonce entropy
+blake3         = { workspace = true }   # standing consent records: the keyed world hash (spec 10 (b))
 nix            = { workspace = true, features = ["fs", "hostname"] }   # the writer's liveness lease (flock) + the host it records (ADR-129)
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -513,3 +513,80 @@ fn a_node_change_is_named() {
         "content is judged apart"
     );
 }
+
+/// The standing consent key is made once, owner-only, and read back unchanged by every later
+/// call: a second `fresh` is never asked. A file that is not 64 hex digits is refused.
+#[test]
+fn the_standing_key_is_made_once_and_kept() {
+    let scratch = Scratch::new("standing-key");
+    let folder = scratch.home().open(&scratch.root()).unwrap();
+    let first = folder.standing_key(|| [7_u8; 32]).unwrap();
+    assert_eq!(first, [7_u8; 32]);
+    let again = folder
+        .standing_key(|| panic!("a key that exists is never made again"))
+        .unwrap();
+    assert_eq!(again, first);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&folder.path().join("standing.key")), 0o600);
+        assert_eq!(mode(folder.path()), 0o700);
+    }
+    std::fs::write(folder.path().join("standing.key"), "not a key\n").unwrap();
+    assert!(matches!(
+        folder.standing_key(|| [1_u8; 32]),
+        Err(LedgerError::Corrupt { .. })
+    ));
+}
+
+/// The operator's copy of the standing consent records reads back as written, owner-only.
+#[test]
+fn the_standing_records_are_read_back_as_written() {
+    let scratch = Scratch::new("standing-records");
+    let folder = scratch.home().open(&scratch.root()).unwrap();
+    assert_eq!(folder.standing::<Body>().unwrap(), None);
+    let mut body = Body::default();
+    body.servers.insert("record".to_owned(), "id".to_owned());
+    let _lock = folder.lock().unwrap();
+    folder.write_standing(&body).unwrap();
+    assert_eq!(folder.standing::<Body>().unwrap(), Some(body));
+    #[cfg(unix)]
+    assert_eq!(mode(&folder.path().join("standing.json")), 0o600);
+}
+
+/// A guard folder or a key another user may read or write is refused: a key someone else could
+/// know binds nothing.
+#[cfg(unix)]
+#[test]
+fn a_shared_folder_or_key_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("standing-shared");
+    let folder = scratch.home().open(&scratch.root()).unwrap();
+    let chmod = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(folder.path(), 0o755);
+    let refused = folder.standing_key(|| [1_u8; 32]).unwrap_err();
+    assert!(refused.to_string().contains("alone"), "{refused}");
+    assert!(
+        !folder.path().join("standing.key").exists(),
+        "no key is made in it"
+    );
+    chmod(folder.path(), 0o700);
+    assert_eq!(folder.standing_key(|| [2_u8; 32]).unwrap(), [2_u8; 32]);
+    chmod(&folder.path().join("standing.key"), 0o644);
+    assert!(matches!(
+        folder.standing_key(|| [3_u8; 32]),
+        Err(LedgerError::Io { .. })
+    ));
+    let mut names: Vec<String> = std::fs::read_dir(folder.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["standing.key"],
+        "the key alone, no spare left behind"
+    );
+}

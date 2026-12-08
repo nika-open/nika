@@ -80,6 +80,14 @@ fi
   echo "release digest: marker is absent" >&2
   exit 44
 }
+# A release gains its marker while it is a draft; a published release is
+# never written here.
+release_state="$(bash "$here/read-release-state.sh" \
+  "$repo" "$release_id" "$tag" "$sha")"
+grep -qx 'draft=true' <<<"$release_state" || {
+  echo "release digest: REFUSED a published release cannot gain a marker" >&2
+  exit 73
+}
 
 cp "$scratch/body" "$scratch/updated"
 if [ -s "$scratch/updated" ]; then

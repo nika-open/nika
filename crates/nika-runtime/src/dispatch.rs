@@ -623,6 +623,10 @@ pub(crate) struct DispatchCtx<'a> {
     /// The stop the task's `timeout:` asks of a seat's turn before it drops the attempt
     /// (`task/seat_stop.rs`); `None` off the attempt loop, where a timeout drops at once.
     pub seat_stop: Option<nika_kernel::ai::harness::HarnessStop>,
+    /// The `for_each` item this attempt serves, by zero-based index, as the fan-out driver's
+    /// iteration scope carries it; `None` off a fan-out. A case file's sample is looked up by
+    /// it (`samples.rs`).
+    pub item: Option<usize>,
 }
 
 impl<'a> DispatchCtx<'a> {
@@ -646,6 +650,7 @@ impl<'a> DispatchCtx<'a> {
             attempt: None,
             stopped: None,
             seat_stop: None,
+            item: None,
         }
     }
 }
@@ -820,6 +825,22 @@ where
             Dispatched::comp_refusal(&format!("{verb} · {seat}"), code, why)
                 .with_retry_forbidden(true),
         )
+    }
+
+    /// The sample `nika test`'s case file gives this attempt's task, its item's under
+    /// `for_each`, counted as served (`samples.rs`): `None` leaves the step to its model.
+    /// Off the attempt loop no task is named, and none is served.
+    fn sampled(&self, ctx: &DispatchCtx<'_>, agent: bool) -> Option<Value> {
+        let (_, _, task) = ctx.attempt?;
+        self.samples.serve(&task.id.value, ctx.item, agent)
+    }
+
+    /// A step the run's model answered, counted for the run's outcome (`samples.rs`).
+    fn model_answered(&self, dispatched: Dispatched) -> Dispatched {
+        if dispatched.result.is_ok() {
+            self.samples.model_answered();
+        }
+        dispatched
     }
 
     async fn dispatch_invoke(
@@ -1144,11 +1165,17 @@ where
             Ok(parts) => parts,
             Err(refused) => return *refused,
         };
+        // A step its case file answers stops here, every check above kept: nothing is sent.
+        if let Some(sample) = self.sampled(ctx, false) {
+            return verb_outcome::sample_success("infer", sample);
+        }
         let input = input.with_requirement(self.requirement());
         #[cfg(feature = "access-harness")]
         if let Some(seat_id) = self.seat_for(&lane_model) {
             return match self.infer.run_on_harness(seat_id, input).await {
-                Ok(out) => verb_outcome::harness_infer_success(seat_id, out, access),
+                Ok(out) => {
+                    self.model_answered(verb_outcome::harness_infer_success(seat_id, out, access))
+                }
                 // The chosen seat failed at the call: a TYPED refusal rides
                 // the frame (the seat · its own witness · the next ready
                 // path · the flag that pins it) and the task fails here —
@@ -1166,7 +1193,7 @@ where
             };
         }
         match self.infer.run(input).await {
-            Ok(out) => verb_outcome::infer_success(out, access),
+            Ok(out) => self.model_answered(verb_outcome::infer_success(out, access)),
             Err(err) => {
                 let split = failed_usage_split(err.spend());
                 let spend = price_failed_spend(err.spend());
@@ -1228,6 +1255,11 @@ where
         if let Some(refused) = refused.await {
             return refused;
         }
+        // A step its case file answers stops here, every check above kept: its final result
+        // alone, no turn played, no tool run.
+        if let Some(sample) = self.sampled(ctx, true) {
+            return verb_outcome::sample_success("agent", sample);
+        }
         let seat = self.seat_for(&lane_model).map(str::to_owned);
         input.native_only = self.access_plan.is_some() && seat.is_none();
         input.requirement = self.requirement().cloned();
@@ -1252,7 +1284,7 @@ where
             .run_observed_at(input, agent_buffer, ctx.run_start)
             .await;
         match ran {
-            Ok(out) => verb_outcome::agent_success(out, access),
+            Ok(out) => self.model_answered(verb_outcome::agent_success(out, access)),
             Err(mut err) => {
                 let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
                 let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
@@ -1393,8 +1425,9 @@ fn render_opt(
         .map_err(RuntimeError::from)
 }
 
-/// `returns:` is the `schema:` lane (spec 09 · NIKA-INFER-002).
-fn task_schema(
+/// `returns:` is the `schema:` lane (spec 09 · NIKA-INFER-002). A case file's sample is judged
+/// against the same schema before any task runs (`samples.rs`).
+pub(crate) fn task_schema(
     schema: Option<&nika_schema::Spanned<Value>>,
     contract: Option<&crate::contract::TaskContract<'_>>,
 ) -> Option<Value> {

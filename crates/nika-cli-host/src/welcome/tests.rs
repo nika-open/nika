@@ -984,8 +984,18 @@ fn glance_counts_workflows_skips_heavy_dirs_and_sees_git() {
 /// that needs no folder (the isolated example).
 #[test]
 fn chat_only_says_so_and_claims_no_workspace() {
-    let mirror = Mirror::collect(None);
+    let mut mirror = Mirror::collect(None);
+    // The binary's line names the folder it runs from, and that name is the person's: a build
+    // folder called `…-workflows-…` once failed this test on a correct render. Such a path is
+    // pinned here, and the claims are read without the lines that name a binary.
+    mirror.identity.path = Ok(std::path::PathBuf::from(
+        "/build/target-workflows-agents/debug/nika",
+    ));
     let body = mirror.render_body(plain());
+    assert!(
+        body.contains("target-workflows-agents"),
+        "the binary's line names the pinned path:\n{body}"
+    );
     assert!(
         body.contains("chat only — no reliable project detected"),
         "chat-only says so:\n{body}"
@@ -994,8 +1004,9 @@ fn chat_only_says_so_and_claims_no_workspace() {
         !body.contains("  workspace"),
         "no workspace row in chat-only:\n{body}"
     );
+    let claims = without_binary_lines(&mirror, &body);
     assert!(
-        !body.contains("workflows") && !body.contains("agents"),
+        !claims.contains("workflows") && !claims.contains("agents"),
         "no workspace inventory claim in chat-only:\n{body}"
     );
     let next = mirror.next(None);
@@ -1010,6 +1021,20 @@ fn chat_only_says_so_and_claims_no_workspace() {
         !json.to_string().contains("\"workspace\""),
         "no workspace projection in chat-only: {json}"
     );
+}
+
+/// `body` without the lines that name a binary's path (the binary's own line and its notice):
+/// a path belongs to the person, and a word in it claims nothing about a workspace.
+fn without_binary_lines(mirror: &Mirror, body: &str) -> String {
+    let view = machine_view(&mirror.probe, mirror.counts, Some(&mirror.identity));
+    let named: Vec<String> = [view.binary, view.binary_notice]
+        .into_iter()
+        .flatten()
+        .collect();
+    body.lines()
+        .filter(|line| !named.iter().any(|said| line.ends_with(said.as_str())))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// P0-14 binary-side (W2): a candidate sitting in a SUBDIR resolves

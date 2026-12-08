@@ -1749,3 +1749,33 @@ async fn a_child_that_finds_the_world_changed_stops_its_caller() -> TestResult<(
     );
     Ok(())
 }
+
+/// The root a standing consent witness is taken at is the one the file builtins resolve
+/// against: the current directory for a local run, even when the workflow lives elsewhere,
+/// and the project for a service.
+#[test]
+fn the_sandbox_root_is_where_the_file_builtins_resolve() -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(
+        directory.path().join("w.nika"),
+        "nika: w\nmodel: mock/echo\ntasks:\n  say:\n    infer: { prompt: hi }\n",
+    )?;
+    let project = OwnedDir::open(directory.path())?;
+    let service = nika_execution::ExecutionService::default();
+    let local =
+        service.begin(service.admit_with_model_override(&project, Path::new("w.nika"), None)?);
+    let driver = ServiceExecutionDriver::for_local_interface(local.context(), directory.path())
+        .ok_or("admitted context lost its root")?;
+    assert_eq!(driver.sandbox_root(), std::env::current_dir()?);
+    assert_ne!(
+        driver.sandbox_root(),
+        directory.path(),
+        "not the workflow's folder"
+    );
+    let served =
+        service.begin(service.admit_with_model_override(&project, Path::new("w.nika"), None)?);
+    let driver = ServiceExecutionDriver::new(served.context(), directory.path())
+        .ok_or("admitted context lost its root")?;
+    assert_eq!(driver.sandbox_root(), directory.path());
+    Ok(())
+}

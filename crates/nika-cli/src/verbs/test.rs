@@ -25,16 +25,31 @@
 //! case's inputs through the same door `run --var` uses — one workflow,
 //! N cases, N goldens. `--var` without `--case` is refused: a case is a
 //! file, and a golden needs its name.
+//!
+//! A CASE FILE: `<file>.case.json`, or `<file>.<name>.case.json`
+//! under `--case`, named by the same stem as the golden, gives a model step
+//! a SAMPLE answer in place of the mock's, so a branch the mock default
+//! never takes is rehearsed offline. It is data, never a program
+//! (`nika_runtime::SampleBook`): every sample is judged against its task
+//! before any task runs, and a refusal exits 2, as a dirty check does. No
+//! case file: the run is unchanged. The second line of every verdict says
+//! what was simulated, counted from the run's outcome: the model steps
+//! samples answered and the ones the mock default answered.
 
 // Like `run`, the verb owns its streams (verdict/diff on stdout ·
 // diagnostics on stderr) — the same sanctioned exemption.
 #![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
+
+mod samples;
+#[cfg(test)]
+mod samples_tests;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use super::run::MockRun;
 use crate::Theme;
 use crate::display::theme::Role;
 use crate::verbs::exit;
@@ -65,11 +80,11 @@ fn capture_answered_outputs(
     wf: &nika_schema::raw::RawWorkflow,
     report: &nika_check::CheckReport,
     skills: std::collections::BTreeMap<String, String>,
-    answer: &[String],
+    (answer, samples): (&[String], nika_runtime::SampleBook),
     (inputs, facts): (super::run::inputs::ValidatedInputs, nika_runtime::RunFacts),
     theme: Theme,
     withheld: &nika_runtime::connections::WithheldStores,
-) -> Result<(u8, std::collections::BTreeMap<String, Value>), u8> {
+) -> Result<MockRun, u8> {
     let answers = nika_dap::resume::parse_answers(answer, wf).map_err(|message| {
         eprintln!("nika test: environment: {message}");
         exit::ENV
@@ -91,7 +106,14 @@ fn capture_answered_outputs(
         }
     }
     super::run::capture_mock_outputs_with_answers(
-        wf, report, skills, answers, inputs, facts, theme, withheld,
+        wf,
+        report,
+        skills,
+        (answers, samples),
+        inputs,
+        facts,
+        theme,
+        withheld,
     )
     .map_err(|message| {
         eprintln!("nika test: environment: {message}");
@@ -128,13 +150,24 @@ fn valid_case_name(case: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
+/// The stem every file of a case is named by: the workflow file itself, or
+/// `<file>.<case>` under `--case` (#1400). The golden and the case file each
+/// add their own suffix to it (no extension surgery), so one rule names both.
+fn case_stem(file: &str, case: Option<&str>) -> String {
+    case.map_or_else(|| file.to_owned(), |c| format!("{file}.{c}"))
+}
+
 /// The golden beside the file — `<file>.golden.json`, or the case's own
 /// `<file>.<case>.golden.json` (#1400).
 fn case_golden_path_of(file: &str, case: Option<&str>) -> String {
-    case.map_or_else(
-        || golden_path_of(file),
-        |c| format!("{file}.{c}.golden.json"),
-    )
+    format!("{}.golden.json", case_stem(file, case))
+}
+
+/// The case file beside the file — `<file>.case.json`, or the
+/// case's own `<file>.<case>.case.json`: the samples that answer its model
+/// steps.
+fn case_file_path_of(file: &str, case: Option<&str>) -> String {
+    format!("{}.case.json", case_stem(file, case))
 }
 
 /// The flags a re-run must repeat, echoed into the teaching lines.
@@ -235,6 +268,11 @@ pub fn run_case_at(
     if let Some(code) = refuse_project_files(file, &wf) {
         return code;
     }
+    // the case file's samples, each judged against its task before any task runs.
+    let samples = match admitted_samples(&case_file_path_of(file, case), &wf) {
+        Ok(samples) => samples,
+        Err(code) => return code,
+    };
 
     // ── The mock run (simulated plane · offline · deterministic) ──────
     let inputs = match bind_inputs(&wf, vars) {
@@ -247,15 +285,39 @@ pub fn run_case_at(
         &wf,
         &report,
         resolved.texts,
-        answer,
+        (answer, samples),
         (inputs, facts),
         theme,
         &withheld,
     );
-    let (code, outputs) = match captured {
-        Ok(pair) => pair,
+    let MockRun {
+        code,
+        outputs,
+        steps,
+    } = match captured {
+        Ok(run) => run,
         Err(code) => return code,
     };
+    let voice = Voice {
+        theme,
+        steps: &steps,
+    };
+    judge_run(file, (code, &outputs), (update, (vars, case)), &voice)
+}
+
+/// The verdict of a run that finished: a failed mock run, then the golden
+/// written (`--update`) or judged. Each sample the run did not serve is
+/// named on stderr first, as `nika run` names an unused `--answer`.
+fn judge_run(
+    file: &str,
+    (code, outputs): (u8, &std::collections::BTreeMap<String, Value>),
+    (update, (vars, case)): (bool, (&[String], Option<&str>)),
+    voice: &Voice<'_>,
+) -> u8 {
+    for line in samples::unused_lines(voice.steps) {
+        eprintln!("nika test: {line}");
+    }
+    let golden_path = case_golden_path_of(file, case);
     if code != exit::OK {
         eprintln!(
             "nika test: the mock run failed (exit {code}) — a golden pins a \
@@ -263,29 +325,66 @@ pub fn run_case_at(
              needs a decision, rerun with `--answer TASK=VALUE`; never add a \
              headless default to a security gate"
         );
+        eprintln!("{}", voice.simulated());
         return code;
     }
 
-    let actual = match serde_json::to_value(&outputs) {
+    let actual = match serde_json::to_value(outputs) {
         Ok(value) => value,
         Err(e) => {
             eprintln!("nika test: environment: cannot serialize outputs: {e}");
             return exit::ENV;
         }
     };
-    let golden_path = case_golden_path_of(file, case);
 
     // ── `--update` — (re)write the golden and stop ───────────────────
     if update {
-        return write_golden(&golden_path, &actual, theme);
+        return write_golden(&golden_path, &actual, voice);
     }
 
     // ── Compare against the golden ───────────────────────────────────
-    judge_against_golden(file, &golden_path, &actual, (vars, case), theme)
+    judge_against_golden(file, &golden_path, &actual, (vars, case), voice)
 }
 
-/// The sibling golden path: the workflow file + `.golden.json` (no
-/// extension surgery — the mapping stays unambiguous for any input name).
+/// How a verdict is spoken: its theme, and what the run simulated, said on
+/// the second line of every verdict.
+struct Voice<'a> {
+    theme: Theme,
+    steps: &'a nika_runtime::ModelSteps,
+}
+
+impl Voice<'_> {
+    /// A verdict's second line: what the run simulated.
+    fn simulated(&self) -> String {
+        let line = samples::simulated_line(self.steps);
+        format!("  {}", self.theme.paint(Role::Dim, &line))
+    }
+}
+
+/// The samples of the case file at `path`, admitted against `wf` before
+/// any task runs: an empty book when there is no case file. A
+/// refusal speaks every reason and exits 2, as a dirty check does; a file
+/// that cannot be read is the environment's.
+fn admitted_samples(
+    path: &str,
+    wf: &nika_schema::raw::RawWorkflow,
+) -> Result<nika_runtime::SampleBook, u8> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(nika_runtime::SampleBook::default());
+        }
+        Err(e) => {
+            eprintln!("nika test: environment: cannot read {path}: {e}");
+            return Err(exit::ENV);
+        }
+    };
+    nika_runtime::SampleBook::admit(&text, wf).map_err(|refusals| {
+        print!("{}", samples::refused_text(path, &refusals));
+        exit::FILE
+    })
+}
+
 /// A run does not carry project files yet (spec 02 §Project files): the mock run of a workflow
 /// that names one is refused before any task, as `nika run` refuses it.
 fn refuse_project_files(file: &str, wf: &nika_schema::raw::RawWorkflow) -> Option<u8> {
@@ -325,14 +424,15 @@ fn judge_against_golden(
     golden_path: &str,
     actual: &Value,
     (vars, case): (&[String], Option<&str>),
-    theme: Theme,
+    voice: &Voice<'_>,
 ) -> u8 {
     let raw = match std::fs::read_to_string(golden_path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let suffix = case_suffix(vars, case);
             print!(
                 "{}",
-                missing_golden_hint(file, golden_path, &case_suffix(vars, case))
+                missing_golden_hint(file, golden_path, &suffix, &voice.simulated())
             );
             return exit::ENV;
         }
@@ -356,6 +456,7 @@ fn judge_against_golden(
     if &expected == actual {
         // The match verdict says WHAT was pinned, not just that it holds:
         // top-level output keys + the canonical document's byte size.
+        let theme = voice.theme;
         let keys = actual.as_object().map_or(0, serde_json::Map::len);
         let bytes = crate::display::shape::fmt_bytes(canonical_json(actual).len());
         let key_word = if keys == 1 { "key" } else { "keys" };
@@ -367,17 +468,14 @@ fn judge_against_golden(
                 &format!("· {}", crate::verbs::linked_path(theme, golden_path)),
             )
         );
+        println!("{}", voice.simulated());
         return exit::OK;
     }
     print!(
         "{}",
-        render_mismatch(file, golden_path, &expected, actual, theme)
+        render_mismatch(file, golden_path, &expected, actual, voice)
     );
     exit::WORKFLOW
-}
-
-fn golden_path_of(file: &str) -> String {
-    format!("{file}.golden.json")
 }
 
 /// Serialize the canonical golden document: pretty 2-space JSON, key-sorted
@@ -389,12 +487,14 @@ fn canonical_json(value: &Value) -> String {
     text
 }
 
-/// Write the golden (the `--update` arm) and report where it landed.
-fn write_golden(golden_path: &str, actual: &Value, theme: Theme) -> u8 {
+/// Write the golden (the `--update` arm) and report where it landed, then
+/// what the run simulated.
+fn write_golden(golden_path: &str, actual: &Value, voice: &Voice<'_>) -> u8 {
     if let Err(e) = std::fs::write(golden_path, canonical_json(actual)) {
         eprintln!("nika test: environment: cannot write {golden_path}: {e}");
         return exit::ENV;
     }
+    let theme = voice.theme;
     println!(
         "{} golden written {}",
         theme.paint(Role::Good, if theme.ascii { "ok" } else { "✔" }),
@@ -403,15 +503,17 @@ fn write_golden(golden_path: &str, actual: &Value, theme: Theme) -> u8 {
             &format!("· {}", crate::verbs::linked_path(theme, golden_path)),
         )
     );
+    println!("{}", voice.simulated());
     println!("  review it once, commit it — `nika test` now guards this workflow");
     exit::OK
 }
 
 /// The no-golden-yet teaching text (exit 3 · the operator asked to compare
-/// against a pin that does not exist — say exactly how to create it).
-fn missing_golden_hint(file: &str, golden_path: &str, suffix: &str) -> String {
+/// against a pin that does not exist — say exactly how to create it), what
+/// the run simulated on its second line.
+fn missing_golden_hint(file: &str, golden_path: &str, suffix: &str, simulated: &str) -> String {
     format!(
-        "nika test · no golden yet for {file}\n\
+        "nika test · no golden yet for {file}\n{simulated}\n\
          \n  the golden pins this workflow's typed `outputs:` under the simulated\n\
          \x20 plane (mock model · effects refused · offline · deterministic) —\n\
          \x20 future runs must match it.\n\
@@ -422,14 +524,16 @@ fn missing_golden_hint(file: &str, golden_path: &str, suffix: &str) -> String {
     )
 }
 
-/// Render the mismatch verdict + the readable per-path diff.
+/// Render the mismatch verdict + what the run simulated + the readable
+/// per-path diff.
 fn render_mismatch(
     file: &str,
     golden_path: &str,
     expected: &Value,
     actual: &Value,
-    theme: Theme,
+    voice: &Voice<'_>,
 ) -> String {
+    let theme = voice.theme;
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -440,6 +544,7 @@ fn render_mismatch(
             &format!("· {}", crate::verbs::linked_path(theme, golden_path)),
         )
     );
+    let _ = writeln!(out, "{}", voice.simulated());
     for line in diff_lines(expected, actual) {
         let _ = writeln!(out, "  {line}");
     }
@@ -525,6 +630,11 @@ mod tests {
         Theme::new(false, true, false)
     }
 
+    /// The sibling golden of a run with no `--case`.
+    fn golden_path_of(file: &str) -> String {
+        case_golden_path_of(file, None)
+    }
+
     /// A deterministic mock workflow with a typed `outputs:` block.
     const GOLDEN_WF: &str = "nika: golden-fixture\nmodel: mock/echo\ntasks:\n  gen:\n    infer: { prompt: \"say hi\" }\noutputs:\n  reply: ${{ tasks.gen.output }}\n";
 
@@ -582,9 +692,14 @@ mod tests {
         let file = wf.to_string_lossy();
         assert_eq!(run(&file, false, plain_theme()), exit::ENV);
         // The hint itself is pure — assert the teaching content directly.
-        let hint = missing_golden_hint(&file, &golden_path_of(&file), "");
+        let hint = missing_golden_hint(&file, &golden_path_of(&file), "", "  simulated · …");
         assert!(hint.contains("--update"), "says HOW: {hint}");
         assert!(hint.contains(".golden.json"), "names the pin: {hint}");
+        assert_eq!(
+            hint.lines().nth(1),
+            Some("  simulated · …"),
+            "what the run simulated is the second line: {hint}"
+        );
     }
 
     /// #1400 — `--var` without `--case` has nowhere to pin: the refusal

@@ -687,6 +687,12 @@ struct Composed {
     standing: Option<crate::approval::standing::StandingConsent>,
     /// The reads the record binds (spec 10 standing consent (b)), when the run holds them.
     world: Option<nika_builtin::StandingWorld>,
+    /// What the opening frame says of the world at admission.
+    admission: Option<crate::approval::standing::StandingAdmission>,
+    /// Whether the answer bound to the paused ticket was typed at the terminal ask.
+    terminal: bool,
+    /// The run's cancel token, when a test stops it.
+    cancel: Option<nika_types::cancel::CancelCtx>,
     resumed_from: Option<String>,
 }
 
@@ -719,6 +725,9 @@ async fn run_composed(
     if let Some(world) = composed.world {
         config = config.with_standing_world(world);
     }
+    if let Some(admission) = composed.admission {
+        config = config.with_standing_admission(admission);
+    }
     let mut runtime = Runtime::new(
         ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
@@ -735,6 +744,7 @@ async fn run_composed(
     .with_prompt_pause(seams.pause)
     .with_prompt_answers(seams.answers)
     .with_paused_approval(seams.paused)
+    .with_terminal_answer(composed.terminal)
     .with_standing(composed.standing)
     .with_resumed_from(composed.resumed_from)
     .with_child_closures(composed.closures);
@@ -743,6 +753,9 @@ async fn run_composed(
     }
     if let Some(runner) = composed.runner {
         runtime = runtime.with_child_runner(runner);
+    }
+    if let Some(cancel) = composed.cancel {
+        runtime = runtime.with_cancel(cancel);
     }
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
@@ -1304,3 +1317,5 @@ fn a_claim_in_any_bound_store_refuses_the_replay() {
 mod binding;
 
 mod standing_gate;
+
+mod standing_witness;

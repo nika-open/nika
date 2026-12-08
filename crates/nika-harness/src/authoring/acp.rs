@@ -23,7 +23,7 @@ fn safe_error(error: &HarnessError) -> String {
     // sign-in is read from the adapter's typed kind, and told in our own words.
     match error {
         HarnessError::Unavailable { reason } if reason == crate::client::SIGN_IN_EXPIRED => {
-            "ACP authoring unavailable: the app's sign-in has expired or was revoked; sign in again in that app, then retry; no fallback".into()
+            "ACP authoring unavailable: the app refused this account (its sign-in has expired or was revoked, or its plan or client is not served); sign in again or check the plan in that app, then retry; no fallback".into()
         }
         HarnessError::Unavailable { .. } => "ACP authoring unavailable: check the installed adapter, version and account; no fallback".into(),
         HarnessError::Refused { .. } => "ACP authoring refused: the audited ACP completion profile, selected model or text-only contract was not satisfied; no answer accepted".into(),
@@ -419,7 +419,7 @@ pub(crate) async fn run(
             "ACP authoring requires an audited completion profile; no answer accepted",
         ));
     };
-    let scratch = tempfile::tempdir().map_err(|_| {
+    let scratch = crate::scratch::private("nika-author-", None).map_err(|_| {
         let message = "ACP authoring cannot create its scratch directory; no answer accepted";
         Failure::told(
             message,

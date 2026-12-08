@@ -2355,6 +2355,7 @@ dependencies = [
  "nika-chart",
  "nika-dataflow",
  "nika-extract",
+ "nika-fs",
  "nika-fx",
  "nika-kernel",
  "nika-types",
@@ -2466,6 +2467,7 @@ name = "nika-dap"
 version = "0.126.1"
 dependencies = [
  "base64 0.23.1",
+ "blake3",
  "bytes",
  "cms",
  "der 0.7.10",
@@ -2473,6 +2475,7 @@ dependencies = [
  "jiff",
  "keyring",
  "minisign",
+ "nika-builtin",
  "nika-cap",
  "nika-check",
  "nika-event",

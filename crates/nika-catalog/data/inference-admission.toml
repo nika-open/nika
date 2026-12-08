@@ -148,14 +148,16 @@ cached_nano_per_token = 75
 
 # OpenAI direct, newer models, standard tier: each row reads the markdown form
 # of its model page (`<page>.md`, byte-stable across two fetches on
-# 2026-10-16, whose bytes both hashes name): price, 1,050,000-token window and
-# 128,000 output cap. A prompt above 272K bills the whole request at a higher
-# rate, so each row admits at most 272,000 input tokens at the lower one.
+# 2026-10-16, whose bytes both hashes name; GPT-5.6 Sol's page was read again
+# on 2026-12-07): price, 1,050,000-token window and 128,000 output cap. A
+# prompt above 272K bills the whole request at a higher rate, so each row
+# admits at most 272,000 input tokens at the lower one.
 # `max_completion_tokens` bounds reasoning with the visible output (measured
 # live: a bound of 40 ends at 40 completion tokens, all reasoning, on gpt-5.5
-# and gpt-6-sol). The GPT-6 family bills input written to the prompt cache
-# apart (« Cache writes »); GPT-5.5 and GPT-5.6 list no write rate, so a call
-# that wrote the cache stays unknown there. Each reply names the model itself,
+# and gpt-6-sol). The GPT-6 family and GPT-5.6 Sol, whose page lists the rate
+# since its read of 2026-12-07, bill input written to the prompt cache apart
+# (« Cache writes »); GPT-5.5 lists no write rate, so a call that wrote the
+# cache stays unknown there. Each reply names the model itself,
 # except GPT-5.5, which reports its documented default snapshot. The bare
 # `gpt-5.6` alias answers as `gpt-5.6-sol` and is not admitted apart.
 [[tariffs]]
@@ -188,14 +190,15 @@ endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.c
 source = "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md"
 limits_source = "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md"
 route_source = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
-as_of = "2026-10-16"
-source_sha256 = "5afb8d587e02be517ecf973aeb941cddc8c90cf834037ddc23fb9f74f95296e8"
-limits_sha256 = "5afb8d587e02be517ecf973aeb941cddc8c90cf834037ddc23fb9f74f95296e8"
+as_of = "2026-12-07"
+source_sha256 = "811be9b4d82372f7b16e2bfbcc8e27467f2e24dc33297d67e189f5d45832ab64"
+limits_sha256 = "811be9b4d82372f7b16e2bfbcc8e27467f2e24dc33297d67e189f5d45832ab64"
 context_tokens = 272000
 max_output_tokens = 128000
-input_nano_per_token = 4000
-output_nano_per_token = 20000
-cached_nano_per_token = 400
+input_nano_per_token = 5000
+output_nano_per_token = 30000
+cached_nano_per_token = 500
+cache_write_nano_per_token = 6250
 
 [[tariffs]]
 provider = "openai"

@@ -23,7 +23,9 @@
 //! folder, another letter case) of a held file is judged under its own name and, the record not
 //! holding that name, is a mismatch. Existence probes and listings are judged only inside the
 //! read reach. The paths the run itself wrote (the record's state paths) are never judged; in
-//! witness mode the run's own writes are not tracked yet (they arrive with the run's halt).
+//! witness mode a write that lands with bytes other than the inventory's makes its path the
+//! run's own state for the rest of the run, and a write of the inventory's own bytes leaves it
+//! judged.
 
 #![cfg_attr(
     not(test),
@@ -66,6 +68,21 @@ pub(crate) enum Mode {
     Witness,
 }
 
+/// How a checksum is keyed before a journal holds it (witness only).
+pub(crate) type Keyer = std::sync::Arc<dyn Fn(&[u8; 32]) -> [u8; 32] + Send + Sync>;
+
+/// One path a witness run wrote: the keyed checksum of its bytes at its last landing (`None`:
+/// not judged), and whether it is the run's own state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Landing {
+    pub(crate) checksum: Option<[u8; 32]>,
+    /// The path is the run's own state: its reads are no longer judged.
+    pub(crate) state: bool,
+    /// The path is spelled as the run gave it (it climbs or leaves the root): never a folder
+    /// another path lies under.
+    spelled: bool,
+}
+
 /// One inventoried file: its size and sha256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -101,6 +118,10 @@ pub(crate) struct StandingReads {
     /// latch cancels them all, so no token handed later can disarm an earlier one.
     stop: Mutex<Vec<CancelCtx>>,
     matched: AtomicBool,
+    /// The run's landed writes, in witness only, by path (project-relative, or as the run
+    /// spelled it when it climbs or leaves the root).
+    landed: Mutex<BTreeMap<String, Landing>>,
+    keyer: Option<Keyer>,
 }
 
 impl StandingReads {
@@ -156,7 +177,19 @@ impl StandingReads {
             halt: OnceLock::new(),
             stop: Mutex::new(Vec::new()),
             matched: AtomicBool::new(true),
+            landed: Mutex::new(BTreeMap::new()),
+            keyer: None,
         })
+    }
+
+    /// Hold `folders` too (project-relative): a folder the record holds with no file in it.
+    #[must_use]
+    pub(crate) fn with_folders(mut self, folders: impl IntoIterator<Item = String>) -> Self {
+        for folder in folders {
+            self.folded.insert(folder.to_lowercase());
+            self.dirs.insert(folder);
+        }
+        self
     }
 
     /// Let a gate pass on the record: `true` unless a mismatch already dropped it. A second gate
@@ -211,9 +244,101 @@ impl StandingReads {
         })
     }
 
+    /// Whether a record is in force on these reads, rather than witnessed for a later one.
+    pub(crate) fn enforces(&self) -> bool {
+        self.mode == Mode::Enforce
+    }
+
     /// Whether every judged read so far agreed with the inventory (witness mode).
     pub(crate) fn reads_matched(&self) -> bool {
         self.matched.load(Ordering::Acquire)
+    }
+
+    /// Key the checksums of landed writes with `keyer` (witness only).
+    pub(crate) fn with_keyer(mut self, keyer: Keyer) -> Self {
+        self.keyer = Some(keyer);
+        self
+    }
+
+    /// A write landed at `path` with `bytes` (`None`: its bytes are not known); in witness only.
+    ///
+    /// Bytes equal to the inventory's leave the path judged, and its checksum is the
+    /// inventory's. Other bytes make it the run's own state for the rest of the run. A path that
+    /// was state and lands back on the inventory's bytes is kept unjudged: some of its reads went
+    /// unjudged, so no record may bind it. A path that climbs (`..`) or lies outside the root is
+    /// kept under its spelling, unjudged.
+    pub(crate) fn landed(&self, path: &Path, bytes: Option<&[u8]>) {
+        if self.mode != Mode::Witness {
+            return;
+        }
+        let climbs = path.components().any(|part| part == Component::ParentDir);
+        let Some(rel) = self.rel(path).filter(|rel| !climbs && !rel.is_empty()) else {
+            let spelled = Landing {
+                checksum: None,
+                state: true,
+                spelled: true,
+            };
+            self.landed_lock()
+                .insert(path.to_string_lossy().into_owned(), spelled);
+            return;
+        };
+        let sha: Option<[u8; 32]> = bytes.map(|bytes| Sha256::digest(bytes).into());
+        let held = sha.is_some() && sha == self.files.get(&rel).map(|entry| entry.sha256);
+        let mut landed = self.landed_lock();
+        let was_state = landed.get(&rel).is_some_and(|landing| landing.state);
+        let keyed = sha.and_then(|sha| self.keyer.as_ref().map(|keyer| keyer(&sha)));
+        let landing = match (held, was_state) {
+            (true, false) => Landing {
+                checksum: keyed,
+                state: false,
+                spelled: false,
+            },
+            (true, true) => Landing {
+                checksum: None,
+                state: true,
+                spelled: false,
+            },
+            (false, _) => Landing {
+                checksum: keyed,
+                state: true,
+                spelled: false,
+            },
+        };
+        landed.insert(rel, landing);
+    }
+
+    /// The landed writes, each path with the keyed checksum of its bytes at its last landing
+    /// (`None`: not judged).
+    pub(crate) fn written(&self) -> BTreeMap<String, Option<[u8; 32]>> {
+        (self.landed_lock().iter())
+            .map(|(path, landing)| (path.clone(), landing.checksum))
+            .collect()
+    }
+
+    fn landed_lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Landing>> {
+        self.landed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether `rel` is the run's own state, never judged: a state path, or in witness a landed
+    /// write, or a folder the admission did not hold above one.
+    fn is_state(&self, rel: &str) -> bool {
+        if self.state.contains(rel) {
+            return true;
+        }
+        if self.mode != Mode::Witness || rel.is_empty() {
+            return false;
+        }
+        let landed = self.landed_lock();
+        landed.get(rel).is_some_and(|landing| landing.state)
+            || (!self.dirs.contains(rel)
+                && !self.files.contains_key(rel)
+                && landed.iter().any(|(path, landing)| {
+                    landing.state
+                        && !landing.spelled
+                        && under(path, rel).is_some_and(|tail| !tail.is_empty())
+                }))
     }
 
     /// Whether the record was dropped by a mismatch before any gate passed on it.
@@ -285,6 +410,9 @@ impl StandingReads {
         let Some(rel) = self.judged_path(path) else {
             return Ok(());
         };
+        if is_engine_folder(&rel) {
+            return Ok(());
+        }
         let known = rel.is_empty() || self.files.contains_key(&rel) || self.dirs.contains(&rel);
         if known == exists {
             Ok(())
@@ -303,10 +431,10 @@ impl StandingReads {
         let listed: BTreeSet<String> = entries
             .iter()
             .filter_map(|entry| self.rel(entry).or_else(|| self.rel(&dir.join(entry))))
-            .filter(|rel| !self.state.contains(rel))
+            .filter(|rel| !self.is_state(rel) && !is_engine_folder(rel))
             .collect();
         let held: BTreeSet<String> = (self.files.keys().chain(self.dirs.iter()))
-            .filter(|rel| parent_of(rel) == dir_rel && !self.state.contains(*rel))
+            .filter(|rel| parent_of(rel) == dir_rel && !self.is_state(rel))
             .cloned()
             .collect();
         if listed == held {
@@ -338,12 +466,12 @@ impl StandingReads {
             .iter()
             .filter_map(|m| self.rel(m).or_else(|| self.rel(&root.join(m))))
             .filter(|rel| self.files.contains_key(rel) || !self.dirs.contains(rel))
-            .filter(|rel| !self.state.contains(rel))
+            .filter(|rel| !self.is_state(rel))
             .collect();
         // The walker never enters a hidden directory (a `.`-prefixed name): a held file below one
         // is never a match.
         let held: BTreeSet<String> = (self.files.keys())
-            .filter(|rel| !self.state.contains(*rel))
+            .filter(|rel| !self.is_state(rel))
             .filter(|rel| {
                 under(rel, &root_rel).is_some_and(|tail| {
                     !below_a_hidden_directory(tail) && compiled.is_match(Path::new(tail))
@@ -362,7 +490,7 @@ impl StandingReads {
     /// Every other read is judged, whatever its spelling: it already passed the read boundary.
     fn read_path(&self, path: &Path) -> Option<String> {
         let rel = self.rel(path).unwrap_or_else(|| OUTSIDE.to_owned());
-        (!self.state.contains(&rel)).then_some(rel)
+        (!self.is_state(&rel)).then_some(rel)
     }
 
     /// The project-relative path a PROBE or a listing is judged under, or `None` when it is not
@@ -370,7 +498,7 @@ impl StandingReads {
     /// judged, and is a mismatch: the record binds no file there).
     fn judged_path(&self, path: &Path) -> Option<String> {
         let rel = self.rel(path).unwrap_or_else(|| OUTSIDE.to_owned());
-        if self.state.contains(&rel) {
+        if self.is_state(&rel) {
             return None;
         }
         let reached = rel == OUTSIDE
@@ -439,6 +567,12 @@ impl std::fmt::Debug for StandingReads {
             .field("halted", &self.halt.get().is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// The engine's own folder at the project root: its state, never a part of the world a record
+/// binds. Neither the inventory nor a listing of the root counts it; a read below it is judged.
+pub(crate) fn is_engine_folder(rel: &str) -> bool {
+    rel == ".nika"
 }
 
 /// The name a path outside the root is judged under (never a project-relative path).

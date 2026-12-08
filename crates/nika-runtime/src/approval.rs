@@ -267,6 +267,10 @@ pub(crate) struct ApprovalAttestation {
     /// The standing consent record an allow was taken from: its own
     /// `consent_reused` frame rides beside this one.
     pub standing: Option<standing::StandingHit>,
+    /// Where the bound answer was typed, when known: `terminal` for the answer the terminal
+    /// ask read after showing the question (spec 10, standing consent (a)). Only such an
+    /// answer can be kept as a standing consent.
+    pub answered: Option<&'static str>,
 }
 
 impl ApprovalAttestation {
@@ -297,6 +301,9 @@ impl ApprovalAttestation {
         }
         if let Some(answer) = &self.answer {
             fields.push(("answer", crate::s(answer)));
+        }
+        if let Some(answered) = self.answered {
+            fields.push(("answered", crate::s(answered)));
         }
         fields
     }
@@ -416,6 +423,8 @@ struct BookInner {
     /// once the paused ticket is consumed or expires, so a resumed run is
     /// never taken for a fresh one.
     resumed: bool,
+    /// Whether the answer bound to the paused ticket was typed at the terminal ask.
+    terminal_answer: bool,
 }
 
 /// Per-run approval state shared across concurrent task pipelines.
@@ -500,6 +509,11 @@ impl ApprovalBook {
         let mut inner = self.lock();
         inner.nonce = nonce;
         inner.gated = gated;
+    }
+
+    /// Say that the answer bound to the paused ticket was typed at the terminal ask.
+    pub(crate) fn set_terminal_answer(&self, terminal: bool) {
+        self.lock().terminal_answer = terminal;
     }
 
     /// Inject folded resume authority (`None` for a fresh run).
@@ -671,6 +685,8 @@ impl ApprovalBook {
         } else {
             source
         };
+        // Only an answer bound to the paused ticket can have been typed at the terminal ask.
+        let answered = (source == "resume" && inner.terminal_answer).then_some("terminal");
         Some(ApprovalAttestation {
             task: task.to_owned(),
             mode,
@@ -686,6 +702,7 @@ impl ApprovalBook {
             question,
             answer: Some(answer_text),
             standing: standing.filter(|_| decision == ApprovalDecision::Allow),
+            answered,
         })
     }
 }
@@ -959,6 +976,7 @@ fn refusal(
             question: None,
             answer: None,
             standing: None,
+            answered: None,
         },
     }
 }
@@ -1307,12 +1325,13 @@ where
             (Some(standing), None, false)
                 if mode == "confirm" && task.for_each.is_none() && !self.is_resumed_run() =>
             {
-                // A record applies only while every read so far agreed with its inventory: a
-                // difference before this gate drops it, and the gate asks. Offering the record
-                // to the gate passes it, so a difference found later stops the run.
+                // A record applies only to a run whose reads are held to it, and only while every
+                // read so far agreed with its inventory: a difference before this gate drops it,
+                // and the gate asks. Offering the record to the gate passes it, so a difference
+                // found later stops the run.
                 standing.hit(step, &shown_hash).filter(|_| {
                     (self.config.standing_world.as_ref())
-                        .is_none_or(nika_builtin::StandingWorld::try_pass)
+                        .is_some_and(|world| world.holds_a_record() && world.try_pass())
                 })
             }
             _ => None,

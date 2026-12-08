@@ -710,6 +710,8 @@ impl Conversation {
                 Err(settled) => refused.push(settled),
             }
         }
+        // A question waits only for questions this call asks.
+        let asked = choices::waiting_on_asked(asked, &mut refused);
         let open: Vec<Value> = (asked.iter())
             .map(|q| json!({"key": q.key, "id": q.id.as_str(), "state": q.state}))
             .collect();

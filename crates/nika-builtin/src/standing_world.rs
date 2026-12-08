@@ -11,7 +11,7 @@
 //! it the run's own cancel token ([`StandingWorld::stop_with`]), which the latch cancels so that
 //! the run's seams stop. The embedder's token is never the one handed here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,7 +23,10 @@ use crate::standing_reads::{Entry, Mode, StandingReads};
 /// project-relative path, its size and its sha256.
 #[derive(Clone, Default)]
 pub struct Inventory {
-    files: BTreeMap<String, Entry>,
+    pub(crate) files: BTreeMap<String, Entry>,
+    /// The folders the read reach holds, by project-relative path: a folder the record holds
+    /// with no file in it is still one whose listing must agree.
+    pub(crate) folders: BTreeSet<String>,
 }
 
 impl Inventory {
@@ -41,6 +44,11 @@ impl Inventory {
     /// Hold the file at `path` (project-relative) with the size and sha256 of `bytes`.
     pub fn insert_bytes(&mut self, path: impl Into<String>, bytes: &[u8]) {
         self.files.insert(path.into(), Entry::of(bytes));
+    }
+
+    /// Hold the folder at `path` (project-relative).
+    pub fn insert_folder(&mut self, path: impl Into<String>) {
+        self.folders.insert(path.into());
     }
 
     /// How many files it holds.
@@ -61,6 +69,7 @@ impl std::fmt::Debug for Inventory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inventory")
             .field("files", &self.files.len())
+            .field("folders", &self.folders.len())
             .finish()
     }
 }
@@ -100,11 +109,20 @@ impl StandingWorld {
         inventory: Inventory,
         state: impl IntoIterator<Item = String>,
     ) -> Result<Self, ReachRefused> {
-        Self::build(root, reach, inventory, state, Mode::Enforce)
+        Ok(Self::wrap(Self::reads_of(
+            root,
+            reach,
+            inventory,
+            state,
+            Mode::Enforce,
+        )?))
     }
 
-    /// The reads of a run no record applies to yet: a difference is recorded
-    /// ([`Self::reads_matched`]), never refused.
+    /// The reads of a run no record applies to yet, a record may later be granted from: a
+    /// difference is recorded ([`Self::reads_matched`]), never refused. Its state starts empty:
+    /// each write that lands makes its path the run's own state for every later read, and
+    /// `keyer` keys the checksum of its bytes ([`Self::written`]) the way the inventory a
+    /// journal holds is keyed.
     ///
     /// # Errors
     ///
@@ -113,27 +131,40 @@ impl StandingWorld {
         root: PathBuf,
         reach: &[String],
         inventory: Inventory,
-        state: impl IntoIterator<Item = String>,
+        keyer: impl Fn(&[u8; 32]) -> [u8; 32] + Send + Sync + 'static,
     ) -> Result<Self, ReachRefused> {
-        Self::build(root, reach, inventory, state, Mode::Witness)
+        let reads = Self::reads_of(root, reach, inventory, Vec::new(), Mode::Witness)?;
+        Ok(Self::wrap(reads.with_keyer(Arc::new(keyer))))
     }
 
-    fn build(
+    fn reads_of(
         root: PathBuf,
         reach: &[String],
         inventory: Inventory,
         state: impl IntoIterator<Item = String>,
         mode: Mode,
-    ) -> Result<Self, ReachRefused> {
+    ) -> Result<StandingReads, ReachRefused> {
         let reads =
             StandingReads::new(root, reach, inventory.files, state, mode).map_err(|error| {
                 ReachRefused {
                     reason: error.to_string(),
                 }
             })?;
-        Ok(Self {
+        Ok(reads.with_folders(inventory.folders))
+    }
+
+    fn wrap(reads: StandingReads) -> Self {
+        Self {
             reads: Arc::new(reads),
-        })
+        }
+    }
+
+    /// Whether these reads hold a run to a record ([`Self::enforce`]). A run held to one is
+    /// never the run another record is granted from: the record's state paths are read
+    /// unjudged, so its reads establish no world.
+    #[must_use]
+    pub fn holds_a_record(&self) -> bool {
+        self.reads.enforces()
     }
 
     /// Let a gate pass on the record: `true` unless a read before it already found the world
@@ -161,6 +192,21 @@ impl StandingWorld {
     #[must_use]
     pub fn reads_matched(&self) -> bool {
         self.reads.reads_matched()
+    }
+
+    /// The writes that landed in a witness run, in path order: each path (project-relative,
+    /// or as the run spelled it when it climbs or leaves the root) with the keyed checksum of
+    /// its bytes at its last landing, in hex; `None` for a path that is not judged.
+    #[must_use]
+    pub fn written(&self) -> Vec<(String, Option<String>)> {
+        (self.reads.written().into_iter())
+            .map(|(path, checksum)| {
+                (
+                    path,
+                    checksum.map(|sum| crate::standing_inventory::hex(&sum)),
+                )
+            })
+            .collect()
     }
 
     /// Hand a cancel token (a run's own): the read that finds the world changed after a gate

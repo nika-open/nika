@@ -24,6 +24,8 @@
 use std::sync::Arc;
 
 mod operator;
+/// The operator a run attributes its decisions to: `NIKA_OPERATOR`, else `user@host`.
+pub use operator::identity as operator_identity;
 mod seams;
 mod secret_resolver;
 

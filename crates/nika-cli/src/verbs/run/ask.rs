@@ -65,7 +65,8 @@ pub(super) fn ask(
 ) -> Asked {
     let glyph = theme.glyph(TaskState::Paused, 0);
     let task = &pause.task;
-    let message = pause.message.as_deref().unwrap_or("answer required");
+    let shown = crate::verbs::consent::shown;
+    let message = shown(pause.message.as_deref().unwrap_or("answer required"));
     for _ in 0..3 {
         let shape = match pause.mode.as_str() {
             "confirm" => "  [y/N] ".to_owned(),
@@ -74,7 +75,7 @@ pub(super) fn ask(
                 let mut list = String::new();
                 for (n, choice) in pause.choices.iter().enumerate() {
                     // write! to a String is infallible.
-                    let _ = write!(list, "\n      {} · {choice}", n + 1);
+                    let _ = write!(list, "\n      {} · {}", n + 1, shown(choice));
                 }
                 format!("{list}\n    pick a number or the value: ")
             }
@@ -167,6 +168,15 @@ mod tests {
             assert!(screen.contains("approve · ship?"), "{screen}");
             assert!(screen.contains("[y/N]"), "{screen}");
         }
+    }
+
+    #[test]
+    fn a_question_and_its_choices_print_escaped() {
+        let text = || "a\u{1b}[2Jb".to_owned();
+        let pause = WorkflowPause::new("pick".into(), "choice".into(), Some(text()), vec![text()]);
+        let (_, screen) = run_ask(&pause, "1\n");
+        assert_eq!(screen.matches("a\\u{1b}[2Jb").count(), 2, "{screen}");
+        assert!(!screen.contains('\u{1b}'), "{screen:?}");
     }
 
     #[test]

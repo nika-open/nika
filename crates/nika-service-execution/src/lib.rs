@@ -844,6 +844,16 @@ impl AuthorizedRuntime {
         self
     }
 
+    /// Hand the run the standing consent its gates may pass on (spec 10, standing consent).
+    #[must_use]
+    pub fn with_standing(
+        mut self,
+        standing: Option<nika_runtime::approval::standing::StandingConsent>,
+    ) -> Self {
+        self.runtime = self.runtime.with_standing(standing);
+        self
+    }
+
     /// Say that the answer bound to the paused ticket was typed at the terminal ask.
     #[must_use]
     pub fn with_terminal_answer(mut self, terminal: bool) -> Self {

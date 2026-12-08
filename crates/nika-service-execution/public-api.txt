@@ -1207,6 +1207,7 @@ pub fn nika_service_execution::AuthorizedRuntime::with_resume_plan(self, plan: n
 pub fn nika_service_execution::AuthorizedRuntime::with_resume_unverified(self, unverified: core::option::Option<nika_runtime::resume::ResumeUnverified>) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_resumed_from(self, resumed_from: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_run_facts(self, facts: nika_runtime::run_facts::RunFacts) -> Self
+pub fn nika_service_execution::AuthorizedRuntime::with_standing(self, standing: core::option::Option<nika_runtime::approval::standing::StandingConsent>) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_terminal_answer(self, terminal: bool) -> Self
 pub fn nika_service_execution::AuthorizedRuntime::with_var_overrides(self, overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 impl core::fmt::Debug for nika_service_execution::AuthorizedRuntime

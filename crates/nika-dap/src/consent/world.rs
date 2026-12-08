@@ -165,6 +165,19 @@ pub fn world_hash(key: &[u8; 32], static_digest: &str, inventory_digest: &str) -
     keyed(key, listing.text.as_bytes())
 }
 
+/// The world hash a record binds: the static members and the keyed inventory, the files
+/// `state` names left out. The grant and the run that reuses its record both hash through here.
+#[must_use]
+pub fn bound_world(
+    key: &[u8; 32],
+    static_digest: &str,
+    keyed_inventory: &nika_builtin::Inventory,
+    state: &[String],
+) -> String {
+    let inventory = keyed_inventory.without_state(state).digest();
+    world_hash(key, static_digest, &inventory)
+}
+
 /// A listing of length-prefixed fields, opened by its version.
 struct Listing {
     text: String,

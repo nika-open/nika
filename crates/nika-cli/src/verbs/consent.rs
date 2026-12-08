@@ -212,6 +212,15 @@ pub(crate) fn grant(
     }
 }
 
+/// Run text as a question or a card prints it: control and format characters written as code
+/// points, and each line after the first behind a bar, so that it reads as the text's own.
+pub(crate) fn shown(text: &str) -> String {
+    let lines: Vec<_> = (text.trim_end().lines())
+        .map(nika_display::render::escape_controls)
+        .collect();
+    lines.join("\n    | ")
+}
+
 /// The most state paths the card names one by one.
 const STATE_SHOWN: usize = 20;
 
@@ -224,10 +233,11 @@ fn card_text(card: &GrantCard, expires_at_ms: Option<u64>) -> String {
     let _ = writeln!(
         text,
         "standing consent · {} · gate `{}`",
-        card.workflow, card.step
+        shown(&card.workflow),
+        card.step
     );
     if let Some(question) = &card.question {
-        let _ = writeln!(text, "  it asked: {question}");
+        let _ = writeln!(text, "  it asked: {}", shown(question));
     }
     let _ = writeln!(text, "  effect level: {}", card.level.said());
     let _ = writeln!(
@@ -242,7 +252,7 @@ fn card_text(card: &GrantCard, expires_at_ms: Option<u64>) -> String {
             "  later runs do not check these files (the run wrote them):"
         );
         for path in card.state_paths.iter().take(STATE_SHOWN) {
-            let _ = writeln!(text, "    {path}");
+            let _ = writeln!(text, "    {}", shown(path));
         }
         let more = card.state_paths.len().saturating_sub(STATE_SHOWN);
         if more > 0 {
@@ -343,16 +353,20 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
         return VerbOutput::ok("no standing consent record".to_owned());
     }
     // A revoked record applies nowhere and was taken back on purpose: it is not listed.
-    let shown: Vec<_> = (listed.into_iter())
+    let kept: Vec<_> = (listed.into_iter())
         .filter(|(_, _, state)| *state != Standing::Revoked)
         .collect();
-    if shown.is_empty() {
+    if kept.is_empty() {
         return VerbOutput::ok("no standing consent record".to_owned());
     }
     let mut text = String::new();
-    for (id, record, state) in shown {
+    for (id, record, state) in kept {
         let state = match state {
+            Standing::Live if ends_soon(&record) => {
+                "live, ends within three days: revoke it, run again and keep the new yes to renew it"
+            }
             Standing::Live => "live",
+            Standing::AheadOfClock => "granted later than the clock says (applies nowhere)",
             Standing::Expired => "expired",
             Standing::CopiesDiffer => "copies differ (applies nowhere)",
             _ => "unknown format (applies nowhere)",
@@ -360,7 +374,7 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
         let _ = writeln!(
             text,
             "{id} · {} · gate `{}` · by {} · {} · ceiling {} USD · expires {} · {state}",
-            record.workflow,
+            shown(&record.workflow),
             record.step,
             record.operator,
             record.effect_level.said(),
@@ -410,7 +424,13 @@ fn duration_ms(text: &str) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(unit_ms)
 }
 
-fn now_ms() -> u64 {
+/// Whether `record` expires within three days.
+fn ends_soon(record: &nika_dap::consent::StandingRecord) -> bool {
+    const SOON_SECONDS: u64 = 3 * 24 * 3600;
+    (record.left_seconds(now_ms())).is_some_and(|left| left < SOON_SECONDS)
+}
+
+pub(crate) fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |since| {
         u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
@@ -433,6 +453,15 @@ mod tests {
                 "{answer:?}"
             );
         }
+    }
+
+    #[test]
+    fn run_text_prints_escaped_and_each_later_line_behind_a_bar() {
+        assert_eq!(shown("ship été?\n"), "ship été?");
+        assert_eq!(
+            shown("go?\u{1b}[8m\n  effect level: reads only\rx"),
+            "go?\\u{1b}[8m\n    |   effect level: reads only\\u{d}x"
+        );
     }
 
     #[test]

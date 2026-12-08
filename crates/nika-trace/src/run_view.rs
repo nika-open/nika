@@ -229,6 +229,8 @@ pub(crate) struct Before {
     pub(crate) total_cost_usd: Option<f64>,
     pub(crate) unpriced_reasons: BTreeSet<String>,
     pub(crate) ceiling_usd: Option<f64>,
+    /// A gate of one of those legs passed on a standing consent record.
+    pub(crate) reused: bool,
 }
 
 /// A failure's detail with its code said once (live gauntlet r04 B14: « NIKA-BUILTIN-JQ-001 ·
@@ -279,6 +281,7 @@ fn before(trace: &Path, resumed_from: Option<&str>) -> Before {
         before.total_cost_usd = summed(before.total_cost_usd, total);
         before.unpriced_reasons.extend(leg.unpriced_reasons);
         before.ceiling_usd = leg.ceiling_usd.or(before.ceiling_usd);
+        before.reused |= leg.approvals.iter().any(|gate| gate.standing.is_some());
         next = leg.resumed_from;
     }
     before
@@ -650,6 +653,14 @@ impl RunFacts {
     pub fn ceiling_left(&self) -> Option<f64> {
         let ceiling = self.ceiling_usd?;
         Some((ceiling - self.spend().2.unwrap_or(0.0)).max(0.0))
+    }
+
+    /// Whether a gate of this run, or of a leg it continues whose journal is still there,
+    /// passed on a standing consent record: what its ceiling leaves then holds the legs after
+    /// it (spec 10, standing consent (f)).
+    #[must_use]
+    pub fn passed_on_a_record(&self) -> bool {
+        self.before.reused || self.approvals.iter().any(|gate| gate.standing.is_some())
     }
 
     /// Whether the person refused one of the run's gates (an approval decided otherwise than

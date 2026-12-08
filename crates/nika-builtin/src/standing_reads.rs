@@ -27,14 +27,6 @@
 //! run's own state for the rest of the run, and a write of the inventory's own bytes leaves it
 //! judged.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the door that holds a record arrives with the record stores"
-    )
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -342,6 +334,7 @@ impl StandingReads {
     }
 
     /// Whether the record was dropped by a mismatch before any gate passed on it.
+    #[cfg(test)]
     pub(crate) fn is_broken(&self) -> bool {
         self.phase.load(Ordering::Acquire) == BROKEN
     }

@@ -99,7 +99,7 @@ pub fn run(fire: &FireArgs) -> VerbOutput {
 fn with_env_file(fire: &FireArgs, env_file: &Path) -> VerbOutput {
     let label = &fire.label;
     let vars = match nika_arm::env_file::read(env_file) {
-        Ok(vars) => vars,
+        Ok(vars) => with_host_markers_kept(vars),
         Err(error) => {
             return VerbOutput::env(format!(
                 "arm fire {label}: {error} · nothing fired (the run's keys live in this file)"
@@ -116,6 +116,14 @@ fn with_env_file(fire: &FireArgs, env_file: &Path) -> VerbOutput {
     VerbOutput::env(format!(
         "arm fire {label}: the beat could not be fired with its env file's variables ({error})"
     ))
+}
+
+/// `vars` without the agent host markers it leaves empty: an env file never takes back a
+/// marker this process carries.
+fn with_host_markers_kept(mut vars: Vec<(String, String)>) -> Vec<(String, String)> {
+    let markers = nika_cli_host::agent_host::AGENT_HOST_MARKERS;
+    vars.retain(|(name, value)| !(value.is_empty() && markers.contains(&name.as_str())));
+    vars
 }
 
 /// Become `nika <args>` with `vars` set: unix `exec`, so the beat fires in this
@@ -272,7 +280,15 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{enter_room, parse_now};
+    use super::{enter_room, parse_now, with_host_markers_kept};
+
+    #[test]
+    fn an_env_file_never_empties_an_agent_host_marker() {
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let vars = vec![pair("CLAUDECODE", ""), pair("CI", "1"), pair("KEY", "")];
+        let kept = vec![pair("CI", "1"), pair("KEY", "")];
+        assert_eq!(with_host_markers_kept(vars), kept);
+    }
 
     #[test]
     fn the_injected_clock_parses_rfc3339_and_refuses_garbage() {

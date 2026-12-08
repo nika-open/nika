@@ -8,7 +8,7 @@
 use std::ffi::OsString;
 
 /// The variables, by host: Claude Code, Codex, Gemini CLI, `OpenCode`, GitHub Copilot CLI,
-/// Cline, and Cursor (which also sets `CI`).
+/// Cline, and Cursor (which also sets `CI`); and the one Nika sets for the seats it drives.
 pub const AGENT_HOST_MARKERS: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -22,6 +22,7 @@ pub const AGENT_HOST_MARKERS: &[&str] = &[
     "CLINE_ACTIVE",
     "CURSOR_AGENT",
     "CI",
+    "NIKA_SEAT",
 ];
 
 /// The first marker this process's environment sets to a non-empty value.
@@ -64,5 +65,12 @@ mod tests {
             agent_host_marker_in(env(&[("HOME", "/h"), ("CODEX_THREAD_ID", "t")])),
             Some("CODEX_THREAD_ID")
         );
+    }
+
+    /// The marker Nika sets in a seat's environment is one of the list.
+    #[cfg(feature = "access-harness")]
+    #[test]
+    fn the_seat_marker_is_known() {
+        assert!(AGENT_HOST_MARKERS.contains(&nika_harness::SEAT_MARKER));
     }
 }

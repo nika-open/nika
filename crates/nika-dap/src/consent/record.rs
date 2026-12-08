@@ -23,6 +23,9 @@ pub const NOT_COVERED: [&str; 5] = [
     "secret values",
 ];
 
+/// How far a clock may lag behind a time already recorded and still be believed.
+pub(super) const CLOCK_SKEW_MS: u64 = 60 * 1000;
+
 /// How long a person asks a record to last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -232,6 +235,13 @@ impl StandingRecord {
     #[must_use]
     pub fn expired(&self, now_ms: u64) -> bool {
         self.expires_at_ms.is_some_and(|at| now_ms >= at)
+    }
+
+    /// Whether it was granted later than `now_ms`, the allowed skew aside: the clock went back,
+    /// and nothing it says of the expiry holds.
+    #[must_use]
+    pub fn ahead_of(&self, now_ms: u64) -> bool {
+        now_ms.saturating_add(CLOCK_SKEW_MS) < self.granted_at_ms
     }
 
     /// The seconds it has left at `now_ms`, `None` when it does not expire.

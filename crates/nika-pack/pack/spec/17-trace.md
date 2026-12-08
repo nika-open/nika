@@ -124,7 +124,8 @@ re-meant:
 `agent_tools_selected` · `agent_nudge` · `agent_stalled` ·
 `agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed` ·
 `agent_tool_call_observed` · `agent_vision_sent` · `agent_image_folder_read` ·
-`agent_image_request_observed` · `agent_session_opened`
+`agent_image_request_observed` · `agent_session_opened` ·
+`approval_decided` · `consent_reused`
 
 Per-task terminal frames carry the task's witness fields (the observed
 `task_completed`: `task` · `note` · `duration_ms` · `def_hash` ·
@@ -812,6 +813,60 @@ them; writing the frame opens none of them. It is no permission decision and
 no proof of what the session did. An attempt refused before its session
 opened writes none. A reader that does not know the kind ignores it and still
 checks the chain.
+
+### Approval attestations (additive)
+
+`approval_decided` attests one decided gate ticket
+([10 §The two judges that remain](./10-authority.md#the-two-judges-that-remain)
+(4)): `task` · `mode` · `decision` (`allow` · `deny`) · `source` ·
+`shown_hash` · `run_nonce` · `ttl_seconds` · `ttl_remaining_seconds` ·
+`operator` (attribution, never authentication), and when known `digest`
+(the ticket's) · `why` (the law a refusal applied) · `question` · `answer`.
+`source` names where the decision came from: `resume` (an answer bound to
+the paused ticket) · `cli` (an answer supplied when the run was launched) ·
+`policy` (the gate's `default:`) · `builtin` · `engine` (a refusal the engine
+settled) · `standing` (a standing consent record). `answered` is present, as
+`terminal`, only on a decision a person answered at the interactive run's own
+ask: the engine showed the question and read the answer on a terminal no agent
+host marks. An answer supplied at launch, or bound by a resume invoked by hand,
+never carries it. Only such a decision can be kept as a standing consent (10,
+standing consent (a)).
+
+`consent_reused` stands beside the `approval_decided` whose `source` is
+`standing`, in the same chain: `task` · `record` (the record's digest) ·
+`shown_hash` · `world_hash` · `effect_level` (`reads_only` ·
+`writes_inside` · `writes_outside` · `sends_out` · `launches_programs`) ·
+`expiry` (`set` · `none`) · `expires_in_seconds` (present exactly when
+`expiry` is `set`). A reader never reads a `standing` decision as a fresh
+one.
+
+### Standing consent world (additive)
+
+A run a standing consent record may later be granted from (10, standing
+consent) journals the world it ran in, so that a grant can rebuild it from
+the journal alone. The opening frame carries either `standing_world` (the
+keyed digest of the world's members other than the inventory),
+`standing_inventory` (the sha256 of an inventory sidecar) and
+`standing_workflow` (the workflow's path from the project root: its parts
+joined by `/`, no `.` part, never climbing), or
+`standing_unavailable`: why the world could not be established, one fixed
+reason, never an error's text (`child_workflow` · `workflow_outside` ·
+`workflow_name` ·
+`no_home` · `guard_folder` ·
+`standing_key` · `bounds` · `unreadable` · `reach` · `sidecar` · `model`, a
+model known only while the run runs). Such a run is
+never granted a record. The sidecar is a file named by its own sha256 in
+`.nika/standing-inventory/`, beside the traces folder, which holds journals
+alone; it lists every file the read reach holds with a keyed checksum
+each, and every folder. Every terminal frame of such a run, a pause's
+included, carries `reads_matched` (whether every read of the run agreed with
+that inventory) and `written_paths`: one JSON object, serialized as JSON text,
+naming each file a write of the run landed on with the keyed checksum of its
+bytes at its last landing, or `unjudged` where the path climbs or leaves the
+project, where its bytes are not known, or where the run wrote other bytes to
+it and later put the inventory's bytes back. A write that lands on the
+inventory's own bytes leaves the file judged. Keyed checksums never show a file's plain digest. A reader that does
+not know these fields ignores them and still checks the chain.
 
 ## The permit witness (normative · REQUIRED · NEP-0007)
 

@@ -71,7 +71,7 @@ install -d ~/.local/bin && install -m 755 nika ~/.local/bin/nika   # any PATH di
 Refuse to proceed if the checksum line does not print `OK`. With `gh`
 present, also check the build provenance of the same tarball:
 `gh attestation verify "nika-$T-${V#v}.tar.gz" --repo nika-open/nika`
-([RELEASING.md](RELEASING.md#what-a-user-can-prove) lists all three proofs).
+([RELEASING.md](RELEASING.md#what-a-user-can-prove) lists every proof).
 A release up to v0.124.4 was built in `supernovae-st/nika`, and that
 organization serves its attestation: for such a release, replace
 `--repo nika-open/nika` with `--owner supernovae-st --signer-repo supernovae-st/nika`.

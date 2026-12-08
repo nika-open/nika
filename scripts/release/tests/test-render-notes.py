@@ -39,6 +39,27 @@ class ReleaseNotes(unittest.TestCase):
         self.assertIn("ghcr.io/nika-open/nika:0.123.0-preview.1", install)
         self.assertIn("pre-release", install)
 
+    def test_verify_covers_the_release_the_manifests_the_executable_and_the_image(self):
+        for version in ("0.121.0", "0.123.0-preview.1"):
+            with self.subTest(version=version):
+                result = self.render("- Proven.", version)
+                verify = result.split("## Verify", 1)[1].split("## Provenance", 1)[0]
+                tag = f"v{version}"
+                for line in (
+                        f"gh release verify {tag} --repo nika-open/nika",
+                        f"gh release verify-asset {tag} nika-<platform>-{version}.tar.gz",
+                        "gh attestation verify SHA256SUMS --repo nika-open/nika",
+                        'gh attestation verify "$(command -v nika)" --repo nika-open/nika',
+                        "gh attestation verify oci://ghcr.io/nika-open/nika@NIKA_IMAGE_DIGEST",
+                        f"--source-uri github.com/nika-open/nika --source-tag {tag}"):
+                    self.assertIn(line, verify)
+                install = result.split("## Install", 1)[1].split("## Verify", 1)[0]
+                self.assertIn(f"ghcr.io/nika-open/nika:{version}@NIKA_IMAGE_DIGEST", install)
+                self.assertIn("BINARY-SHA256SUMS", install)
+                # The digest marker owns this token everywhere in the body.
+                self.assertNotIn("nika-ghcr-digest:", result)
+                self.assertIn("This release is immutable", result)
+
     def test_small_section_is_preserved(self):
         self.assertIn("- Preserve the user's columns.",
                       self.render("- Preserve the user's columns."))

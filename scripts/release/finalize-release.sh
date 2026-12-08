@@ -22,22 +22,22 @@ case "$tap_ready" in true | false) ;; *)
   exit 64
   ;;
 esac
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+  echo "release finalizer: invalid digest" >&2
+  exit 64
+}
 
 [ -d "$artifacts" ] || {
   echo "release finalizer: artifacts directory is missing" >&2
   exit 66
 }
 
-assets=(
-  "$artifacts/nika-macos-arm64-${version}.tar.gz"
-  "$artifacts/nika-macos-x64-${version}.tar.gz"
-  "$artifacts/nika-linux-arm64-${version}.tar.gz"
-  "$artifacts/nika-linux-x64-${version}.tar.gz"
-  "$artifacts/SHA256SUMS"
-  "$artifacts/multiple.intoto.jsonl"
-  "$artifacts/nika-open-nika-check-wasm-${version}.tgz"
-  "$artifacts/nika-open-nika-check-wasm-${version}.tgz.sha256"
-)
+# release-payload.py is the one source of the asset names.
+names="$(python3 "$here/release-payload.py" names "$tag")"
+assets=()
+while IFS= read -r name; do
+  assets+=("$artifacts/$name")
+done <<<"$names"
 read_state() {
   bash "$here/read-release-state.sh" "$repo" "$release_id" "$tag" "$sha"
 }
@@ -85,6 +85,36 @@ if [ "$prerelease" = false ] && [ "$tap_ready" != true ]; then
   echo "release finalizer: tap readiness is mandatory before a stable draft transition" >&2
   exit 77
 fi
+
+# The notes name the image by digest. render-notes.sh leaves a slot; it is
+# filled here, in its own PATCH while the release is still a draft, so any
+# failure leaves a draft. A retry finds the slot filled and accepts it.
+slot=NIKA_IMAGE_DIGEST
+image_refs() {
+  grep -Eo "ghcr\\.io/${repo}(:[^@ ]+)?@sha256:[0-9a-f]{64}" "$1" \
+    | sed 's/.*@//' | LC_ALL=C sort -u || true
+}
+gh api "repos/${repo}/releases/${release_id}" --jq '.body // ""' >"$scratch/body"
+if grep -qF "$slot" "$scratch/body"; then
+  sed "s/${slot}/${digest}/g" "$scratch/body" >"$scratch/public-body"
+  # Same coordinate-carrying PATCH shape as the marker writer (0.118.5).
+  gh api --method PATCH "repos/${repo}/releases/${release_id}" \
+    -f "tag_name=$tag" -f "target_commitish=$sha" \
+    -f "body=$(cat "$scratch/public-body")" >/dev/null
+  read_state >/dev/null
+  gh api "repos/${repo}/releases/${release_id}" --jq '.body // ""' >"$scratch/body"
+fi
+if grep -qF "$slot" "$scratch/body" || [ "$(image_refs "$scratch/body")" != "$digest" ]; then
+  echo "release finalizer: REFUSED notes that do not name exactly the proven image digest" >&2
+  exit 73
+fi
+persisted="$(bash "$here/release-digest-marker.sh" read \
+  "$repo" "$release_id" "$tag" "$sha")"
+[ "$persisted" = "$digest" ] || {
+  echo "release finalizer: REFUSED persisted digest drift" >&2
+  exit 73
+}
+
 make_latest=false
 # A prerelease is published but never announced: only a stable release opens
 # a discussion in Announcements.

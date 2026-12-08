@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       # This job builds diamond-ci's tests-leg battery, so it needs that leg's disk: from
       # 2026-10-13 its linker died with a bus error (no space left) and the pin stopped
       # following the spec. The same two steps as the tests leg: the image's unused SDKs go

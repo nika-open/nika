@@ -20,10 +20,10 @@
 //! `check()` — a templated target needs no filesystem to refuse);
 //! [`scan_resolved_with`] walks the call graph through an injected reader
 //! (the [`nika_schema::resolve_skills`] pattern — this crate stays zero-I/O;
-//! the CLI hands `fs::read_to_string`). What one invocation judges: the
-//! ROOT's direct calls carry the full law set; the reachable closure is
-//! walked for acyclicity; a child's OWN direct calls are that child's
-//! check's to judge (each file answers for its own contract). The same walk
+//! the CLI hands `fs::read_to_string`). What one invocation judges:
+//! every call a run could reach carries the full law set, judged against the
+//! boundary composed above it and reported on the ROOT's own call; the
+//! reachable closure is walked for acyclicity. The same walk
 //! then resolves each direct call's child contract for the ROOT's other
 //! lanes ([`super::composed_call`]): where untrusted content goes through
 //! the call (the trifecta) and which root grants it holds (drift).
@@ -43,6 +43,14 @@ use nika_schema::types::{OutputDecl, VarDecl, type_expr_display};
 /// files — acyclicity that cannot be verified is acyclicity refused
 /// (fail-closed · the same posture as the runtime depth backstop).
 const MAX_GRAPH_FILES: usize = 64;
+
+/// The calls below the root the walk judges: the run's own nesting limit (spec 14), past which
+/// no call runs (`NIKA-SEC-003`).
+const MAX_JUDGED_DEPTH: usize = 8;
+
+/// The distinct (call site, composed boundary) pairs one check judges. Past it the call is
+/// refused, like a graph past [`MAX_GRAPH_FILES`].
+const MAX_JUDGED_CALLS: usize = 4096;
 
 /// One composition finding (the `NIKA-COMP` namespace · spec 14).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -217,6 +225,8 @@ pub(super) fn scan_resolved_with(
         read,
         parsed: BTreeMap::new(),
         file_cap_hit: false,
+        judged: BTreeSet::new(),
+        judged_cap_hit: false,
     };
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
@@ -231,13 +241,15 @@ pub(super) fn scan_resolved_with(
         }
         judge_capped(
             &JudgeCtx {
-                task_id: id,
+                at: (id, w),
                 target: w,
                 args: a.args.as_ref().map(|s| &s.value),
                 returns: task.value.returns.as_ref(),
                 parent_env: &parent_env,
                 parent_permits,
                 root,
+                path: root,
+                inner: None,
             },
             &mut walker,
             &mut out,
@@ -308,16 +320,23 @@ pub(super) fn scan_resolved(
     scan_resolved_with(wf, root, read, None).findings
 }
 
-/// Everything one direct call is judged against (laws 1-resolve · 2 ·
+/// Everything one call is judged against (laws 1-resolve · 2 ·
 /// 3/4 · 7) — bundled so the judge stays under the fn-length cap.
 struct JudgeCtx<'a> {
-    task_id: &'a str,
+    /// The root's own call (its task id and target): every finding below it is reported there,
+    /// where the checked file has a line to point at.
+    at: (&'a str, &'a nika_schema::source::Spanned<String>),
     target: &'a nika_schema::source::Spanned<String>,
     args: Option<&'a serde_json::Value>,
     returns: Option<&'a nika_schema::source::Spanned<serde_json::Value>>,
     parent_env: &'a BTreeMap<String, NikaType>,
     parent_permits: Option<&'a Permits>,
+    /// The current file the call is written in (the base of a relative target).
     root: &'a str,
+    /// The files composed down to that one (`root -> child`), for a message that says where.
+    path: &'a str,
+    /// Below the root's own call: the task that makes this one, and how deep it sits.
+    inner: Option<(&'a str, usize)>,
 }
 
 /// Parse-once cache + reader for the call-graph walk.
@@ -325,6 +344,10 @@ pub(super) struct GraphWalker<'a> {
     read: &'a mut dyn FnMut(&str) -> Result<String, String>,
     parsed: BTreeMap<String, RawWorkflow>,
     file_cap_hit: bool,
+    /// The (call site, composed boundary) pairs judged below the root: a file reached twice with
+    /// the same boundary gets the same answer.
+    judged: BTreeSet<(String, String)>,
+    judged_cap_hit: bool,
 }
 
 impl GraphWalker<'_> {
@@ -507,7 +530,7 @@ fn file_cap_detail() -> String {
     )
 }
 
-/// [`judge_direct_call`], failing closed at the file cap: a call whose closure walk reached past
+/// [`judge_call`], failing closed at the file cap: a call whose closure walk reached past
 /// [`MAX_GRAPH_FILES`] files was not verified whole, and is refused `NIKA-COMP-001` (once: a call
 /// whose own child the cap already refused keeps that one finding).
 fn judge_capped(
@@ -516,36 +539,53 @@ fn judge_capped(
     out: &mut Vec<CompositionFinding>,
 ) {
     walker.file_cap_hit = false;
+    walker.judged_cap_hit = false;
     let before = out.len();
-    judge_direct_call(cx, walker, out);
+    judge_call(cx, walker, out);
     let refused = (out.iter().skip(before)).any(|finding| finding.code == "NIKA-COMP-001");
-    if walker.file_cap_hit && !refused {
+    if (walker.file_cap_hit || walker.judged_cap_hit) && !refused {
         out.push(CompositionFinding {
-            task: cx.task_id.to_owned(),
-            target: cx.target.value.clone(),
+            task: cx.at.0.to_owned(),
+            target: cx.at.1.value.clone(),
             code: "NIKA-COMP-001",
-            detail: file_cap_detail(),
-            span: byte_span(cx.target.span),
+            detail: if walker.file_cap_hit {
+                file_cap_detail()
+            } else {
+                format!(
+                    "the composed calls exceed {MAX_JUDGED_CALLS} distinct judgments \
+                     (spec 14 law 1); call fewer workflows from one another"
+                )
+            },
+            span: byte_span(cx.at.1.span),
         });
     }
 }
 
-/// Judge ONE direct call: resolve the child (COMP-001), then laws 2
-/// (COMP-004), 3/4 (COMP-002) and 7 (COMP-003 over the closure).
-fn judge_direct_call(
-    cx: &JudgeCtx<'_>,
-    walker: &mut GraphWalker<'_>,
-    out: &mut Vec<CompositionFinding>,
-) {
+/// Judge ONE call: resolve the child (COMP-001), then laws 2 (COMP-004),
+/// 3/4 (COMP-002) and 7 (COMP-003 over the closure), then the child's own
+/// calls ([`judge_children`]).
+fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<CompositionFinding>) {
     let mut push = |code: &'static str, detail: String| {
         out.push(CompositionFinding {
-            task: cx.task_id.to_owned(),
-            target: cx.target.value.clone(),
+            task: cx.at.0.to_owned(),
+            target: cx.at.1.value.clone(),
             code,
-            detail,
-            span: byte_span(cx.target.span),
+            detail: match cx.inner {
+                Some((task, _)) => format!(
+                    "{detail} · called by task `{task}` as `{}` along `{}`",
+                    cx.target.value, cx.path
+                ),
+                None => detail,
+            },
+            span: byte_span(cx.at.1.span),
         });
     };
+    if cx.inner.is_some()
+        && let Some(defect) = static_target_defect(&cx.target.value)
+    {
+        push("NIKA-COMP-001", defect);
+        return;
+    }
     if cx.target.value.starts_with("registry:") {
         // A pinned registry ref is statically WELL-FORMED (law 1's
         // grammar) but is not a filesystem child, and this engine does
@@ -586,9 +626,67 @@ fn judge_direct_call(
         &child_needs,
         cx.parent_permits,
         child.permits.as_ref().map(|s| &s.value),
-        (cx.root, &child_id),
+        (cx.path, &child_id),
     ) {
         push("NIKA-COMP-002", detail);
+    }
+    judge_children(&child, &child_id, cx, walker, out);
+}
+
+/// Law 4 at every depth: judge the child's own calls against the composed
+/// boundary, `caller ∩ child`, so a grandchild meets every file above it and a
+/// refusal names the way down. A child that declares nothing contributes the
+/// empty boundary (F-O8); the composed boundary only ever narrows.
+fn judge_children(
+    child: &RawWorkflow,
+    child_id: &str,
+    cx: &JudgeCtx<'_>,
+    walker: &mut GraphWalker<'_>,
+    out: &mut Vec<CompositionFinding>,
+) {
+    let depth = cx.inner.map_or(1, |(_, depth)| depth) + 1;
+    if depth > MAX_JUDGED_DEPTH {
+        return;
+    }
+    let zero = Permits::new();
+    let composed = cx
+        .parent_permits
+        .unwrap_or(&zero)
+        .intersect(child.permits.as_ref().map_or(&zero, |s| &s.value));
+    let path = format!("{} -> {child_id}", cx.path);
+    let inner_env = BTreeMap::new();
+    for task in &child.tasks {
+        let RawAction::Invoke(a) = &task.value.action else {
+            continue;
+        };
+        let RawInvokeTarget::Workflow(w) = &a.target else {
+            continue;
+        };
+        let site = format!("{child_id}#{}", task.value.id.value);
+        let judgment = (site, format!("{composed:?}"));
+        if walker.judged.contains(&judgment) {
+            continue;
+        }
+        if walker.judged.len() >= MAX_JUDGED_CALLS {
+            walker.judged_cap_hit = true;
+            return;
+        }
+        walker.judged.insert(judgment);
+        judge_call(
+            &JudgeCtx {
+                at: cx.at,
+                target: w,
+                args: a.args.as_ref().map(|s| &s.value),
+                returns: task.value.returns.as_ref(),
+                parent_env: &inner_env,
+                parent_permits: Some(&composed),
+                root: child_id,
+                path: &path,
+                inner: Some((task.value.id.value.as_str(), depth)),
+            },
+            walker,
+            out,
+        );
     }
 }
 
@@ -751,7 +849,21 @@ fn boundary_violations(
     child: Option<&Permits>,
     paths: (&str, &str),
 ) -> Vec<String> {
-    let parent_name = boundary_name("parent", paths.0, parent);
+    // Below the first call the parent is what every file on the path leaves together.
+    let composed = paths.0.contains(" -> ");
+    let parent_name = if composed {
+        format!("the boundary composed along `{}`", paths.0)
+    } else {
+        boundary_name("parent", paths.0, parent)
+    };
+    let (there, both) = if composed {
+        (
+            "each of those files that lacks it",
+            "every file that lacks it",
+        )
+    } else {
+        ("that file", "both files")
+    };
     let child_name = boundary_name("child", paths.1, child);
     let zero = Permits::new();
     let (parent, child) = (parent.unwrap_or(&zero), child.unwrap_or(&zero));
@@ -763,13 +875,13 @@ fn boundary_violations(
         }
         let repair = match (admits(parent), admits(child)) {
             (false, true) => {
-                format!("{parent_name} does not admit it; add the intended grant in that file")
+                format!("{parent_name} does not admit it; add the intended grant in {there}")
             }
             (true, false) => format!(
                 "{child_name} does not admit it; grants never descend; add the intended grant in that file"
             ),
             (false, false) => format!(
-                "{parent_name} and {child_name} do not admit it; add the intended grant in both files"
+                "{parent_name} and {child_name} do not admit it; add the intended grant in {both}"
             ),
             (true, true) => format!(
                 "{parent_name} and {child_name} each admit it, but their conservative intersection does not; \
@@ -1103,7 +1215,10 @@ tasks:
             reads += 1;
             match p {
                 "b.nika" => Ok(b.clone()),
-                "c.nika" => Ok(CHILD_OK.to_owned()),
+                "c.nika" => Ok(
+                    "nika: leaf\nmodel: mock/echo\ntasks:\n  say:\n    infer: { prompt: hi, max_tokens: 8 }\n"
+                        .to_owned(),
+                ),
                 other => Err(format!("unexpected read `{other}`")),
             }
         });
@@ -1130,6 +1245,54 @@ tasks:
         assert_eq!(f[0].task, "audit");
         assert_eq!(f[0].target, "./c1.nika");
         assert!(f[0].detail.contains("exceeds 64 files"), "{}", f[0].detail);
+    }
+
+    #[test]
+    fn composed_calls_past_the_judgment_cap_are_comp_001() {
+        // Six layers of four files: each file calls the whole next layer and grants every
+        // program but its own, so each way down composes a boundary of its own.
+        let names: Vec<String> = (1..=7)
+            .flat_map(|layer| (0..4).map(move |n| format!("l{layer}n{n}")))
+            .collect();
+        let grants = |own: &str| {
+            let kept: Vec<&str> = (names.iter().map(String::as_str))
+                .filter(|name| *name != own)
+                .collect();
+            format!("permits: {{ exec: [{}] }}\n", kept.join(", "))
+        };
+        let root = format!(
+            "nika: root\n{}tasks:\n  top:\n    invoke: {{ workflow: ./l1n0.nika }}\n",
+            grants("")
+        );
+        let f = scan_resolved(&parse(&root), "root.nika", &mut |p| {
+            let own = p.strip_suffix(".nika").unwrap_or(p);
+            let layer: usize = own[1..2].parse().map_err(|_| format!("read `{p}`"))?;
+            let calls = (0..4)
+                .map(|n| {
+                    format!(
+                        "  c{n}:\n    invoke: {{ workflow: ./l{}n{n}.nika }}\n",
+                        layer + 1
+                    )
+                })
+                .collect::<Vec<_>>()
+                .concat();
+            let tasks = if layer == 7 {
+                "  say:\n    infer: { prompt: hi, max_tokens: 8 }\n".to_owned()
+            } else {
+                calls
+            };
+            Ok(format!(
+                "nika: {own}\nmodel: mock/echo\n{}tasks:\n{tasks}",
+                grants(own)
+            ))
+        });
+        assert_eq!(f.len(), 1, "{} findings", f.len());
+        assert_eq!((f[0].code, f[0].task.as_str()), ("NIKA-COMP-001", "top"));
+        assert!(
+            f[0].detail.contains("exceed 4096 distinct judgments"),
+            "{}",
+            f[0].detail
+        );
     }
 
     #[test]

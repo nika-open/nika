@@ -39,8 +39,9 @@ where
     /// - **deadline** (law 6) — the attempt loop already bounds this
     ///   whole dispatch with the task's `timeout:` (a child cannot
     ///   outlive its caller); the deadline also rides the call.
-    /// - **authority input** (laws 3/4) — the parent's declared boundary
-    ///   rides the call; the runner intersects the child's into it.
+    /// - **authority input** (laws 3/4) — the caller's effective boundary
+    ///   rides the call; the runner intersects the child's into it, and the
+    ///   result is the boundary the child hands further down.
     /// - **trace forest** (law 8) + **receipt commit** (law 9) — the
     ///   returned child summary rides the parent's terminal frame, which
     ///   is itself hash-chained: the parent's receipt commits to the

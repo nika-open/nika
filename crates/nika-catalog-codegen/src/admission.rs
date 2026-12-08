@@ -188,9 +188,9 @@ fn unambiguous(tariffs: &[Tariff]) -> bool {
 ///
 /// A snapshot row names its provider by the catalog id or one of its aliases
 /// (models.dev ships Gemini under `google`). A tariffed model the snapshot
-/// lacks (newer than it, as Gemini 4 Argon) gains a row from its tariff, first
-/// in the table so the contains-fallback never shadows it: every priced-model
-/// gate then reads the one price the run settles at.
+/// lacks (one newer than it) gains a row from its tariff, first in the table
+/// so the contains-fallback never shadows it: every priced-model gate then
+/// reads the one price the run settles at.
 pub(crate) fn project_pricing(
     raw: &[u8],
     pricing: &mut crate::pricing::PricingFile,
@@ -318,8 +318,8 @@ mod tests {
             .find(|r| r.provider == "google" && r.model_pattern == "gemini-3.1-pro-preview")
             .expect("snapshot row");
         assert_eq!((pro.input_per_million, pro.output_per_million), (2.0, 12.0));
-        // The snapshot of 2026-11-24 prices Gemini 4 Argon under `google` at $2/$10: the
-        // tariff's dated $4/$20 replaces it on that row, and no second row appears.
+        // The snapshot prices Gemini 4 Argon under `google`: the tariff's dated $4/$20
+        // owns that row, and no second row appears.
         let argon: Vec<_> = (p.rules.iter())
             .filter(|r| r.model_pattern == "gemini-4-argon")
             .collect();
@@ -332,6 +332,28 @@ mod tests {
             ),
             ("google", 4.0, 20.0)
         );
+        // The four names DeepSeek serves through Flash, which no tariff admits, cost what
+        // Flash's tariff projects: the pricing refresh reads their rate from that tariff.
+        let flash = (p.rules.iter())
+            .find(|r| r.provider == "deepseek" && r.model_pattern == "deepseek-flash")
+            .expect("flash");
+        let flash = (flash.input_per_million, flash.output_per_million);
+        assert_eq!(flash, (0.3, 1.2), "flash's peak rate");
+        for model in [
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
+            "deepseek-chat",
+            "deepseek-reasoner",
+        ] {
+            let row = (p.rules.iter())
+                .find(|r| r.provider == "deepseek" && r.model_pattern == model)
+                .expect(model);
+            assert_eq!(
+                (row.input_per_million, row.output_per_million),
+                flash,
+                "{model}"
+            );
+        }
         // A tariffed model the snapshot does not price gains its row, first in the table.
         let free = (p.rules.iter())
             .position(|r| {

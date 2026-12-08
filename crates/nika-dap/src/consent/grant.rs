@@ -143,6 +143,8 @@ pub enum GrantRefused {
     NoDecision,
     /// The gate's last decision was not a yes.
     NotAYes,
+    /// A gate of the run passed on a standing consent record.
+    UnderARecord,
     /// The answer was not typed at the terminal ask.
     NotTyped,
     /// The gate is not a confirm gate, or runs once per item.
@@ -178,6 +180,10 @@ impl fmt::Display for GrantRefused {
             Self::TooOld => "the decision is more than a day old",
             Self::NoDecision => "the gate decided nothing in this run",
             Self::NotAYes => "the gate's last decision was not a yes",
+            Self::UnderARecord => {
+                "a gate of this run passed on a standing consent: revoke it, run again, answer \
+                 every gate yourself, then keep each yes from that run"
+            }
             Self::NotTyped => {
                 "only an answer typed at the terminal ask can be kept as a standing consent"
             }
@@ -269,8 +275,14 @@ fn judge_leg(ask: &GrantAsk<'_>, leg: &GrantLeg) -> Result<(), GrantRefused> {
     if field(started, "resume_unverified").is_some() {
         return Err(GrantRefused::ResumedUnverified);
     }
+    if (leg.events.iter()).any(|event| event.kind == EventKind::ConsentReused) {
+        return Err(GrantRefused::UnderARecord);
+    }
     if let Some(why) = field(started, "standing_unavailable") {
         return Err(GrantRefused::NoWorld(why.to_owned()));
+    }
+    if field(started, "standing_world").is_none() {
+        return Err(GrantRefused::NoWorld("none".to_owned()));
     }
     let latest = ask.now_ms.saturating_add(CLOCK_SKEW_MS);
     if leg.events.iter().any(|event| millis(event) > latest) {

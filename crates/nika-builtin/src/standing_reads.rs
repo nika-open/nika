@@ -244,6 +244,11 @@ impl StandingReads {
         })
     }
 
+    /// Whether a record is in force on these reads, rather than witnessed for a later one.
+    pub(crate) fn enforces(&self) -> bool {
+        self.mode == Mode::Enforce
+    }
+
     /// Whether every judged read so far agreed with the inventory (witness mode).
     pub(crate) fn reads_matched(&self) -> bool {
         self.matched.load(Ordering::Acquire)

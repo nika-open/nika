@@ -1279,6 +1279,7 @@ pub nika_dap::consent::grant::GrantRefused::OtherProject
 pub nika_dap::consent::grant::GrantRefused::ReadsDiffered
 pub nika_dap::consent::grant::GrantRefused::ResumedUnverified
 pub nika_dap::consent::grant::GrantRefused::TooOld
+pub nika_dap::consent::grant::GrantRefused::UnderARecord
 pub nika_dap::consent::grant::GrantRefused::Unfinished
 pub nika_dap::consent::grant::GrantRefused::Unverified
 pub nika_dap::consent::grant::GrantRefused::WorldChanged

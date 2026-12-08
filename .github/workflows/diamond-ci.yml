@@ -288,13 +288,23 @@ jobs:
           # apt has no deadline of its own: measured 2026-08-19 (02:54Z→~03:20Z),
           # every job entering this step hung on a mirror stall and the 6-hour job
           # timeout was the only exit — every open PR froze behind it. A 30 s socket
-          # timeout + 3 retries cover the transient half; the hard deadline (5 min ·
-          # 10 for the desktop deps) turns the rest into a clean red to re-run.
-          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            libwayland-dev libxkbcommon-dev libdbus-1-dev libudev-dev \
-            libx11-dev libxi-dev libxtst-dev libpipewire-0.3-dev \
-            libegl1-mesa-dev libgl1-mesa-dev libgbm-dev pkg-config
+          # timeout + 3 retries cover the transient half. On 2026-12-08 the runner's
+          # own mirror was slow for hours and the one attempt ran out of time four
+          # times, so a first attempt that misses its deadline is followed by a
+          # second one on Ubuntu's main archive, with the longer deadlines.
+          install_deps() {
+            sudo timeout "$1" apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update &&
+              sudo timeout "$2" apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+                libwayland-dev libxkbcommon-dev libdbus-1-dev libudev-dev \
+                libx11-dev libxi-dev libxtst-dev libpipewire-0.3-dev \
+                libegl1-mesa-dev libgl1-mesa-dev libgbm-dev pkg-config
+          }
+          if ! install_deps 120 240; then
+            echo "::warning::the runner's package mirror is slow or down: second attempt on archive.ubuntu.com"
+            sudo grep -rlE '[a-z0-9.-]+\.archive\.ubuntu\.com' /etc/apt | xargs -r sudo sed -i -E 's/[a-z0-9.-]+\.archive\.ubuntu\.com/archive.ubuntu.com/g' || true
+            sudo dpkg --configure -a
+            install_deps 300 600
+          fi
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
           toolchain: "1.94"

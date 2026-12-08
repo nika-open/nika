@@ -267,6 +267,10 @@ pub(crate) struct ApprovalAttestation {
     /// The standing consent record an allow was taken from: its own
     /// `consent_reused` frame rides beside this one.
     pub standing: Option<standing::StandingHit>,
+    /// Where the bound answer was typed, when known: `terminal` for the answer the terminal
+    /// ask read after showing the question (spec 10, standing consent (a)). Only such an
+    /// answer can be kept as a standing consent.
+    pub answered: Option<&'static str>,
 }
 
 impl ApprovalAttestation {
@@ -297,6 +301,9 @@ impl ApprovalAttestation {
         }
         if let Some(answer) = &self.answer {
             fields.push(("answer", crate::s(answer)));
+        }
+        if let Some(answered) = self.answered {
+            fields.push(("answered", crate::s(answered)));
         }
         fields
     }
@@ -416,6 +423,8 @@ struct BookInner {
     /// once the paused ticket is consumed or expires, so a resumed run is
     /// never taken for a fresh one.
     resumed: bool,
+    /// Whether the answer bound to the paused ticket was typed at the terminal ask.
+    terminal_answer: bool,
 }
 
 /// Per-run approval state shared across concurrent task pipelines.
@@ -500,6 +509,11 @@ impl ApprovalBook {
         let mut inner = self.lock();
         inner.nonce = nonce;
         inner.gated = gated;
+    }
+
+    /// Say that the answer bound to the paused ticket was typed at the terminal ask.
+    pub(crate) fn set_terminal_answer(&self, terminal: bool) {
+        self.lock().terminal_answer = terminal;
     }
 
     /// Inject folded resume authority (`None` for a fresh run).
@@ -671,6 +685,8 @@ impl ApprovalBook {
         } else {
             source
         };
+        // Only an answer bound to the paused ticket can have been typed at the terminal ask.
+        let answered = (source == "resume" && inner.terminal_answer).then_some("terminal");
         Some(ApprovalAttestation {
             task: task.to_owned(),
             mode,
@@ -686,6 +702,7 @@ impl ApprovalBook {
             question,
             answer: Some(answer_text),
             standing: standing.filter(|_| decision == ApprovalDecision::Allow),
+            answered,
         })
     }
 }
@@ -959,6 +976,7 @@ fn refusal(
             question: None,
             answer: None,
             standing: None,
+            answered: None,
         },
     }
 }

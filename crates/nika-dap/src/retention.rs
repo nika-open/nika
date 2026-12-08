@@ -679,13 +679,17 @@ fn collect_by(
     resumed: Option<&Path>,
     remove: &mut dyn FnMut(&Path) -> bool,
 ) -> Option<GcReport> {
-    let traces = store::scan(dir);
+    let (traces, whole) = store::scan_whole(dir);
     let resumed = resumed.and_then(|path| position_of(&traces, path));
     let planned: BTreeMap<usize, Reason> = plan_resuming(&traces, cfg, now, resumed)
         .into_iter()
         .collect();
     let chosen: BTreeSet<usize> = planned.keys().copied().collect();
     let removed = remove_in_order(&traces, &chosen, remove);
+    // A sidecar is swept only when every journal was read: an unread one may name it.
+    if whole {
+        sweep_sidecars(dir, &traces, &removed, now);
+    }
     if removed.is_empty() {
         return None;
     }
@@ -707,6 +711,19 @@ fn collect_by(
         traces.len() - removed.len(),
         kept_bytes,
     ))
+}
+
+/// Remove the inventory sidecars no remaining journal names, an hour old at least (a leg
+/// writes its sidecar before its journal's first frame).
+fn sweep_sidecars(dir: &Path, traces: &[TraceMeta], removed: &BTreeSet<usize>, now: SystemTime) {
+    let named: BTreeSet<String> = (traces.iter().enumerate())
+        .filter(|(i, _)| !removed.contains(i))
+        .filter_map(|(_, trace)| trace.standing_inventory.clone())
+        .collect();
+    let before = now
+        .checked_sub(std::time::Duration::from_secs(3_600))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let _ = crate::consent::sidecar::sweep(dir, &named, before);
 }
 
 /// The scanned trace at `path`, named as the run names it (relative or
@@ -1357,5 +1374,84 @@ mod tests {
         assert!(!dir.join("old.ndjson").exists(), "aged → collected");
         assert!(dir.join("new.ndjson").exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A collection keeps every inventory sidecar a remaining journal names and sweeps an old
+    /// one none names; when a journal could not be read, it sweeps nothing.
+    #[test]
+    fn a_collection_keeps_the_sidecars_remaining_journals_name() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // A traces folder of its own: the sidecars sit beside it.
+        let root = temp_store("sidecars");
+        let dir = root.join("traces");
+        std::fs::create_dir_all(&dir).expect("traces");
+        let path = |sha: &str| crate::consent::sidecar::folder(&dir).join(format!("{sha}.json"));
+        let sidecar = |folder: &str| {
+            let mut inventory = nika_builtin::Inventory::new();
+            inventory.insert_folder(folder);
+            let sha = crate::consent::sidecar::write_inventory(&dir, &inventory).expect("kept");
+            let old = SystemTime::now() - Duration::from_secs(2 * 3_600);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(path(&sha))
+                .expect("open");
+            file.set_modified(old).expect("backdated");
+            sha
+        };
+        let naming = |sha: &str| {
+            let mut events = run_events("veille", Some(EventKind::WorkflowCompleted));
+            events[0] = events[0]
+                .clone()
+                .with_field(nika_types::resource::KeyValue::new(
+                    "standing_inventory",
+                    nika_types::resource::Value::String(sha.to_owned()),
+                ));
+            ndjson(&events)
+        };
+        let (kept, gone, stray) = (sidecar("a"), sidecar("b"), sidecar("c"));
+        stage_trace(&dir, "new.ndjson", &naming(&kept), Duration::from_secs(60));
+        stage_trace(
+            &dir,
+            "old.ndjson",
+            &naming(&gone),
+            Duration::from_secs(60 * DAY),
+        );
+        let report = collect(&dir, &RetentionConfig::default(), SystemTime::now())
+            .expect("the aged trace collects");
+        assert_eq!(report.aged, 1);
+        assert!(path(&kept).exists(), "a remaining journal names it");
+        assert!(!path(&gone).exists(), "its journal was collected");
+        assert!(!path(&stray).exists(), "no journal names it");
+        let swept = sidecar("d");
+        stage_trace(&dir, "junk.ndjson", "{not json\n", Duration::from_secs(60));
+        let _ = collect(&dir, &RetentionConfig::default(), SystemTime::now());
+        assert!(
+            !path(&swept).exists(),
+            "a journal with no opening names nothing"
+        );
+        let held = sidecar("e");
+        let locked = stage_trace(
+            &dir,
+            "locked.ndjson",
+            &naming(&held),
+            Duration::from_secs(60),
+        );
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Run as root, the locked journal still reads: the case proves nothing there.
+        if std::fs::read(&locked).is_err() {
+            stage_trace(
+                &dir,
+                "aged.ndjson",
+                &naming(&kept),
+                Duration::from_secs(60 * DAY),
+            );
+            let _ = collect(&dir, &RetentionConfig::default(), SystemTime::now());
+            assert!(
+                path(&held).exists(),
+                "an unreadable journal may name it: nothing is swept"
+            );
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 }

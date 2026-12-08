@@ -502,6 +502,63 @@ pub fn nika_cli::verbs::check::run_infer_permits(path: &str, json: bool) -> nika
 pub fn nika_cli::verbs::check::run_many(paths: &[alloc::string::String], native_strict: bool, profile: nika_cli::verbs::check::Profile, model_override: core::option::Option<&str>, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli::verbs::check::run_snapshot_export(path: &str, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli::verbs::check::run_with_profile(path: &str, json: bool, native_strict: bool, profile: nika_cli::verbs::check::Profile, overrides: (core::option::Option<&str>, core::option::Option<&str>), theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
+pub mod nika_cli::verbs::consent
+pub enum nika_cli::verbs::consent::ConsentAction
+pub nika_cli::verbs::consent::ConsentAction::Grant
+pub nika_cli::verbs::consent::ConsentAction::Grant::expires_in: core::option::Option<alloc::string::String>
+pub nika_cli::verbs::consent::ConsentAction::Grant::from: std::path::PathBuf
+pub nika_cli::verbs::consent::ConsentAction::Grant::gate: alloc::string::String
+pub nika_cli::verbs::consent::ConsentAction::Grant::no_expiry: bool
+pub nika_cli::verbs::consent::ConsentAction::List
+pub nika_cli::verbs::consent::ConsentAction::Revoke
+pub nika_cli::verbs::consent::ConsentAction::Revoke::id: alloc::string::String
+impl clap_builder::derive::FromArgMatches for nika_cli::verbs::consent::ConsentAction
+pub fn nika_cli::verbs::consent::ConsentAction::from_arg_matches(__clap_arg_matches: &clap_builder::parser::matches::arg_matches::ArgMatches) -> core::result::Result<Self, clap_builder::Error>
+pub fn nika_cli::verbs::consent::ConsentAction::from_arg_matches_mut(__clap_arg_matches: &mut clap_builder::parser::matches::arg_matches::ArgMatches) -> core::result::Result<Self, clap_builder::Error>
+pub fn nika_cli::verbs::consent::ConsentAction::update_from_arg_matches(&mut self, __clap_arg_matches: &clap_builder::parser::matches::arg_matches::ArgMatches) -> core::result::Result<(), clap_builder::Error>
+pub fn nika_cli::verbs::consent::ConsentAction::update_from_arg_matches_mut<'b>(&mut self, __clap_arg_matches: &mut clap_builder::parser::matches::arg_matches::ArgMatches) -> core::result::Result<(), clap_builder::Error>
+impl clap_builder::derive::Subcommand for nika_cli::verbs::consent::ConsentAction
+pub fn nika_cli::verbs::consent::ConsentAction::augment_subcommands<'b>(__clap_app: clap_builder::builder::command::Command) -> clap_builder::builder::command::Command
+pub fn nika_cli::verbs::consent::ConsentAction::augment_subcommands_for_update<'b>(__clap_app: clap_builder::builder::command::Command) -> clap_builder::builder::command::Command
+pub fn nika_cli::verbs::consent::ConsentAction::has_subcommand(__clap_name: &str) -> bool
+impl core::clone::Clone for nika_cli::verbs::consent::ConsentAction
+pub fn nika_cli::verbs::consent::ConsentAction::clone(&self) -> nika_cli::verbs::consent::ConsentAction
+impl<D> owo_colors::OwoColorize for nika_cli::verbs::consent::ConsentAction
+impl<T, U> core::convert::Into<U> for nika_cli::verbs::consent::ConsentAction where U: core::convert::From<T>
+pub fn nika_cli::verbs::consent::ConsentAction::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cli::verbs::consent::ConsentAction where U: core::convert::Into<T>
+pub type nika_cli::verbs::consent::ConsentAction::Error = core::convert::Infallible
+pub fn nika_cli::verbs::consent::ConsentAction::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cli::verbs::consent::ConsentAction where U: core::convert::TryFrom<T>
+pub type nika_cli::verbs::consent::ConsentAction::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cli::verbs::consent::ConsentAction::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cli::verbs::consent::ConsentAction where T: core::clone::Clone
+pub type nika_cli::verbs::consent::ConsentAction::Owned = T
+pub fn nika_cli::verbs::consent::ConsentAction::clone_into(&self, target: &mut T)
+pub fn nika_cli::verbs::consent::ConsentAction::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cli::verbs::consent::ConsentAction where T: 'static + ?core::marker::Sized
+pub fn nika_cli::verbs::consent::ConsentAction::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cli::verbs::consent::ConsentAction where T: ?core::marker::Sized
+pub fn nika_cli::verbs::consent::ConsentAction::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cli::verbs::consent::ConsentAction where T: ?core::marker::Sized
+pub fn nika_cli::verbs::consent::ConsentAction::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cli::verbs::consent::ConsentAction where T: core::clone::Clone
+pub unsafe fn nika_cli::verbs::consent::ConsentAction::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cli::verbs::consent::ConsentAction
+pub fn nika_cli::verbs::consent::ConsentAction::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_cli::verbs::consent::ConsentAction where T: core::clone::Clone
+pub fn nika_cli::verbs::consent::ConsentAction::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> either::into_either::IntoEither for nika_cli::verbs::consent::ConsentAction
+impl<T> nika_error::traits::AsAny for nika_cli::verbs::consent::ConsentAction where T: 'static
+pub fn nika_cli::verbs::consent::ConsentAction::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_cli::verbs::consent::ConsentAction where T: ?core::marker::Sized
+pub fn nika_cli::verbs::consent::ConsentAction::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_cli::verbs::consent::ConsentAction::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_cli::verbs::consent::ConsentAction
+impl<T> tracing::instrument::WithSubscriber for nika_cli::verbs::consent::ConsentAction
+impl<T> typenum::type_operators::Same for nika_cli::verbs::consent::ConsentAction
+pub type nika_cli::verbs::consent::ConsentAction::Output = T
+pub fn nika_cli::verbs::consent::run(action: nika_cli::verbs::consent::ConsentAction) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli::verbs::context
 pub fn nika_cli::verbs::context::run(json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli::verbs::examples

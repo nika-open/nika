@@ -109,6 +109,36 @@ impl StandingStores {
         })
     }
 
+    /// The stores of the project at `root`, read only: `None` when the operator has no guard
+    /// folder for it yet. Nothing is made.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the project root or an existing guard folder cannot be opened.
+    pub fn existing(root: &Path, home: &GuardHome) -> Result<Option<Self>, StoreError> {
+        let Some(guard) = home.existing(root)? else {
+            return Ok(None);
+        };
+        let project =
+            OwnedDir::open(root).map_err(|e| project_error(root, "cannot be opened", &e))?;
+        guard.private()?;
+        Ok(Some(Self {
+            root: root.to_path_buf(),
+            project,
+            guard,
+        }))
+    }
+
+    /// The key the project's records hash their values with, read only: `None` when no run
+    /// of this project made one.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Guard`] when it cannot be read or is not a key.
+    pub fn existing_key(&self) -> Result<Option<[u8; 32]>, StoreError> {
+        Ok(self.guard.existing_standing_key()?)
+    }
+
     /// The key the project's records hash their values with, made once from `fresh`.
     ///
     /// # Errors

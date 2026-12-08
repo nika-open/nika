@@ -390,6 +390,23 @@ impl ServiceExecutionDriver {
         &self.skills
     }
 
+    /// The root the run's file builtins resolve paths against: the project for a service, the
+    /// current directory for a local run. A standing consent inventory is taken there too.
+    #[must_use]
+    pub fn sandbox_root(&self) -> std::path::PathBuf {
+        match self.surface {
+            DriverSurface::Service => self.display_root.clone(),
+            DriverSurface::Local => std::env::current_dir().unwrap_or_default(),
+        }
+    }
+
+    /// The root project's credential stores (ADR-157), withheld from every file builtin and
+    /// from a standing consent inventory.
+    #[must_use]
+    pub fn withheld(&self) -> &nika_runtime::connections::WithheldStores {
+        &self.withheld
+    }
+
     /// Exact root source owned by the readmitted snapshot.
     #[must_use]
     pub fn root_source(&self) -> &str {
@@ -505,13 +522,11 @@ impl ServiceExecutionDriver {
             .fs
             .withholding(self.withheld.files(), self.withheld.environ())
             .keeping(self.withheld.projects());
-        let (emitter, root) = match self.surface {
-            DriverSurface::Service => (StderrEmitter::metadata_only(), self.display_root.clone()),
-            DriverSurface::Local => (
-                StderrEmitter::default(),
-                std::env::current_dir().unwrap_or_default(),
-            ),
+        let emitter = match self.surface {
+            DriverSurface::Service => StderrEmitter::metadata_only(),
+            DriverSurface::Local => StderrEmitter::default(),
         };
+        let root = self.sandbox_root();
         // Every run of the driver, a child's too, reads one operator home: its jail binds `~/`
         // from it and its write grants are judged against its `~/.nika`. Holds stay the root
         // run's, the only one that guards roots.
@@ -826,6 +841,13 @@ impl AuthorizedRuntime {
     #[must_use]
     pub fn with_cancel(mut self, cancel: nika_types::cancel::CancelCtx) -> Self {
         self.runtime = self.runtime.with_cancel(cancel);
+        self
+    }
+
+    /// Say that the answer bound to the paused ticket was typed at the terminal ask.
+    #[must_use]
+    pub fn with_terminal_answer(mut self, terminal: bool) -> Self {
+        self.runtime = self.runtime.with_terminal_answer(terminal);
         self
     }
 

@@ -141,6 +141,9 @@ pub struct TraceMeta {
     /// The child traces this run cites ([`cited_children`]), by file name,
     /// each once: the traces retention keeps with the run (NIK-385).
     pub(crate) children: Vec<String>,
+    /// The inventory sidecar the opening frame names (`standing_inventory`), kept while this
+    /// journal is ([`crate::consent::sidecar`]).
+    pub(crate) standing_inventory: Option<String>,
     /// When the run began: its opening `workflow_started` frame's time.
     /// `None` when no opening frame was read (or it predates 1970).
     pub(crate) started: Option<SystemTime>,
@@ -176,6 +179,7 @@ impl TraceMeta {
             run_id: None,
             project: None,
             children: Vec::new(),
+            standing_inventory: None,
             started: None,
             settled: BTreeSet::new(),
         }
@@ -185,6 +189,13 @@ impl TraceMeta {
     #[must_use]
     pub const fn with_liveness(mut self, liveness: Liveness) -> Self {
         self.liveness = Some(liveness);
+        self
+    }
+
+    /// Attach the inventory sidecar the opening frame names.
+    #[must_use]
+    pub(crate) fn with_standing_inventory(mut self, sha: Option<String>) -> Self {
+        self.standing_inventory = sha;
         self
     }
 
@@ -348,11 +359,22 @@ impl Survey {
 /// directory scans empty. Never an error.
 #[must_use]
 pub fn scan(dir: &Path) -> Vec<TraceMeta> {
-    let mut traces = survey(dir).traces;
+    scan_whole(dir).0
+}
+
+/// [`scan`], and whether every opening frame under `dir` was read: the directory listed with
+/// no error and no file left unreadable.
+pub(crate) fn scan_whole(dir: &Path) -> (Vec<TraceMeta>, bool) {
+    let survey = survey(dir);
+    // A journal names its sidecar on its opening frame: a later doubt, or a file with no
+    // opening at all, hides no name. Only a listing error or an unreadable file may.
+    let unreadable = (survey.skipped.iter()).any(|skip| matches!(skip.why, SkipWhy::Unreadable(_)));
+    let whole = survey.dir_errors.is_empty() && !unreadable;
+    let mut traces = survey.traces;
     // Newest first · name tie-break — one deterministic order for every
     // consumer (ls renders it · the policy derives its own sorts).
     traces.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
-    traces
+    (traces, whole)
 }
 
 /// Survey a trace directory: every `*.ndjson` entry folded through the ONE
@@ -434,6 +456,7 @@ fn read_meta(path: &Path) -> Result<(TraceMeta, Vec<DoubtWhy>), SkipWhy> {
         modified,
     )
     .with_resumed_from(field("resumed_from"))
+    .with_standing_inventory(field("standing_inventory"))
     .with_identity(run_id, field("project_root_fingerprint"))
     .with_children(children.map(|child| child.trace_id).collect())
     .with_started(started.and_then(|opening| at(opening.timestamp)))

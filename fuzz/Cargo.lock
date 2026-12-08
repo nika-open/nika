@@ -2475,6 +2475,7 @@ dependencies = [
  "jiff",
  "keyring",
  "minisign",
+ "nika-builtin",
  "nika-cap",
  "nika-check",
  "nika-event",

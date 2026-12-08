@@ -1570,6 +1570,9 @@ fn harness_finding(row: &nika_harness::AdapterProbeRow, witness: SignInWitness) 
     if row.hosts_off && row.version.is_none() {
         return hosts_off_finding(&row.id);
     }
+    if row.outside_pin() {
+        return outside_pin_finding(&row.id, &row.note, &row.package);
+    }
     let unknown = row.login.and_then(nika_harness::LoginCheck::unknown_words);
     harness_finding_witnessed(
         &row.id,
@@ -1580,6 +1583,27 @@ fn harness_finding(row: &nika_harness::AdapterProbeRow, witness: SignInWitness) 
         unknown.as_deref(),
         witness,
     )
+}
+
+/// A seat whose adapter is installed and answered, but with a release outside the range this
+/// nika measured. It was told « installed, ACP speaker missing » and to install what it already
+/// had. The probe's own words name the version, the range and, on a seat with a measured
+/// boundary, the release to install; the fix names the adapter's package (the registry row's
+/// line), which is the product itself on a seat that speaks ACP on its own.
+#[cfg(feature = "access-harness")]
+fn outside_pin_finding(id: &str, note: &str, package: &str) -> Finding {
+    let display = nika_types::access::HarnessRuntime::lookup(id).map_or(id, |rt| rt.display);
+    Finding {
+        level: Level::Warn,
+        label: "runtime".to_owned(),
+        detail: format!(
+            "{id} — {display} · installed, but its release is outside what this nika measured: \
+             {note} · `--access {id}`"
+        ),
+        fix: Some(format!(
+            "install a release inside that range: {package} · or a nika that measured this one"
+        )),
+    }
 }
 
 /// A runtime the host switch kept absent: not looked for, which says nothing about whether it

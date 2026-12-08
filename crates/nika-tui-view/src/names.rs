@@ -53,6 +53,13 @@ const PROVIDERS: &[(&str, &str)] = &[
     ("lmstudio", "LM Studio"),
     ("claude-code", "Claude Code"),
     ("codex", "Codex"),
+    ("antigravity", "Antigravity"),
+    ("copilot", "GitHub Copilot CLI"),
+    ("gemini-cli", "Gemini CLI"),
+    ("grok-build", "Grok Build"),
+    ("kimi-code", "Kimi Code"),
+    ("opencode", "OpenCode"),
+    ("qwen-code", "Qwen Code"),
 ];
 
 /// The display name of a provider or seat id; any other id as it is.
@@ -225,7 +232,27 @@ fn word_name(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Generation, display, generation};
+    use super::{Generation, display, generation, provider};
+
+    /// Every agent application seat reads as its name, as `nika doctor` writes it (the seat
+    /// table's display names), never as its id.
+    #[test]
+    fn every_agent_application_seat_has_its_name() {
+        let seats = [
+            ("antigravity", "Antigravity"),
+            ("claude-code", "Claude Code"),
+            ("codex", "Codex"),
+            ("copilot", "GitHub Copilot CLI"),
+            ("gemini-cli", "Gemini CLI"),
+            ("grok-build", "Grok Build"),
+            ("kimi-code", "Kimi Code"),
+            ("opencode", "OpenCode"),
+            ("qwen-code", "Qwen Code"),
+        ];
+        for (id, name) in seats {
+            assert_eq!(provider(id), name, "{id}");
+        }
+    }
 
     #[test]
     fn a_generation_reads_the_family_the_major_and_a_snapshot_date() {

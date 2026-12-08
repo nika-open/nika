@@ -162,6 +162,15 @@ impl AdapterProbeRow {
     pub fn usable(&self) -> bool {
         self.version.is_some()
     }
+
+    /// Whether the adapter is installed and answered, but with a release outside its pin: it
+    /// is there, only not measured by this nika. Both version paths (`--version` and the
+    /// handshake) word that case the same way in [`Self::note`], so this reads it there; an
+    /// adapter that is absent or printed no version is not outside the pin.
+    #[must_use]
+    pub fn outside_pin(&self) -> bool {
+        self.version.is_none() && self.note.contains("is outside the pin")
+    }
 }
 
 /// Probe every registry row (B6) — version BEFORE dialect (spec §4),
@@ -1128,6 +1137,43 @@ mod tests {
         assert!(
             !row(None).usable(),
             "no version = not usable (never an assumption)"
+        );
+    }
+
+    /// Both version paths word a release outside the pin so that the row tells it apart from
+    /// an absent adapter or one that printed no version.
+    #[test]
+    fn a_release_outside_the_pin_is_told_apart_from_an_absent_adapter() {
+        let reason = |error: HarnessError| match error {
+            HarnessError::Unavailable { reason } => reason,
+            other => panic!("an unavailable adapter, got {other:?}"),
+        };
+        let pin = VersionPin::new((1, 18), 2);
+        let by_flag = reason(judge_version("opencode", "opencode 3.0.0", &pin).expect_err("3.0"));
+        let unparsed = reason(judge_version("opencode", "no number", &pin).expect_err("none"));
+        let registry = crate::registry::registry_with(&|_| None).expect("the static table");
+        let codex = registry.iter().find(|row| row.adapter.id == "codex");
+        let init = serde_json::json!({"protocolVersion": 1,
+            "agentInfo": {"name": "@agentclientprotocol/codex-acp", "version": "9.0.0"}});
+        let by_handshake =
+            reason((codex.expect("codex ships").adapter.judge_handshake(&init)).expect_err("9.0"));
+        let row = |version: Option<(u32, u32)>, note: &str| AdapterProbeRow {
+            id: "x".to_owned(),
+            version,
+            authenticated: None,
+            package: "p".to_owned(),
+            note: note.to_owned(),
+            product_present: true,
+            login: None,
+            hosts_off: false,
+        };
+        assert!(row(None, &by_flag).outside_pin(), "{by_flag}");
+        assert!(row(None, &by_handshake).outside_pin(), "{by_handshake}");
+        assert!(!row(None, &unparsed).outside_pin(), "{unparsed}");
+        assert!(!row(None, "").outside_pin(), "an absent adapter");
+        assert!(
+            !row(Some((1, 18)), &by_flag).outside_pin(),
+            "a version read is inside"
         );
     }
 

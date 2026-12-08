@@ -163,7 +163,27 @@ pub struct HarnessRuntime {
     /// `true` only on the seat the engine mounts its tool server on (`claude-code`). Static, so
     /// `check` refuses a draw on any other declared `run.access.via` without reaching the seat.
     pub serves_engine_tools: bool,
+    /// Whether the application needs an account to answer: `false` only on a seat that serves
+    /// models of its own to anyone (`opencode`, measured on `OpenCode` 2.4.4 on 2026-12-08 with an
+    /// empty home and no key). Such a seat is ready once installed, and its free models'
+    /// provider may use what it receives to improve them, so no default ever picks it: it is
+    /// used only when the person names it.
+    pub needs_account: bool,
+    /// What still serves this seat, when its sign-in file cannot say whether the account behind
+    /// it is one its service still serves (`gemini-cli`: Google stopped serving personal accounts
+    /// on 2026-06-18, a company licence and an API key still served). `None` on every other
+    /// seat. Such a seat ranks after every other ready seat in a default
+    /// (`resolve_access::default_rank`), and `nika doctor` prints these words beside its
+    /// sign-in file instead of calling it ready.
+    pub sign_in_unjudged: Option<&'static str>,
 }
+
+/// What still serves Gemini CLI since Google stopped serving personal accounts on it, on
+/// 2026-06-18 (developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals,
+/// read 2026-12-08).
+const GEMINI_CLI_SERVED: &str = "Google serves Gemini CLI only to a company licence (Gemini Code \
+     Assist Standard or Enterprise) or an API key in its own home since 2026-06-18; a personal \
+     Google account works on Antigravity instead (`--access antigravity`)";
 
 impl HarnessRuntime {
     /// Gemini CLI (native ACP).
@@ -175,6 +195,8 @@ impl HarnessRuntime {
         not_installed: "Gemini CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: Some(GEMINI_CLI_SERVED),
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -185,6 +207,8 @@ impl HarnessRuntime {
         not_installed: "Qwen Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -195,6 +219,8 @@ impl HarnessRuntime {
         not_installed: "Kimi Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -205,6 +231,8 @@ impl HarnessRuntime {
         not_installed: "OpenCode is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: false,
+        sign_in_unjudged: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -215,6 +243,8 @@ impl HarnessRuntime {
         not_installed: "Codex is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionBytes),
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -225,6 +255,8 @@ impl HarnessRuntime {
         not_installed: "GitHub Copilot CLI is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -235,6 +267,8 @@ impl HarnessRuntime {
         not_installed: "Grok Build is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -245,6 +279,8 @@ impl HarnessRuntime {
         not_installed: "Antigravity is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: Some(SeatImageChannel::SessionFolder),
         serves_engine_tools: false,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -255,6 +291,8 @@ impl HarnessRuntime {
         not_installed: "Claude Code is not installed. Install it or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
         image_channel: None,
         serves_engine_tools: true,
+        needs_account: true,
+        sign_in_unjudged: None,
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model
@@ -295,7 +333,9 @@ impl HarnessRuntime {
     }
 
     /// Dummy-readable line when the product CLI is present but the ACP
-    /// speaker is not (`claude` without `claude-agent-acp`).
+    /// speaker is not (`claude` without `claude-agent-acp`). On the `codex`
+    /// seat the install line names the release to install, the newest one
+    /// the seat's boundary was measured on.
     #[must_use]
     pub fn acp_missing(&self) -> alloc::string::String {
         if self.detect_bin == self.acp_bin {
@@ -307,11 +347,27 @@ impl HarnessRuntime {
         } else {
             alloc::format!(
                 "{} is installed, but Nika talks to it through ACP. Install `{}` \
-                 (`npm i -g @agentclientprotocol/{}`) or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
+                 (`npm i -g {}`) or choose an API key or a local engine instead (`nika doctor --verbose` lists them).",
                 self.display,
                 self.acp_bin,
-                self.acp_bin
+                self.acp_install()
             )
+        }
+    }
+
+    /// What `npm i -g` is given to install the ACP speaker: its maintained package and, on a
+    /// seat of [`INSTALL_NAMES_RELEASE`], `@` the newest release the seat's boundary was
+    /// measured on.
+    fn acp_install(&self) -> alloc::string::String {
+        let package = alloc::format!("@agentclientprotocol/{}", self.acp_bin);
+        let measured = if INSTALL_NAMES_RELEASE.contains(&self.id) {
+            HarnessBoundary::for_seat(self.id).and_then(|row| row.releases.iter().max().copied())
+        } else {
+            None
+        };
+        match measured {
+            Some(release) => alloc::format!("{package}@{release}"),
+            None => package,
         }
     }
 
@@ -326,6 +382,13 @@ impl HarnessRuntime {
         )
     }
 }
+
+/// The seats whose install line names a release. The adapter package of such a seat now
+/// publishes a major the seat's version pin does not accept, so an install without a version
+/// gets an adapter the seat refuses at the handshake. The release named is the newest one the
+/// seat's boundary was measured on ([`HarnessBoundary::releases`]), the one that refusal
+/// names too.
+const INSTALL_NAMES_RELEASE: [&str; 1] = ["codex"];
 
 /// HOW an execution is paid for — declared before the run, recorded in
 /// the trace. Distinct from cost EVIDENCE (`Cost` · `UnpricedReason`):
@@ -1160,6 +1223,37 @@ mod tests {
             HarnessRuntime::CLAUDE_CODE.detect_bin,
             HarnessRuntime::CLAUDE_CODE.acp_bin
         );
+    }
+
+    /// The Codex line names the release to install, the newest one the seat's boundary was
+    /// measured on: its package now publishes a major the seat's pin does not accept, so the
+    /// line without a version would install an adapter the seat refuses. The sentence reads
+    /// the release from the measured row. A seat off the list names its package alone.
+    #[test]
+    fn the_codex_install_line_names_the_release_its_boundary_was_measured_on() {
+        assert_eq!(
+            HarnessRuntime::CODEX.acp_missing(),
+            "Codex is installed, but Nika talks to it through ACP. \
+             Install `codex-acp` (`npm i -g @agentclientprotocol/codex-acp@1.13.1`) \
+             or choose an API key or a local engine instead (`nika doctor --verbose` lists them)."
+        );
+        for seat in INSTALL_NAMES_RELEASE {
+            let runtime = HarnessRuntime::lookup(seat).expect("a listed seat ships");
+            let row = HarnessBoundary::for_seat(seat).expect("a listed seat is measured");
+            let newest = row.releases.iter().max().expect("a measured release");
+            let package = alloc::format!("@agentclientprotocol/{}", runtime.acp_bin);
+            assert!(row.agents.iter().any(|name| *name == package), "{seat}");
+            let line = alloc::format!("(`npm i -g {package}@{newest}`)");
+            assert!(runtime.acp_missing().contains(&line), "{seat}: {line}");
+        }
+        for runtime in HarnessRuntime::ALL {
+            let listed = INSTALL_NAMES_RELEASE.contains(&runtime.id);
+            if listed || runtime.detect_bin == runtime.acp_bin {
+                continue;
+            }
+            let line = alloc::format!("(`npm i -g @agentclientprotocol/{}`)", runtime.acp_bin);
+            assert!(runtime.acp_missing().contains(&line), "{}", runtime.id);
+        }
     }
 
     #[test]

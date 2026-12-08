@@ -144,6 +144,14 @@ release is refused there too. The `gemini-cli` seat judges what
 and says that a version Nika has not read speaks a dialect it cannot judge,
 with no release to install.
 
+The `codex` seat's install lines name that same release. When Codex is
+installed without its adapter, the message says
+`npm i -g @agentclientprotocol/codex-acp@1.13.1`, and so does the install
+pointer `nika doctor` prints for the seat. The package now publishes a 2.x
+major, outside the seat's range, so an install without a version gets an
+adapter the seat refuses. The `claude-code` lines name no release: on
+2026-12-08, every release of its package is inside the seat's range.
+
 On the `codex` and `claude-code` seats, when the adapter names itself as one
 of the two rows' adapters, a model named for a run or for a Session
 conversation is selected only through the session's model option and read
@@ -1293,6 +1301,31 @@ A recorded image request counts as an effect, as an image does: the image
 tool may already have drawn or billed. Once one is in the attempt's trace,
 no `retry:` replays the task, `on_codes:` included, even when no image
 arrived; the task fails with its own code and the request's frame stays.
+
+## The OpenCode seat
+
+OpenCode needs no account. On 8 December 2026, OpenCode 2.4.4 started with
+an empty home and no key in its environment answered a session on its own
+model (`opencode/big-pickle`, at a cost of 0) and called a tool of an HTTP
+MCP server. So Nika looks for no sign-in on this seat: an installed
+`opencode` (1.18 or later, 2.x included) is ready, and `nika doctor` says it
+"needs no account · used only when named".
+
+- Without an account, OpenCode answers on a free model, whose provider may
+  use what it receives to improve it ([OpenCode's model
+  page](https://opencode.ai/docs/console/models)). So Nika never picks this
+  seat on its own: it runs only when you name it, with `run.access.via:
+  opencode`, `--access opencode` or an `opencode/…` model.
+- `--access harness` and a plan that names no seat skip it. When OpenCode is
+  the only ready seat, `--access harness` is refused and names
+  `--access opencode`. The seat escape line and the readiness ladder of
+  `nika doctor` leave it out too.
+- Signing in to OpenCode, or giving it a provider in its own configuration,
+  adds that account's models to the session. Nika reads neither: the engine
+  passes the seat no key.
+- If OpenCode refuses a session, its own answer decides, as on every seat:
+  a refused account reads as one ([The code of a task that fails on a
+  seat](#the-code-of-a-task-that-fails-on-a-seat)).
 
 ## Reading the trace
 

@@ -11,8 +11,11 @@
 //!    closing surface (`wrote output.md (412B)`): the Aha is "I made a
 //!    thing", not "the plumbing ran". The paths fold out of the
 //!    `nika:write`/`nika:edit` rows' own outputs (the builtins return
-//!    the path they wrote — spec stdlib §write/§edit); byte sizes are
-//!    the CALLER's to stat (no I/O lives in this crate).
+//!    the path they wrote — spec stdlib §write/§edit), and out of the
+//!    image builtins' output objects (`nika:image_generate`'s
+//!    `images[].path`, the `path` of `nika:image_compose` and
+//!    `nika:image_fx`); byte sizes are the CALLER's to stat (no I/O
+//!    lives in this crate).
 //! 2. **A green run never lies in silence** — when the answer's FORM
 //!    contradicts the verdict (the model asked for its inputs back ·
 //!    every input settled through `on_error.recover` fallbacks · an
@@ -24,8 +27,9 @@ use crate::state::{RunView, TaskRow, TaskState};
 /// One file the run materialized, folded from a write-shaped row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WroteFile {
-    /// The verb the row performed — `wrote` (nika:write) · `edited`
-    /// (nika:edit): the closing line speaks the builtin's own action.
+    /// The verb the row performed — `wrote` (nika:write, an image builtin) · `edited`
+    /// (nika:edit) · `kept` (an image builtin that found the same bytes already there and left
+    /// them): the closing line speaks the builtin's own action.
     pub verb: &'static str,
     /// The path the builtin returned (its output value · verbatim).
     pub path: String,
@@ -60,6 +64,49 @@ fn write_verb(row: &TaskRow) -> Option<&'static str> {
         Some("invoke · nika:write") => Some("wrote"),
         Some("invoke · nika:edit") => Some("edited"),
         _ => None,
+    }
+}
+
+/// The image builtins whose output OBJECT names the files they wrote (spec stdlib):
+/// `nika:image_generate` one `images[].path` per image, `nika:image_compose` and
+/// `nika:image_fx` one top-level `path`. Like the write pair, the builtin returns what it
+/// wrote; a value of any other shape is read as nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Media {
+    /// `images[].path`.
+    Images,
+    /// One `path`, with `skipped_existing` when identical bytes were already there.
+    Path,
+}
+
+fn media_builtin(row: &TaskRow) -> Option<Media> {
+    match row.started_note.as_deref() {
+        Some("invoke · nika:image_generate") => Some(Media::Images),
+        Some("invoke · nika:image_compose" | "invoke · nika:image_fx") => Some(Media::Path),
+        _ => None,
+    }
+}
+
+/// The files one image builtin's output names, with their verb. Only a single call's row is
+/// read: a `for_each` row starts with its own note (`for_each · N items`), never the builtin's.
+fn media_files(media: Media, output: &serde_json::Value) -> Vec<(&'static str, String)> {
+    let path = |value: &serde_json::Value| value.get("path")?.as_str().map(str::to_owned);
+    match media {
+        Media::Images => (output.get("images").and_then(serde_json::Value::as_array))
+            .map(|images| {
+                images
+                    .iter()
+                    .filter_map(path)
+                    .map(|p| ("wrote", p))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Media::Path => {
+            let kept = output.get("skipped_existing") == Some(&serde_json::Value::Bool(true));
+            path(output)
+                .map(|p| vec![(if kept { "kept" } else { "wrote" }, p)])
+                .unwrap_or_default()
+        }
     }
 }
 
@@ -101,6 +148,15 @@ pub fn written(view: &RunView) -> (Vec<WroteFile>, u64) {
             keep(&mut seen, "wrote", path.clone());
         }
         more = more.saturating_add(saved_more);
+        if let Some(media) = media_builtin(row) {
+            let text = row.output_json.as_deref().unwrap_or("null");
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+                for (verb, path) in media_files(media, &value) {
+                    keep(&mut seen, verb, path);
+                }
+            }
+            continue;
+        }
         let Some(verb) = write_verb(row) else {
             continue;
         };
@@ -399,6 +455,64 @@ mod tests {
         assert_eq!(files[0].path, "output.md");
         assert_eq!(files[1].verb, "edited");
         assert_eq!(files[1].path, "notes/log.md");
+    }
+
+    /// One settled invoke row of `tool` whose output is `output`, as the runtime journals it.
+    fn invoked(view: &mut RunView, task: &str, tool: &str, ms: u64, output: &serde_json::Value) {
+        let note = format!("invoke · {tool}");
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            ms,
+            &[("task", task), ("note", &note)],
+        ));
+        let text = output.to_string();
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            ms + 1,
+            &[("task", task), ("output", &text)],
+        ));
+    }
+
+    /// The image builtins name the files they wrote: every `images[].path` of
+    /// `nika:image_generate`, the `path` of `nika:image_compose` and `nika:image_fx` (`kept`
+    /// when the same bytes were already there). A value of another shape, and a builtin outside
+    /// the list, name nothing.
+    #[test]
+    fn written_files_name_what_the_image_builtins_wrote() {
+        use serde_json::json;
+        let mut view = RunView::new();
+        let drawn = json!({"count": 2, "images": [
+            {"index": 0, "path": "out/a-1.png"}, {"index": 1, "path": "out/a-2.png"}]});
+        invoked(&mut view, "draw", "nika:image_generate", 0, &drawn);
+        let styled = json!({"path": "out/v1-fx.png", "skipped_existing": true});
+        invoked(&mut view, "styled", "nika:image_fx", 2, &styled);
+        let sheet = json!({"path": "out/sheet.png", "skipped_existing": false});
+        invoked(&mut view, "sheet", "nika:image_compose", 4, &sheet);
+        invoked(
+            &mut view,
+            "odd",
+            "nika:image_compose",
+            6,
+            &json!("out/not-a-contract.png"),
+        );
+        invoked(
+            &mut view,
+            "chart",
+            "nika:jq",
+            8,
+            &json!({"path": "out/no.png"}),
+        );
+        let written = written_files(&view);
+        let files: Vec<(&str, &str)> = written.iter().map(|f| (f.verb, f.path.as_str())).collect();
+        assert_eq!(
+            files,
+            [
+                ("wrote", "out/a-1.png"),
+                ("wrote", "out/a-2.png"),
+                ("kept", "out/v1-fx.png"),
+                ("wrote", "out/sheet.png"),
+            ]
+        );
     }
 
     /// One image frame of `task`, as the runtime journals it (`harness_image` is its JSON).

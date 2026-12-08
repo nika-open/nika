@@ -116,7 +116,9 @@ mod tests {
         assert_eq!(reveal.wait(start), None);
         for (index, at) in REVEAL_AT.into_iter().enumerate() {
             assert_eq!(reveal.paint(start + at, true, false), at);
-            let next = REVEAL_AT.get(index + 1).map(|next| *next - at);
+            let next = REVEAL_AT
+                .get(index + 1)
+                .and_then(|next| next.checked_sub(at));
             assert_eq!(reveal.wait(start + at), next, "frame {index}");
         }
         // The last frame is the final mark at every size in both glyph sets:

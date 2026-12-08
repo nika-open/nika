@@ -291,6 +291,30 @@ fn the_same_seat_with_its_adapter_is_ready_again() {
     );
 }
 
+/// The recommendation reads the order every default reads: a seat that runs only when named is
+/// never recommended, and one whose sign-in is not judged comes after every other ready seat.
+#[test]
+fn the_recommended_seat_follows_the_default_order() {
+    let seat = |id: &str| Seat {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        ..claude()
+    };
+    let chosen = |ids: &[&str], keys: &[&str]| {
+        let seats = ids.iter().map(|id| seat(id)).collect();
+        let choice = collect_from(&machine(Some(18), seats, false, keys, true));
+        assert_eq!(choice.acp_runtimes.len(), ids.len(), "each seat is listed");
+        (choice.arrow, choice.chosen_access)
+    };
+    let harness = |id: &str| ("harness".to_owned(), Some(id.to_owned()));
+    assert_eq!(chosen(&["opencode", "codex"], &[]), harness("codex"));
+    assert_eq!(chosen(&["gemini-cli", "codex"], &[]), harness("codex"));
+    assert_eq!(chosen(&["gemini-cli"], &[]), harness("gemini-cli"));
+    let keyed = chosen(&["opencode"], &["ANTHROPIC_API_KEY"]);
+    assert_eq!(keyed, ("key".to_owned(), None));
+    assert_eq!(chosen(&["opencode"], &[]), ("local".to_owned(), None));
+}
+
 #[test]
 fn ready_first_then_scale_rank() {
     let keyed = collect_from(&machine(

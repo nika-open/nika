@@ -627,11 +627,25 @@ fn refuse_harness_class(probes: &[ProviderProbe]) -> Option<PinRefusal> {
         .iter()
         .filter(|p| p.readiness.access == AccessClass::Harness)
         .collect();
+    let ready = |p: &&&ProviderProbe| p.key_present && p.readiness.configured;
     if harness
         .iter()
-        .any(|p| p.key_present && p.readiness.configured)
+        .filter(ready)
+        .any(|p| picked_by_default(&p.id))
     {
         return None;
+    }
+    // A seat that needs no account is ready, but only by its name: the class never picks it.
+    if let Some(named) = harness.iter().find(ready) {
+        let display = HarnessRuntime::lookup(&named.id).map_or(named.id.as_str(), |rt| rt.display);
+        return Some(PinRefusal::NoPath {
+            message: format!(
+                "The only agentic CLI ready here is {display}, which needs no account and is used \
+                 only when named: `--access {id}`. Or sign in to another CLI, or choose an API key \
+                 or a local engine instead (`nika doctor --verbose` lists them).",
+                id = named.id
+            ),
+        });
     }
     if harness.iter().any(|p| p.key_present) {
         return Some(PinRefusal::NoPath {
@@ -646,10 +660,42 @@ fn refuse_harness_class(probes: &[ProviderProbe]) -> Option<PinRefusal> {
     })
 }
 
-/// First ready harness id in G-3 order (detected + signed in).
+/// Whether a default may pick the seat `id` without its name. A seat that needs no account
+/// ([`HarnessRuntime::needs_account`] is `false`: `OpenCode`) is ready once installed, and its
+/// free models' provider may use what it receives to improve them, so it is used only when
+/// the person names it (`run.access.via`, `--access`, a model of its own provider). An id
+/// outside the vocabulary keeps today's reading.
+#[must_use]
+pub fn picked_by_default(id: &str) -> bool {
+    HarnessRuntime::lookup(id).is_none_or(|rt| rt.needs_account)
+}
+
+/// The shipped runtimes in the order every default reads them: G-3, less the seats a default
+/// never picks ([`picked_by_default`]), with a seat whose sign-in file cannot say whether its
+/// service still serves the account ([`HarnessRuntime::sign_in_unjudged`]: `gemini-cli`) after
+/// every other one, Antigravity included. It stays pickable when it is the only ready seat.
+fn default_order() -> impl Iterator<Item = HarnessRuntime> {
+    let (judged, unjudged): (Vec<_>, Vec<_>) = (HarnessRuntime::ALL.into_iter())
+        .filter(|rt| rt.needs_account)
+        .partition(|rt| rt.sign_in_unjudged.is_none());
+    judged.into_iter().chain(unjudged)
+}
+
+/// The place of the seat `id` in the order every default reads (G-3, a seat whose sign-in is
+/// not judged last); a seat no default picks, or an id outside the vocabulary, ranks after
+/// them all. The census's ready seats, its `best` path, the doctor's ladder and the seat escape
+/// line sort by it, as [`first_ready_harness`] walks it.
+#[must_use]
+pub fn default_rank(id: &str) -> usize {
+    default_order()
+        .position(|rt| rt.id == id)
+        .unwrap_or(usize::MAX)
+}
+
+/// First ready harness id in the default order ([`default_rank`]: detected + signed in).
 #[must_use]
 pub fn first_ready_harness(probes: &[ProviderProbe]) -> Option<&str> {
-    for rt in HarnessRuntime::ALL {
+    for rt in default_order() {
         if probes
             .iter()
             .any(|p| p.id == rt.id && p.key_present && p.readiness.configured)
@@ -667,7 +713,7 @@ pub fn first_ready_harness(probes: &[ProviderProbe]) -> Option<&str> {
 #[cfg(feature = "access-harness")]
 #[must_use]
 pub fn first_ready_infer_harness(probes: &[ProviderProbe]) -> Option<&str> {
-    HarnessRuntime::ALL.into_iter().find_map(|rt| {
+    default_order().find_map(|rt| {
         let ready = probes
             .iter()
             .any(|p| p.id == rt.id && p.readiness.configured);

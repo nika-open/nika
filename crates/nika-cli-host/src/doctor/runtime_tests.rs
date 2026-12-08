@@ -228,3 +228,26 @@ fn a_runtime_the_host_switch_hides_says_it_was_not_looked_for() {
         }
     }
 }
+
+/// An installed seat whose release is outside the pin is told so, with the probe's own words,
+/// and never told to install the program it already has.
+#[cfg(feature = "access-harness")]
+#[test]
+fn an_installed_seat_outside_the_pin_is_told_so_not_to_install_it() {
+    let note = "adapter `codex`: handshake version 2.13 is outside the pin (>= 0.16 · major <= 1)";
+    let finding = super::outside_pin_finding("codex", note, "@agentclientprotocol/codex-acp");
+    assert_eq!(
+        finding.detail,
+        format!(
+            "codex — Codex · installed, but its release is outside what this nika measured: \
+             {note} · `--access codex`"
+        )
+    );
+    assert_eq!(
+        finding.fix.as_deref(),
+        Some(
+            "install a release inside that range: @agentclientprotocol/codex-acp · or a nika that \
+             measured this one"
+        )
+    );
+}

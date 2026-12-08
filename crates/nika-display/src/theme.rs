@@ -141,6 +141,10 @@ pub struct Theme {
     /// (pipes · CI · `--no-progress` · machine modes) keeps its exact
     /// bytes by leaving this off.
     pub accents: bool,
+    /// The protocol a terminal that draws images is sent the run's pictures with
+    /// ([`crate::picture::choose`], decided at the CLI door) · `None` in every sober register
+    /// and on a terminal that draws none, which keeps the card's text lines byte for byte.
+    pub pictures: Option<crate::picture::Pictures>,
 }
 
 impl Theme {
@@ -157,6 +161,7 @@ impl Theme {
             heat: false,
             links: false,
             accents: false,
+            pictures: None,
         }
     }
     /// Paint `text` in a semantic role (no-op when colour is off).

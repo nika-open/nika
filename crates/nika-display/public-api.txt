@@ -2667,6 +2667,218 @@ pub mod nika_display::model_scope
 pub fn nika_display::model_scope::decision_status(word: &str, source: &str, endpoint: core::result::Result<(alloc::string::String, u64), &str>) -> alloc::string::String
 pub fn nika_display::model_scope::notice(report: &nika_check::CheckReport, model_override: core::option::Option<&str>, human: bool) -> core::option::Option<alloc::string::String>
 pub const fn nika_display::model_scope::subscription_status(continuous: bool) -> &'static str
+pub mod nika_display::picture
+pub enum nika_display::picture::Format
+pub nika_display::picture::Format::Jpeg
+pub nika_display::picture::Format::Png
+pub nika_display::picture::Format::Webp
+impl core::clone::Clone for nika_display::picture::Format
+pub fn nika_display::picture::Format::clone(&self) -> nika_display::picture::Format
+impl core::cmp::Eq for nika_display::picture::Format
+impl core::cmp::PartialEq for nika_display::picture::Format
+pub fn nika_display::picture::Format::eq(&self, other: &nika_display::picture::Format) -> bool
+impl core::fmt::Debug for nika_display::picture::Format
+pub fn nika_display::picture::Format::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_display::picture::Format
+impl core::marker::StructuralPartialEq for nika_display::picture::Format
+impl<D> owo_colors::OwoColorize for nika_display::picture::Format
+impl<Q, K> equivalent::Equivalent<K> for nika_display::picture::Format where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Format::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_display::picture::Format where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Format::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_display::picture::Format where U: core::convert::From<T>
+pub fn nika_display::picture::Format::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_display::picture::Format where U: core::convert::Into<T>
+pub type nika_display::picture::Format::Error = core::convert::Infallible
+pub fn nika_display::picture::Format::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_display::picture::Format where U: core::convert::TryFrom<T>
+pub type nika_display::picture::Format::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_display::picture::Format::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_display::picture::Format where T: core::clone::Clone
+pub type nika_display::picture::Format::Owned = T
+pub fn nika_display::picture::Format::clone_into(&self, target: &mut T)
+pub fn nika_display::picture::Format::to_owned(&self) -> T
+impl<T> core::any::Any for nika_display::picture::Format where T: 'static + ?core::marker::Sized
+pub fn nika_display::picture::Format::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_display::picture::Format where T: ?core::marker::Sized
+pub fn nika_display::picture::Format::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_display::picture::Format where T: ?core::marker::Sized
+pub fn nika_display::picture::Format::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_display::picture::Format where T: core::clone::Clone
+pub unsafe fn nika_display::picture::Format::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_display::picture::Format
+pub fn nika_display::picture::Format::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_display::picture::Format where T: core::clone::Clone
+pub fn nika_display::picture::Format::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_display::picture::Format where T: 'static
+pub fn nika_display::picture::Format::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_display::picture::Format where T: core::marker::Copy
+pub fn nika_display::picture::Format::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_display::picture::Format where T: ?core::marker::Sized
+pub fn nika_display::picture::Format::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_display::picture::Format::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_display::picture::Format
+impl<T> tracing::instrument::WithSubscriber for nika_display::picture::Format
+impl<T> typenum::type_operators::Same for nika_display::picture::Format
+pub type nika_display::picture::Format::Output = T
+pub enum nika_display::picture::Pictures
+pub nika_display::picture::Pictures::Iterm2
+pub nika_display::picture::Pictures::Kitty
+impl core::clone::Clone for nika_display::picture::Pictures
+pub fn nika_display::picture::Pictures::clone(&self) -> nika_display::picture::Pictures
+impl core::cmp::Eq for nika_display::picture::Pictures
+impl core::cmp::PartialEq for nika_display::picture::Pictures
+pub fn nika_display::picture::Pictures::eq(&self, other: &nika_display::picture::Pictures) -> bool
+impl core::fmt::Debug for nika_display::picture::Pictures
+pub fn nika_display::picture::Pictures::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_display::picture::Pictures
+impl core::marker::StructuralPartialEq for nika_display::picture::Pictures
+impl<D> owo_colors::OwoColorize for nika_display::picture::Pictures
+impl<Q, K> equivalent::Equivalent<K> for nika_display::picture::Pictures where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Pictures::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_display::picture::Pictures where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Pictures::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_display::picture::Pictures where U: core::convert::From<T>
+pub fn nika_display::picture::Pictures::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_display::picture::Pictures where U: core::convert::Into<T>
+pub type nika_display::picture::Pictures::Error = core::convert::Infallible
+pub fn nika_display::picture::Pictures::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_display::picture::Pictures where U: core::convert::TryFrom<T>
+pub type nika_display::picture::Pictures::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_display::picture::Pictures::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_display::picture::Pictures where T: core::clone::Clone
+pub type nika_display::picture::Pictures::Owned = T
+pub fn nika_display::picture::Pictures::clone_into(&self, target: &mut T)
+pub fn nika_display::picture::Pictures::to_owned(&self) -> T
+impl<T> core::any::Any for nika_display::picture::Pictures where T: 'static + ?core::marker::Sized
+pub fn nika_display::picture::Pictures::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_display::picture::Pictures where T: ?core::marker::Sized
+pub fn nika_display::picture::Pictures::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_display::picture::Pictures where T: ?core::marker::Sized
+pub fn nika_display::picture::Pictures::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_display::picture::Pictures where T: core::clone::Clone
+pub unsafe fn nika_display::picture::Pictures::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_display::picture::Pictures
+pub fn nika_display::picture::Pictures::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_display::picture::Pictures where T: core::clone::Clone
+pub fn nika_display::picture::Pictures::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_display::picture::Pictures where T: 'static
+pub fn nika_display::picture::Pictures::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_display::picture::Pictures where T: core::marker::Copy
+pub fn nika_display::picture::Pictures::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_display::picture::Pictures where T: ?core::marker::Sized
+pub fn nika_display::picture::Pictures::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_display::picture::Pictures::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_display::picture::Pictures
+impl<T> tracing::instrument::WithSubscriber for nika_display::picture::Pictures
+impl<T> typenum::type_operators::Same for nika_display::picture::Pictures
+pub type nika_display::picture::Pictures::Output = T
+pub struct nika_display::picture::Header
+pub nika_display::picture::Header::format: nika_display::picture::Format
+pub nika_display::picture::Header::height: u32
+pub nika_display::picture::Header::width: u32
+impl core::clone::Clone for nika_display::picture::Header
+pub fn nika_display::picture::Header::clone(&self) -> nika_display::picture::Header
+impl core::cmp::Eq for nika_display::picture::Header
+impl core::cmp::PartialEq for nika_display::picture::Header
+pub fn nika_display::picture::Header::eq(&self, other: &nika_display::picture::Header) -> bool
+impl core::fmt::Debug for nika_display::picture::Header
+pub fn nika_display::picture::Header::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_display::picture::Header
+impl core::marker::StructuralPartialEq for nika_display::picture::Header
+impl<D> owo_colors::OwoColorize for nika_display::picture::Header
+impl<Q, K> equivalent::Equivalent<K> for nika_display::picture::Header where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Header::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_display::picture::Header where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_display::picture::Header::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_display::picture::Header where U: core::convert::From<T>
+pub fn nika_display::picture::Header::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_display::picture::Header where U: core::convert::Into<T>
+pub type nika_display::picture::Header::Error = core::convert::Infallible
+pub fn nika_display::picture::Header::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_display::picture::Header where U: core::convert::TryFrom<T>
+pub type nika_display::picture::Header::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_display::picture::Header::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_display::picture::Header where T: core::clone::Clone
+pub type nika_display::picture::Header::Owned = T
+pub fn nika_display::picture::Header::clone_into(&self, target: &mut T)
+pub fn nika_display::picture::Header::to_owned(&self) -> T
+impl<T> core::any::Any for nika_display::picture::Header where T: 'static + ?core::marker::Sized
+pub fn nika_display::picture::Header::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_display::picture::Header where T: ?core::marker::Sized
+pub fn nika_display::picture::Header::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_display::picture::Header where T: ?core::marker::Sized
+pub fn nika_display::picture::Header::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_display::picture::Header where T: core::clone::Clone
+pub unsafe fn nika_display::picture::Header::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_display::picture::Header
+pub fn nika_display::picture::Header::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_display::picture::Header where T: core::clone::Clone
+pub fn nika_display::picture::Header::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_display::picture::Header where T: 'static
+pub fn nika_display::picture::Header::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_display::picture::Header where T: core::marker::Copy
+pub fn nika_display::picture::Header::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_display::picture::Header where T: ?core::marker::Sized
+pub fn nika_display::picture::Header::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_display::picture::Header::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_display::picture::Header
+impl<T> tracing::instrument::WithSubscriber for nika_display::picture::Header
+impl<T> typenum::type_operators::Same for nika_display::picture::Header
+pub type nika_display::picture::Header::Output = T
+pub struct nika_display::picture::Picture<'a>
+pub nika_display::picture::Picture::bytes: &'a [u8]
+pub nika_display::picture::Picture::header: nika_display::picture::Header
+pub nika_display::picture::Picture::label: &'a str
+impl<'a> core::clone::Clone for nika_display::picture::Picture<'a>
+pub fn nika_display::picture::Picture<'a>::clone(&self) -> nika_display::picture::Picture<'a>
+impl<'a> core::fmt::Debug for nika_display::picture::Picture<'a>
+pub fn nika_display::picture::Picture<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_display::picture::Picture<'a>
+impl<D> owo_colors::OwoColorize for nika_display::picture::Picture<'a>
+impl<T, U> core::convert::Into<U> for nika_display::picture::Picture<'a> where U: core::convert::From<T>
+pub fn nika_display::picture::Picture<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_display::picture::Picture<'a> where U: core::convert::Into<T>
+pub type nika_display::picture::Picture<'a>::Error = core::convert::Infallible
+pub fn nika_display::picture::Picture<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_display::picture::Picture<'a> where U: core::convert::TryFrom<T>
+pub type nika_display::picture::Picture<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_display::picture::Picture<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_display::picture::Picture<'a> where T: core::clone::Clone
+pub type nika_display::picture::Picture<'a>::Owned = T
+pub fn nika_display::picture::Picture<'a>::clone_into(&self, target: &mut T)
+pub fn nika_display::picture::Picture<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_display::picture::Picture<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_display::picture::Picture<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_display::picture::Picture<'a> where T: ?core::marker::Sized
+pub fn nika_display::picture::Picture<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_display::picture::Picture<'a> where T: ?core::marker::Sized
+pub fn nika_display::picture::Picture<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_display::picture::Picture<'a> where T: core::clone::Clone
+pub unsafe fn nika_display::picture::Picture<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_display::picture::Picture<'a>
+pub fn nika_display::picture::Picture<'a>::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_display::picture::Picture<'a> where T: core::clone::Clone
+pub fn nika_display::picture::Picture<'a>::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_display::picture::Picture<'a> where T: 'static
+pub fn nika_display::picture::Picture<'a>::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_display::picture::Picture<'a> where T: core::marker::Copy
+pub fn nika_display::picture::Picture<'a>::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_display::picture::Picture<'a> where T: ?core::marker::Sized
+pub fn nika_display::picture::Picture<'a>::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_display::picture::Picture<'a>::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_display::picture::Picture<'a>
+impl<T> tracing::instrument::WithSubscriber for nika_display::picture::Picture<'a>
+impl<T> typenum::type_operators::Same for nika_display::picture::Picture<'a>
+pub type nika_display::picture::Picture<'a>::Output = T
+pub const nika_display::picture::MAX_PIXELS: u64
+pub const nika_display::picture::MAX_SIDE: u32
+pub const nika_display::picture::PICTURES_ENV: &str
+pub const nika_display::picture::ROWS: u16
+pub fn nika_display::picture::choose(var: &dyn core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String>, tty: bool, term_dumb: bool, ascii: bool) -> core::option::Option<nika_display::picture::Pictures>
+pub const fn nika_display::picture::draws(protocol: nika_display::picture::Pictures, format: nika_display::picture::Format) -> bool
+pub fn nika_display::picture::header(bytes: &[u8]) -> core::option::Option<nika_display::picture::Header>
+pub fn nika_display::picture::strip(pictures: &[nika_display::picture::Picture<'_>], protocol: nika_display::picture::Pictures, width: u16, ascii: bool) -> alloc::string::String
 pub mod nika_display::project_render
 pub fn nika_display::project_render::governs(ceiling: core::option::Option<f64>, traces: bool, registry: bool, beats: usize) -> alloc::string::String
 pub fn nika_display::project_render::json(path: &str, clean: bool, name: core::option::Option<&str>, code: &str, message: &str) -> alloc::string::String
@@ -3583,6 +3795,7 @@ pub nika_display::theme::Theme::ascii: bool
 pub nika_display::theme::Theme::color: bool
 pub nika_display::theme::Theme::heat: bool
 pub nika_display::theme::Theme::links: bool
+pub nika_display::theme::Theme::pictures: core::option::Option<nika_display::picture::Pictures>
 impl nika_display::theme::Theme
 pub fn nika_display::theme::Theme::glyph(&self, state: nika_display::state::TaskState, tick: usize) -> alloc::string::String
 pub fn nika_display::theme::Theme::heat_step(self, step: usize, text: &str) -> alloc::string::String

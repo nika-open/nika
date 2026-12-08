@@ -278,17 +278,19 @@ fn path_from_probe(p: &ProviderProbe) -> AccessPath {
     }
 }
 
-/// The harness seats a run can start on, ordered by the ratified
-/// runtime order (G-3) so two reads never disagree; an id outside the
-/// vocabulary ranks last, codepoint-stable.
+/// The harness seats a run can start on, in the one order every default
+/// reads ([`crate::resolve_access::default_rank`]: the ratified G-3 order,
+/// a seat whose sign-in is not judged last) so two reads never disagree;
+/// an id outside the vocabulary ranks last, codepoint-stable. A seat that
+/// needs no account is not here: a run starts on it only when the person
+/// names it ([`crate::resolve_access::picked_by_default`]), so no default,
+/// ladder rung or escape line offers it.
 fn harness_ready(seats: &[SeatFact]) -> Vec<String> {
-    let mut ready: Vec<&SeatFact> = seats.iter().filter(|s| s.ready()).collect();
-    ready.sort_by_key(|s| {
-        HarnessRuntime::ALL
-            .iter()
-            .position(|rt| rt.id == s.id)
-            .unwrap_or(usize::MAX)
-    });
+    let mut ready: Vec<&SeatFact> = seats
+        .iter()
+        .filter(|s| s.ready() && crate::resolve_access::picked_by_default(&s.id))
+        .collect();
+    ready.sort_by_key(|s| crate::resolve_access::default_rank(&s.id));
     ready.into_iter().map(|s| s.id.clone()).collect()
 }
 
@@ -542,6 +544,26 @@ mod tests {
         assert!(both.seat_escape().is_some(), "the pin keeps its tail");
     }
 
+    /// A seat that needs no account (`OpenCode`) is ready once installed, but no default
+    /// offers it: it is not among the ready seats, so it is never `best`, never the ladder's
+    /// seat rung and never the escape line. Named, it is still a path (`--access opencode`).
+    #[test]
+    fn a_seat_that_needs_no_account_is_never_offered_by_default() {
+        let alone = AccessCensus::from_parts(&[], vec![seat("opencode", true, true, true)]);
+        assert!(alone.seats_ready.is_empty(), "{:?}", alone.seats_ready);
+        assert!(alone.harness_ready().is_empty());
+        assert!(alone.best.is_none());
+        assert_eq!(alone.seat_escape(), None);
+        let beside = AccessCensus::from_parts(
+            &[],
+            vec![
+                seat("opencode", true, true, true),
+                seat("codex", true, true, true),
+            ],
+        );
+        assert_eq!(beside.harness_ready(), ["codex"]);
+    }
+
     #[test]
     fn the_seat_fix_line_names_the_pin_never_the_wrapper() {
         let missing = seat("claude-code", false, false, false).as_path();
@@ -566,7 +588,11 @@ mod tests {
     }
 
     /// `seats_ready` follows the ratified G-3 order, never the
-    /// enumeration order (mutation pin for the sort).
+    /// enumeration order (mutation pin for the sort), with gemini-cli,
+    /// whose sign-in file cannot say whether Google still serves the
+    /// account, after every other ready seat (Antigravity included): so
+    /// `best`, the ladder's rung and the seat escape name it last. Alone,
+    /// it is still the ready seat.
     #[test]
     fn seats_ready_ride_the_ratified_order() {
         let census = AccessCensus::from_parts(
@@ -574,10 +600,19 @@ mod tests {
             vec![
                 seat("claude-code", true, true, true),
                 seat("gemini-cli", true, true, true),
+                seat("antigravity", true, true, true),
                 seat("codex", true, true, true),
             ],
         );
-        assert_eq!(census.seats_ready, ["gemini-cli", "codex", "claude-code"]);
+        assert_eq!(
+            census.seats_ready,
+            ["codex", "claude-code", "antigravity", "gemini-cli"]
+        );
+        assert_eq!(census.best.as_ref().map(|p| p.id.as_str()), Some("codex"));
+        let escape = census.seat_escape().unwrap_or_default();
+        assert!(escape.contains("--access codex"), "{escape}");
+        let alone = AccessCensus::from_parts(&[], vec![seat("gemini-cli", true, true, true)]);
+        assert_eq!(alone.harness_ready(), ["gemini-cli"]);
     }
 
     #[test]

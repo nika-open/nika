@@ -13,7 +13,7 @@ slow-timeout = { period = "60s", terminate-after = 5, grace-period = "10s" }
 
 # A test that judges time against a budget runs alone: it takes every test
 # slot, so nextest starts it only when no other test runs and starts nothing
-# beside it. Both tests below refused pushes while passing alone:
+# beside it. Each test below refused a push while passing alone:
 # - the composer's keystroke budget (25 ms in the quickest of three rounds),
 #   on 2026-10-28 and again on 2026-11-23 with the machine at a load of 46;
 #   alone it passed in 2.75 s. Since 2026-11-29 it reads its thread's CPU
@@ -22,9 +22,11 @@ slow-timeout = { period = "60s", terminate-after = 5, grace-period = "10s" }
 #   throttling), and it does not count time blocked or on another thread,
 #   which this path does not spend. Alone it keeps its core's caches to itself;
 # - the serve restart drain (nine recovered jobs under 2 s server limits),
-#   8 of 9 jobs on 2026-10-28; alone it passed 3 times out of 3.
-# A build running elsewhere on the machine can still slow the drain; the suite
-# beside it no longer does.
+#   8 of 9 jobs on 2026-10-28; alone it passed 3 times out of 3;
+# - the scan of a 64 MiB response body (120 s in a debug build), 171 s on
+#   2026-12-08 in a full run on a loaded machine; alone it passed in 52 s.
+# A build running elsewhere on the machine can still slow the drain and the
+# scan; the suite beside them no longer does.
 [[profile.default.overrides]]
-filter = '(package(nika-tui) and test(/^composer::answer::cost_tests::/)) or (package(nika-serve) and test(=server::coordinator_tests::restart_drains_more_queued_jobs_than_live_channel_capacity))'
+filter = '(package(nika-tui) and test(/^composer::answer::cost_tests::/)) or (package(nika-serve) and test(=server::coordinator_tests::restart_drains_more_queued_jobs_than_live_channel_capacity)) or (package(nika-builtin) and test(=net_echo::views_tests::a_large_body_is_scanned_within_its_bounds))'
 threads-required = "num-test-threads"

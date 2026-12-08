@@ -173,9 +173,6 @@ TABLE = (
         "the network-use provision (section 13). Every published byte is built\n",
         "[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) — the engine's\n"
         "license; compiling to wasm changes nothing. Every published byte is built\n"),
-    Row("crates/nika-extract/src/zones.rs",
-        "//! from scratch · AGPL-3.0), which tops",
-        "//! from scratch · Apache-2.0), which tops"),
     Row(".agents/plugins/nika/README.md",
         "· Site: <https://nika.sh> · Engine (AGPL-3.0-or-later):",
         "· Site: <https://nika.sh> · Engine (Apache-2.0):"),

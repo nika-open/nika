@@ -4,8 +4,10 @@
 //! Trafilatura-grade rule cascade — the `mode: article` STAGE 1 (the
 //! primary), ahead of the `dom_smoothie` readability stage and the
 //! boilerpipe recall floor. CRAFT-ported from the Trafilatura algorithm
-//! (Barbaresi, ACL'21 · GPLv3 source read for the algorithm, rewritten
-//! from scratch · Apache-2.0), which tops every 2024-2026 content-extraction
+//! (Barbaresi, ACL'21), rewritten from scratch in Rust. The rules it follows
+//! (`OVERALL_DISCARD_XPATH`, `BODY_XPATH`, `with_backup`, `link_density_test`)
+//! are in Trafilatura 1.8.0 and later, licensed under Apache-2.0 since that
+//! version (2024-03-20). It tops every 2024-2026 content-extraction
 //! benchmark (rs-trafilatura 0.970 vs `dom_smoothie` 0.865 · `ScrapingHub`
 //! Feb-2026; WCXB arXiv:2605.21097).
 //!

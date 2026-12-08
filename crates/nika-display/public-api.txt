@@ -3583,6 +3583,7 @@ pub nika_display::theme::Theme::ascii: bool
 pub nika_display::theme::Theme::color: bool
 pub nika_display::theme::Theme::heat: bool
 pub nika_display::theme::Theme::links: bool
+pub nika_display::theme::Theme::pictures: core::option::Option<nika_display::picture::Pictures>
 impl nika_display::theme::Theme
 pub fn nika_display::theme::Theme::glyph(&self, state: nika_display::state::TaskState, tick: usize) -> alloc::string::String
 pub fn nika_display::theme::Theme::heat_step(self, step: usize, text: &str) -> alloc::string::String

@@ -26,6 +26,7 @@
 mod ask;
 mod child_runner;
 pub(crate) mod inputs;
+mod pictures;
 mod sink;
 mod standing_door;
 
@@ -338,7 +339,10 @@ fn execute_and_ask(
         if !ask::tty_present() {
             break;
         }
-        let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme) else {
+        let strip = (leg.pause.mode == "choice")
+            .then(|| pictures::choice_strip(&leg.pause.choices, &leg.trace, theme))
+            .flatten();
+        let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme, strip.as_deref()) else {
             break;
         };
         // Spec 10, standing consent (a): an answer read here, after the question showed, on a
@@ -1315,7 +1319,8 @@ async fn execute_fold_lane(
         (wf, report, origins),
         &outcome,
         trace,
-        mode,
+        // #2164 · the card's pictures are read and drawn once the run is sealed.
+        (mode, (mode == RenderMode::Live).then_some(theme)),
         (file, carry),
         resumed,
         code,
@@ -1332,7 +1337,7 @@ fn fold_lane_verdict(
     (wf, report, origins): (&RawWorkflow, &CheckReport, &nika_runtime::WriteOrigins),
     outcome: &nika_runtime::RunOutcome,
     trace: TraceFileSink,
-    mode: RenderMode,
+    (mode, draw): (RenderMode, Option<Theme>),
     (file, carry): (&str, &str),
     resumed: bool,
     code: u8,
@@ -1377,6 +1382,14 @@ fn fold_lane_verdict(
         Ok(surface) => surface.path,
         Err(verdict) => return *verdict,
     };
+    // #2164 · read and drawn after the seal: a terminal that stalls on megabytes of image text,
+    // or a slow read, can no longer cost the run its seal, and a failed write never panics.
+    let rehearsal = example::try_rehearsal_slug(file).is_some();
+    if let Some(strip) = draw.and_then(|theme| {
+        pictures::card_strip(sink.view(), theme, rehearsal, trace_path.as_deref())
+    }) {
+        pictures::write_strip(&mut std::io::stdout().lock(), &strip);
+    }
     // A paused HUMAN run teaches its exact resume command too (the same
     // line the machine lanes print on stderr — a text-mode pause with no
     // next move taught was the first-run killer, 2026-07-31). Quiet keeps

@@ -40,14 +40,32 @@ pub(super) fn tty_present() -> bool {
 /// question is shown answers it (C11 · typeahead): what was typed while the run worked is
 /// discarded first, before this ask takes the stdin lock (the drain takes its own), and a
 /// terminal that cannot be drained escapes to the durable pause, its resume line taught.
-pub(super) fn ask_on_tty(pause: &WorkflowPause, theme: Theme) -> Asked {
+/// `pictures` (a `choice` among images the run saved, #2164) is drawn BEFORE that drain, so a
+/// line typed while its megabytes are sent is discarded with the rest; a strip that cannot be
+/// written escapes to the durable pause.
+pub(super) fn ask_on_tty(pause: &WorkflowPause, theme: Theme, pictures: Option<&str>) -> Asked {
     let mut out = std::io::stderr().lock();
-    if nika_cli_host::lines::fresh_terminal(&mut out).is_err() {
+    if !draw_then_drain(&mut out, pictures, nika_cli_host::lines::fresh_terminal) {
         return Asked::Escape;
     }
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     ask(pause, &mut input, &mut out, theme)
+}
+
+/// Draw `pictures`, then drain what was typed (`drain`), in that order: `false` when either
+/// fails, the pause then standing.
+fn draw_then_drain<W: Write>(
+    out: &mut W,
+    pictures: Option<&str>,
+    drain: impl FnOnce(&mut W) -> std::io::Result<()>,
+) -> bool {
+    if let Some(strip) = pictures
+        && !super::pictures::write_strip(out, strip)
+    {
+        return false;
+    }
+    drain(out).is_ok()
 }
 
 /// The pure ask over injected seams (unit-pinned): render the gate's
@@ -130,6 +148,46 @@ mod tests {
     use super::*;
 
     const PLAIN: Theme = Theme::new(false, false, false);
+
+    /// The pictures are drawn before the typeahead drain (#2164): a line typed while they were
+    /// sent is discarded with the rest and never answers; a drain that fails leaves the pause.
+    #[test]
+    fn the_pictures_are_drawn_before_the_typeahead_is_drained() {
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let drained_at = std::cell::Cell::new(None);
+        let asked = draw_then_drain(&mut out, Some("PICTURES"), |out: &mut Vec<u8>| {
+            drained_at.set(Some(out.len()));
+            Ok(())
+        });
+        assert!(asked);
+        assert_eq!(
+            drained_at.get(),
+            Some("PICTURES".len()),
+            "drained after the strip"
+        );
+        let failed = draw_then_drain(&mut out, None, |_: &mut Vec<u8>| {
+            Err(std::io::ErrorKind::Other.into())
+        });
+        assert!(!failed, "a drain that fails leaves the pause standing");
+        let drained = std::cell::Cell::new(false);
+        let cut = draw_then_drain(&mut Full, Some("PICTURES"), |_: &mut Full| {
+            drained.set(true);
+            Ok(())
+        });
+        assert!(
+            !cut && !drained.get(),
+            "a strip that fails is never followed by the drain"
+        );
+    }
 
     fn confirm() -> WorkflowPause {
         WorkflowPause::new(
